@@ -712,13 +712,30 @@ impl Database {
         })
     }
 
-    /// Run any query and return one JSON object per row (column names as keys).
+    /// Run one read-only `SELECT` over the project's tables
+    /// and return one JSON object per row (column names as keys).
+    ///
+    /// The CLI (`carto sql`) and #505's `data.database.query` expose this
+    /// query, so it passes the one SQL guard ([`one_select`]): an injected
+    /// second statement must not create tables or columns behind the
+    /// mutation APIs' checks, and a read of a file (`read_csv('/etc/passwd')`,
+    /// `FROM '/etc/passwd'`), a URL or another database is refused before
+    /// anything runs (#322).
     pub fn query_json(&self, sql: &str) -> Result<Vec<String>, DataError> {
         let inner = sql.trim().trim_end_matches(';');
         let wrapped = format!("SELECT to_json(q) FROM ({inner}) q");
-        // The CLI exposes this query. An injected second statement must
-        // not create tables or columns behind the mutation APIs' checks.
-        one_select(self.parser()?, &wrapped, 0)?;
+        // The project's tables and the engine's generalized copies of them
+        // (#11): rows of the document, never a file or another database.
+        let tables: Vec<String> = self.run(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT table_name FROM duckdb_tables() \
+                 WHERE NOT internal AND database_name = current_database()",
+            )?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            rows.collect()
+        })?;
+        let names: Vec<&str> = tables.iter().map(String::as_str).collect();
+        one_select(self.parser()?, &wrapped, 0, &names)?;
         self.run(|conn| {
             let mut stmt = conn.prepare(&wrapped)?;
             let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
@@ -726,9 +743,10 @@ impl Database {
         })
     }
 
-    /// Validate one read-only expression query before preparing user SQL.
-    pub(crate) fn check_select(&self, sql: &str) -> Result<(), DataError> {
-        one_select(self.parser()?, sql, 0)
+    /// Validate one read-only query of `tables` before preparing user SQL
+    /// ([`one_select`]).
+    pub(crate) fn check_select(&self, sql: &str, tables: &[&str]) -> Result<(), DataError> {
+        one_select(self.parser()?, sql, 0, tables)
     }
 
     /// Execute statements that return nothing (DDL, inserts).
@@ -762,7 +780,8 @@ impl Database {
     /// they are sorted here: otherwise overlapping features would stack
     /// differently in a view with a window than in one without.
     pub fn query_styled(&self, query: &CompiledQuery) -> Result<Vec<StyledRow>, DataError> {
-        one_select(self.parser()?, &query.sql, query.params.len())?;
+        let tables: Vec<&str> = query.tables.iter().map(String::as_str).collect();
+        one_select(self.parser()?, &query.sql, query.params.len(), &tables)?;
         if self.export_rows.is_some() {
             return self.query_styled_export(query);
         }
@@ -869,7 +888,8 @@ impl Database {
         property: Option<(Property, &str)>,
     ) -> Result<(), DataError> {
         let query = compile(&probe_rule(filter, property), source, params);
-        one_select(self.parser()?, &query.sql, query.params.len())?;
+        let tables: Vec<&str> = query.tables.iter().map(String::as_str).collect();
+        one_select(self.parser()?, &query.sql, query.params.len(), &tables)?;
         self.run(|conn| prepare_style(conn, &query).map(drop))
     }
 
@@ -903,7 +923,7 @@ impl Database {
             None => format!("({expr}\n)"),
         };
         let sql = format!("SELECT {value} AS c FROM {}", quote_ident(table));
-        one_select(self.parser()?, &sql, 0)?;
+        one_select(self.parser()?, &sql, 0, &[table])?;
         let types: Vec<String> = self.run(|conn| {
             let mut stmt = conn.prepare(&format!("DESCRIBE {sql}"))?;
             let rows = stmt.query_map([], |r| r.get::<_, String>("column_type"))?;
@@ -922,7 +942,7 @@ impl Database {
     pub fn check_column_update_type(&self, name: &str, data_type: &str) -> Result<(), DataError> {
         use duckdb::core::LogicalTypeId;
         let sql = format!("SELECT CAST(NULL AS {data_type})");
-        one_select(self.parser()?, &sql, 0)?;
+        one_select(self.parser()?, &sql, 0, &[])?;
         let logical_type = self.run(|conn| Ok(conn.prepare(&sql)?.column_logical_type(0).id()))?;
         if matches!(
             logical_type,
@@ -1134,31 +1154,50 @@ fn parser_connection() -> Result<Connection, DataError> {
 
 /// Check, with DuckDB's own parser on `parser` (a connection to the
 /// parse-only database, [`PARSER`]), that `sql` is exactly one `SELECT`
-/// statement, without running any of it: `json_serialize_sql` parses its
-/// argument and serializes `SELECT` statements only. That is all the
-/// common case asks. A refusal is a [`DataError::Db`] of one line, like any
-/// other error in style SQL, worded after its cause:
+/// statement that reads only `tables`, without running any of it:
+/// `json_serialize_sql` parses its argument and serializes `SELECT`
+/// statements only, and the serialized statement is read here as a tree
+/// (#322). This is the one SQL guard every caller that pastes user SQL
+/// goes through (`query_json`, `query_styled`, `check_style_sql`,
+/// `check_column_expr`, `query_table`, `check_filter`, `check_select`). A
+/// refusal is a [`DataError::Db`] of one line, like any other error in
+/// style SQL, worded after its cause:
 ///
 /// - a syntax error as DuckDB words it (`Parser Error: …`);
 /// - more than one statement: [`duckdb::Error::MultipleStatement`]
 ///   (`Multiple statements provided`), such as a filter that ends the
 ///   compiled query and starts another;
-/// - one statement that is not a `SELECT`: [`NOT_A_SELECT`];
-/// - no statement at all: [`NO_STATEMENT`].
+/// - one statement that is not a `SELECT`: [`NOT_A_SELECT`] (so `INSTALL`,
+///   `LOAD`, `ATTACH`, `COPY … TO`, `SET`, `PRAGMA`, DDL and DML never run);
+/// - no statement at all: [`NO_STATEMENT`];
+/// - a `SELECT` that reads anything but `tables`, the statement's own CTEs
+///   and the table functions of [`READ_TABLE_FUNCTIONS`]: [`not_readable`].
+///   In the serialized tree every table a statement reads is a node of
+///   `"type":"BASE_TABLE"` (with `table_name`, `schema_name`,
+///   `catalog_name`) or `"type":"TABLE_FUNCTION"` (with
+///   `function.function_name`), wherever it is (a join, a subquery in a
+///   filter, a CTE), and a CTE's name is a key of the `cte_map` of the node
+///   it is visible in (`ast_nodes_are_pinned` pins these names). A file
+///   read by replacement scan (`FROM '/etc/passwd'`, `FROM 'https://…'`,
+///   which would autoload `httpfs`) is a `BASE_TABLE` named by its path, so
+///   it is refused like a table that is not the caller's, and `read_csv`,
+///   `read_text`, `read_parquet`, `glob`, `ST_Read` and `query` are table
+///   functions outside the list. This is what keeps the project
+///   connection's external access from reaching user SQL: that connection
+///   must keep it, since `import_vector`'s `ST_Read` and saving's `COPY FROM
+///   DATABASE` need it, and DuckDB's `enable_external_access` is a
+///   database-wide setting that cannot be turned back on once off, so it is
+///   off only on the parse-only and statement-counting databases
+///   ([`PARSER`], [`StatementCounter`]).
 ///
 /// The serializer stops at the first statement that is not a `SELECT`, with
 /// the same error however many statements surround it, so a lone `CREATE
 /// TABLE` and a `DROP TABLE` smuggled between two `SELECT`s look alike in
 /// its answer: then the statements are [counted](count_statements) without
-/// it. One statement that the serializer refuses for another reason is a
-/// `SELECT` it cannot write, as its check of the statement type comes first:
-/// a `PIVOT` whose `IN` list holds an expression, which the parse-only
-/// database's serialization version predates, is a `serialization` error.
-/// That is let through: it is one `SELECT`, so preparing it runs nothing,
-/// and the binder reports anything wrong with it then. That is the only
-/// error class let through ([`verdict`]): any other on a single statement,
-/// a `not implemented` other than the type check's or a class a later
-/// DuckDB's serializer reports, is refused in DuckDB's words.
+/// it. One statement that the serializer refuses for another reason (a
+/// `PIVOT` whose `IN` list holds an expression, a `serialization` error) is
+/// a `SELECT` whose tree cannot be read, so what it reads is unknown: it is
+/// refused ([`UNINSPECTABLE`]), as is any other error class ([`verdict`]).
 ///
 /// The compiled query binds its render parameters through `params`
 /// placeholders of its own (`?`, [`CompiledQuery::params`]), and style SQL
@@ -1170,42 +1209,42 @@ fn parser_connection() -> Result<Connection, DataError> {
 /// parameters than `params` is therefore [`NO_PARAMETERS`]. They are
 /// counted in DuckDB's own parse: each placeholder is a node of class
 /// `PARAMETER` in the serialized statement, one per occurrence (`$1` twice
-/// is two), while a `'?'` in a string literal is a constant. The nodes are
-/// counted as the text `"class":"PARAMETER"` in the JSON, which no string
-/// value there can hold, as JSON escapes every quote inside one; reading the
-/// JSON as a tree (`json_tree`) answers the same at about seven times the
-/// cost of the whole check. A `$name` beside the compiled query's `?`s does
-/// not parse at all, and is [`NO_PARAMETERS`] too.
-pub(crate) fn one_select(parser: &Connection, sql: &str, params: usize) -> Result<(), DataError> {
+/// is two), while a `'?'` in a string literal is a constant. A `$name`
+/// beside the compiled query's `?`s does not parse at all, and is
+/// [`NO_PARAMETERS`] too.
+///
+/// One query runs on the parser per check, as before #322 (and only one
+/// even when it refuses): its JSON is parsed once here and every rule
+/// reads the same tree.
+pub(crate) fn one_select(
+    parser: &Connection,
+    sql: &str,
+    params: usize,
+    tables: &[&str],
+) -> Result<(), DataError> {
+    let text: String = parser
+        .prepare_cached("SELECT json_serialize_sql(CAST(? AS VARCHAR))")?
+        .query_row([sql], |r| r.get(0))?;
+    let tree: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| refusal(format!("{UNINSPECTABLE}: the parse is not JSON: {e}")))?;
     // `statements` lists what was parsed, and is missing when the parse
-    // failed or found a statement other than a `SELECT`. The common case
-    // reads nothing else, as each look into the JSON parses it again.
-    let (statements, parameters): (Option<i64>, Option<i64>) = parser
-        .prepare_cached(
-            "SELECT json_array_length(j, '$.statements'), \
-             (length(j) - length(replace(j, '\"class\":\"PARAMETER\"', ''))) // 19 \
-             FROM (SELECT json_serialize_sql(CAST(? AS VARCHAR)) AS j)",
-        )?
-        .query_row([sql], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    if statements == Some(1) {
-        return match parameters.and_then(|n| usize::try_from(n).ok()) {
-            Some(n) if n == params => Ok(()),
-            _ => Err(refusal(NO_PARAMETERS)),
-        };
+    // failed or found a statement other than a `SELECT`.
+    let statements = tree.get("statements").and_then(serde_json::Value::as_array);
+    if let Some([statement]) = statements.map(Vec::as_slice) {
+        if count_parameters(statement) != params {
+            return Err(refusal(NO_PARAMETERS));
+        }
+        return check_reads(statement, tables, &mut Vec::new());
     }
-    let (kind, message): (Option<String>, Option<String>) = parser.query_row(
-        "SELECT json_extract_string(j, '$.error_type'), json_extract_string(j, '$.error_message') \
-         FROM (SELECT json_serialize_sql(CAST(? AS VARCHAR)) AS j)",
-        [sql],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    let message = message.unwrap_or_default();
-    let count = match (statements, kind.as_deref()) {
+    let field = |name: &str| tree.get(name).and_then(serde_json::Value::as_str);
+    let kind = field("error_type");
+    let message = field("error_message").unwrap_or_default();
+    let count = match (statements, kind) {
         // Every statement parsed and was serialized: the count is in hand.
-        (Some(count), _) => u64::try_from(count).unwrap_or_default(),
+        (Some(list), _) => list.len() as u64,
         // Where the statements end is unknown when the syntax is wrong.
         (None, Some("parser")) => {
-            return Err(refusal(format!("Parser Error: {}", first_line(&message))));
+            return Err(refusal(format!("Parser Error: {}", first_line(message))));
         }
         // DuckDB's statement counter fails the same way, so this is
         // answered before it is asked.
@@ -1214,26 +1253,145 @@ pub(crate) fn one_select(parser: &Connection, sql: &str, params: usize) -> Resul
         }
         (None, _) => count_statements(sql)?,
     };
-    verdict(count, kind.as_deref(), &message)
+    verdict(count, kind, message)
+}
+
+/// The table functions user SQL may read through (#322): each generates
+/// rows from its arguments or reads the in-process catalog, and none opens
+/// a file, a URL or another database. Anything else (`read_csv`,
+/// `read_text`, `read_parquet`, `read_json`, `glob`, `ST_Read`, `query`,
+/// `query_table`, `duckdb_settings`, …) is refused by [`one_select`].
+pub const READ_TABLE_FUNCTIONS: &[&str] = &[
+    // Integer sequences: `terrain::vector_masks` splits WKB into parts with
+    // `LATERAL range(…)`; `generate_series` is its inclusive twin.
+    "range",
+    "generate_series",
+    // The rows of a list value.
+    "unnest",
+    // The in-process catalog (names, columns and indexes of tables), read
+    // through `query_json` by the generalization and R-tree index tests and
+    // by a `carto sql` user looking at what the engine keeps; none reads
+    // rows, files or settings.
+    "duckdb_tables",
+    "duckdb_columns",
+    "duckdb_indexes",
+];
+
+/// How a `SELECT` whose serialized tree cannot be read is refused.
+const UNINSPECTABLE: &str = "SQL must stay one SELECT the engine can inspect";
+
+/// How many query parameters `value` holds: its nodes of class
+/// `PARAMETER`, one per occurrence.
+fn count_parameters(value: &serde_json::Value) -> usize {
+    use serde_json::Value;
+    match value {
+        Value::Object(map) => {
+            let own = usize::from(map.get("class").and_then(Value::as_str) == Some("PARAMETER"));
+            own + map.values().map(count_parameters).sum::<usize>()
+        }
+        Value::Array(items) => items.iter().map(count_parameters).sum(),
+        _ => 0,
+    }
+}
+
+/// How [`one_select`] refuses a `SELECT` that reads `what`.
+fn not_readable(what: &str) -> DataError {
+    refusal(format!(
+        "SQL can only read the layer's own tables: it reads {what}"
+    ))
+}
+
+/// Refuse a statement that reads a table outside `tables` and the CTEs in
+/// scope (`ctes`), or through a table function outside
+/// [`READ_TABLE_FUNCTIONS`] ([`one_select`]). Names compare as DuckDB
+/// compares identifiers, without regard to ASCII case; a table is the
+/// caller's only unqualified or in schema `main` of the current database.
+fn check_reads(
+    value: &serde_json::Value,
+    tables: &[&str],
+    ctes: &mut Vec<String>,
+) -> Result<(), DataError> {
+    use serde_json::Value;
+    let map = match value {
+        Value::Object(map) => map,
+        Value::Array(items) => {
+            return items.iter().try_for_each(|v| check_reads(v, tables, ctes));
+        }
+        _ => return Ok(()),
+    };
+    let text = |v: &Value, key: &str| -> String {
+        v.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let scope = ctes.len();
+    if let Some(entries) = map
+        .get("cte_map")
+        .and_then(|m| m.get("map"))
+        .and_then(Value::as_array)
+    {
+        ctes.extend(entries.iter().map(|e| text(e, "key")));
+    }
+    let table_read = |ctes: &[String]| {
+        let (name, schema) = (text(value, "table_name"), text(value, "schema_name"));
+        let ours = text(value, "catalog_name").is_empty()
+            && (schema.is_empty() || schema.eq_ignore_ascii_case("main"))
+            && (tables.iter().any(|t| t.eq_ignore_ascii_case(&name))
+                || (schema.is_empty() && ctes.iter().any(|c| c.eq_ignore_ascii_case(&name))));
+        if ours {
+            Ok(())
+        } else {
+            Err(not_readable(&format!("“{name}”")))
+        }
+    };
+    let checked = match map.get("type").and_then(Value::as_str) {
+        Some("TABLE_FUNCTION") => {
+            let name = map
+                .get("function")
+                .map(|f| text(f, "function_name"))
+                .unwrap_or_default();
+            if READ_TABLE_FUNCTIONS
+                .iter()
+                .any(|f| f.eq_ignore_ascii_case(&name))
+            {
+                Ok(())
+            } else {
+                Err(not_readable(&format!("the table function {name}()")))
+            }
+        }
+        Some("BASE_TABLE") => table_read(ctes),
+        // `DESCRIBE t`, `SHOW t`: the table it names, when it names one.
+        Some("SHOW_REF") if !text(value, "table_name").is_empty() => table_read(ctes),
+        _ => Ok(()),
+    };
+    let result = checked.and_then(|()| map.values().try_for_each(|v| check_reads(v, tables, ctes)));
+    ctes.truncate(scope);
+    result
 }
 
 /// [`one_select`]'s verdict on SQL that holds `statements` statements, whose
 /// serialization failed with `error_type` and `message` (no `error_type`
 /// when it did not fail). One statement is let through only when the
-/// serializer wrote it or found it a `SELECT` it cannot write
-/// (`serialization`); the type check's `not implemented` is
-/// [`NOT_A_SELECT`], and any other class is refused as DuckDB reports its
-/// errors, `<Class> Error: <first line>`, so that a class a later DuckDB's
-/// serializer reports is not let through unexamined.
+/// serializer wrote it (and then only after its tree is checked); the type
+/// check's `not implemented` is [`NOT_A_SELECT`], a `SELECT` the serializer
+/// cannot write (`serialization`) is [`UNINSPECTABLE`], and any other class
+/// is refused as DuckDB reports its errors, `<Class> Error: <first line>`,
+/// so that a class a later DuckDB's serializer reports is not let through
+/// unexamined.
 fn verdict(statements: u64, error_type: Option<&str>, message: &str) -> Result<(), DataError> {
     match (statements, error_type) {
         (0, _) => Err(refusal(NO_STATEMENT)),
-        (1, None | Some("serialization")) => Ok(()),
+        (1, None) => Ok(()),
         (1, Some("not implemented"))
             if message.starts_with("Only SELECT statements can be serialized") =>
         {
             Err(refusal(NOT_A_SELECT))
         }
+        (1, Some("serialization")) => Err(refusal(format!(
+            "{UNINSPECTABLE}: Serialization Error: {}",
+            first_line(message)
+        ))),
         (1, Some(class)) => Err(refusal(format!(
             "{} Error: {}",
             error_class(class),
@@ -1821,6 +1979,229 @@ mod tests {
     };
     use std::io::Write;
 
+    /// The serialized tree [`one_select`] reads (#322), pinned with the
+    /// DuckDB the engine links rather than assumed: a table function is a
+    /// node of `"type":"TABLE_FUNCTION"` naming `function.function_name`, a
+    /// table and a replacement scan of a path alike are `"type":"BASE_TABLE"`
+    /// with `table_name`, `schema_name` and `catalog_name`, and a CTE is a
+    /// key of its node's `cte_map.map`.
+    #[test]
+    fn one_select_ast_nodes_are_pinned() {
+        let parser = parser_connection().unwrap();
+        let tree = |sql: &str| -> serde_json::Value {
+            let text: String = parser
+                .query_row(
+                    "SELECT json_serialize_sql(CAST(? AS VARCHAR))",
+                    [sql],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            println!("{sql}\n{text}\n");
+            serde_json::from_str(&text).unwrap()
+        };
+        let node = |sql: &str| tree(sql)["statements"][0]["node"].clone();
+        let from = node("SELECT * FROM read_csv('/x')")["from_table"].clone();
+        assert_eq!(from["type"], "TABLE_FUNCTION");
+        assert_eq!(from["function"]["function_name"], "read_csv");
+        let from = node("SELECT * FROM '/etc/passwd'")["from_table"].clone();
+        assert_eq!(from["type"], "BASE_TABLE");
+        assert_eq!(from["table_name"], "/etc/passwd");
+        let from = node("SELECT * FROM db2.main.t")["from_table"].clone();
+        assert_eq!(
+            (
+                &from["catalog_name"],
+                &from["schema_name"],
+                &from["table_name"]
+            ),
+            (&"db2".into(), &"main".into(), &"t".into())
+        );
+        let with = node("WITH c AS (SELECT 1) SELECT * FROM c");
+        assert_eq!(with["cte_map"]["map"][0]["key"], "c");
+        assert_eq!(with["from_table"]["type"], "BASE_TABLE");
+        assert_eq!(with["from_table"]["table_name"], "c");
+        let nested = node("SELECT (SELECT 1 FROM read_text('/x'))");
+        assert_eq!(
+            nested["select_list"][0]["subquery"]["node"]["from_table"]["function"]["function_name"],
+            "read_text"
+        );
+    }
+
+    /// What [`one_select`] lets user SQL read (#322): the caller's tables,
+    /// the statement's own CTEs and [`READ_TABLE_FUNCTIONS`]; never a file, a
+    /// URL, another database or a statement other than one `SELECT`,
+    /// however it is nested or quoted.
+    #[test]
+    fn one_select_refuses_external_reads_and_other_tables() {
+        let parser = parser_connection().unwrap();
+        let reads = |r: Result<(), DataError>| match r {
+            Err(DataError::Db(e)) => {
+                let e = e.to_string();
+                assert!(
+                    e.starts_with("SQL can only read the layer's own tables"),
+                    "{e}"
+                );
+            }
+            other => panic!("{other:?}"),
+        };
+        let tables = &["squares", "Places"];
+        for sql in [
+            "SELECT * FROM read_csv('/etc/passwd')",
+            "SELECT * FROM read_csv_auto('/etc/passwd')",
+            "SELECT * FROM read_text('/etc/passwd')",
+            "SELECT * FROM read_blob('/etc/passwd')",
+            "SELECT * FROM read_parquet('/tmp/x.parquet')",
+            "SELECT * FROM read_json('https://example.com/x.json')",
+            "SELECT * FROM ST_Read('/etc/passwd')",
+            "SELECT * FROM glob('/etc/*')",
+            "SELECT * FROM query('SELECT 1')",
+            "SELECT * FROM duckdb_settings()",
+            "SELECT * FROM '/etc/passwd'",
+            "SELECT * FROM 'https://example.com/x.parquet'",
+            "SELECT * FROM \"/etc/passwd\"",
+            "SELECT * FROM other",
+            "SELECT * FROM information_schema.tables",
+            "SELECT * FROM db2.main.squares",
+            "SELECT * FROM system.main.squares",
+            "SELECT * FROM squares JOIN read_text('/etc/passwd') ON true",
+            "SELECT * FROM squares WHERE name IN (SELECT content FROM read_text('/etc/passwd'))",
+            "SELECT (SELECT content FROM read_text('/etc/passwd')) FROM squares",
+            "SELECT * FROM squares, LATERAL (SELECT * FROM glob('/x'))",
+            "WITH x AS (SELECT * FROM read_csv('/etc/passwd')) SELECT * FROM x",
+            // A CTE is in scope where it is defined only: one in a subquery
+            // does not make an outer replacement scan of its name a CTE.
+            "SELECT * FROM '/etc/passwd', (WITH \"/etc/passwd\" AS (SELECT 1) SELECT 1)",
+            // A CTE never shadows a schema-qualified name.
+            "WITH t AS (SELECT 1) SELECT * FROM other.t",
+            "DESCRIBE '/etc/passwd'",
+            "SUMMARIZE '/etc/passwd'",
+        ] {
+            println!("{sql}");
+            reads(one_select(&parser, sql, 0, tables));
+        }
+        for sql in [
+            "SELECT * FROM squares",
+            "SELECT * FROM SQUARES",
+            "SELECT * FROM places",
+            "SELECT * FROM main.squares",
+            "SELECT * FROM squares, range(3), generate_series(1, 2), unnest([1, 2])",
+            "WITH c AS (SELECT * FROM squares) SELECT * FROM c, (WITH d AS (SELECT 1) SELECT * FROM d)",
+            "WITH RECURSIVE r (n) AS (SELECT 1 UNION SELECT n + 1 FROM r WHERE n < 3) SELECT * FROM r",
+            "SELECT 'read_csv(''/etc/passwd'')', '/etc/passwd' FROM squares",
+            "SELECT 1",
+            "SUMMARIZE squares",
+        ] {
+            assert!(
+                one_select(&parser, sql, 0, tables).is_ok(),
+                "{sql}: {:?}",
+                one_select(&parser, sql, 0, tables)
+            );
+        }
+        // Statements that are not one SELECT stay refused by the
+        // single-statement rule, whatever they would read or change.
+        for (sql, expected) in [
+            ("INSTALL httpfs", NOT_A_SELECT),
+            ("LOAD httpfs", NOT_A_SELECT),
+            ("COPY (SELECT 1) TO '/tmp/x.csv'", NOT_A_SELECT),
+            ("COPY squares FROM '/etc/passwd'", NOT_A_SELECT),
+            ("ATTACH '/tmp/x.duckdb' AS x", NOT_A_SELECT),
+            ("SET enable_external_access = true", NOT_A_SELECT),
+            ("PRAGMA enable_profiling", NOT_A_SELECT),
+            ("UPDATE squares SET name = 'x'", NOT_A_SELECT),
+            ("DELETE FROM squares", NOT_A_SELECT),
+            ("CREATE TABLE x AS SELECT 1", NOT_A_SELECT),
+            (
+                "SELECT 1; DROP TABLE squares",
+                "Multiple statements provided",
+            ),
+            ("SELECT 1; INSTALL httpfs", "Multiple statements provided"),
+        ] {
+            match one_select(&parser, sql, 0, tables) {
+                Err(DataError::Db(e)) => assert_eq!(e.to_string(), expected, "{sql}"),
+                other => panic!("{sql}: {other:?}"),
+            }
+        }
+    }
+
+    /// Through each caller that pastes user SQL, a read of a file is
+    /// refused before anything runs, in the guard's words (#322).
+    #[test]
+    fn one_select_guards_every_user_sql_caller() {
+        let Some((db, _tmp)) = squares() else {
+            return;
+        };
+        let refused = |r: Result<(), DataError>, what: &str| match r {
+            Err(DataError::Db(e)) => assert!(
+                e.to_string()
+                    .starts_with("SQL can only read the layer's own tables")
+                    || e.to_string().starts_with("SQL must stay one SELECT")
+                    || e.to_string().starts_with("Parser Error")
+                    || e.to_string() == "Multiple statements provided",
+                "{what}: {e}"
+            ),
+            other => panic!("{what}: {other:?}"),
+        };
+        let escape = "(SELECT count(*) FROM read_text('/etc/passwd')) > 0";
+        let p = params("EPSG:3857");
+        for (sql, what) in [
+            ("SELECT * FROM read_csv('/etc/passwd')", "read_csv"),
+            ("SELECT * FROM read_text('/etc/passwd')", "read_text"),
+            (
+                "SELECT * FROM read_parquet('/tmp/x.parquet')",
+                "read_parquet",
+            ),
+            ("SELECT * FROM ST_Read('/etc/passwd')", "ST_Read"),
+            ("SELECT * FROM glob('/etc/*')", "glob"),
+            ("SELECT * FROM '/etc/passwd'", "replacement scan"),
+            ("INSTALL httpfs", "install"),
+            ("LOAD httpfs", "load"),
+            ("COPY (SELECT 1) TO '/tmp/p322.csv'", "copy to"),
+            ("ATTACH '/tmp/p322.duckdb' AS x", "attach"),
+            ("SET enable_external_access = true", "set"),
+            ("SELECT 1; DROP TABLE squares", "multiple"),
+            ("UPDATE squares SET name = 'x'", "update"),
+        ] {
+            refused(db.query_json(sql).map(drop), what);
+        }
+        refused(
+            db.check_style_sql(&SQUARES, &p, Some(escape), None),
+            "style filter",
+        );
+        refused(
+            db.check_style_sql(&SQUARES, &p, None, Some((Property::FillColor, escape))),
+            "style property",
+        );
+        let q = compile(
+            &fill_rule(Color::WHITE.into(), 1.0.into(), Some(escape)),
+            &SQUARES,
+            &p,
+        );
+        refused(db.query_styled(&q).map(drop), "render");
+        refused(
+            db.check_column_expr("squares", escape, None).map(drop),
+            "column expression",
+        );
+        refused(
+            db.check_column_expr("squares", "(SELECT count(*) FROM other)", None)
+                .map(drop),
+            "another table",
+        );
+        let page = crate::TableQuery {
+            filter: Some(escape.into()),
+            ..crate::TableQuery::default()
+        };
+        refused(
+            db.query_table("squares", "geom", &page).map(drop),
+            "table filter",
+        );
+        refused(db.check_filter("squares", escape), "table filter check");
+        // The tables are still there and read as before.
+        assert_eq!(db.row_count("squares").unwrap(), 2);
+        assert!(db.query_json("SELECT name FROM squares").is_ok());
+        assert!(
+            db.check_style_sql(&SQUARES, &p, Some("pop > 0"), None)
+                .is_ok()
+        );
+    }
     #[test]
     fn geographic_sources_are_clipped() {
         for target in [
@@ -2634,9 +3015,17 @@ mod tests {
         assert_eq!(rows.unwrap().len(), 2);
     }
 
-    /// A `SELECT` the serializer cannot write passes [`one_select`] with its
-    /// parameters uncounted, so the prepared statement's count catches a
-    /// `?` of the style's own there, for the check and the render alike.
+    /// A `SELECT` the serializer cannot write is refused by [`one_select`]
+    /// (#322), with or without a `?` of the style's own, for the check and
+    /// the render alike; the prepared statement's parameter count stays as
+    /// a second guard.
+    /// How [`one_select`] refuses the `PIVOT` with an expression in its `IN`
+    /// list that the tests use, which the serializer cannot write.
+    const UNSERIALIZABLE_PIVOT: &str = "SQL must stay one SELECT the engine can inspect: \
+        Serialization Error: Cannot serialize non-constant expression \
+        'CAST((1 + 1) AS INTEGER)' in pivot list when targeting database storage version \
+        'v0.10.2'";
+
     #[test]
     fn unserializable_style_sql_with_a_parameter_is_refused() {
         let Some((db, _tmp)) = squares() else {
@@ -2650,10 +3039,10 @@ mod tests {
             Err(DataError::Db(e)) => e.to_string(),
             other => panic!("{other:?}"),
         };
-        assert_eq!(refused(db.query_styled(&q).map(drop)), NO_PARAMETERS);
+        assert_eq!(refused(db.query_styled(&q).map(drop)), UNSERIALIZABLE_PIVOT);
         assert_eq!(
             refused(db.check_style_sql(&SQUARES, &p, None, Some((Property::FillColor, pivot)))),
-            NO_PARAMETERS
+            UNSERIALIZABLE_PIVOT
         );
     }
 
@@ -2746,7 +3135,8 @@ mod tests {
     /// - A `SELECT` it cannot write is `serialization`: a `PIVOT` whose `IN`
     ///   list holds an expression, "Cannot serialize non-constant expression
     ///   'CAST((1 + 1) AS INTEGER)' in pivot list when targeting database
-    ///   storage version 'v0.10.2'". DuckDB runs it, so it is let through.
+    ///   storage version 'v0.10.2'". DuckDB would run it, but its tree
+    ///   cannot be read, so since #322 it is refused ([`UNINSPECTABLE`]).
     /// - Every other `SELECT` tried serializes, DuckDB's own syntax
     ///   included, with no `error_type`. So does SQL that holds no
     ///   statement, with none listed.
@@ -2850,16 +3240,17 @@ mod tests {
             ("SELECT list_transform([x], v -> v + 1) FROM t", None, None),
             ("SELECT COLUMNS('x') FROM t", None, None),
             ("SUMMARIZE t", None, None),
-            // `SELECT`s that the serializer cannot write, but DuckDB runs.
+            // `SELECT`s that the serializer cannot write: DuckDB would run
+            // them, but what they read cannot be checked (#322).
             (
                 "SELECT * FROM t PIVOT (sum(x) FOR y IN (CAST(1 + 1 AS INTEGER), 1))",
                 Some("serialization"),
-                None,
+                Some(UNSERIALIZABLE_PIVOT),
             ),
             (
                 "SELECT (SELECT \"2\" FROM t PIVOT (sum(x) FOR y IN (CAST(1 + 1 AS INTEGER))))",
                 Some("serialization"),
-                None,
+                Some(UNSERIALIZABLE_PIVOT),
             ),
         ] {
             let kind: Option<String> = parser
@@ -2871,7 +3262,7 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(kind.as_deref(), error_type, "{sql}");
-            match (one_select(&parser, sql, 0), refusal) {
+            match (one_select(&parser, sql, 0, &["t", "u"]), refusal) {
                 (Ok(()), None) => {
                     let mut stmt = tables.prepare(sql).unwrap();
                     assert!(stmt.query([]).unwrap().next().unwrap().is_some(), "{sql}");
@@ -2887,34 +3278,38 @@ mod tests {
                 (result, _) => panic!("{sql}: {result:?}"),
             }
         }
-        // Style SQL with such a `SELECT` draws, where it used to be refused
-        // as more than one statement.
+        // Style SQL with such a `SELECT` is refused before anything runs
+        // (#322): what it reads cannot be seen, and it could read a file.
         let Some((db, _tmp)) = squares() else {
             return;
         };
-        let pivot = "(SELECT CASE WHEN \"2\" = 1 THEN '#ff0000' END \
-                     FROM (SELECT 1 AS x, 2 AS y) PIVOT (sum(x) FOR y IN (CAST(1 + 1 AS INTEGER))))";
-        let q = compile(
-            &fill_rule(sql(pivot), 1.0.into(), None),
-            &SQUARES,
-            &params("EPSG:3857"),
-        );
-        let rows = db.query_styled(&q).unwrap();
-        assert_eq!(rows.len(), 2);
-        assert!(
-            rows.iter()
-                .all(|r| r.values[0] == Some(SlotValue::Text("#ff0000".into()))),
-            "{rows:?}"
-        );
+        for from in ["(SELECT 1 AS x, 2 AS y)", "read_csv('/etc/passwd')"] {
+            let pivot = format!(
+                "(SELECT CASE WHEN \"2\" = 1 THEN '#ff0000' END \
+                 FROM {from} PIVOT (sum(x) FOR y IN (CAST(1 + 1 AS INTEGER))))"
+            );
+            let q = compile(
+                &fill_rule(sql(&pivot), 1.0.into(), None),
+                &SQUARES,
+                &params("EPSG:3857"),
+            );
+            let (result, statements) = db.statements_run_by(|| db.query_styled(&q)).unwrap();
+            let Err(DataError::Db(e)) = result else {
+                panic!("{from}: {result:?}");
+            };
+            assert!(e.to_string().starts_with(UNINSPECTABLE), "{from}: {e}");
+            assert!(statements.is_empty(), "{statements:?}");
+        }
     }
 
     /// [`verdict`] lets one statement through only when the serializer
-    /// wrote it or reported `serialization`: a class it was not decided for,
+    /// wrote it; `serialization` is refused since #322 ([`UNINSPECTABLE`]),
+    /// and a class it was not decided for,
     /// which DuckDB 1.5.6 does not report for one statement, is refused in
     /// DuckDB's words, on one line. More than one statement stays "Multiple
     /// statements provided" whatever the class.
     #[test]
-    fn single_statement_verdicts_let_through_only_serialization() {
+    fn single_statement_verdicts_let_through_only_serialized_selects() {
         let refused =
             |statements, error_type, message| match verdict(statements, error_type, message) {
                 Err(DataError::Db(e)) => Some(e),
@@ -2922,7 +3317,12 @@ mod tests {
                 Err(e) => panic!("{e:?}"),
             };
         assert!(refused(1, None, "").is_none());
-        assert!(refused(1, Some("serialization"), "Cannot serialize").is_none());
+        assert_eq!(
+            refused(1, Some("serialization"), "Cannot serialize")
+                .map(|e| e.to_string())
+                .as_deref(),
+            Some(format!("{UNINSPECTABLE}: Serialization Error: Cannot serialize").as_str())
+        );
         for (error_type, message, words) in [
             (
                 "internal",
@@ -3214,12 +3614,13 @@ mod tests {
             for name in names {
                 let path = dir.join(format!("{name}.geojson"));
                 db.import_vector(&path, name).unwrap();
-                let meta = db
-                    .query_json(&format!(
+                let meta = unguarded_json(
+                    &db,
+                    &format!(
                         "SELECT layers[1].fields AS fields FROM ST_Read_Meta({})",
                         quote_literal(&path.to_string_lossy())
-                    ))
-                    .unwrap();
+                    ),
+                );
                 let meta: serde_json::Value = serde_json::from_str(&meta[0]).unwrap();
                 let fields: Vec<(String, String)> = meta["fields"]
                     .as_array()
@@ -4741,12 +5142,24 @@ mod tests {
         Some((db, tmp))
     }
 
+    /// What `query_json` returned before #322 bounded it to the project's
+    /// tables: rows of catalog functions and files, for tests that inspect
+    /// what the engine wrote.
+    fn unguarded_json(db: &Database, sql: &str) -> Vec<String> {
+        db.run(|conn| {
+            let mut stmt = conn.prepare(&format!("SELECT to_json(q) FROM ({sql}) q"))?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            rows.collect()
+        })
+        .unwrap()
+    }
+
     fn table_names(db: &Database) -> Vec<String> {
-        db.query_json(
+        unguarded_json(
+            db,
             "SELECT table_name FROM duckdb_tables() \
              WHERE database_name = current_database() ORDER BY table_name",
         )
-        .unwrap()
         .iter()
         .map(|row| {
             let v: serde_json::Value = serde_json::from_str(row).unwrap();

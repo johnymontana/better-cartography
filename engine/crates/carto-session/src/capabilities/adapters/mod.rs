@@ -10,10 +10,12 @@ mod document;
 mod eval;
 mod layer;
 mod meta;
+mod policy;
 
 pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     document::HANDLERS,
     eval::HANDLERS,
     layer::HANDLERS,
     meta::HANDLERS,
+    policy::HANDLERS,
 ];

@@ -4,6 +4,7 @@
 //! record mirrors them.
 
 use carto_session::capabilities::{self, registry};
+use carto_session::policy::ScopeGrant;
 use carto_session::{InvokeRequest, Outcome};
 
 use crate::{Engine, EngineError};
@@ -53,6 +54,61 @@ impl Engine {
                 Err(invalid) => invalid,
             };
         Ok(Outcome::to_json(&outcome))
+    }
+}
+
+/// The policy (#322) through the FFI: a whole request (with the approval
+/// the user granted), and the host's side of approvals. Only the host calls
+/// the approval functions, from the user's own act in the approval sheet
+/// (#504/#45); the agent's tools never reach them.
+#[uniffi::export]
+impl Engine {
+    /// Run one request given as JSON text, `{"operation_id": …,
+    /// "arguments": {…}, "expected_revision"?: n, "idempotency_key"?: "…",
+    /// "approval_id"?: "…"}`, and return its outcome as JSON, as
+    /// [`invoke`](Self::invoke) does; text that is not such a request is a
+    /// `validation_error` outcome.
+    pub fn invoke_request(&self, request_json: String) -> Result<String, EngineError> {
+        let outcome = match InvokeRequest::from_request_json(&request_json) {
+            Ok(request) => self.with(|s| Ok(s.invoke(request)))?,
+            Err(invalid) => invalid,
+        };
+        Ok(Outcome::to_json(&outcome))
+    }
+
+    /// The calls waiting for the user's approval, oldest first, as a JSON
+    /// array of `PendingApproval` (`approval_id`, `operation_id`, `effect`,
+    /// `reason_code`, `targets`, `destination`, `estimated_bytes`,
+    /// `revision`, `summary`).
+    pub fn pending_approvals_json(&self) -> String {
+        let pending = self.with_infallible(|s| s.pending_approvals());
+        serde_json::to_string(&pending).unwrap_or_else(|_| "[]".into())
+    }
+
+    /// Grant the staged call `approval_id` because the user approved it;
+    /// returns its `PendingApproval` as JSON. Fails when no such call is
+    /// waiting or the document changed since it was staged.
+    pub fn grant_approval(&self, approval_id: String) -> Result<String, EngineError> {
+        let granted = self
+            .with(|s| Ok(s.grant_approval(&approval_id)))?
+            .map_err(|e| EngineError::Failed(e.to_string()))?;
+        serde_json::to_string(&granted).map_err(|e| EngineError::Failed(e.to_string()))
+    }
+
+    /// The user declined or cancelled `approval_id`: it can no longer run.
+    /// `false` when nothing was waiting or granted under it.
+    pub fn revoke_approval(&self, approval_id: String) -> bool {
+        self.with_infallible(|s| s.revoke_approval(&approval_id))
+    }
+
+    /// Let the exact calls a `ScopeGrant` (JSON: `operations`, `targets`,
+    /// `effects`, `max_bytes`, `revision`) covers run without staging, from
+    /// the user's own request. Fails on JSON that is not a `ScopeGrant`.
+    pub fn grant_scope_json(&self, scope_json: String) -> Result<(), EngineError> {
+        let scope: ScopeGrant = serde_json::from_str(&scope_json)
+            .map_err(|e| EngineError::Failed(format!("not a scope grant: {e}")))?;
+        self.with_infallible(|s| s.grant_scope(scope));
+        Ok(())
     }
 }
 
@@ -267,5 +323,69 @@ mod tests {
             )
             .unwrap();
         assert_eq!(empty, plain);
+    }
+
+    /// The host's approval path (#322): a protection change is staged,
+    /// listed, granted by the host and run once through `invoke_request`.
+    #[test]
+    fn approvals_are_staged_granted_and_used_through_the_ffi() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("square.geojson");
+        std::fs::write(
+            &path,
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
+            "geometry":{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1],[0,0]]]}}]}"#,
+        )
+        .unwrap();
+        let engine = Engine::new();
+        let layer = engine
+            .import_vector(path.to_string_lossy().into(), None)
+            .unwrap();
+        let request = json!({
+            "operation_id": "layer.lock.set",
+            "arguments": {"layer_id": layer.id, "locked": true},
+        });
+        let staged = outcome(&engine.invoke_request(request.to_string()).unwrap());
+        assert_eq!(staged["outcome"], "needs_approval", "{staged}");
+        assert_eq!(staged["scope"], "layer.lock.set");
+        let id = staged["approval_id"].as_str().unwrap().to_string();
+        assert_eq!(id.len(), 64);
+        let pending: Value = serde_json::from_str(&engine.pending_approvals_json()).unwrap();
+        assert_eq!(pending[0]["approval_id"], id.as_str());
+        assert_eq!(pending[0]["reason_code"], "policy.protection_change");
+        assert!(!engine.list_layers()[0].locked, "nothing ran");
+        // A forged id is no grant.
+        assert!(engine.grant_approval("forged".into()).is_err());
+        let granted: Value =
+            serde_json::from_str(&engine.grant_approval(id.clone()).unwrap()).unwrap();
+        assert_eq!(granted["operation_id"], "layer.lock.set");
+        let mut approved = request.clone();
+        approved["approval_id"] = json!(id);
+        let done = outcome(&engine.invoke_request(approved.to_string()).unwrap());
+        assert_eq!(done["outcome"], "success", "{done}");
+        assert!(engine.list_layers()[0].locked);
+        // Used once.
+        assert!(!engine.revoke_approval(id.clone()));
+        let again = outcome(&engine.invoke_request(approved.to_string()).unwrap());
+        assert_eq!(again["reason_code"], "policy.approval_unknown");
+        // A scope grant from JSON; bad JSON is an error.
+        assert!(engine.grant_scope_json("{}".into()).is_err());
+        let scope = json!({
+            "operations": ["layer.lock.set"],
+            "targets": [layer.id],
+            "effects": ["reversible_edit"],
+            "max_bytes": null,
+            "revision": engine.revision(),
+        });
+        engine.grant_scope_json(scope.to_string()).unwrap();
+        let unlock = json!({
+            "operation_id": "layer.lock.set",
+            "arguments": {"layer_id": layer.id, "locked": false},
+        });
+        let done = outcome(&engine.invoke_request(unlock.to_string()).unwrap());
+        assert_eq!(done["outcome"], "success", "{done}");
+        // Text that is not a request is a validation error.
+        let bad = outcome(&engine.invoke_request("{\"arguments\": {}}".into()).unwrap());
+        assert_eq!(bad["errors"][0]["code"], "invalid_json");
     }
 }

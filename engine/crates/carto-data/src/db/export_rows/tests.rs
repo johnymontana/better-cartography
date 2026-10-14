@@ -22,6 +22,7 @@ fn query(sql: String) -> CompiledQuery {
         params: Vec::new(),
         slots: Vec::new(),
         repair_sql: None,
+        tables: Vec::new(),
     }
 }
 fn line(points: usize) -> String {

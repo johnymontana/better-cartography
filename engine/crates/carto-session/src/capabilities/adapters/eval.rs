@@ -146,7 +146,10 @@ mod tests {
         });
         let args = json!({"recipe": recipe, "out": package, "root": root.path()});
         conformance::assert_reads_every_argument(&mut s, "agent.eval_fixture.run", args.clone());
-        let outcome = s.invoke(InvokeRequest::new("agent.eval_fixture.run", args));
+        let outcome = conformance::invoke_approved(
+            &mut s,
+            InvokeRequest::new("agent.eval_fixture.run", args),
+        );
         let Outcome::Success {
             revision, result, ..
         } = outcome
@@ -164,10 +167,13 @@ mod tests {
         assert_eq!(opened.project().name, "Empty");
         assert_eq!(opened.crs(), "EPSG:3857");
         // A path that is not a package is refused, not replaced.
-        let refused = s.invoke(InvokeRequest::new(
-            "agent.eval_fixture.run",
-            json!({"recipe": recipe, "out": out.path()}),
-        ));
+        let refused = conformance::invoke_approved(
+            &mut s,
+            InvokeRequest::new(
+                "agent.eval_fixture.run",
+                json!({"recipe": recipe, "out": out.path()}),
+            ),
+        );
         assert!(
             matches!(refused, Outcome::Failed { ref message } if message.contains("not a package")),
             "{}",

@@ -232,6 +232,52 @@ existing SQL guards in `carto-data/src/db.rs` (single-statement `SELECT`,
 `enable_external_access(false)`, scoped write transactions) are reused, not
 duplicated.
 
+**Amended 2026-10-13 (#322).** The policy service is `carto_session::policy`,
+enforced at the one gate in `Session::dispatch` (after argument validation, before
+the `Database` prerequisite and `check_revision`); adapters, Swift and the CLI hold no
+policy. Rules by class (`policy::rule_for`): `inspect`, `host_mediated` and
+`reversible_edit` run as asked; a protection change (`layer.lock.set`,
+`host.terrain_authoring.set`, `policy::PROTECTION_ROWS`, until #519 adds
+`UserConsent` to them) is `policy.protection_change`; `download` or any row with
+`Prerequisite::Network` is `policy.download` (destination the `Url` argument,
+`estimated_bytes` from `Unit::Bytes` arguments); `staged_destructive_edit` is
+`policy.staged_destructive_edit`; `file_overwrite` is `policy.file_overwrite`
+(destination the `Path` argument); `settings_change` runs as asked when its verb is
+`cancel`, `retry` or `toggle` or its object is `selection`, else
+`policy.settings_change`; any other row needing `UserConsent` is
+`policy.user_consent`. `capability.registry.run` is classified by the row it
+dispatches, inside that dispatch. A call that needs approval ends in
+`needs_approval` and is staged (at most 32, oldest dropped); its `approval_id` is
+the lowercase hex SHA-256 (64 characters) of `operation_id`, the canonical
+arguments (keys sorted recursively, no whitespace, integral floats as integers),
+the sorted targets (every `LayerId`, `FeatureId`, `NodeId`, `PresetId`, `Path` and
+`Url` argument) and the expected revision (`none`), joined by newlines. Only the
+host grants it, from the user's own act (`Session::grant_approval`,
+`Engine.grant_approval`), binding the grant to the current revision; the same call
+then carries `InvokeRequest.approval_id` and runs once (consumed by `success`,
+`unchanged` or `job_started`, kept after `failed`/`cancelled` at the same
+revision). Refusals are `denied` with `policy.approval_unknown` (not granted),
+`policy.approval_mismatch` (granted for another call) or `policy.approval_stale`
+(a commit since the grant); any presented `approval_id`, on any row, must be a
+grant. A `ScopeGrant` (exact operations, targets, effects, `max_bytes`, revision)
+lets exactly its calls run without staging; only #329/#45 (from the user's
+message), the CLI and #331 create one. Approvals live in session memory only.
+`capability.policy.check` (inspect) is "preview this" and returns the `Decision`;
+"apply this" is `invoke`; "discuss this" calls nothing. `policy::Untrusted<T>`
+(`{"untrusted": true, "provenance": {...}, "content": …}`) marks tool results,
+imported data and skill text as data; no text path authorises anything. The SQL
+boundary is `carto-data`'s `one_select(parser, sql, params, tables)`: one
+`json_serialize_sql` round trip, exactly one `SELECT`, the parameter count, and in
+the serialized tree no `TABLE_FUNCTION` outside `READ_TABLE_FUNCTIONS` (`range`,
+`generate_series`, `unnest`, `duckdb_tables`, `duckdb_columns`, `duckdb_indexes`)
+and no `BASE_TABLE` outside the caller's tables or the statement's CTEs in scope
+(so `read_csv`, `read_text`, `ST_Read`, `glob`, `query`, a replacement scan of a
+path or URL and another catalog are refused), and a `SELECT` the serializer cannot
+write is refused rather than let through. `enable_external_access` stays enabled on
+the project connection (`import_vector`'s `ST_Read`, saving's `COPY FROM
+DATABASE`), since it is global and one-way; those paths are behind `FileRead`,
+`FileWrite` and `Download` rows, which the policy stages.
+
 ### Document revision contract (#496)
 
 Implemented by [#496](https://github.com/johnymontana/better-cartography/issues/496);

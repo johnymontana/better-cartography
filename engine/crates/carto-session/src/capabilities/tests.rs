@@ -66,6 +66,47 @@ const EXCLUDED: &[(&str, &str)] = &[
         "Session.jobs",
         "the registry handle FFI job objects capture to register when they run (#497)",
     ),
+    (
+        "Session.pending_approvals",
+        "authorization is granted by the host from the user's own act; an agent never calls \
+         it (#322: the approval sheet lists the staged calls)",
+    ),
+    (
+        "Session.grant_approval",
+        "authorization is granted by the host from the user's own act; an agent never calls it",
+    ),
+    (
+        "Session.revoke_approval",
+        "authorization is granted by the host from the user's own act; an agent never calls \
+         it (the user declining or cancelling a staged call)",
+    ),
+    (
+        "Session.grant_scope",
+        "authorization is granted by the host from the user's own act; an agent never calls \
+         it (#329/#45 from the user's message, the CLI and #331 from a flag or script step)",
+    ),
+    (
+        "Session.revoke_scopes",
+        "authorization is granted by the host from the user's own act; an agent never calls it",
+    ),
+    (
+        "canonical_json",
+        "the approval id's canonical form (#322 policy), a helper of approval binding, not \
+         a user operation",
+    ),
+    (
+        "rule_for",
+        "the policy's classification of a row (#322); capability.policy.check reports it",
+    ),
+    (
+        "targets_of",
+        "the targets an approval binds (#322 policy); capability.policy.check reports them",
+    ),
+    (
+        "untrusted",
+        "marks tool results, imported data and skill text as data for the model (#322, \
+         consumed by #502/#46/#323); not a user operation",
+    ),
 ];
 
 fn crate_dir() -> PathBuf {

@@ -473,6 +473,65 @@
       }
     },
     {
+      "id": "capability.policy.check",
+      "version": 1,
+      "domain": "capability",
+      "kind": "inspect",
+      "summary": "What the policy (#322) decides for one call without running it (preview this; running it is invoke, discussing it calls nothing): allow, needs_approval with the approval id the user must grant (the call is staged for the host to show), or deny. capability.registry.run is decided by the row it dispatches.",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "An operation id."
+        },
+        {
+          "name": "arguments",
+          "type": "object",
+          "shape": "the row's arguments as a JSON object",
+          "unit": "none",
+          "required": true,
+          "doc": "The call's arguments."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": false,
+          "doc": "The document revision the call would be built against; part of what an approval binds."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "A decision: {decision: allow}, {decision: needs_approval, approval_id (64 lowercase hex, the SHA-256 of the call), effect, reason_code (policy.<rule>), targets, destination (the path or URL, or null), estimated_bytes (or null)} or {decision: deny, reason_code}."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#322",
+      "tests": [
+        "capability_policy_check_previews_without_running",
+        "staged_edit_runs_once_after_grant_and_never_after_decline",
+        "approval_is_bound_to_the_exact_call",
+        "registry_run_is_gated_by_the_inner_row"
+      ],
+      "bindings": {
+        "session": [
+          "Session.policy_check"
+        ],
+        "ffi": [],
+        "cli": [
+          "capability check"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "capability.registry.describe",
       "version": 1,
       "domain": "capability",
@@ -640,7 +699,8 @@
           "Session.invoke"
         ],
         "ffi": [
-          "Engine.invoke"
+          "Engine.invoke",
+          "Engine.invoke_request"
         ],
         "cli": [
           "capability invoke"
@@ -4030,8 +4090,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -4039,8 +4098,10 @@
       ],
       "cancellable": false,
       "undoable": true,
-      "owner": "#326",
+      "owner": "#322",
       "tests": [
+        "layer_lock_set_matches_session_once_approved",
+        "protection_change_needs_approval_and_locks_hold",
         "locked_layers_can_be_shown_hidden_and_unlocked_only",
         "stale_and_locked_destinations_reject_without_adopting_assets",
         "invalid_edits_locks_and_noop_preserve_complete_state_and_redo"

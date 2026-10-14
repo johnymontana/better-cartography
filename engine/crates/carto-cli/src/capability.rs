@@ -1,13 +1,14 @@
-//! `carto capability list|describe|invoke` (#43, ADR 0012): the capability
-//! registry and its one typed entry, as the agent reaches them through
-//! `Engine.invoke`.
+//! `carto capability list|describe|invoke|check` (#43, #322, ADR 0012): the
+//! capability registry, its one typed entry as the agent reaches it through
+//! `Engine.invoke`, and the policy's decision for a call.
 
 use std::io::Read;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use carto_session::capabilities::registry;
-use carto_session::{InvokeRequest, Outcome};
+use carto_session::policy::Decision;
+use carto_session::{InvokeRequest, Outcome, Session};
 use clap::Subcommand;
 
 use crate::{open_cli_session, save_cli_session};
@@ -51,7 +52,79 @@ pub enum CapabilityAction {
         /// engine unchanged; rows that start no job ignore it.
         #[arg(long)]
         idempotency_key: Option<String>,
+        /// Approve the call: the `approval_id` a `needs_approval` outcome
+        /// (or `carto capability check`) printed for exactly this call. It
+        /// runs only when the id is that of this call now (#322).
+        #[arg(long = "approval")]
+        approval: Option<String>,
     },
+    /// Print what the policy (#322) decides for one call without running it
+    /// (`capability.policy.check`): `{"decision": "allow"}`,
+    /// `{"decision": "needs_approval", "approval_id": …}` or
+    /// `{"decision": "deny", …}`; another outcome line when the call is
+    /// unknown, unavailable or invalid (exit status 1).
+    Check {
+        package: PathBuf,
+        id: String,
+        /// The arguments as a JSON object, or `-` to read them from stdin.
+        #[arg(long, default_value = "{}", allow_hyphen_values = true)]
+        args: String,
+        /// The revision the call would be built against.
+        #[arg(long)]
+        expected_revision: Option<u64>,
+    },
+}
+
+/// `--args`: the text, or stdin for `-`.
+fn arguments_text(args: String) -> Result<String> {
+    if args == "-" {
+        let mut text = String::new();
+        std::io::stdin()
+            .read_to_string(&mut text)
+            .context("reading the arguments from stdin")?;
+        Ok(text)
+    } else {
+        Ok(args)
+    }
+}
+
+/// Print `line`, and leave with status 1 unless `ok`.
+fn finish(line: &str, ok: bool) {
+    println!("{line}");
+    if !ok {
+        use std::io::Write;
+        std::io::stdout().flush().ok();
+        std::process::exit(1);
+    }
+}
+
+/// Run `request` in `s`; with `approval`, as the user approving it: the
+/// call is staged as the policy would stage it, and granted only when
+/// `approval` is the id it was staged under, so a typed id approves exactly
+/// the call it was printed for and nothing else.
+fn invoke_approved(
+    s: &mut Session,
+    mut request: InvokeRequest,
+    approval: Option<String>,
+) -> Outcome {
+    let Some(approval) = approval else {
+        return s.invoke(request);
+    };
+    match s.policy_check(&request) {
+        Err(outcome) => outcome,
+        Ok(Decision::NeedsApproval { approval_id, .. }) if approval_id == approval => {
+            if let Err(e) = s.grant_approval(&approval_id) {
+                return Outcome::Failed {
+                    message: e.to_string(),
+                };
+            }
+            request.approval_id = Some(approval_id);
+            s.invoke(request)
+        }
+        // Another call than the one approved, or one that needs no
+        // approval: run as without one, which stages or runs it as is.
+        Ok(_) => s.invoke(request),
+    }
 }
 
 pub fn run(action: CapabilityAction, events: bool) -> Result<()> {
@@ -99,16 +172,9 @@ pub fn run(action: CapabilityAction, events: bool) -> Result<()> {
             args,
             expected_revision,
             idempotency_key,
+            approval,
         } => {
-            let text = if args == "-" {
-                let mut text = String::new();
-                std::io::stdin()
-                    .read_to_string(&mut text)
-                    .context("reading the arguments from stdin")?;
-                text
-            } else {
-                args
-            };
+            let text = arguments_text(args)?;
             let request = InvokeRequest::from_json(&id, &text, expected_revision)
                 .map(|r| r.with_idempotency_key(idempotency_key));
             let outcome = match request {
@@ -122,7 +188,7 @@ pub fn run(action: CapabilityAction, events: bool) -> Result<()> {
                     },
                     Ok(mut s) => {
                         let before = s.revision();
-                        let outcome = s.invoke(request);
+                        let outcome = invoke_approved(&mut s, request, approval);
                         // `--events` prints the commit lines before the outcome.
                         if matches!(outcome, Outcome::Success { .. }) && s.revision() != before {
                             match save_cli_session(&mut s, &package, events) {
@@ -137,11 +203,24 @@ pub fn run(action: CapabilityAction, events: bool) -> Result<()> {
                     }
                 },
             };
-            println!("{}", outcome.to_json());
-            if !outcome.is_ok() {
-                use std::io::Write;
-                std::io::stdout().flush().ok();
-                std::process::exit(1);
+            finish(&outcome.to_json(), outcome.is_ok());
+        }
+        CapabilityAction::Check {
+            package,
+            id,
+            args,
+            expected_revision,
+        } => {
+            let text = arguments_text(args)?;
+            let decided = InvokeRequest::from_json(&id, &text, expected_revision).and_then(|r| {
+                let mut s = open_cli_session(&package).map_err(|e| Outcome::Failed {
+                    message: format!("{e:#}"),
+                })?;
+                s.policy_check(&r)
+            });
+            match decided {
+                Ok(decision) => finish(&serde_json::to_string(&decision)?, true),
+                Err(outcome) => finish(&outcome.to_json(), false),
             }
         }
     }

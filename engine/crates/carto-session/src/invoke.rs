@@ -32,6 +32,11 @@ pub struct InvokeRequest {
     /// Passed to #497's job registry as the retry key; ignored by rows
     /// that start no job.
     pub idempotency_key: Option<String>,
+    /// The id of an approval the user granted for exactly this call
+    /// (#322, `policy`): a call that needs approval runs only with it, and
+    /// any call carrying one runs only when it matches a grant.
+    #[serde(default)]
+    pub approval_id: Option<String>,
 }
 
 impl InvokeRequest {
@@ -41,7 +46,45 @@ impl InvokeRequest {
             arguments,
             expected_revision: None,
             idempotency_key: None,
+            approval_id: None,
         }
+    }
+
+    /// A whole request from JSON text: `{"operation_id": …, "arguments":
+    /// {…}, "expected_revision"?: n, "idempotency_key"?: "…",
+    /// "approval_id"?: "…"}` (`Engine.invoke_request`). Text that is not
+    /// such an object is a `validation_error` with code `invalid_json` at
+    /// path `""`; `arguments` defaults to `{}`.
+    pub fn from_request_json(text: &str) -> Result<InvokeRequest, Outcome> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            operation_id: String,
+            #[serde(default)]
+            arguments: Option<Value>,
+            #[serde(default)]
+            expected_revision: Option<u64>,
+            #[serde(default)]
+            idempotency_key: Option<String>,
+            #[serde(default)]
+            approval_id: Option<String>,
+        }
+        let wire: Wire = serde_json::from_str(text).map_err(|e| {
+            Outcome::problem(
+                "",
+                "invalid_json",
+                format!("the request is not a JSON request object: {e}"),
+            )
+        })?;
+        Ok(InvokeRequest {
+            operation_id: wire.operation_id,
+            arguments: wire
+                .arguments
+                .unwrap_or_else(|| Value::Object(Default::default())),
+            expected_revision: wire.expected_revision,
+            idempotency_key: wire.idempotency_key,
+            approval_id: wire.approval_id,
+        })
     }
 
     /// A request from JSON text. Text that is not JSON (including `NaN`,
@@ -64,6 +107,7 @@ impl InvokeRequest {
             arguments,
             expected_revision,
             idempotency_key: None,
+            approval_id: None,
         })
     }
 
@@ -293,44 +337,18 @@ impl Session {
         request: InvokeRequest,
         registry: Registry,
     ) -> (Outcome, Option<registry::Arguments>) {
-        let Some(row) = (registry.row)(&request.operation_id) else {
-            let outcome = Outcome::problem(
-                "/operation_id",
-                "unknown_operation",
-                format!(
-                    "no operation has the id {:?}; capability.registry.list lists them",
-                    request.operation_id
-                ),
-            );
-            return (outcome, None);
+        let (row, mut arguments) = match resolve(&request, registry) {
+            Ok(resolved) => resolved,
+            Err(outcome) => return (outcome, None),
         };
-        let unavailable =
-            |state: &str, owner: Option<&str>, milestone: Option<&str>| Outcome::Unavailable {
-                state: state.into(),
-                owner: owner.map(str::to_string),
-                milestone: milestone.map(str::to_string),
-            };
-        match row.availability {
-            Availability::Implemented => {}
-            Availability::PendingAdapter { owner } => {
-                return (unavailable("pending-adapter", Some(owner), None), None);
-            }
-            Availability::HostOnly => return (unavailable("host-only", None, None), None),
-            Availability::Unavailable { milestone } => {
-                return (unavailable("unavailable", None, Some(milestone)), None);
-            }
-        }
         let Some(handler) = registry::handler(row.id) else {
             let message = format!("{} is implemented but has no handler", row.id);
             return (Outcome::Failed { message }, None);
         };
-        let mut arguments = match registry::validate_in(row, &request.arguments, registry) {
-            Ok(arguments) => arguments,
-            Err(errors) => return (Outcome::validation(errors), None),
-        };
         arguments.set_idempotency_key(request.idempotency_key.clone());
+        arguments.set_approval_id(request.approval_id.clone());
         // #322 policy gate: the one call site.
-        if let Some(refused) = registry::policy_gate(row, &request) {
+        if let Some(refused) = crate::policy::gate(self, row, &request, &arguments) {
             return (refused, Some(arguments));
         }
         // Prerequisites that need no engine call; the others are reported
@@ -366,8 +384,56 @@ impl Session {
                 None => outcome_of_error(row, &request.arguments, e),
             },
         };
+        // A granted approval is used once: by a call that did what was
+        // asked. After `failed` or `cancelled` the same call may retry.
+        if let Some(id) = request.approval_id.as_deref()
+            && matches!(
+                outcome,
+                Outcome::Success { .. } | Outcome::Unchanged { .. } | Outcome::JobStarted { .. }
+            )
+        {
+            self.approvals.consume(id);
+        }
         (outcome, Some(arguments))
     }
+}
+
+/// The row of `request` and its validated arguments, or the outcome that
+/// ends the call first: an unknown id, a row that is not `implemented`
+/// (`unavailable` with its state), or arguments the row's schema refuses.
+pub(crate) fn resolve(
+    request: &InvokeRequest,
+    registry: Registry,
+) -> Result<(&'static Capability, registry::Arguments), Outcome> {
+    let Some(row) = (registry.row)(&request.operation_id) else {
+        return Err(Outcome::problem(
+            "/operation_id",
+            "unknown_operation",
+            format!(
+                "no operation has the id {:?}; capability.registry.list lists them",
+                request.operation_id
+            ),
+        ));
+    };
+    let unavailable =
+        |state: &str, owner: Option<&str>, milestone: Option<&str>| Outcome::Unavailable {
+            state: state.into(),
+            owner: owner.map(str::to_string),
+            milestone: milestone.map(str::to_string),
+        };
+    match row.availability {
+        Availability::Implemented => {}
+        Availability::PendingAdapter { owner } => {
+            return Err(unavailable("pending-adapter", Some(owner), None));
+        }
+        Availability::HostOnly => return Err(unavailable("host-only", None, None)),
+        Availability::Unavailable { milestone } => {
+            return Err(unavailable("unavailable", None, Some(milestone)));
+        }
+    }
+    let arguments =
+        registry::validate_in(row, &request.arguments, registry).map_err(Outcome::validation)?;
+    Ok((row, arguments))
 }
 
 #[cfg(test)]
@@ -622,10 +688,18 @@ mod tests {
                 total: None
             }
         );
+        // A staged destructive edit is held by the policy (#322), under the
+        // hash of exactly this call.
+        let staged = crate::policy::ApprovalBinding::of(
+            fake::find("agent.fake_approval.set").unwrap(),
+            &InvokeRequest::new("agent.fake_approval.set", json!({})),
+        )
+        .id();
+        assert_eq!(staged.len(), 64);
         assert_eq!(
             call(&mut s, "agent.fake_approval.set", json!({})),
             Outcome::NeedsApproval {
-                approval_id: fake::APPROVAL_ID.into(),
+                approval_id: staged,
                 effect: Effect::StagedDestructiveEdit,
                 scope: "agent.fake_approval.set".into()
             }

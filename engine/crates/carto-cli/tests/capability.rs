@@ -300,3 +300,131 @@ fn invoke_accepts_an_idempotency_key() {
     assert_eq!(outcome[0]["outcome"], "success");
     assert_eq!(outcome[0]["result"], 0);
 }
+
+/// A protection change needs the user's approval (#322): `invoke` prints
+/// `needs_approval` (exit 1) and saves nothing; `check` previews the same
+/// id; `--approval <id>` runs exactly that call and saves the package.
+#[test]
+fn approval_runs_exactly_the_staged_call_and_saves() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("Policy.bcarto");
+    let package = package.to_str().unwrap();
+    let square = dir.path().join("square.geojson");
+    std::fs::write(
+        &square,
+        r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
+        "geometry":{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1],[0,0]]]}}]}"#,
+    )
+    .unwrap();
+    ok(&carto(&["new", package, "--name", "Policy"], None));
+    ok(&carto(&["add", package, square.to_str().unwrap()], None));
+    let tree = ok(&carto(
+        &["capability", "invoke", package, "layer.tree.list"],
+        None,
+    ))
+    .clone();
+    let layer = lines(&tree)[0]["result"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let locked = |output: &Output| lines(output)[0]["result"][0]["locked"].clone();
+    let args = format!(r#"{{"layer_id":"{layer}","locked":true}}"#);
+
+    let check = ok(&carto(
+        &[
+            "capability",
+            "check",
+            package,
+            "layer.lock.set",
+            "--args",
+            &args,
+        ],
+        None,
+    ))
+    .clone();
+    let decision = &lines(&check)[0];
+    assert_eq!(decision["decision"], "needs_approval", "{decision}");
+    assert_eq!(decision["reason_code"], "policy.protection_change");
+    let id = decision["approval_id"].as_str().unwrap().to_string();
+    assert_eq!(id.len(), 64);
+
+    let staged = carto(
+        &[
+            "capability",
+            "invoke",
+            package,
+            "layer.lock.set",
+            "--args",
+            &args,
+        ],
+        None,
+    );
+    assert_eq!(staged.status.code(), Some(1));
+    let outcome = &lines(&staged)[0];
+    assert_eq!(outcome["outcome"], "needs_approval", "{outcome}");
+    assert_eq!(outcome["approval_id"], id.as_str());
+    let tree = ok(&carto(
+        &["capability", "invoke", package, "layer.tree.list"],
+        None,
+    ))
+    .clone();
+    assert_eq!(locked(&tree), false, "nothing was saved");
+
+    // An id for another call approves nothing.
+    let other = format!(r#"{{"layer_id":"{layer}","locked":false}}"#);
+    let refused = carto(
+        &[
+            "capability",
+            "invoke",
+            package,
+            "layer.lock.set",
+            "--args",
+            &other,
+            "--approval",
+            &id,
+        ],
+        None,
+    );
+    assert_eq!(refused.status.code(), Some(1));
+    assert_eq!(lines(&refused)[0]["outcome"], "needs_approval");
+    assert_ne!(lines(&refused)[0]["approval_id"], id.as_str());
+
+    let approved = ok(&carto(
+        &[
+            "capability",
+            "invoke",
+            package,
+            "layer.lock.set",
+            "--args",
+            &args,
+            "--approval",
+            &id,
+        ],
+        None,
+    ))
+    .clone();
+    assert_eq!(
+        lines(&approved)[0]["outcome"],
+        "success",
+        "{:?}",
+        lines(&approved)
+    );
+    let tree = ok(&carto(
+        &["capability", "invoke", package, "layer.tree.list"],
+        None,
+    ))
+    .clone();
+    assert_eq!(locked(&tree), true, "the package was saved");
+
+    // A read is allowed as asked.
+    let check = ok(&carto(
+        &["capability", "check", package, "layer.tree.list"],
+        None,
+    ))
+    .clone();
+    assert_eq!(lines(&check)[0], serde_json::json!({"decision": "allow"}));
+    // An unknown operation is its outcome line, exit 1.
+    let unknown = carto(&["capability", "check", package, "nope.nope.get"], None);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert_eq!(lines(&unknown)[0]["outcome"], "validation_error");
+}

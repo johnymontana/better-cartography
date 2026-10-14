@@ -51,6 +51,7 @@ fn run(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let request = InvokeRequest {
         expected_revision,
         idempotency_key: args.idempotency_key().map(str::to_string),
+        approval_id: args.approval_id().map(str::to_string),
         ..InvokeRequest::new(id, arguments)
     };
     Ok(Reply::Outcome(s.dispatch(request, args.registry).0))

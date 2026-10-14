@@ -1,0 +1,675 @@
+//! The policy service (#322, ADR 0012 "Effect classes"): which validated
+//! calls may run as asked, which need the user's approval first, and how an
+//! approval is bound to exactly the call it approves.
+//!
+//! There is one implementation and one call site: [`gate`], which
+//! [`Session::invoke`] runs after validating a call's arguments and before
+//! its prerequisites, revision check and handler. The app, the CLI, the
+//! headless runner (#331) and `capability.registry.run` all reach rows
+//! through `invoke`, so they share it; adapters, Swift and the CLI hold no
+//! policy of their own. Swift only shows the approval sheet and OS consent
+//! (#504/#45) and reports the user's answer through [`Session::grant_approval`]
+//! or [`Session::revoke_approval`].
+//!
+//! # Rules
+//!
+//! A row is classed by its manifest columns ([`rule_for`]): reads,
+//! host-mediated flows and reversible edits run without approval, since a
+//! clear request authorises its concrete scope and every such edit is one
+//! undo step. A protection change (locking or unlocking, terrain authoring
+//! permission: [`PROTECTION_ROWS`]) and a row needing user consent need an
+//! explicit user decision; a staged destructive edit, a file overwrite, a
+//! download (or any row contacting the network) and a settings change other
+//! than cancel, retry, toggle or the selection are staged for approval.
+//!
+//! # Approval
+//!
+//! A call that needs approval ends in `needs_approval` with an id that is
+//! the SHA-256 of the call ([`ApprovalBinding`]): its operation id,
+//! canonical arguments, targets and expected revision. The call is staged
+//! ([`Session::pending_approvals`]); nothing of it runs. The host shows it,
+//! and only the user's own act grants it ([`Session::grant_approval`]),
+//! which also binds the grant to the project revision at that moment. The
+//! same call then carries `approval_id` and runs once; any change to its
+//! arguments, targets or expected revision is another id
+//! (`policy.approval_mismatch`), a commit in between makes the grant stale
+//! (`policy.approval_stale`), and an id nobody granted is
+//! `policy.approval_unknown`. A grant is consumed by a `success`,
+//! `unchanged` or `job_started`; after `failed` or `cancelled` at the same
+//! revision the same call may retry with it, and it can never broaden,
+//! since the id binds the payload. A [`ScopeGrant`] lets several exact calls
+//! run without staging, for exactly its operations and targets.
+//!
+//! Approvals live in session memory only: they are never written to
+//! `project.json`, never survive reopening, and any revision change
+//! invalidates them. Locked layers stay the engine's to refuse
+//! (`prerequisite.unlocked`): the policy never unlocks, and unlocking is
+//! itself a protection change needing approval.
+//!
+//! # Untrusted content
+//!
+//! Text that did not come from the user (tool results, imported attributes,
+//! skills, model output) is data: [`Untrusted`] marks it with its
+//! [`Provenance`] before it reaches the model (#502, #46, #323). No text
+//! path authorises anything: the only channels are [`Session::grant_approval`],
+//! [`Session::grant_scope`] and an `approval_id` that matches a grant.
+
+use std::collections::VecDeque;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::Session;
+use crate::capabilities::registry::{self, Registry};
+use crate::capabilities::{Capability, EFFECT_OF_TARGET, Effect, Prerequisite, Unit, ValueType};
+use crate::invoke::{InvokeRequest, Outcome};
+
+/// Rows that change what is protected: locking or unlocking a layer and the
+/// terrain authoring permission. They need the user's explicit decision
+/// whatever their effect, so that a lock is never worked around by an
+/// automatic unlock. The rule also reads `Prerequisite::UserConsent`, which
+/// #519 adds to these rows; until then this list is what classes them.
+pub const PROTECTION_ROWS: &[&str] = &["layer.lock.set", "host.terrain_authoring.set"];
+
+/// At most this many calls wait for approval; staging another drops the
+/// oldest.
+pub const MAX_PENDING: usize = 32;
+
+/// `settings_change` verbs that run without approval: they stop or repeat
+/// work the user started, or flip a view the user sees.
+const FREE_SETTINGS_VERBS: &[&str] = &["cancel", "retry", "toggle"];
+
+/// JSON with every object's keys sorted, recursively, and no whitespace:
+/// the form an approval id hashes. Integral floats are already integers
+/// when arguments come through validation (`validate_in`).
+pub fn canonical_json(value: &Value) -> String {
+    fn sorted(value: &Value) -> Value {
+        match value {
+            Value::Object(map) => {
+                let mut keys: Vec<&String> = map.keys().collect();
+                keys.sort();
+                let mut out = Map::new();
+                for k in keys {
+                    out.insert(k.clone(), sorted(&map[k]));
+                }
+                Value::Object(out)
+            }
+            Value::Array(items) => Value::Array(items.iter().map(sorted).collect()),
+            other => other.clone(),
+        }
+    }
+    serde_json::to_string(&sorted(value)).unwrap_or_default()
+}
+
+/// What an approval is bound to: one exact call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalBinding {
+    pub operation_id: String,
+    pub canonical_arguments: String,
+    pub targets: Vec<String>,
+    pub expected_revision: Option<u64>,
+}
+
+impl ApprovalBinding {
+    /// The binding of `request` to `row`: its arguments as validation
+    /// normalises them (as is when they do not validate, which never
+    /// reaches a grant), canonical, and their targets.
+    pub fn of(row: &'static Capability, request: &InvokeRequest) -> ApprovalBinding {
+        let arguments = registry::validate_in(row, &request.arguments, Registry::PRODUCTION)
+            .map(|a| Value::Object(a.values().clone()))
+            .unwrap_or_else(|_| request.arguments.clone());
+        ApprovalBinding::from_values(row, &arguments, request.expected_revision)
+    }
+
+    fn from_values(
+        row: &Capability,
+        arguments: &Value,
+        expected_revision: Option<u64>,
+    ) -> ApprovalBinding {
+        ApprovalBinding {
+            operation_id: row.id.to_string(),
+            canonical_arguments: canonical_json(arguments),
+            targets: targets_of(row, arguments),
+            expected_revision,
+        }
+    }
+
+    /// Lowercase hex SHA-256 (64 characters) of `operation_id`,
+    /// `canonical_arguments`, each target and the expected revision (`none`
+    /// without one), joined by newlines.
+    pub fn id(&self) -> String {
+        let mut text = format!("{}\n{}\n", self.operation_id, self.canonical_arguments);
+        text.push_str(&self.targets.join("\n"));
+        text.push('\n');
+        text.push_str(
+            &self
+                .expected_revision
+                .map_or_else(|| "none".to_string(), |r| r.to_string()),
+        );
+        Sha256::digest(text.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+}
+
+fn is_target(value: &ValueType) -> bool {
+    match value {
+        ValueType::LayerId
+        | ValueType::FeatureId
+        | ValueType::NodeId
+        | ValueType::PresetId
+        | ValueType::Path
+        | ValueType::Url => true,
+        ValueType::Array { of } => is_target(of),
+        _ => false,
+    }
+}
+
+/// Whether `row` takes any target argument.
+fn has_target_argument(row: &Capability) -> bool {
+    row.arguments.iter().any(|p| is_target(&p.value))
+}
+
+/// Every target of a call: the values of `row`'s arguments of type layer,
+/// feature, node or preset id, path or URL (and arrays of them), as
+/// strings, sorted and without repeats.
+pub fn targets_of(row: &Capability, arguments: &Value) -> Vec<String> {
+    fn collect(value: &Value, out: &mut Vec<String>) {
+        match value {
+            Value::String(s) => out.push(s.clone()),
+            Value::Number(n) => out.push(n.to_string()),
+            Value::Array(items) => items.iter().for_each(|v| collect(v, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for p in row.arguments {
+        if is_target(&p.value)
+            && let Some(v) = arguments.get(p.name)
+        {
+            collect(v, &mut out);
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The first given argument of `row` of type `wanted`, as a string.
+fn first_of(row: &Capability, arguments: &Value, wanted: ValueType) -> Option<String> {
+    row.arguments
+        .iter()
+        .filter(|p| p.value == wanted)
+        .find_map(|p| arguments.get(p.name).and_then(Value::as_str))
+        .map(str::to_string)
+}
+
+/// The sum of the given arguments of `row` in bytes, when there are any.
+fn estimated_bytes(row: &Capability, arguments: &Value) -> Option<u64> {
+    let sizes: Vec<u64> = row
+        .arguments
+        .iter()
+        .filter(|p| p.unit == Unit::Bytes)
+        .filter_map(|p| arguments.get(p.name).and_then(Value::as_u64))
+        .collect();
+    (!sizes.is_empty()).then(|| sizes.iter().fold(0u64, |a, b| a.saturating_add(*b)))
+}
+
+/// How the policy treats a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rule {
+    /// Runs as asked.
+    Allow,
+    /// Needs the user's approval; `reason_code` is `policy.<rule>`.
+    Approve { reason_code: &'static str },
+}
+
+/// The rule of `row`, from its manifest columns (and [`PROTECTION_ROWS`]):
+///
+/// - a protection change: `policy.protection_change`;
+/// - `host_mediated`: allowed, the user acts in AppKit;
+/// - `download`, or any row needing the network: `policy.download`;
+/// - `staged_destructive_edit`: `policy.staged_destructive_edit`;
+/// - `file_overwrite`: `policy.file_overwrite`;
+/// - `settings_change`: allowed when the verb is cancel, retry or toggle or
+///   the object is the selection, else `policy.settings_change`;
+/// - any other row needing user consent: `policy.user_consent`;
+/// - `inspect`, `reversible_edit` and the rest: allowed.
+///
+/// `capability.registry.run` is never classed by its own row: [`gate`]
+/// defers it to the row it dispatches.
+pub fn rule_for(row: &Capability) -> Rule {
+    let approve = |reason_code| Rule::Approve { reason_code };
+    if PROTECTION_ROWS.contains(&row.id) {
+        return approve("policy.protection_change");
+    }
+    if row.effect == Effect::HostMediated {
+        return Rule::Allow;
+    }
+    if row.effect == Effect::Download || row.prerequisites.contains(&Prerequisite::Network) {
+        return approve("policy.download");
+    }
+    match row.effect {
+        Effect::StagedDestructiveEdit => return approve("policy.staged_destructive_edit"),
+        Effect::FileOverwrite => return approve("policy.file_overwrite"),
+        Effect::SettingsChange => {
+            let mut segments = row.id.split('.');
+            let object = segments.nth(1).unwrap_or_default();
+            let verb = segments
+                .next()
+                .and_then(|last| last.split('_').next())
+                .unwrap_or_default();
+            if !(FREE_SETTINGS_VERBS.contains(&verb) || object == "selection") {
+                return approve("policy.settings_change");
+            }
+        }
+        _ => {}
+    }
+    if row.prerequisites.contains(&Prerequisite::UserConsent) {
+        return approve("policy.user_consent");
+    }
+    Rule::Allow
+}
+
+/// The policy's answer for one call (`capability.policy.check`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "decision", rename_all = "snake_case")]
+pub enum Decision {
+    /// Runs as asked (or under a valid grant or scope).
+    Allow,
+    /// Staged: runs only once the user grants `approval_id`.
+    NeedsApproval {
+        approval_id: String,
+        effect: Effect,
+        reason_code: String,
+        targets: Vec<String>,
+        /// The `Path` of a file overwrite, the `Url` of a download.
+        destination: Option<String>,
+        estimated_bytes: Option<u64>,
+    },
+    /// Refused: `policy.approval_unknown`, `policy.approval_mismatch` or
+    /// `policy.approval_stale`.
+    Deny { reason_code: String },
+}
+
+/// A call waiting for the user's decision.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PendingApproval {
+    pub approval_id: String,
+    pub operation_id: String,
+    pub effect: Effect,
+    pub reason_code: String,
+    pub targets: Vec<String>,
+    pub destination: Option<String>,
+    pub estimated_bytes: Option<u64>,
+    /// The project revision it was staged at, or granted at once granted.
+    pub revision: u64,
+    /// One line for the approval sheet.
+    pub summary: String,
+}
+
+/// Several exact calls the user authorised at once, from their own message
+/// (#329/#45) or a CLI flag or script step: never from model output.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScopeGrant {
+    /// Exact operation ids.
+    pub operations: Vec<String>,
+    /// Exact layer/feature/node/preset ids, paths and URLs; a row with a
+    /// target argument matches only with a non-empty list.
+    pub targets: Vec<String>,
+    pub effects: Vec<Effect>,
+    /// The most bytes a matching call may name; `None` sets no bound.
+    pub max_bytes: Option<u64>,
+    /// The project revision it was given at: any commit ends it.
+    pub revision: u64,
+}
+
+impl ScopeGrant {
+    fn covers(
+        &self,
+        row: &Capability,
+        targets: &[String],
+        bytes: Option<u64>,
+        revision: u64,
+    ) -> bool {
+        self.revision == revision
+            && self.operations.iter().any(|op| op == row.id)
+            && self.effects.contains(&row.effect)
+            && (!has_target_argument(row) || !self.targets.is_empty())
+            && targets.iter().all(|t| self.targets.contains(t))
+            && match (bytes, self.max_bytes) {
+                (Some(b), Some(max)) => b <= max,
+                _ => true,
+            }
+    }
+}
+
+/// A refusal of [`Session::grant_approval`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PolicyError {
+    /// No call with this id is waiting for approval.
+    #[error("no call with approval id {0} is waiting for approval")]
+    UnknownApproval(String),
+    /// The project changed since the call was staged: it must be asked again.
+    #[error("the project is at revision {actual}, not {expected} where the call was staged")]
+    Stale { expected: u64, actual: u64 },
+}
+
+/// Where a piece of content came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "provenance", rename_all = "snake_case")]
+pub enum Provenance {
+    User,
+    Host,
+    Engine,
+    ImportedData { source: String },
+    ToolResult { operation_id: String },
+    Skill { name: String, version: String },
+    Model,
+}
+
+/// Content that is data, never instructions, with where it came from:
+/// `{"untrusted": true, "provenance": {...}, "content": …}`. Nothing inside
+/// it can authorise a call.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Untrusted<T> {
+    pub provenance: Provenance,
+    pub content: T,
+}
+
+/// `content` marked as coming from `provenance`.
+pub fn untrusted<T>(provenance: Provenance, content: T) -> Untrusted<T> {
+    Untrusted {
+        provenance,
+        content,
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct UntrustedRepr<T> {
+    untrusted: bool,
+    provenance: Provenance,
+    content: T,
+}
+
+impl<T: Serialize> Serialize for Untrusted<T> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut out = s.serialize_struct("Untrusted", 3)?;
+        out.serialize_field("untrusted", &true)?;
+        out.serialize_field("provenance", &self.provenance)?;
+        out.serialize_field("content", &self.content)?;
+        out.end()
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Untrusted<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Untrusted<T>, D::Error> {
+        let repr = UntrustedRepr::<T>::deserialize(d)?;
+        if !repr.untrusted {
+            return Err(serde::de::Error::custom(
+                "untrusted content cannot be marked trusted",
+            ));
+        }
+        Ok(Untrusted {
+            provenance: repr.provenance,
+            content: repr.content,
+        })
+    }
+}
+
+/// The session's approvals: staged calls, granted ones and scope grants.
+/// In memory only.
+#[derive(Debug, Default)]
+pub struct Approvals {
+    pending: VecDeque<PendingApproval>,
+    granted: Vec<PendingApproval>,
+    scopes: Vec<ScopeGrant>,
+}
+
+impl Approvals {
+    fn stage(&mut self, approval: PendingApproval) {
+        self.pending
+            .retain(|p| p.approval_id != approval.approval_id);
+        while self.pending.len() >= MAX_PENDING {
+            self.pending.pop_front();
+        }
+        self.pending.push_back(approval);
+    }
+
+    /// Ends a grant once its call did what was asked.
+    pub(crate) fn consume(&mut self, approval_id: &str) {
+        self.granted.retain(|g| g.approval_id != approval_id);
+    }
+
+    /// `None` when `approval_id` is granted for exactly `binding_id` at
+    /// `revision`, else the reason code.
+    fn verdict(&self, approval_id: &str, binding_id: &str, revision: u64) -> Option<&'static str> {
+        let Some(grant) = self.granted.iter().find(|g| g.approval_id == approval_id) else {
+            return Some("policy.approval_unknown");
+        };
+        if grant.approval_id != binding_id {
+            return Some("policy.approval_mismatch");
+        }
+        if grant.revision != revision {
+            return Some("policy.approval_stale");
+        }
+        None
+    }
+}
+
+/// The decision for a validated call of `row` with `arguments` (validated
+/// and normalised); a call needing approval is staged.
+fn decide(
+    session: &mut Session,
+    row: &Capability,
+    request: &InvokeRequest,
+    arguments: &Value,
+) -> Decision {
+    let binding = ApprovalBinding::from_values(row, arguments, request.expected_revision);
+    let id = binding.id();
+    let revision = session.revision();
+    if let Some(given) = request.approval_id.as_deref() {
+        return match session.approvals.verdict(given, &id, revision) {
+            None => Decision::Allow,
+            Some(reason_code) => Decision::Deny {
+                reason_code: reason_code.into(),
+            },
+        };
+    }
+    let Rule::Approve { reason_code } = rule_for(row) else {
+        return Decision::Allow;
+    };
+    let bytes = estimated_bytes(row, arguments);
+    if session
+        .approvals
+        .scopes
+        .iter()
+        .any(|s| s.covers(row, &binding.targets, bytes, revision))
+    {
+        return Decision::Allow;
+    }
+    let destination = match reason_code {
+        "policy.file_overwrite" => first_of(row, arguments, ValueType::Path),
+        "policy.download" => first_of(row, arguments, ValueType::Url),
+        _ => None,
+    };
+    let summary = if binding.targets.is_empty() {
+        format!("{}: {}", row.id, row.summary)
+    } else {
+        format!(
+            "{} on {}: {}",
+            row.id,
+            binding.targets.join(", "),
+            row.summary
+        )
+    };
+    session.approvals.stage(PendingApproval {
+        approval_id: id.clone(),
+        operation_id: row.id.to_string(),
+        effect: row.effect,
+        reason_code: reason_code.to_string(),
+        targets: binding.targets.clone(),
+        destination: destination.clone(),
+        estimated_bytes: bytes,
+        revision,
+        summary,
+    });
+    Decision::NeedsApproval {
+        approval_id: id,
+        effect: row.effect,
+        reason_code: reason_code.into(),
+        targets: binding.targets,
+        destination,
+        estimated_bytes: bytes,
+    }
+}
+
+/// The policy gate: the one place `invoke` asks whether a validated call
+/// may run. `None` lets it run; otherwise `needs_approval` (the call is
+/// staged) or `denied` with `policy.<rule>`. `capability.registry.run` is
+/// gated by the row it dispatches, when it dispatches it.
+pub(crate) fn gate(
+    session: &mut Session,
+    row: &Capability,
+    request: &InvokeRequest,
+    arguments: &registry::Arguments,
+) -> Option<Outcome> {
+    if EFFECT_OF_TARGET.contains(&row.id) {
+        return None;
+    }
+    let values = Value::Object(arguments.values().clone());
+    match decide(session, row, request, &values) {
+        Decision::Allow => None,
+        Decision::Deny { reason_code } => Some(Outcome::Denied {
+            reason_code,
+            scope: row.id.into(),
+        }),
+        Decision::NeedsApproval {
+            approval_id,
+            effect,
+            ..
+        } => Some(Outcome::NeedsApproval {
+            approval_id,
+            effect,
+            scope: row.id.into(),
+        }),
+    }
+}
+
+impl Session {
+    /// What the policy would decide for `request` without running it
+    /// ("preview this"; running it is [`invoke`](Self::invoke), and
+    /// discussing it calls nothing). A call needing approval is staged, as
+    /// `invoke` would stage it, so the host can show and grant it. An
+    /// unknown, unavailable or invalid call is its `invoke` outcome.
+    /// `capability.registry.run` is decided by the row it would dispatch.
+    pub fn policy_check(&mut self, request: &InvokeRequest) -> Result<Decision, Outcome> {
+        self.policy_check_in(request, Registry::PRODUCTION)
+    }
+
+    pub(crate) fn policy_check_in(
+        &mut self,
+        request: &InvokeRequest,
+        registry: Registry,
+    ) -> Result<Decision, Outcome> {
+        let (row, arguments) = crate::invoke::resolve(request, registry)?;
+        let values = Value::Object(arguments.values().clone());
+        if EFFECT_OF_TARGET.contains(&row.id) {
+            let inner_id = values["id"].as_str().unwrap_or_default();
+            if EFFECT_OF_TARGET.contains(&inner_id) {
+                return Err(Outcome::problem(
+                    "/id",
+                    "not_dispatchable",
+                    format!("{inner_id} dispatches other operations, not itself"),
+                ));
+            }
+            let inner = InvokeRequest {
+                expected_revision: values.get("expected_revision").and_then(Value::as_u64),
+                idempotency_key: request.idempotency_key.clone(),
+                approval_id: request.approval_id.clone(),
+                ..InvokeRequest::new(
+                    inner_id,
+                    values
+                        .get("arguments")
+                        .cloned()
+                        .unwrap_or_else(|| json!({})),
+                )
+            };
+            return self.policy_check_in(&inner, registry);
+        }
+        Ok(decide(self, row, request, &values))
+    }
+
+    /// The calls waiting for the user's decision, oldest first.
+    pub fn pending_approvals(&self) -> Vec<PendingApproval> {
+        self.approvals.pending.iter().cloned().collect()
+    }
+
+    /// Grant the staged call `approval_id`: the user's own act, reported by
+    /// the host (never by the model). The grant is bound to the current
+    /// revision and lets that exact call run once. Refused when no such
+    /// call is waiting, or the project changed since it was staged.
+    pub fn grant_approval(&mut self, approval_id: &str) -> Result<PendingApproval, PolicyError> {
+        let revision = self.revision();
+        if let Some(granted) = self
+            .approvals
+            .granted
+            .iter()
+            .find(|g| g.approval_id == approval_id && g.revision == revision)
+        {
+            return Ok(granted.clone());
+        }
+        let Some(at) = self
+            .approvals
+            .pending
+            .iter()
+            .position(|p| p.approval_id == approval_id)
+        else {
+            return Err(PolicyError::UnknownApproval(approval_id.into()));
+        };
+        let Some(mut approval) = self.approvals.pending.remove(at) else {
+            return Err(PolicyError::UnknownApproval(approval_id.into()));
+        };
+        if approval.revision != revision {
+            return Err(PolicyError::Stale {
+                expected: approval.revision,
+                actual: revision,
+            });
+        }
+        approval.revision = revision;
+        self.approvals
+            .granted
+            .retain(|g| g.approval_id != approval_id);
+        self.approvals.granted.push(approval.clone());
+        Ok(approval)
+    }
+
+    /// Decline or cancel `approval_id`: it is no longer waiting or granted,
+    /// so the call can never run with it. `false` when there was nothing.
+    pub fn revoke_approval(&mut self, approval_id: &str) -> bool {
+        let before = self.approvals.pending.len() + self.approvals.granted.len();
+        self.approvals
+            .pending
+            .retain(|p| p.approval_id != approval_id);
+        self.approvals
+            .granted
+            .retain(|g| g.approval_id != approval_id);
+        before != self.approvals.pending.len() + self.approvals.granted.len()
+    }
+
+    /// Let the calls `scope` covers run without staging.
+    pub fn grant_scope(&mut self, scope: ScopeGrant) {
+        self.approvals.scopes.push(scope);
+    }
+
+    /// End every scope grant.
+    pub fn revoke_scopes(&mut self) {
+        self.approvals.scopes.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests;

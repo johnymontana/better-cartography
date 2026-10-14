@@ -39,7 +39,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use super::{Availability, Capability, Parameter, Unit, ValueType};
-use crate::invoke::{InvokeRequest, Outcome, ValidationProblem};
+use crate::invoke::{Outcome, ValidationProblem};
 use crate::{Session, SessionError};
 
 /// One operation's adapter: typed arguments in, a result or an outcome
@@ -94,6 +94,7 @@ pub struct Arguments {
     /// (`dispatch` reports it as a `validation_error`).
     decode_problem: Option<ValidationProblem>,
     idempotency_key: Option<String>,
+    approval_id: Option<String>,
     pub(crate) registry: Registry,
 }
 
@@ -119,6 +120,7 @@ impl Arguments {
             read: BTreeSet::new(),
             decode_problem: None,
             idempotency_key: None,
+            approval_id: None,
             registry,
         }
     }
@@ -149,7 +151,7 @@ impl Arguments {
         self.decode_problem.take()
     }
 
-    /// The caller's retry key ([`InvokeRequest::idempotency_key`]), for a
+    /// The caller's retry key ([`InvokeRequest::idempotency_key`](crate::InvokeRequest::idempotency_key)), for a
     /// row that starts a #497 job (`JobRequest.idempotency_key`); rows that
     /// start no job ignore it.
     pub fn idempotency_key(&self) -> Option<&str> {
@@ -158,6 +160,17 @@ impl Arguments {
 
     pub(crate) fn set_idempotency_key(&mut self, key: Option<String>) {
         self.idempotency_key = key;
+    }
+
+    /// The approval the caller presented ([`InvokeRequest::approval_id`](crate::InvokeRequest::approval_id)),
+    /// which `invoke`'s policy gate has already checked; a row that
+    /// dispatches another (`capability.registry.run`) passes it on.
+    pub fn approval_id(&self) -> Option<&str> {
+        self.approval_id.as_deref()
+    }
+
+    pub(crate) fn set_approval_id(&mut self, id: Option<String>) {
+        self.approval_id = id;
     }
 
     /// A required argument, decoded.
@@ -603,14 +616,6 @@ fn integral_floats_to_integers(ty: &ValueType, value: &mut Value) {
     }
 }
 
-/// #322's policy gate: the one place `invoke` asks whether a validated
-/// call may run. `None` (no rule) until #322 adds the policy service;
-/// a refusal is `denied` with `reason_code: "policy.<rule>"`, `scope` the
-/// operation id, or `needs_approval`.
-pub(crate) fn policy_gate(_row: &Capability, _request: &InvokeRequest) -> Option<Outcome> {
-    None
-}
-
 /// The manifest document with its operations narrowed to `domain` and
 /// availability `state` (`implemented`, `pending-adapter`, `host-only` or
 /// `unavailable`) when given: `carto capability list`,
@@ -651,6 +656,7 @@ pub fn state_name(availability: &Availability) -> &'static str {
 pub(crate) mod tests {
     use super::*;
     use crate::capabilities::{fake, manifest};
+    use crate::invoke::InvokeRequest;
 
     /// An example value of a schema: the first branch of a choice, every
     /// required property, the minimum of a bounded number.

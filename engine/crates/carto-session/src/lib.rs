@@ -36,6 +36,7 @@ mod data_commands;
 pub mod derived_terrain;
 pub mod map_export;
 mod pmtiles;
+pub mod policy;
 pub mod terrain;
 mod terrain_assets;
 pub mod terrain_execution;
@@ -1283,6 +1284,9 @@ pub struct Session {
     /// The session's jobs (#497): exports, prepared imports and mirrored
     /// terrain renders. Shared with job handles, independent of any lock.
     jobs: std::sync::Arc<JobRegistry>,
+    /// Calls staged for approval, granted ones and scope grants (#322): in
+    /// memory only, never in `project.json`.
+    approvals: policy::Approvals,
 }
 
 impl Session {
@@ -1309,6 +1313,7 @@ impl Session {
             import_failure: None,
             change_origin: ChangeOrigin::Manual,
             jobs: std::sync::Arc::new(JobRegistry::new()),
+            approvals: policy::Approvals::default(),
         }
     }
 
