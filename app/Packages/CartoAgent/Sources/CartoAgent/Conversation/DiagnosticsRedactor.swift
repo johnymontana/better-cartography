@@ -66,8 +66,10 @@ public enum DiagnosticsRedactor {
 
     /// Constant patterns; `RedactionTests` checks every one compiles (`patternsCompile`).
     private static let credentialSources: [(String, String)] = [
-        // URL userinfo: scheme://user:password@host
-        (#"([A-Za-z][A-Za-z0-9+.\-]*://)[^/\s:@"']+(?::[^/\s@"']*)?@"#, "$1<redacted>@"),
+        // URL userinfo: scheme://user:password@host. The scheme starts where a scheme
+        // character does not precede it, so a long run of letters is scanned once,
+        // not once per position (100 KB of letters took minutes).
+        (#"(?<![A-Za-z0-9+.\-])([A-Za-z][A-Za-z0-9+.\-]*://)[^/\s:@"']+(?::[^/\s@"']*)?@"#, "$1<redacted>@"),
         // Authorization headers.
         (#"(?i)\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=\-]{8,}"#, "$1 <redacted>"),
         // Hugging Face, GitHub, OpenAI-style and Slack tokens.

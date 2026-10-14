@@ -260,12 +260,18 @@ final class MapDocument: DraftAwareDocument {
     /// document id, never stored in the package.
     var conversationService: ConversationService { .app }
 
+    /// This document session's handle on its history: the store is opened and
+    /// reconciled once per document id (again only after a Save As adopts a new id),
+    /// however often the sheet opens. #329's runner uses the same handle.
+    private(set) lazy var conversationSession = DocumentConversationSession(service: conversationService,
+                                                                             jobs: NoJobOutcomes())
+
     /// Map › Conversation History…: the map's local conversation records, with
     /// delete, export, diagnostics, retention and import-from-original (#324).
     /// The document id is read at each use: it changes when a Save As is adopted.
     @IBAction func manageConversationHistory(_ sender: Any?) {
         guard let presenter = windowForSheet?.contentViewController else { return }
-        let controller = ConversationHistoryController(service: conversationService, engine: engine) { [weak self] in
+        let controller = ConversationHistoryController(session: conversationSession, engine: engine) { [weak self] in
             self?.fileURL?.path
         }
         let model = ConversationHistoryModel(backend: controller)

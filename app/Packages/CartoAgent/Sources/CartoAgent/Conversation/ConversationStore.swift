@@ -33,12 +33,15 @@ public final class ConversationStore: Sendable {
 
     /// Opens the store at `fileURL`, creating it when `create` is set. Checks the
     /// schema before anything is written: a newer schema or a damaged file throws and
-    /// leaves the file as it was.
-    init(fileURL: URL, documentID: String, parentDocumentID: String?, create: Bool, appBuild: String,
-         maxAttachmentBytes: Int, clock: @escaping @Sendable () -> Date) throws(ConversationStoreError) {
+    /// leaves the file as it was. Without `create`, a missing or empty file is
+    /// `.notFound` and nothing is written to it. `verify` runs SQLite's `quick_check`
+    /// over the whole file; transient opens (retention, eviction) skip it.
+    init(fileURL: URL, documentID: String, parentDocumentID: String?, create: Bool, verify: Bool = true,
+         appBuild: String, maxAttachmentBytes: Int, clock: @escaping @Sendable () -> Date) throws(ConversationStoreError) {
         let existed = FileManager.default.fileExists(atPath: fileURL.path)
             && ((try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int) ?? 0) > 0
-        let connection = try SQLiteConnection(url: fileURL, create: create)
+        guard existed || create else { throw .notFound(fileURL.lastPathComponent) }
+        let connection = try SQLiteConnection(url: fileURL, create: create, verify: verify)
         if existed {
             try ConversationSchema.check(on: connection, documentID: documentID)
         } else {
@@ -110,7 +113,7 @@ public final class ConversationStore: Sendable {
         let now = clock()
         try withConnection { (db) throws(ConversationStoreError) in
             try db.run("INSERT INTO conversations (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-                       [.text(id.key), .text(title), .date(now), .date(now)])
+                       [.text(id.key), .text(DiagnosticsRedactor.redactCredentials(title)), .date(now), .date(now)])
         }
         return id
     }
@@ -145,6 +148,7 @@ public final class ConversationStore: Sendable {
     public func beginRun(conversationID: UUID, model: ModelIdentity, goal: String?,
                          baseRevision: UInt64) throws(ConversationStoreError) -> UUID {
         let id = UUID()
+        let goal = goal.map(DiagnosticsRedactor.redactCredentials)
         try transaction { (db) throws(ConversationStoreError) in
             try Self.requireConversation(conversationID, on: db)
             try db.run("""
@@ -185,7 +189,8 @@ public final class ConversationStore: Sendable {
 
     /// The transcript as stored: reasoning entries dropped (hidden chain of thought
     /// is never persisted), image attachments replaced by a text placeholder (images
-    /// are bounded attachments instead), encoded with sorted keys.
+    /// are bounded attachments instead), credentials redacted from every string in it
+    /// (prompts, tool arguments and outputs), encoded with sorted keys.
     static func storedTranscriptJSON(_ transcript: Transcript) -> String? {
         let entries: [Transcript.Entry] = transcript.compactMap { entry in
             if case .reasoning = entry { return nil }
@@ -193,7 +198,51 @@ public final class ConversationStore: Sendable {
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return (try? encoder.encode(Transcript(entries: entries))).map { String(decoding: $0, as: UTF8.self) }
+        guard let data = try? encoder.encode(Transcript(entries: entries)) else { return nil }
+        return redactedJSON(data)
+    }
+
+    /// `data` (JSON) with credentials redacted from every string value, the structure
+    /// kept so a redacted transcript still decodes. A string holding JSON of its own
+    /// (tool arguments) is redacted as text. JSON that does not parse is redacted as
+    /// text.
+    static func redactedJSON(_ data: Data) -> String {
+        let text = String(decoding: data, as: UTF8.self)
+        guard let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
+            return redactedText(text)
+        }
+        var changed = false
+        func walk(_ value: Any) -> Any {
+            switch value {
+            case let string as String:
+                let redacted = redactedText(string)
+                if redacted != string { changed = true }
+                return redacted
+            case let array as [Any]:
+                return array.map(walk)
+            case let object as [String: Any]:
+                return object.mapValues(walk)
+            default:
+                return value
+            }
+        }
+        let redacted = walk(value)
+        // Untouched JSON is kept byte for byte (no re-encoding of numbers).
+        guard changed else { return text }
+        let options: JSONSerialization.WritingOptions = [.sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed]
+        guard let encoded = try? JSONSerialization.data(withJSONObject: redacted, options: options) else {
+            return redactedText(text)
+        }
+        return String(decoding: encoded, as: UTF8.self)
+    }
+
+    /// `text` with credentials redacted, `\/` (JSON for `/`) read as `/` so URL
+    /// credentials in embedded JSON are recognised; returned unchanged, escapes
+    /// included, when nothing matched.
+    static func redactedText(_ text: String) -> String {
+        let unescaped = text.replacingOccurrences(of: "\\/", with: "/")
+        let redacted = DiagnosticsRedactor.redactCredentials(unescaped)
+        return redacted == unescaped ? text : redacted
     }
 
     static let imagePlaceholder = "[image kept in the conversation history as a thumbnail, if at all]"
@@ -267,8 +316,8 @@ public final class ConversationStore: Sendable {
     func insert(_ event: ConversationEvent, on db: SQLiteConnection) throws(ConversationStoreError) -> Int64 {
         var payload = event.payload
         if let value = payload {
-            // `\/` is JSON for `/`; unescaped, URL credentials are recognised.
-            let redacted = DiagnosticsRedactor.redactCredentials(value.json.replacingOccurrences(of: "\\/", with: "/"))
+            // Rewritten only when a credential matched or the payload is over bound.
+            let redacted = Self.redactedText(value.json)
             if redacted != value.json || redacted.utf8.count > BoundedJSON.resultLimit {
                 let rebounded = BoundedJSON.bounded(redacted, limit: BoundedJSON.resultLimit)
                 // The original's size and hash stay: they identify what was produced.

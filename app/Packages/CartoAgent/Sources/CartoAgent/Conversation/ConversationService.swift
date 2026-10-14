@@ -74,20 +74,30 @@ public final class ConversationService: Sendable {
     }
 
     /// Opens a store without reconciling or recording a session (export, import,
-    /// retention, diagnostics).
+    /// retention, diagnostics). `verify` runs a full `quick_check` of the file.
     func open(_ documentID: String, parentDocumentID: String? = nil,
-              create: Bool) throws(ConversationStoreError) -> ConversationStore {
+              create: Bool, verify: Bool = true) throws(ConversationStoreError) -> ConversationStore {
         let id = try Self.normalized(documentID)
         if create { try ensureRoot() }
         let store = try ConversationStore(fileURL: fileURL(for: id), documentID: id,
                                           parentDocumentID: parentDocumentID.flatMap { try? Self.normalized($0) },
-                                          create: create, appBuild: appBuild,
+                                          create: create, verify: verify, appBuild: appBuild,
                                           maxAttachmentBytes: retention.maxThumbnailBytesPerDocument, clock: clock)
         openStores.withLock { stores in
             stores[id, default: []].removeAll { $0.store == nil }
             stores[id, default: []].append(WeakStore(store))
         }
         return store
+    }
+
+    /// A store for a short read or eviction: one this service already has open, or
+    /// the file opened without its full `quick_check` (the schema is still checked).
+    /// nil when the file is missing, empty, newer or damaged.
+    func transientStore(_ documentID: String) -> ConversationStore? {
+        guard let id = try? Self.normalized(documentID) else { return nil }
+        let live = openStores.withLock { stores in stores[id]?.lazy.compactMap(\.store).first }
+        if let live { return live }
+        return try? open(id, create: false, verify: false)
     }
 
     public func hasStore(documentID: String) -> Bool {
@@ -188,7 +198,7 @@ public final class ConversationService: Sendable {
     public func prune(now: Date = Date()) throws(ConversationStoreError) -> Int {
         var removed = 0
         for id in documents() {
-            guard let store = try? open(id, create: false) else { continue }
+            guard let store = transientStore(id) else { continue }
             removed += try prune(store, policy: retention, now: now)
         }
         try evictAcrossDocuments(budget: retention.maxThumbnailBytesTotal)
@@ -221,11 +231,14 @@ public final class ConversationService: Sendable {
     }
 
     /// Evicts the oldest attachments across every document until the total fits.
+    /// The history files' total size bounds the attachment bytes they hold, so no
+    /// store is opened while that total is within the budget.
     func evictAcrossDocuments(budget: Int) throws(ConversationStoreError) {
+        guard totalBytes() > Int64(budget) else { return }
         var stores: [String: ConversationStore] = [:]
         var live: [(store: String, id: UUID, at: Date, bytes: Int)] = []
         for id in documents() {
-            guard let store = try? open(id, create: false) else { continue }
+            guard let store = transientStore(id) else { continue }
             stores[id] = store
             live += store.liveAttachments().map { (id, $0.id, $0.at, $0.bytes) }
         }
@@ -248,8 +261,13 @@ public final class ConversationService: Sendable {
     public func importHistory(from parentDocumentID: String,
                               into documentID: String) throws(ConversationStoreError) -> Int {
         let source = try open(parentDocumentID, create: false)
-        let target = try open(documentID, create: true)
-        guard source.documentID != target.documentID else { return 0 }
+        guard source.documentID != (try Self.normalized(documentID)) else { return 0 }
+        // The import is often what creates the copy's store: it records its parent.
+        let target = try open(documentID, parentDocumentID: source.documentID, create: true)
+        try target.withConnection { (db) throws(ConversationStoreError) in
+            try db.run("UPDATE meta SET value = ? WHERE key = 'parent_document_id' AND value IS NULL",
+                       [.text(source.documentID)])
+        }
         let dump = try source.withConnection { (db) throws(ConversationStoreError) -> [String: [SQLRow]] in
             var tables: [String: [SQLRow]] = [:]
             for table in ["conversations", "runs", "effects", "approvals", "constraints", "questions"] {
@@ -348,13 +366,18 @@ public final class ConversationService: Sendable {
         }
         let export = HistoryExport(
             schemaVersion: ConversationSchema.version, exportedAt: clock(), document: document,
-            conversations: conversations,
+            conversations: conversations.map { summary in
+                var summary = summary
+                summary.title = redact(summary.title)
+                summary.currentGoal = summary.currentGoal.map(redact)
+                return summary
+            },
             runs: runs.map { run in
                 HistoryExport.Run(id: run.id, conversationID: run.conversationID, state: run.state,
                                   startedAt: run.startedAt, endedAt: run.endedAt, model: run.model,
                                   goal: run.goal.map(redact), baseRevision: run.baseRevision,
                                   finalRevision: run.finalRevision,
-                                  transcriptJSON: run.transcript.flatMap(ConversationStore.storedTranscriptJSON).map(redact))
+                                  transcriptJSON: run.transcript.flatMap(ConversationStore.storedTranscriptJSON))
             },
             events: events,
             effects: runs.flatMap { store.effects(runID: $0.id) },
@@ -366,6 +389,8 @@ public final class ConversationService: Sendable {
         do {
             let data = try ConversationCoding.encoder(pretty: true).encode(export)
             try data.write(to: url, options: .atomic)
+            // Full prompt text: readable by this user only, like the store itself.
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         } catch {
             throw .io(code: Int32((error as NSError).code), operation: "write the history export")
         }

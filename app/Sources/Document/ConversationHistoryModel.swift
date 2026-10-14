@@ -83,7 +83,11 @@ final class ConversationHistoryModel {
     var retention: HistoryRetentionChoice { HistoryRetentionChoice(days: snapshot?.retentionDays) }
     /// "Import history from original…" shows only when the original has history.
     var canImportFromParent: Bool { snapshot?.parentHasHistory ?? false }
-    var canDeleteAll: Bool { unavailable == nil && !rows.isEmpty }
+    /// Also offered when the history cannot be read (damaged, or from a newer app):
+    /// deleting removes the files without opening them, the only reset that state has.
+    var canDeleteAll: Bool { unavailable != nil || !rows.isEmpty }
+    /// What Delete All… says it will do, for the state the history is in.
+    var deleteAllConsequence: String { unavailable == nil ? Self.deleteAllConsequence : Self.deleteUnreadableConsequence }
     var selectedRow: ConversationHistoryRow? { rows.first { $0.id == selection } }
 
     func reload() {
@@ -135,6 +139,9 @@ final class ConversationHistoryModel {
     static let deleteAllTitle = "Delete this map’s conversation history?"
     static let deleteAllConsequence =
         "Removes this map's conversation records from this Mac. The map, its file and its undo history are not changed. This can't be undone."
+
+    static let deleteUnreadableConsequence =
+        "Removes this map's unreadable conversation history file from this Mac; its records can't be recovered. The map, its file and its undo history are not changed. This can't be undone."
 
     static func deleteOneTitle(_ row: ConversationHistoryRow) -> String { "Delete “\(row.title)”?" }
     static let deleteOneConsequence =

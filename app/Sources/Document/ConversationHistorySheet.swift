@@ -86,26 +86,26 @@ struct ConversationHistorySheet: View {
 /// Reads the document id at each use (it changes when a Save As is adopted).
 @MainActor
 final class ConversationHistoryController: ConversationHistoryBackend {
-    private let service: ConversationService
+    private let session: DocumentConversationSession
     private let engine: Engine
     private let packagePath: () -> String?
-    private var store: ConversationStore?
     weak var host: NSViewController?
     weak var model: ConversationHistoryModel?
 
-    init(service: ConversationService, engine: Engine, packagePath: @escaping () -> String?) {
-        self.service = service
+    init(session: DocumentConversationSession, engine: Engine, packagePath: @escaping () -> String?) {
+        self.session = session
         self.engine = engine
         self.packagePath = packagePath
     }
 
+    private var service: ConversationService { session.service }
     private var documentID: String { engine.documentId() }
 
-    /// The open store, opening (and reconciling) it on first use; nil when this map
-    /// has no history yet. Opening never resumes anything (`EffectReconciler`).
+    /// The document session's store; nil when this map has no history yet. The
+    /// document's `DocumentConversationSession` opens and reconciles it once per
+    /// document id, so showing the sheet again never interrupts a run or expires a
+    /// current approval. Opening never resumes anything (`EffectReconciler`).
     private func currentStore() throws -> ConversationStore? {
-        if let store, store.documentID == documentID, service.hasStore(documentID: documentID) { return store }
-        store = nil
         #if DEBUG
         // Native checks only (`-SeedConversationHistory YES`): no chat UI writes
         // history yet (#45/#329), so this gives the sheet one sample conversation.
@@ -113,19 +113,15 @@ final class ConversationHistoryController: ConversationHistoryBackend {
             try seedSample()
         }
         #endif
-        guard service.hasStore(documentID: documentID) else { return nil }
-        let (opened, _) = try service.store(for: documentID, parentDocumentID: engine.parentDocumentId(),
-                                            currentRevision: engine.revision(), jobs: NoJobOutcomes(),
-                                            packagePath: packagePath())
-        store = opened
-        return opened
+        return try session.store(documentID: documentID, parentDocumentID: engine.parentDocumentId(),
+                                 currentRevision: engine.revision(), packagePath: packagePath())
     }
 
     #if DEBUG
     private func seedSample() throws {
-        let (store, _) = try service.store(for: documentID, parentDocumentID: engine.parentDocumentId(),
-                                           currentRevision: engine.revision(), jobs: NoJobOutcomes(),
-                                           packagePath: packagePath())
+        guard let store = try session.store(documentID: documentID, parentDocumentID: engine.parentDocumentId(),
+                                            currentRevision: engine.revision(), packagePath: packagePath(),
+                                            create: true) else { return }
         let model = ModelIdentity(reference: ModelReference(kind: .system, repo: "apple.system.default"),
                                   runtime: ProviderRuntime.foundationModels)
         let conversation = try store.createConversation(title: "Sample conversation (debug seed)")
@@ -160,8 +156,10 @@ final class ConversationHistoryController: ConversationHistoryBackend {
         try store.removeConversation(id)
     }
 
+    /// Deletes the files without opening them, so it also clears a history that
+    /// cannot be read (damaged, or from a newer app).
     func removeAll() throws {
-        store = nil
+        session.forget()
         try service.remove(documentID: documentID)
     }
 
@@ -186,9 +184,7 @@ final class ConversationHistoryController: ConversationHistoryBackend {
 
     func importFromParent() throws -> Int {
         guard let parent = engine.parentDocumentId() else { return 0 }
-        let count = try service.importHistory(from: parent, into: documentID)
-        store = nil
-        return count
+        return try service.importHistory(from: parent, into: documentID)
     }
 
     // MARK: Panels and confirmations
@@ -201,7 +197,8 @@ final class ConversationHistoryController: ConversationHistoryBackend {
     }
 
     func confirmDeleteAll() {
-        confirm(title: ConversationHistoryModel.deleteAllTitle, message: ConversationHistoryModel.deleteAllConsequence,
+        confirm(title: ConversationHistoryModel.deleteAllTitle,
+                message: model?.deleteAllConsequence ?? ConversationHistoryModel.deleteAllConsequence,
                 button: "Delete All") { [weak self] in self?.model?.deleteAll() }
     }
 

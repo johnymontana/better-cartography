@@ -55,6 +55,16 @@ struct RedactionTests {
         #expect(DiagnosticsRedactor.redactCredentials("plain words stay") == "plain words stay")
     }
 
+    /// A long run of scheme characters used to cost a scan per position (minutes for
+    /// 100 KB); redaction runs on every recorded payload, so it must stay linear.
+    @Test func redactingALongRunOfLettersIsFast() {
+        let text = String(repeating: "x", count: 200_000) + " https://u:pw5555@h.example/"
+        let start = ContinuousClock.now
+        let output = DiagnosticsRedactor.redactCredentials(text)
+        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(!output.contains("pw5555"))
+    }
+
     @Test func theStoreRedactsCredentialsBeforeWriting() throws {
         let directory = try TemporaryDirectory()
         let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory),
@@ -79,27 +89,75 @@ struct RedactionTests {
         #expect(store.events(conversationID: seeded.conversation).last?.payload?.json.contains("escaped99") == false)
     }
 
-    /// Release builds log nothing of a conversation: no agent source compiled into a
-    /// release build calls a logging API (the probe and Install/ are DEBUG-only, and
-    /// the probe's log is metadata-only). A Console check of a Release build is still
-    /// a native step (docs/m3/324-conversation-history-store.md).
+    /// Release builds log nothing of a conversation: no agent source and none of the
+    /// app's conversation-history sources calls a logging API outside `#if DEBUG`
+    /// (the probe and Install/ are DEBUG-only, and the probe's log is metadata-only).
+    /// `#if DEBUG` regions are stripped, not whole files skipped, so a file with a
+    /// DEBUG block is still checked in its release part. A Console check of a Release
+    /// build is still a native step (docs/m3/324-conversation-history-store.md).
     @Test func agentSourcesInReleaseBuildsDoNotLog() throws {
-        let sources = URL(fileURLWithPath: #filePath)
+        let package = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appending(path: "Sources/CartoAgent")
-        let enumerator = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+        let enumerator = try #require(FileManager.default.enumerator(at: package.appending(path: "Sources/CartoAgent"),
+                                                                     includingPropertiesForKeys: nil))
+        var files = enumerator.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        let document = package.deletingLastPathComponent().deletingLastPathComponent().appending(path: "Sources/Document")
+        let appFiles = try FileManager.default.contentsOfDirectory(at: document, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("Conversation") && $0.pathExtension == "swift" }
+        #expect(appFiles.count >= 2, "the app's Conversation* sources were not found at \(document.path)")
+        files += appFiles
         let logging = try NSRegularExpression(pattern: #"\b(print|debugPrint|NSLog|os_log|Logger|FileHandle\.standardError)\b"#)
         var checked = 0
-        for case let url as URL in enumerator where url.pathExtension == "swift" {
-            let text = try String(contentsOf: url, encoding: .utf8)
-            if text.contains("\n#if DEBUG") || text.hasPrefix("#if DEBUG") { continue }
+        for url in files {
+            let code = Self.releaseCode(try String(contentsOf: url, encoding: .utf8))
+            guard !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
             checked += 1
-            let code = text.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
-                .joined(separator: "\n")
             let hits = logging.numberOfMatches(in: code, range: NSRange(code.startIndex..., in: code))
-            #expect(hits == 0, "\(url.lastPathComponent) calls a logging API")
+            #expect(hits == 0, "\(url.lastPathComponent) calls a logging API outside #if DEBUG")
         }
         #expect(checked > 10)
+    }
+
+    /// `source` as a release build compiles it: `#if DEBUG` regions (up to their
+    /// `#else`/`#elseif` or `#endif`, nesting respected) and comment lines removed.
+    static func releaseCode(_ source: String) -> String {
+        // One frame per open #if: whether its active branch is DEBUG-only.
+        var frames: [Bool] = []
+        var kept: [Substring] = []
+        for line in source.split(separator: "\n", omittingEmptySubsequences: false) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("#if") {
+                frames.append(trimmed.hasPrefix("#if DEBUG"))
+            } else if trimmed.hasPrefix("#else") || trimmed.hasPrefix("#elseif") {
+                // The branch after a DEBUG test is the release branch; after any other
+                // test, either branch may be compiled in release.
+                if !frames.isEmpty { frames[frames.count - 1] = false }
+            } else if trimmed.hasPrefix("#endif") {
+                _ = frames.popLast()
+            } else if !frames.contains(true), !trimmed.hasPrefix("//") {
+                kept.append(line)
+            }
+        }
+        return kept.joined(separator: "\n")
+    }
+
+    @Test func releaseCodeStripsDebugRegionsOnly() {
+        let source = """
+            let a = 1
+            #if DEBUG
+            print("debug")
+            #if os(macOS)
+            NSLog("nested")
+            #endif
+            #else
+            let release = 2
+            #endif
+            // print("comment")
+            Logger()
+            """
+        let code = Self.releaseCode(source)
+        #expect(!code.contains("debug") && !code.contains("nested") && !code.contains("comment"))
+        #expect(code.contains("let a = 1") && code.contains("let release = 2") && code.contains("Logger()"))
     }
 
     @Test func diagnosticsHoldMetadataOnly() throws {

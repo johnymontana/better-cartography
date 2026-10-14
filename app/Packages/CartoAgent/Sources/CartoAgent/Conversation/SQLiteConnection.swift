@@ -55,7 +55,9 @@ final class SQLiteConnection: @unchecked Sendable {
 
     /// Opens (and with `create`, creates) the file. A new file is created mode 0600
     /// before SQLite opens it; SQLite gives `-wal`/`-shm` the database file's mode.
-    init(url: URL, create: Bool) throws(ConversationStoreError) {
+    /// `verify` runs `PRAGMA quick_check`, which reads the whole file; without it a
+    /// damaged page still fails the statement that reads it (`SQLITE_CORRUPT`).
+    init(url: URL, create: Bool, verify: Bool = true) throws(ConversationStoreError) {
         self.url = url
         let fileManager = FileManager.default
         if !fileManager.fileExists(atPath: url.path) {
@@ -83,9 +85,11 @@ final class SQLiteConnection: @unchecked Sendable {
             _ = try userVersion
             try exec("PRAGMA foreign_keys = ON")
             try exec("PRAGMA secure_delete = ON")
-            let check = try query("PRAGMA quick_check")
-            guard check.count == 1, check.first?.columns.values.first?.string == "ok" else {
-                throw ConversationStoreError.corrupt(path: url.path)
+            if verify {
+                let check = try query("PRAGMA quick_check")
+                guard check.count == 1, check.first?.columns.values.first?.string == "ok" else {
+                    throw ConversationStoreError.corrupt(path: url.path)
+                }
             }
         } catch {
             close()

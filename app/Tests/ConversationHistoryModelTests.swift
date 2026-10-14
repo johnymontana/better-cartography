@@ -28,6 +28,7 @@ struct ConversationHistoryModelTests {
         func removeAll() throws {
             calls.append("removeAll")
             rows = []
+            failLoad = nil  // the unreadable file is gone with the rest
         }
 
         func export(_ id: UUID?, to url: URL) throws { calls.append("export:\(id == nil ? "all" : "one")") }
@@ -105,13 +106,31 @@ struct ConversationHistoryModelTests {
         backend.failLoad = Unreadable()
         let model = ConversationHistoryModel(backend: backend)
         #expect(model.rows.isEmpty)
-        #expect(!model.canDeleteAll)
         #expect(model.unavailable?.contains("schema 99") == true)
         #expect(model.unavailable?.contains("The map is not affected") == true)
         backend.failLoad = nil
         model.reload()
         #expect(model.unavailable == nil)
         #expect(model.rows.count == 1)
+    }
+
+    /// Delete All… is the reset for a history that cannot be read: it is offered,
+    /// says the unreadable file goes, and removes it without loading it.
+    @Test func unreadableHistoryCanStillBeDeleted() {
+        let backend = FakeBackend(rows: [Self.row("A")])
+        backend.failLoad = Unreadable()
+        let model = ConversationHistoryModel(backend: backend)
+        #expect(model.unavailable != nil)
+        #expect(model.canDeleteAll)
+        #expect(model.deleteAllConsequence == ConversationHistoryModel.deleteUnreadableConsequence)
+        #expect(model.deleteAllConsequence.contains("unreadable conversation history file"))
+        #expect(model.deleteAllConsequence.contains("The map, its file and its undo history are not changed"))
+        model.deleteAll()
+        #expect(backend.calls == ["removeAll"])
+        #expect(model.unavailable == nil)
+        #expect(model.rows.isEmpty)
+        #expect(!model.canDeleteAll)
+        #expect(model.deleteAllConsequence == ConversationHistoryModel.deleteAllConsequence)
     }
 
     @Test func retentionChoicesMapToDays() {
