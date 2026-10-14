@@ -292,13 +292,7 @@ final class AgentChatModel {
     }
     static func errorText(_ error: Error) -> String {
         if let refusal = error as? ResourceRefusal {
-            switch refusal.reason {
-            case .busy: return "The selected model is in use by another run. Let that run finish, then retry; its work was preserved."
-            case .providerUnavailable(let reason): return "The selected local model is unavailable (\(reason)). Open Models to install, verify, or explicitly choose a profile."
-            case .pressure: return "Local memory pressure prevents this run. Let other work finish and retry, or choose a smaller profile in Models."
-            case .thermal: return "The Mac's thermal state prevents this work. Retry after it cools."
-            default: return "Local resources could not admit this run. Let other work finish and retry, or inspect the selected profile in Models."
-            }
+            return refusal.localizedDescription + " Open Models to inspect or explicitly change the selected local profile."
         }
         if let error = error as? AgentRunnerError {
             switch error {

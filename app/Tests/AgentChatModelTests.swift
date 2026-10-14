@@ -60,6 +60,14 @@ struct AgentChatModelTests {
         model.consume(.init(runID: run, documentID: backend.documentID, revision: 0, value: .modelText(String(repeating: "é", count: AgentChatModel.textLimit + 100))))
         #expect(model.rows.last?.text.hasSuffix("See Conversation History for the recorded text.") == true)
     }
+    @Test func localResourceRefusalsAreActionableWithoutDebugDataOrAutomaticFallback() {
+        let missing = ResourceRefusal(reason: .providerUnavailable(.assetsMissing(repo: "local/model", expectedPath: "/private/hidden/path")), choices: [.retry])
+        let text = AgentChatModel.errorText(missing)
+        #expect(text.contains("missing") && text.contains("Models"))
+        #expect(!text.contains("/private/hidden/path") && !text.contains("ResourceRefusal("))
+        let busy = ResourceRefusal(reason: .busy(holder: .userRequest, role: .text), choices: [.retry])
+        #expect(AgentChatModel.errorText(busy).contains("its work was preserved"))
+    }
     @Test func unknownEffectSummaryNeverClaimsRollbackOrCompletedSuccess() {
         let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
         let summary = AgentRunSummary(goal: "Save", stage: .cancelled, toolCompletions: [], message: "Stopped by the user.", finalRevision: 12, hasInFlightEffect: true)

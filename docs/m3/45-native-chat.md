@@ -29,7 +29,7 @@ A close retires chat; replacement refreshes its host and history binding.
 
 History opens and reconciles through the document session off MainActor. Viewing
 never creates a store or resumes a run. An explicit new message records a run
-and can use the latest completed transcript; interrupted recovery requires an
+and can use the latest terminal transcript, including verified partial facts; interrupted recovery requires an
 explicit Resume and retains the core unknown/prepared-effect inspection refusal.
 Existing History and Models windows retain export/delete/retention/install/profile
 semantics. No profile is changed, model downloaded or provider fallback selected

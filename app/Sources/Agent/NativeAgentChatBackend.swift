@@ -54,7 +54,7 @@ final class NativeAgentChatBackend: AgentChatBackend {
             let conversation: UUID
             if let conversationID, store.conversations().contains(where: { $0.id == conversationID }) { conversation = conversationID }
             else { conversation = try store.createConversation(title: String(title.prefix(160))) }
-            let transcript = store.runs(conversationID: conversation).last(where: { $0.state == .completed })?.transcript
+            let transcript = store.runs(conversationID: conversation).last(where: { $0.state != .running })?.transcript
             return (store, conversation, transcript)
         }
         let profile: ModelProfile
