@@ -142,7 +142,7 @@ struct SchemaRoundTripTests {
     @Test func unavailableRowsSayWhoOwesThem() throws {
         let f = try Fixture()
         let opening = try f.call("agent_history_export", "{}")
-        #expect(opening.outcome == .unavailable(state: "pending-adapter", owner: "#326", milestone: nil))
+        #expect(opening.outcome == .unavailable(state: "pending-adapter", owner: "#324", milestone: nil))
         #expect(opening.text == "outcome: unavailable\noperation: agent.history.export\nstate: pending-adapter\nowner: #324")
         let retouch = try f.call("terrain_retouch_apply", "{}")
         guard case .unavailable(let state, _, let milestone) = retouch.outcome else {

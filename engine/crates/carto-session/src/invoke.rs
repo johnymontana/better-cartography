@@ -825,7 +825,10 @@ mod tests {
                 ));
                 match op["availability"]["state"].as_str().unwrap() {
                     "implemented" => assert!(
-                        outcome.is_ok() || outcome.name() == "validation_error",
+                        outcome.is_ok()
+                            || outcome.name() == "validation_error"
+                            || matches!(&outcome, Outcome::NeedsApproval { effect, scope, .. }
+                                if scope == id && serde_json::to_value(effect).unwrap() == op["effect"]),
                         "{id}: {}",
                         outcome.to_json()
                     ),

@@ -100,6 +100,9 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+        # Recursive source discovery must not adopt the app's NSPrincipalClass
+        # or document declarations into this hostless test bundle.
+        INFOPLIST_FILE: ""
         PRODUCT_BUNDLE_IDENTIFIER: com.bettercartography.app.tests
         SWIFT_OBJC_BRIDGING_HEADER: Sources/Document/DocumentCloseDecision.h
 schemes:

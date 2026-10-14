@@ -108,6 +108,7 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
     }
     private struct State {
         var closed = false
+        var admissionGeneration = UUID()
         var entries: [String: Entry] = [:]
     }
     private let engine: any NativeHostEngine
@@ -134,6 +135,7 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
     /// ownership and reports what it really wrote/opened.
     public func revokeNativePermissions() {
         state.withLock { state in
+            state.admissionGeneration = UUID()
             for key in Array(state.entries.keys) {
                 state.entries[key]?.permission = nil
                 state.entries[key]?.revoked = true
@@ -141,7 +143,7 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
         }
     }
     public var pendingRequests: [NativeHostRequest] {
-        state.withLock { $0.entries.values.filter { $0.resultJSON == nil && !$0.running }.map(\.request).sorted { $0.operationKey < $1.operationKey } }
+        state.withLock { $0.entries.values.filter { $0.resultJSON == nil && !$0.running && !$0.revoked }.map(\.request).sorted { $0.operationKey < $1.operationKey } }
     }
 
     public func invoke(operationID: String, argumentsJSON: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
@@ -180,8 +182,8 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
         }
         return state.withLock { state in
             guard let key = state.entries.first(where: { $0.value.request.id == requestID })?.key,
-                  var entry = state.entries[key], entry.resultJSON == nil, !entry.running, entry.permission == nil else { return nil }
-            let nonce = UUID(); entry.permission = nonce; entry.revoked = false; state.entries[key] = entry
+                  var entry = state.entries[key], entry.resultJSON == nil, !entry.running, !entry.revoked, entry.permission == nil else { return nil }
+            let nonce = UUID(); entry.permission = nonce; state.entries[key] = entry
             return NativeHostPermission(router: identity, request: requestID, nonce: nonce, decision: decision)
         }
     }
@@ -265,9 +267,11 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
             if let replay = state.withLock({ state -> String? in
                 guard let existing = state.entries[key] else { return nil }
                 guard existing.original.matches(original) else { return denied("host.operation_key_mismatch", original.operation_id) }
+                if existing.revoked && existing.resultJSON == nil { return denied("host.native_permission_revoked", original.operation_id) }
                 return existing.resultJSON
             }) { return replay }
         }
+        let generation = state.withLock { $0.admissionGeneration }
         let preparation = try JSONDecoder().decode(PreparationWire.self, from: Data(try engine.prepareNativeHostRequestForDocument(documentId: target, requestJson: text).utf8))
         let outcome = preparation.outcome
         // Rust resolved/validated the generic wrapper and classified its target;
@@ -281,8 +285,10 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
               let key = request.idempotency_key else { return denied("host.invalid_preparation", target) }
         return state.withLock { state in
             guard !state.closed else { return denied("host.document_closed_or_replaced", target) }
+            guard state.admissionGeneration == generation else { return denied("host.native_permission_revoked", request.operation_id) }
             if let existing = state.entries[key] {
                 guard existing.original.matches(original), existing.request.revision == revision else { return denied("host.operation_key_mismatch", request.operation_id) }
+                if existing.revoked && existing.resultJSON == nil { return denied("host.native_permission_revoked", request.operation_id) }
                 return existing.resultJSON ?? existing.pendingJSON
             }
             guard state.entries.count < Self.capacity else { return denied("host.request_capacity", request.operation_id) }

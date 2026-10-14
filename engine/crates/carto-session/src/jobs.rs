@@ -651,6 +651,8 @@ impl Default for JobRegistry {
     }
 }
 
+type NativeJobHooks = (Option<Arc<dyn JobObserver>>, Option<Arc<dyn JobAdmission>>);
+
 impl JobRegistry {
     pub fn new() -> Self {
         Self::default()
@@ -860,9 +862,7 @@ impl JobRegistry {
     }
 
     /// Native hooks survive replacement of the document, not the old jobs.
-    pub(crate) fn host_hooks(
-        &self,
-    ) -> (Option<Arc<dyn JobObserver>>, Option<Arc<dyn JobAdmission>>) {
+    pub(crate) fn host_hooks(&self) -> NativeJobHooks {
         let table = self.shared.lock();
         (table.observer.clone(), table.admission.clone())
     }

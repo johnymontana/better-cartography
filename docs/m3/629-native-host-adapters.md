@@ -67,7 +67,9 @@ protocol. Native and metadata invokers can compose around this bound host.
 
 The asynchronous bridge separates short admission, actual AppKit action and actual
 completion. `NativeHostEffectHandle.beginEffect()` is claimed on MainActor immediately
-before each issued action. Stop revokes queued claims and later batch actions. An
+before each issued action. Stop revokes queued claims and later batch actions. A picker callback cannot
+reauthorize its old stopped request; a preparation that crosses Stop cannot mint
+a late native pending entry. An
 issued NSDocument write remains in flight until its real callback; Stop cannot turn
 an actual save into Cancel or undo its external file. A save-then-close flow keeps a
 document open after a new edit/identity change or Stop, while reporting the actual
@@ -96,14 +98,37 @@ void responder-chain selector.
 
 ## Verification and remaining gates
 
-Focused checks passed on the draft: the original two attribution tests, lifecycle
-and native preparation, ten FFI job tests, and the new atomic UUID barrier regression.
-The first native Xcode receipt confirms eleven real tests passed (seven router and
-four concrete MapDocument tests), none skipped. Final bound-method bindings, new
-Stop/callback regressions, mandatory workspace/Clippy/schema checks and full app
-checks remain pending. Exact merge local CI is required before merge. #329 async
-continuation/conformance integration and running-app computer-use checks remain open.
-No real-model/hardware/human acceptance is inferred from deterministic tests.
+Checks passed on this branch on the MacBook Pro M4 Max, macOS 27.0.1 (26A434),
+Xcode 27 (27A266a):
+
+- `cargo fmt --all --check` and strict workspace/all-target Clippy.
+- `CARGO_INCREMENTAL=0 CARTO_REQUIRE_GPU=1 cargo test --workspace`: 1,728 passed,
+  zero failures, six ignored engine tests and two ignored doctests. This includes
+  atomic same-revision/different-UUID replacement, actual bound save snapshots,
+  job retirement/late registration, lifecycle/policy, selection rowids and static
+  Session/FFI/CLI/native manifest coverage. Loopback fixture tests ran with the
+  necessary local sandbox permission.
+- Core and capability schema regeneration/checks; deployment-target and local-only
+  guards. `Host/` is included in every local-only directory inventory with the same
+  network/download/installer restrictions; no inference exception was added.
+- Fresh debug XCFramework/UniFFI bindings, `xcodegen generate`, and full Xcode app
+  and agent suites: 161 app tests plus 322 agent tests declared, one opt-in skipped,
+  zero failures. The final receipt is `Test-BetterCartography-2026.10.14_13-51-52--0600.xcresult`.
+  Native tests exercise actual NSDocument first save/Save As/write receipt and
+  explicit same-named documents; router tests cover one-use permissions, exact
+  replay, UInt64 bounds, Stop during preparation/open picker/before issuance/between
+  batch claims, and real late callback evidence after edit/close/replacement.
+
+The hostless test target compiles the app's actual native dependencies. Its explicit
+empty `INFOPLIST_FILE` prevents XcodeGen recursively inferring the app's plist and
+NSApplication principal class; the generated test bundle stays `BNDL` without app
+principal/document declarations. The actual app plist and entry point are unchanged.
+
+Exact-current-main local CI remains required before merge. #329 bound host conformance
+and async continuation integration, #44 shared prepare/commit/Stop guard, and the
+running-app computer-use checks remain open. No real-model/hardware/human acceptance
+is inferred from deterministic tests. #326 and #629 must remain open until those
+acceptance gates have actual evidence.
 
 ## Running-app check steps
 

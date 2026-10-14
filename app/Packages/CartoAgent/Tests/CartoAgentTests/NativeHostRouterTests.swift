@@ -11,6 +11,7 @@ private final class ScriptedNativeEngine: NativeHostEngine, @unchecked Sendable 
         var requests: [String] = []
         var direct = 0
         var revoked: [String] = []
+        var preparationHook: (@Sendable () -> Void)?
     }
     let state = Mutex(State())
     func capabilitiesJson() -> String {
@@ -27,6 +28,8 @@ private final class ScriptedNativeEngine: NativeHostEngine, @unchecked Sendable 
     func invokeAgentRequestForDocument(documentId: String, requestJson: String) throws -> String { try invokeAgentForDocument(documentId:documentId,operationId:"",argumentsJson:"{}",expectedRevision:nil,idempotencyKey:nil) }
     func prepareNativeHostRequestForDocument(documentId: String, requestJson: String) throws -> String {
         guard documentId == self.documentId() else { return "{\"outcome\":{\"outcome\":\"denied\",\"reason_code\":\"host.document_closed_or_replaced\",\"scope\":\"test\"}}" };state.withLock { $0.requests.append(requestJson) }
+        let hook = state.withLock { $0.preparationHook }
+        hook?()
         let request = try JSONValue.parse(requestJson)
         if request["operation_id"]?.stringValue == "capability.registry.run" {
             return "{\"outcome\":{\"outcome\":\"denied\",\"reason_code\":\"native.not_host_only\",\"scope\":\"layer.tree.list\"}}"
@@ -34,7 +37,7 @@ private final class ScriptedNativeEngine: NativeHostEngine, @unchecked Sendable 
         struct Request: Codable { let operation_id:String;let arguments:JSONValue?;let expected_revision:UInt64?;let idempotency_key:String?;let approval_id:String? }
         struct Wire: Encodable { let document_id: String; let revision: UInt64; let request: Request; let outcome: JSONValue }
         let exact=try JSONDecoder().decode(Request.self,from:Data(requestJson.utf8))
-        let wire=Wire(document_id:documentId(),revision:revision(),request:exact,outcome:.object(["outcome":.string("needs_input"),"field":.string("native_host_action"),"question":.string("Choose files")]))
+        let wire=Wire(document_id:self.documentId(),revision:revision(),request:exact,outcome:.object(["outcome":.string("needs_input"),"field":.string("native_host_action"),"question":.string("Choose files")]))
         return String(decoding:try JSONEncoder().encode(wire),as:UTF8.self)
     }
     func grantApproval(approvalId: String) throws -> String { "{}" }
@@ -108,8 +111,19 @@ struct NativeHostRouterTests {
         #expect(try JSONValue.parse(result)["result"]?["written"]?.boolValue == true)
         #expect(router.documentID().isEmpty)
     }
+    @Test func stopDuringPreparationCannotMintALateNativePermission() throws {
+        let engine=ScriptedNativeEngine();let router=try NativeHostRouter(engine:engine)
+        engine.state.withLock { $0.preparationHook = { router.revokeNativePermissions() } }
+        let outcome=try router.invoke(operationID:"host.file.pick_import",argumentsJSON:"{}",expectedRevision:7,idempotencyKey:"preparing-at-stop")
+        #expect(outcome.contains("host.native_permission_revoked"));#expect(router.pendingRequests.isEmpty)
+        engine.state.withLock { $0.preparationHook = nil }
+    }
     @Test func stopRevokesQueuedAndRemainingBatchClaimsButKeepsActualCallback() async throws {
         let engine=ScriptedNativeEngine();let router=try NativeHostRouter(engine:engine)
+        let late=try staged(router,key:"picker-was-open-at-stop")
+        router.revokeNativePermissions()
+        #expect(router.authorize(requestID:late.id,decision:.perform) == nil)
+        #expect(try router.invoke(operationID:"host.file.pick_import",argumentsJSON:"{}",expectedRevision:7,idempotencyKey:late.operationKey).contains("host.native_permission_revoked"))
         let queued=try staged(router,key:"queued-before-stop")
         let permission=try #require(router.authorize(requestID:queued.id,decision:.perform))
         let result=await router.completeAsync(permission:permission) { _,_,handle in

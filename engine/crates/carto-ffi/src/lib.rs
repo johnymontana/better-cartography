@@ -675,6 +675,9 @@ impl Engine {
     fn replace_session(&self, session: Session) -> Result<(), EngineError> {
         self.with(|s| {
             s.replace_document(session)?;
+            // Legacy native New/Open starts a manual caller, as before. Shared
+            // registry replacement retains its CLI/agent invocation origin.
+            s.set_change_origin(carto_session::ChangeOrigin::Manual);
             self.jobs.set(s.jobs());
             Ok(())
         })
