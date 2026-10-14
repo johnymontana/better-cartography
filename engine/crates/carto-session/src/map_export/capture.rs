@@ -1,6 +1,6 @@
 use super::{ExportLayout, MapExportControl, MapExportOptions, timing::Phase};
 use crate::{
-    DataVersion, Session, SessionError,
+    DataVersion, JobHandle, JobId, JobRequest, JobSpec, JobTicket, Session, SessionError, Started,
     terrain::TerrainReadGuard,
     terrain_render::{
         ImmutableTerrainRender, PreparedTerrainRenderCandidate, TerrainRenderCapture,
@@ -32,6 +32,9 @@ pub struct MapExportCapture {
     control: TerrainReadControl,
     cancellation: MapExportControl,
     metadata: TerrainMemoryReservation,
+    /// The export's job (#497), queued until `prepare` starts it; it rides
+    /// into the prepared export and the job, which records the outcome.
+    pub(super) job: Option<JobHandle>,
 }
 
 pub struct PreparedMapExport {
@@ -52,6 +55,7 @@ pub struct MapExportJob {
     pub(super) measurement: MapExportControl,
     pub(super) _metadata: TerrainMemoryReservation,
     pub(super) _scene_memory: TerrainMemoryReservation,
+    pub(super) job: Option<JobHandle>,
 }
 
 fn changed() -> SessionError {
@@ -88,6 +92,48 @@ impl Session {
     /// Short durable capture, usable for read-only documents. No history or
     /// gesture/compare state is changed. Native reads and SQL run in prepare().
     pub fn capture_map_export(
+        &self,
+        options: MapExportOptions,
+        cancellation: &MapExportControl,
+    ) -> Result<MapExportCapture, SessionError> {
+        self.capture_map_export_job(options, cancellation, JobRequest::default())?
+            .into_new()
+    }
+
+    /// [`capture_map_export`](Self::capture_map_export) as an export job
+    /// (#497): registered `queued` before the capture, started by
+    /// `prepare`, its progress the rows `MapExportJob::run` writes and its
+    /// outcome the publication's. Cancelling the job cancels `cancellation`.
+    /// A retried idempotency key returns the existing job and captures
+    /// nothing.
+    pub fn capture_map_export_job(
+        &self,
+        options: MapExportOptions,
+        cancellation: &MapExportControl,
+        request: JobRequest,
+    ) -> Result<Started<MapExportCapture>, SessionError> {
+        let (operation, label) = match options.format {
+            super::MapExportFormat::Svg(_) => ("export.svg.run", "Export map as SVG"),
+            super::MapExportFormat::Raster { .. } => ("export.raster.run", "Export map"),
+        };
+        let control = cancellation.clone();
+        let spec = JobSpec::export(operation, request)
+            .labelled(label)
+            .on_cancel(move || control.cancel());
+        let handle = match self.register_job(spec)? {
+            JobTicket::New(handle) => handle,
+            JobTicket::Existing(record) => return Ok(Started::Existing(record)),
+        };
+        match self.capture_map_export_unrecorded(options, cancellation) {
+            Ok(mut capture) => {
+                capture.job = Some(handle);
+                Ok(Started::New(capture))
+            }
+            Err(error) => handle.finish(Err(error), Vec::new(), None),
+        }
+    }
+
+    fn capture_map_export_unrecorded(
         &self,
         options: MapExportOptions,
         cancellation: &MapExportControl,
@@ -185,12 +231,28 @@ impl Session {
             control: control.clone(),
             cancellation: cancellation.clone(),
             metadata,
+            job: None,
         })
     }
 
     /// One combined barrier publishes overlays and all terrain/mask snapshots.
     /// An epoch change never accepts a mask-only proof for vector overlay data.
     pub fn finish_map_export(
+        &self,
+        mut candidate: PreparedMapExport,
+    ) -> Result<MapExportJob, SessionError> {
+        let job = candidate.capture.job.take();
+        match (self.publish_map_export(candidate), job) {
+            (Ok(mut published), job) => {
+                published.job = job;
+                Ok(published)
+            }
+            (Err(error), Some(job)) => job.finish(Err(error), Vec::new(), None),
+            (Err(error), None) => Err(error),
+        }
+    }
+
+    fn publish_map_export(
         &self,
         candidate: PreparedMapExport,
     ) -> Result<MapExportJob, SessionError> {
@@ -223,12 +285,37 @@ impl Session {
             measurement: capture.cancellation,
             _metadata: capture.metadata,
             _scene_memory: candidate.scene_memory,
+            job: None,
         })
     }
 }
 
 impl MapExportCapture {
+    /// The export's job.
+    pub fn job_id(&self) -> Option<&JobId> {
+        self.job.as_ref().map(JobHandle::id)
+    }
+
+    /// Starts the export's job (blocking while #325's admission holds it;
+    /// `Err(Cancelled)` when it was cancelled while queued), with stage
+    /// `prepare`. A failure ends the job.
     pub fn prepare(mut self) -> Result<PreparedMapExport, SessionError> {
+        let job = self.job.take();
+        if let Some(job) = &job {
+            job.start()?;
+            job.progress("prepare", 0, None);
+        }
+        match (self.prepare_unrecorded(), job) {
+            (Ok(mut prepared), job) => {
+                prepared.capture.job = job;
+                Ok(prepared)
+            }
+            (Err(error), Some(job)) => job.finish(Err(error), Vec::new(), None),
+            (Err(error), None) => Err(error),
+        }
+    }
+
+    fn prepare_unrecorded(mut self) -> Result<PreparedMapExport, SessionError> {
         let _span = self.cancellation.phase(Phase::Prepare);
         self.control.check_cancelled()?;
         let guard = self.alive.register(&self.control)?;
@@ -298,7 +385,18 @@ impl MapExportCapture {
     }
 }
 
+impl PreparedMapExport {
+    /// The export's job.
+    pub fn job_id(&self) -> Option<&JobId> {
+        self.capture.job_id()
+    }
+}
+
 impl MapExportJob {
+    /// The export's job.
+    pub fn job_id(&self) -> Option<&JobId> {
+        self.job.as_ref().map(JobHandle::id)
+    }
     pub fn layout(&self) -> ExportLayout {
         self.layout
     }

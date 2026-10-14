@@ -165,6 +165,7 @@ pub struct MapExportAllLayersBounds {
 #[derive(uniffi::Object)]
 pub struct MapExportCapture {
     capture: Mutex<Option<shared::MapExportCapture>>,
+    job_id: String,
 }
 
 /// One published immutable snapshot, independent of subsequent document edits
@@ -172,9 +173,33 @@ pub struct MapExportCapture {
 #[derive(uniffi::Object)]
 pub struct MapExportJob {
     job: Mutex<Option<shared::MapExportJob>>,
+    job_id: String,
+}
+impl MapExportCapture {
+    fn new(capture: shared::MapExportCapture) -> Arc<Self> {
+        Arc::new(MapExportCapture {
+            job_id: capture
+                .job_id()
+                .map(ToString::to_string)
+                .unwrap_or_default(),
+            capture: Mutex::new(Some(capture)),
+        })
+    }
+}
+#[uniffi::export]
+impl MapExportCapture {
+    /// The export's job in `Engine.job_list` (#497); it stays queued until
+    /// `Engine.prepare_captured_map_export` starts it.
+    pub fn job_id(&self) -> String {
+        self.job_id.clone()
+    }
 }
 #[uniffi::export]
 impl MapExportJob {
+    /// The export's job in `Engine.job_list` (#497).
+    pub fn job_id(&self) -> String {
+        self.job_id.clone()
+    }
     /// All writer failures return a typed uncommitted/recovery outcome. An API
     /// misuse (running a consumed job again) throws and does not touch files.
     pub fn run(
@@ -213,9 +238,7 @@ impl Engine {
         control: &MapExportControl,
     ) -> Result<Arc<MapExportCapture>, EngineError> {
         let capture = self.with(|session| session.capture_map_export(options, &control.control))?;
-        Ok(Arc::new(MapExportCapture {
-            capture: Mutex::new(Some(capture)),
-        }))
+        Ok(MapExportCapture::new(capture))
     }
 }
 #[uniffi::export]
@@ -287,9 +310,7 @@ impl Engine {
                 &control.control,
             )
         })?;
-        Ok(Arc::new(MapExportCapture {
-            capture: Mutex::new(Some(capture)),
-        }))
+        Ok(MapExportCapture::new(capture))
     }
 
     pub fn capture_map_svg_export_with_context(
@@ -310,9 +331,7 @@ impl Engine {
                 &control.control,
             )
         })?;
-        Ok(Arc::new(MapExportCapture {
-            capture: Mutex::new(Some(capture)),
-        }))
+        Ok(MapExportCapture::new(capture))
     }
 
     /// Preserve terrain-free M1 feature support, adding only the same atomic
@@ -349,7 +368,10 @@ impl Engine {
             verification.verify()?;
         }
         self.with(|s| s.validate_map_export_extent(&context.context, mode.into(), options.extent))?;
-        Ok(Arc::new(crate::RasterExportJob { job }))
+        Ok(Arc::new(crate::RasterExportJob {
+            job,
+            jobs: self.jobs.clone(),
+        }))
     }
 
     pub fn prepare_svg_export_with_context(
@@ -391,7 +413,10 @@ impl Engine {
             s.validate_map_export_extent(&context.context, mode.into(), options.extent)?;
             s.complete_svg_export(version, &result)
         })?;
-        Ok(Arc::new(crate::SvgExportJob { job: result? }))
+        Ok(Arc::new(crate::SvgExportJob {
+            job: result?,
+            jobs: self.jobs.clone(),
+        }))
     }
 
     /// Select the bounded terrain path while retaining M1 export capabilities
@@ -418,6 +443,7 @@ impl Engine {
         let prepared = capture.prepare()?;
         let job = self.with(|session| session.finish_map_export(prepared))?;
         Ok(Arc::new(MapExportJob {
+            job_id: job.job_id().map(ToString::to_string).unwrap_or_default(),
             job: Mutex::new(Some(job)),
         }))
     }

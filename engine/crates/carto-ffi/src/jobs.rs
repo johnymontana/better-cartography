@@ -1,0 +1,279 @@
+//! The session's job registry for Swift (#497): records, the observer and
+//! cancel. All behaviour is `carto_session`'s (`Session::job_list`,
+//! `Session::cancel_job`, `JobRegistry`); this only adapts the types.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use carto_session as core;
+
+use crate::{Engine, EngineError, ExportListener, RasterExport, SvgExport};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum JobState {
+    Queued,
+    Running,
+    /// Cancel was acknowledged; teardown has not finished.
+    Cancelling,
+    Completed,
+    Failed,
+    Cancelled,
+    /// The job's external effect cannot be proven absent.
+    UnknownEffect,
+}
+
+impl From<core::JobState> for JobState {
+    fn from(state: core::JobState) -> Self {
+        match state {
+            core::JobState::Queued => JobState::Queued,
+            core::JobState::Running => JobState::Running,
+            core::JobState::Cancelling => JobState::Cancelling,
+            core::JobState::Completed => JobState::Completed,
+            core::JobState::Failed => JobState::Failed,
+            core::JobState::Cancelled => JobState::Cancelled,
+            core::JobState::UnknownEffect => JobState::UnknownEffect,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum JobKind {
+    Export,
+    TerrainRender,
+    Import,
+}
+
+impl From<core::JobKind> for JobKind {
+    fn from(kind: core::JobKind) -> Self {
+        match kind {
+            core::JobKind::Export => JobKind::Export,
+            core::JobKind::TerrainRender => JobKind::TerrainRender,
+            core::JobKind::Import => JobKind::Import,
+        }
+    }
+}
+
+/// `done` of `total` units of `stage`; `total` is `None` when unknown.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct JobProgress {
+    pub stage: String,
+    pub done: u64,
+    pub total: Option<u64>,
+}
+
+/// A file a job wrote, reported on its terminal event.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct JobOutput {
+    pub path: String,
+    pub published: bool,
+}
+
+/// One job as the engine's registry knows it.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct JobRecord {
+    pub id: String,
+    pub kind: JobKind,
+    /// The manifest row that started it (`export.raster.run`); `None` for a
+    /// canvas terrain render.
+    pub operation_id: Option<String>,
+    pub idempotency_key: Option<String>,
+    pub label: String,
+    pub state: JobState,
+    pub cancel_requested: bool,
+    pub progress: Option<JobProgress>,
+    pub outputs: Vec<JobOutput>,
+    /// The result value as JSON (an import's `{"layer_id": …}`).
+    pub result_json: Option<String>,
+    pub diagnostic: Option<String>,
+    pub recovery_directory: Option<String>,
+}
+
+impl From<core::JobRecord> for JobRecord {
+    fn from(r: core::JobRecord) -> Self {
+        let path = |p: std::path::PathBuf| p.to_string_lossy().into_owned();
+        JobRecord {
+            id: r.id.to_string(),
+            kind: r.kind.into(),
+            operation_id: r.operation_id,
+            idempotency_key: r.idempotency_key,
+            label: r.label,
+            state: r.state.into(),
+            cancel_requested: r.cancel_requested,
+            progress: r.progress.map(|p| JobProgress {
+                stage: p.stage,
+                done: p.done,
+                total: p.total,
+            }),
+            outputs: r
+                .outputs
+                .into_iter()
+                .map(|o| JobOutput {
+                    path: path(o.path),
+                    published: o.published,
+                })
+                .collect(),
+            result_json: r.result.map(|v| v.to_string()),
+            diagnostic: r.diagnostic,
+            recovery_directory: r.recovery_directory.map(path),
+        }
+    }
+}
+
+/// A change of one job: its full record, with the registry's monotonic
+/// sequence number.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct JobEvent {
+    pub sequence: u64,
+    pub job: JobRecord,
+}
+
+/// Hears every job change; see `Engine.set_job_observer`.
+#[uniffi::export(with_foreign)]
+pub trait JobObserver: Send + Sync {
+    /// Called on the thread that changed the job (an export worker, or the
+    /// thread of an engine call, possibly while the engine lock is held),
+    /// in sequence order. It must not call into the engine synchronously:
+    /// hand the event to a queue of its own (`Task { @MainActor in … }`).
+    /// Terrain render jobs change when the engine reconciles the render
+    /// controller (`terrain_render_status`, `job_list`).
+    fn job_changed(&self, event: JobEvent);
+}
+
+/// Adapts the Swift observer to the session's.
+struct Relay(Arc<dyn JobObserver>);
+
+impl core::JobObserver for Relay {
+    fn job_event(&self, event: &core::JobEvent) {
+        self.0.job_changed(JobEvent {
+            sequence: event.sequence,
+            job: event.job.clone().into(),
+        });
+    }
+}
+
+pub(crate) fn relay(observer: Option<Arc<dyn JobObserver>>) -> Option<Arc<dyn core::JobObserver>> {
+    observer.map(|o| Arc::new(Relay(o)) as Arc<dyn core::JobObserver>)
+}
+
+#[uniffi::export]
+impl Engine {
+    /// The live jobs in registration order, then the finished ones in the
+    /// order they ended: the last 64 exports and imports and the last 64
+    /// terrain renders.
+    pub fn job_list(&self) -> Vec<JobRecord> {
+        self.with_infallible(|s| s.job_list())
+            .into_iter()
+            .map(Into::into)
+            .collect()
+    }
+
+    pub fn job_record(&self, job_id: String) -> Option<JobRecord> {
+        self.with_infallible(|s| s.job_record(&job_id))
+            .map(Into::into)
+    }
+
+    /// Ask a job to stop: `true` once acknowledged (a queued job is then
+    /// cancelled, a running one cancelling until its teardown ends),
+    /// `false` for a finished job; an error for an unknown id. Exports and
+    /// imports are cancelled through the registry alone, without the
+    /// engine lock, so the acknowledgement never waits behind a long
+    /// engine call; only a live terrain render takes the lock, to reach
+    /// its render controller.
+    pub fn cancel_job(&self, job_id: String) -> Result<bool, EngineError> {
+        let jobs = self.job_registry();
+        if jobs.is_live_terrain_render(&job_id) {
+            return self.with(|s| s.cancel_job(&job_id));
+        }
+        Ok(jobs.cancel(&job_id)?)
+    }
+
+    /// Call `observer.job_changed` for every job event; `None` stops it.
+    /// Kept when a new project is opened in this engine, like
+    /// `set_change_observer`.
+    pub fn set_job_observer(&self, observer: Option<Arc<dyn JobObserver>>) {
+        if let Ok(mut current) = self.job_observer.lock() {
+            current.clone_from(&observer);
+        }
+        self.with_infallible(|s| s.set_job_observer(relay(observer)));
+    }
+}
+
+impl Engine {
+    /// The current session's registry (without the engine lock), for
+    /// cancel and for export jobs that register when they run.
+    pub(crate) fn job_registry(&self) -> Arc<core::JobRegistry> {
+        self.jobs.get()
+    }
+}
+
+/// The engine's current session registry, shared with the export job
+/// objects so they resolve it when they run, not when they were prepared.
+#[derive(Clone)]
+pub(crate) struct CurrentRegistry(Arc<std::sync::Mutex<Arc<core::JobRegistry>>>);
+
+impl CurrentRegistry {
+    pub(crate) fn new(jobs: Arc<core::JobRegistry>) -> Self {
+        CurrentRegistry(Arc::new(std::sync::Mutex::new(jobs)))
+    }
+
+    pub(crate) fn get(&self) -> Arc<core::JobRegistry> {
+        match self.0.lock() {
+            Ok(jobs) => jobs.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    pub(crate) fn set(&self, jobs: Arc<core::JobRegistry>) {
+        match self.0.lock() {
+            Ok(mut current) => *current = jobs,
+            Err(poisoned) => *poisoned.into_inner() = jobs,
+        }
+    }
+}
+
+fn listen(
+    listener: &Option<Arc<dyn ExportListener>>,
+) -> impl FnMut(core::ExportProgress) -> bool + '_ {
+    move |p| {
+        listener
+            .as_ref()
+            .is_none_or(|l| l.progress(p.done_rows, p.total_rows))
+    }
+}
+
+pub(crate) fn run_raster(
+    job: &core::RasterExportJob,
+    jobs: &core::JobRegistry,
+    path: String,
+    listener: Option<Arc<dyn ExportListener>>,
+) -> Result<RasterExport, EngineError> {
+    Ok(job
+        .run_registered(
+            jobs,
+            core::JobRequest::default(),
+            Path::new(&path),
+            &mut listen(&listener),
+        )?
+        .into_new()?
+        .into())
+}
+
+pub(crate) fn run_svg(
+    job: &core::SvgExportJob,
+    jobs: &core::JobRegistry,
+    path: String,
+    listener: Option<Arc<dyn ExportListener>>,
+) -> Result<SvgExport, EngineError> {
+    Ok(job
+        .run_registered(
+            jobs,
+            core::JobRequest::default(),
+            Path::new(&path),
+            &mut listen(&listener),
+        )?
+        .into_new()?
+        .into())
+}
+
+#[cfg(test)]
+mod tests;

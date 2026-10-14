@@ -1515,10 +1515,15 @@ impl Session {
             .map_err(Into::into)
     }
     /// Read-only progress, including the actual quality of the current request.
+    /// Each call also mirrors the statuses as terrain render jobs (#497),
+    /// emitting job events only for what changed.
     pub fn terrain_render_status(&self) -> Vec<TerrainRenderStatus> {
-        self.terrain_scene
+        let statuses = self
+            .terrain_scene
             .as_ref()
-            .map_or_else(Vec::new, |c| c.statuses())
+            .map_or_else(Vec::new, |c| c.statuses());
+        self.mirror_terrain_jobs(&statuses);
+        statuses
     }
 }
 

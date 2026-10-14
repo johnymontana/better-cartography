@@ -234,6 +234,12 @@ pub enum SessionError {
     /// `actual`.
     #[error("document changed: expected revision {expected}, now {actual}")]
     StaleRevision { expected: u64, actual: u64 },
+    /// The job admission hook (#325) refused a new job.
+    #[error("the job was refused: {reason}")]
+    JobRefused { reason: String },
+    /// No job of this session has the id.
+    #[error("job not found: {0}")]
+    JobNotFound(String),
 }
 
 /// A style preset of the library, as [`Session::list_style_presets`]
@@ -578,6 +584,51 @@ impl SvgExportJob {
         result
     }
 
+    /// [`run`](Self::run) as the job of `handle` (#497): it starts the job,
+    /// reports each step as stage `files` and records the outcome, the
+    /// files written being its outputs. `false` from `listener`, or a
+    /// cancel of the job, cancels as for `run`.
+    pub fn run_job(
+        &self,
+        handle: JobHandle,
+        path: &Path,
+        listener: &mut dyn FnMut(ExportProgress) -> bool,
+    ) -> Result<SvgExport, SessionError> {
+        handle.start()?;
+        let result = self.run(path, &mut |p| {
+            // Recorded first, so the registry is current while the listener
+            // runs; a cancel acknowledged meanwhile still stops this step.
+            handle.progress("files", p.done_rows.into(), Some(p.total_rows.into()));
+            listener(p) && !handle.cancel_requested()
+        });
+        let outputs = match &result {
+            Ok(export) => jobs::published(
+                &std::iter::once(export.svg.clone())
+                    .chain(export.images.iter().cloned())
+                    .collect::<Vec<_>>(),
+            ),
+            Err(_) => Vec::new(),
+        };
+        handle.finish(result, outputs, None)
+    }
+
+    /// Register this export in `jobs` (`export.svg.run`, labelled after
+    /// the file) and [`run_job`](Self::run_job) it; a retried idempotency
+    /// key returns the existing job and writes nothing. The one entry
+    /// point the session, the FFI and the CLI run an SVG export job by.
+    pub fn run_registered(
+        &self,
+        jobs: &JobRegistry,
+        request: JobRequest,
+        path: &Path,
+        listener: &mut dyn FnMut(ExportProgress) -> bool,
+    ) -> Result<Started<SvgExport>, SessionError> {
+        match jobs.register_export("export.svg.run", path, request)? {
+            JobTicket::New(handle) => self.run_job(handle, path, listener).map(Started::New),
+            JobTicket::Existing(record) => Ok(Started::Existing(record)),
+        }
+    }
+
     fn write(
         &self,
         path: &Path,
@@ -885,6 +936,50 @@ impl RasterExportJob {
         })
     }
 
+    /// [`run`](Self::run) as the job of `handle` (#497): it starts the job,
+    /// reports each strip as stage `strips` and records the outcome, the
+    /// files written being its outputs. `false` from `listener`, or a
+    /// cancel of the job, cancels as for `run`: the partial image is
+    /// deleted. The output is the same as `run`'s.
+    pub fn run_job(
+        &self,
+        handle: JobHandle,
+        path: &Path,
+        listener: &mut dyn FnMut(ExportProgress) -> bool,
+    ) -> Result<RasterExport, SessionError> {
+        handle.start()?;
+        let result = self.run(path, &mut |p| {
+            // Recorded first, so the registry is current while the listener
+            // runs; a cancel acknowledged meanwhile still stops this step.
+            handle.progress("strips", p.done_rows.into(), Some(p.total_rows.into()));
+            listener(p) && !handle.cancel_requested()
+        });
+        let outputs = match &result {
+            Ok(export) => jobs::published(&export.files),
+            // A world file that failed after the image leaves the image.
+            Err(_) if path.exists() => jobs::published(&[path.to_path_buf()]),
+            Err(_) => Vec::new(),
+        };
+        handle.finish(result, outputs, None)
+    }
+
+    /// Register this export in `jobs` (`export.raster.run`, labelled after
+    /// the file) and [`run_job`](Self::run_job) it; a retried idempotency
+    /// key returns the existing job and writes nothing. The one entry
+    /// point the session, the FFI and the CLI run a raster export job by.
+    pub fn run_registered(
+        &self,
+        jobs: &JobRegistry,
+        request: JobRequest,
+        path: &Path,
+        listener: &mut dyn FnMut(ExportProgress) -> bool,
+    ) -> Result<Started<RasterExport>, SessionError> {
+        match jobs.register_export("export.raster.run", path, request)? {
+            JobTicket::New(handle) => self.run_job(handle, path, listener).map(Started::New),
+            JobTicket::Existing(record) => Ok(Started::Existing(record)),
+        }
+    }
+
     fn write_image(
         &self,
         path: &Path,
@@ -1185,6 +1280,9 @@ pub struct Session {
     /// Who makes the changes [`Session::take_change_events`] reports,
     /// as the caller declared it (#496); the session never guesses.
     change_origin: ChangeOrigin,
+    /// The session's jobs (#497): exports, prepared imports and mirrored
+    /// terrain renders. Shared with job handles, independent of any lock.
+    jobs: std::sync::Arc<JobRegistry>,
 }
 
 impl Session {
@@ -1210,6 +1308,7 @@ impl Session {
             #[cfg(test)]
             import_failure: None,
             change_origin: ChangeOrigin::Manual,
+            jobs: std::sync::Arc::new(JobRegistry::new()),
         }
     }
 
@@ -1862,6 +1961,55 @@ impl Session {
         prepared: PreparedRasterImport,
         name: Option<&str>,
     ) -> Result<LayerSummary, SessionError> {
+        self.import_prepared_raster_job(prepared, name, JobRequest::default())?
+            .into_new()
+    }
+
+    /// [`import_prepared_raster`](Self::import_prepared_raster) as an
+    /// import job (#497): registered, run inline and recorded, its result
+    /// `{"layer_id": …}`. A retried idempotency key returns the recorded
+    /// job (and its layer id) and adds no second layer. The job is inline
+    /// (it runs under `&mut self`, the app's engine lock): an admission
+    /// hold is refused (`JobRefused`) rather than block every engine call.
+    pub fn import_prepared_raster_job(
+        &mut self,
+        prepared: PreparedRasterImport,
+        name: Option<&str>,
+        request: JobRequest,
+    ) -> Result<Started<LayerSummary>, SessionError> {
+        let source = prepared.path.to_string_lossy();
+        let remote = source.starts_with("http://") || source.starts_with("https://");
+        let operation = if remote {
+            "data.raster_url.import"
+        } else {
+            "data.raster.import"
+        };
+        let label = format!(
+            "Import {}",
+            name.map_or_else(|| jobs::file_label(&prepared.path), str::to_string)
+        );
+        let spec = JobSpec::import(operation, request)
+            .labelled(label)
+            .run_inline();
+        let handle = match self.register_job(spec)? {
+            JobTicket::New(handle) => handle,
+            JobTicket::Existing(record) => return Ok(Started::Existing(record)),
+        };
+        handle.start()?;
+        handle.progress("commit", 0, None);
+        let result = self.add_prepared_raster(prepared, name);
+        let value = result
+            .as_ref()
+            .ok()
+            .map(|layer| serde_json::json!({ "layer_id": layer.id }));
+        handle.finish(result, Vec::new(), value).map(Started::New)
+    }
+
+    fn add_prepared_raster(
+        &mut self,
+        prepared: PreparedRasterImport,
+        name: Option<&str>,
+    ) -> Result<LayerSummary, SessionError> {
         let PreparedRasterImport { path, info } = prepared;
         let display_name = name.map(str::to_string).unwrap_or_else(|| {
             let raw = path.to_string_lossy();
@@ -2267,7 +2415,9 @@ impl Session {
         options: &RasterExportOptions,
         progress: &mut dyn FnMut(ExportProgress) -> bool,
     ) -> Result<RasterExport, SessionError> {
-        self.prepare_raster_export(options)?.run(path, progress)
+        self.prepare_raster_export(options)?
+            .run_registered(&self.jobs, JobRequest::default(), path, progress)?
+            .into_new()
     }
 }
 
@@ -2353,7 +2503,8 @@ impl Session {
         options: &SvgExportOptions,
     ) -> Result<SvgExport, SessionError> {
         self.prepare_svg_export(width, height, options)?
-            .run(path, &mut |_| true)
+            .run_registered(&self.jobs, JobRequest::default(), path, &mut |_| true)?
+            .into_new()
     }
 
     /// Build the display list of an SVG export (placing its labels) and
@@ -9680,3 +9831,16 @@ pub use revision::{
 };
 mod invoke;
 pub use invoke::{InvokeRequest, Outcome, ValidationProblem};
+
+mod jobs;
+pub use jobs::{
+    Admission, JobAdmission, JobEvent, JobHandle, JobId, JobKind, JobObserver, JobOutput,
+    JobProgress, JobRecord, JobRegistry, JobRequest, JobSpec, JobState, JobTicket, Started,
+};
+
+impl Drop for Session {
+    /// Every job the session still knows gets a terminal record (#497).
+    fn drop(&mut self) {
+        self.close_jobs();
+    }
+}

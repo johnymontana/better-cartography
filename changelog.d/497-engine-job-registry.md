@@ -1,0 +1,1 @@
+- One job registry per document: exports, prepared imports and canvas terrain renders have job ids, states, counted progress, outputs and recorded outcomes, with cancel acknowledgement, idempotent retries, an admission hook, an FFI job observer and `carto job list|cancel`, which see only the jobs of their own process for now (#538) (#497).

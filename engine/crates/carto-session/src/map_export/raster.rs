@@ -351,7 +351,28 @@ impl StripSource for ExportStrips {
 }
 
 impl MapExportJob {
+    /// Write the export, reporting each strip of rows to `progress` and to
+    /// the export's job (stage `rows`), and record the job's outcome from
+    /// the publication: committed → completed with the published files;
+    /// uncommitted → cancelled when cancelled, else failed; recovery
+    /// required → unknown effect with the recovery directory.
     pub fn run(
+        mut self,
+        path: &Path,
+        progress: &mut dyn FnMut(ExportProgress) -> bool,
+    ) -> MapExportResult {
+        let Some(job) = self.job.take() else {
+            return self.run_unrecorded(path, progress);
+        };
+        let result = self.run_unrecorded(path, &mut |p| {
+            job.progress("rows", p.done_rows.into(), Some(p.total_rows.into()));
+            progress(p) && !job.cancel_requested()
+        });
+        record_outcome(job, &result);
+        result
+    }
+
+    fn run_unrecorded(
         self,
         path: &Path,
         progress: &mut dyn FnMut(ExportProgress) -> bool,
@@ -514,5 +535,63 @@ impl MapExportJob {
             terrain_color_bits: 8,
             cancelled: false,
         })
+    }
+}
+
+/// End `job` with the outcome of a map export (see [`MapExportJob::run`]).
+pub(crate) fn record_outcome(job: crate::JobHandle, result: &MapExportResult) {
+    let publication = &result.publication;
+    let outputs = crate::jobs::published(&publication.files);
+    let diagnostic = publication.diagnostic.clone();
+    match publication.state {
+        super::ExportCommitState::Committed => {
+            let _ = job.finish(Ok(()), outputs, None);
+        }
+        super::ExportCommitState::Uncommitted if result.cancelled => {
+            let _ = job.finish::<()>(Err(SessionError::Cancelled), Vec::new(), None);
+        }
+        super::ExportCommitState::Uncommitted => {
+            let _ = job.finish::<()>(
+                Err(SessionError::Other(
+                    diagnostic.unwrap_or_else(|| "the export was not committed".into()),
+                )),
+                Vec::new(),
+                None,
+            );
+        }
+        super::ExportCommitState::RecoveryRequired => job.finish_unknown(
+            diagnostic.unwrap_or_else(|| "companion recovery required".into()),
+            outputs,
+            publication.recovery_directory.clone(),
+        ),
+    }
+}
+
+/// A recovery-required result, for the job registry's tests.
+#[cfg(test)]
+pub(crate) fn recovery_required_result(
+    files: Vec<std::path::PathBuf>,
+    recovery_directory: std::path::PathBuf,
+) -> MapExportResult {
+    MapExportResult {
+        publication: ExportPublication {
+            state: super::ExportCommitState::RecoveryRequired,
+            files,
+            diagnostic: Some("rename failed; companion rollback failed: map.pgw".into()),
+            recovery_directory: Some(recovery_directory),
+            _leases: Vec::new(),
+        },
+        layout: ExportLayout::new(
+            crate::ExportSize::Pixels {
+                width: 2,
+                height: 2,
+                dpi: 72.,
+            },
+            carto_core::Bbox::new(0., 0., 1., 1.),
+        )
+        .expect("a layout"),
+        warnings: Vec::new(),
+        terrain_color_bits: 8,
+        cancelled: false,
     }
 }

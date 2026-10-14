@@ -1166,7 +1166,8 @@
         "session": [
           "Session.import_raster",
           "prepare_raster_import",
-          "Session.import_prepared_raster"
+          "Session.import_prepared_raster",
+          "Session.import_prepared_raster_job"
         ],
         "ffi": [
           "Engine.import_raster",
@@ -1275,6 +1276,7 @@
         "session": [
           "prepare_raster_import",
           "Session.import_prepared_raster",
+          "Session.import_prepared_raster_job",
           "Session.import_raster"
         ],
         "ffi": [
@@ -2216,7 +2218,9 @@
           "Session.prepare_raster_export",
           "Session.capture_map_export",
           "Session.capture_map_export_with_context",
-          "Session.finish_map_export"
+          "Session.finish_map_export",
+          "Session.register_job",
+          "Session.capture_map_export_job"
         ],
         "ffi": [
           "Engine.prepare_raster_export",
@@ -2228,7 +2232,9 @@
           "Engine.capture_map_raster_export_with_context",
           "Engine.prepare_map_raster_export",
           "Engine.prepare_captured_map_export",
-          "MapExportJob.run"
+          "MapExportJob.run",
+          "MapExportCapture.job_id",
+          "MapExportJob.job_id"
         ],
         "cli": [
           "export"
@@ -2384,7 +2390,9 @@
           "Session.complete_svg_export",
           "Session.capture_map_export",
           "Session.capture_map_export_with_context",
-          "Session.finish_map_export"
+          "Session.finish_map_export",
+          "Session.register_job",
+          "Session.capture_map_export_job"
         ],
         "ffi": [
           "Engine.export_svg",
@@ -2395,7 +2403,9 @@
           "Engine.capture_map_svg_export_with_context",
           "Engine.prepare_map_svg_export",
           "Engine.prepare_captured_map_export",
-          "MapExportJob.run"
+          "MapExportJob.run",
+          "MapExportCapture.job_id",
+          "MapExportJob.job_id"
         ],
         "cli": [
           "export"
@@ -3225,7 +3235,7 @@
       "version": 1,
       "domain": "job",
       "kind": "action",
-      "summary": "Reserved for #497: request cancellation of a job; acknowledged at once, teardown reported later.",
+      "summary": "Request cancellation of a job: acknowledged at once (a queued job is cancelled, a running one cancelling), teardown reported by a later terminal event; a terrain render is cancelled through its controller. Process-local: carto job cancel reaches only jobs of its own process, so it cannot cancel the app's jobs until #538.",
       "arguments": [
         {
           "name": "job_id",
@@ -3240,18 +3250,31 @@
       },
       "availability": {
         "state": "pending-adapter",
-        "owner": "#497"
+        "owner": "#43"
       },
       "effect": "settings_change",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
-      "owner": "#497",
-      "tests": [],
+      "owner": "#43",
+      "tests": [
+        "cancel_is_acknowledged_before_teardown_and_leaves_no_file_or_late_event",
+        "map_export_cancel_before_prepare_ends_cancelled_without_outputs",
+        "map_export_cancelled_through_the_registry_at_row_one_publishes_nothing",
+        "cancel_job_is_acknowledged_while_the_engine_lock_is_held",
+        "engine_job_observer_sees_export_lifecycle_and_cancel_job_acknowledges",
+        "job_commands_list_and_cancel_a_running_export"
+      ],
       "bindings": {
-        "session": [],
-        "ffi": [],
-        "cli": [],
+        "session": [
+          "Session.cancel_job"
+        ],
+        "ffi": [
+          "Engine.cancel_job"
+        ],
+        "cli": [
+          "job cancel"
+        ],
         "native": []
       }
     },
@@ -3260,25 +3283,82 @@
       "version": 1,
       "domain": "job",
       "kind": "inspect",
-      "summary": "Reserved for #497: running and recent jobs with their state and progress.",
-      "arguments": [],
+      "summary": "The session's jobs (exports, prepared imports, canvas terrain renders): live ones in registration order, then the finished ones in the order they ended (the last 64 exports and imports and, separately, the last 64 terrain renders), each with its state, counted progress, outputs and outcome; always an array of records (one record with job_id). Process-local: the session of the calling process only; carto job list opens a fresh session and so lists no job of another process (the app included) until #538.",
+      "arguments": [
+        {
+          "name": "job_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "One job instead of all of them: the result is then a one-element array holding that job's record (Session.job_record), and an unknown id is a job-not-found error."
+        }
+      ],
       "result": {
-        "type": "object",
-        "shape": "Job events."
+        "type": "json",
+        "schema": "jobs.schema.json"
       },
       "availability": {
         "state": "pending-adapter",
-        "owner": "#497"
+        "owner": "#43"
       },
       "effect": "inspect",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
-      "owner": "#497",
-      "tests": [],
+      "owner": "#43",
+      "tests": [
+        "raster_export_job_reports_queued_running_completed_with_outputs",
+        "terrain_render_statuses_are_mirrored_as_jobs_and_cancel_routes_to_the_controller",
+        "terrain_churn_never_evicts_a_keyed_export_record",
+        "job_commands_list_and_cancel_a_running_export"
+      ],
       "bindings": {
-        "session": [],
-        "ffi": [],
+        "session": [
+          "Session.job_list",
+          "Session.job_record"
+        ],
+        "ffi": [
+          "Engine.job_list",
+          "Engine.job_record"
+        ],
+        "cli": [
+          "job list"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "job.registry.observe",
+      "version": 1,
+      "domain": "job",
+      "kind": "inspect",
+      "summary": "Hear every job change as a full record with a monotonic sequence number (carto --events export prints them). Terrain render jobs change when the session reconciles the controller's statuses.",
+      "arguments": [],
+      "result": {
+        "type": "json",
+        "schema": "jobs.schema.json#/$defs/JobEvent"
+      },
+      "availability": {
+        "state": "pending-adapter",
+        "owner": "#43"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#43",
+      "tests": [
+        "fake_observer_receives_events_in_sequence_order",
+        "job_observer_survives_session_replacement",
+        "export_prints_job_events_with_events_flag"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_job_observer"
+        ],
+        "ffi": [
+          "Engine.set_job_observer"
+        ],
         "cli": [],
         "native": []
       }
@@ -6832,6 +6912,7 @@
       "bindings": {
         "session": [
           "Session.snapshot_terrain_import",
+          "Session.snapshot_terrain_import_job",
           "Session.commit_terrain_import",
           "initial_pipeline",
           "initial_preprocessing"
@@ -6839,6 +6920,7 @@
         "ffi": [
           "Engine.begin_terrain_import",
           "TerrainImportOperation.prepare",
+          "TerrainImportOperation.job_id",
           "PreparedTerrainImport.summary",
           "Engine.commit_prepared_terrain"
         ],

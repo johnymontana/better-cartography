@@ -22,6 +22,7 @@ libc = "0.2"
 # (#43), and schemas/capabilities.json in tests. Every schema is embedded,
 # so no resolver feature is needed.
 jsonschema = { workspace = true }
+uuid = { workspace = true }
 
 [features]
 # `Session::render_png_gpu` (`carto render --gpu`): draw through the Metal

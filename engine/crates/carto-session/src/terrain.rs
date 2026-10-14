@@ -16,7 +16,10 @@ pub use carto_terrain::{
 };
 
 pub use crate::TerrainSourceOwnership;
-use crate::{LayerSummary, Session, SessionError, TerrainAssetStore};
+use crate::{
+    JobHandle, JobId, JobRequest, JobSpec, JobTicket, LayerSummary, Session, SessionError, Started,
+    TerrainAssetStore,
+};
 mod catalog;
 mod editor;
 mod presets;
@@ -292,6 +295,8 @@ pub struct TerrainImportSnapshot {
     source_store: TerrainAssetStore,
     resolver: TerrainResolver,
     spec: TerrainImportSpec,
+    /// The import's job (#497), queued until `prepare` starts it.
+    job: Option<JobHandle>,
 }
 pub struct PreparedTerrainImport {
     instance: u64,
@@ -306,8 +311,15 @@ pub struct PreparedTerrainImport {
     _store: TerrainAssetStore,
     _source_store: Option<TerrainAssetStore>,
     warnings: Vec<String>,
+    /// Ended by `commit_terrain_import`; dropping an uncommitted import
+    /// ends it through the handle's `Drop`.
+    job: Option<JobHandle>,
 }
 impl PreparedTerrainImport {
+    /// The import's job.
+    pub fn job_id(&self) -> Option<&JobId> {
+        self.job.as_ref().map(JobHandle::id)
+    }
     pub fn document(&self) -> &TerrainDocument {
         &self.document
     }
@@ -321,7 +333,27 @@ impl TerrainImportSnapshot {
         self.resolver.url_resolver = Some(resolver);
         self
     }
+    /// The import's job.
+    pub fn job_id(&self) -> Option<&JobId> {
+        self.job.as_ref().map(JobHandle::id)
+    }
+    /// Starts the import's job (stage `prepare`); a failure ends it.
     pub fn prepare(mut self) -> Result<PreparedTerrainImport, SessionError> {
+        let job = self.job.take();
+        if let Some(job) = &job {
+            job.start()?;
+            job.progress("prepare", 0, None);
+        }
+        match (self.prepare_unrecorded(), job) {
+            (Ok(mut prepared), job) => {
+                prepared.job = job;
+                Ok(prepared)
+            }
+            (Err(error), Some(job)) => job.finish(Err(error), Vec::new(), None),
+            (Err(error), None) => Err(error),
+        }
+    }
+    fn prepare_unrecorded(mut self) -> Result<PreparedTerrainImport, SessionError> {
         self.lifecycle.check()?;
         self.control.check_cancelled()?;
         let managed = self
@@ -415,6 +447,7 @@ impl TerrainImportSnapshot {
             _store: self.store,
             _source_store: source_store,
             warnings,
+            job: None,
         })
     }
 }
@@ -637,6 +670,41 @@ impl Session {
         spec: TerrainImportSpec,
         control: TerrainReadControl,
     ) -> Result<TerrainImportSnapshot, SessionError> {
+        self.snapshot_terrain_import_job(spec, control, JobRequest::default())?
+            .into_new()
+    }
+    /// [`snapshot_terrain_import`](Self::snapshot_terrain_import) as an
+    /// import job (#497, `terrain.layer.import`): queued here, started by
+    /// `prepare` and ended by `commit_terrain_import` (result
+    /// `{"layer_id": …}`). Cancelling the job cancels `control`. A retried
+    /// idempotency key returns the existing job and captures nothing.
+    pub fn snapshot_terrain_import_job(
+        &self,
+        spec: TerrainImportSpec,
+        control: TerrainReadControl,
+        request: JobRequest,
+    ) -> Result<Started<TerrainImportSnapshot>, SessionError> {
+        let cancel = control.clone();
+        let spec_job = JobSpec::import("terrain.layer.import", request)
+            .labelled("Import terrain")
+            .on_cancel(move || cancel.cancel());
+        let handle = match self.register_job(spec_job)? {
+            JobTicket::New(handle) => handle,
+            JobTicket::Existing(record) => return Ok(Started::Existing(record)),
+        };
+        match self.snapshot_terrain_import_unrecorded(spec, control) {
+            Ok(mut snapshot) => {
+                snapshot.job = Some(handle);
+                Ok(Started::New(snapshot))
+            }
+            Err(error) => handle.finish(Err(error), Vec::new(), None),
+        }
+    }
+    fn snapshot_terrain_import_unrecorded(
+        &self,
+        spec: TerrainImportSpec,
+        control: TerrainReadControl,
+    ) -> Result<TerrainImportSnapshot, SessionError> {
         self.terrain_writable()?;
         control.check_cancelled()?;
         if !spec.map_scale_denominator.is_finite() || spec.map_scale_denominator <= 0. {
@@ -667,9 +735,26 @@ impl Session {
                 url_resolver: None,
             },
             spec,
+            job: None,
         })
     }
     pub fn commit_terrain_import(
+        &mut self,
+        mut prepared: PreparedTerrainImport,
+        name: &str,
+    ) -> Result<LayerSummary, SessionError> {
+        let Some(job) = prepared.job.take() else {
+            return self.commit_terrain_import_unrecorded(prepared, name);
+        };
+        job.progress("commit", 0, None);
+        let result = self.commit_terrain_import_unrecorded(prepared, name);
+        let value = result
+            .as_ref()
+            .ok()
+            .map(|layer| serde_json::json!({ "layer_id": layer.id }));
+        job.finish(result, Vec::new(), value)
+    }
+    fn commit_terrain_import_unrecorded(
         &mut self,
         prepared: PreparedTerrainImport,
         name: &str,

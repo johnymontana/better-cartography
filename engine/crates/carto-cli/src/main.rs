@@ -16,6 +16,7 @@ use carto_session::{
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 
 mod capability;
+mod jobs;
 mod terrain;
 
 #[derive(Parser)]
@@ -24,7 +25,8 @@ struct Cli {
     /// Print each change a mutating command commits as one JSON line on
     /// stdout (`{"revision":…,"origin":"cli",…}`), just before the package
     /// is saved: after what the command prints before saving, before the
-    /// line it prints once the save succeeded.
+    /// line it prints once the save succeeded. `export` prints each job
+    /// event (`{"sequence":…,"id":…,"state":…}`) as one JSON line as well.
     #[arg(long, global = true)]
     events: bool,
     #[command(subcommand)]
@@ -240,6 +242,11 @@ enum Command {
         /// Includes partial spans on failure. Does not enable the legacy M1 path.
         #[arg(long)]
         timings: bool,
+        /// The export job's idempotency key (#497): within this process's
+        /// session, a second export with the key starts nothing. In-process
+        /// only: another `carto` process does not see the key (#538).
+        #[arg(long)]
+        idempotency_key: Option<String>,
         #[command(flatten)]
         svg: SvgArgs,
         #[command(flatten)]
@@ -251,6 +258,13 @@ enum Command {
     Capability {
         #[command(subcommand)]
         action: capability::CapabilityAction,
+    },
+    /// The jobs of this process's session (#497): `carto job list|cancel`.
+    /// In-process only: a new `carto` process opens a fresh session, so it
+    /// sees no job of another process, the app's included (#538).
+    Job {
+        #[command(subcommand)]
+        action: jobs::JobAction,
     },
 }
 
@@ -1912,6 +1926,7 @@ fn main() -> Result<()> {
             extent,
             terrain_layer,
             timings,
+            idempotency_key,
             svg,
             raster,
         } => {
@@ -1921,6 +1936,15 @@ fn main() -> Result<()> {
             let format = export_format(format, &out)?;
             check_export_flags(format, &svg, &raster)?;
             let s = open_cli_session(&package)?;
+            jobs::print_events(&s, events);
+            let request = carto_session::JobRequest {
+                idempotency_key,
+                label: Some(format!(
+                    "Export {}",
+                    out.file_name()
+                        .map_or_else(|| out.display().to_string(), |n| n.to_string_lossy().into())
+                )),
+            };
             let extent = extent.map(|e| e.resolve(&s)).transpose()?;
             // Terrain-free maps preserve the accepted M1 asset and vector-tile
             // path. Explicit physical SVG page/DPI is an opt-in new capability.
@@ -1931,7 +1955,15 @@ fn main() -> Result<()> {
                 if timings {
                     bail!("--timings requires the shared terrain/physical-page export path");
                 }
-                return export_legacy(&s, &out, format, (width, height), extent, &svg, &raster);
+                return export_legacy(
+                    &s,
+                    &out,
+                    format,
+                    (width, height),
+                    extent,
+                    (&svg, &raster),
+                    request,
+                );
             }
             let mut options = match format {
                 ExportFormat::Png | ExportFormat::Tiff | ExportFormat::Jpeg => {
@@ -1970,11 +2002,20 @@ fn main() -> Result<()> {
                     .context("admitting export timings")?;
             }
             let attempted = (|| -> Result<_> {
-                let prepared = s
-                    .capture_map_export(options, &control)
+                let capture = match s
+                    .capture_map_export_job(options, &control, request)
                     .context("capturing durable map")?
-                    .prepare()
-                    .context("preparing map export")?;
+                {
+                    carto_session::Started::New(capture) => capture,
+                    carto_session::Started::Existing(record) => {
+                        bail!(
+                            "export job {} is already {}",
+                            record.id,
+                            record.state.as_str()
+                        )
+                    }
+                };
+                let prepared = capture.prepare().context("preparing map export")?;
                 let job = s
                     .finish_map_export(prepared)
                     .context("publishing map snapshot")?;
@@ -2031,6 +2072,7 @@ fn main() -> Result<()> {
             }
         }
         Command::Capability { action } => capability::run(action, events)?,
+        Command::Job { action } => jobs::run(action)?,
     }
     Ok(())
 }
@@ -2043,10 +2085,12 @@ fn export_legacy(
     format: ExportFormat,
     size: (u32, u32),
     extent: Option<Bbox>,
-    svg: &SvgArgs,
-    raster: &RasterArgs,
+    (svg, raster): (&SvgArgs, &RasterArgs),
+    request: carto_session::JobRequest,
 ) -> Result<()> {
     let (width, height) = size;
+    // The export is a job of the session (#497), registered as in the app.
+    let jobs = session.jobs();
     let mut progress = |p: carto_session::ExportProgress| {
         if raster.progress {
             eprintln!("completed {}/{} export steps", p.done_rows, p.total_rows);
@@ -2062,7 +2106,10 @@ fn export_legacy(
             for warning in session.last_render_warnings() {
                 eprintln!("warning: {warning}");
             }
-            let written = job.run(out, &mut progress).context("exporting")?;
+            let written = job
+                .run_registered(&jobs, request, out, &mut progress)
+                .context("exporting")?
+                .into_new()?;
             println!(
                 "wrote {} ({}×{} px)",
                 out.display(),
@@ -2080,7 +2127,10 @@ fn export_legacy(
             for warning in session.last_render_warnings() {
                 eprintln!("warning: {warning}");
             }
-            let written = job.run(out, &mut progress).context("exporting SVG")?;
+            let written = job
+                .run_registered(&jobs, request, out, &mut progress)
+                .context("exporting SVG")?
+                .into_new()?;
             println!(
                 "wrote {} ({width}×{height}, {} linked image(s))",
                 written.svg.display(),
