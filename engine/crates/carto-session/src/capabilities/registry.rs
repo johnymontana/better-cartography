@@ -307,6 +307,9 @@ fn schema_file(file: &str) -> Option<Value> {
         "context.schema.json" => {
             return serde_json::from_str(&super::context_schema_file_contents()).ok();
         }
+        "changeset.schema.json" => {
+            return serde_json::from_str(&super::changeset_schema_file_contents()).ok();
+        }
         _ => return None,
     };
     serde_json::to_value(generated).ok()

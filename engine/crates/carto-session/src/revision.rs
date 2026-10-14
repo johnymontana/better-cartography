@@ -70,6 +70,11 @@ pub struct ChangeEvent {
     pub document: Vec<ChangeFacet>,
     /// Layers changed, in id order.
     pub layers: Vec<ChangedLayer>,
+    /// The agent change-set (#44) the commit belongs to: its operation id,
+    /// or `<operation id>/revert` for its compensating revert. Omitted for
+    /// a manual edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation_id: Option<String>,
 }
 
 impl ChangeEvent {
@@ -79,8 +84,10 @@ impl ChangeEvent {
         kind: ChangeKind,
         label: String,
         changes: ChangeSet,
+        operation_id: Option<String>,
     ) -> Self {
         ChangeEvent {
+            operation_id,
             revision,
             origin,
             kind,
@@ -189,7 +196,16 @@ impl Session {
             .history
             .take_committed()
             .into_iter()
-            .map(|c| ChangeEvent::new(c.revision, origin, c.kind.into(), c.label, c.changes))
+            .map(|c| {
+                ChangeEvent::new(
+                    c.revision,
+                    origin,
+                    c.kind.into(),
+                    c.label,
+                    c.changes,
+                    c.operation_id,
+                )
+            })
             .collect();
         // #323: the recent-changes ring and stale-selection marking.
         self.context.observe(&events, &self.project);
@@ -228,6 +244,9 @@ impl Session {
     /// own revision and is no event: an observer reads `document_id` and
     /// `revision` after opening one.
     pub fn continue_revision(&mut self, document: DocumentId, revision: u64) {
+        // A change-set prepared against the replaced document never commits
+        // onto its replacement (#44).
+        self.changesets.document_replaced();
         if self.project.document_id != document {
             return;
         }

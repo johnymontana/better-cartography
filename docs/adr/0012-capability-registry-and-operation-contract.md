@@ -777,3 +777,70 @@ agent value); `host.selection.get` is implemented too.
   before saving and before the post-save success line, which a failed save never prints.
   Test: `events_print_each_commit_before_the_saved_line_and_describe_reports_revisions`.
   This restates the PR #514 amendment as the contract.
+**Amended 2026-10-14 (#44).** Agent edits are prepared change-sets, never a History
+transaction held across a turn. `carto_session::changeset` holds the types (schema
+`schemas/changeset.schema.json`, `$defs` `ChangeSetSpec`, `ChangeStep`, `ReadScope`,
+`Precondition`, `Conflict`, `ChangeSetRecord`, `ChangeSetState`) and
+`Session::{begin,commit,revert,cancel}_change_set`, `change_set`, `change_sets`.
+
+- Spec: `{"operation_id", "label" (1–80 chars), "expected_revision"?, "reads"?: [{"kind":
+  "document"} | {"kind": "layer", "layer_id"}], "steps": [{"operation", "arguments"}]}`.
+  `operation` is one of `changeset::STEP_ROWS` (`layer.opacity.set`, `layer.blend.set`,
+  `layer.visibility.set`, `layer.name.set`, `layer.scale_range.set`, `layer.style.set`,
+  `label.override.set`, `label.override.remove`, `view.extent.set`); `arguments` are
+  validated against that row's argument schema (problems at
+  `/steps/<i>/arguments/<field>`), then the row's preparer runs the direct call's own
+  checks (`Session::prepare_<name>`: ranges, parsing, style validation, locks, the
+  unchanged test). One step per value (`duplicate_target`). Other rows (data, tree moves,
+  grouping, CRS, terrain) are refused at `begin` (`enum` at `/steps/<i>/operation`) until
+  their adapter adds a preparer and extends `STEP_ROWS`; the adapters' invoke handlers of
+  these rows call the same `prepare_<name>`.
+- `begin` records the document id, the revision, each write target's layer revision and
+  value before, and each read scope's revision; it opens no transaction, commits nothing
+  and emits no event. A repeated `operation_id` with the same canonical spec returns the
+  existing record; another spec is `validation_error` `operation_id_reused`.
+- `commit` checks, under the session (the app's engine lock): the document is the one
+  prepared against (a different `document_id`, or a revert to the saved file through
+  `continue_revision`, is `document_replaced`); when the revision moved, a `document`
+  read is `read_changed`, a read layer whose revision moved is `read_changed`, a removed
+  target is `target_removed`, and a target whose value is no longer `before` is
+  `value_changed` — while an unrelated edit of the same layer (its revision moved, the
+  value did not) is preserved. Conflicts apply nothing. Then every step is prepared again
+  (a lock taken since is `SessionError::Locked`, the record stays `prepared`) and all
+  commands run in exactly one `History::transaction_for(label, Some(operation_id))`:
+  one undo step, one revision, one change event. A failed command reverts the others
+  (`failed`); a failed revert as well moves the revision and the record is
+  `integrity_error`, the steps' `after` values and `diagnostic` its evidence.
+- `revert` restores `before` only where the current value equals `after` (what the
+  change-set wrote); a value changed since is `value_changed` and nothing is reverted
+  (all-or-nothing in v1; selective presentation is #330's). The compensation goes through
+  the same preparers as one transaction labelled `Revert <label>`, operation id
+  `<operation_id>/revert`, `CommitKind::Apply`.
+- `cancel` of a prepared change-set applies nothing (`cancelled`); of a committed one it
+  reports the commit (stopping further work is the caller's).
+- The ledger is session memory, at most 64 records, settled ones evicted first.
+- `carto_core::command::Committed` and `carto_session::ChangeEvent` gain `operation_id`
+  (omitted from JSON when null; undo and redo of a tagged transaction carry it). The FFI
+  `ChangeEvent` record is unchanged until #504; correlate by revision.
+- Rows (all `Domain::Agent`, owner #44, `implemented`): `agent.changeset.begin`
+  (`settings_change`, not undoable), `agent.changeset.commit` and `agent.changeset.revert`
+  (`reversible_edit`, undoable, prerequisites `open_document` + `unlocked`),
+  `agent.changeset.cancel` (`settings_change`), `agent.changeset.get` and
+  `agent.changeset.list` (`inspect`). `policy::rule_for` runs a `settings_change` row as
+  asked when its object is `changeset` (as for `selection`): session memory, no file, no
+  commit; each step's own policy is that of a `reversible_edit`.
+- Outcomes use the twelve existing tags only (the Swift decoder of #502 is exhaustive):
+  committed or reverted → `success` with the record as `result`; nothing to do →
+  `unchanged`; conflict → `stale_revision` (`expected`: the prepared revision, or the
+  committed one for a revert; `actual`: now), details through `agent.changeset.get`;
+  cancelled → `cancelled` (`job_id` null); already committed → `success` saying so;
+  failed or integrity error → `failed` naming the state and `agent.changeset.get`;
+  unknown id → `validation_error` `missing_target` at `/operation_id`. The record carries
+  `observed_revision`, the revision when a change-set call last reported it.
+- FFI: `Engine.begin_change_set(spec_json)`, `commit_change_set`, `revert_change_set`,
+  `cancel_change_set` (each the invoke outcome JSON of its row), `change_set_json`,
+  `change_sets_json`. CLI: `carto changeset apply <package> --spec <json|-> [--dry-run]
+  [--expected-revision N]` (begin and commit in one process; saves only after a commit);
+  the other rows through `carto capability invoke`.
+- NSUndoManager mirroring of agent commits and reverts, and the native blue → red → green
+  check, are #504's.

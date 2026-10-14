@@ -42,11 +42,13 @@ struct ManifestFixtureTests {
     ///   (`agent.constraint.add record`, `agent.constraint.set patch`), a reference's
     ///   `target` (`agent.reference.query conversation_refs`), an eval recipe step's
     ///   `arguments` (`agent.eval_fixture.run recipe`), a whole eval task
-    ///   (`agent.eval_task.check task`).
+    ///   (`agent.eval_task.check task`), a change-set step's `arguments`, which are
+    ///   another row's (`agent.changeset.begin steps`, #44).
     ///
     /// Every other `$defs` tree, the terrain pipeline, node and input unions, the vector
     /// style and `project.Bbox` included, is accepted by `GenerationSchema(root:dependencies:)`.
     static let pinnedRefusals: [String] = [
+        "agent.changeset.begin steps",
         "agent.constraint.add record",
         "agent.constraint.set patch",
         "agent.eval_fixture.run recipe",

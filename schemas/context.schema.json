@@ -776,6 +776,13 @@
           "items": {
             "$ref": "#/$defs/ChangedLayer"
           }
+        },
+        "operation_id": {
+          "description": "The agent change-set (#44) the commit belongs to: its operation id,\nor `<operation id>/revert` for its compensating revert. Omitted for\na manual edit.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

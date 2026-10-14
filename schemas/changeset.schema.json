@@ -1,0 +1,474 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ChangeSetSchemas",
+  "description": "The JSON Schema `$defs` of `schemas/changeset.schema.json`.",
+  "type": "object",
+  "properties": {
+    "spec": {
+      "$ref": "#/$defs/ChangeSetSpec"
+    },
+    "step": {
+      "$ref": "#/$defs/ChangeStep"
+    },
+    "read": {
+      "$ref": "#/$defs/ReadScope"
+    },
+    "precondition": {
+      "$ref": "#/$defs/Precondition"
+    },
+    "conflict": {
+      "$ref": "#/$defs/Conflict"
+    },
+    "record": {
+      "$ref": "#/$defs/ChangeSetRecord"
+    },
+    "state": {
+      "$ref": "#/$defs/ChangeSetState"
+    }
+  },
+  "required": [
+    "spec",
+    "step",
+    "read",
+    "precondition",
+    "conflict",
+    "record",
+    "state"
+  ],
+  "$defs": {
+    "ChangeSetSpec": {
+      "description": "A change-set to prepare: the agent's edit as a bounded group of steps.",
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "description": "The caller's id for the operation (#324's operation key): a retry\nwith the same id and spec returns the existing record.",
+          "type": "string"
+        },
+        "label": {
+          "description": "The Undo menu's name for the commit, 1 to 80 characters.",
+          "type": "string"
+        },
+        "expected_revision": {
+          "description": "The project revision the steps were built against; refused as a\nstale revision at `begin` when the project is elsewhere.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "reads": {
+          "description": "What the steps were decided from, checked again at commit.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReadScope"
+          }
+        },
+        "steps": {
+          "description": "The edits, applied in order as one undo step.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChangeStep"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "operation_id",
+        "label",
+        "steps"
+      ]
+    },
+    "ReadScope": {
+      "description": "State the agent read to decide the steps: a change to it since `begin`\nis a conflict at commit.",
+      "oneOf": [
+        {
+          "description": "Anything in the document: the conservative fallback.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "document"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "One layer (its tree row, style, labels, terrain or data).",
+          "type": "object",
+          "properties": {
+            "layer_id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "layer"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "layer_id"
+          ]
+        }
+      ]
+    },
+    "ChangeStep": {
+      "description": "One edit: a row of [`STEP_ROWS`] with exactly that row's arguments.",
+      "type": "object",
+      "properties": {
+        "operation": {
+          "description": "A manifest row id of [`STEP_ROWS`], e.g. `layer.opacity.set`.",
+          "type": "string"
+        },
+        "arguments": {
+          "description": "The row's arguments, validated against its argument schema.",
+          "default": {}
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "operation"
+      ]
+    },
+    "Precondition": {
+      "description": "What `commit` checks, as [`ChangeSetRecord::preconditions`] lists it.",
+      "oneOf": [
+        {
+          "description": "The document is still the one prepared against.",
+          "type": "object",
+          "properties": {
+            "document_id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "document"
+            }
+          },
+          "required": [
+            "kind",
+            "document_id"
+          ]
+        },
+        {
+          "description": "A read scope is still at its revision.",
+          "type": "object",
+          "properties": {
+            "scope": {
+              "$ref": "#/$defs/ReadScope"
+            },
+            "revision": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "read"
+            }
+          },
+          "required": [
+            "kind",
+            "scope",
+            "revision"
+          ]
+        },
+        {
+          "description": "A step's target still has the value it had at `begin`.",
+          "type": "object",
+          "properties": {
+            "step": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "layer_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "type": "string"
+            },
+            "expected": true,
+            "kind": {
+              "type": "string",
+              "const": "value"
+            }
+          },
+          "required": [
+            "kind",
+            "step",
+            "path",
+            "expected"
+          ]
+        }
+      ]
+    },
+    "Conflict": {
+      "description": "One conflict.",
+      "type": "object",
+      "properties": {
+        "step": {
+          "description": "The step it is about; `None` for the document or a read scope.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "kind": {
+          "$ref": "#/$defs/ConflictKind"
+        },
+        "path": {
+          "description": "The step's value path (`/opacity`), or `/reads/<i>` for a read.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expected": {
+          "description": "What was expected: the value before (commit), the value written\n(revert), or a revision or document id."
+        },
+        "actual": {
+          "description": "What was found."
+        },
+        "revision": {
+          "description": "The project revision it was found at.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "kind",
+        "revision"
+      ]
+    },
+    "ConflictKind": {
+      "description": "Why a commit or revert did not run.",
+      "oneOf": [
+        {
+          "description": "Another document (or a reopened copy of this one) replaced the one\nprepared against.",
+          "type": "string",
+          "const": "document_replaced"
+        },
+        {
+          "description": "A read scope changed.",
+          "type": "string",
+          "const": "read_changed"
+        },
+        {
+          "description": "A step's target was removed.",
+          "type": "string",
+          "const": "target_removed"
+        },
+        {
+          "description": "A step's target holds another value than the one expected.",
+          "type": "string",
+          "const": "value_changed"
+        }
+      ]
+    },
+    "ChangeSetRecord": {
+      "description": "A change-set: what was prepared and what happened to it.",
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "document_id": {
+          "type": "string"
+        },
+        "prepared_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "state": {
+          "$ref": "#/$defs/ChangeSetState"
+        },
+        "committed_revision": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "reverted_revision": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "reads": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReadRecord"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StepRecord"
+          }
+        },
+        "conflicts": {
+          "description": "The conflicts of the last commit or revert that found any.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Conflict"
+          }
+        },
+        "diagnostic": {
+          "description": "Why a commit or revert failed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "observed_revision": {
+          "description": "The project revision when a change-set call last reported this\nrecord (the `actual` of a conflict's `stale_revision`).",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "operation_id",
+        "label",
+        "document_id",
+        "prepared_revision",
+        "state",
+        "reads",
+        "steps",
+        "conflicts",
+        "observed_revision"
+      ]
+    },
+    "ChangeSetState": {
+      "description": "Where a change-set is.",
+      "oneOf": [
+        {
+          "description": "Prepared; nothing applied.",
+          "type": "string",
+          "const": "prepared"
+        },
+        {
+          "description": "Committed as one undo step.",
+          "type": "string",
+          "const": "committed"
+        },
+        {
+          "description": "Every step was a no-op; nothing committed.",
+          "type": "string",
+          "const": "unchanged"
+        },
+        {
+          "description": "Cancelled before commit; nothing applied.",
+          "type": "string",
+          "const": "cancelled"
+        },
+        {
+          "description": "A precondition failed; nothing applied (see `conflicts`).",
+          "type": "string",
+          "const": "conflict"
+        },
+        {
+          "description": "Committed, then reverted by a compensating commit.",
+          "type": "string",
+          "const": "reverted"
+        },
+        {
+          "description": "A command failed; the others were reverted and nothing is applied.",
+          "type": "string",
+          "const": "failed"
+        },
+        {
+          "description": "A command failed and reverting the others failed too: the project\nmay be changed part way. `diagnostic` and the steps' `after` values\nare the evidence; the user should check the map (or undo).",
+          "type": "string",
+          "const": "integrity_error"
+        }
+      ]
+    },
+    "ReadRecord": {
+      "description": "A read scope and the revision it had at `begin`.",
+      "type": "object",
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/ReadScope"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "scope",
+        "revision"
+      ]
+    },
+    "StepRecord": {
+      "description": "One step as prepared, and as committed.",
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string"
+        },
+        "arguments": {
+          "description": "The validated arguments."
+        },
+        "layer_id": {
+          "description": "The layer it writes; `None` for the view.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "layer_revision": {
+          "description": "That layer's revision at `begin`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "path": {
+          "description": "What it writes: `/opacity`, `/blend`, `/visible`, `/name`,\n`/scale_range`, `/style`, `/labels/<feature id>` or `/view/extent`.",
+          "type": "string"
+        },
+        "before": {
+          "description": "The value there at `begin`."
+        },
+        "after": {
+          "description": "The value there after the commit (or found after a failure)."
+        },
+        "noop": {
+          "description": "The step changes nothing (the value is already the one asked for).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "operation",
+        "arguments",
+        "path",
+        "before",
+        "noop"
+      ]
+    }
+  }
+}

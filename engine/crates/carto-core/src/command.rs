@@ -12,7 +12,10 @@
 //! the layer and its first view), `Session::remove_layers`, terrain edits
 //! and preset renames, and derived-terrain publication (`PublishDerived`).
 //! An agent's commits are short revision-checked change-sets (#44), not one
-//! transaction held open across a turn.
+//! transaction held open across a turn: each committed change-set is one
+//! [`History::transaction_for`] labelled for the Undo menu and tagged with
+//! its operation id, prepared and checked before the transaction opens, so
+//! no transaction spans inference or a user wait.
 //!
 //! Every commit point (a non-empty transaction, a command executed on its
 //! own, an undo, a redo) bumps [`Project::revision`] by one, records which
@@ -188,20 +191,26 @@ pub struct Committed {
     pub label: String,
     pub revision: u64,
     pub changes: ChangeSet,
+    /// The agent operation the commit belongs to
+    /// ([`History::transaction_for`]); `None` for a manual edit. Undo and
+    /// redo of a tagged transaction carry its id.
+    pub operation_id: Option<String>,
 }
 
 #[derive(Debug)]
 struct Transaction {
     label: String,
+    operation_id: Option<String>,
     commands: Vec<Box<dyn Command>>,
     /// The union of the commands' [`Command::changes`].
     changes: ChangeSet,
 }
 
 impl Transaction {
-    fn new(label: String) -> Self {
+    fn new(label: String, operation_id: Option<String>) -> Self {
         Transaction {
             label,
+            operation_id,
             commands: Vec::new(),
             changes: ChangeSet::default(),
         }
@@ -244,9 +253,9 @@ impl History {
     }
 
     /// Start grouping subsequent commands into one undo step.
-    fn begin(&mut self, label: impl Into<String>) {
+    fn begin(&mut self, label: impl Into<String>, operation_id: Option<String>) {
         if self.open.is_none() {
-            self.open = Some(Transaction::new(label.into()));
+            self.open = Some(Transaction::new(label.into(), operation_id));
         }
     }
 
@@ -264,7 +273,13 @@ impl History {
 
     /// Bump the project revision for one commit of `t`.
     fn commit(&mut self, project: &mut Project, kind: CommitKind, t: &Transaction) {
-        self.record(project, kind, t.label.clone(), t.changes.clone());
+        self.record(
+            project,
+            kind,
+            t.label.clone(),
+            t.changes.clone(),
+            t.operation_id.clone(),
+        );
     }
 
     fn record(
@@ -273,6 +288,7 @@ impl History {
         kind: CommitKind,
         label: String,
         changes: ChangeSet,
+        operation_id: Option<String>,
     ) {
         project.revision += 1;
         let revision = project.revision;
@@ -284,6 +300,7 @@ impl History {
             label,
             revision,
             changes,
+            operation_id,
         });
     }
 
@@ -334,8 +351,26 @@ impl History {
         label: impl Into<String>,
         f: impl FnOnce(&mut History, &mut Project) -> Result<T, E>,
     ) -> Result<T, E> {
+        self.transaction_for(project, label, None, f)
+    }
+
+    /// [`transaction`](Self::transaction) tagged with the agent operation
+    /// it commits: its [`Committed`] entry (and those of its undo and
+    /// redo) carry `operation_id`. An agent change-set (#44) is exactly one
+    /// of these.
+    ///
+    /// # Panics
+    ///
+    /// When a transaction is already open: transactions do not nest.
+    pub fn transaction_for<T, E>(
+        &mut self,
+        project: &mut Project,
+        label: impl Into<String>,
+        operation_id: Option<String>,
+        f: impl FnOnce(&mut History, &mut Project) -> Result<T, E>,
+    ) -> Result<T, E> {
         assert!(!self.is_open(), "History transactions do not nest");
-        self.begin(label);
+        self.begin(label, operation_id);
         match f(self, project) {
             Ok(value) => {
                 self.end(project);
@@ -362,7 +397,7 @@ impl History {
         if let Some(t) = &mut self.open {
             t.push(cmd);
         } else {
-            let mut t = Transaction::new(cmd.label());
+            let mut t = Transaction::new(cmd.label(), None);
             t.push(cmd);
             self.commit(project, CommitKind::Apply, &t);
             self.undo.push(t);
@@ -422,7 +457,7 @@ impl History {
     /// with no undo step.
     pub fn note_external_change(&mut self, project: &mut Project, label: &str, changes: ChangeSet) {
         debug_assert!(!self.is_open());
-        self.record(project, CommitKind::Apply, label.to_string(), changes);
+        self.record(project, CommitKind::Apply, label.to_string(), changes, None);
     }
 
     /// The commits since the last call, in commit order.
@@ -1538,6 +1573,50 @@ mod tests {
     }
 
     #[test]
+    fn transaction_records_its_operation_id() {
+        let mut p = Project::new("t");
+        let mut h = History::new();
+        let a = layer("A");
+        let a_id = a.id;
+        h.execute(
+            &mut p,
+            Box::new(AddLayer {
+                layer: a,
+                index: None,
+            }),
+        )
+        .unwrap();
+        h.transaction_for(&mut p, "Agent edit", Some("op-1".to_string()), |h, p| {
+            h.execute(p, Box::new(RenameLayer::new(a_id, "Renamed")))?;
+            h.execute(p, Box::new(SetLayerVisibility::new(a_id, false)))
+        })
+        .unwrap();
+        h.undo(&mut p).unwrap();
+        h.redo(&mut p).unwrap();
+        let committed = h.take_committed();
+        let ids: Vec<_> = committed
+            .iter()
+            .map(|c| (c.kind, c.label.as_str(), c.operation_id.as_deref()))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                (CommitKind::Apply, "Add layer “A”", None),
+                (CommitKind::Apply, "Agent edit", Some("op-1")),
+                (CommitKind::Undo, "Agent edit", Some("op-1")),
+                (CommitKind::Redo, "Agent edit", Some("op-1")),
+            ]
+        );
+        assert_eq!(committed[1].revision, 2, "one transaction, one commit");
+        // A plain transaction is untagged.
+        h.transaction(&mut p, "Manual", |h, p| {
+            h.execute(p, Box::new(RenameLayer::new(a_id, "Manual")))
+        })
+        .unwrap();
+        assert_eq!(h.take_committed()[0].operation_id, None);
+    }
+
+    #[test]
     fn abort_reverts_the_open_transaction() {
         let mut p = Project::new("t");
         let mut h = History::new();
@@ -1551,7 +1630,7 @@ mod tests {
             }),
         )
         .unwrap();
-        h.begin("Several");
+        h.begin("Several", None);
         h.execute(&mut p, Box::new(RenameLayer::new(a_id, "Renamed")))
             .unwrap();
         h.execute(&mut p, Box::new(RemoveLayer::new(a_id))).unwrap();

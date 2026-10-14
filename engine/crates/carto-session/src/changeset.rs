@@ -1,0 +1,2373 @@
+//! Revision-aware agent commits (#44, ADR 0012): prepared change-sets,
+//! their preconditions, the one-transaction commit and the compensating
+//! revert.
+//!
+//! An agent edit is prepared, then committed, in two short calls with
+//! inference, downloads, renders and the user's answers in between, so no
+//! [`History`](carto_core::command::History) transaction spans a wait:
+//!
+//! 1. [`Session::begin_change_set`] validates a [`ChangeSetSpec`] (each
+//!    step's arguments against its manifest row, the same schema `invoke`
+//!    uses) and runs each step's preparer, which holds the direct
+//!    `Session` call's own checks (`prepare_<name>`: value ranges, parsing,
+//!    style validation, locks, the unchanged test). Nothing is applied: it
+//!    records the document id, the revision it prepared at, each write
+//!    target's layer revision and value before, and each read scope's
+//!    revision. It opens no transaction, commits nothing and emits no
+//!    change event. A raster style step reads the raster's metadata to
+//!    validate the band count, as `Session::set_raster_style` does, while
+//!    the caller holds the session (the app's engine lock).
+//! 2. [`Session::commit_change_set`] checks the preconditions under the
+//!    same lock: the document is the one prepared against; when the
+//!    revision moved, a document read scope is a conflict, a read layer
+//!    whose revision moved is one, a removed write target is one, and a
+//!    write target whose value is no longer the one prepared against is
+//!    one, while an unrelated edit (the layer's revision moved, the value
+//!    did not) is preserved. Every conflict is collected and nothing is
+//!    applied. Otherwise each step is prepared again (so a lock taken since
+//!    is refused exactly as the direct call refuses it) and every command
+//!    runs in exactly one `History::transaction_for`, labelled with the
+//!    spec's label and tagged with its operation id: one undo step, one
+//!    revision, one change event. A command that fails reverts the others
+//!    (the record is `failed`); when reverting fails as well, the
+//!    revision has moved and the record is `integrity_error`, with the
+//!    values found kept as evidence.
+//! 3. [`Session::revert_change_set`] restores each step's value before
+//!    only where the current value is still the one the change-set wrote.
+//!    Any other value (the user changed it since) is a conflict and nothing
+//!    is reverted: blue → agent red → user green keeps green. The
+//!    compensation is prepared through the same preparers and committed as
+//!    one transaction labelled `Revert <label>` with operation id
+//!    `<operation id>/revert`.
+//!
+//! Operation ids make retries safe: a repeated `begin` with the same spec
+//! returns the existing record, with a different one is refused
+//! (`operation_id_reused`), and a repeated `commit` reports the committed
+//! record (`AlreadyCommitted`) without applying anything again. The ledger
+//! is session memory (never in `project.json`), bounded to
+//! [`LEDGER_CAPACITY`] records, terminal ones evicted first.
+//!
+//! The step vocabulary ([`STEP_ROWS`]) is the project-only rows backed by
+//! one `Command` each. Data edits, tree moves and grouping, CRS and terrain
+//! edits are refused at `begin` until their adapter issues (#326/#327)
+//! add a preparer here and the row to [`STEP_ROWS`]; the invoke handlers of
+//! these rows call the same `prepare_<name>` methods.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use carto_core::command::{Command, CommandError};
+use carto_core::project::{LabelOverride, LayerId};
+
+use crate::capabilities::{
+    self,
+    registry::{self, Arguments, Registry},
+};
+use crate::invoke::{Outcome, ValidationProblem};
+use crate::{Bbox, Session, SessionError};
+
+/// The manifest rows a change-set step may name: project-only, reversible
+/// edits backed by one `Command` each.
+pub const STEP_ROWS: &[&str] = &[
+    "layer.opacity.set",
+    "layer.blend.set",
+    "layer.visibility.set",
+    "layer.name.set",
+    "layer.scale_range.set",
+    "layer.style.set",
+    "label.override.set",
+    "label.override.remove",
+    "view.extent.set",
+];
+
+/// How many records the ledger keeps.
+pub const LEDGER_CAPACITY: usize = 64;
+/// The longest label, in characters.
+pub const MAX_LABEL_CHARS: usize = 80;
+/// The longest operation id, in characters.
+pub const MAX_OPERATION_ID_CHARS: usize = 128;
+/// The most steps in one change-set.
+pub const MAX_STEPS: usize = 64;
+
+/// A change-set to prepare: the agent's edit as a bounded group of steps.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeSetSpec {
+    /// The caller's id for the operation (#324's operation key): a retry
+    /// with the same id and spec returns the existing record.
+    pub operation_id: String,
+    /// The Undo menu's name for the commit, 1 to 80 characters.
+    pub label: String,
+    /// The project revision the steps were built against; refused as a
+    /// stale revision at `begin` when the project is elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
+    /// What the steps were decided from, checked again at commit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reads: Vec<ReadScope>,
+    /// The edits, applied in order as one undo step.
+    pub steps: Vec<ChangeStep>,
+}
+
+/// One edit: a row of [`STEP_ROWS`] with exactly that row's arguments.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeStep {
+    /// A manifest row id of [`STEP_ROWS`], e.g. `layer.opacity.set`.
+    pub operation: String,
+    /// The row's arguments, validated against its argument schema.
+    #[serde(default = "empty_object")]
+    pub arguments: Value,
+}
+
+fn empty_object() -> Value {
+    Value::Object(Map::new())
+}
+
+/// State the agent read to decide the steps: a change to it since `begin`
+/// is a conflict at commit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ReadScope {
+    /// Anything in the document: the conservative fallback.
+    Document,
+    /// One layer (its tree row, style, labels, terrain or data).
+    Layer { layer_id: String },
+}
+
+/// What `commit` checks, as [`ChangeSetRecord::preconditions`] lists it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Precondition {
+    /// The document is still the one prepared against.
+    Document { document_id: String },
+    /// A read scope is still at its revision.
+    Read { scope: ReadScope, revision: u64 },
+    /// A step's target still has the value it had at `begin`.
+    Value {
+        step: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer_id: Option<String>,
+        path: String,
+        expected: Value,
+    },
+}
+
+/// Why a commit or revert did not run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ConflictKind {
+    /// Another document (or a reopened copy of this one) replaced the one
+    /// prepared against.
+    DocumentReplaced,
+    /// A read scope changed.
+    ReadChanged,
+    /// A step's target was removed.
+    TargetRemoved,
+    /// A step's target holds another value than the one expected.
+    ValueChanged,
+}
+
+/// One conflict.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Conflict {
+    /// The step it is about; `None` for the document or a read scope.
+    pub step: Option<usize>,
+    pub kind: ConflictKind,
+    /// The step's value path (`/opacity`), or `/reads/<i>` for a read.
+    pub path: Option<String>,
+    /// What was expected: the value before (commit), the value written
+    /// (revert), or a revision or document id.
+    pub expected: Option<Value>,
+    /// What was found.
+    pub actual: Option<Value>,
+    /// The project revision it was found at.
+    pub revision: u64,
+}
+
+/// Where a change-set is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeSetState {
+    /// Prepared; nothing applied.
+    Prepared,
+    /// Committed as one undo step.
+    Committed,
+    /// Every step was a no-op; nothing committed.
+    Unchanged,
+    /// Cancelled before commit; nothing applied.
+    Cancelled,
+    /// A precondition failed; nothing applied (see `conflicts`).
+    Conflict,
+    /// Committed, then reverted by a compensating commit.
+    Reverted,
+    /// A command failed; the others were reverted and nothing is applied.
+    Failed,
+    /// A command failed and reverting the others failed too: the project
+    /// may be changed part way. `diagnostic` and the steps' `after` values
+    /// are the evidence; the user should check the map (or undo).
+    IntegrityError,
+}
+
+impl ChangeSetState {
+    fn name(self) -> &'static str {
+        match self {
+            ChangeSetState::Prepared => "prepared",
+            ChangeSetState::Committed => "committed",
+            ChangeSetState::Unchanged => "unchanged",
+            ChangeSetState::Cancelled => "cancelled",
+            ChangeSetState::Conflict => "conflict",
+            ChangeSetState::Reverted => "reverted",
+            ChangeSetState::Failed => "failed",
+            ChangeSetState::IntegrityError => "integrity_error",
+        }
+    }
+
+    /// Whether nothing further can happen to the record (it may be
+    /// evicted before others).
+    fn is_settled(self) -> bool {
+        matches!(
+            self,
+            ChangeSetState::Unchanged
+                | ChangeSetState::Cancelled
+                | ChangeSetState::Conflict
+                | ChangeSetState::Reverted
+                | ChangeSetState::Failed
+        )
+    }
+}
+
+/// A read scope and the revision it had at `begin`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ReadRecord {
+    pub scope: ReadScope,
+    pub revision: u64,
+}
+
+/// One step as prepared, and as committed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct StepRecord {
+    pub operation: String,
+    /// The validated arguments.
+    pub arguments: Value,
+    /// The layer it writes; `None` for the view.
+    pub layer_id: Option<String>,
+    /// That layer's revision at `begin`.
+    pub layer_revision: Option<u64>,
+    /// What it writes: `/opacity`, `/blend`, `/visible`, `/name`,
+    /// `/scale_range`, `/style`, `/labels/<feature id>` or `/view/extent`.
+    pub path: String,
+    /// The value there at `begin`.
+    pub before: Value,
+    /// The value there after the commit (or found after a failure).
+    pub after: Option<Value>,
+    /// The step changes nothing (the value is already the one asked for).
+    pub noop: bool,
+}
+
+/// A change-set: what was prepared and what happened to it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ChangeSetRecord {
+    pub operation_id: String,
+    pub label: String,
+    pub document_id: String,
+    pub prepared_revision: u64,
+    pub state: ChangeSetState,
+    pub committed_revision: Option<u64>,
+    pub reverted_revision: Option<u64>,
+    pub reads: Vec<ReadRecord>,
+    pub steps: Vec<StepRecord>,
+    /// The conflicts of the last commit or revert that found any.
+    pub conflicts: Vec<Conflict>,
+    /// Why a commit or revert failed.
+    pub diagnostic: Option<String>,
+    /// The project revision when a change-set call last reported this
+    /// record (the `actual` of a conflict's `stale_revision`).
+    pub observed_revision: u64,
+}
+
+impl ChangeSetRecord {
+    /// The checks `commit` makes, in order.
+    pub fn preconditions(&self) -> Vec<Precondition> {
+        let mut out = vec![Precondition::Document {
+            document_id: self.document_id.clone(),
+        }];
+        out.extend(self.reads.iter().map(|r| Precondition::Read {
+            scope: r.scope.clone(),
+            revision: r.revision,
+        }));
+        out.extend(
+            self.steps
+                .iter()
+                .enumerate()
+                .map(|(step, s)| Precondition::Value {
+                    step,
+                    layer_id: s.layer_id.clone(),
+                    path: s.path.clone(),
+                    expected: s.before.clone(),
+                }),
+        );
+        out
+    }
+}
+
+/// How a commit, revert or cancel ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ChangeSetOutcome {
+    /// Committed (or, for a revert, reverted) as one undo step.
+    Committed(ChangeSetRecord),
+    /// Nothing to do.
+    Unchanged(ChangeSetRecord),
+    /// A precondition failed; nothing applied. `conflicts` says which.
+    Conflict(ChangeSetRecord),
+    /// It was committed before; nothing applied again.
+    AlreadyCommitted(ChangeSetRecord),
+    /// Cancelled before commit; nothing applied.
+    Cancelled(ChangeSetRecord),
+    /// A command failed; nothing is applied.
+    Failed(ChangeSetRecord),
+    /// A command failed and so did reverting: see the record's evidence.
+    IntegrityError(ChangeSetRecord),
+}
+
+impl ChangeSetOutcome {
+    pub fn record(&self) -> &ChangeSetRecord {
+        match self {
+            ChangeSetOutcome::Committed(r)
+            | ChangeSetOutcome::Unchanged(r)
+            | ChangeSetOutcome::Conflict(r)
+            | ChangeSetOutcome::AlreadyCommitted(r)
+            | ChangeSetOutcome::Cancelled(r)
+            | ChangeSetOutcome::Failed(r)
+            | ChangeSetOutcome::IntegrityError(r) => r,
+        }
+    }
+
+    /// The `invoke` outcome (ADR 0012), with no outcome tag of its own: a
+    /// conflict is `stale_revision` (expected: the prepared revision, or the
+    /// committed one for a revert), whose details `agent.changeset.get`
+    /// reports; a failure is `failed` naming the record's state.
+    pub fn into_outcome(self) -> Outcome {
+        let to_value = |r: &ChangeSetRecord| serde_json::to_value(r).unwrap_or(Value::Null);
+        match self {
+            ChangeSetOutcome::Committed(r) => {
+                let summary = match r.state {
+                    ChangeSetState::Reverted => format!(
+                        "Reverted “{}” as one undo step (revision {})",
+                        r.label, r.observed_revision
+                    ),
+                    _ => format!(
+                        "Committed “{}”: {} step(s) as one undo step (revision {})",
+                        r.label,
+                        r.steps.iter().filter(|s| !s.noop).count(),
+                        r.observed_revision
+                    ),
+                };
+                Outcome::Success {
+                    revision: r.observed_revision,
+                    result: to_value(&r),
+                    summary,
+                }
+            }
+            ChangeSetOutcome::AlreadyCommitted(r) => {
+                let summary = format!(
+                    "“{}” was already committed at revision {}; nothing was applied again",
+                    r.label,
+                    r.committed_revision.unwrap_or(r.observed_revision)
+                );
+                Outcome::Success {
+                    revision: r.observed_revision,
+                    result: to_value(&r),
+                    summary,
+                }
+            }
+            ChangeSetOutcome::Unchanged(r) => Outcome::Unchanged {
+                revision: r.observed_revision,
+            },
+            ChangeSetOutcome::Conflict(r) => Outcome::StaleRevision {
+                expected: match r.state {
+                    ChangeSetState::Committed => {
+                        r.committed_revision.unwrap_or(r.prepared_revision)
+                    }
+                    _ => r.prepared_revision,
+                },
+                actual: r.observed_revision,
+            },
+            ChangeSetOutcome::Cancelled(_) => Outcome::Cancelled { job_id: None },
+            ChangeSetOutcome::Failed(r) | ChangeSetOutcome::IntegrityError(r) => Outcome::Failed {
+                message: format!(
+                    "change-set {} {}: {}; agent.changeset.get {} has the record",
+                    r.operation_id,
+                    r.state.name(),
+                    r.diagnostic.as_deref().unwrap_or("no diagnostic"),
+                    r.operation_id
+                ),
+            },
+        }
+    }
+}
+
+/// Why `begin` refused a spec.
+#[derive(Debug)]
+pub enum ChangeSetError {
+    /// The spec is malformed: each problem with a JSON pointer into it.
+    Invalid(Vec<ValidationProblem>),
+    /// The session refused a step (a lock, a stale revision, a value the
+    /// direct call refuses).
+    Session(SessionError),
+}
+
+impl std::fmt::Display for ChangeSetError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ChangeSetError::Invalid(problems) => {
+                let lines: Vec<String> = problems
+                    .iter()
+                    .map(|p| format!("{} ({}): {}", p.path, p.code, p.message))
+                    .collect();
+                write!(f, "invalid change-set: {}", lines.join("; "))
+            }
+            ChangeSetError::Session(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for ChangeSetError {}
+
+impl From<SessionError> for ChangeSetError {
+    fn from(e: SessionError) -> Self {
+        ChangeSetError::Session(e)
+    }
+}
+
+/// The JSON Schema `$defs` of `schemas/changeset.schema.json`.
+#[derive(JsonSchema)]
+#[allow(dead_code)]
+pub(crate) struct ChangeSetSchemas {
+    spec: ChangeSetSpec,
+    step: ChangeStep,
+    read: ReadScope,
+    precondition: Precondition,
+    conflict: Conflict,
+    record: ChangeSetRecord,
+    state: ChangeSetState,
+}
+
+/// What a step writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StepTarget {
+    Layer(LayerId),
+    Label { layer: LayerId, feature_id: i64 },
+    View,
+}
+
+impl StepTarget {
+    fn layer(self) -> Option<LayerId> {
+        match self {
+            StepTarget::Layer(id) | StepTarget::Label { layer: id, .. } => Some(id),
+            StepTarget::View => None,
+        }
+    }
+}
+
+/// A step prepared against the current state.
+pub(crate) struct PreparedStep {
+    /// The command to record; `None` when the step changes nothing.
+    pub(crate) command: Option<Box<dyn Command>>,
+    pub(crate) target: StepTarget,
+    pub(crate) path: String,
+    /// The target's value now.
+    pub(crate) before: Value,
+}
+
+/// A step row's preparer: validated arguments in, the direct call's checks
+/// and command out.
+pub(crate) type Preparer = fn(&Session, &mut Arguments) -> Result<PreparedStep, SessionError>;
+
+/// The preparer of each row of [`STEP_ROWS`].
+pub(crate) const STEP_PREPARERS: &[(&str, Preparer)] = &[
+    ("layer.opacity.set", prepare_opacity),
+    ("layer.blend.set", prepare_blend),
+    ("layer.visibility.set", prepare_visibility),
+    ("layer.name.set", prepare_name),
+    ("layer.scale_range.set", prepare_scale_range),
+    ("layer.style.set", prepare_style),
+    ("label.override.set", prepare_label_set),
+    ("label.override.remove", prepare_label_remove),
+    ("view.extent.set", prepare_view),
+];
+
+/// The preparer of step row `id`.
+pub(crate) fn preparer(id: &str) -> Option<Preparer> {
+    STEP_PREPARERS
+        .iter()
+        .find(|(row, _)| *row == id)
+        .map(|(_, p)| *p)
+}
+
+fn layer_target(s: &Session, id: &str) -> Result<LayerId, SessionError> {
+    s.existing_layer(id)
+}
+
+fn prepared(
+    s: &Session,
+    target: StepTarget,
+    path: impl Into<String>,
+    command: Option<Box<dyn Command>>,
+) -> Result<PreparedStep, SessionError> {
+    let path = path.into();
+    let before = current_value(s, target, &path)?;
+    Ok(PreparedStep {
+        command,
+        target,
+        path,
+        before,
+    })
+}
+
+fn prepare_opacity(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let opacity: f32 = a.get("opacity")?;
+    let target = StepTarget::Layer(layer_target(s, &id)?);
+    let command = s.prepare_layer_opacity(&id, opacity)?;
+    prepared(s, target, "/opacity", command)
+}
+
+fn prepare_blend(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let blend = a.str("blend")?;
+    let target = StepTarget::Layer(layer_target(s, &id)?);
+    let command = s.prepare_layer_blend(&id, &blend)?;
+    prepared(s, target, "/blend", command)
+}
+
+fn prepare_visibility(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let visible = a.bool("visible")?;
+    let target = StepTarget::Layer(layer_target(s, &id)?);
+    let command = s.prepare_layer_visibility(&id, visible)?;
+    // The direct call records a step even when unchanged; a change-set
+    // does not.
+    let unchanged = current_value(s, target, "/visible")? == json!(visible);
+    prepared(s, target, "/visible", (!unchanged).then_some(command))
+}
+
+fn prepare_name(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let name = a.str("name")?;
+    let target = StepTarget::Layer(layer_target(s, &id)?);
+    let command = s.prepare_rename_layer(&id, &name)?;
+    prepared(s, target, "/name", command)
+}
+
+fn prepare_scale_range(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let min_scale = a.opt_f64("min_scale")?;
+    let max_scale = a.opt_f64("max_scale")?;
+    let target = StepTarget::Layer(layer_target(s, &id)?);
+    let command = s.prepare_layer_scale_range(&id, min_scale, max_scale)?;
+    prepared(s, target, "/scale_range", command)
+}
+
+fn prepare_style(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let style = a
+        .json("style")
+        .ok_or_else(|| SessionError::Other("argument style: required but not given".into()))?;
+    let target = StepTarget::Layer(layer_target(s, &id)?);
+    let command = s.prepare_style_json(&id, &serde_json::to_string(&style)?)?;
+    prepared(s, target, "/style", command)
+}
+
+fn prepare_label_set(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let feature_id: i64 = a.get("feature_id")?;
+    let label_override: LabelOverride = a.get("override")?;
+    let target = StepTarget::Label {
+        layer: layer_target(s, &id)?,
+        feature_id,
+    };
+    let command = s.prepare_label_override(&id, feature_id, label_override)?;
+    prepared(s, target, format!("/labels/{feature_id}"), command)
+}
+
+fn prepare_label_remove(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let feature_id: i64 = a.get("feature_id")?;
+    let target = StepTarget::Label {
+        layer: layer_target(s, &id)?,
+        feature_id,
+    };
+    let command = s.prepare_clear_label_override(&id, feature_id)?;
+    prepared(s, target, format!("/labels/{feature_id}"), command)
+}
+
+fn prepare_view(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    let extent: Bbox = a.get("extent")?;
+    let command = s.prepare_view_extent(extent);
+    let unchanged = current_value(s, StepTarget::View, "/view/extent")? == json(&extent)?;
+    prepared(
+        s,
+        StepTarget::View,
+        "/view/extent",
+        (!unchanged).then_some(command),
+    )
+}
+
+/// A value as `invoke` results show it (an `f32` opacity of 0.6 is `0.6`).
+fn json<T: Serialize>(value: &T) -> Result<Value, SessionError> {
+    registry::result_json(value)
+}
+
+/// The value a step writes, now: the one comparison preconditions, commit
+/// and revert make.
+pub(crate) fn current_value(
+    s: &Session,
+    target: StepTarget,
+    path: &str,
+) -> Result<Value, SessionError> {
+    let layer = |id: LayerId| {
+        s.project
+            .layer(id)
+            .ok_or_else(|| SessionError::LayerNotFound(id.to_string()))
+    };
+    match target {
+        StepTarget::View => match path {
+            "/view/extent" => json(&s.project.view.extent),
+            _ => Err(SessionError::Other(format!("no view value at {path}"))),
+        },
+        StepTarget::Label {
+            layer: id,
+            feature_id,
+        } => {
+            let overrides = s.overrides_of(&id.to_string())?;
+            json(&overrides.get(&feature_id))
+        }
+        StepTarget::Layer(id) => {
+            let l = layer(id)?;
+            match path {
+                "/opacity" => json(&l.opacity),
+                "/blend" => Ok(json!(l.blend.name())),
+                "/visible" => Ok(json!(l.visible)),
+                "/name" => Ok(json!(l.name)),
+                "/scale_range" => Ok(json!({"min_scale": l.min_scale, "max_scale": l.max_scale})),
+                "/style" => Ok(serde_json::from_str(&s.style_json(&id.to_string())?)?),
+                _ => Err(SessionError::Other(format!("no layer value at {path}"))),
+            }
+        }
+    }
+}
+
+/// The step that puts `step`'s value `before` back: the row and its
+/// arguments.
+fn inverse(step: &StepRecord) -> (&'static str, Value) {
+    let args = step.arguments.as_object().cloned().unwrap_or_default();
+    let layer_id = args.get("layer_id").cloned().unwrap_or(Value::Null);
+    let before = step.before.clone();
+    match step.operation.as_str() {
+        "layer.opacity.set" => (
+            "layer.opacity.set",
+            json!({"layer_id": layer_id, "opacity": before}),
+        ),
+        "layer.blend.set" => (
+            "layer.blend.set",
+            json!({"layer_id": layer_id, "blend": before}),
+        ),
+        "layer.visibility.set" => (
+            "layer.visibility.set",
+            json!({"layer_id": layer_id, "visible": before}),
+        ),
+        "layer.name.set" => (
+            "layer.name.set",
+            json!({"layer_id": layer_id, "name": before}),
+        ),
+        "layer.scale_range.set" => {
+            let mut out = Map::new();
+            out.insert("layer_id".into(), layer_id);
+            for end in ["min_scale", "max_scale"] {
+                if let Some(v) = before.get(end).filter(|v| !v.is_null()) {
+                    out.insert(end.into(), v.clone());
+                }
+            }
+            ("layer.scale_range.set", Value::Object(out))
+        }
+        "layer.style.set" => (
+            "layer.style.set",
+            json!({"layer_id": layer_id, "style": before}),
+        ),
+        "label.override.set" | "label.override.remove" => {
+            let feature_id = args.get("feature_id").cloned().unwrap_or(Value::Null);
+            if before.is_null() {
+                (
+                    "label.override.remove",
+                    json!({"layer_id": layer_id, "feature_id": feature_id}),
+                )
+            } else {
+                (
+                    "label.override.set",
+                    json!({"layer_id": layer_id, "feature_id": feature_id, "override": before}),
+                )
+            }
+        }
+        _ => ("view.extent.set", json!({"extent": before})),
+    }
+}
+
+/// When an injected failure strikes (tests only).
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FailWhen {
+    Apply,
+    Revert,
+}
+
+/// A command that fails on apply or on revert (tests only).
+#[cfg(test)]
+#[derive(Debug)]
+struct Failing {
+    inner: Box<dyn Command>,
+    when: FailWhen,
+}
+
+#[cfg(test)]
+impl Command for Failing {
+    fn label(&self) -> String {
+        self.inner.label()
+    }
+    fn apply(&mut self, project: &mut carto_core::Project) -> Result<(), CommandError> {
+        if self.when == FailWhen::Apply {
+            return Err(CommandError::Other("injected apply failure".into()));
+        }
+        self.inner.apply(project)
+    }
+    fn revert(&mut self, project: &mut carto_core::Project) -> Result<(), CommandError> {
+        if self.when == FailWhen::Revert {
+            return Err(CommandError::Other("injected revert failure".into()));
+        }
+        self.inner.revert(project)
+    }
+    fn touches_data(&self) -> bool {
+        self.inner.touches_data()
+    }
+    fn changes(&self) -> carto_core::command::ChangeSet {
+        self.inner.changes()
+    }
+}
+
+struct Entry {
+    record: ChangeSetRecord,
+    /// The canonical JSON of the spec, for retries.
+    canonical: String,
+    /// The ledger's replacement generation at `begin`.
+    generation: u64,
+    targets: Vec<StepTarget>,
+}
+
+/// The session's change-sets (#44): in memory only.
+#[derive(Default)]
+pub(crate) struct ChangeSetLedger {
+    entries: Vec<Entry>,
+    /// Bumped whenever the document is replaced in place (a revert to the
+    /// saved file): a change-set prepared before is `document_replaced`.
+    generation: u64,
+    #[cfg(test)]
+    failures: Vec<(String, usize, FailWhen)>,
+}
+
+impl ChangeSetLedger {
+    /// The document was replaced in place (`Session::continue_revision`).
+    pub(crate) fn document_replaced(&mut self) {
+        self.generation += 1;
+    }
+
+    fn index(&self, operation_id: &str) -> Option<usize> {
+        self.entries
+            .iter()
+            .position(|e| e.record.operation_id == operation_id)
+    }
+
+    fn insert(&mut self, entry: Entry) {
+        if self.entries.len() >= LEDGER_CAPACITY {
+            // The oldest settled record, else the oldest committed one,
+            // else the oldest of any state.
+            let victim = self
+                .entries
+                .iter()
+                .position(|e| e.record.state.is_settled())
+                .or_else(|| {
+                    self.entries
+                        .iter()
+                        .position(|e| e.record.state == ChangeSetState::Committed)
+                })
+                .unwrap_or(0);
+            self.entries.remove(victim);
+        }
+        self.entries.push(entry);
+    }
+
+    /// `command`, failing as a test injected for step `index` of `op`.
+    #[cfg_attr(not(test), allow(unused_variables))]
+    fn wrap(&mut self, op: &str, index: usize, command: Box<dyn Command>) -> Box<dyn Command> {
+        #[cfg(test)]
+        if let Some(i) = self
+            .failures
+            .iter()
+            .position(|(o, n, _)| o == op && *n == index)
+        {
+            let (_, _, when) = self.failures.remove(i);
+            return Box::new(Failing {
+                inner: command,
+                when,
+            });
+        }
+        command
+    }
+}
+
+fn problem(path: String, code: &str, message: impl Into<String>) -> ValidationProblem {
+    ValidationProblem {
+        path,
+        code: code.into(),
+        message: message.into(),
+    }
+}
+
+fn not_found(operation_id: &str) -> SessionError {
+    SessionError::Other(format!(
+        "no change-set has the operation id {operation_id:?}; agent.changeset.list lists them"
+    ))
+}
+
+impl Session {
+    /// Prepare a change-set (#44): validate it, run each step's preparer
+    /// (the direct call's own checks) and record its preconditions. Nothing
+    /// is applied, no transaction is opened and no change event is emitted.
+    /// A repeated operation id with the same spec returns the existing
+    /// record; with another spec it is refused (`operation_id_reused`).
+    pub fn begin_change_set(
+        &mut self,
+        spec: ChangeSetSpec,
+    ) -> Result<ChangeSetRecord, ChangeSetError> {
+        let canonical = crate::policy::canonical_json(
+            &serde_json::to_value(&spec).map_err(SessionError::from)?,
+        );
+        if let Some(i) = self.changesets.index(&spec.operation_id) {
+            let entry = &self.changesets.entries[i];
+            if entry.canonical == canonical {
+                return Ok(entry.record.clone());
+            }
+            return Err(ChangeSetError::Invalid(vec![problem(
+                "/operation_id".into(),
+                "operation_id_reused",
+                format!(
+                    "the operation id {:?} was used for another change-set; use a new id",
+                    spec.operation_id
+                ),
+            )]));
+        }
+        let mut problems = Vec::new();
+        let op_chars = spec.operation_id.trim().chars().count();
+        if op_chars == 0 || op_chars > MAX_OPERATION_ID_CHARS {
+            problems.push(problem(
+                "/operation_id".into(),
+                "range",
+                format!("an operation id is 1 to {MAX_OPERATION_ID_CHARS} characters"),
+            ));
+        }
+        let label = spec.label.trim().to_string();
+        let label_chars = label.chars().count();
+        if label_chars == 0 || label_chars > MAX_LABEL_CHARS {
+            problems.push(problem(
+                "/label".into(),
+                "range",
+                format!("a label is 1 to {MAX_LABEL_CHARS} characters, not {label_chars}"),
+            ));
+        }
+        if spec.steps.is_empty() || spec.steps.len() > MAX_STEPS {
+            problems.push(problem(
+                "/steps".into(),
+                "range",
+                format!(
+                    "a change-set has 1 to {MAX_STEPS} steps, not {}",
+                    spec.steps.len()
+                ),
+            ));
+        }
+        let mut arguments = Vec::new();
+        for (i, step) in spec.steps.iter().enumerate() {
+            let row = capabilities::find(&step.operation);
+            let (Some(row), Some(_)) = (row, preparer(&step.operation)) else {
+                problems.push(problem(
+                    format!("/steps/{i}/operation"),
+                    "enum",
+                    format!(
+                        "{:?} is not a change-set step; steps are {}",
+                        step.operation,
+                        STEP_ROWS.join(", ")
+                    ),
+                ));
+                continue;
+            };
+            match registry::validate_in(row, &step.arguments, Registry::PRODUCTION) {
+                Ok(args) => arguments.push((i, args)),
+                Err(found) => problems.extend(found.into_iter().map(|p| ValidationProblem {
+                    path: format!("/steps/{i}/arguments{}", p.path),
+                    ..p
+                })),
+            }
+        }
+        for (i, read) in spec.reads.iter().enumerate() {
+            if let ReadScope::Layer { layer_id } = read
+                && self.existing_layer(layer_id).is_err()
+            {
+                problems.push(problem(
+                    format!("/reads/{i}/layer_id"),
+                    "missing_target",
+                    format!("no layer has the id {layer_id}"),
+                ));
+            }
+        }
+        if !problems.is_empty() {
+            return Err(ChangeSetError::Invalid(problems));
+        }
+        self.check_revision(spec.expected_revision)?;
+        let mut steps = Vec::new();
+        let mut targets: Vec<StepTarget> = Vec::new();
+        for (i, mut args) in arguments {
+            let step = &spec.steps[i];
+            let prepare = preparer(&step.operation).expect("validated above");
+            let prepared = match prepare(self, &mut args) {
+                Ok(p) => p,
+                Err(e) => {
+                    if let Some(p) = args.take_decode_problem() {
+                        return Err(ChangeSetError::Invalid(vec![ValidationProblem {
+                            path: format!("/steps/{i}/arguments{}", p.path),
+                            ..p
+                        }]));
+                    }
+                    if let SessionError::LayerNotFound(id) = &e {
+                        return Err(ChangeSetError::Invalid(vec![problem(
+                            format!("/steps/{i}/arguments/layer_id"),
+                            "missing_target",
+                            format!("no layer has the id {id}"),
+                        )]));
+                    }
+                    return Err(e.into());
+                }
+            };
+            let repeated = targets
+                .iter()
+                .zip(&steps)
+                .any(|(t, s): (&StepTarget, &StepRecord)| {
+                    *t == prepared.target && s.path == prepared.path
+                });
+            if repeated {
+                return Err(ChangeSetError::Invalid(vec![problem(
+                    format!("/steps/{i}"),
+                    "duplicate_target",
+                    format!(
+                        "another step already writes {} of this target; one step per value",
+                        prepared.path
+                    ),
+                )]));
+            }
+            let layer = prepared.target.layer();
+            steps.push(StepRecord {
+                operation: step.operation.clone(),
+                arguments: Value::Object(args.values().clone()),
+                layer_id: layer.map(|id| id.to_string()),
+                layer_revision: layer.map(|id| self.history.layer_revision(id)),
+                path: prepared.path,
+                before: prepared.before,
+                after: None,
+                noop: prepared.command.is_none(),
+            });
+            targets.push(prepared.target);
+        }
+        let revision = self.revision();
+        let reads = spec
+            .reads
+            .iter()
+            .map(|scope| {
+                let revision = match scope {
+                    ReadScope::Document => Ok(revision),
+                    ReadScope::Layer { layer_id } => self.layer_revision(layer_id),
+                };
+                revision.map(|revision| ReadRecord {
+                    scope: scope.clone(),
+                    revision,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let record = ChangeSetRecord {
+            operation_id: spec.operation_id.clone(),
+            label,
+            document_id: self.document_id().to_string(),
+            prepared_revision: revision,
+            state: ChangeSetState::Prepared,
+            committed_revision: None,
+            reverted_revision: None,
+            reads,
+            steps,
+            conflicts: Vec::new(),
+            diagnostic: None,
+            observed_revision: revision,
+        };
+        self.changesets.insert(Entry {
+            record: record.clone(),
+            canonical,
+            generation: self.changesets.generation,
+            targets,
+        });
+        Ok(record)
+    }
+
+    /// Commit a prepared change-set as exactly one undo step, or report why
+    /// not (a conflict, a no-op, an earlier commit, a cancel, a failure).
+    /// A lock taken since `begin` is `SessionError::Locked`, with nothing
+    /// applied and the record still prepared.
+    pub fn commit_change_set(
+        &mut self,
+        operation_id: &str,
+    ) -> Result<ChangeSetOutcome, SessionError> {
+        let index = self
+            .changesets
+            .index(operation_id)
+            .ok_or_else(|| not_found(operation_id))?;
+        let now = self.revision();
+        self.changesets.entries[index].record.observed_revision = now;
+        let record = &self.changesets.entries[index].record;
+        match record.state {
+            ChangeSetState::Prepared => {}
+            ChangeSetState::Committed | ChangeSetState::Reverted => {
+                return Ok(ChangeSetOutcome::AlreadyCommitted(record.clone()));
+            }
+            ChangeSetState::Cancelled => return Ok(ChangeSetOutcome::Cancelled(record.clone())),
+            ChangeSetState::Unchanged => return Ok(ChangeSetOutcome::Unchanged(record.clone())),
+            ChangeSetState::Conflict => return Ok(ChangeSetOutcome::Conflict(record.clone())),
+            ChangeSetState::Failed => return Ok(ChangeSetOutcome::Failed(record.clone())),
+            ChangeSetState::IntegrityError => {
+                return Ok(ChangeSetOutcome::IntegrityError(record.clone()));
+            }
+        }
+        let conflicts = self.commit_conflicts(index);
+        if !conflicts.is_empty() {
+            let record = &mut self.changesets.entries[index].record;
+            record.state = ChangeSetState::Conflict;
+            record.conflicts = conflicts;
+            return Ok(ChangeSetOutcome::Conflict(record.clone()));
+        }
+        // Prepared again: the values are the ones prepared against, and a
+        // lock taken since is refused as the direct call refuses it.
+        let steps = self.changesets.entries[index].record.steps.clone();
+        let mut commands = Vec::new();
+        for (i, step) in steps.iter().enumerate() {
+            let prepared = self.prepare_step(&step.operation, &step.arguments)?;
+            if let Some(command) = prepared.command {
+                commands.push(self.changesets.wrap(operation_id, i, command));
+            }
+        }
+        if commands.is_empty() {
+            let record = &mut self.changesets.entries[index].record;
+            record.state = ChangeSetState::Unchanged;
+            return Ok(ChangeSetOutcome::Unchanged(record.clone()));
+        }
+        let label = self.changesets.entries[index].record.label.clone();
+        let then = self.revision();
+        let result = self.run_change_set(label, operation_id.to_string(), commands);
+        let after = self.values_after(index);
+        let now = self.revision();
+        let record = &mut self.changesets.entries[index].record;
+        for (step, value) in record.steps.iter_mut().zip(after) {
+            step.after = value;
+        }
+        record.observed_revision = now;
+        Ok(match result {
+            Ok(()) => {
+                record.state = ChangeSetState::Committed;
+                record.committed_revision = Some(now);
+                record.conflicts.clear();
+                ChangeSetOutcome::Committed(record.clone())
+            }
+            Err(e) if now != then => {
+                record.state = ChangeSetState::IntegrityError;
+                record.diagnostic = Some(format!(
+                    "a command failed ({e}) and reverting the others failed too: the project \
+                     moved from revision {then} to {now} and may be changed part way; the \
+                     steps' after values are what was found"
+                ));
+                ChangeSetOutcome::IntegrityError(record.clone())
+            }
+            Err(e) => {
+                record.state = ChangeSetState::Failed;
+                record.diagnostic = Some(format!("a command failed and nothing was applied: {e}"));
+                ChangeSetOutcome::Failed(record.clone())
+            }
+        })
+    }
+
+    /// Undo a committed change-set's effect with a compensating commit,
+    /// only where each value is still the one it wrote. A value the user
+    /// changed since is a conflict and nothing is reverted.
+    pub fn revert_change_set(
+        &mut self,
+        operation_id: &str,
+    ) -> Result<ChangeSetOutcome, SessionError> {
+        let index = self
+            .changesets
+            .index(operation_id)
+            .ok_or_else(|| not_found(operation_id))?;
+        let now = self.revision();
+        self.changesets.entries[index].record.observed_revision = now;
+        let entry = &self.changesets.entries[index];
+        match entry.record.state {
+            ChangeSetState::Committed => {}
+            ChangeSetState::IntegrityError => {
+                return Ok(ChangeSetOutcome::IntegrityError(entry.record.clone()));
+            }
+            // Reverted already, or never committed: nothing to revert.
+            _ => return Ok(ChangeSetOutcome::Unchanged(entry.record.clone())),
+        }
+        let mut conflicts = Vec::new();
+        if let Some(c) = self.replaced(entry, now) {
+            conflicts.push(c);
+        }
+        let mut to_revert = Vec::new();
+        if conflicts.is_empty() {
+            for (i, (step, target)) in entry.record.steps.iter().zip(&entry.targets).enumerate() {
+                if step.noop {
+                    continue;
+                }
+                let current = match current_value(self, *target, &step.path) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        conflicts.push(Conflict {
+                            step: Some(i),
+                            kind: ConflictKind::TargetRemoved,
+                            path: Some(step.path.clone()),
+                            expected: step.after.clone(),
+                            actual: None,
+                            revision: now,
+                        });
+                        continue;
+                    }
+                };
+                if Some(&current) == step.after.as_ref() {
+                    to_revert.push(i);
+                } else if current != step.before {
+                    conflicts.push(Conflict {
+                        step: Some(i),
+                        kind: ConflictKind::ValueChanged,
+                        path: Some(step.path.clone()),
+                        expected: step.after.clone(),
+                        actual: Some(current),
+                        revision: now,
+                    });
+                }
+            }
+        }
+        if !conflicts.is_empty() {
+            let record = &mut self.changesets.entries[index].record;
+            record.conflicts = conflicts;
+            return Ok(ChangeSetOutcome::Conflict(record.clone()));
+        }
+        if to_revert.is_empty() {
+            let record = &mut self.changesets.entries[index].record;
+            record.state = ChangeSetState::Reverted;
+            return Ok(ChangeSetOutcome::Unchanged(record.clone()));
+        }
+        let steps = self.changesets.entries[index].record.steps.clone();
+        let mut commands = Vec::new();
+        for i in to_revert {
+            let (operation, arguments) = inverse(&steps[i]);
+            let prepared = self.prepare_step(operation, &arguments)?;
+            if let Some(command) = prepared.command {
+                commands.push(self.changesets.wrap(operation_id, i, command));
+            }
+        }
+        let label = format!("Revert {}", self.changesets.entries[index].record.label);
+        let then = self.revision();
+        let result = self.run_change_set(label, format!("{operation_id}/revert"), commands);
+        let found = serde_json::to_string(&self.values_after(index)).unwrap_or_default();
+        let now = self.revision();
+        let record = &mut self.changesets.entries[index].record;
+        record.observed_revision = now;
+        Ok(match result {
+            Ok(()) => {
+                record.state = ChangeSetState::Reverted;
+                record.reverted_revision = Some(now);
+                record.conflicts.clear();
+                ChangeSetOutcome::Committed(record.clone())
+            }
+            Err(e) if now != then => {
+                record.state = ChangeSetState::IntegrityError;
+                record.diagnostic = Some(format!(
+                    "reverting failed ({e}) and so did undoing the partial revert: the project \
+                     moved from revision {then} to {now} and may be changed part way; the \
+                     steps' values found were {found}"
+                ));
+                ChangeSetOutcome::IntegrityError(record.clone())
+            }
+            Err(e) => {
+                record.diagnostic = Some(format!(
+                    "reverting failed and nothing was reverted; the change-set is still \
+                     committed: {e}"
+                ));
+                ChangeSetOutcome::Failed(record.clone())
+            }
+        })
+    }
+
+    /// Cancel a change-set: a prepared one is never applied; a committed
+    /// one stays committed and is reported (stopping further work is the
+    /// caller's).
+    pub fn cancel_change_set(
+        &mut self,
+        operation_id: &str,
+    ) -> Result<ChangeSetOutcome, SessionError> {
+        let index = self
+            .changesets
+            .index(operation_id)
+            .ok_or_else(|| not_found(operation_id))?;
+        let now = self.revision();
+        let record = &mut self.changesets.entries[index].record;
+        record.observed_revision = now;
+        Ok(match record.state {
+            ChangeSetState::Prepared | ChangeSetState::Conflict | ChangeSetState::Cancelled => {
+                record.state = ChangeSetState::Cancelled;
+                ChangeSetOutcome::Cancelled(record.clone())
+            }
+            ChangeSetState::Committed | ChangeSetState::Reverted => {
+                ChangeSetOutcome::AlreadyCommitted(record.clone())
+            }
+            ChangeSetState::Unchanged => ChangeSetOutcome::Unchanged(record.clone()),
+            ChangeSetState::Failed => ChangeSetOutcome::Failed(record.clone()),
+            ChangeSetState::IntegrityError => ChangeSetOutcome::IntegrityError(record.clone()),
+        })
+    }
+
+    /// One change-set's record.
+    pub fn change_set(&self, operation_id: &str) -> Option<&ChangeSetRecord> {
+        self.changesets
+            .index(operation_id)
+            .map(|i| &self.changesets.entries[i].record)
+    }
+
+    /// Every change-set the session keeps, oldest first.
+    pub fn change_sets(&self) -> Vec<ChangeSetRecord> {
+        self.changesets
+            .entries
+            .iter()
+            .map(|e| e.record.clone())
+            .collect()
+    }
+
+    /// Make the next commit or revert of `operation_id` fail at step
+    /// `index` (tests only).
+    #[cfg(test)]
+    pub(crate) fn inject_change_set_failure(
+        &mut self,
+        operation_id: &str,
+        index: usize,
+        when: FailWhen,
+    ) {
+        self.changesets
+            .failures
+            .push((operation_id.to_string(), index, when));
+    }
+
+    /// `operation`'s preparer on `arguments`, validated against its row.
+    fn prepare_step(
+        &self,
+        operation: &str,
+        arguments: &Value,
+    ) -> Result<PreparedStep, SessionError> {
+        let (Some(row), Some(prepare)) = (capabilities::find(operation), preparer(operation))
+        else {
+            return Err(SessionError::Other(format!(
+                "{operation} is not a change-set step"
+            )));
+        };
+        let mut args =
+            registry::validate_in(row, arguments, Registry::PRODUCTION).map_err(|problems| {
+                let lines: Vec<String> = problems
+                    .iter()
+                    .map(|p| format!("{} ({})", p.path, p.code))
+                    .collect();
+                SessionError::Other(format!("{operation}: {}", lines.join(", ")))
+            })?;
+        prepare(self, &mut args)
+    }
+
+    /// Every command as one transaction labelled `label`, tagged
+    /// `operation_id`; the caches follow whatever it did.
+    fn run_change_set(
+        &mut self,
+        label: String,
+        operation_id: String,
+        commands: Vec<Box<dyn Command>>,
+    ) -> Result<(), CommandError> {
+        let result =
+            self.history
+                .transaction_for(&mut self.project, label, Some(operation_id), |h, p| {
+                    for command in commands {
+                        h.execute(p, command)?;
+                    }
+                    Ok::<_, CommandError>(())
+                });
+        self.after_history();
+        result
+    }
+
+    /// Each step's value now, `None` where it cannot be read.
+    fn values_after(&self, index: usize) -> Vec<Option<Value>> {
+        let entry = &self.changesets.entries[index];
+        entry
+            .record
+            .steps
+            .iter()
+            .zip(&entry.targets)
+            .map(|(step, target)| current_value(self, *target, &step.path).ok())
+            .collect()
+    }
+
+    /// The conflict of a document that is no longer the one prepared
+    /// against.
+    fn replaced(&self, entry: &Entry, now: u64) -> Option<Conflict> {
+        let document = self.document_id().to_string();
+        (entry.record.document_id != document || entry.generation != self.changesets.generation)
+            .then(|| Conflict {
+                step: None,
+                kind: ConflictKind::DocumentReplaced,
+                path: None,
+                expected: Some(json!(entry.record.document_id)),
+                actual: Some(json!(document)),
+                revision: now,
+            })
+    }
+
+    /// Every precondition of entry `index` that no longer holds.
+    fn commit_conflicts(&self, index: usize) -> Vec<Conflict> {
+        let entry = &self.changesets.entries[index];
+        let record = &entry.record;
+        let now = self.revision();
+        if let Some(c) = self.replaced(entry, now) {
+            return vec![c];
+        }
+        if now == record.prepared_revision {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (i, read) in record.reads.iter().enumerate() {
+            let actual = match &read.scope {
+                ReadScope::Document => Some(now),
+                ReadScope::Layer { layer_id } => self.layer_revision(layer_id).ok(),
+            };
+            if actual != Some(read.revision) {
+                out.push(Conflict {
+                    step: None,
+                    kind: ConflictKind::ReadChanged,
+                    path: Some(format!("/reads/{i}")),
+                    expected: Some(json!(read.revision)),
+                    actual: Some(json!(actual)),
+                    revision: now,
+                });
+            }
+        }
+        for (i, (step, target)) in record.steps.iter().zip(&entry.targets).enumerate() {
+            if let Some(layer) = target.layer() {
+                if self.project.layer(layer).is_none() {
+                    out.push(Conflict {
+                        step: Some(i),
+                        kind: ConflictKind::TargetRemoved,
+                        path: Some(step.path.clone()),
+                        expected: Some(step.before.clone()),
+                        actual: None,
+                        revision: now,
+                    });
+                    continue;
+                }
+                if Some(self.history.layer_revision(layer)) == step.layer_revision {
+                    continue;
+                }
+            }
+            match current_value(self, *target, &step.path) {
+                Ok(v) if v == step.before => {}
+                Ok(v) => out.push(Conflict {
+                    step: Some(i),
+                    kind: ConflictKind::ValueChanged,
+                    path: Some(step.path.clone()),
+                    expected: Some(step.before.clone()),
+                    actual: Some(v),
+                    revision: now,
+                }),
+                Err(_) => out.push(Conflict {
+                    step: Some(i),
+                    kind: ConflictKind::TargetRemoved,
+                    path: Some(step.path.clone()),
+                    expected: Some(step.before.clone()),
+                    actual: None,
+                    revision: now,
+                }),
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::capabilities::conformance::{
+        assert_inspect_matches, assert_reads_every_argument, session_with_layer,
+    };
+    use crate::capabilities::{Effect, find};
+    use crate::{ChangeOrigin, InvokeRequest};
+
+    fn spec(operation_id: &str, label: &str, steps: Vec<(&str, Value)>) -> ChangeSetSpec {
+        ChangeSetSpec {
+            operation_id: operation_id.into(),
+            label: label.into(),
+            expected_revision: None,
+            reads: Vec::new(),
+            steps: steps
+                .into_iter()
+                .map(|(operation, arguments)| ChangeStep {
+                    operation: operation.into(),
+                    arguments,
+                })
+                .collect(),
+        }
+    }
+
+    /// The layer's style with its first symbol layer (the fill) in `color`.
+    fn with_fill(s: &Session, layer: &str, color: &str) -> Value {
+        let mut style: Value = serde_json::from_str(&s.style_json(layer).unwrap()).unwrap();
+        let fill = &mut style["rules"][0]["symbol"]["layers"][0];
+        assert_eq!(fill["type"], "fill");
+        fill["color"] = json!(color);
+        style
+    }
+
+    fn fill(s: &Session, layer: &str) -> Value {
+        let style: Value = serde_json::from_str(&s.style_json(layer).unwrap()).unwrap();
+        style["rules"][0]["symbol"]["layers"][0]["color"].clone()
+    }
+
+    fn opacity(s: &Session, layer: &str) -> f32 {
+        s.layer(layer).unwrap().opacity
+    }
+
+    /// A second layer beside the conformance square.
+    fn second_layer(s: &mut Session, dir: &tempfile::TempDir) -> String {
+        let path = dir.path().join("second.geojson");
+        std::fs::write(
+            &path,
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"b"},
+            "geometry":{"type":"Polygon","coordinates":[[[2,0],[3,0],[3,1],[2,1],[2,0]]]}}]}"#,
+        )
+        .unwrap();
+        let id = s.import_vector(&path, Some("Second")).unwrap().id;
+        s.take_change_events();
+        id
+    }
+
+    fn style_steps(s: &Session, layer: &str, color: &str) -> Vec<(&'static str, Value)> {
+        vec![
+            (
+                "layer.opacity.set",
+                json!({"layer_id": layer, "opacity": 0.5}),
+            ),
+            (
+                "layer.blend.set",
+                json!({"layer_id": layer, "blend": "multiply"}),
+            ),
+            (
+                "layer.style.set",
+                json!({"layer_id": layer, "style": with_fill(s, layer, color)}),
+            ),
+        ]
+    }
+
+    #[test]
+    fn three_style_steps_commit_as_one_undo_step_and_revert_keeps_manual_edits() {
+        let (mut s, _dir, layer) = session_with_layer();
+        let blue = fill(&s, &layer);
+        s.set_change_origin(ChangeOrigin::Agent);
+        let start = s.revision();
+        let record = s
+            .begin_change_set(spec(
+                "op-style",
+                "Style the square",
+                style_steps(&s, &layer, "#ff0000"),
+            ))
+            .unwrap();
+        assert_eq!(record.state, ChangeSetState::Prepared);
+        assert_eq!(record.prepared_revision, start);
+        assert_eq!(s.revision(), start, "begin applies nothing");
+        assert!(s.take_change_events().is_empty(), "begin emits nothing");
+        assert!(!s.history_is_open());
+
+        let outcome = s.commit_change_set("op-style").unwrap();
+        let ChangeSetOutcome::Committed(record) = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(s.revision(), start + 1, "three steps, one commit");
+        assert_eq!(record.committed_revision, Some(start + 1));
+        assert_eq!(s.undo_label(), Some("Style the square"));
+        assert_eq!(
+            (opacity(&s, &layer), fill(&s, &layer)),
+            (0.5, json!("#ff0000"))
+        );
+        assert_eq!(s.layer(&layer).unwrap().blend, "multiply");
+        let events = s.take_change_events();
+        assert_eq!(events.len(), 1, "one change event");
+        assert_eq!(events[0].operation_id.as_deref(), Some("op-style"));
+        assert_eq!(events[0].origin, ChangeOrigin::Agent);
+        assert_eq!(events[0].revision, start + 1);
+        assert!(record.steps.iter().all(|step| step.after.is_some()));
+
+        // The user renames the layer by hand: a separate undo step that the
+        // agent's revert leaves alone.
+        s.set_change_origin(ChangeOrigin::Manual);
+        assert!(s.rename_layer(&layer, "Mine").unwrap());
+        s.set_change_origin(ChangeOrigin::Agent);
+        let outcome = s.revert_change_set("op-style").unwrap();
+        let ChangeSetOutcome::Committed(record) = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(record.state, ChangeSetState::Reverted);
+        assert_eq!(record.reverted_revision, Some(start + 3));
+        assert_eq!((opacity(&s, &layer), fill(&s, &layer)), (1.0, blue));
+        assert_eq!(s.layer(&layer).unwrap().blend, "normal");
+        assert_eq!(
+            s.layer(&layer).unwrap().name,
+            "Mine",
+            "the manual edit survives"
+        );
+        let events = s.take_change_events();
+        assert_eq!(
+            events.last().and_then(|e| e.operation_id.as_deref()),
+            Some("op-style/revert")
+        );
+        // Undo walks back revert, manual edit, commit: one step each.
+        assert_eq!(
+            s.undo().unwrap().as_deref(),
+            Some("Revert Style the square")
+        );
+        s.undo().unwrap();
+        assert_eq!(s.layer(&layer).unwrap().name, "square");
+        assert_eq!(s.undo().unwrap().as_deref(), Some("Style the square"));
+        assert_eq!(opacity(&s, &layer), 1.0);
+        assert!(!s.history_is_open());
+    }
+
+    #[test]
+    fn revert_after_a_user_edit_of_the_same_value_is_a_conflict() {
+        let (mut s, _dir, layer) = session_with_layer();
+        // Blue, then the agent's red.
+        assert!(
+            s.set_style_json(&layer, &with_fill(&s, &layer, "#0000ff").to_string())
+                .unwrap()
+        );
+        let steps = vec![(
+            "layer.style.set",
+            json!({"layer_id": layer, "style": with_fill(&s, &layer, "#ff0000")}),
+        )];
+        s.begin_change_set(spec("op-red", "Make it red", steps))
+            .unwrap();
+        assert!(matches!(
+            s.commit_change_set("op-red").unwrap(),
+            ChangeSetOutcome::Committed(_)
+        ));
+        // The user's green.
+        assert!(
+            s.set_style_json(&layer, &with_fill(&s, &layer, "#00ff00").to_string())
+                .unwrap()
+        );
+        let revision = s.revision();
+        let outcome = s.revert_change_set("op-red").unwrap();
+        let ChangeSetOutcome::Conflict(record) = outcome.clone() else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(fill(&s, &layer), json!("#00ff00"), "green is kept");
+        assert_eq!(s.revision(), revision, "nothing was reverted");
+        assert_eq!(record.state, ChangeSetState::Committed);
+        assert_eq!(record.conflicts.len(), 1);
+        let conflict = &record.conflicts[0];
+        assert_eq!(conflict.kind, ConflictKind::ValueChanged);
+        assert_eq!(conflict.path.as_deref(), Some("/style"));
+        assert_eq!(
+            conflict.actual.as_ref().unwrap()["rules"][0]["symbol"]["layers"][0]["color"],
+            "#00ff00"
+        );
+        assert_eq!(
+            outcome.into_outcome(),
+            Outcome::StaleRevision {
+                expected: record.committed_revision.unwrap(),
+                actual: revision
+            }
+        );
+        // The record keeps saying so.
+        assert_eq!(s.change_set("op-red").unwrap().conflicts, record.conflicts);
+    }
+
+    #[test]
+    fn unrelated_manual_edit_after_prepare_still_commits() {
+        let (mut s, _dir, layer) = session_with_layer();
+        let steps = vec![(
+            "layer.opacity.set",
+            json!({"layer_id": layer, "opacity": 0.4}),
+        )];
+        s.begin_change_set(spec("op-fade", "Fade", steps.clone()))
+            .unwrap();
+        // The user renames the same layer meanwhile: its revision moves, the
+        // opacity does not.
+        s.rename_layer(&layer, "Renamed").unwrap();
+        assert!(matches!(
+            s.commit_change_set("op-fade").unwrap(),
+            ChangeSetOutcome::Committed(_)
+        ));
+        assert_eq!(opacity(&s, &layer), 0.4);
+        assert_eq!(s.layer(&layer).unwrap().name, "Renamed");
+
+        // The user changing the very value is a conflict, nothing applied.
+        let steps = vec![(
+            "layer.opacity.set",
+            json!({"layer_id": layer, "opacity": 0.9}),
+        )];
+        s.begin_change_set(spec("op-fade-2", "Fade more", steps))
+            .unwrap();
+        s.set_layer_opacity(&layer, 0.7).unwrap();
+        let revision = s.revision();
+        let ChangeSetOutcome::Conflict(record) = s.commit_change_set("op-fade-2").unwrap() else {
+            panic!("not a conflict");
+        };
+        assert_eq!(record.state, ChangeSetState::Conflict);
+        assert_eq!(record.conflicts[0].kind, ConflictKind::ValueChanged);
+        assert_eq!(record.conflicts[0].expected, Some(json!(0.4)));
+        assert_eq!(record.conflicts[0].actual, Some(json!(0.7)));
+        assert_eq!((s.revision(), opacity(&s, &layer)), (revision, 0.7));
+        // A conflict is final: committing again reports it, applies nothing.
+        assert!(matches!(
+            s.commit_change_set("op-fade-2").unwrap(),
+            ChangeSetOutcome::Conflict(_)
+        ));
+        assert_eq!(s.revision(), revision);
+    }
+
+    #[test]
+    fn read_scopes_conflict_when_what_was_read_changed() {
+        let (mut s, dir, layer) = session_with_layer();
+        let other = second_layer(&mut s, &dir);
+        let steps = vec![(
+            "layer.opacity.set",
+            json!({"layer_id": layer, "opacity": 0.3}),
+        )];
+        // The document as a whole: any commit since is a conflict.
+        let mut document = spec("op-doc", "Fade", steps.clone());
+        document.reads = vec![ReadScope::Document];
+        s.begin_change_set(document).unwrap();
+        // Another layer read: a change to it is a conflict, a change
+        // elsewhere is not.
+        let mut read_other = spec("op-other", "Fade", steps.clone());
+        read_other.reads = vec![ReadScope::Layer {
+            layer_id: other.clone(),
+        }];
+        s.begin_change_set(read_other).unwrap();
+        let mut read_self = spec("op-self", "Fade", steps);
+        read_self.reads = vec![ReadScope::Layer {
+            layer_id: layer.clone(),
+        }];
+        let prepared = s.begin_change_set(read_self).unwrap();
+        assert_eq!(
+            prepared.reads[0].revision,
+            s.layer_revision(&layer).unwrap()
+        );
+
+        s.rename_layer(&other, "Other").unwrap();
+        let ChangeSetOutcome::Conflict(record) = s.commit_change_set("op-doc").unwrap() else {
+            panic!("a document read is a conflict after any commit");
+        };
+        assert_eq!(record.conflicts[0].kind, ConflictKind::ReadChanged);
+        assert_eq!(record.conflicts[0].path.as_deref(), Some("/reads/0"));
+        let ChangeSetOutcome::Conflict(record) = s.commit_change_set("op-other").unwrap() else {
+            panic!("the read layer changed");
+        };
+        assert_eq!(record.conflicts[0].kind, ConflictKind::ReadChanged);
+        assert_eq!(opacity(&s, &layer), 1.0, "conflicts apply nothing");
+        assert!(matches!(
+            s.commit_change_set("op-self").unwrap(),
+            ChangeSetOutcome::Committed(_)
+        ));
+        assert_eq!(opacity(&s, &layer), 0.3);
+        // A removed target is its own conflict.
+        let steps = vec![(
+            "layer.opacity.set",
+            json!({"layer_id": other, "opacity": 0.3}),
+        )];
+        s.begin_change_set(spec("op-gone", "Fade", steps)).unwrap();
+        s.remove_layer(&other).unwrap();
+        let ChangeSetOutcome::Conflict(record) = s.commit_change_set("op-gone").unwrap() else {
+            panic!("the target is gone");
+        };
+        assert_eq!(record.conflicts[0].kind, ConflictKind::TargetRemoved);
+    }
+
+    #[test]
+    fn lock_taken_after_prepare_refuses_the_commit() {
+        let (mut s, _dir, layer) = session_with_layer();
+        let steps = style_steps(&s, &layer, "#ff0000");
+        s.begin_change_set(spec("op-lock", "Style", steps)).unwrap();
+        s.set_layer_locked(&layer, true).unwrap();
+        let revision = s.revision();
+        let refused = s.commit_change_set("op-lock");
+        assert!(
+            matches!(refused, Err(SessionError::Locked(_))),
+            "{refused:?}"
+        );
+        assert_eq!(s.revision(), revision, "nothing applied");
+        assert_eq!(opacity(&s, &layer), 1.0);
+        assert_eq!(
+            s.change_set("op-lock").unwrap().state,
+            ChangeSetState::Prepared
+        );
+        assert!(!s.history_is_open());
+        // Through invoke the lock is the row's unlocked prerequisite.
+        let outcome = s.invoke(InvokeRequest::new(
+            "agent.changeset.commit",
+            json!({"operation_id": "op-lock"}),
+        ));
+        assert_eq!(
+            outcome,
+            Outcome::Denied {
+                reason_code: "prerequisite.unlocked".into(),
+                scope: "agent.changeset.commit".into()
+            }
+        );
+        // Unlocked again (the lock's own revision moved, the values did not),
+        // it commits.
+        s.set_layer_locked(&layer, false).unwrap();
+        assert!(matches!(
+            s.commit_change_set("op-lock").unwrap(),
+            ChangeSetOutcome::Committed(_)
+        ));
+        // A step on a locked layer is refused at begin as the direct call is.
+        s.set_layer_locked(&layer, true).unwrap();
+        let steps = vec![(
+            "layer.opacity.set",
+            json!({"layer_id": layer, "opacity": 0.2}),
+        )];
+        assert!(matches!(
+            s.begin_change_set(spec("op-locked", "Fade", steps)),
+            Err(ChangeSetError::Session(SessionError::Locked(_)))
+        ));
+        // Visibility works on locked layers, directly and in a change-set.
+        let steps = vec![(
+            "layer.visibility.set",
+            json!({"layer_id": layer, "visible": false}),
+        )];
+        s.begin_change_set(spec("op-hide", "Hide", steps)).unwrap();
+        assert!(matches!(
+            s.commit_change_set("op-hide").unwrap(),
+            ChangeSetOutcome::Committed(_)
+        ));
+        assert!(!s.layer(&layer).unwrap().visible);
+    }
+
+    #[test]
+    fn injected_apply_failure_leaves_nothing_applied() {
+        let (mut s, _dir, layer) = session_with_layer();
+        let blue = fill(&s, &layer);
+        let steps = style_steps(&s, &layer, "#ff0000");
+        s.begin_change_set(spec("op-fail", "Style", steps)).unwrap();
+        s.inject_change_set_failure("op-fail", 2, FailWhen::Apply);
+        let revision = s.revision();
+        let undo = s.undo_label().map(str::to_string);
+        let outcome = s.commit_change_set("op-fail").unwrap();
+        let ChangeSetOutcome::Failed(record) = outcome.clone() else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(record.state, ChangeSetState::Failed);
+        assert!(
+            record
+                .diagnostic
+                .as_deref()
+                .unwrap()
+                .contains("injected apply failure")
+        );
+        assert_eq!(s.revision(), revision, "no half-applied commit");
+        assert_eq!((opacity(&s, &layer), fill(&s, &layer)), (1.0, blue));
+        assert_eq!(s.layer(&layer).unwrap().blend, "normal");
+        assert_eq!(s.undo_label().map(str::to_string), undo, "no undo step");
+        assert!(s.take_change_events().is_empty());
+        assert!(!s.history_is_open());
+        let Outcome::Failed { message } = outcome.into_outcome() else {
+            panic!("not failed");
+        };
+        assert!(message.contains("change-set op-fail failed"), "{message}");
+        // A failed change-set never commits later.
+        assert!(matches!(
+            s.commit_change_set("op-fail").unwrap(),
+            ChangeSetOutcome::Failed(_)
+        ));
+        assert_eq!(s.revision(), revision);
+    }
+
+    #[test]
+    fn injected_revert_failure_is_an_integrity_error_with_evidence() {
+        let (mut s, _dir, layer) = session_with_layer();
+        // The second command fails and undoing the first fails too.
+        let steps = style_steps(&s, &layer, "#ff0000");
+        s.begin_change_set(spec("op-broken", "Style", steps))
+            .unwrap();
+        s.inject_change_set_failure("op-broken", 0, FailWhen::Revert);
+        s.inject_change_set_failure("op-broken", 1, FailWhen::Apply);
+        let revision = s.revision();
+        let outcome = s.commit_change_set("op-broken").unwrap();
+        let ChangeSetOutcome::IntegrityError(record) = outcome.clone() else {
+            panic!("{outcome:?}");
+        };
+        assert!(s.revision() > revision, "the partial change is a commit");
+        assert_eq!(record.observed_revision, s.revision());
+        let diagnostic = record.diagnostic.clone().unwrap();
+        assert!(
+            diagnostic.contains("injected apply failure"),
+            "{diagnostic}"
+        );
+        assert!(diagnostic.contains(&format!("from revision {revision}")));
+        // The evidence: what each step found afterwards (the opacity was
+        // left applied).
+        assert_eq!(record.steps[0].after, Some(json!(0.5)));
+        assert_eq!(record.steps[0].before, json!(1.0));
+        assert_eq!(
+            s.change_set("op-broken").unwrap().state,
+            ChangeSetState::IntegrityError
+        );
+        assert!(!s.history_is_open());
+        let Outcome::Failed { message } = outcome.into_outcome() else {
+            panic!("an integrity error is never success");
+        };
+        assert!(message.contains("integrity_error"), "{message}");
+
+        // A failing compensation: committed, then the revert breaks.
+        let (mut s, _dir, layer) = session_with_layer();
+        let steps = style_steps(&s, &layer, "#ff0000");
+        s.begin_change_set(spec("op-revert", "Style", steps))
+            .unwrap();
+        s.commit_change_set("op-revert").unwrap();
+        s.inject_change_set_failure("op-revert", 0, FailWhen::Revert);
+        s.inject_change_set_failure("op-revert", 1, FailWhen::Apply);
+        let revision = s.revision();
+        let ChangeSetOutcome::IntegrityError(record) = s.revert_change_set("op-revert").unwrap()
+        else {
+            panic!("not an integrity error");
+        };
+        assert!(s.revision() > revision);
+        assert!(record.diagnostic.unwrap().contains("values found"));
+        // Only a revert failure that rolls back cleanly keeps it committed.
+        let (mut s, _dir, layer) = session_with_layer();
+        let steps = style_steps(&s, &layer, "#ff0000");
+        s.begin_change_set(spec("op-r2", "Style", steps)).unwrap();
+        s.commit_change_set("op-r2").unwrap();
+        s.inject_change_set_failure("op-r2", 1, FailWhen::Apply);
+        let revision = s.revision();
+        let ChangeSetOutcome::Failed(record) = s.revert_change_set("op-r2").unwrap() else {
+            panic!("not failed");
+        };
+        assert_eq!(s.revision(), revision);
+        assert_eq!(record.state, ChangeSetState::Committed);
+        assert_eq!(opacity(&s, &layer), 0.5, "still committed");
+    }
+
+    #[test]
+    fn cancel_before_and_after_commit() {
+        let (mut s, _dir, layer) = session_with_layer();
+        let steps = vec![(
+            "layer.opacity.set",
+            json!({"layer_id": layer, "opacity": 0.5}),
+        )];
+        s.begin_change_set(spec("op-a", "Fade", steps.clone()))
+            .unwrap();
+        let revision = s.revision();
+        assert!(matches!(
+            s.cancel_change_set("op-a").unwrap(),
+            ChangeSetOutcome::Cancelled(_)
+        ));
+        assert!(matches!(
+            s.commit_change_set("op-a").unwrap(),
+            ChangeSetOutcome::Cancelled(_)
+        ));
+        assert_eq!((s.revision(), opacity(&s, &layer)), (revision, 1.0));
+        assert!(s.take_change_events().is_empty());
+
+        s.begin_change_set(spec("op-b", "Fade", steps)).unwrap();
+        s.commit_change_set("op-b").unwrap();
+        let committed = s.revision();
+        let outcome = s.cancel_change_set("op-b").unwrap();
+        let ChangeSetOutcome::AlreadyCommitted(record) = outcome.clone() else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(record.state, ChangeSetState::Committed);
+        assert_eq!(
+            s.revision(),
+            committed,
+            "cancel after commit undoes nothing"
+        );
+        let Outcome::Success { summary, .. } = outcome.into_outcome() else {
+            panic!("an earlier commit is reported");
+        };
+        assert!(summary.contains("already committed"), "{summary}");
+    }
+
+    #[test]
+    fn duplicate_operation_id_returns_the_record_or_is_refused() {
+        let (mut s, _dir, layer) = session_with_layer();
+        let steps = vec![(
+            "layer.opacity.set",
+            json!({"layer_id": layer, "opacity": 0.5}),
+        )];
+        let first = s
+            .begin_change_set(spec("op-dup", "Fade", steps.clone()))
+            .unwrap();
+        let again = s
+            .begin_change_set(spec("op-dup", "Fade", steps.clone()))
+            .unwrap();
+        assert_eq!(first, again);
+        assert_eq!(s.change_sets().len(), 1);
+        let changed = vec![(
+            "layer.opacity.set",
+            json!({"layer_id": layer, "opacity": 0.6}),
+        )];
+        let Err(ChangeSetError::Invalid(problems)) =
+            s.begin_change_set(spec("op-dup", "Fade", changed))
+        else {
+            panic!("a changed payload under the same id was accepted");
+        };
+        assert_eq!(problems[0].code, "operation_id_reused");
+        assert_eq!(problems[0].path, "/operation_id");
+        // A retried commit applies once.
+        s.commit_change_set("op-dup").unwrap();
+        let revision = s.revision();
+        assert!(matches!(
+            s.commit_change_set("op-dup").unwrap(),
+            ChangeSetOutcome::AlreadyCommitted(_)
+        ));
+        assert_eq!(s.revision(), revision, "no duplicate commit");
+        // A retried begin after the commit returns the committed record.
+        assert_eq!(
+            s.begin_change_set(spec("op-dup", "Fade", steps))
+                .unwrap()
+                .state,
+            ChangeSetState::Committed
+        );
+    }
+
+    /// The model's thinking and the user's answer happen between `begin`
+    /// and `commit`: no transaction is open then, and a manual edit made
+    /// meanwhile is its own undo step.
+    #[test]
+    fn no_history_transaction_stays_open_across_a_model_wait() {
+        let (mut s, dir, layer) = session_with_layer();
+        let other = second_layer(&mut s, &dir);
+        let steps = style_steps(&s, &layer, "#ff0000");
+        assert!(!s.history_is_open());
+        s.begin_change_set(spec("op-wait", "Style", steps)).unwrap();
+        assert!(!s.history_is_open(), "after begin");
+        // The wait: the user edits another layer.
+        s.set_layer_opacity(&other, 0.8).unwrap();
+        assert!(!s.history_is_open(), "across the wait");
+        s.commit_change_set("op-wait").unwrap();
+        assert!(!s.history_is_open(), "after commit");
+        assert_eq!(s.undo().unwrap().as_deref(), Some("Style"));
+        assert_eq!(opacity(&s, &other), 0.8, "the manual step is separate");
+        s.undo().unwrap();
+        assert_eq!(opacity(&s, &other), 1.0);
+        // Undoing the commit by hand leaves nothing to revert.
+        assert!(matches!(
+            s.revert_change_set("op-wait").unwrap(),
+            ChangeSetOutcome::Unchanged(_)
+        ));
+    }
+
+    #[test]
+    fn replaced_document_is_a_conflict() {
+        let (mut s, _dir, layer) = session_with_layer();
+        let saved = s.project_json().unwrap();
+        let steps = vec![(
+            "layer.opacity.set",
+            json!({"layer_id": layer, "opacity": 0.5}),
+        )];
+        s.begin_change_set(spec("op-replaced", "Fade", steps.clone()))
+            .unwrap();
+        // Revert to the saved file: the same document, reopened.
+        s.load_project_json(&saved).unwrap();
+        let ChangeSetOutcome::Conflict(record) = s.commit_change_set("op-replaced").unwrap() else {
+            panic!("committed onto a replaced document");
+        };
+        assert_eq!(record.conflicts[0].kind, ConflictKind::DocumentReplaced);
+        assert_eq!(opacity(&s, &layer), 1.0);
+        // Another document.
+        s.begin_change_set(spec("op-other-doc", "Fade", steps))
+            .unwrap();
+        s.fork_document_identity();
+        let ChangeSetOutcome::Conflict(record) = s.commit_change_set("op-other-doc").unwrap()
+        else {
+            panic!("committed onto another document");
+        };
+        assert_eq!(record.conflicts[0].kind, ConflictKind::DocumentReplaced);
+    }
+
+    #[test]
+    fn label_and_view_steps_commit_and_revert() {
+        let (mut s, _dir, layer) = session_with_layer();
+        let feature = s
+            .query_table(&layer, &crate::TableQuery::default())
+            .unwrap()
+            .rows[0]
+            .feature_id;
+        let extent = s.view_extent();
+        let steps = vec![
+            (
+                "label.override.set",
+                json!({"layer_id": layer, "feature_id": feature,
+                       "override": {"rotation_deg": 15.0, "text": "A"}}),
+            ),
+            (
+                "view.extent.set",
+                json!({"extent": {"min_x": 0.0, "min_y": 0.0, "max_x": 2.0, "max_y": 2.0}}),
+            ),
+            (
+                "layer.scale_range.set",
+                json!({"layer_id": layer, "min_scale": 1000.0}),
+            ),
+            (
+                "layer.name.set",
+                json!({"layer_id": layer, "name": "Labelled"}),
+            ),
+            (
+                "layer.visibility.set",
+                json!({"layer_id": layer, "visible": true}),
+            ),
+        ];
+        let record = s.begin_change_set(spec("op-misc", "Label", steps)).unwrap();
+        assert!(record.steps[4].noop, "already visible");
+        assert_eq!(record.steps[0].path, format!("/labels/{feature}"));
+        assert_eq!(record.steps[0].before, Value::Null);
+        s.commit_change_set("op-misc").unwrap();
+        assert_eq!(s.label_overrides(&layer).unwrap().len(), 1);
+        assert_eq!(s.view_extent(), Bbox::new(0.0, 0.0, 2.0, 2.0));
+        assert_eq!(s.layer(&layer).unwrap().min_scale, Some(1000.0));
+        assert!(matches!(
+            s.revert_change_set("op-misc").unwrap(),
+            ChangeSetOutcome::Committed(_)
+        ));
+        assert!(s.label_overrides(&layer).unwrap().is_empty());
+        assert_eq!(s.view_extent(), extent);
+        assert_eq!(s.layer(&layer).unwrap().min_scale, None);
+        assert_eq!(s.layer(&layer).unwrap().name, "square");
+        // Reverting again has nothing to do.
+        assert!(matches!(
+            s.revert_change_set("op-misc").unwrap(),
+            ChangeSetOutcome::Unchanged(_)
+        ));
+        // Removing an override reverts to it.
+        s.set_label_override(
+            &layer,
+            feature,
+            LabelOverride {
+                hidden: true,
+                ..LabelOverride::default()
+            },
+        )
+        .unwrap();
+        let steps = vec![(
+            "label.override.remove",
+            json!({"layer_id": layer, "feature_id": feature}),
+        )];
+        s.begin_change_set(spec("op-unlabel", "Unlabel", steps))
+            .unwrap();
+        s.commit_change_set("op-unlabel").unwrap();
+        assert!(s.label_overrides(&layer).unwrap().is_empty());
+        s.revert_change_set("op-unlabel").unwrap();
+        assert!(s.label_overrides(&layer).unwrap()[0].1.hidden);
+        // Every step a no-op: nothing to commit.
+        let steps = vec![(
+            "layer.name.set",
+            json!({"layer_id": layer, "name": "square"}),
+        )];
+        s.begin_change_set(spec("op-noop", "Nothing", steps))
+            .unwrap();
+        let revision = s.revision();
+        let outcome = s.commit_change_set("op-noop").unwrap();
+        assert!(matches!(outcome, ChangeSetOutcome::Unchanged(_)));
+        assert_eq!(outcome.into_outcome(), Outcome::Unchanged { revision });
+    }
+
+    #[test]
+    fn begin_refuses_rows_outside_the_step_vocabulary() {
+        let (mut s, _dir, layer) = session_with_layer();
+        let missing = "3f0c1b2a-0000-4000-8000-000000000001";
+        let mut bad = spec(
+            "op-bad",
+            "  ",
+            vec![
+                ("layer.tree.move", json!({})),
+                (
+                    "layer.opacity.set",
+                    json!({"layer_id": layer, "opacity": 2}),
+                ),
+                ("layer.opacity.set", json!({"layer_id": layer})),
+            ],
+        );
+        bad.reads = vec![ReadScope::Layer {
+            layer_id: missing.into(),
+        }];
+        let Err(ChangeSetError::Invalid(problems)) = s.begin_change_set(bad) else {
+            panic!("accepted");
+        };
+        let found: Vec<(&str, &str)> = problems
+            .iter()
+            .map(|p| (p.path.as_str(), p.code.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("/label", "range"),
+                ("/steps/0/operation", "enum"),
+                ("/steps/1/arguments/opacity", "range"),
+                ("/steps/2/arguments/opacity", "missing_required"),
+                ("/reads/0/layer_id", "missing_target"),
+            ]
+        );
+        let missing_layer = spec(
+            "op-missing",
+            "Fade",
+            vec![(
+                "layer.opacity.set",
+                json!({"layer_id": missing, "opacity": 0.5}),
+            )],
+        );
+        let Err(ChangeSetError::Invalid(problems)) = s.begin_change_set(missing_layer) else {
+            panic!("accepted");
+        };
+        assert_eq!(
+            (problems[0].path.as_str(), problems[0].code.as_str()),
+            ("/steps/0/arguments/layer_id", "missing_target")
+        );
+        let twice = spec(
+            "op-twice",
+            "Fade",
+            vec![
+                (
+                    "layer.opacity.set",
+                    json!({"layer_id": layer, "opacity": 0.5}),
+                ),
+                (
+                    "layer.opacity.set",
+                    json!({"layer_id": layer, "opacity": 0.6}),
+                ),
+            ],
+        );
+        let Err(ChangeSetError::Invalid(problems)) = s.begin_change_set(twice) else {
+            panic!("accepted");
+        };
+        assert_eq!(problems[0].code, "duplicate_target");
+        // The direct call's own checks: a blank name.
+        let blank = spec(
+            "op-blank",
+            "Rename",
+            vec![("layer.name.set", json!({"layer_id": layer, "name": "  "}))],
+        );
+        assert!(matches!(
+            s.begin_change_set(blank),
+            Err(ChangeSetError::Session(SessionError::Other(_)))
+        ));
+        let mut stale = spec(
+            "op-stale",
+            "Fade",
+            vec![(
+                "layer.opacity.set",
+                json!({"layer_id": layer, "opacity": 0.5}),
+            )],
+        );
+        stale.expected_revision = Some(s.revision() + 5);
+        assert!(matches!(
+            s.begin_change_set(stale),
+            Err(ChangeSetError::Session(SessionError::StaleRevision { .. }))
+        ));
+        assert!(s.change_sets().is_empty(), "nothing refused is recorded");
+    }
+
+    #[test]
+    fn ledger_keeps_the_latest_records_and_evicts_settled_ones_first() {
+        let (mut s, _dir, layer) = session_with_layer();
+        let steps = |o: f64| {
+            vec![(
+                "layer.opacity.set",
+                json!({"layer_id": layer, "opacity": o}),
+            )]
+        };
+        s.begin_change_set(spec("keep", "Keep", steps(0.5)))
+            .unwrap();
+        for i in 0..LEDGER_CAPACITY + 3 {
+            let op = format!("n{i}");
+            s.begin_change_set(spec(&op, "N", steps(0.25))).unwrap();
+            s.cancel_change_set(&op).unwrap();
+        }
+        assert_eq!(s.change_sets().len(), LEDGER_CAPACITY);
+        assert!(
+            s.change_set("keep").is_some(),
+            "a prepared one outlives settled ones"
+        );
+        assert!(s.change_set("n0").is_none());
+    }
+
+    #[test]
+    fn every_step_row_is_reversible_undoable_and_has_a_preparer() {
+        assert_eq!(STEP_ROWS.len(), STEP_PREPARERS.len());
+        let begin = find("agent.changeset.begin").unwrap();
+        for id in STEP_ROWS {
+            let row = find(id).unwrap_or_else(|| panic!("{id} is no row"));
+            assert_eq!(row.effect, Effect::ReversibleEdit, "{id}");
+            assert!(row.undoable, "{id}");
+            assert!(preparer(id).is_some(), "{id} has no preparer");
+            assert!(begin.summary.contains(id), "begin's summary omits {id}");
+        }
+        for (id, _) in STEP_PREPARERS {
+            assert!(STEP_ROWS.contains(id), "{id}");
+        }
+    }
+
+    #[test]
+    fn changeset_rows_read_every_argument() {
+        let (mut s, _dir, layer) = session_with_layer();
+        let steps = json!([{"operation": "layer.opacity.set",
+                            "arguments": {"layer_id": layer, "opacity": 0.5}}]);
+        assert_reads_every_argument(
+            &mut s,
+            "agent.changeset.begin",
+            json!({"operation_id": "conf", "label": "Fade", "expected_revision": 1,
+                   "reads": [{"kind": "document"}], "steps": steps}),
+        );
+        for id in [
+            "agent.changeset.get",
+            "agent.changeset.commit",
+            "agent.changeset.revert",
+            "agent.changeset.cancel",
+        ] {
+            assert_reads_every_argument(&mut s, id, json!({"operation_id": "conf"}));
+        }
+        assert_reads_every_argument(&mut s, "agent.changeset.list", json!({"state": "reverted"}));
+    }
+
+    #[test]
+    fn changeset_get_matches_session() {
+        let (mut s, _dir, layer) = session_with_layer();
+        let steps = vec![(
+            "layer.opacity.set",
+            json!({"layer_id": layer, "opacity": 0.5}),
+        )];
+        s.begin_change_set(spec("op-get", "Fade", steps)).unwrap();
+        let direct = registry::result_json(s.change_set("op-get").unwrap()).unwrap();
+        assert_inspect_matches(
+            &mut s,
+            "agent.changeset.get",
+            json!({"operation_id": "op-get"}),
+            direct,
+        );
+        let all = registry::result_json(&s.change_sets()).unwrap();
+        assert_inspect_matches(&mut s, "agent.changeset.list", json!({}), all);
+        assert_inspect_matches(
+            &mut s,
+            "agent.changeset.list",
+            json!({"state": "committed"}),
+            json!([]),
+        );
+        let unknown = s.invoke(InvokeRequest::new(
+            "agent.changeset.get",
+            json!({"operation_id": "nope"}),
+        ));
+        assert_eq!(unknown.name(), "validation_error");
+    }
+
+    #[test]
+    fn changeset_commit_through_invoke_is_one_undo_step() {
+        let (mut s, _dir, layer) = session_with_layer();
+        let steps = json!([
+            {"operation": "layer.opacity.set", "arguments": {"layer_id": layer, "opacity": 0.5}},
+            {"operation": "layer.blend.set", "arguments": {"layer_id": layer, "blend": "screen"}},
+        ]);
+        let start = s.revision();
+        let begun = s.invoke(InvokeRequest::new(
+            "agent.changeset.begin",
+            json!({"operation_id": "inv", "label": "Fade and screen", "steps": steps}),
+        ));
+        let Outcome::Success {
+            revision, result, ..
+        } = &begun
+        else {
+            panic!("{}", begun.to_json());
+        };
+        assert_eq!((*revision, &result["state"]), (start, &json!("prepared")));
+        assert!(s.take_change_events().is_empty());
+        let commit = InvokeRequest::new("agent.changeset.commit", json!({"operation_id": "inv"}));
+        let Outcome::Success {
+            revision, result, ..
+        } = s.invoke(commit.clone())
+        else {
+            panic!("not committed");
+        };
+        assert_eq!(revision, start + 1);
+        assert_eq!(result["state"], "committed");
+        assert_eq!(s.undo_label(), Some("Fade and screen"));
+        assert_eq!(s.take_change_events().len(), 1);
+        // A retry reports the commit and applies nothing.
+        assert!(matches!(
+            s.invoke(commit),
+            Outcome::Success { revision: r, .. } if r == start + 1
+        ));
+        // A conflicting revert is stale_revision, with the record readable.
+        s.set_layer_opacity(&layer, 0.9).unwrap();
+        let reverted = s.invoke(InvokeRequest::new(
+            "agent.changeset.revert",
+            json!({"operation_id": "inv"}),
+        ));
+        assert_eq!(
+            reverted,
+            Outcome::StaleRevision {
+                expected: start + 1,
+                actual: start + 2
+            }
+        );
+        let got = s.invoke(InvokeRequest::new(
+            "agent.changeset.get",
+            json!({"operation_id": "inv"}),
+        ));
+        let Outcome::Success { result, .. } = got else {
+            panic!("not read");
+        };
+        assert_eq!(result["conflicts"][0]["kind"], "value_changed");
+        // Unknown ids are missing targets.
+        let unknown = s.invoke(InvokeRequest::new(
+            "agent.changeset.cancel",
+            json!({"operation_id": "nope"}),
+        ));
+        assert_eq!(
+            unknown,
+            Outcome::problem(
+                "/operation_id",
+                "missing_target",
+                "no change-set has the operation id \"nope\"; agent.changeset.list lists them"
+            )
+        );
+        // The policy runs begin and cancel as asked (session memory).
+        let cancel = find("agent.changeset.cancel").unwrap();
+        assert_eq!(crate::policy::rule_for(cancel), crate::policy::Rule::Allow);
+        let begin = find("agent.changeset.begin").unwrap();
+        assert_eq!(crate::policy::rule_for(begin), crate::policy::Rule::Allow);
+    }
+}
