@@ -163,7 +163,7 @@ header comment and the covered-directory list, which otherwise fails on a new di
 - The Model-domain rows owned by #502 in the manifest (`model.catalog.list`,
   `model.profile.get`, `model.profile.set`, `model.provider.list`, `model.weights.verify`)
   stay `pending-adapter`: they need a host-side adapter path that the engine's `invoke`
-  does not have; filed separately.
+  does not have; filed as #559.
 - Probe: `Probe/LayerListProbeTool.swift` and `ProviderProbe.swift` are left intact so the
   `-AgentProbe` evidence (#41) keeps its meaning. The manifest-built `layer_tree_list` tool
   carries `id` and `parent_id` (round-trip test), so the layer list stays reachable with ids
