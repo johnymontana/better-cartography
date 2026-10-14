@@ -371,6 +371,24 @@ impl PackageContents {
             .map_err(|e| io(destination, e))?;
         Ok(manifest)
     }
+    /// Trusted harness artifact publication. Never replace an existing target,
+    /// including one created after the prepared absence proof was captured.
+    pub fn write_atomic_new(&self, destination: &Path) -> Result<Manifest, SessionError> {
+        let mut stage = crate::publication::PublicationStage::new_absent(destination)?;
+        let manifest = self.write_contents(stage.candidate(), None)?;
+        stage.mark_issued();
+        stage.publish().map_err(|failure| {
+            if failure.published {
+                fail(format!(
+                    "New package publication has uncertain effects: {}; recovery {:?}",
+                    failure.error, failure.recovery_directory
+                ))
+            } else {
+                failure.error
+            }
+        })?;
+        Ok(manifest)
+    }
     pub fn write_atomic(
         &self,
         destination: &Path,

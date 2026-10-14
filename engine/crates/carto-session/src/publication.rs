@@ -375,6 +375,18 @@ pub(crate) struct PublicationFailure {
     pub recovery_directory: Option<PathBuf>,
 }
 impl PublicationStage {
+    /// Host artifact creation requires absence both now and at the final
+    /// directory-FD-relative exclusive rename; a race-created target survives.
+    pub(crate) fn new_absent(destination: &Path) -> Result<Self, SessionError> {
+        let stage = Self::new(destination)?;
+        if stage.basis.is_some() {
+            return Err(SessionError::Other(
+                "New output destination already exists".into(),
+            ));
+        }
+        Ok(stage)
+    }
+
     pub(crate) fn new(destination: &Path) -> Result<Self, SessionError> {
         let destination = std::path::absolute(destination).map_err(|e| io(destination, e))?;
         let observed = basis(&destination)?;
@@ -811,6 +823,24 @@ mod tests {
         fs::write(stage.candidate().join("project.json"), b"new").unwrap();
         stage
     }
+    #[test]
+    fn new_only_publication_preserves_a_target_created_after_the_last_absence_check() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("final.bcarto");
+        let mut stage = PublicationStage::new_absent(&output).unwrap();
+        fs::create_dir(stage.candidate()).unwrap();
+        fs::write(stage.candidate().join("project.json"), b"ours").unwrap();
+        stage.before_rename = Some(Box::new(|destination| {
+            fs::create_dir(destination).unwrap();
+            fs::write(destination.join("project.json"), b"new owner").unwrap();
+        }));
+        stage.mark_issued();
+        let failure = stage.publish().unwrap_err();
+        assert!(!failure.published);
+        assert_eq!(fs::read(output.join("project.json")).unwrap(), b"new owner");
+        assert!(PublicationStage::new_absent(&output).is_err());
+    }
+
     #[test]
     fn nested_same_length_package_edit_changes_the_preparation_fingerprint() {
         let directory = tempfile::tempdir().unwrap();
