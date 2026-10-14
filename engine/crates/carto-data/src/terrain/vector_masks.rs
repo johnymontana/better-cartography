@@ -197,7 +197,8 @@ ORDER BY id, part
 "#,
         max_hex = MAX_WKB * 2
     );
-    db.check_select(&sql).map_err(io)?;
+    db.check_select(&sql, &[request.table.as_str()])
+        .map_err(io)?;
     let mut staged = tempfile::NamedTempFile::new().map_err(io)?;
     let mut hash = Sha256::new();
     hash.update(b"vector-mask-4x4-v1");

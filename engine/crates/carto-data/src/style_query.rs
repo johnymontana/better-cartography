@@ -187,6 +187,11 @@ pub struct CompiledQuery {
     /// `$name`) is refused before the query is prepared (#187).
     pub params: Vec<Option<f64>>,
     pub slots: Vec<Slot>,
+    /// The tables [`sql`](Self::sql) reads: the source table and its
+    /// generalized copy. Style SQL that reads any other table, a file or a
+    /// table function outside the guard's list is refused before the
+    /// query is prepared (#322, `one_select`).
+    pub tables: Vec<String>,
 }
 
 /// The table a vector layer reads.
@@ -508,6 +513,10 @@ pub fn compile(rule: &Rule, source: &TableSource, params: &RenderParams) -> Comp
         sql,
         params: values,
         slots,
+        tables: std::iter::once(source.table)
+            .chain(source.generalized)
+            .map(str::to_string)
+            .collect(),
     }
 }
 

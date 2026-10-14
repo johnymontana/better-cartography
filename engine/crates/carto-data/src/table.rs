@@ -213,8 +213,8 @@ impl Database {
         );
         let count_sql = format!("SELECT count(*) FROM {t}{filter}");
         let parser = self.parser()?;
-        one_select(parser, &page_sql, 0)?;
-        one_select(parser, &count_sql, 0)?;
+        one_select(parser, &page_sql, 0, &[table])?;
+        one_select(parser, &count_sql, 0, &[table])?;
         let rows = self.run(|conn| {
             let mut stmt = prepare_read(conn, &page_sql)?;
             let rows = stmt.query_map([], |r| {
@@ -249,7 +249,7 @@ impl Database {
             quote_ident(table),
             where_clause(Some(filter))
         );
-        one_select(self.parser()?, &sql, 0)?;
+        one_select(self.parser()?, &sql, 0, &[table])?;
         self.run(|conn| prepare_read(conn, &sql).map(drop))
     }
 
