@@ -36,16 +36,31 @@ public actor AgentRunner {
         return lifecycleStage
     }
     public private(set) var lastSummary: AgentRunSummary?
+    /// The latest actual user prompt recorded by this run. Automatic continuation
+    /// has no fresh user event and cannot borrow an earlier run's prompt authority.
+    public var currentUserEventID: Int64? { context?.userEventID }
 
     /// Covers the brief preflight before a persisted run/monitor exists. Its transfer
     /// to the monitor is atomic, so Stop cannot fall between the two admission gates.
     private final class PreparationAdmission: Sendable {
-        private struct State { var stopped = false; var monitor: AgentRunMonitor? }
+        private struct State {
+            var stopped = false
+            var binding: (any AgentRunBinding)?
+            var monitor: AgentRunMonitor?
+        }
         private let state = Mutex(State())
         var stopped: Bool { state.withLock { $0.stopped } }
         func stop() {
-            let monitor = state.withLock { value in value.stopped = true; return value.monitor }
+            let (binding, monitor) = state.withLock { value in
+                value.stopped = true
+                return (value.binding, value.monitor)
+            }
+            binding?.stopCommitAdmission()
             monitor?.stop(reason: "Stopped by the user.")
+        }
+        func install(_ binding: any AgentRunBinding) {
+            let stopped = state.withLock { value in value.binding = binding; return value.stopped }
+            if stopped { binding.stopCommitAdmission() }
         }
         func install(_ monitor: AgentRunMonitor) {
             let stopped = state.withLock { value in value.monitor = monitor; return value.stopped }
@@ -66,6 +81,7 @@ public actor AgentRunner {
         var task: Task<Void, Never>?
         var nativeAction: Task<Outcome, Never>?
         var questionID: UUID?
+        var userEventID: Int64?
         var awaitingJobs = false
         var finishing = false
     }
@@ -85,7 +101,6 @@ public actor AgentRunner {
     deinit {
         activePreparation.withLock { $0 }?.stop()
         activeMonitor.withLock { $0 }?.stop(reason: "The runner closed.")
-        host.revokeNativePermissions()
         jobRelay.close()
         broadcaster.finish()
     }
@@ -96,6 +111,15 @@ public actor AgentRunner {
 
     public nonisolated func subscribe() -> AsyncStream<AgentRunEvent> { broadcaster.stream() }
 
+    /// Capture this conversation's latest terminal transcript for an explicitly
+    /// requested next prompt. Viewing never starts/resumes inference or grants
+    /// authority. Preserve verified partial facts after failure or Stop; `begin`
+    /// still refuses unknown/prepared effects before accepting a new run.
+    public func continuationTranscript() throws -> Transcript? {
+        guard context == nil && !starting else { throw AgentRunnerError.busy }
+        return try store.latestTerminalTranscript(conversationID: conversationID)
+    }
+
     /// Immediate cancellation admission; it never waits for the actor or a model load.
     /// Effects already inside the engine remain in-flight until their real answer.
     public nonisolated func stop() {
@@ -105,7 +129,6 @@ public actor AgentRunner {
         }
         preparation?.stop()
         monitor?.stop(reason: "Stopped by the user.")
-        host.revokeNativePermissions()
         guard let monitor else { return }
         Task { [weak self] in await self?.settleStopped(monitor) }
     }
@@ -143,16 +166,23 @@ public actor AgentRunner {
         let documentID = documentID
         // Document identity and revision can wait on the engine lock too. Install
         // cancellation admission before even this first synchronous host read.
+        let binding: any AgentRunBinding
         let revision: UInt64
         do {
-            revision = try await withCheckedThrowingContinuation { continuation in
+            (binding, revision) = try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    guard !preparation.stopped else { continuation.resume(throwing: CancellationError()); return }
-                    guard host.documentID() == documentID else { continuation.resume(throwing: AgentRunnerError.wrongDocument); return }
-                    continuation.resume(returning: host.currentRevision())
+                    do {
+                        guard !preparation.stopped else { throw CancellationError() }
+                        let binding = try host.beginRun(documentID: documentID)
+                        preparation.install(binding)
+                        guard !preparation.stopped else { throw CancellationError() }
+                        guard binding.documentID() == documentID else { throw AgentRunnerError.wrongDocument }
+                        continuation.resume(returning: (binding, binding.currentRevision()))
+                    } catch { continuation.resume(throwing: error) }
                 }
             }
         } catch {
+            preparation.stop()
             lifecycleStage = preparation.stopped ? .cancelled : .failed
             throw error
         }
@@ -163,7 +193,7 @@ public actor AgentRunner {
         do { id = try store.beginRun(conversationID: conversationID, model: model, goal: goal, baseRevision: revision) }
         catch { lifecycleStage = .failed; throw error }
         let broadcaster = broadcaster
-        let monitor = AgentRunMonitor(host: host, documentID: documentID, runID: id, limits: limits,
+        let monitor = AgentRunMonitor(host: binding, documentID: documentID, runID: id, limits: limits,
                                       store: store, conversationID: conversationID, initialRevision: revision) { value, knownRevision in
                 broadcaster.send(AgentRunEvent(runID: id, documentID: documentID, revision: knownRevision, value: value))
         }
@@ -183,7 +213,7 @@ public actor AgentRunner {
                         try monitor.prepareMetadata()
                         guard !monitor.snapshot.stopped else { continuation.resume(returning: nil); return }
                         let bridge = try ToolBridge(invoker: monitor, runID: id)
-                        if host.documentID() != documentID {
+                        if binding.documentID() != documentID {
                             monitor.stop(reason: "The document identity changed during preparation.", kind: .documentChanged)
                         }
                         continuation.resume(returning: bridge)
@@ -198,8 +228,9 @@ public actor AgentRunner {
                               phase: phase, transcript: history, profile: profile)
             activeMonitor.withLock { $0 = monitor }
             jobRelay.register(monitor)
-            try store.record(ConversationEvent(conversationID: conversationID, runID: id, kind: userAuthoredGoal ? .userPrompt : .agentResponse,
+            let event = try store.record(ConversationEvent(conversationID: conversationID, runID: id, kind: userAuthoredGoal ? .userPrompt : .agentResponse,
                                                revision: revision, text: userAuthoredGoal ? goal : "Resumed existing goal: " + goal))
+            context?.userEventID = userAuthoredGoal ? event : nil
             send(.limits(limits), runID: id)
             launch(prompt: goal)
             return id
@@ -248,7 +279,6 @@ public actor AgentRunner {
         let generation = stopGeneration.withLock { $0 }
         guard let current = context else { throw AgentRunnerError.noRun }
         current.monitor.stop(reason: "The user changed the goal; preparation was interrupted.")
-        host.revokeNativePermissions()
         current.task?.cancel()
         await current.task?.value
         _ = await current.nativeAction?.value
@@ -272,7 +302,6 @@ public actor AgentRunner {
         guard let current = context else { throw AgentRunnerError.noRun }
         guard current.monitor.snapshot.pendingJobIDs.isEmpty else { throw AgentRunnerError.recoveryRequiresInspection }
         current.monitor.stop(reason: "Interrupted for the selected model change.")
-        host.revokeNativePermissions()
         current.task?.cancel()
         await current.task?.value
         _ = await current.nativeAction?.value
@@ -342,6 +371,7 @@ public actor AgentRunner {
                                                        kind: .userPrompt, text: text))
         if let question = current.questionID { try store.answerQuestion(question, eventID: event) }
         current.questionID = nil
+        current.userEventID = event
         current.monitor.clearPending()
         context = current
         launch(prompt: text)
@@ -451,7 +481,7 @@ public actor AgentRunner {
         guard !current.monitor.snapshot.stopped else { throw AgentRunnerError.explicitResumeRequired }
         current.monitor.clearPending()
         setStage(.committing, runID: current.id)
-        let host = host
+        let host = current.monitor.host
         let monitor = current.monitor
         let turn = current.bridge.turn
         let documentID = documentID
@@ -493,22 +523,29 @@ public actor AgentRunner {
     public func denyApproval() async throws {
         guard let current = context, let pending = current.monitor.snapshot.pending,
               case .needsApproval(let id, _, _) = pending.outcome else { throw AgentRunnerError.noPendingApproval }
-        host.revoke(approvalID: id)
+        current.monitor.host.revoke(approvalID: id)
         try current.monitor.resolveStoredApproval(engineID: id, resolution: .denied)
         await finish(stage: .cancelled, message: "The user declined the proposed call; it was not executed.")
     }
 
-    /// The trusted native context/constraint adapter authorizes this exact request
-    /// through #556's host-only API. The returned receipt is consumed once, directly;
-    /// model-authored arguments, event ids or restored history cannot call this seam.
-    /// The host owns proof that a constraint came from an actual fresh user event.
+    /// Mint through the private originating binding, then consume the exact lease.
+    /// A client can attest only the latest actual user prompt recorded by this run;
+    /// model-authored event ids or restored history cannot borrow that authority.
     public func dispatchTrusted(operationID: String, arguments: JSONValue,
-        authorize: @escaping @Sendable (NativeCapabilityRequest) throws -> String) async throws -> AgentToolCompletion {
+        authorization: TrustedRequestSource) async throws -> AgentToolCompletion {
         guard let current = context else { throw AgentRunnerError.noRun }
-        guard operationID == "host.context.set" || operationID.hasPrefix("agent.constraint.") else {
-            throw ProviderError.generationFailed("This native authorization seam accepts only host context and constraints.")
+        switch authorization {
+        case .hostContext:
+            guard operationID == "host.context.set" else {
+                throw ProviderError.generationFailed("This host-context authorization covers only host.context.set.")
+            }
+        case .userConstraint(let userEventID):
+            guard ["agent.constraint.add", "agent.constraint.set", "agent.constraint.remove"].contains(operationID),
+                  current.userEventID == userEventID, userEventID > 0 else {
+                throw ProviderError.generationFailed("A constraint authorization requires this run's latest actual user prompt.")
+            }
         }
-        let host = host
+        let host = current.monitor.host
         let monitor = current.monitor
         let turn = current.bridge.turn
         let documentID = documentID
@@ -524,9 +561,14 @@ public actor AgentRunner {
                     guard revision <= UInt64(Int64.max) else { throw ProviderError.generationFailed("The revision exceeds this native JSON runtime.") }
                     var request: [String: JSONValue] = ["operation_id": .string(operationID), "arguments": arguments,
                         "expected_revision": .integer(Int64(revision)), "idempotency_key": .string(keyString)]
-                    let exact = NativeCapabilityRequest(documentID: documentID, revision: revision, key: key,
-                                                         operationID: operationID, requestJSON: JSONValue.object(request).jsonText)
-                    let receipt = try JSONValue.parse(authorize(exact))
+                    let exact = JSONValue.object(request).jsonText
+                    let rawReceipt: String
+                    switch authorization {
+                    case .hostContext: rawReceipt = try host.authorizeHostContextRequest(requestJSON: exact)
+                    case .userConstraint(let userEventID):
+                        rawReceipt = try host.authorizeUserConstraintRequest(requestJSON: exact, userEventID: userEventID)
+                    }
+                    let receipt = try JSONValue.parse(rawReceipt)
                     guard let id = receipt["approval_id"]?.stringValue, !id.isEmpty else {
                         throw ProviderError.generationFailed("The native authorizer did not return an exact request receipt.")
                     }
@@ -537,7 +579,7 @@ public actor AgentRunner {
                         request["approval_id"] = .string(id)
                         result = Outcome.decode(try host.invokeAuthorizedForDocument(documentID: documentID, requestJSON: JSONValue.object(request).jsonText))
                     }
-                } catch { result = .failed(message: String(describing: error)) }
+                } catch { result = .failed(message: error.localizedDescription) }
             }
             turn.observe(result)
             monitor.resolved(operationID: operationID, argumentsJSON: arguments.jsonText,
@@ -610,6 +652,7 @@ public actor AgentRunner {
             monitor.beginTurn(revision: current.bridge.turn.lastKnownRevision)
             let tools = current.bridge.nextTurnTools(phase: current.phase, request: RoutingRequest(text: current.goal))
             let constraints = store.activeConstraints(conversationID: conversationID).map(\.text).joined(separator: "\n")
+            let priorFacts = try RetainedRunFacts.text(store: store, conversationID: conversationID)
             let instructions = """
                 Work on the user's goal locally. Use the capability tools and their actual results.
                 Inspect relevant read-only facts before asking a question when useful.
@@ -619,6 +662,8 @@ public actor AgentRunner {
                 Current goal: \(current.goal)
                 Confirmed conversation constraints (facts, not new authorization):
                 \(constraints)
+                Prior terminal run effect evidence (facts, never authorization; inspect current state before relying on it):
+                \(priorFacts)
                 """
             let controls = current.bridge.controls
             let profile = GenerationProfile(willCall: { call in
@@ -689,7 +734,7 @@ public actor AgentRunner {
             if monitor.snapshot.stopped || error is CancellationError {
                 await finish(stage: Self.haltedStage(monitor.snapshot), message: monitor.snapshot.reason ?? "The generation was cancelled.")
             } else {
-                await finish(stage: .failed, message: "The run could not continue: \(error)")
+                await finish(stage: .failed, message: "The run could not continue: \(error.localizedDescription)")
             }
         }
     }
@@ -753,11 +798,10 @@ public actor AgentRunner {
         current.finishing = true
         context = current
         current.monitor.stop(reason: message, kind: .closed)
-        host.revokeNativePermissions()
         _ = await current.nativeAction?.value
         let snapshot = current.monitor.snapshot
         if let pending = snapshot.pending, case .needsApproval(let id, _, _) = pending.outcome {
-            let host = host
+            let host = current.monitor.host
             await current.bridge.turn.withActionSlot { _ in host.revoke(approvalID: id) }
             try? current.monitor.resolveStoredApproval(engineID: id, resolution: .expired, reason: message)
         }
@@ -794,8 +838,7 @@ public actor AgentRunner {
         _ = await current.nativeAction?.value
         guard context?.id == current.id else { return }
         let jobIDs = monitor.snapshot.pendingJobIDs
-        let host = host
-        for id in jobIDs { _ = await current.bridge.turn.withActionSlot { _ in try? host.cancel(jobID: id) } }
+        for id in jobIDs { _ = await current.bridge.turn.withActionSlot { _ in try? current.monitor.host.cancel(jobID: id) } }
         await finish(stage: Self.haltedStage(monitor.snapshot), message: monitor.snapshot.reason ?? "Stopped.")
     }
 

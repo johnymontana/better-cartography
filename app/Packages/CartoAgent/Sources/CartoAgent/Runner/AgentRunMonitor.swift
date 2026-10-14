@@ -9,7 +9,7 @@ import Synchronization
 /// in-flight effect until its actual answer arrives, never a claimed rollback.
 final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable {
     enum HaltKind: Sendable, Equatable { case user, budget, persistence, documentChanged, closed }
-    let host: any AgentRunHost
+    let host: any AgentRunBinding
     let documentID: String
     let runID: UUID
     let limits: AgentRunLimits
@@ -61,7 +61,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         var visualCritiques = 0
     }
 
-    init(host: any AgentRunHost, documentID: String, runID: UUID, limits: AgentRunLimits,
+    init(host: any AgentRunBinding, documentID: String, runID: UUID, limits: AgentRunLimits,
          store: ConversationStore, conversationID: UUID, initialRevision: UInt64,
          emit: @escaping @Sendable (AgentRunEvent.Value, UInt64) -> Void) {
         self.host = host
@@ -121,6 +121,9 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
     }
 
     func stop(reason: String, kind: HaltKind = .user) {
+        // Rust final publication is revoked before any observer, actor hop or
+        // generation cancellation. This call never acquires Engine.session.
+        host.stopCommitAdmission()
         let (generation, beganCancellation, revision) = state.withLock { value in
             let beganCancellation = !value.stopped && kind != .closed
             if !value.stopped || kind == .persistence {

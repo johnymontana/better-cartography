@@ -362,6 +362,19 @@ public final class ConversationStore: Sendable {
         }) ?? []
     }
 
+    /// Read-only continuation facts. Failed/cancelled transcripts can contain
+    /// verified partial effects; reading them never revives old authorization.
+    func latestTerminalTranscript(conversationID: UUID) throws(ConversationStoreError) -> Transcript? {
+        try latestTerminalRun(conversationID: conversationID)?.transcript
+    }
+
+    func latestTerminalRun(conversationID: UUID) throws(ConversationStoreError) -> RunRecord? {
+        try withConnection { (db) throws(ConversationStoreError) -> RunRecord? in
+            try db.query("SELECT * FROM runs WHERE conversation_id = ? AND state != 'running' ORDER BY started_at DESC, rowid DESC LIMIT 1",
+                         [.text(conversationID.key)]).first.flatMap(Self.runRecord)
+        }
+    }
+
     static func runRecord(_ row: SQLRow) -> RunRecord? {
         guard let id = row.uuid("id"), let conversation = row.uuid("conversation_id"),
               let state = row.string("state").flatMap(RunState.init(rawValue:)), let started = row.date("started_at"),

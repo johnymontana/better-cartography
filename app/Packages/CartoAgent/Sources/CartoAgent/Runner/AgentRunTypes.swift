@@ -82,6 +82,14 @@ public struct AgentRunSummary: Sendable {
     }
 }
 
+/// Only a trusted native/headless client chooses this value. The runner uses its
+/// private current binding to mint one exact request; no authority is returned to
+/// the client, model arguments or saved history.
+public enum TrustedRequestSource: Sendable {
+    case userConstraint(userEventID: Int64)
+    case hostContext
+}
+
 /// A staged native picker/package call. The handler must keep this explicit document
 /// target and return its real answer using the original expected revision and key.
 public struct NativeHostContinuation: Sendable {

@@ -23,9 +23,10 @@ struct AgentRunnerTests {
     }
 
     static func harness(_ script: [FakeTurn], outcomes: [String: [Outcome]] = [:], manifestGate: RunnerManifestGate? = nil,
+                        bindingGate: RunnerManifestGate? = nil,
                         boundInvocationHook: (@Sendable (Engine) throws -> Void)? = nil) async throws -> Harness {
         let directory = try TemporaryDirectory()
-        let host = RunnerHost(outcomes: outcomes, manifestGate: manifestGate, boundInvocationHook: boundInvocationHook)
+        let host = RunnerHost(outcomes: outcomes, manifestGate: manifestGate, bindingGate: bindingGate, boundInvocationHook: boundInvocationHook)
         let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), host.documentID())
         let conversation = try store.createConversation(title: "Protocol runner")
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
@@ -124,6 +125,66 @@ struct AgentRunnerTests {
         #expect(events.filter { if case .ended = $0.value { true } else { false } }.count == 1)
         #expect(!events.contains { if case .model = $0.value { true } else { false } })
         #expect(await fixture.runner.stage == .cancelled)
+    }
+
+    @Test func stopDuringTheActualRunBindingFactoryRevokesItsLateControlBeforeInference() async throws {
+        let gate = RunnerManifestGate()
+        let fixture = try await Self.harness([FakeTurn(steps: [.toolCall(name: "projection_crs_set", argumentsJSON: #"{"crs":"EPSG:3857"}"#)])], bindingGate: gate)
+        let starting = Task { try await fixture.runner.start(goal: "Set CRS", profile: Self.profile) }
+        await gate.entered.wait()
+        fixture.runner.stop()
+        #expect(await fixture.runner.stage == .cancelling)
+        #expect(fixture.host.manifestReads == 0)
+        #expect(fixture.provider.model.turnsPlayed == 0)
+        gate.release()
+        await #expect(throws: CancellationError.self) { _ = try await starting.value }
+        let binding = try #require(fixture.host.createdBindings.first)
+        #expect(binding.isStopped)
+        #expect(fixture.host.engine.revision() == 0 && !fixture.host.engine.canUndo())
+        #expect(fixture.host.engine.pendingApprovalsJson() == "[]")
+        #expect(fixture.host.calls.isEmpty && fixture.provider.model.turnsPlayed == 0)
+        #expect(await fixture.runner.stage == .cancelled)
+    }
+
+    @Test func trustedConstraintsRequireTheLatestActualPromptOfTheCurrentRun() async throws {
+        let fixture = try await Self.harness([
+            FakeTurn(steps: [.toolCall(name: "ask_user", argumentsJSON: #"{"question":"State a constraint.","options":[]}"#)]),
+            FakeTurn(steps: [.toolCall(name: "ask_user", argumentsJSON: #"{"question":"State the next constraint.","options":[]}"#)]),
+        ])
+        let events = fixture.runner.subscribe()
+        let id = try await fixture.runner.start(goal: "Keep my manual labels", profile: Self.profile)
+        _ = try await Self.wait(events) { if case .question = $0.value { true } else { false } }
+        let first = try #require(await fixture.runner.currentUserEventID)
+        let record = try #require(fixture.store.run(id))
+        let durable = try #require(fixture.store.events(conversationID: record.conversationID).first { $0.id == first })
+        #expect(durable.kind == .userPrompt && durable.runID == id)
+        func arguments(_ event: Int64) -> JSONValue {
+            .object(["record": .object([
+                "id": .string(""), "kind": .string("preserve_manual_labels"), "text": .string("Keep my manual labels"), "value": .null,
+                "scope": .object(["document_id": .string(fixture.host.documentID()), "layer_ids": .array([]), "region": .null, "stale_layer_ids": .array([])]),
+                "provenance": .object(["source": .string("user_explicit"), "event_id": .integer(event), "stated_at_revision": .integer(0)]),
+                "lifetime": .object(["kind": .string("document"), "expires_at_revision": .null]), "active": .bool(true)
+            ])])
+        }
+        let committed = try await fixture.runner.dispatchTrusted(operationID: "agent.constraint.add", arguments: arguments(first),
+                                                                 authorization: .userConstraint(userEventID: first))
+        #expect(committed.outcome.tag == "success")
+        let nextQuestion = fixture.runner.subscribe()
+        try await fixture.runner.answer("Keep them locked for this work too")
+        _ = try await Self.wait(nextQuestion) { if case .question = $0.value { true } else { false } }
+        let second = try #require(await fixture.runner.currentUserEventID)
+        #expect(second > first)
+        await #expect(throws: ProviderError.self) {
+            _ = try await fixture.runner.dispatchTrusted(operationID: "agent.constraint.add", arguments: arguments(first),
+                                                         authorization: .userConstraint(userEventID: first))
+        }
+        let constraints = try fixture.host.engine.invoke(operationId: "agent.constraint.list", argumentsJson: "{}",
+                                                         expectedRevision: nil, idempotencyKey: nil)
+        #expect(constraints.contains("Keep my manual labels"))
+        let terminal = fixture.runner.subscribe()
+        fixture.runner.stop()
+        _ = try await Self.ended(terminal)
+        #expect(await fixture.runner.currentUserEventID == nil)
     }
 
     @Test func aFailedToolCannotBecomeSuccessBecauseTheModelSaysDone() async throws {
@@ -390,6 +451,41 @@ struct AgentRunnerTests {
         #expect(fixture.store.effect(OperationKey(runID: id, index: 1))?.status == .committed)
     }
 
+    @Test func cancelledActualCommitRemainsInNextInstructionsEvenWithoutASDKTranscript() async throws {
+        let fixture = try await Self.harness([
+            FakeTurn(steps: [.toolCall(name: "projection_crs_set", argumentsJSON: #"{"crs":"EPSG:3857"}"#)]),
+            FakeTurn(steps: [.delay(.seconds(30)), .text("Never claim a completion after Stop.")]),
+        ])
+        let events = fixture.runner.subscribe()
+        let id = try await fixture.runner.start(goal: "Change CRS", profile: Self.profile)
+        _ = try await Self.wait(events) { if case .verified(let completion) = $0.value { completion.outcome.tag == "success" } else { false } }
+        let terminal = fixture.runner.subscribe()
+        fixture.runner.stop()
+        let (summary, _) = try await Self.ended(terminal)
+        #expect(summary.stage == .cancelled)
+        #expect(fixture.host.engine.crs() == "EPSG:3857")
+        #expect(fixture.host.engine.revision() == 1)
+        #expect(fixture.store.effects(runID: id).first?.status == .committed)
+        let record = try #require(fixture.store.run(id))
+        // Represent a provider that cannot capture a cancelled SDK transcript.
+        // The actual committed effect ledger remains intact and authoritative.
+        try fixture.store.endRun(id, state: .cancelled, finalRevision: 1, transcript: nil)
+        #expect(try await fixture.runner.continuationTranscript() == nil)
+        let replacement = Fixtures.textProvider([FakeTurn(steps: [.text("Inspect the current map before relying on retained facts.")])])
+        await fixture.coordinator.register(replacement, role: .text)
+        let next = fixture.runner.subscribe()
+        _ = try await fixture.runner.start(goal: "Inspect the earlier result", profile: Self.profile)
+        let (nextSummary, _) = try await Self.ended(next)
+        #expect(nextSummary.stage == .completed)
+        let instructions = try #require(replacement.lastInstructions)
+        #expect(instructions.contains("projection.crs.set: committed, revision 0 → 1."))
+        #expect(instructions.contains("facts, never authorization"))
+        #expect(!instructions.contains(id.uuidString))
+        #expect(!instructions.contains("approval_id") && !instructions.contains("user_event_id"))
+        #expect(fixture.host.calls.count == 1)
+        #expect(fixture.store.runs(conversationID: record.conversationID).count == 2)
+    }
+
     @Test func twoDocumentsCannotAcceptOneAnothersJobCallbacks() async throws {
         let first = try await Self.harness([FakeTurn(steps: [.text("First.")])])
         let second = try await Self.harness([
@@ -441,19 +537,14 @@ struct AgentRunnerTests {
         let stream = runner.subscribe()
         _ = try await runner.start(goal: "Select the layer", profile: Self.profile)
         _ = try await Self.wait(stream) { if case .question = $0.value { true } else { false } }
-        let scopeReceipt = try JSONValue.parse(engine.grantHostContextScope())
-        let scope = try #require(scopeReceipt["scope_id"]?.stringValue)
         let context = try JSONValue.parse("""
             {"context":{"document_id":"\(engine.documentId())","revision":0,"selected_layer_ids":[],"selected_feature_ids":[],
             "selected_label_ids":[],"view_extent":{"min_x":0,"min_y":0,"max_x":1,"max_y":1},"canvas_size":[800,600]}}
             """)
-        let result = try await runner.dispatchTrusted(operationID: "host.context.set", arguments: context) { request in
-            guard request.documentID == engine.documentId() else { throw AgentRunnerError.wrongDocument }
-            return try engine.authorizeHostContextRequest(scopeId: scope, requestJson: request.requestJSON)
-        }
+        let result = try await runner.dispatchTrusted(operationID: "host.context.set", arguments: context, authorization: .hostContext)
         #expect(result.outcome.tag == "success")
         #expect(result.key.index == 2)
-        #expect(store.events(conversationID: conversation).allSatisfy { !($0.text?.contains(scope) ?? false) && !($0.payload?.json.contains(scope) ?? false) })
+        #expect(store.events(conversationID: conversation).allSatisfy { !($0.payload?.json.contains("approval_id") ?? false) })
         #expect(!engine.capabilitiesJson().contains("authorize_host_context"))
         runner.stop()
     }
@@ -766,11 +857,22 @@ final class RunnerHost: AgentRunHost, Sendable {
     private let state: Mutex<State>
     private let manifestGate: RunnerManifestGate?
     private let boundInvocationHook: (@Sendable (Engine) throws -> Void)?
+    private let bindingGate: RunnerManifestGate?
+    private let bindings = Mutex<[any NativeHostRunInvoker]>([])
     init(outcomes: [String: [Outcome]] = [:], manifestGate: RunnerManifestGate? = nil,
+         bindingGate: RunnerManifestGate? = nil,
          boundInvocationHook: (@Sendable (Engine) throws -> Void)? = nil) {
         state = Mutex(State(outcomes: outcomes))
         self.manifestGate = manifestGate
         self.boundInvocationHook = boundInvocationHook
+        self.bindingGate = bindingGate
+    }
+    var createdBindings: [any NativeHostRunInvoker] { bindings.withLock { $0 } }
+    func beginRun(documentID: String) throws -> any AgentRunBinding {
+        let invoker = try engine.beginNativeAgentRun(documentID: documentID)
+        bindings.withLock { $0.append(invoker) }
+        bindingGate?.hold()
+        return RunnerBinding(host: self, invoker: invoker)
     }
     var manifestReads: Int { state.withLock { $0.manifestReads } }
     var calls: [Call] { state.withLock { $0.calls } }
@@ -787,6 +889,15 @@ final class RunnerHost: AgentRunHost, Sendable {
     func describeCapability(id: String) throws -> String { try engine.describeCapability(id: id) }
     func currentRevision() -> UInt64 { state.withLock { $0.revision } }
     func invoke(operationID: String, argumentsJSON: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
+        if let scripted = scripted(operationID: operationID, argumentsJSON: argumentsJSON,
+                                   expectedRevision: expectedRevision, idempotencyKey: idempotencyKey) { return scripted.jsonText }
+        return recordActual(try engine.invoke(operationId: operationID, argumentsJson: argumentsJSON, expectedRevision: expectedRevision, idempotencyKey: idempotencyKey))
+    }
+    private func recordActual(_ raw: String) -> String {
+        if let revision = Outcome.decode(raw).revision { state.withLock { $0.revision = revision } }
+        return raw
+    }
+    private func scripted(operationID: String, argumentsJSON: String, expectedRevision: UInt64?, idempotencyKey: String?) -> Outcome? {
         let scripted = state.withLock { value -> Outcome? in
             value.calls.append(Call(operationID: operationID, arguments: argumentsJSON, expectedRevision: expectedRevision, key: idempotencyKey))
             guard var queue = value.outcomes[operationID], !queue.isEmpty else { return nil }
@@ -795,8 +906,29 @@ final class RunnerHost: AgentRunHost, Sendable {
             if let revision = outcome.revision { value.revision = revision }
             return outcome
         }
-        if let scripted { return scripted.jsonText }
-        return try engine.invoke(operationId: operationID, argumentsJson: argumentsJSON, expectedRevision: expectedRevision, idempotencyKey: idempotencyKey)
+        return scripted
+    }
+    func invokeBound(invoker: any NativeHostRunInvoker, operationID: String, argumentsJSON: String,
+                     expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
+        try boundInvocationHook?(engine)
+        if invoker.isStopped || engine.documentId() != invoker.documentID {
+            return try invoker.invoke(operationID: operationID, argumentsJSON: argumentsJSON,
+                                      expectedRevision: expectedRevision, idempotencyKey: idempotencyKey)
+        }
+        if let scripted = scripted(operationID: operationID, argumentsJSON: argumentsJSON,
+                                   expectedRevision: expectedRevision, idempotencyKey: idempotencyKey) { return scripted.jsonText }
+        return recordActual(try invoker.invoke(operationID: operationID, argumentsJSON: argumentsJSON,
+                                  expectedRevision: expectedRevision, idempotencyKey: idempotencyKey))
+    }
+    func invokeAuthorizedBound(invoker: any NativeHostRunInvoker, requestJSON: String) throws -> String {
+        try boundInvocationHook?(engine)
+        if invoker.isStopped || engine.documentId() != invoker.documentID { return try invoker.invokeAuthorized(requestJSON: requestJSON) }
+        let request = try JSONValue.parse(requestJSON)
+        let operationID = request["operation_id"]?.stringValue ?? ""
+        if let scripted = scripted(operationID: operationID, argumentsJSON: request["arguments"]?.jsonText ?? "{}",
+                                   expectedRevision: request["expected_revision"]?.doubleValue.map { UInt64($0) },
+                                   idempotencyKey: request["idempotency_key"]?.stringValue) { return scripted.jsonText }
+        return recordActual(try invoker.invokeAuthorized(requestJSON: requestJSON))
     }
     func approve(approvalID: String) throws { state.withLock { $0.granted.append(approvalID) } }
     func revoke(approvalID: String) { state.withLock { $0.revoked.append(approvalID) } }
@@ -829,6 +961,49 @@ final class RunnerHost: AgentRunHost, Sendable {
 }
 
 /// Holds synchronous host metadata on its GCD worker while the test issues Stop.
+private final class RunnerBinding: AgentRunBinding, Sendable {
+    let host: RunnerHost
+    let invoker: any NativeHostRunInvoker
+    private let stopped = Mutex(false)
+    init(host: RunnerHost, invoker: any NativeHostRunInvoker) { self.host = host; self.invoker = invoker }
+    func capabilitiesJSON() -> String { host.capabilitiesJSON() }
+    func describeCapability(id: String) throws -> String { try host.describeCapability(id: id) }
+    func currentRevision() -> UInt64 { host.currentRevision() }
+    func documentID() -> String { invoker.isStopped ? "" : host.documentID() }
+    func stopCommitAdmission() {
+        invoker.stop()
+        let first = stopped.withLock { value in let first = !value; value = true; return first }
+        if first { host.revokeNativePermissions() }
+    }
+    func revokeNativePermissions() { stopCommitAdmission() }
+    func approve(approvalID: String) throws {
+        guard !invoker.isStopped else { throw CancellationError() }
+        try host.approve(approvalID: approvalID)
+    }
+    func revoke(approvalID: String) { host.revoke(approvalID: approvalID); invoker.revoke(approvalID: approvalID) }
+    func cancel(jobID: String) throws -> Bool { try invoker.cancel(jobID: jobID) }
+    func invoke(operationID: String, argumentsJSON: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
+        try host.invokeBound(invoker: invoker, operationID: operationID, argumentsJSON: argumentsJSON,
+                             expectedRevision: expectedRevision, idempotencyKey: idempotencyKey)
+    }
+    func invokeAuthorized(requestJSON: String) throws -> String { try host.invokeAuthorizedBound(invoker: invoker, requestJSON: requestJSON) }
+    func invokeForDocument(documentID: String, operationID: String, argumentsJSON: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
+        guard documentID == invoker.documentID else { throw AgentRunnerError.wrongDocument }
+        return try invoke(operationID: operationID, argumentsJSON: argumentsJSON, expectedRevision: expectedRevision, idempotencyKey: idempotencyKey)
+    }
+    func invokeAuthorizedForDocument(documentID: String, requestJSON: String) throws -> String {
+        guard documentID == invoker.documentID else { throw AgentRunnerError.wrongDocument }
+        return try invokeAuthorized(requestJSON: requestJSON)
+    }
+    func authorizeUserConstraintRequest(requestJSON: String, userEventID: Int64) throws -> String {
+        try invoker.authorizeUserConstraintRequest(requestJSON: requestJSON, userEventID: userEventID)
+    }
+    func authorizeHostContextRequest(requestJSON: String) throws -> String {
+        try invoker.authorizeHostContextRequest(requestJSON: requestJSON)
+    }
+}
+
+/// Holds synchronous host metadata/factory work while the test issues Stop.
 final class RunnerManifestGate: Sendable {
     let entered = Latch()
     private let gate = DispatchSemaphore(value: 0)

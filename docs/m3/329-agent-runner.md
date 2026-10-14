@@ -176,6 +176,29 @@ await their focused/full Swift verification with the current bindings.
 
 The local-only guard now scans Runner, with no installer/network exceptions.
 
+The next static integration requires `AgentRunHost.beginRun(documentID:)` and
+retains its private `AgentRunBinding` before metadata/inference. Engine bindings
+use actual #44 control APIs; NativeHostRouter binds the actual #579 scoped wrapper.
+Monitor Stop revokes Rust commit admission first; pending factories transfer the
+already-stopped preparation state to late returned controls. Approval, replay,
+trusted mint and owned-job cancellation use that same binding. No current-run
+lookup or document-global revocation supplies authority.
+
+`dispatchTrusted` now takes value-only `TrustedRequestSource.hostContext` or
+`.userConstraint(userEventID:)`; the private binding mints the exact receipt.
+Constraint attestation must match the latest actual prompt/answer recorded by this
+run. Automatic model/resume continuation creates no fresh user event. Clients may
+read `currentUserEventID`, but models receive neither binding nor mint methods.
+
+Cancelled generations with nil SDK transcripts retain at most 16 durable effect
+facts in the next request's instructions, without arguments, operation keys,
+approval IDs or user-event authority. Existing unknown/prepared effects still
+block a new run. Shared terminal-transcript continuation and ResourceRefusal
+formatting from #45 are promoted here; the native client will consume them.
+Factory Stop, latest-user-event, and actual-commit/nil-transcript regressions are
+drafted. This source is **not yet compiled** against final #44/#579 bindings;
+CI13 holds heavy builds. Required focused/full checks remain pending.
+
 The #44 engine cancellation/revision commit guard, edit-storm/late-commit integration
 regressions, actual renderer interruption, and native/headless client wiring must be
 completed before #329 closes. Swift admission and job cancellation are insufficient

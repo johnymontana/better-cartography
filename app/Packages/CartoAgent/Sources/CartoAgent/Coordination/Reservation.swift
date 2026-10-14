@@ -99,6 +99,39 @@ public struct ResourceRefusal: Error, Sendable, Equatable {
     }
 }
 
+/// The same factual refusal reaches native chat and headless clients. Formatting
+/// adds no policy decision, automatic recovery, model switch or fallback.
+extension ResourceRefusal: LocalizedError {
+    public var errorDescription: String? {
+        switch reason {
+        case .pressure(let level):
+            "Local memory pressure is \(level). Let other local work finish, then retry, or explicitly choose a smaller profile."
+        case .thermal(let level):
+            "The Mac's thermal state is \(level). Retry after it cools."
+        case .budgetExceeded(let declared, let requested, let budget):
+            "Local work reserves \(ByteCountFormatter.string(fromByteCount: declared, countStyle: .memory)). This request needs \(ByteCountFormatter.string(fromByteCount: requested, countStyle: .memory)) more and cannot fit within the profile budget of \(ByteCountFormatter.string(fromByteCount: budget, countStyle: .memory)). Let other work finish, then retry or explicitly choose a smaller profile."
+        case .reservationLimit(let limit):
+            "Too many local resource reservations are active (limit \(limit)). Let other local work finish, then retry."
+        case .residentLimit(let limit):
+            "The resource profile permits \(limit) resident model(s). Let other local work finish, then retry."
+        case .busy(_, let role):
+            "The selected \(role.rawValue) model is in use by another run. Let that run finish, then retry; its work was preserved."
+        case .providerUnavailable(let reason):
+            switch reason {
+            case .deviceNotEligible: "This Mac cannot run the selected system model. Explicitly choose an available local profile."
+            case .appleIntelligenceNotEnabled: "Enable Apple Intelligence to use the selected system model, or explicitly choose another local profile."
+            case .modelNotReady: "The selected system model is not ready. Retry when its local preparation finishes."
+            case .assetsMissing(let repo, _): "Local model files for “\(repo)” are missing. Install them explicitly before retrying."
+            case .assetsIncomplete(let repo, _): "Local model files for “\(repo)” are incomplete. Repair or reinstall them before retrying."
+            case .unverified(let repo): "Local model files for “\(repo)” are not verified at the selected revision. Verify or reinstall them before retrying."
+            case .unsupportedLocale: "The selected system model does not support this locale. Explicitly choose an available local profile."
+            }
+        case .loadFailed: "The selected local model could not load. Check its verified files and retry, or explicitly choose another local profile."
+        case .jobRefused(let reason): reason
+        }
+    }
+}
+
 /// Why a model was unloaded or a generation cancelled.
 public enum EvictionReason: Sendable, Equatable {
     /// Unloaded to make room for the other role (the 16 GB serialization, #499).
