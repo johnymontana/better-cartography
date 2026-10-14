@@ -306,3 +306,12 @@ There is no UI yet (#503). The check is the probe:
    `install.state` `verified`, the text model not downloaded again, and the vision
    weights downloaded again from zero (see "Interrupted Hugging Face download"). Delete
    `/tmp/m42r`. The transport-level version of this check is `HubResumeTests`, below.
+
+### Interrupted Hugging Face download: byte-level resume (2026-10-14, #541)
+
+`HubTransport` no longer goes through swift-huggingface's `downloadFile`. It sends its own
+`Range: bytes=<size of the staged .partial>-` request and appends to the partial as bytes
+arrive. A file interrupted mid-transfer, by a cancel or a process kill, now resumes from the
+interrupted offset instead of byte zero, and the `.hub` cache is gone. The round-3 table
+above records the old behaviour. The deterministic tests, the two-phase `HubResumeTests`
+commands and the pending measured run are in [541-hub-resume.md](541-hub-resume.md).
