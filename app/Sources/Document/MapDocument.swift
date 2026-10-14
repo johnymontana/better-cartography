@@ -77,6 +77,9 @@ final class MapDocument: DraftAwareDocument {
     // The session privately owns its database and managed files after a read.
     nonisolated override func read(from url: URL, ofType typeName: String) throws {
         try DocumentPackageIO.read(engine: engine, from: url)
+        // Reconciliation compares effects with this revision, however late the
+        // history store is first opened (#324).
+        conversationSession.documentOpened(documentID: engine.documentId(), revision: engine.revision())
         documentModelDidRead()
     }
 
@@ -262,9 +265,11 @@ final class MapDocument: DraftAwareDocument {
 
     /// This document session's handle on its history: the store is opened and
     /// reconciled once per document id (again only after a Save As adopts a new id),
-    /// however often the sheet opens. #329's runner uses the same handle.
-    private(set) lazy var conversationSession = DocumentConversationSession(service: conversationService,
-                                                                             jobs: NoJobOutcomes())
+    /// however often the sheet opens. #329's runner uses the same handle, and must
+    /// ask it for the store before reading approvals or run states (reconciliation
+    /// happens on that first call). `read(from:)` records the revision the map was
+    /// opened at, which reconciliation compares effects with.
+    nonisolated let conversationSession = DocumentConversationSession(service: .app, jobs: NoJobOutcomes())
 
     /// Map › Conversation History…: the map's local conversation records, with
     /// delete, export, diagnostics, retention and import-from-original (#324).

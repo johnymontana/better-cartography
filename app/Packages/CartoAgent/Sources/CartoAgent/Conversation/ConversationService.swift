@@ -205,6 +205,21 @@ public final class ConversationService: Sendable {
         return removed
     }
 
+    /// Applies retention to every map's history now and then once every `interval`
+    /// (a day by default) until the returned task is cancelled, off the main actor.
+    /// The app starts it at launch: a store is otherwise opened only when its map's
+    /// history is, so a map never reopened would keep its conversations forever.
+    /// Failures are skipped; the next pass tries again.
+    @discardableResult
+    public func scheduleRetention(every interval: Duration = .seconds(86_400)) -> Task<Void, Never> {
+        Task.detached(priority: .utility) { [self] in
+            while !Task.isCancelled {
+                _ = try? prune(now: clock())
+                do { try await Task.sleep(for: interval) } catch { return }
+            }
+        }
+    }
+
     func prune(_ store: ConversationStore, policy: RetentionPolicy, now: Date) throws(ConversationStoreError) -> Int {
         let (removed, evicted) = try store.transaction { (db) throws(ConversationStoreError) -> (Int, Int) in
             var removed = 0
@@ -256,7 +271,9 @@ public final class ConversationService: Sendable {
     /// Copies the parent document's conversations into this document's store: the
     /// explicit "Import history from original…" choice; history is never shared
     /// otherwise. Conversations already present are skipped, so importing twice adds
-    /// nothing. A pending approval comes over expired. Records `history.imported` and
+    /// nothing. Nothing comes over live: a pending approval comes over expired, a
+    /// running run interrupted, and every effect flagged `imported` (an unfinished
+    /// one abandoned, or unknown and requiring inspection when it had a job). Records `history.imported` and
     /// returns the number of conversations copied.
     public func importHistory(from parentDocumentID: String,
                               into documentID: String) throws(ConversationStoreError) -> Int {
@@ -284,9 +301,23 @@ public final class ConversationService: Sendable {
             let ids = Set(conversations.compactMap { $0.string("id") })
             guard !ids.isEmpty else { return 0 }
             for row in conversations { try Self.insert(row, into: "conversations", on: db) }
+            let now = clock()
             let runs = (dump["runs"] ?? []).filter { ids.contains($0.string("conversation_id") ?? "") }
             let runIDs = Set(runs.compactMap { $0.string("id") })
-            for row in runs { try Self.insert(row, into: "runs", on: db) }
+            // A run still running in the original (open in another window, say) is
+            // not running here: it comes over interrupted, like a reopened one.
+            var interrupted: [(run: UUID, conversation: UUID)] = []
+            for row in runs {
+                var copy = row
+                if row.string("state") == RunState.running.rawValue {
+                    copy.columns["state"] = .text(RunState.interrupted.rawValue)
+                    copy.columns["ended_at"] = .date(now)
+                    if let run = row.uuid("id"), let conversation = row.uuid("conversation_id") {
+                        interrupted.append((run, conversation))
+                    }
+                }
+                try Self.insert(copy, into: "runs", on: db)
+            }
             var seqs: [Int64: Int64] = [:]
             for row in (dump["events"] ?? []) where ids.contains(row.string("conversation_id") ?? "") {
                 var copy = row
@@ -299,15 +330,40 @@ public final class ConversationService: Sendable {
                 for column in columns { copy.columns[column] = row.int(column).flatMap { seqs[$0] }.map(SQLValue.integer) ?? .null }
                 return copy
             }
+            for run in interrupted {
+                _ = try target.insert(ConversationEvent(conversationID: run.conversation, runID: run.run,
+                                                        kind: .runInterrupted,
+                                                        payload: ConversationStore.payload(["reason": Self.importedReason])),
+                                      on: db)
+            }
+            // Effects describe the original's timeline: its revisions and its jobs. They
+            // come over flagged `imported`, which reconciliation of this store leaves
+            // alone; one the original had not finished is settled as reopening would
+            // settle it without a job record (never resumed here).
             for row in (dump["effects"] ?? []) where runIDs.contains(row.string("run_id") ?? "") {
-                try Self.insert(row, into: "effects", on: db)
+                guard var effect = ConversationStore.effectRecord(row) else {
+                    try Self.insert(row, into: "effects", on: db)
+                    continue
+                }
+                effect.flags.insert(EffectFlag.imported)
+                switch effect.status {
+                case .prepared where effect.jobID == nil:
+                    effect.flags.insert(EffectFlag.abandoned)
+                case .prepared, .unknown:
+                    effect.status = .unknown
+                    effect.flags.insert(EffectFlag.requiresInspection)
+                case .committed, .failed:
+                    break
+                }
+                effect.updatedAt = now
+                try ConversationStore.write(effect, on: db)
             }
             for row in (dump["approvals"] ?? []) where runIDs.contains(row.string("run_id") ?? "") {
                 var copy = row
                 if row.string("state") == ApprovalState.pending.rawValue {
                     copy.columns["state"] = .text(ApprovalState.expired.rawValue)
-                    copy.columns["expiry_reason"] = .text("imported")
-                    copy.columns["resolved_at"] = .date(clock())
+                    copy.columns["expiry_reason"] = .text(Self.importedReason)
+                    copy.columns["resolved_at"] = .date(now)
                 }
                 try Self.insert(copy, into: "approvals", on: db)
             }
@@ -329,6 +385,9 @@ public final class ConversationService: Sendable {
             return ids.count
         }
     }
+
+    /// The reason recorded on what an import settles (runs, approvals).
+    public static let importedReason = "imported"
 
     private static func insert(_ row: SQLRow, into table: String, on db: SQLiteConnection) throws(ConversationStoreError) {
         let columns = row.columns.keys.sorted()

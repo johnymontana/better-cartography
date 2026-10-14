@@ -74,8 +74,9 @@ struct HistoryIsolationTests {
         #expect(child.conversations().map(\.title) == ["Oceans"])
         let childEvents = child.events(conversationID: seeded.conversation)
         let parentEvents = parent.events(conversationID: seeded.conversation)
-        #expect(childEvents.map(\.kind) == parentEvents.map(\.kind))
-        #expect(childEvents.map(\.text) == parentEvents.map(\.text))
+        // The copy's run (still running in the parent) came over interrupted.
+        #expect(childEvents.map(\.kind) == parentEvents.map(\.kind) + [.runInterrupted])
+        #expect(childEvents.map(\.text) == parentEvents.map(\.text) + [nil])
         // Provenance is remapped to the copy's own event ids.
         let constraint = try #require(child.activeConstraints(conversationID: seeded.conversation).first)
         let source = try #require(childEvents.first { $0.id == constraint.sourceEventID })

@@ -13,6 +13,20 @@ import Synchronization
 /// id opens (and reconciles) the new id's store once. After the history is deleted
 /// (`forget`, or its file is gone), the next store is opened afresh.
 ///
+/// Reconciliation compares committed effects with the revision the document had
+/// when it was *opened*, not when the store is first asked for: edits made in
+/// between are this session's, and an earlier session's unsaved effects are still
+/// not in the document. The document reports that revision with `documentOpened`
+/// (MapDocument does it in `read(from:)`); without it, the revision passed to the
+/// first `store` call is used (right for a new, untitled document, which has no
+/// earlier history).
+///
+/// Contract for callers (#329's runner): reconciliation happens on the first
+/// `store` call of the document session, not at document open. Call `store`
+/// before reading `pendingApprovals()`, run states or effects: until then the
+/// file still holds what the previous process left (live-looking runs and pending
+/// approvals that are not current).
+///
 /// Viewing never creates a store: without `create`, a document without history gets
 /// nil. Thread-safe (opening happens under the lock, so two callers never both
 /// reconcile); the store itself is `Sendable`.
@@ -25,6 +39,8 @@ public final class DocumentConversationSession: Sendable {
         var documentID: String?
         var store: ConversationStore?
         var report: ReconciliationReport?
+        /// The document id and revision the document was opened (read) at.
+        var opened: (documentID: String, revision: UInt64)?
     }
 
     public init(service: ConversationService, jobs: any JobOutcomeSource) {
@@ -32,11 +48,22 @@ public final class DocumentConversationSession: Sendable {
         self.jobs = jobs
     }
 
+    /// Records the revision the document was read at, for the reconciliation of
+    /// that document id's store whenever it is first opened in this session. Has no
+    /// effect on a store already held (a revert re-reads the package; the session's
+    /// store and its records stay as they are).
+    public func documentOpened(documentID: String, revision: UInt64) {
+        guard let id = try? ConversationService.normalized(documentID) else { return }
+        state.withLock { $0.opened = (id, revision) }
+    }
+
     /// The reconciliation report of the held store's one open, if any.
     public var report: ReconciliationReport? { state.withLock { $0.report } }
 
     /// The document's store, opened and reconciled on the first call for this
     /// document id; nil when the document has no history and `create` is false.
+    /// `currentRevision` is used for that reconciliation (and the `sessions` row)
+    /// only when `documentOpened` did not record the opening revision of this id.
     public func store(documentID: String, parentDocumentID: String?, currentRevision: UInt64,
                       packagePath: String?, create: Bool = false) throws(ConversationStoreError) -> ConversationStore? {
         let id = try ConversationService.normalized(documentID)
@@ -45,12 +72,14 @@ public final class DocumentConversationSession: Sendable {
         return try state.withLock { (state: inout State) throws(ConversationStoreError) -> ConversationStore? in
             let exists = service.hasStore(documentID: id)
             if state.documentID == id, let store = state.store, exists { return store }
-            state = State()
+            let opened = state.opened
+            state = State(opened: opened)
             guard create || exists else { return nil }
+            let baseline = opened.flatMap { $0.documentID == id ? $0.revision : nil } ?? currentRevision
             let (store, report) = try service.store(for: id, parentDocumentID: parentDocumentID,
-                                                    currentRevision: currentRevision, jobs: jobs,
+                                                    currentRevision: baseline, jobs: jobs,
                                                     packagePath: packagePath)
-            state = State(documentID: id, store: store, report: report)
+            state = State(documentID: id, store: store, report: report, opened: opened)
             return store
         }
     }
@@ -58,6 +87,6 @@ public final class DocumentConversationSession: Sendable {
     /// Drops the held store (after its history was deleted); the next `store` call
     /// opens the file afresh.
     public func forget() {
-        state.withLock { $0 = State() }
+        state.withLock { $0 = State(opened: $0.opened) }
     }
 }

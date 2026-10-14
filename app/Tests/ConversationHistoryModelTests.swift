@@ -64,6 +64,8 @@ struct ConversationHistoryModelTests {
         #expect(ConversationHistoryModel.exportConsequence.contains("hidden reasoning is never stored"))
         #expect(ConversationHistoryModel.retentionConsequence(.days30).contains("30 days"))
         #expect(ConversationHistoryModel.retentionConsequence(.days30).contains("Maps are not changed"))
+        // Retention runs at launch and daily, not only when a map's history opens.
+        #expect(ConversationHistoryModel.retentionConsequence(.days30).contains("when the app starts and once a day"))
         #expect(ConversationHistoryModel.retentionConsequence(.forever) == "Conversations are kept until you delete them.")
     }
 

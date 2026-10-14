@@ -159,7 +159,7 @@ public struct EffectRecord: Codable, Sendable, Equatable {
     public var revisionBefore: UInt64?
     public var revisionAfter: UInt64?
     public var changeLabel: String?
-    /// `EffectFlag` values: "abandoned", "notInDocument", "requiresInspection".
+    /// `EffectFlag` values: "abandoned", "notInDocument", "requiresInspection", "imported".
     public var flags: Set<String>
     public var updatedAt: Date
 }
@@ -173,6 +173,9 @@ public enum EffectFlag {
     public static let notInDocument = "notInDocument"
     /// The outcome is unknown: someone must look before anything is redone.
     public static let requiresInspection = "requiresInspection"
+    /// Copied from the original map by `importHistory`: its revisions and jobs belong
+    /// to the original's timeline, so this store's reconciliation leaves it alone.
+    public static let imported = "imported"
 }
 
 public struct ApprovalRecord: Codable, Sendable, Equatable {

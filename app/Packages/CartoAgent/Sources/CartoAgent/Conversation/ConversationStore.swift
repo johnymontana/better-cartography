@@ -189,12 +189,14 @@ public final class ConversationStore: Sendable {
 
     /// The transcript as stored: reasoning entries dropped (hidden chain of thought
     /// is never persisted), image attachments replaced by a text placeholder (images
-    /// are bounded attachments instead), credentials redacted from every string in it
-    /// (prompts, tool arguments and outputs), encoded with sorted keys.
+    /// are bounded attachments instead), tool arguments and outputs bounded like the
+    /// events' payloads (`BoundedJSON.argumentLimit`, `resultLimit`, with a marker),
+    /// credentials redacted from every string in it (prompts, tool arguments and
+    /// outputs), encoded with sorted keys.
     static func storedTranscriptJSON(_ transcript: Transcript) -> String? {
         let entries: [Transcript.Entry] = transcript.compactMap { entry in
             if case .reasoning = entry { return nil }
-            return withoutImages(entry)
+            return forStorage(entry)
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -247,11 +249,59 @@ public final class ConversationStore: Sendable {
 
     static let imagePlaceholder = "[image kept in the conversation history as a thumbnail, if at all]"
 
-    private static func withoutImages(_ entry: Transcript.Entry) -> Transcript.Entry {
+    /// The marker that ends a tool argument or output cut to its bound.
+    static func truncationMarker(bytes: Int, sha256: String) -> String {
+        "[truncated: \(bytes) bytes, sha256 \(sha256)]"
+    }
+
+    /// `text` cut to `limit` UTF-8 bytes with the truncation marker; unchanged when it fits.
+    static func boundedText(_ text: String, limit: Int) -> String {
+        let bounded = BoundedJSON.bounded(text, limit: limit)
+        guard bounded.truncated else { return text }
+        return bounded.json + "\u{2026} " + truncationMarker(bytes: bounded.bytes, sha256: bounded.sha256)
+    }
+
+    /// Tool arguments over `BoundedJSON.argumentLimit`, as an object that says so:
+    /// {"truncated": true, "bytes", "sha256", "prefix"}, so the transcript still decodes.
+    static func boundedArguments(_ arguments: GeneratedContent) -> GeneratedContent {
+        let json = arguments.jsonString
+        let bounded = BoundedJSON.bounded(json, limit: BoundedJSON.argumentLimit)
+        guard bounded.truncated else { return arguments }
+        let marker: [String: Any] = ["truncated": true, "bytes": bounded.bytes, "sha256": bounded.sha256,
+                                     "prefix": bounded.json]
+        guard let data = try? JSONSerialization.data(withJSONObject: marker, options: [.sortedKeys]),
+              let content = try? GeneratedContent(json: String(decoding: data, as: UTF8.self)) else {
+            return GeneratedContent(truncationMarker(bytes: bounded.bytes, sha256: bounded.sha256))
+        }
+        return content
+    }
+
+    /// An entry as stored: images replaced by a placeholder, tool calls' arguments
+    /// and tool outputs bounded (a tool output's segments share one
+    /// `BoundedJSON.resultLimit` budget; a structured segment over it becomes text).
+    private static func forStorage(_ entry: Transcript.Entry) -> Transcript.Entry {
         func strip(_ segments: [Transcript.Segment]) -> [Transcript.Segment] {
             segments.map { segment in
                 guard case .attachment(let attachment) = segment else { return segment }
                 return .text(Transcript.TextSegment(id: attachment.id, content: imagePlaceholder))
+            }
+        }
+        func bound(_ segments: [Transcript.Segment]) -> [Transcript.Segment] {
+            var remaining = BoundedJSON.resultLimit
+            return segments.map { segment in
+                switch segment {
+                case .text(let text):
+                    let kept = boundedText(text.content, limit: remaining)
+                    remaining = max(0, remaining - text.content.utf8.count)
+                    return kept == text.content ? segment : .text(Transcript.TextSegment(id: text.id, content: kept))
+                case .structure(let structure):
+                    let json = structure.content.jsonString
+                    defer { remaining = max(0, remaining - json.utf8.count) }
+                    guard json.utf8.count > remaining else { return segment }
+                    return .text(Transcript.TextSegment(id: structure.id, content: boundedText(json, limit: remaining)))
+                default:
+                    return segment
+                }
             }
         }
         switch entry {
@@ -261,8 +311,16 @@ public final class ConversationStore: Sendable {
         case .prompt(var value):
             value.segments = strip(value.segments)
             return .prompt(value)
+        case .toolCalls(let value):
+            guard value.contains(where: { $0.arguments.jsonString.utf8.count > BoundedJSON.argumentLimit }) else {
+                return entry
+            }
+            let calls = value.map { call in
+                Transcript.ToolCall(id: call.id, toolName: call.toolName, arguments: boundedArguments(call.arguments))
+            }
+            return .toolCalls(Transcript.ToolCalls(id: value.id, calls))
         case .toolOutput(var value):
-            value.segments = strip(value.segments)
+            value.segments = bound(strip(value.segments))
             return .toolOutput(value)
         case .response(var value):
             value.segments = strip(value.segments)
@@ -707,7 +765,9 @@ public final class ConversationStore: Sendable {
     /// Returns how many were evicted.
     @discardableResult
     func evict(toFit budget: Int, on db: SQLiteConnection) throws(ConversationStoreError) -> Int {
-        let live = try db.query("SELECT id, bytes FROM attachments WHERE evicted = 0 ORDER BY event_seq, rowid")
+        // Oldest by when the attachment was added (rowid), not by its event: a
+        // thumbnail added to an earlier event is still the newest attachment.
+        let live = try db.query("SELECT id, bytes FROM attachments WHERE evicted = 0 ORDER BY rowid")
         var total = live.reduce(Int64(0)) { $0 + ($1.int("bytes") ?? 0) }
         var evicted = 0
         for row in live where total > Int64(budget) {
@@ -758,13 +818,17 @@ public final class ConversationStore: Sendable {
                                 evicted: row.int("evicted") == 1)
     }
 
-    /// Live attachments with the time of the event they belong to, for the
+    /// Live attachments with the time they were added (their `attachment.added`
+    /// event; the time of the event they belong to when that is missing), for the
     /// service's cross-document budget.
     func liveAttachments() -> [(id: UUID, at: Date, bytes: Int)] {
         (try? withConnection { (db) throws(ConversationStoreError) -> [(id: UUID, at: Date, bytes: Int)] in
             try db.query("""
-                SELECT a.id, a.bytes, e.at FROM attachments a JOIN events e ON a.event_seq = e.seq
-                WHERE a.evicted = 0 ORDER BY e.at, a.rowid
+                SELECT a.id, a.bytes, COALESCE(
+                  (SELECT MIN(ad.at) FROM events ad WHERE ad.attachment_id = a.id AND ad.kind = 'attachment.added'),
+                  e.at) AS at
+                FROM attachments a JOIN events e ON a.event_seq = e.seq
+                WHERE a.evicted = 0 ORDER BY at, a.rowid
                 """).compactMap { row in
                 guard let id = row.uuid("id"), let at = row.date("at") else { return nil }
                 return (id, at, Int(row.int("bytes") ?? 0))

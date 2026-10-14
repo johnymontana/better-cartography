@@ -158,7 +158,7 @@ final class ConversationHistoryModel {
         switch choice {
         case .forever: "Conversations are kept until you delete them."
         case .days30, .days90:
-            "Conversations not used for \(choice.rawValue) days are deleted from this Mac, for every map. Maps are not changed."
+            "Conversations not used for \(choice.rawValue) days are deleted from this Mac, for every map: now, when the app starts and once a day while it runs. Maps are not changed."
         }
     }
 

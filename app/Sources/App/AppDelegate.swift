@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import CartoAgent
 import CartoEngine
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -11,6 +12,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         terrainKernelInfo = terrainExecutorKernelInfo()
         NSApp.mainMenu = MainMenu.build()
+    }
+
+    /// Applies the conversation-history retention to every map at launch and daily
+    /// while the app runs (#324), off the main actor.
+    private var retention: Task<Void, Never>?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        retention = ConversationService.app.scheduleRetention()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        retention?.cancel()
     }
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { true }

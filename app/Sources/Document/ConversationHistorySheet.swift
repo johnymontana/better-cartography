@@ -105,6 +105,9 @@ final class ConversationHistoryController: ConversationHistoryBackend {
     /// document's `DocumentConversationSession` opens and reconciles it once per
     /// document id, so showing the sheet again never interrupts a run or expires a
     /// current approval. Opening never resumes anything (`EffectReconciler`).
+    /// Reconciliation uses the revision the map was opened at (recorded by
+    /// `MapDocument.read(from:)`), not `engine.revision()` now: the revision passed
+    /// here counts only for an untitled map, which has no earlier history.
     private func currentStore() throws -> ConversationStore? {
         #if DEBUG
         // Native checks only (`-SeedConversationHistory YES`): no chat UI writes

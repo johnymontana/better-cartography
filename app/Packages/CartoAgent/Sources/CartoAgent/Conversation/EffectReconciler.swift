@@ -62,6 +62,9 @@ public struct NoJobOutcomes: JobOutcomeSource {
 /// - a `committed` effect whose revision is above the reopened document's revision is
 ///   flagged `notInDocument` (its session's edits were not saved, or were reverted).
 ///
+/// Effects flagged `imported` (copied from the original map) are left alone: their
+/// revisions and jobs belong to the original's timeline, and the import settled them.
+///
 /// Running it twice changes nothing the second time.
 public enum EffectReconciler {
     public static let reopenedReason = "reopened"
@@ -86,7 +89,7 @@ public enum EffectReconciler {
             }
             let effects = try db.query("SELECT * FROM effects ORDER BY updated_at, rowid")
                 .compactMap(ConversationStore.effectRecord)
-            for var effect in effects {
+            for var effect in effects where !effect.flags.contains(EffectFlag.imported) {
                 switch effect.status {
                 case .prepared:
                     guard let job = effect.jobID else {
