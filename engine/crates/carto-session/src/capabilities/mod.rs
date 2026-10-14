@@ -29,15 +29,21 @@ use std::sync::OnceLock;
 use schemars::JsonSchema;
 use serde::Serialize;
 
+mod adapters;
 mod asset;
+#[cfg(test)]
+pub(crate) mod conformance;
 mod data;
 mod document;
 mod export;
+#[cfg(test)]
+pub(crate) mod fake;
 mod host;
 mod label;
 mod layer;
 mod meta;
 mod model;
+pub mod registry;
 mod render;
 mod style;
 mod terrain;
@@ -228,6 +234,8 @@ pub enum Unit {
     Seconds,
     /// A web-map tile zoom level.
     ZoomLevel,
+    /// A document or preset revision: a non-negative integer (#43).
+    Revision,
 }
 
 impl Unit {
@@ -247,6 +255,7 @@ impl Unit {
         Unit::Bytes,
         Unit::Seconds,
         Unit::ZoomLevel,
+        Unit::Revision,
     ];
 }
 

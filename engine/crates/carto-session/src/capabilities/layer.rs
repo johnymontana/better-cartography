@@ -13,13 +13,14 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "An array of layer rows (LayerSummary).",
         },
-        availability: pending("#326"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::OpenDocument],
         cancellable: false,
         undoable: false,
-        owner: "#326",
+        owner: "#43",
         tests: &[
+            "layer_tree_list_matches_session",
             "layer_tree_edits_are_listed_and_undoable",
             "layer_tree_edits_through_the_engine",
         ],

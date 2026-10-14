@@ -16,7 +16,8 @@
     "fraction",
     "bytes",
     "seconds",
-    "zoom_level"
+    "zoom_level",
+    "revision"
   ],
   "effects": [
     "inspect",
@@ -243,15 +244,16 @@
         "type": "string"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#43"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
       "owner": "#43",
-      "tests": [],
+      "tests": [
+        "capability_engine_describe_reports_the_version"
+      ],
       "bindings": {
         "session": [],
         "ffi": [
@@ -266,7 +268,7 @@
       "version": 1,
       "domain": "capability",
       "kind": "inspect",
-      "summary": "Reserved for #43: one row with its argument schema (carto capability describe).",
+      "summary": "One row as capabilities.json holds it, with the draft 2020-12 JSON Schema of its arguments (carto capability describe).",
       "arguments": [
         {
           "name": "id",
@@ -277,23 +279,29 @@
         }
       ],
       "result": {
-        "type": "json",
-        "schema": "capabilities.schema.json#/$defs/Capability"
+        "type": "object",
+        "shape": "capability (the row, as in capabilities.json) and argument_schema (its arguments' JSON Schema: types, units as x-unit, required, additionalProperties false)."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#43"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
       "owner": "#43",
-      "tests": [],
+      "tests": [
+        "capability_registry_list_and_describe_match_manifest",
+        "argument_schemas_compile_and_accept_examples"
+      ],
       "bindings": {
         "session": [],
-        "ffi": [],
-        "cli": [],
+        "ffi": [
+          "Engine.describe_capability"
+        ],
+        "cli": [
+          "capability describe"
+        ],
         "native": []
       }
     },
@@ -302,26 +310,59 @@
       "version": 1,
       "domain": "capability",
       "kind": "inspect",
-      "summary": "Reserved for #43: the rows of this manifest with their availability (carto capability list).",
-      "arguments": [],
+      "summary": "The rows of this manifest with their availability, effect, arguments and bindings, optionally of one domain (carto capability list).",
+      "arguments": [
+        {
+          "name": "domain",
+          "type": "enum",
+          "values": [
+            "document",
+            "layer",
+            "view",
+            "projection",
+            "data",
+            "table",
+            "style",
+            "label",
+            "asset",
+            "render",
+            "export",
+            "terrain",
+            "tile",
+            "host",
+            "model",
+            "agent",
+            "job",
+            "capability"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Only the rows of this domain (an id's first segment)."
+        }
+      ],
       "result": {
         "type": "json",
         "schema": "capabilities.schema.json"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#43"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
       "owner": "#43",
-      "tests": [],
+      "tests": [
+        "capability_registry_list_and_describe_match_manifest"
+      ],
       "bindings": {
         "session": [],
-        "ffi": [],
-        "cli": [],
+        "ffi": [
+          "Engine.capabilities_json"
+        ],
+        "cli": [
+          "capability list"
+        ],
         "native": []
       }
     },
@@ -330,7 +371,7 @@
       "version": 1,
       "domain": "capability",
       "kind": "action",
-      "summary": "Reserved for #43: validate arguments against a row and dispatch it. Its effect is the target row's: #322 classifies and gates each run by the invoked row, never by this one.",
+      "summary": "Validate arguments against a row and dispatch it (Session::invoke, Engine.invoke, carto capability invoke), one level deep. Its effect is the target row's: #322 classifies and gates each run by the invoked row, never by this one.",
       "arguments": [
         {
           "name": "id",
@@ -350,7 +391,7 @@
         {
           "name": "expected_revision",
           "type": "integer",
-          "unit": "none",
+          "unit": "revision",
           "required": false,
           "doc": "The document revision the arguments were built against."
         }
@@ -360,19 +401,41 @@
         "shape": "An Outcome as ADR 0012 shows it."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#43"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
       "owner": "#43",
-      "tests": [],
+      "tests": [
+        "registry_run_dispatches_one_level_only",
+        "integer_arguments_decode_or_are_validation_errors",
+        "idempotency_key_reaches_the_handler_through_run",
+        "routing_discovers_and_invokes_across_phases",
+        "outcomes_serialize_as_adr_0012_shows",
+        "fake_edit_bumps_revision_undoes_and_reports_unchanged",
+        "stale_expected_revision_is_refused_before_dispatch",
+        "unavailable_and_pending_rows_report_their_state",
+        "missing_targets_point_at_the_argument",
+        "units_and_integers_are_enforced",
+        "nonfinite_and_malformed_json_are_validation_errors",
+        "implemented_rows_have_handlers_and_handlers_have_rows",
+        "duplicate_handler_ids_are_rejected",
+        "invoke_returns_outcome_json_and_delivers_events_to_the_observer",
+        "invalid_argument_json_is_a_validation_error_not_an_engine_error",
+        "capability_list_describe_and_invoke_round_trip"
+      ],
       "bindings": {
-        "session": [],
-        "ffi": [],
-        "cli": [],
+        "session": [
+          "Session.invoke"
+        ],
+        "ffi": [
+          "Engine.invoke"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
         "native": []
       }
     },
@@ -1299,7 +1362,7 @@
       },
       "availability": {
         "state": "pending-adapter",
-        "owner": "#43"
+        "owner": "#323"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -1307,7 +1370,7 @@
       ],
       "cancellable": false,
       "undoable": false,
-      "owner": "#43",
+      "owner": "#323",
       "tests": [
         "events_carry_the_declared_origin_and_kind_in_commit_order",
         "change_events_reach_the_observer_outside_the_lock",
@@ -1462,8 +1525,7 @@
         "shape": "document_id and parent_document_id (UUID strings, parent null)."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#43"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -1473,6 +1535,7 @@
       "undoable": false,
       "owner": "#43",
       "tests": [
+        "document_identity_get_matches_session",
         "schema_5_round_trips_identity_and_revision",
         "schema_4_loads_with_a_fresh_identity_and_saves_as_5",
         "forking_the_identity_keeps_the_old_one_as_parent"
@@ -1502,8 +1565,7 @@
         "shape": "DocumentInfo: document_id, parent_document_id, revision, schema_version, name, crs, layers [{id, revision}] in drawing order."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#43"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -1513,6 +1575,7 @@
       "undoable": false,
       "owner": "#43",
       "tests": [
+        "document_info_describe_matches_session",
         "the_document_card_lists_identity_and_layer_revisions",
         "events_print_each_commit_before_the_saved_line_and_describe_reports_revisions"
       ],
@@ -1747,7 +1810,7 @@
         {
           "name": "expected_revision",
           "type": "integer",
-          "unit": "none",
+          "unit": "revision",
           "required": false,
           "doc": "The revision the caller last read; no check when left out."
         },
@@ -1764,8 +1827,7 @@
         "shape": "Nothing, or StaleRevision {expected, actual}."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#43"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -1775,6 +1837,7 @@
       "undoable": false,
       "owner": "#43",
       "tests": [
+        "document_revision_check_reports_stale_through_invoke",
         "stale_revisions_are_refused"
       ],
       "bindings": {
@@ -1808,8 +1871,7 @@
         "type": "integer"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#43"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -1819,6 +1881,7 @@
       "undoable": false,
       "owner": "#43",
       "tests": [
+        "document_revision_get_matches_session",
         "revision_increases_on_apply_undo_and_redo",
         "layer_revisions_change_only_for_touched_layers",
         "no_ops_and_reads_bump_nothing",
@@ -4071,8 +4134,7 @@
         "shape": "An array of layer rows (LayerSummary)."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -4080,8 +4142,9 @@
       ],
       "cancellable": false,
       "undoable": false,
-      "owner": "#326",
+      "owner": "#43",
       "tests": [
+        "layer_tree_list_matches_session",
         "layer_tree_edits_are_listed_and_undoable",
         "layer_tree_edits_through_the_engine"
       ],
@@ -7805,7 +7868,7 @@
         {
           "name": "expected_revision",
           "type": "integer",
-          "unit": "none",
+          "unit": "revision",
           "required": true,
           "doc": "The revision read before."
         },
@@ -8059,7 +8122,7 @@
         {
           "name": "expected_revision",
           "type": "integer",
-          "unit": "none",
+          "unit": "revision",
           "required": true,
           "doc": "The revision read before."
         },
@@ -8183,7 +8246,7 @@
         {
           "name": "expected_revision",
           "type": "integer",
-          "unit": "none",
+          "unit": "revision",
           "required": true,
           "doc": "The preset revision read before."
         }

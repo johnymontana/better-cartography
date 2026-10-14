@@ -15,6 +15,7 @@ use carto_session::{
 };
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 
+mod capability;
 mod terrain;
 
 #[derive(Parser)]
@@ -243,6 +244,13 @@ enum Command {
         svg: SvgArgs,
         #[command(flatten)]
         raster: RasterArgs,
+    },
+    /// List and describe the operations of the capability manifest, or run
+    /// one on a package by id with JSON arguments (`carto capability invoke
+    /// m.bcarto layer.tree.list`), printing its outcome.
+    Capability {
+        #[command(subcommand)]
+        action: capability::CapabilityAction,
     },
 }
 
@@ -2022,6 +2030,7 @@ fn main() -> Result<()> {
                 ),
             }
         }
+        Command::Capability { action } => capability::run(action, events)?,
     }
     Ok(())
 }

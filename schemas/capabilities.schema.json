@@ -93,6 +93,11 @@
           "description": "A web-map tile zoom level.",
           "type": "string",
           "const": "zoom_level"
+        },
+        {
+          "description": "A document or preset revision: a non-negative integer (#43).",
+          "type": "string",
+          "const": "revision"
         }
       ]
     },

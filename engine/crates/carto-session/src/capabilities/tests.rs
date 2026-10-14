@@ -391,7 +391,7 @@ fn vocabularies_serialize_snake_case() {
             .collect()
     };
     let units = names(serde_json::to_value(Unit::ALL).unwrap());
-    assert_eq!(units.len(), 15);
+    assert_eq!(units.len(), 16);
     assert!(units.contains(&"scale_denominator".to_string()));
     assert!(units.contains(&"international_feet".to_string()));
     let effects = names(serde_json::to_value(Effect::ALL).unwrap());
@@ -470,6 +470,112 @@ fn tool_names_are_unique() {
             row.id
         );
     }
+}
+
+/// Tool names the skills and eval tasks cite that are not a manifest row's
+/// tool name yet, each with the issue that rewrites the reference. The
+/// list only shrinks: a name here that no file cites any more fails too.
+const STALE_SKILL_TOOLS: &[(&str, &str)] = &[
+    ("read_skill", "#46: the skill loader's tool"),
+    (
+        "describe_layer",
+        "#46: projection-selection predates the manifest",
+    ),
+    (
+        "get_warnings",
+        "#46: projection-selection predates the manifest",
+    ),
+    (
+        "suggest_crs",
+        "#46: projection-selection predates the manifest",
+    ),
+    (
+        "set_projection",
+        "#46: projection-selection predates the manifest",
+    ),
+    (
+        "render_preview",
+        "#46: projection-selection predates the manifest",
+    ),
+];
+
+/// Backticked snake_case words with at least one underscore in `text`:
+/// what a skill writes when it names a tool (`set_projection`).
+fn cited_tool_names(text: &str) -> BTreeSet<String> {
+    text.split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|w| {
+            w.contains('_')
+                && w.starts_with(|c: char| c.is_ascii_lowercase())
+                && w.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn cited_tool_names_finds_backticked_snake_case_only() {
+    let found =
+        cited_tool_names("Call `set_projection`, then `EPSG:8857` or `x` or `layer_tree_list`.");
+    assert_eq!(
+        found.into_iter().collect::<Vec<_>>(),
+        ["layer_tree_list", "set_projection"]
+    );
+}
+
+/// Every tool a skill or eval task names is a manifest row's tool name (its
+/// id with `.` → `_`, as #502 builds tools) or a recorded stale reference.
+#[test]
+fn skill_and_eval_tool_references_resolve() {
+    let tools: BTreeSet<String> = manifest().iter().map(|r| r.id.replace('.', "_")).collect();
+    let stale: BTreeMap<&str, &str> = STALE_SKILL_TOOLS.iter().copied().collect();
+    let mut files = Vec::new();
+    for dir in ["skills", "evals", "evals/tasks"] {
+        let Ok(entries) = std::fs::read_dir(repo_dir().join(dir)) else {
+            continue;
+        };
+        for e in entries {
+            let path = e.expect("a directory entry").path();
+            if matches!(
+                path.extension().and_then(|x| x.to_str()),
+                Some("md" | "yaml" | "yml")
+            ) {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    assert!(!files.is_empty(), "no skills or eval tasks found");
+    let mut unresolved = Vec::new();
+    let mut seen_stale = BTreeSet::new();
+    for path in &files {
+        let text = std::fs::read_to_string(path).unwrap();
+        for name in cited_tool_names(&text) {
+            if tools.contains(&name) {
+                continue;
+            }
+            if stale.contains_key(name.as_str()) {
+                seen_stale.insert(name);
+            } else {
+                unresolved.push(format!("{}: `{name}`", path.display()));
+            }
+        }
+    }
+    assert!(
+        unresolved.is_empty(),
+        "tool names that are no manifest row: {unresolved:?}"
+    );
+    let gone: Vec<&str> = stale
+        .keys()
+        .copied()
+        .filter(|n| !seen_stale.contains(*n))
+        .collect();
+    assert!(
+        gone.is_empty(),
+        "no longer cited (or now a manifest tool), remove from STALE_SKILL_TOOLS: {gone:?}"
+    );
 }
 
 /// Pending rows are reported apart from host-only and unavailable ones, by
@@ -568,21 +674,6 @@ fn edited_state_has_inspection_rows() {
             "INSPECTED_BY names a missing row {edit}"
         );
     }
-}
-
-/// No row is `Implemented` before #43's `invoke` and the domain adapters
-/// exist; this test is deleted, not edited, when the first adapter lands.
-#[test]
-fn no_row_claims_an_agent_path_before_invoke_exists() {
-    let implemented: Vec<&str> = manifest()
-        .iter()
-        .filter(|r| r.availability == Availability::Implemented)
-        .map(|r| r.id)
-        .collect();
-    assert!(
-        implemented.is_empty(),
-        "implemented before #43: {implemented:?}"
-    );
 }
 
 #[test]

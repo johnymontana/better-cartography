@@ -335,6 +335,62 @@ invoke <package> <id> --args <json|-> [--expected-revision N]`. Runtime conforma
 helpers (fake primitives, per-row conformance tests that a row must list before it is
 `implemented`) are #43's; #321 ships only the static completeness tests.
 
+**Amended 2026-10-13 (#43), to match the code as merged:**
+
+- `InvokeRequest` is `{operation_id, arguments, expected_revision, idempotency_key}`, with
+  no `origin`: the caller declares the origin with `set_change_origin` (#496), never per
+  call. `InvokeRequest::from_json(operation_id, arguments_json, expected_revision)` turns
+  text that is not JSON (`NaN`, `Infinity`, `1e400`, a truncated object) into a
+  `validation_error` with code `invalid_json` at path `""`; `Engine.invoke` returns that
+  outcome, never an error (it fails only on a poisoned engine lock).
+- Every validation problem carries a `code` beside `path` and `message`:
+  `unknown_field`, `missing_required`, `type`, `range`, `enum`, `format`, `nonfinite`,
+  `invalid_json`, `unknown_operation` (at `/operation_id`), `missing_target` (a layer id
+  the engine did not find, at the argument that held it), `not_dispatchable`, `engine`.
+  A missing or unknown field's path is `/<field>`. The example's message is jsonschema's:
+  `"1.5 is greater than the maximum of 1"`.
+- A twelfth outcome `{"outcome": "failed", "message": "…"}` reports an engine error that
+  is none of the others. The spelling is `cancelled`; a cancelled call that started no
+  job has `"job_id": null`. `job_progress.total` is `null` when unknown.
+- Change events are not returned with the outcome: they reach the observer
+  (`Engine.set_change_observer`, `carto --events`, `take_change_events`) exactly as other
+  commits' do, so each commit is seen once; correlate by `revision`.
+- `unchanged` is derived: an `action` row whose handler succeeds and leaves the revision
+  where it was. Inspections never bump it.
+- Order inside `invoke`: row lookup, availability (a row that is not `implemented` is
+  `unavailable` with its `state` and `owner` or `milestone`, whatever its arguments),
+  argument validation, the #322 policy gate (`registry::policy_gate`, no rule yet), the
+  `database` prerequisite, `check_revision(expected_revision)`, the handler. Engine
+  refusals map to `denied` with `prerequisite.unlocked`, `prerequisite.database`,
+  `prerequisite.vector_layer` or `prerequisite.raster_layer` (`scope` the operation id).
+- Argument schemas (`capabilities::registry::argument_schema`) are draft 2020-12 objects
+  with `additionalProperties: false`, one property per argument with `description` and
+  `x-unit`; `fraction` is bounded 0 to 1, `dpi` and `scale_denominator` above 0,
+  `zoom_level`, `bytes` and the added unit `revision` (every `expected_revision`
+  argument) at 0 or above; colours, layer ids (UUIDs) and URLs
+  (`^https?://`; `format: uri` is an annotation, a template's `{z}` is not a URI) have
+  patterns. A `json` argument refers into its schema file embedded under `$defs` as
+  `<file>.<Name>` (`#/$defs/project.Bbox`), so each schema is self-contained.
+- An integral float in an `integer` argument (`1.0`, `1e2`, which draft 2020-12 counts as
+  integers) is passed to the handler as the integer it is. A given value the schema
+  accepts but the handler's type cannot hold (`1e30` or `-5` for a `u64`) is a
+  `validation_error` at its pointer (`range` for a number, `type` otherwise), never
+  `failed`: a caller's mistake is not reported as an engine failure.
+- A handler reads the request's `idempotency_key` through `Arguments::idempotency_key()`
+  (#497 maps it to `JobRequest.idempotency_key`), and `capability.registry.run` forwards
+  it to the inner call. Two revision checks can apply to `run`, the request's and the
+  `expected_revision` argument; both are against the same revision.
+- `capability.registry.describe` (`Engine.describe_capability`, `carto capability
+  describe --json`) returns `{"capability": <row>, "argument_schema": <schema>}`;
+  `capability.registry.list` takes an optional `domain`, and the CLI also `--state`.
+  `capability.registry.run` dispatches one level only (`run` of `run` is
+  `not_dispatchable` at `/id`). `carto capability invoke` saves the package only after a
+  `success` that committed, and exits 1 for every outcome but `success` and `unchanged`.
+- `document.changes.observe` stays `pending-adapter`, now owned by #323: it is the
+  observer stream the context work consumes, not an `invoke` row. `layer.tree.list` moved
+  from #326 to #43 and is implemented here with the four `document.*` inspections and the
+  four `capability.*` rows.
+
 ### Jobs and cancellation (#497)
 
 [#497](https://github.com/johnymontana/better-cartography/issues/497) owns one session job
