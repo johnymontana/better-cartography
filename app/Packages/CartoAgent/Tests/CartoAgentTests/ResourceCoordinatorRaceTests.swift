@@ -218,13 +218,17 @@ struct ResourceCoordinatorRaceTests {
         observer.jobChanged(event: JobEvent(sequence: 1, job: running))
         let lost = Coordination.job("lost", state: .queued)
         #expect(admission.admit(request: Coordination.admissionRequest(for: lost), live: [running]) == .hold)
-        // (its session was replaced before the event was delivered)
+        // The matching open-registry snapshot proves this unpublished record
+        // absent. A replacement/closed registry would not justify forgetting it.
         let later = Coordination.job("later", state: .queued)
         #expect(admission.admit(request: Coordination.admissionRequest(for: later), live: [running]) == .hold)
         observer.jobChanged(event: JobEvent(sequence: 2, job: later))
         #expect(await Coordination.eventually { await coordinator.snapshot().heldJobIDs == ["later"] })
         observer.jobChanged(event: JobEvent(sequence: 3, job: Coordination.job("run", state: .completed, label: "Export run.png")))
-        #expect(await Coordination.eventually { engine.released == ["later"] })
+        // Reconciliation is triggered after five seconds, then snapshots and
+        // actor delivery are asynchronous. Observe beyond that trigger, while
+        // retaining an explicit bound and the production timing unchanged.
+        #expect(await Coordination.eventually(timeout: .seconds(10)) { engine.released == ["later"] })
         bridge.detach()
     }
 }
