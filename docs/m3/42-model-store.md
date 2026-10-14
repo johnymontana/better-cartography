@@ -1,5 +1,10 @@
 # #42 Local model store: verified installation, catalog and profiles
 
+**2026-10-14 qualification update:** the real Hugging Face cancellation and
+process-restart checks now pass with exact byte ranges and catalog SHA-256.
+[The #576 measurements](576-measured-hub-resume.md) supersede the historical
+per-file-only resume result and pending-permission qualification below.
+
 Branch `issue-42-model-store-catalog-install`. This file holds the evidence the
 orchestrator folds into `docs/m3-status.md`: a `### #42 install evidence` section under
 "Model profiles", one Limitations bullet and one row in the Evidence index.

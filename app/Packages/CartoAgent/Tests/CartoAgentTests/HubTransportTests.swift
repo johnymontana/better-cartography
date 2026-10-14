@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import Foundation
+import Synchronization
 import Testing
 @testable import CartoAgent
 
@@ -257,7 +258,11 @@ import Testing
         FakeHubProtocol.register(commit: fixture.entry.commit, root: fixture.source, behaviour: .redirectsToCDN(scheme: "https"))
         let before = FakeHubProtocol.requests(commit: fixture.entry.commit).count
         let servedBefore = FakeHubProtocol.bytesServed(commit: fixture.entry.commit)
-        let events = await InstallFixture.events(fixture.installer(transport(fixture.store)).install(fixture.entry, consent: fixture.consent))
+        let observations = Mutex<[HubResponseObservation]>([])
+        let observed = HubTransport(store: fixture.store, configuration: FakeHubProtocol.configuration()) { response in
+            observations.withLock { $0.append(response) }
+        }
+        let events = await InstallFixture.events(fixture.installer(observed).install(fixture.entry, consent: fixture.consent))
         #expect(events.last?.installedRecord != nil, "\(events)")
 
         let sent = Array(FakeHubProtocol.requests(commit: fixture.entry.commit).dropFirst(before))
@@ -270,6 +275,11 @@ import Testing
         }
         let readme = try #require(fixture.entry.files.first { $0.path == "README.md" })
         #expect(FakeHubProtocol.bytesServed(commit: fixture.entry.commit) - servedBefore == weights.bytes - cut + readme.bytes)
+        let resumed = try #require(observations.withLock { $0.first { $0.requestRange != nil } })
+        #expect(resumed.host == FakeHubProtocol.cdnHost)
+        #expect(resumed.status == 206)
+        #expect(resumed.requestRange == "bytes=\(cut)-")
+        #expect(resumed.contentRange.flatMap(HubDownload.contentRange)?.start == cut)
     }
 
     /// A redirect off HTTPS is refused, and the 302 fails the fetch with its URL.

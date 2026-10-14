@@ -1,0 +1,61 @@
+{
+  "issue": 576,
+  "date": "2026-10-14",
+  "base_commit": "3dfa909e74413950a2ce6951e8c5a1487b6404bb",
+  "hardware": {
+    "cpu": "Apple M3 Max",
+    "model": "Mac15,8",
+    "memory_bytes": 68719476736,
+    "macos": "27.0.1",
+    "os_build": "26A434"
+  },
+  "app_executable_sha256": "4481dbef905315eb1718dd4774c11c7216bc17229f1b1ddbdd802e1bb6ce27bb",
+  "source_sha256": {
+    "app/Packages/CartoAgent/Sources/CartoAgent/Install/HubTransport.swift": "8c00c645c7fa53aafbb58d69c00c1808f614b587418645e41483348311a2a50a",
+    "app/Packages/CartoAgent/Tests/CartoAgentTests/HubResumeTests.swift": "d821030be6ab7f74370c0819a2ca1b43afec747d50325de67a75a35f6010ef12"
+  },
+  "catalog": {
+    "entry": "qwen3-4b-instruct-2507-4bit",
+    "file": "model.safetensors",
+    "commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+    "bytes": 2263022417,
+    "sha256": "2a73c6c248601ab904e035548abd8e6abb65ea27dcb5f342fb0a8910eb44173f"
+  },
+  "runs": {
+    "cancel": {
+      "xcodebuild_exit": 0,
+      "kept_bytes": 453149703,
+      "resume_seconds": 36.624221,
+      "first_progress_bytes": 453277231,
+      "remaining_bytes_written": 1809872714,
+      "throughput_MB_per_second": 49.4,
+      "final_response_host": "us.aws.cdn.hf.co",
+      "http_status": 206,
+      "request_range": "bytes=453149703-",
+      "content_range": "bytes 453149703-2263022416/2263022417",
+      "final_sha256_matches_catalog": true,
+      "interrupt_seconds": 11.921508750000001
+    },
+    "kill": {
+      "termination": "SIGKILL test process",
+      "xcodebuild_exit": 65,
+      "expected_runner_crash": true,
+      "interrupt_seconds": 10.093813292,
+      "persisted_bytes": 458295563
+    },
+    "resume": {
+      "xcodebuild_exit": 0,
+      "kept_bytes": 458295563,
+      "resume_seconds": 25.993359041,
+      "first_progress_bytes": 458311938,
+      "remaining_bytes_written": 1804726854,
+      "throughput_MB_per_second": 69.4,
+      "final_response_host": "us.aws.cdn.hf.co",
+      "http_status": 206,
+      "request_range": "bytes=458295563-",
+      "content_range": "bytes 458295563-2263022416/2263022417",
+      "final_sha256_matches_catalog": true
+    }
+  },
+  "qualification_scope": "Real public Hugging Face/CDN byte resume, cancellation and process termination. Does not qualify model quality or 16 GB hardware."
+}

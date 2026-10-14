@@ -1,0 +1,4 @@
+HUB-RESUME: file qwen3-4b-instruct-2507-4bit/model.safetensors at 50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b, 2263022417 bytes, phase cut, cut at 20 %
+HUB-RESUME: response host us.aws.cdn.hf.co, HTTP 200, request Range none, Content-Range none
+HUB-RESUME: killing the test process after 10.093813292 seconds; kept 458295563 (at the kill; the resume phase logs what survived)
+** TEST FAILED **

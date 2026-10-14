@@ -1,0 +1,6 @@
+HUB-RESUME: file qwen3-4b-instruct-2507-4bit/model.safetensors at 50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b, 2263022417 bytes, phase resume, cut at 25 %
+HUB-RESUME: kept 458295563 (found at the start of this process)
+HUB-RESUME: response host us.aws.cdn.hf.co, HTTP 206, request Range bytes=458295563-, Content-Range bytes 458295563-2263022416/2263022417
+HUB-RESUME: second fetch finished in 25.993359041 seconds; second fetch first report 458311938; wrote 1804726854 bytes (69.4 MB/s)
+HUB-RESUME: result 2263022417 bytes, sha256 2a73c6c248601ab904e035548abd8e6abb65ea27dcb5f342fb0a8910eb44173f, catalog 2a73c6c248601ab904e035548abd8e6abb65ea27dcb5f342fb0a8910eb44173f: match
+** TEST SUCCEEDED **

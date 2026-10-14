@@ -32,11 +32,22 @@ import Synchronization
 public struct HubTransport: ModelTransport {
     public let store: LocalModelStore
     let session: URLSession
+    private let observeResponse: (@Sendable (HubResponseObservation) -> Void)?
 
     /// `configuration` is for tests (`protocolClasses`); the app uses the default.
     public init(store: LocalModelStore, configuration: URLSessionConfiguration = HubTransport.defaultConfiguration()) {
         self.store = store
         session = URLSession(configuration: configuration)
+        observeResponse = nil
+    }
+
+    /// Qualification-only observer: no credentials, URL paths or signed query strings.
+    /// The shipping initializer performs no logging.
+    init(store: LocalModelStore, configuration: URLSessionConfiguration = HubTransport.defaultConfiguration(),
+         observeResponse: @escaping @Sendable (HubResponseObservation) -> Void) {
+        self.store = store
+        session = URLSession(configuration: configuration)
+        self.observeResponse = observeResponse
     }
 
     /// Ephemeral, no URL cache (a multi-GB body must not be cached), no waiting for
@@ -103,7 +114,8 @@ public struct HubTransport: ModelTransport {
         if offset > 0 { request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range") }
 
         try await withoutActuallyEscaping(progress) { progress in
-            let download = HubDownload(output: output, offset: offset, expected: file.bytes, request: request, progress: progress)
+            let download = HubDownload(output: output, offset: offset, expected: file.bytes, request: request,
+                                       progress: progress, observeResponse: observeResponse)
             let task = session.dataTask(with: request)
             task.delegate = download
             try await withTaskCancellationHandler {
@@ -116,6 +128,14 @@ public struct HubTransport: ModelTransport {
         }
         try Task.checkCancellation()
     }
+}
+
+/// Only the byte-transfer fields needed to prove real CDN resume behavior (#576).
+struct HubResponseObservation: Sendable {
+    let host: String
+    let status: Int
+    let requestRange: String?
+    let contentRange: String?
 }
 
 /// Why a Hugging Face fetch failed, worded for `InstallError.transport`.
@@ -146,11 +166,14 @@ final class HubDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let expected: Int64
     private let original: URLRequest
     private let state: Mutex<State>
+    private let observeResponse: (@Sendable (HubResponseObservation) -> Void)?
 
-    init(output: FileHandle, offset: Int64, expected: Int64, request: URLRequest, progress: @escaping @Sendable (Int64) -> Void) {
+    init(output: FileHandle, offset: Int64, expected: Int64, request: URLRequest, progress: @escaping @Sendable (Int64) -> Void,
+         observeResponse: (@Sendable (HubResponseObservation) -> Void)? = nil) {
         self.output = output
         self.expected = expected
         original = request
+        self.observeResponse = observeResponse
         state = Mutex(State(progress: progress, offset: offset, url: request.url))
     }
 
@@ -203,6 +226,11 @@ final class HubDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+        if let http = response as? HTTPURLResponse {
+            observeResponse?(HubResponseObservation(host: http.url?.host ?? "unknown", status: http.statusCode,
+                requestRange: dataTask.currentRequest?.value(forHTTPHeaderField: "Range"),
+                contentRange: http.value(forHTTPHeaderField: "Content-Range")))
+        }
         completionHandler(decide(response))
     }
 

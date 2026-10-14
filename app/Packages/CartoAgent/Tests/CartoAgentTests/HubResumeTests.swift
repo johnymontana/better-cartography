@@ -47,7 +47,12 @@ import Testing
         let root = given ?? temporary.url
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let store = LocalModelStore(rootDirectory: root)
-        let transport = HubTransport(store: store)
+        let responses = Mutex<[HubResponseObservation]>([])
+        let transport = HubTransport(store: store) { response in
+            responses.withLock { $0.append(response) }
+            print("HUB-RESUME: response host \(response.host), HTTP \(response.status), request Range \(response.requestRange ?? "none"), Content-Range \(response.contentRange ?? "none")")
+            fflush(stdout)
+        }
         let partial = root.appending(path: "partial-\(entry.id)-\(file.path.replacingOccurrences(of: "/", with: "_"))")
         log("file \(entry.id)/\(file.path) at \(entry.commit), \(file.bytes) bytes, phase \(phase.rawValue), cut at \(Int(cut * 100)) %")
 
@@ -74,7 +79,18 @@ import Testing
                 first.cancel()
             }
             let firstResult = await first.result
-            log("first fetch cancelled after \(ContinuousClock.now - started) at \(firstMax.withLock { $0 }) reported bytes; result: \(firstResult)")
+            let resultKind: String
+            switch firstResult {
+            case .success:
+                resultKind = "completed"
+                Issue.record("the first fetch completed instead of being cancelled")
+            case .failure(let error):
+                // Transport errors can contain signed CDN URLs. Keep the error type,
+                // not its message, in the committed qualification evidence.
+                resultKind = error is CancellationError ? "cancelled" : String(reflecting: type(of: error))
+                #expect(error is CancellationError, "the first fetch must end from the deliberate cancellation")
+            }
+            log("first fetch ended after \(ContinuousClock.now - started) at \(firstMax.withLock { $0 }) reported bytes; result: \(resultKind)")
             log("kept \(Self.size(partial))")
             let leftBehind = Self.files(under: FileManager.default.temporaryDirectory, prefix: "CFNetworkDownload")
             log("URLSession temporary files: \(leftBehind.isEmpty ? "none" : leftBehind.map { "\($0.0) \($0.1) bytes" }.joined(separator: ", "))")
@@ -86,6 +102,7 @@ import Testing
         if phase == .resume { log("kept \(kept) (found at the start of this process)") }
         #expect(kept > 0, "the interruption kept no bytes")
         let firstReport = Mutex<Int64?>(nil)
+        let responsesBeforeResume = responses.withLock { $0.count }
         let restarted = ContinuousClock.now
         try await transport.fetch(file, of: entry, to: partial) { bytes in
             firstReport.withLock { if $0 == nil { $0 = bytes } }
@@ -98,6 +115,12 @@ import Testing
         log("second fetch finished in \(elapsed); second fetch first report \(reported); wrote \(size - kept) bytes (\(String(format: "%.1f", rate)) MB/s)")
         #expect(reported >= kept, "the second fetch restarted below the kept offset")
         #expect(size - kept == file.bytes - kept)
+        let resumedResponse = try #require(responses.withLock { $0.dropFirst(responsesBeforeResume).last })
+        #expect(resumedResponse.status == 206, "the CDN must serve only the remainder")
+        #expect(resumedResponse.requestRange == "bytes=\(kept)-", "Range must survive every redirect")
+        let range = try #require(resumedResponse.contentRange.flatMap(HubDownload.contentRange))
+        #expect(range.start == kept)
+        #expect(range.total == file.bytes)
 
         let digest = try ModelInstaller.sha256(of: partial)
         log("result \(size) bytes, sha256 \(digest), catalog \(file.sha256): \(digest == file.sha256 ? "match" : "MISMATCH")")

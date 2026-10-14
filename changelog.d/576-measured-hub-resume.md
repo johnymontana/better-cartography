@@ -1,0 +1,1 @@
+- Record real model-download cancellation and process-restart qualification, including HTTP 206 ranges, saved offsets, transfer timings and pinned SHA-256 verification (#576).
