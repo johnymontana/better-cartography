@@ -31,6 +31,43 @@ extension Engine: JobControl {
 
 extension JobRegistrationControl: JobRegistration {}
 
+/// Physical ownership evidence from this bridge's exact native attachment.
+/// It conveys no invocation authority and never changes a logical job outcome.
+public struct JobPhysicalSettlementSnapshot: Sendable, Equatable {
+    public struct Registry: Sendable, Equatable {
+        public var registryID: String
+        public var sequence: UInt64
+        public var physicalLiveJobIDs: [String]
+        public var settled: Bool
+
+        public init(registryID: String, sequence: UInt64, physicalLiveJobIDs: [String], settled: Bool) {
+            self.registryID = registryID
+            self.sequence = sequence
+            self.physicalLiveJobIDs = physicalLiveJobIDs
+            self.settled = settled
+        }
+    }
+
+    public var registrationReady: Bool
+    public var registries: [Registry]
+
+    public init(registrationReady: Bool, registries: [Registry]) {
+        self.registrationReady = registrationReady
+        self.registries = registries
+    }
+
+    public var isQuiescent: Bool {
+        registrationReady && !registries.isEmpty && registries.allSatisfy { $0.settled && $0.physicalLiveJobIDs.isEmpty }
+    }
+
+    fileprivate init(_ snapshots: [JobRetirementSnapshot]) {
+        self.init(registrationReady: true, registries: snapshots.map {
+            Registry(registryID: $0.registryId, sequence: $0.sequence,
+                     physicalLiveJobIDs: $0.physicalLiveJobIds, settled: $0.settled)
+        })
+    }
+}
+
 /// What the admission hook decides from: the coordinator refreshes pressure, declared
 /// bytes and budget; the job counts are process-wide, summed over every attached bridge
 /// (one per open document) by `AdmissionBox`. Read under the registry lock without
@@ -243,6 +280,9 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
         /// still own an issued worker until its actual callback and drop finish.
         var physicalPending: Set<String> = []
         var registryIDs: [String: String] = [:]
+        /// A retired sealed owner cannot issue later work. Keep only its compact
+        /// final proof after hooks clear, without retaining arbitrary job payloads.
+        var finalSettlement: JobPhysicalSettlementSnapshot?
         /// Age triggers authoritative reconciliation, never blind grant removal.
         var pendingAdmissions: [PendingAdmission] = []
         var expiryTask: Task<Void, Never>?
@@ -379,6 +419,18 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
     /// Internal scheduling diagnostic; observing it takes no engine/registry lock.
     var isReconciling: Bool { state.withLock { $0.reconciling } }
 
+    /// Read actual worker/callback ownership without retiring this attachment.
+    /// An unfinished attachment is never reported as an empty successful proof.
+    /// Registry reads run off MainActor and cooperative executor workers.
+    public func physicalSettlementSnapshot() async -> JobPhysicalSettlementSnapshot {
+        let captured = state.withLock { state in (state.registration, state.finalSettlement, state.starting) }
+        if let final = captured.1 { return final }
+        guard !captured.2, let registration = captured.0 else {
+            return JobPhysicalSettlementSnapshot(registrationReady: false, registries: [])
+        }
+        return JobPhysicalSettlementSnapshot(await Self.retirementSnapshots(registration))
+    }
+
     private func send(_ message: Message) {
         state.withLock { state in
             if state.starting { state.startupMessages.append(message) }
@@ -403,7 +455,7 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
                     let progress = reconcilePhysicalOwnership(snapshots)
                     if progress == .readyToRetire,
                        await Self.clearRetiredHooks(registration) {
-                        finishRetirement()
+                        finishRetirement(snapshots)
                         return
                     }
                     if progress == .idle { return }
@@ -432,13 +484,15 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
 
     private enum OwnershipProgress { case watching, idle, readyToRetire }
 
-    private func finishRetirement() {
+    private func finishRetirement(_ snapshots: [JobRetirementSnapshot]) {
+        let finalSettlement = JobPhysicalSettlementSnapshot(snapshots)
         state.withLock { state in
             state.accounting = false
             state.expiryTask?.cancel()
             state.expiryTask = nil
             state.retirementTask = nil
             state.registration = nil
+            state.finalSettlement = finalSettlement
             admission.remove(id)
         }
         send(.detached)

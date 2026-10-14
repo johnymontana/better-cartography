@@ -29,6 +29,33 @@ struct JobBridgeRetirementTests {
         bridge.jobChanged(event: JobEvent(sequence: 2, job: Coordination.job(id, state: .running)))
     }
 
+    @Test func physicalSettlementNeverReportsAnUnfinishedAttachmentAsQuiescent() async throws {
+        let coordinator = Self.coordinator()
+        let control = FakeJobControl()
+        let bridge = EngineJobBridge(coordinator: coordinator, control: control, admission: coordinator.admission)
+        let before = await bridge.physicalSettlementSnapshot()
+        #expect(!before.registrationReady && !before.isQuiescent && before.registries.isEmpty)
+        bridge.start(control: control)
+        defer { bridge.detach() }
+        let registration = try #require(control.registrations.first)
+        registration.setSnapshots([Self.snapshot(physical: [], settled: false)])
+        #expect(!(await bridge.physicalSettlementSnapshot()).isQuiescent)
+        registration.setSnapshots([Self.snapshot(physical: ["issued"], jobs: [Coordination.job("issued", state: .unknownEffect)]),
+                                   Self.snapshot("replacement-registry", physical: [])])
+        let owned = await bridge.physicalSettlementSnapshot()
+        #expect(owned.registrationReady && !owned.isQuiescent)
+        #expect(owned.registries.count == 2 && owned.registries[0].physicalLiveJobIDs == ["issued"])
+        #expect(!registration.retired && !registration.cleared, "Reading settlement grants no cleanup authority")
+        registration.setSnapshots([Self.snapshot(physical: [], jobs: [Coordination.job("issued", state: .unknownEffect)])])
+        #expect((await bridge.physicalSettlementSnapshot()).isQuiescent)
+        #expect(!registration.retired && !registration.cleared)
+        bridge.detach()
+        #expect(await Coordination.eventually { registration.cleared })
+        let retired = await bridge.physicalSettlementSnapshot()
+        #expect(retired.registrationReady && retired.isQuiescent)
+        #expect(retired.registries.first?.registryID == "test-registry")
+    }
+
     @MainActor @Test func closeAcknowledgesWhilePhysicalSnapshotIsBlockedAndKeepsIssuedAccounting() async throws {
         let coordinator = Self.coordinator()
         let controls = [FakeJobControl(), FakeJobControl()]
