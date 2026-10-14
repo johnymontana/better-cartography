@@ -844,6 +844,7 @@ fn real_native_source_window_does_not_issue_per_cell_host_scratch_callbacks() {
         )
         .unwrap();
     let callbacks = host.calls.load(Ordering::Acquire) - before;
+    println!("1,024 real native samples issued {callbacks} window/cache host callbacks");
     assert!(
         callbacks <= 32,
         "1,024 real native source samples must use bounded window/cache callbacks, observed {callbacks}"

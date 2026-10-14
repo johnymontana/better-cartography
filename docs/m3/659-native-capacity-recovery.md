@@ -30,13 +30,34 @@ exports retain their explicit `--extent all` and fixed processing grid.
 
 ## Verification
 
-Pending compilation and runtime checks. Added core callback regression traverses
-16,384 samples, verifies exact scalar parity and one physical host scratch lease,
-retains accounting through logical cancellation, and checks larger-support budget
-failure still precedes host allocation. Canvas regression sends 16,384 unrelated
-capacity events without native queries/redraw, then checks own epoch, meaningful
-external epoch and superseded receipt. Actual native Tetons relief/refusal result
-is still pending. This issue remains open until exact merge CI/native receipt.
+Targeted Rust verification passes **8 core resource tests and 12 real GDAL
+provider tests** with GPU required and `CARGO_INCREMENTAL=0`. The actual provider
+analytical-plane regression issues **8 host reserve callbacks for 1,024 samples**;
+a negative control restoring the old per-cell adapter issues **1,031 callbacks**
+and fails exactly that regression. Restoring the safe implementation passes all
+12 provider tests. Independently expected heights/validity, scope/job isolation,
+16,384-sample scalar parity and live accounting through logical cancellation
+are checked. Larger-support budget failure still precedes host allocation.
+
+**3 native canvas tests** pass against the complete frozen accepted CI12
+CartoEngine package (tested merge `d035b258f6571b54daca828ed33a10fb33f92d86`, tree
+`5f9444c335d87ae4d9f9d83ea25f8f506888b4ff`). The new regression sends 16,384
+unrelated capacity events without native queries/redraw, then checks own epoch,
+external epoch and superseded receipt. These presentation checks do not claim
+that the new Rust sampler is already linked into a running app. Local-only,
+deployment, diff, Rust format and recipe shell guards pass; all **12 Tetons
+offline Python tests** pass.
+
+Logs: `/private/tmp/carto-659-terrain-targeted-2.log`,
+`/private/tmp/carto-659-provider-negative.log`,
+`/private/tmp/carto-659-provider-restored.log`, and
+`/private/tmp/carto-659-canvas-targeted-4.log`. Initial explicit-policy/Swift
+assertion-macro fixture construction and incomplete package staging failed
+before tests; those failures are not counted as verification passes.
+
+Full mandatory workspace checks, fresh Rust-integrated app and actual Tetons
+relief/refusal result remain pending. This issue stays open until exact merge
+CI/native receipt. No speculative failed-request eligibility policy was changed.
 
 ## Native steps
 

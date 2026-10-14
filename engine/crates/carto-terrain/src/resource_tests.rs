@@ -191,7 +191,11 @@ fn source_window_sampling_reuses_physical_scratch_without_per_cell_host_wakes() 
     let host = Arc::new(Host::default());
     let budget = budget(&host);
     let control = budget.control();
-    let policy = FootprintCubicV1::default();
+    let policy = FootprintCubicV1 {
+        max_axis_samples: 256,
+        max_contributors: 65_536,
+        max_stencil_residual_px: 0.01,
+    };
     let footprint = MappedFootprint {
         center: [8.5, 9.5],
         corners: [[8., 9.], [9., 9.], [9., 10.], [8., 10.]],
@@ -240,7 +244,11 @@ fn larger_sampling_support_retains_limits_and_releases_dead_scratch_before_admis
     let budget = budget(&host);
     let control = budget.control();
     let mut sampler = FootprintCubicSampler::default();
-    let policy = FootprintCubicV1::default();
+    let policy = FootprintCubicV1 {
+        max_axis_samples: 256,
+        max_contributors: 65_536,
+        max_stencil_residual_px: 0.01,
+    };
     let mut footprint = MappedFootprint {
         center: [8.5, 9.5],
         corners: [[8., 9.], [9., 9.], [9., 10.], [8., 10.]],
@@ -287,7 +295,11 @@ fn reusable_sampling_scratch_cannot_borrow_a_previous_job_or_native_scope() {
             sampler
                 .sample(
                     &footprint,
-                    &FootprintCubicV1::default(),
+                    &FootprintCubicV1 {
+                        max_axis_samples: 256,
+                        max_contributors: 65_536,
+                        max_stencil_residual_px: 0.01
+                    },
                     control,
                     |_, _| Ok(Some(3.))
                 )
