@@ -38,6 +38,19 @@ trains / concurrency / app-job skip / nextest / quiet-wait / retry (#526, #542, 
 Both #598 and #597 conflict with each other only through the capability manifest and
 ADR 0012 amendment blocks; merge one, rebase the other (keep both ADR blocks).
 
+Before merging #601, #598 and #597, decide the auto-close question the round-7 review
+raised: #601 says `Closes #328` but Task 4 and two acceptance bullets (export settings,
+scripted agent-tool sequence) are unmet (#610 tracks them); #598 says `Closes #327` with
+Task 4 and Acceptance 3 unticked (#602, #603); #597 closes #505 although Task 3 is only
+partly met (#605). Either rewrite the references to `Part of #N` (procedure below) or
+reopen the issue after the merge with the items unticked and the `blocked` label.
+
+The first run of the #594/#600/#601 train failed only in the Swift test
+`ManifestFixtureTests.theFallbackListIsPinned`; the same merged tree passes it in
+isolation, so a concurrent-job file race on `schemas/capabilities.json` is suspected
+(#619). The rerun used `CARTO_LOCAL_CI_SERIAL=1`; see the PR comments for its outcome.
+Round-7 follow-ups filed by the reviewers: #606–#617.
+
 ## Issues held open on purpose (label `blocked`)
 
 The delivered part is on main and the remaining items are owned by follow-ups; the
@@ -122,4 +135,7 @@ headless runner, #510 critical suites, #48 corpus. Follow-ups with no blocker: #
 - Killing a queued `local-ci.sh` leaves its cargo children building in the shared CI
   worktree; wait for them before starting another run.
 - Never edit `scripts/local-ci.sh` in the main checkout while a run is active.
+- The concurrent engine/app jobs share one worktree; a test that reads a generated
+  schema file while another step rewrites it can fail spuriously (#619). Use
+  `CARTO_LOCAL_CI_SERIAL=1` when a Swift manifest test fails with no code reason.
 - Hosted CI is still unavailable (Actions budget); local CI is the only gate.
