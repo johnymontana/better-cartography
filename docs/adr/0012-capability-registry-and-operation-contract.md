@@ -429,6 +429,21 @@ unvalidated JSON/SQL mutation, a `configure_*` tool without tested parameter cov
 a broad exclusion such as "advanced styling", and any shell or computer-click fallback
 that masks a missing API.
 
+**Amended 2026-10-13 (#535):** the FFI entry is `Engine.invoke(operation_id: String,
+arguments_json: String, expected_revision: Option<u64>, idempotency_key: Option<String>)
+-> Result<String, EngineError>` (Swift `invoke(operationId:argumentsJson:expectedRevision:idempotencyKey:)`),
+and the CLI's is `carto capability invoke <package> <id> [--args <json|->]
+[--expected-revision N] [--idempotency-key KEY]`, the same flag name as `carto export
+--idempotency-key` (#497). The key is #324's `OperationKey.description` of the tool call,
+request metadata rather than an argument: the engine passes it opaque and unchanged (it
+never parses, trims, length-checks or rejects it) through
+`InvokeRequest::with_idempotency_key`. #502 passes it on every tool call, not only job rows,
+and reuses it when it retries after a crash or timeout. `capability.registry.run` forwards
+the outer key to the inner request, handlers read `Arguments::idempotency_key()`, and #497
+maps it to `JobRequest.idempotency_key`, so a repeated key returns the existing job; rows
+that start no job ignore it. The parameter is last so approval parameters (#322) append
+after it.
+
 ### Host context, CartoAgent package and proposal staging (cross-references only)
 
 - Host context (#323): the app pushes `Session::set_host_context(HostContext {

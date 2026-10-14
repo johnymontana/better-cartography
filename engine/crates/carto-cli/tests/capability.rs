@@ -251,3 +251,52 @@ fn invoke_failures_are_still_one_outcome_line() {
         outcome[0]
     );
 }
+
+/// `--idempotency-key` reaches the request (#535) and leaves the outcome of
+/// a row that starts no job unchanged, directly and through
+/// `capability.registry.run`. A repeated key returning the same job is shown
+/// in carto-session with its test-only fake job row; through the CLI it waits
+/// for #497's first implemented `kind: job` row.
+#[test]
+fn invoke_accepts_an_idempotency_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("Keys.bcarto");
+    let package = package.to_str().unwrap();
+    ok(&carto(&["new", package, "--name", "Keys"], None));
+    let plain = carto(
+        &["capability", "invoke", package, "document.revision.get"],
+        None,
+    );
+    let keyed = carto(
+        &[
+            "capability",
+            "invoke",
+            package,
+            "document.revision.get",
+            "--idempotency-key",
+            "op:cli:1",
+        ],
+        None,
+    );
+    let outcome = lines(ok(&keyed));
+    assert_eq!(outcome.len(), 1, "{outcome:?}");
+    assert_eq!(outcome[0]["outcome"], "success");
+    assert_eq!(outcome, lines(ok(&plain)));
+    let run = carto(
+        &[
+            "capability",
+            "invoke",
+            package,
+            "capability.registry.run",
+            "--args",
+            r#"{"id":"document.revision.get","arguments":{}}"#,
+            "--idempotency-key",
+            "op:cli:1",
+        ],
+        None,
+    );
+    let outcome = lines(ok(&run));
+    assert_eq!(outcome.len(), 1, "{outcome:?}");
+    assert_eq!(outcome[0]["outcome"], "success");
+    assert_eq!(outcome[0]["result"], 0);
+}
