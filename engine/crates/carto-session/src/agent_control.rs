@@ -511,6 +511,7 @@ const SAFE_ACTIONS: &[&str] = &[
     "asset.file.import",
     "data.database.import",
     "data.file.import",
+    "data.join.apply",
     "data.vector.import",
     "data.column.add",
     "data.column.remove",

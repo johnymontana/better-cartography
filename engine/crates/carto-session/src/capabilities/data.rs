@@ -504,7 +504,7 @@ pub(super) const ROWS: &[Capability] = &[
             "path_arguments_refuse_remote_locations",
         ],
         bindings: Bindings {
-            session: &["Session.join_table"],
+            session: &["Session.join_table", "Session.join_table_job"],
             ffi: &["Engine.join_table"],
             cli: &["join"],
             native: &["JoinTableSheet"],

@@ -272,14 +272,19 @@ fn join_apply(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionErr
     let other_key = args.str("other_key")?;
     let columns: Option<Vec<String>> = args.opt("columns")?;
     let prefix = args.opt_str("prefix")?;
-    let summary = s.join_table(
+    let started = s.join_table_job(
         &id,
         Path::new(&path),
         &key,
         &other_key,
         columns.as_deref(),
         prefix.as_deref(),
+        job_request(args),
     )?;
+    let summary = match started {
+        Started::New(summary) => summary,
+        Started::Existing(record) => return Ok(Reply::Outcome(existing(s, &record))),
+    };
     let text = format!(
         "{} row(s) matched, {} not",
         summary.matched, summary.unmatched_layer_rows

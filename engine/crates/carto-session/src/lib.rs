@@ -54,6 +54,7 @@ pub use terrain_assets::{
     TerrainSourceVerification,
 };
 mod package_io;
+mod prepared_data;
 mod publication;
 pub use package_io::{
     PackageContents, PackageWriteSnapshot, PreparedPackageRead, PreparedPackageWrite,
@@ -1479,6 +1480,7 @@ pub struct Session {
     canvas_labels: CanvasLabels,
     /// The database connection of the data commands in the history.
     data: DataLink,
+    preparing_data_link: Option<DataLink>,
     /// Backup tables named so far, for the next one's name.
     undo_tables: u64,
     /// A command the next [`import_vector`](Self::import_vector) runs last
@@ -1526,6 +1528,7 @@ impl Session {
             last_warnings: RefCell::default(),
             canvas_labels: CanvasLabels::default(),
             data: DataLink::default(),
+            preparing_data_link: None,
             undo_tables: 0,
             #[cfg(test)]
             import_failure: None,
@@ -1796,7 +1799,11 @@ impl Session {
         if self.data.database_id() != Some(db.id()) {
             self.data.set(db.try_clone()?);
         }
-        Ok(self.data.clone())
+        Ok(self
+            .preparing_data_link
+            .as_ref()
+            .unwrap_or(&self.data)
+            .clone())
     }
 
     pub fn database(&self) -> Option<&Database> {

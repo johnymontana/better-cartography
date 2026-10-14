@@ -4,23 +4,25 @@
 //! Stop cannot promise that the external write was undone.
 use std::{
     fs,
+    io::Read,
     path::{Path, PathBuf},
     time::SystemTime,
 };
 
 use crate::{JobHandle, JobOutput, Session, SessionError};
 
-#[derive(Debug, PartialEq, Eq)]
-struct DestinationBasis {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DestinationBasis {
     length: u64,
     modified: Option<SystemTime>,
     directory: bool,
+    digest: [u8; 32],
     #[cfg(unix)]
     device: u64,
     #[cfg(unix)]
     inode: u64,
 }
-fn basis(path: &Path) -> Result<Option<DestinationBasis>, SessionError> {
+pub(crate) fn basis(path: &Path) -> Result<Option<DestinationBasis>, SessionError> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -37,12 +39,139 @@ fn basis(path: &Path) -> Result<Option<DestinationBasis>, SessionError> {
         length: metadata.len(),
         modified: metadata.modified().ok(),
         directory: metadata.is_dir(),
+        digest: content_fingerprint(path)?,
         #[cfg(unix)]
         device: metadata.dev(),
         #[cfg(unix)]
         inode: metadata.ino(),
     }))
 }
+// Match package I/O's depth/count bounds, with explicit aggregate byte/name
+// limits. Stream file bytes in a fixed buffer; nested same-length edits change
+// the proof even when the package root's inode/mtime do not.
+fn content_fingerprint(root: &Path) -> Result<[u8; 32], SessionError> {
+    use sha2::{Digest, Sha256};
+    struct Scan {
+        hash: Sha256,
+        entries: usize,
+        bytes: u64,
+        names: usize,
+    }
+    fn visit(scan: &mut Scan, path: &Path, depth: usize) -> Result<(), SessionError> {
+        if depth > 64 || scan.entries >= 100_000 {
+            return Err(SessionError::Other(
+                "Publication fingerprint exceeds package depth/entry bounds".into(),
+            ));
+        }
+        scan.entries += 1;
+        let before = fs::symlink_metadata(path).map_err(|e| io(path, e))?;
+        if before.file_type().is_symlink() {
+            return Err(SessionError::Other(
+                "Publication fingerprint refuses symbolic links".into(),
+            ));
+        }
+        if before.is_dir() {
+            scan.hash.update(b"directory\0");
+            let mut names = Vec::new();
+            for entry in fs::read_dir(path).map_err(|e| io(path, e))? {
+                let name = entry.map_err(|e| io(path, e))?.file_name();
+                scan.names = scan
+                    .names
+                    .checked_add(name.len())
+                    .ok_or_else(|| SessionError::Other("Publication name bound overflow".into()))?;
+                if names.len() + scan.entries >= 100_000 || scan.names > 32 << 20 {
+                    return Err(SessionError::Other(
+                        "Publication fingerprint exceeds entry/name bounds".into(),
+                    ));
+                }
+                names.push(name);
+            }
+            names.sort();
+            for name in names {
+                let bytes = name.as_encoded_bytes();
+                scan.hash.update((bytes.len() as u64).to_le_bytes());
+                scan.hash.update(bytes);
+                visit(scan, &path.join(name), depth + 1)?;
+            }
+        } else if before.is_file() {
+            scan.hash.update(b"file\0");
+            scan.hash.update(before.len().to_le_bytes());
+            let mut file = fs::File::open(path).map_err(|e| io(path, e))?;
+            let mut buffer = [0_u8; 64 * 1024];
+            loop {
+                let count = file.read(&mut buffer).map_err(|e| io(path, e))?;
+                if count == 0 {
+                    break;
+                }
+                scan.bytes = scan
+                    .bytes
+                    .checked_add(count as u64)
+                    .ok_or_else(|| SessionError::Other("Publication byte bound overflow".into()))?;
+                if scan.bytes > 256 << 30 {
+                    return Err(SessionError::Other(
+                        "Publication fingerprint exceeds 256 GiB".into(),
+                    ));
+                }
+                scan.hash.update(&buffer[..count]);
+            }
+        } else {
+            return Err(SessionError::Other(
+                "Publication fingerprint requires regular files/directories".into(),
+            ));
+        }
+        let after = fs::symlink_metadata(path).map_err(|e| io(path, e))?;
+        if before.len() != after.len()
+            || before.modified().ok() != after.modified().ok()
+            || before.file_type() != after.file_type()
+        {
+            return Err(SessionError::Other(
+                "Destination changed while fingerprinting".into(),
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if before.dev() != after.dev() || before.ino() != after.ino() {
+                return Err(SessionError::Other(
+                    "Destination identity changed while fingerprinting".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+    let mut scan = Scan {
+        hash: Sha256::new(),
+        entries: 0,
+        bytes: 0,
+        names: 0,
+    };
+    visit(&mut scan, root, 0)?;
+    Ok(scan.hash.finalize().into())
+}
+
+/// One process-wide lock for our package/database/asset and export publishers.
+/// It is acquired outside the commit permit and never locks the live engine.
+pub(crate) fn publication_lock(
+    cancelled: &mut impl FnMut() -> bool,
+) -> std::io::Result<std::sync::MutexGuard<'static, ()>> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    loop {
+        if cancelled() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "Cancelled before filesystem publication",
+            ));
+        }
+        match LOCK.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(std::sync::TryLockError::Poisoned(error)) => return Ok(error.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(10))
+            }
+        }
+    }
+}
+
 fn io(path: &Path, error: std::io::Error) -> SessionError {
     SessionError::Write {
         path: path.to_path_buf(),
@@ -61,6 +190,11 @@ pub(crate) struct PublicationStage {
     issued: bool,
     published: bool,
     finished: bool,
+    created_parents: Vec<PathBuf>,
+    #[cfg(test)]
+    before_rename: Option<Box<dyn FnOnce(&Path) + Send>>,
+    #[cfg(test)]
+    fail_rename: bool,
     #[cfg(test)]
     fail_sync: bool,
 }
@@ -102,6 +236,11 @@ impl PublicationStage {
             issued: false,
             published: false,
             finished: false,
+            created_parents: Vec::new(),
+            #[cfg(test)]
+            before_rename: None,
+            #[cfg(test)]
+            fail_rename: false,
             #[cfg(test)]
             fail_sync: false,
         })
@@ -124,10 +263,39 @@ impl PublicationStage {
         self.issued = true;
     }
     pub(crate) fn outputs(&self) -> Vec<JobOutput> {
-        vec![JobOutput {
+        std::iter::once(JobOutput {
             path: self.destination.clone(),
             published: self.published,
-        }]
+        })
+        .chain(self.created_parents.iter().cloned().map(|path| JobOutput {
+            path,
+            published: true,
+        }))
+        .collect()
+    }
+    fn create_parents(&mut self) -> Result<(), SessionError> {
+        let parent = self.destination.parent().expect("absolute output parent");
+        let mut missing = Vec::new();
+        for path in parent.ancestors() {
+            if path.exists() {
+                break;
+            }
+            if missing.len() >= 128 {
+                return Err(SessionError::Other(
+                    "Output parent depth exceeds 128".into(),
+                ));
+            }
+            missing.push(path.to_path_buf());
+        }
+        for path in missing.into_iter().rev() {
+            match fs::create_dir(&path) {
+                Ok(()) => self.created_parents.push(path),
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::AlreadyExists && path.is_dir() => {}
+                Err(error) => return Err(io(&path, error)),
+            }
+        }
+        Ok(())
     }
     pub(crate) fn verify_basis(&self) -> Result<(), SessionError> {
         if basis(&self.destination)? != self.basis {
@@ -143,16 +311,35 @@ impl PublicationStage {
                 recovery_directory: None,
             });
         }
+        let _publication = publication_lock(&mut || false).map_err(|error| PublicationFailure {
+            error: io(&self.destination, error),
+            published: false,
+            recovery_directory: None,
+        })?;
         let result = (|| {
             self.verify_basis()?;
-            let parent = self.destination.parent().expect("absolute output parent");
-            fs::create_dir_all(parent).map_err(|e| io(parent, e))?;
+            self.create_parents()?;
+            #[cfg(test)]
+            if let Some(interpose) = self.before_rename.take() {
+                interpose(&self.destination);
+            }
+            #[cfg(test)]
+            if self.fail_rename {
+                return Err(io(
+                    &self.destination,
+                    std::io::Error::other("injected rename failure"),
+                ));
+            }
             if self.basis.is_some() {
                 crate::package_io::exchange(&self.candidate, &self.destination)?;
             } else {
                 publish_new(&self.candidate, &self.destination)?;
             }
             self.published = true;
+            if self.basis.is_some() && basis(&self.candidate)? != self.basis {
+                return Err(SessionError::Other("Destination changed between verification and atomic exchange; the displaced contents are retained for recovery".into()));
+            }
+            let parent = self.destination.parent().expect("absolute output parent");
             #[cfg(test)]
             if self.fail_sync {
                 return Err(io(
@@ -183,6 +370,14 @@ impl PublicationStage {
                     // No rename/exchange succeeded. Owned private output is
                     // safe to remove; actual failure is not a clean Stop.
                     self.finished = true;
+                    let error = if self.created_parents.is_empty() {
+                        error
+                    } else {
+                        SessionError::Other(format!(
+                            "{error}; output was not published, but these created parent directories remain as recorded external effects: {:?}",
+                            self.created_parents
+                        ))
+                    };
                     Err(PublicationFailure {
                         error,
                         published: false,
@@ -203,7 +398,7 @@ impl Drop for PublicationStage {
         }
     }
 }
-fn publish_new(candidate: &Path, destination: &Path) -> Result<(), SessionError> {
+pub(crate) fn publish_new(candidate: &Path, destination: &Path) -> Result<(), SessionError> {
     #[cfg(target_os = "macos")]
     {
         use std::os::unix::ffi::OsStrExt;
@@ -312,7 +507,7 @@ impl Session {
                 Err(SessionError::Other(message))
             }
             Err(failure) => handle
-                .finish::<T>(Err(failure.error), Vec::new(), None)
+                .finish::<T>(Err(failure.error), stage.outputs(), None)
                 .map(crate::Started::New),
         }
     }
@@ -484,6 +679,121 @@ mod tests {
         );
         fs::remove_dir_all(recovery).unwrap();
     }
+    fn package_stage(path: &Path) -> PublicationStage {
+        let stage = PublicationStage::new(path).unwrap();
+        fs::create_dir(stage.candidate()).unwrap();
+        fs::write(stage.candidate().join("project.json"), b"new").unwrap();
+        stage
+    }
+    #[test]
+    fn nested_same_length_package_edit_changes_the_preparation_fingerprint() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("map.bcarto");
+        fs::create_dir_all(output.join("assets")).unwrap();
+        fs::write(output.join("project.json"), b"old").unwrap();
+        fs::write(output.join("assets/symbol.svg"), b"AAA").unwrap();
+        let stage = package_stage(&output);
+        let root = fs::metadata(&output).unwrap().modified().unwrap();
+        fs::write(output.join("assets/symbol.svg"), b"BBB").unwrap();
+        assert_eq!(fs::metadata(&output).unwrap().modified().unwrap(), root);
+        assert!(stage.verify_basis().is_err());
+        assert_eq!(fs::read(output.join("assets/symbol.svg")).unwrap(), b"BBB");
+    }
+    #[test]
+    fn exchange_race_retains_displaced_same_length_nested_user_edit_as_unknown() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("map.bcarto");
+        fs::create_dir_all(output.join("assets")).unwrap();
+        fs::write(output.join("project.json"), b"old").unwrap();
+        fs::write(output.join("assets/symbol.svg"), b"AAA").unwrap();
+        let root = fs::metadata(&output).unwrap().modified().unwrap();
+        let mut session = Session::new("Exchange race");
+        let result = session.run_inline_staged(
+            JobSpec::export("document.package.save", key("nested-race")),
+            |_| {
+                let mut stage = package_stage(&output);
+                stage.before_rename = Some(Box::new(move |target| {
+                    fs::write(target.join("assets/symbol.svg"), b"BBB").unwrap();
+                    assert_eq!(fs::metadata(target).unwrap().modified().unwrap(), root);
+                }));
+                Ok((stage, ()))
+            },
+            |_| json!(null),
+            |_, _| {},
+        );
+        assert!(
+            result
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("unknown external effect")
+        );
+        let record = session.existing_job(&key("nested-race")).unwrap();
+        assert_eq!(record.state, JobState::UnknownEffect);
+        assert!(record.outputs[0].published);
+        let recovery = record.recovery_directory.unwrap();
+        assert_eq!(
+            fs::read(recovery.join("map.bcarto/assets/symbol.svg")).unwrap(),
+            b"BBB"
+        );
+        assert_eq!(fs::read(output.join("project.json")).unwrap(), b"new");
+        fs::remove_dir_all(recovery).unwrap();
+    }
+    #[test]
+    fn failed_rename_records_created_public_parent_directories_as_partial_effects() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("new/nested/output.bin");
+        let mut session = Session::new("Created parents");
+        let result = session.run_inline_staged(
+            JobSpec::export("document.package.save", key("parents")),
+            |_| {
+                let mut staged = stage(&output);
+                staged.fail_rename = true;
+                Ok((staged, ()))
+            },
+            |_| json!(null),
+            |_, _| {},
+        );
+        assert!(
+            result
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("created parent directories remain")
+        );
+        assert!(!output.exists());
+        assert!(output.parent().unwrap().is_dir());
+        let record = session.existing_job(&key("parents")).unwrap();
+        assert_eq!(record.state, JobState::Failed);
+        assert!(!record.outputs[0].published);
+        assert_eq!(
+            record
+                .outputs
+                .iter()
+                .filter(|output| output.published)
+                .count(),
+            2
+        );
+        assert!(
+            record
+                .outputs
+                .iter()
+                .filter(|output| output.published)
+                .all(|output| output.path.is_dir())
+        );
+        assert!(matches!(
+            session
+                .run_inline_staged(
+                    JobSpec::export("document.package.save", key("parents")),
+                    |_| panic!("same-key partial failure must not publish again"),
+                    |_: &()| json!(null),
+                    |_, _| {}
+                )
+                .unwrap(),
+            Started::Existing(_)
+        ));
+    }
+
     #[test]
     fn destination_changed_after_preparation_is_never_replaced() {
         let directory = tempfile::tempdir().unwrap();

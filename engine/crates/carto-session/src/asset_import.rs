@@ -84,7 +84,12 @@ impl Session {
                     .map(Started::New);
             }
             match stage.publish() {
-                Ok(()) => stage.outputs(),
+                Ok(()) => {
+                    // This reconciliation belongs to the already-issued file.
+                    // Stop cannot make its real completion disappear.
+                    self.assets = assets;
+                    stage.outputs()
+                }
                 Err(failure) if failure.published => {
                     let message = format!(
                         "Job {} has an unknown issued asset write: {}; inspect outputs/recovery before retrying",
@@ -100,7 +105,7 @@ impl Session {
                 }
                 Err(failure) => {
                     return handle
-                        .finish::<String>(Err(failure.error), Vec::new(), None)
+                        .finish::<String>(Err(failure.error), stage.outputs(), None)
                         .map(Started::New);
                 }
             }
@@ -112,9 +117,8 @@ impl Session {
             }
             // Unsaved documents publish their asset set only under admission;
             // no external file exists. Return displaced owner outside the permit.
-            match self.publish_agent_state(|session| {
-                std::mem::replace(&mut session.assets, assets.clone())
-            }) {
+            match self.publish_agent_state(|session| std::mem::replace(&mut session.assets, assets))
+            {
                 Ok(displaced) => drop(displaced),
                 Err(error) => {
                     return handle
@@ -124,9 +128,7 @@ impl Session {
             }
             Vec::new()
         };
-        // An issued file's actual completion owns this state reconciliation,
-        // even if Stop arrived while the filesystem was publishing it.
-        self.assets = assets;
+
         handle
             .finish(
                 Ok(name.clone()),
@@ -193,5 +195,39 @@ mod tests {
                 crate::JobState::Cancelled
             );
         }
+    }
+    #[test]
+    fn stop_during_large_asset_preparation_acknowledges_without_publishing_the_owner() {
+        let mut session = Session::new("Large prepared asset");
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        session.active_agent_control = Some(control.clone());
+        let (reached, waiting) = std::sync::mpsc::channel();
+        let (release, resume) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let result = session.run_asset_import(key(), || {
+                let bytes = vec![7; 32 << 20];
+                reached.send(()).unwrap();
+                resume
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap();
+                Ok(("large.svg".into(), bytes))
+            });
+            (session, result)
+        });
+        waiting
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        assert!(control.stop());
+        assert!(control.is_stopped());
+        release.send(()).unwrap();
+        let (session, result) = worker.join().unwrap();
+        assert!(matches!(result, Err(SessionError::Cancelled)));
+        assert!(session.assets.is_empty());
+        assert_eq!(
+            session.existing_job(&key()).unwrap().state,
+            crate::JobState::Cancelled
+        );
     }
 }
