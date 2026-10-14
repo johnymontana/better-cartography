@@ -591,6 +591,24 @@ after it.
   Result<ProposalSession, SessionError>`, a shadow project sharing the database
   read-only, at most three live variants, replayed through #44's commit.
 
+**Amended 2026-10-13 (#323).** `HostContext` (in `carto_session::host_context`, schema
+`schemas/context.schema.json#/$defs/HostContext`) has exactly the fields `document_id`,
+`revision`, `selected_layer_ids`, `selected_feature_ids` and `selected_label_ids`
+(`[layer_id, feature_id]` pairs), `view_extent` (`{min_x, min_y, max_x, max_y}`) and
+`canvas_size` (`[width, height]`); a context for another document is refused, one read at
+an older revision is reported as `host_is_stale`, and a push commits nothing. The app
+pushes it from `HostContextSync` on every selection, view or revision change, the CLI
+from `carto capability invoke --host-context <file>`. `document.changes.observe` is now
+an implemented, non-draining inspection over the events `take_change_events` has
+delivered (at most 64, `since_revision`); the FFI change observer stays the push channel
+and still sees each event once. New rows, all `implemented` and owned by #323:
+`host.context.set`, `host.context.get`, `agent.context.get` (the budgeted project card),
+`agent.context.list` (paged inspection), `agent.reference.query` (deterministic
+resolution to a target scoped to `(document_id, revision)` or one `needs_input`),
+`agent.constraint.list`, `agent.constraint.add`, `agent.constraint.set` and
+`agent.constraint.remove` (user constraints, session state whose provenance has no
+agent value); `host.selection.get` is implemented too.
+
 ## Alternatives considered
 
 - A Swift-owned registry (one `@Generable` tool per operation, as the M0 spike) —
