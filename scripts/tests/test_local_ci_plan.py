@@ -25,7 +25,7 @@ CI = textwrap.dedent("""\
             env:
               CARTO_REQUIRE_GPU: "1"
             run: cargo test --workspace
-          - name: Gate
+          - name: Scene regression gate
             if: github.event_name == 'pull_request'
             run: |
               git fetch --depth=1 origin main
@@ -84,6 +84,18 @@ class GeneratedSteps(unittest.TestCase):
         self.assertIn("xcodebuild build", app)
         self.assertNotIn("cargo test", app)
         self.assertIn("LOCAL CI FAILED at step: engine: Test", engine)
+
+    def test_timing_steps_wait_for_quiet_and_retry_once(self):
+        _, scripts = self.scripts(nextest=False)
+        engine = scripts["engine"]
+        self.assertIn("wait_for_quiet() {", engine)
+        self.assertIn('wait_for_quiet "engine: Scene regression gate"', engine)
+        self.assertIn("LOCAL CI FAILED at step: engine: Scene regression gate (after retry)", engine)
+        self.assertIn("LOCAL CI retried: engine: Scene regression gate", engine)
+        self.assertNotIn('wait_for_quiet "engine: Test"', engine)
+        self.assertIn("LOCAL CI FAILED at step: engine: Test", engine)
+        self.assertNotIn("after retry)\"; exit 1; }\n" + "echo \"::endgroup:: engine: Test", engine)
+        self.assertNotIn("wait_for_quiet \"app", scripts["app"])
 
     def test_nextest_replaces_only_the_workspace_test_step(self):
         _, scripts = self.scripts(nextest=True)
