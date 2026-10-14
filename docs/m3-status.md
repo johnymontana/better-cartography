@@ -1,6 +1,6 @@
 # M3 Agent v1 — execution and evidence
 
-**Skeleton created 2026-10-13 by [#321](https://github.com/johnymontana/better-cartography/issues/321); acceptance open.**
+**Skeleton created 2026-10-13 by [#321](https://github.com/johnymontana/better-cartography/issues/321); rounds 2–4 recorded 2026-10-14; acceptance open.**
 [#50](https://github.com/johnymontana/better-cartography/issues/50) is the M3 execution and
 acceptance index: a fully local, complete-capability collaborative agent. This file is the
 one place later M3 issues append their evidence: pull requests, exact tested commits, local
@@ -36,13 +36,13 @@ the PR that changes it.
 | Issue | Scope | State |
 |---|---|---|
 | [#321](https://github.com/johnymontana/better-cartography/issues/321) | Capability inventory, manifest, completeness tests, ADR 0012, this file | merged `a29bacf` ([#515](https://github.com/johnymontana/better-cartography/pull/515)); follow-up [#519](https://github.com/johnymontana/better-cartography/issues/519) |
-| [#41](https://github.com/johnymontana/better-cartography/issues/41) | Local-only providers, `CartoAgent` package | merged `49b78e2` ([#517](https://github.com/johnymontana/better-cartography/pull/517)); follow-ups [#518](https://github.com/johnymontana/better-cartography/issues/518), [#522](https://github.com/johnymontana/better-cartography/issues/522); native check pending |
-| [#42](https://github.com/johnymontana/better-cartography/issues/42) | Local model store, catalog, verified install | in progress (round 2) |
-| [#43](https://github.com/johnymontana/better-cartography/issues/43) | Typed registry: `invoke`, validation, outcomes, conformance scaffolding | in progress (round 2) |
-| [#322](https://github.com/johnymontana/better-cartography/issues/322) | Authorization, SQL boundaries, untrusted content | open |
-| [#323](https://github.com/johnymontana/better-cartography/issues/323) | Document context, selection grounding, constraints | open |
-| [#324](https://github.com/johnymontana/better-cartography/issues/324) | Local conversation storage and provenance | in progress (round 2) |
-| [#325](https://github.com/johnymontana/better-cartography/issues/325) | Shared resource coordinator | open |
+| [#41](https://github.com/johnymontana/better-cartography/issues/41) | Local-only providers, `CartoAgent` package | merged `49b78e2` ([#517](https://github.com/johnymontana/better-cartography/pull/517)); follow-ups [#518](https://github.com/johnymontana/better-cartography/issues/518), [#522](https://github.com/johnymontana/better-cartography/issues/522); native provider probe passed 2026-10-14 (comment on [#41](https://github.com/johnymontana/better-cartography/issues/41)) |
+| [#42](https://github.com/johnymontana/better-cartography/issues/42) | Local model store, catalog, verified install | merged `5c69da2` ([#539](https://github.com/johnymontana/better-cartography/pull/539)); evidence [`m3/42-model-store.md`](m3/42-model-store.md); follow-ups [#541](https://github.com/johnymontana/better-cartography/issues/541) (resume interrupted downloads), [#559](https://github.com/johnymontana/better-cartography/issues/559) (host-served Model rows); network-denied probes passed 2026-10-14 (comment on [#42](https://github.com/johnymontana/better-cartography/issues/42)) |
+| [#43](https://github.com/johnymontana/better-cartography/issues/43) | Typed registry: `invoke`, validation, outcomes, conformance scaffolding | merged `1c928cb` ([#534](https://github.com/johnymontana/better-cartography/pull/534)); evidence [`m3/43-capability-registry-invoke.md`](m3/43-capability-registry-invoke.md); idempotency key threaded by [#535](https://github.com/johnymontana/better-cartography/issues/535) (`ed64190`); `job.registry.*` rows still pending (see [#497](https://github.com/johnymontana/better-cartography/issues/497)) |
+| [#322](https://github.com/johnymontana/better-cartography/issues/322) | Authorization, SQL boundaries, untrusted content | merged `68a71d7` ([#550](https://github.com/johnymontana/better-cartography/pull/550)); evidence [`m3/322-policy-approval-sql-bounds.md`](m3/322-policy-approval-sql-bounds.md); follow-up [#555](https://github.com/johnymontana/better-cartography/issues/555); owner decision [#556](https://github.com/johnymontana/better-cartography/issues/556) open |
+| [#323](https://github.com/johnymontana/better-cartography/issues/323) | Document context, selection grounding, constraints | **partly delivered**: `5b13356` ([#549](https://github.com/johnymontana/better-cartography/pull/549), part of [#323](https://github.com/johnymontana/better-cartography/issues/323); evidence [`m3/323-host-context-constraints.md`](m3/323-host-context-constraints.md)); [#323](https://github.com/johnymontana/better-cartography/issues/323) stays open pending [#554](https://github.com/johnymontana/better-cartography/issues/554) (constraints across revert, open items); owner decision [#556](https://github.com/johnymontana/better-cartography/issues/556) |
+| [#324](https://github.com/johnymontana/better-cartography/issues/324) | Local conversation storage and provenance | merged `a2fd470` ([#536](https://github.com/johnymontana/better-cartography/pull/536)); evidence [`m3/324-conversation-history-store.md`](m3/324-conversation-history-store.md); GUI click-through owed (Human signoffs) |
+| [#325](https://github.com/johnymontana/better-cartography/issues/325) | Shared resource coordinator | **partly delivered**: `4a7f6ce` ([#561](https://github.com/johnymontana/better-cartography/pull/561), part of [#325](https://github.com/johnymontana/better-cartography/issues/325); evidence [`m3/325-resource-coordinator.md`](m3/325-resource-coordinator.md)); owner ruling pending (terrain-render hook); follow-ups [#562](https://github.com/johnymontana/better-cartography/issues/562) (thermal), [#565](https://github.com/johnymontana/better-cartography/issues/565) (warning-pressure races); measurements [#509](https://github.com/johnymontana/better-cartography/issues/509) |
 | [#44](https://github.com/johnymontana/better-cartography/issues/44) | Revision-aware commits (engine) | open |
 | [#326](https://github.com/johnymontana/better-cartography/issues/326) | Adapters: documents, layer tree, view, native host | open |
 | [#327](https://github.com/johnymontana/better-cartography/issues/327) | Adapters: styles and labels | open |
@@ -56,13 +56,13 @@ the PR that changes it.
 | [#45](https://github.com/johnymontana/better-cartography/issues/45) | Chat panel | open |
 | [#48](https://github.com/johnymontana/better-cartography/issues/48) | Qualification corpus (≥100 tasks) | open |
 | [#49](https://github.com/johnymontana/better-cartography/issues/49) | App Intents and Shortcuts | open |
-| [#496](https://github.com/johnymontana/better-cartography/issues/496) | Document identity, project revision, change events | merged `0c56161` ([#514](https://github.com/johnymontana/better-cartography/pull/514)); follow-ups [#520](https://github.com/johnymontana/better-cartography/issues/520), [#521](https://github.com/johnymontana/better-cartography/issues/521); native check pending |
-| [#497](https://github.com/johnymontana/better-cartography/issues/497) | Shared job registry | in progress (round 2) |
-| [#498](https://github.com/johnymontana/better-cartography/issues/498) | Eval task schema v1 | open |
+| [#496](https://github.com/johnymontana/better-cartography/issues/496) | Document identity, project revision, change events | merged `0c56161` ([#514](https://github.com/johnymontana/better-cartography/pull/514)); follow-ups [#520](https://github.com/johnymontana/better-cartography/issues/520) (closed by `48211f0`, [#544](https://github.com/johnymontana/better-cartography/pull/544)), [#521](https://github.com/johnymontana/better-cartography/issues/521); GUI click-through owed (Human signoffs) |
+| [#497](https://github.com/johnymontana/better-cartography/issues/497) | Shared job registry | **partly delivered**: `3c89edc` ([#533](https://github.com/johnymontana/better-cartography/pull/533), part of [#497](https://github.com/johnymontana/better-cartography/issues/497); evidence [`m3/497-engine-job-registry.md`](m3/497-engine-job-registry.md)); [#497](https://github.com/johnymontana/better-cartography/issues/497) stays open for cross-process cancel pending [#563](https://github.com/johnymontana/better-cartography/issues/563); cross-process journal `c540a39` ([#558](https://github.com/johnymontana/better-cartography/pull/558), [#538](https://github.com/johnymontana/better-cartography/issues/538)) |
+| [#498](https://github.com/johnymontana/better-cartography/issues/498) | Eval task schema v1 | merged `48390aa` ([#548](https://github.com/johnymontana/better-cartography/pull/548)); evidence [`m3/498-eval-task-schema.md`](m3/498-eval-task-schema.md); follow-ups [#545](https://github.com/johnymontana/better-cartography/issues/545), [#546](https://github.com/johnymontana/better-cartography/issues/546), [#553](https://github.com/johnymontana/better-cartography/issues/553) |
 | [#499](https://github.com/johnymontana/better-cartography/issues/499) | Model shortlist, licences, owner disposition | closed; owner disposition recorded 2026-10-13; table below |
 | [#500](https://github.com/johnymontana/better-cartography/issues/500) | Tetons fixture pack | merged `a59bc23` ([#516](https://github.com/johnymontana/better-cartography/pull/516)); follow-up [#523](https://github.com/johnymontana/better-cartography/issues/523); owner confirmations pending |
 | [#501](https://github.com/johnymontana/better-cartography/issues/501) | Proposal staging (shadow project) | open |
-| [#502](https://github.com/johnymontana/better-cartography/issues/502) | Foundation Models tool bridge | open |
+| [#502](https://github.com/johnymontana/better-cartography/issues/502) | Foundation Models tool bridge | **reopened, partly delivered**: `28cc463` ([#560](https://github.com/johnymontana/better-cartography/pull/560), evidence [`m3/502-manifest-tool-bridge.md`](m3/502-manifest-tool-bridge.md)); [#502](https://github.com/johnymontana/better-cartography/issues/502) stays open: `DynamicProfile` wiring moves to [#564](https://github.com/johnymontana/better-cartography/issues/564)/[#329](https://github.com/johnymontana/better-cartography/issues/329), model rows to [#559](https://github.com/johnymontana/better-cartography/issues/559) |
 | [#503](https://github.com/johnymontana/better-cartography/issues/503) | Model manager UI and offline bundle | open |
 | [#504](https://github.com/johnymontana/better-cartography/issues/504) | Agent commits in the app (undo mirroring) | open |
 | [#505](https://github.com/johnymontana/better-cartography/issues/505) | Adapters: imports, table, joins, calculator | open |
@@ -72,6 +72,13 @@ the PR that changes it.
 | [#509](https://github.com/johnymontana/better-cartography/issues/509) | Resource and latency qualification, 16 GB | open |
 | [#510](https://github.com/johnymontana/better-cartography/issues/510) | Critical integrity suites | open |
 | [#511](https://github.com/johnymontana/better-cartography/issues/511) | Three real-model runs | open |
+| [#520](https://github.com/johnymontana/better-cartography/issues/520) | Per-operation identity saves against autosave overlap (from #496) | merged `48211f0` ([#544](https://github.com/johnymontana/better-cartography/pull/544)); evidence [`m3/520-identity-saves-per-operation.md`](m3/520-identity-saves-per-operation.md); issue closed; follow-up [#551](https://github.com/johnymontana/better-cartography/issues/551) |
+| [#529](https://github.com/johnymontana/better-cartography/issues/529) | Vector-mask cancel test re-arm (from #497) | merged `b3e4a50` ([#531](https://github.com/johnymontana/better-cartography/pull/531)); evidence [`m3/529-mask-cancel-rearm.md`](m3/529-mask-cancel-rearm.md) |
+| [#532](https://github.com/johnymontana/better-cartography/issues/532) | Export snapshot DuckDB interrupt re-arm | merged `0be7387` ([#557](https://github.com/johnymontana/better-cartography/pull/557)); evidence [`m3/532-export-snapshot-cancel-rearm.md`](m3/532-export-snapshot-cancel-rearm.md); follow-up [#566](https://github.com/johnymontana/better-cartography/issues/566) |
+| [#535](https://github.com/johnymontana/better-cartography/issues/535) | Idempotency key through `Engine.invoke` and `carto capability invoke` | merged `ed64190` ([#547](https://github.com/johnymontana/better-cartography/pull/547)); evidence [`m3/535-invoke-idempotency-key.md`](m3/535-invoke-idempotency-key.md); follow-up [#552](https://github.com/johnymontana/better-cartography/issues/552) |
+| [#538](https://github.com/johnymontana/better-cartography/issues/538) | Cross-process job journal (part of #497) | merged `c540a39` ([#558](https://github.com/johnymontana/better-cartography/pull/558)); evidence [`m3/538-cross-process-job-journal.md`](m3/538-cross-process-job-journal.md); follow-up [#563](https://github.com/johnymontana/better-cartography/issues/563) |
+| [#542](https://github.com/johnymontana/better-cartography/issues/542) | Local CI: quiet-machine wait and one retry of the benchmark budgets (not an M3 checklist item) | merged `a0771af` ([#543](https://github.com/johnymontana/better-cartography/pull/543)); retry of a failed test and flaky-pass listing: `1a1a858` ([#568](https://github.com/johnymontana/better-cartography/pull/568)) |
+| [#526](https://github.com/johnymontana/better-cartography/issues/526) | Local CI: concurrent jobs, nextest, app job skipped when unaffected (not an M3 checklist item) | merged `90e89f7` ([#528](https://github.com/johnymontana/better-cartography/pull/528)) |
 
 ## Evidence index
 
@@ -84,6 +91,23 @@ One row per merged PR, appended by the PR that lands it (or by the merge close-o
 | #500 | [#516](https://github.com/johnymontana/better-cartography/pull/516) | `a59bc23` | `LOCAL CI PASSED 9a2e1086cabdd7c3783932978be8bc242036a709`, tree `be5be32ae37cabee4328cefaf7f7894ccf07a270`; app job skipped (no app-affecting path) |
 | #496 | [#514](https://github.com/johnymontana/better-cartography/pull/514) | `0c56161` | `LOCAL CI PASSED 886d293e87b2207d567885bbdf639bc44b1093c8`, tree `2d26e5b78245450e2ac9ef466bdee9553f750179`; engine and app jobs, nextest plus doctests |
 | #41 | [#517](https://github.com/johnymontana/better-cartography/pull/517) | `49b78e2` | `LOCAL CI PASSED 47c16f5e9c93f178d78b006641210e76666e9e33`, tree `db470ed13b70183a679a686c187e686b9b1f0110`; engine and app jobs, app tests passed |
+| #529 | [#531](https://github.com/johnymontana/better-cartography/pull/531) | `b3e4a50` | `LOCAL CI PASSED 84940477690fbea36135a9bcb1cc5390b1a5d48c`, tree `f85d509214b0c8e31b9749377e47b279b907896e`; train of #531 and #534, base `230feb2` |
+| #43 | [#534](https://github.com/johnymontana/better-cartography/pull/534) | `1c928cb` | `LOCAL CI PASSED 84940477690fbea36135a9bcb1cc5390b1a5d48c`, tree `f85d509214b0c8e31b9749377e47b279b907896e`; same train; merged second |
+| #42 | [#539](https://github.com/johnymontana/better-cartography/pull/539) | `5c69da2` | `LOCAL CI PASSED 099282f2e2180eb8276548602f1c28161f7f7eef`, tree `6bff83e6b73703474daa6629cd21eadeb270a532`; base `1c928cb`; first run failed the scene budget under load (53.6 ms vs 50 ms), rerun with the quiet-wait runner |
+| #497 | [#533](https://github.com/johnymontana/better-cartography/pull/533) | `3c89edc` | `LOCAL CI PASSED 4c5bf8f32b2fb3a105ae22a16288117c25b6d839`, tree `a8a0906b66b01148ffe853dcb540b2cb1a1aa04d`; train of #533 and #543, base `5c69da2`; part of #497 |
+| #542 | [#543](https://github.com/johnymontana/better-cartography/pull/543) | `a0771af` | `LOCAL CI PASSED 4c5bf8f32b2fb3a105ae22a16288117c25b6d839`, tree `a8a0906b66b01148ffe853dcb540b2cb1a1aa04d`; same train; runner change |
+| #526 | [#528](https://github.com/johnymontana/better-cartography/pull/528) | `90e89f7` | `LOCAL CI PASSED 807b5c3cb476957b630d1b404efbe299605f13b5`, tree `c23d159772fa774e65bd4334d3fc62399339970a`; base `49b78e2`; run with the branch's own runner; runner change |
+| #324 | [#536](https://github.com/johnymontana/better-cartography/pull/536) | `a2fd470` | `LOCAL CI PASSED f5eb82c5c665abb305992a8a2498d6fa1f3b80da`, tree `348331d78efa4e279908d47fbdb2f45898d9116f`; base `a0771af`; engine and app jobs, nextest plus doctests |
+| #520 | [#544](https://github.com/johnymontana/better-cartography/pull/544) | `48211f0` | `LOCAL CI PASSED e855a50ba5e96d31274146412dfcf1767d0ad3fc`, tree `5e968e3831f55433d7999bf3a28bd62df5ad844b`; train of #544 and #547, base `a2fd470` |
+| #535 | [#547](https://github.com/johnymontana/better-cartography/pull/547) | `ed64190` | `LOCAL CI PASSED e855a50ba5e96d31274146412dfcf1767d0ad3fc`, tree `5e968e3831f55433d7999bf3a28bd62df5ad844b`; same train; merged second |
+| #498 | [#548](https://github.com/johnymontana/better-cartography/pull/548) | `48390aa` | `LOCAL CI PASSED f414b0c06b873e0197aaafa034035b326d6cc6a1`, tree `607b78c0a2fa3b0d0639120b7669df6fd8de3696`; train of #548, #550 and #549, base `ed64190` |
+| #322 | [#550](https://github.com/johnymontana/better-cartography/pull/550) | `68a71d7` | `LOCAL CI PASSED f414b0c06b873e0197aaafa034035b326d6cc6a1`, tree `607b78c0a2fa3b0d0639120b7669df6fd8de3696`; same train |
+| #323 | [#549](https://github.com/johnymontana/better-cartography/pull/549) | `5b13356` | `LOCAL CI PASSED f414b0c06b873e0197aaafa034035b326d6cc6a1`, tree `607b78c0a2fa3b0d0639120b7669df6fd8de3696`; same train; part of #323 |
+| #532 | [#557](https://github.com/johnymontana/better-cartography/pull/557) | `0be7387` | `LOCAL CI PASSED d397430d35e9c5fe8207b088758845be1867e93c`, tree `0a31b9144ea142524b84f161237373be93e45260`; train of #557, #558 and #560, base `5b13356`; first run failed on the load-flaky render cache test (#567) |
+| #538 | [#558](https://github.com/johnymontana/better-cartography/pull/558) | `c540a39` | `LOCAL CI PASSED d397430d35e9c5fe8207b088758845be1867e93c`, tree `0a31b9144ea142524b84f161237373be93e45260`; same train |
+| #502 | [#560](https://github.com/johnymontana/better-cartography/pull/560) | `28cc463` | `LOCAL CI PASSED d397430d35e9c5fe8207b088758845be1867e93c`, tree `0a31b9144ea142524b84f161237373be93e45260`; same train; #502 reopened |
+| #325 | [#561](https://github.com/johnymontana/better-cartography/pull/561) | `4a7f6ce` | `LOCAL CI PASSED 2bbbf28a58c20ce2baf1745fbfbe0100260e8acd`, tree `4aedf3436d0496ea341832a35a767f74f755a0b6`; train of #561 and #568, base `28cc463`; part of #325 |
+| runner | [#568](https://github.com/johnymontana/better-cartography/pull/568) | `1a1a858` | `LOCAL CI PASSED 2bbbf28a58c20ce2baf1745fbfbe0100260e8acd`, tree `4aedf3436d0496ea341832a35a767f74f755a0b6`; same train; runner change (retry once, list flaky passes) |
 
 Evidence other than PRs and receipts:
 
@@ -91,6 +115,29 @@ Evidence other than PRs and receipts:
 |---|---|---|
 | #500 | Tetons fixture recipe and README with the pending owner confirmations | [`qa/tetons-fixture/README.md`](qa/tetons-fixture/README.md) |
 | #41 | Provider probe logs in [`qa/agent-providers/`](qa/agent-providers/) | [#41 provider integration evidence](#41-provider-integration-evidence--2026-10-13) |
+| #41, #42 | Native checks on main `a2fd470`, 2026-10-14: #41 probe and #42 network-denied probes passed | comments on [#41](https://github.com/johnymontana/better-cartography/issues/41) and [#42](https://github.com/johnymontana/better-cartography/issues/42); [Native checks, round 2–4](#native-checks-rounds-24--2026-10-14) |
+
+Per-issue evidence files written by the implementing pull requests (index in
+[`m3/README.md`](m3/README.md)):
+
+| Issue | File | Changelog fragment |
+|---|---|---|
+| #42 | [`m3/42-model-store.md`](m3/42-model-store.md) | `changelog.d/42-model-store.md` |
+| #43 | [`m3/43-capability-registry-invoke.md`](m3/43-capability-registry-invoke.md) | `changelog.d/43-capability-registry-invoke.md` |
+| #322 | [`m3/322-policy-approval-sql-bounds.md`](m3/322-policy-approval-sql-bounds.md) | `changelog.d/322-policy-approval-sql-bounds.md` |
+| #323 | [`m3/323-host-context-constraints.md`](m3/323-host-context-constraints.md) | `changelog.d/323-host-context-constraints.md` |
+| #324 | [`m3/324-conversation-history-store.md`](m3/324-conversation-history-store.md) | `changelog.d/324-conversation-history-store.md` |
+| #325 | [`m3/325-resource-coordinator.md`](m3/325-resource-coordinator.md) | `changelog.d/325-resource-coordinator.md` |
+| #497 | [`m3/497-engine-job-registry.md`](m3/497-engine-job-registry.md) | `changelog.d/497-engine-job-registry.md` |
+| #498 | [`m3/498-eval-task-schema.md`](m3/498-eval-task-schema.md) | `changelog.d/498-eval-task-schema.md` |
+| #502 | [`m3/502-manifest-tool-bridge.md`](m3/502-manifest-tool-bridge.md) | `changelog.d/502-manifest-tool-bridge.md` |
+| #520 | [`m3/520-identity-saves-per-operation.md`](m3/520-identity-saves-per-operation.md) | `changelog.d/520-identity-saves-per-operation.md` |
+| #529 | [`m3/529-mask-cancel-rearm.md`](m3/529-mask-cancel-rearm.md) | `changelog.d/529-mask-cancel-rearm.md` |
+| #532 | [`m3/532-export-snapshot-cancel-rearm.md`](m3/532-export-snapshot-cancel-rearm.md) | `changelog.d/532-export-snapshot-cancel-rearm.md` |
+| #535 | [`m3/535-invoke-idempotency-key.md`](m3/535-invoke-idempotency-key.md) | `changelog.d/535-invoke-idempotency-key.md` |
+| #538 | [`m3/538-cross-process-job-journal.md`](m3/538-cross-process-job-journal.md) | `changelog.d/538-cross-process-job-journal.md` |
+
+Changelog fragments under `changelog.d/` are folded into `CHANGELOG.md` at release time.
 
 ## Capability matrix
 
@@ -109,6 +156,19 @@ selection, #324 history, #43/#496/#497 reserved meta rows.
 After #496 (183 operations): `pending-adapter` 158, `host-only` 18, `unavailable` 7,
 `implemented` 0; #496's identity, revision, document card and change-event rows are
 pending on #43, and Save As cites the identity fork and adoption.
+After round 4 (main `1a1a858`, 201 operations): `implemented` 24, `pending-adapter` 148,
+`host-only` 22, `unavailable` 7. Implemented rows: `agent.constraint.*` (add, list,
+remove, set), `agent.context.get/list`, `agent.eval_fixture.run`, `agent.eval_task.check`,
+`agent.reference.query`, `capability.engine.describe`, `capability.policy.check`,
+`capability.registry.describe/list/run`, `document.changes.observe`, `document.identity.get`,
+`document.info.describe`, `document.revision.check/get`, `host.context.get/set`,
+`host.selection.get`, `layer.lock.set`, `layer.tree.list`. Pending rows by owner: #328 50,
+#326 33, #505 23, #327 19, #506 10, #324 5 (history list/export/remove, retention,
+diagnostics), #502 5 (the `model.*` rows now also tracked by #559), #43 3
+(`job.registry.cancel/list/observe`). The 22 host-only rows are 18 `host.*` and 4
+`model.weights.*`; the 7 unavailable rows are unchanged. The count is by state; the
+`pending-adapter` owner is the manifest's `availability.owner`.
+
 Unavailable: Terrain v2 retouch, source replace/relink/conflict review and offline
 preparation (M3.5 #317/#318/#477), catalog search (M4 #51).
 
@@ -170,6 +230,12 @@ eligibility, Apple Intelligence, model ready), small context, image input to be 
 | SmolVLM2 | Apache-2.0 | Too weak for object-grounded label fixes; not worth a qualification run |
 
 No weights are committed or downloaded into evidence by #321.
+
+Round 2 (#42, [`m3/42-model-store.md`](m3/42-model-store.md)): the catalog in the app
+pins the same two shipped commits as the table above (text `50d4277…`, vision `2fd8dac…`),
+with per-file SHA-256 and sizes, and one non-recommended candidate profile `qwen3-4b-pair`.
+`Qwen3-4B-4bit` and `Qwen3-8B-4bit` stay out of the catalog until #509 records them. The
+profile choice above is unchanged.
 
 ### Providers exercised by #41
 
@@ -334,14 +400,27 @@ none of them alters a measured value, and no logged error string carried content
 - **`GenerationHandle.ID`** replaces the contract's top-level `GenerationID` (it shadows
   FoundationModels' `GenerationID` and breaks `@Generable`); #329, #325 and #502 are told.
 
+### Native checks, rounds 2–4 — 2026-10-14
+
+Run on main `a2fd470`. The #41 provider probe and the #42 network-denied probes passed;
+their results are comments on [#41](https://github.com/johnymontana/better-cartography/issues/41) and [#42](https://github.com/johnymontana/better-cartography/issues/42). The click-through
+steps for #496 and #324 could not run because the orchestrating process lacks
+Accessibility permission; they stay owed (Human signoffs). Nothing here is a claim that
+those two GUI checks passed.
+
 ## Human signoffs
 
 | Gate | Owner | State |
 |---|---|---|
 | #499 model disposition recorded | owner | recorded 2026-10-13 (issue body); hash table above; #499 closed |
 | #500 owner confirmations: AOI -111.00/43.45/-110.50/43.95 and CRS EPSG:26912 at 1:100000; USGS GNIS towns and NHD rivers/lakes in place of Natural Earth 10m (no town within 100 km of the range); licence/attribution record; authorising the ~85 MB USGS fetch for local runs | owner | open (reply on #500; recipe is parameterised) |
-| #496 native check of [#514](https://github.com/johnymontana/better-cartography/pull/514) (click-by-click in the PR body, "Native check") | whoever checks on an idle Mac | open |
-| #41 native check of [#517](https://github.com/johnymontana/better-cartography/pull/517) (click-by-click in the PR body, "Native check (debug build)") | whoever checks on an idle Mac | open |
+| #496 native GUI click-through of [#514](https://github.com/johnymontana/better-cartography/pull/514) (click-by-click in the PR body, "Native check") | whoever checks on an idle Mac with Accessibility granted | owed: not run 2026-10-14, the orchestrating process lacks Accessibility permission |
+| #41 native check of [#517](https://github.com/johnymontana/better-cartography/pull/517) | automated probe | probe passed 2026-10-14 on main `a2fd470` (comment on #41); GUI steps in the PR body not run |
+| #42 network-denied probes of [#539](https://github.com/johnymontana/better-cartography/pull/539) | automated probe | passed 2026-10-14 on main `a2fd470` (comment on #42) |
+| #324 GUI click-through of [#536](https://github.com/johnymontana/better-cartography/pull/536) (PR body) | whoever checks on an idle Mac with Accessibility granted | owed: same Accessibility gap |
+| [#556](https://github.com/johnymontana/better-cartography/issues/556) whether user-stated constraints and runner host context need approval under the policy gate (blocks #323's remainder with #554) | owner | open |
+| #325 ruling on the terrain-render hook (blocks the rest of #325) | owner | open |
+| [#509](https://github.com/johnymontana/better-cartography/issues/509) measurements for the coordinator (#325) and thermal input ([#562](https://github.com/johnymontana/better-cartography/issues/562)) | owner / named hardware | open |
 | #325/#509 16 GB Apple Silicon hardware evidence | owner / named hardware | open |
 | #46 cartographer review of skills | cartographer | open |
 | #47 vision-profile qualification | owner / named hardware | open |
@@ -354,8 +433,11 @@ none of them alters a measured value, and no logged error string carried content
   not M3 qualification scope.
 - No cloud inference, remote fallback or `PrivateCloudComputeLanguageModel` in M3 (ADR 0004
   as amended, ADR 0011).
-- No row is `implemented` yet: `invoke` (#43) and the domain adapters do not exist. The
-  manifest records what exists; it is not evidence of agent coverage.
+- 24 of 201 rows are `implemented` (see the capability matrix): the registry, policy,
+  context, constraint, identity/revision, eval and lock/layer-tree inspection rows.
+  148 are still `pending-adapter`, so the document, data, style, label, Terrain v1, export
+  and model adapters are not built. The manifest records what exists; it is not evidence
+  of agent coverage.
 - The app's "Settings…" menu item has no action. The settings rows that exist are the tile
   cache directory, package location and terrain authoring permission the engine exposes.
   Agent and model settings do not exist yet: `model.provider.list` (#41) and
@@ -381,8 +463,28 @@ none of them alters a measured value, and no logged error string carried content
   pre-v5 package (from #496); #522 provider probe report, store checks and weak CartoAgent
   tests, and #518 network-denied launcher for agent runs (from #41); #523 Tetons fixture
   fetch hardening, tamper test, receipt and golden gating (from #500). #524 (merged,
-  #525) fixed cache seeding. #529 (in progress, round 2): a race in the `carto-data` vector-mask
-  cancel test hung the local CI of #516 for 96 minutes (it passed for #515 and #525). #528 (#526, faster local CI) is open and not an M3 checklist item.
+  #525) fixed cache seeding. #529 (merged in round 2 as #531, `b3e4a50`; this text is from round 1): a race in the `carto-data` vector-mask
+  cancel test hung the local CI of #516 for 96 minutes (it passed for #515 and #525). #528 (#526, faster local CI) merged in round 2 as `90e89f7`; it is not an M3 checklist item.
+- Round 2–4 partial deliveries (the issues stay open; none is counted toward acceptance):
+  - #497: the registry and cross-process journal (#533, #558) are merged; cross-process
+    cancel is pending #563, and `job.registry.cancel/list/observe` stay `pending-adapter`.
+  - #323: host context, selection grounding and constraints (#549) are merged; constraints
+    across revert and the other open items are #554; whether constraints and runner host
+    context need approval is the owner decision #556.
+  - #502: the runtime tool bridge (#560) is merged; `DynamicProfile` wiring is #564/#329
+    and the `model.*` rows are #559. The issue was reopened.
+  - #325: the coordinator (#561) is merged; the owner ruling on the terrain-render hook is
+    pending, thermal state is #562, warning-pressure races are #565, and 16 GB and
+    latency measurements are #509.
+- Round 2–4 follow-ups, all open unless noted: #541 resume of interrupted model downloads
+  (from #42); #545 eval tasks referencing fixture-imported layers, #546 Natural Earth
+  fixture pin and #553 eval fixture overwrite/host_context/approval checks (from #498);
+  #551 overlap test naming (from #520, closed by #544) and #552 idempotency key through the
+  FFI/CLI request builders (from #535); #555 stale approvals and policy SQL/pending bounds
+  (from #322); #559, #564 (from #502); #562, #565 (from #325); #563 (from #497/#538); #566
+  export cancel latency bound (from #532); #567 load-flaky render cache test, which failed
+  the first run of the #557 train. Reviewer-filed; the attributions follow each issue's
+  title.
 - #500: the fixture pack is merged but its AOI, CRS, source substitution, licence record
   and fetch authorisation are unconfirmed by the owner (Human signoffs).
 
