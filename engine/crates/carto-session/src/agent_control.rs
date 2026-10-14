@@ -257,7 +257,9 @@ impl AgentNativeEffectProof {
         match self.clock.claim_once(self.version, &self.state.issued) {
             Ok(true) => {
                 if let Some(checkpoint) = self.state.checkpoint.get() {
-                    checkpoint.mark_issued();
+                    if !checkpoint.initial_package {
+                        checkpoint.mark_issued();
+                    }
                 }
                 permit.published();
                 NativeEffectAdmission::Issued

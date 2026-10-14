@@ -1056,6 +1056,7 @@ impl JobRegistry {
                     agent_control: owner.map(|(_, control)| control.commit()),
                     hook_owner: registration_owner,
                     original_journal: table.journal.clone(),
+                    original_observer: table.observer.clone(),
                 }),
                 owner_lease,
             )
@@ -1388,6 +1389,33 @@ impl JobRegistry {
         }
     }
 
+    pub(crate) fn require_quiescent_except(
+        &self,
+        owned_checkpoint: Option<&str>,
+    ) -> Result<(), SessionError> {
+        let table = self.shared.lock();
+        if table
+            .live
+            .iter()
+            .any(|id| Some(id.as_str()) != owned_checkpoint)
+            || table
+                .physical_live
+                .keys()
+                .any(|id| Some(id.as_str()) != owned_checkpoint)
+            || self
+                .shared
+                .pending_registration
+                .load(std::sync::atomic::Ordering::Acquire)
+                != 0
+        {
+            return Err(SessionError::JobRefused {
+                reason: "document replacement needs other jobs to finish before initial output"
+                    .into(),
+            });
+        }
+        Ok(())
+    }
+
     /// Replacement may retire this registry only when no work remains live.
     /// Checking and closing admission share the registration mutex: an export
     /// prepared earlier cannot register after the check and escape accounting.
@@ -1605,6 +1633,8 @@ impl JobRegistry {
                         };
                         mirror(&mut record, status);
                         let id = record.id.clone();
+                        let registration_id =
+                            table.hook_registration.as_ref().map(|owner| owner.id);
                         table.jobs.insert(
                             id.clone(),
                             Entry {
@@ -1612,6 +1642,7 @@ impl JobRegistry {
                                 on_cancel: None,
                                 held: false,
                                 terrain: Some(key.clone()),
+                                registration_id,
                             },
                         );
                         table.live.push(id.clone());
@@ -1841,6 +1872,7 @@ pub struct JobHandle {
     agent_control: Option<carto_core::command::CommitControl>,
     hook_owner: Option<Arc<JobHookRegistration>>,
     original_journal: Option<Arc<JobJournal>>,
+    original_observer: Option<Arc<dyn JobObserver>>,
     // Drop last, after callback/journal owners; also runs during unwinding.
     #[allow(dead_code)]
     physical: PhysicalJobLease,
@@ -2188,16 +2220,19 @@ impl JobHandle {
                 change(&mut entry.record);
             }
             table.sequence += 1;
-            if let Some(journal) = &self.original_journal
-                && let Some(entry) = table.jobs.get(&self.id)
-            {
+            if let Some(entry) = table.jobs.get(&self.id) {
                 let event = JobEvent {
                     sequence: table.sequence,
                     job: entry.record.clone(),
                 };
-                table
-                    .outbox
-                    .push_back((journal.clone() as Arc<dyn JobObserver>, event));
+                if let Some(observer) = &self.original_observer {
+                    table.outbox.push_back((observer.clone(), event.clone()));
+                }
+                if let Some(journal) = &self.original_journal {
+                    table
+                        .outbox
+                        .push_back((journal.clone() as Arc<dyn JobObserver>, event));
+                }
             }
         } else {
             table.advance(&self.id, change);

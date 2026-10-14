@@ -218,16 +218,55 @@ struct RegistryMirror {
     current: Arc<core::JobRegistry>,
     registration: Option<Arc<RegistrationState>>,
 }
+#[derive(Clone)]
+struct RegisteredRegistry {
+    registry: Arc<core::JobRegistry>,
+    lifecycle: core::AgentDocumentControl,
+}
 struct RegistrationState {
     owner: Arc<core::JobHookRegistration>,
-    registries: std::sync::Mutex<Vec<Arc<core::JobRegistry>>>,
+    registries: std::sync::Mutex<Vec<RegisteredRegistry>>,
+    session: std::sync::Weak<std::sync::Mutex<core::Session>>,
 }
 impl RegistrationState {
-    fn registries(&self) -> Vec<Arc<core::JobRegistry>> {
+    fn registries(&self) -> Vec<RegisteredRegistry> {
         self.registries
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+    /// Probe outside the mirror/owner gates, then move proven quiescent old
+    /// registry owners out for Drop after the metadata mutex. Current survives.
+    fn prune_quiescent(&self) {
+        let captured = self.registries();
+        let obsolete: Vec<_> = captured
+            .iter()
+            .take(captured.len().saturating_sub(1))
+            .filter(|item| {
+                let snapshot = item.registry.retirement_snapshot_for(&self.owner);
+                snapshot.settled && snapshot.physical_live_job_ids.is_empty()
+            })
+            .map(|item| item.registry.clone())
+            .collect();
+        let mut displaced = Vec::with_capacity(obsolete.len());
+        {
+            let mut retained = self
+                .registries
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut index = 0;
+            while index + 1 < retained.len() {
+                if obsolete
+                    .iter()
+                    .any(|registry| Arc::ptr_eq(registry, &retained[index].registry))
+                {
+                    displaced.push(retained.remove(index));
+                } else {
+                    index += 1;
+                }
+            }
+        }
+        drop(displaced);
     }
     fn current(&self) -> Arc<core::JobRegistry> {
         self.registries
@@ -235,6 +274,7 @@ impl RegistrationState {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .last()
             .expect("registration retains its initial registry")
+            .registry
             .clone()
     }
 }
@@ -252,8 +292,21 @@ impl CurrentRegistry {
             .current
             .clone()
     }
-    pub(crate) fn set(&self, jobs: Arc<core::JobRegistry>) {
-        let prepared_registry = jobs.clone();
+    pub(crate) fn set(&self, jobs: Arc<core::JobRegistry>, lifecycle: core::AgentDocumentControl) {
+        let registration = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .registration
+            .clone();
+        if let Some(registration) = registration {
+            registration.prune_quiescent();
+        }
+        let prepared_registry = RegisteredRegistry {
+            registry: jobs.clone(),
+            lifecycle,
+        };
+        let mut displaced_lifecycle = None;
         let displaced = {
             let mut mirror = self
                 .0
@@ -264,14 +317,24 @@ impl CurrentRegistry {
                     .registries
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let missing = !retained.iter().any(|registry| Arc::ptr_eq(registry, &jobs));
+                let missing = !retained
+                    .iter()
+                    .any(|registry| Arc::ptr_eq(&registry.registry, &jobs));
                 if missing {
                     retained.reserve(1);
                 }
-                if let Some(_publication) = registration.owner.admit_publication()
-                    && missing
-                {
-                    retained.push(prepared_registry);
+                if let Some(_publication) = registration.owner.admit_publication() {
+                    if missing {
+                        retained.push(prepared_registry);
+                    } else if let Some(current) = retained
+                        .iter_mut()
+                        .find(|entry| Arc::ptr_eq(&entry.registry, &jobs))
+                    {
+                        displaced_lifecycle = Some(std::mem::replace(
+                            &mut current.lifecycle,
+                            prepared_registry.lifecycle,
+                        ));
+                    }
                 }
             }
             std::mem::replace(&mut mirror.current, jobs.clone())
@@ -280,6 +343,16 @@ impl CurrentRegistry {
         // replacement, the inherited private owner remains a refusal tombstone.
         jobs.clear_retired_host_hooks();
         drop(displaced);
+        drop(displaced_lifecycle);
+        let registration = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .registration
+            .clone();
+        if let Some(registration) = registration {
+            registration.prune_quiescent();
+        }
     }
     fn install(&self, registration: Arc<RegistrationState>) {
         let displaced = {
@@ -379,6 +452,7 @@ impl JobRegistrationControl {
             .into_iter()
             .map(|registry| {
                 registry
+                    .registry
                     .retirement_snapshot_for(&self.registration.owner)
                     .into()
             })
@@ -386,15 +460,41 @@ impl JobRegistrationControl {
     }
     pub fn release_job(&self, job_id: String) -> bool {
         self.registration.registries().iter().rev().any(|registry| {
-            registry.owns_job(&self.registration.owner, &job_id) && registry.release(&job_id)
+            registry
+                .registry
+                .owns_job(&self.registration.owner, &job_id)
+                && registry.registry.release(&job_id)
         })
     }
     /// Never resolves a different registration or a replacement's new jobs.
+    /// Non-terrain jobs use their captured registry only. Terrain cancellation
+    /// reaches the actual original controller off MainActor, after rechecking
+    /// the captured registry and incarnation under that Session. No retargeting.
     pub fn cancel_job(&self, job_id: String) -> Result<bool, EngineError> {
-        for registry in self.registration.registries().iter().rev() {
-            if registry.owns_job(&self.registration.owner, &job_id) {
-                return registry.cancel(&job_id).map_err(Into::into);
+        for captured in self.registration.registries().iter().rev() {
+            let registry = &captured.registry;
+            if !registry.owns_job(&self.registration.owner, &job_id) {
+                continue;
             }
+            if registry.is_live_terrain_render(&job_id) {
+                let session = self
+                    .registration
+                    .session
+                    .upgrade()
+                    .ok_or_else(|| core::SessionError::JobNotFound(job_id.clone()))?;
+                let mut session = session
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if !captured
+                    .lifecycle
+                    .same_document(&session.agent_document_control())
+                    || !Arc::ptr_eq(registry, &session.jobs())
+                {
+                    return Err(core::SessionError::JobNotFound(job_id).into());
+                }
+                return session.cancel_job(&job_id).map_err(Into::into);
+            }
+            return registry.cancel(&job_id).map_err(Into::into);
         }
         Err(core::SessionError::JobNotFound(job_id).into())
     }
@@ -405,14 +505,16 @@ impl JobRegistrationControl {
         self.retire();
         let registries = self.registration.registries();
         if registries.iter().any(|registry| {
-            let snapshot = registry.retirement_snapshot_for(&self.registration.owner);
+            let snapshot = registry
+                .registry
+                .retirement_snapshot_for(&self.registration.owner);
             !snapshot.settled || !snapshot.physical_live_job_ids.is_empty()
         }) {
             return false;
         }
         self.mirror.clear(&self.registration);
         for registry in registries {
-            registry.clear_host_hooks(&self.registration.owner);
+            registry.registry.clear_host_hooks(&self.registration.owner);
         }
         true
     }
@@ -431,7 +533,11 @@ impl Engine {
             let owner = Arc::new(core::JobHookRegistration::default());
             let registration = Arc::new(RegistrationState {
                 owner: owner.clone(),
-                registries: std::sync::Mutex::new(vec![session.jobs()]),
+                registries: std::sync::Mutex::new(vec![RegisteredRegistry {
+                    registry: session.jobs(),
+                    lifecycle: session.agent_document_control(),
+                }]),
+                session: Arc::downgrade(&self.session),
             });
             self.jobs.install(registration.clone());
             session.jobs().set_host_hooks(core::NativeJobHooks {

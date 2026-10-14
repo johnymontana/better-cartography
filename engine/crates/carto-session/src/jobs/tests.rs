@@ -1606,6 +1606,8 @@ fn physical_handle_survives_logical_unknown_and_actual_issued_callback_updates_o
     let mut session = Session::new("Issued callback survives close");
     session.set_job_journal_directory(Some(dir.path().to_path_buf()));
     let registry = session.jobs();
+    let original_observer = Arc::new(Recorder::default());
+    registry.set_observer(Some(original_observer.clone()));
     let project = session.project_json().unwrap();
     let request = JobRequest {
         idempotency_key: Some("issued-close-key".into()),
@@ -1620,6 +1622,9 @@ fn physical_handle_survives_logical_unknown_and_actual_issued_callback_updates_o
     handle.start().unwrap();
     handle.mark_external_issued();
     registry.close();
+    let replacement_observer = Arc::new(Recorder::default());
+    let replacement_registry = JobRegistry::new();
+    replacement_registry.set_observer(Some(replacement_observer.clone()));
     assert_eq!(registry.record(&id).unwrap().state, JobState::UnknownEffect);
     assert_eq!(
         registry.retirement_snapshot().physical_live_job_ids,

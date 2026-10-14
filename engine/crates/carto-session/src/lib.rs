@@ -1474,6 +1474,8 @@ pub struct Session {
     native_replacement_before_publication: Option<std::sync::Arc<std::sync::Barrier>>,
     #[cfg(test)]
     native_context_before_publication: Option<std::sync::Arc<std::sync::Barrier>>,
+    #[cfg(test)]
+    native_initial_package_before_issuance: Option<std::sync::Arc<std::sync::Barrier>>,
     terrain_assets: TerrainAssetStore,
     terrain_scene: Option<std::sync::Arc<terrain_render::TerrainSceneController>>,
     terrain_authoring: terrain::TerrainAuthoringState,
@@ -1538,6 +1540,8 @@ impl Session {
             native_replacement_before_publication: None,
             #[cfg(test)]
             native_context_before_publication: None,
+            #[cfg(test)]
+            native_initial_package_before_issuance: None,
             terrain_assets: TerrainAssetStore::default(),
             terrain_scene: None,
             terrain_authoring: terrain::TerrainAuthoringState::default(),
@@ -1630,15 +1634,22 @@ impl Session {
         // Candidate loading/validation happens before this call. Refusal keeps
         // the old document and admission active; successful retirement forbids
         // an already-prepared export from registering against the old session.
-        self.jobs.retire_if_quiescent()?;
-        if let Some(destination) = destination
-            && let Err(error) = replacement.save_package(destination)
-        {
-            // No old document was discarded and no queued/running job existed;
-            // restore its admission before reporting the failed initial save.
-            self.jobs.resume_after_failed_replacement();
-            return Err(error);
+        if let Some(destination) = destination {
+            self.jobs
+                .require_quiescent_except(self.initial_package_checkpoint_job_id().as_deref())?;
+            if !self.write_native_initial_package(&mut replacement, destination)? {
+                let saved = self.run_inline_staged(JobSpec::export("document.project.open_blank",JobRequest::default()), |_| {
+                    let contents = replacement.complete_package_write(replacement.snapshot_package_write()?.prepare()?)?;
+                    let stage=publication::PublicationStage::new(destination)?;
+                    let manifest=contents.write_contents(stage.candidate(),destination.exists().then_some(destination))?;
+                    Ok((stage,(contents,manifest)))
+                }, |(contents,manifest)|serde_json::json!({"manifest":manifest,"document_id":contents.project().document_id,"written_revision":contents.project().revision,"path":destination,"rollback_scope":"document-only"}), |_,_|{})?;
+                if let Started::New((contents, _)) = saved {
+                    replacement.record_package_write(&contents, destination.to_path_buf());
+                }
+            }
         }
+        self.jobs.retire_if_quiescent()?;
         let scene_observer = self.scene.observer();
         let hooks = self.jobs.host_hooks();
         let journal_root = self.job_journal_root.clone();
@@ -10649,9 +10660,9 @@ mod jobs;
 mod native_resources;
 pub use jobs::{
     Admission, JobAdmission, JobAdmissionEntry, JobAdmissionIdentity, JobAdmissionSnapshot,
-    JobEvent, JobHandle, JobHookRegistration, JobId, JobKind, JobObserver, JobOutput, JobProgress,
-    JobRecord, JobRegistry, JobRequest, JobRetirementSnapshot, JobSpec, JobState, JobTicket,
-    NativeJobHooks, Started,
+    JobEvent, JobHandle, JobHookPublication, JobHookRegistration, JobId, JobKind, JobObserver,
+    JobOutput, JobProgress, JobRecord, JobRegistry, JobRequest, JobRetirementSnapshot, JobSpec,
+    JobState, JobTicket, NativeJobHooks, Started,
 };
 pub use native_resources::*;
 

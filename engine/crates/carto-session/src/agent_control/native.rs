@@ -10,6 +10,7 @@ pub(super) struct NativeSaveCheckpoint {
     binding: serde_json::Value,
     destination: std::path::PathBuf,
     completed: std::sync::OnceLock<Outcome>,
+    pub(super) initial_package: bool,
 }
 impl NativeSaveCheckpoint {
     pub(super) fn mark_issued(&self) {
@@ -44,7 +45,7 @@ impl AgentNativeEffectProof {
                 scope: self.state.operation_id.clone(),
             };
         };
-        let issued = self.state.issued.load(Ordering::Acquire);
+        let issued = checkpoint.issued.load(Ordering::Acquire);
         let verified = result.as_ref().is_some_and(|result| {
             let document = result
                 .get("document_id")
@@ -224,12 +225,26 @@ impl Session {
         };
         let clock = self.history.revision_clock();
         let version = clock.version();
-        Ok(AgentNativeEffectProof {
+        let proof = AgentNativeEffectProof {
             control: control.clone(),
             state,
             clock,
             version,
-        })
+        };
+        if prepared.request.operation_id == "document.project.open_blank"
+            && let Some(path) = prepared
+                .request
+                .arguments
+                .get("package_path")
+                .and_then(serde_json::Value::as_str)
+        {
+            self.prepare_native_initial_package_checkpoint(
+                &proof,
+                effect_key,
+                std::path::Path::new(path),
+            )?;
+        }
+        Ok(proof)
     }
     /// Native callback checkpoint. Both job publication and startup are run
     /// owned before observers, and happen off MainActor before final issuance.
@@ -373,9 +388,206 @@ impl Session {
             binding,
             destination: destination.to_path_buf(),
             completed: std::sync::OnceLock::new(),
+            initial_package: false,
         });
         let _ = proof.state.checkpoint.set(checkpoint);
         NativeSaveEffectPreparation::Prepared(proof)
+    }
+
+    fn prepare_native_initial_package_checkpoint(
+        &mut self,
+        proof: &AgentNativeEffectProof,
+        effect_key: &str,
+        destination: &std::path::Path,
+    ) -> Result<(), Outcome> {
+        if let Some(checkpoint) = proof.state.checkpoint.get() {
+            if checkpoint.initial_package && checkpoint.destination == destination {
+                return Ok(());
+            }
+            return Err(Outcome::Denied {
+                reason_code: "host.native_checkpoint_binding_mismatch".into(),
+                scope: proof.state.operation_id.clone(),
+            });
+        }
+        let normalized: serde_json::Value =
+            serde_json::from_str(&proof.state.request).expect("normalized native request");
+        let key = normalized
+            .get("idempotency_key")
+            .and_then(serde_json::Value::as_str)
+            .expect("keyed native request");
+        let mut hash = Sha256::new();
+        hash.update(key.len().to_le_bytes());
+        hash.update(key);
+        hash.update(effect_key.len().to_le_bytes());
+        hash.update(effect_key);
+        let binding = serde_json::json!({"document_id":proof.control.document_id,"revision":proof.version.revision,"request":normalized,"destination":destination});
+        let request = crate::JobRequest {
+            idempotency_key: Some(format!("native-initial-package:{:x}", hash.finalize())),
+            label: Some("Initial native package output".into()),
+        };
+        let job = match self.jobs.register_for_agent(
+            crate::JobSpec::export_to("document.project.open_blank", destination, request)
+                .run_inline(),
+            &proof.control,
+        ) {
+            Ok(crate::JobTicket::New(job)) => job,
+            Ok(crate::JobTicket::Existing(record)) => {
+                if record
+                    .result
+                    .as_ref()
+                    .and_then(|value| value.get("native_binding"))
+                    != Some(&binding)
+                {
+                    return Err(Outcome::Denied {
+                        reason_code: "host.native_checkpoint_binding_mismatch".into(),
+                        scope: proof.state.operation_id.clone(),
+                    });
+                }
+                return Err(Outcome::Failed {
+                    message: format!(
+                        "Initial package job {} is already {}; inspect its original output and recorded result before using a new operation key",
+                        record.id.as_str(),
+                        record.state.as_str()
+                    ),
+                });
+            }
+            Err(error) => {
+                return Err(Outcome::Failed {
+                    message: error.to_string(),
+                });
+            }
+        };
+        job.start().map_err(|error| Outcome::Failed {
+            message: error.to_string(),
+        })?;
+        job.record_native_prepared(
+            vec![crate::JobOutput {
+                path: destination.to_path_buf(),
+                published: false,
+            }],
+            binding.clone(),
+        );
+        let checkpoint = Arc::new(NativeSaveCheckpoint {
+            issued: job.external_issued_flag(),
+            job: Mutex::new(Some(job)),
+            binding,
+            destination: destination.to_path_buf(),
+            completed: std::sync::OnceLock::new(),
+            initial_package: true,
+        });
+        let _ = proof.state.checkpoint.set(checkpoint);
+        Ok(())
+    }
+
+    pub(crate) fn initial_package_checkpoint_job_id(&self) -> Option<String> {
+        let checkpoint = self
+            .active_native_document_effect
+            .as_ref()?
+            .state
+            .checkpoint
+            .get()?;
+        if !checkpoint.initial_package {
+            return None;
+        }
+        checkpoint
+            .job
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|job| job.id().to_string())
+    }
+
+    /// The already-admitted native effect owns its staged file checkpoint. Close
+    /// and newer manual state still win until the final owned issuance mark.
+    pub(crate) fn write_native_initial_package(
+        &mut self,
+        replacement: &mut Session,
+        destination: &std::path::Path,
+    ) -> Result<bool, SessionError> {
+        let Some(proof) = self.active_native_document_effect.clone() else {
+            return Ok(false);
+        };
+        let Some(checkpoint) = proof
+            .state
+            .checkpoint
+            .get()
+            .filter(|checkpoint| checkpoint.initial_package)
+            .cloned()
+        else {
+            return Ok(false);
+        };
+        if checkpoint.destination != destination {
+            return Err(SessionError::Other(
+                "Initial package destination differs from its exact checkpoint".into(),
+            ));
+        }
+        let job = checkpoint
+            .job
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .ok_or_else(|| {
+                SessionError::Other("Initial package checkpoint already consumed".into())
+            })?;
+        let prepared = (|| {
+            let contents = replacement
+                .complete_package_write(replacement.snapshot_package_write()?.prepare()?)?;
+            let stage = crate::publication::PublicationStage::new(destination)?;
+            let original = destination.exists().then_some(destination);
+            let manifest = contents.write_contents(stage.candidate(), original)?;
+            Ok::<_, SessionError>((contents, stage, manifest))
+        })();
+        let (contents, mut stage, manifest) = match prepared {
+            Ok(value) => value,
+            Err(error) => {
+                return job.finish::<bool>(
+                    Err(error),
+                    vec![],
+                    Some(serde_json::json!({"native_binding":checkpoint.binding})),
+                );
+            }
+        };
+        #[cfg(test)]
+        if let Some(gate) = self.native_initial_package_before_issuance.take() {
+            gate.wait();
+            gate.wait();
+        }
+        let publication = proof.control.epoch.publication();
+        if let Err(refusal) = self.probe_native_effect(&proof, proof.operation_id()) {
+            drop(publication);
+            return job.finish::<bool>(
+                Err(SessionError::Other(
+                    refusal.outcome(proof.operation_id()).to_json(),
+                )),
+                vec![],
+                Some(serde_json::json!({"native_binding":checkpoint.binding})),
+            );
+        }
+        stage.mark_issued();
+        job.mark_external_issued();
+        drop(publication);
+        job.record_external_issued(stage.outputs(), Some(stage.recovery_directory()));
+        match stage.publish() {
+            Ok(()) => {
+                replacement.record_package_write(&contents, stage.destination().to_path_buf());
+                let outcome = Outcome::Success { revision:contents.project().revision, result:serde_json::json!({"manifest":manifest,"document_id":contents.project().document_id,"written_revision":contents.project().revision,"path":stage.destination(),"rollback_scope":"document-only"}), summary:"Initial package output published; final document replacement remains separately validated".into() };
+                let _ = checkpoint.completed.set(outcome.clone());
+                job.finish(Ok(true),stage.outputs(),Some(serde_json::json!({"native_binding":checkpoint.binding,"native_outcome":outcome})))
+            }
+            Err(failure) if failure.published => {
+                let message = format!(
+                    "Initial native package has an unknown external effect: {}; inspect outputs/recovery before another operation key",
+                    failure.error
+                );
+                job.finish_unknown(message.clone(), stage.outputs(), failure.recovery_directory);
+                Err(SessionError::Other(message))
+            }
+            Err(failure) => job.finish::<bool>(
+                Err(failure.error),
+                stage.outputs(),
+                Some(serde_json::json!({"native_binding":checkpoint.binding})),
+            ),
+        }
     }
 
     /// Apply only the exact issued native document effect. This is host-only;
@@ -383,6 +595,32 @@ impl Session {
     /// The real handler remains shared with CLI/registry dispatch. Actual native
     /// issuance already owns its authority, even if Stop follows that checkpoint.
     pub fn apply_native_document_effect(
+        &mut self,
+        proof: &AgentNativeEffectProof,
+        revert_path: Option<&str>,
+    ) -> Outcome {
+        let outcome = self.apply_native_document_effect_inner(proof, revert_path);
+        // Busy/stale/closed preflight can fail before taking the prepared file
+        // owner. Its absence is proven: no publication issuance mark occurred.
+        if let Some(checkpoint) = proof
+            .state
+            .checkpoint
+            .get()
+            .filter(|checkpoint| checkpoint.initial_package)
+            && !checkpoint.issued.load(Ordering::Acquire)
+        {
+            let job = checkpoint
+                .job
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            if let Some(job) = job {
+                let _=job.finish::<()>(Err(SessionError::Other(outcome.to_json())),vec![],Some(serde_json::json!({"native_binding":checkpoint.binding,"native_outcome":outcome})));
+            }
+        }
+        outcome
+    }
+    fn apply_native_document_effect_inner(
         &mut self,
         proof: &AgentNativeEffectProof,
         revert_path: Option<&str>,
@@ -985,6 +1223,211 @@ mod tests {
         );
         assert_eq!(session.jobs.list().len(), 1);
     }
+    #[test]
+    fn native_save_actual_callback_after_registry_close_reaches_original_observer_and_journal() {
+        #[derive(Default)]
+        struct Observer(Mutex<Vec<crate::JobEvent>>);
+        impl crate::JobObserver for Observer {
+            fn job_event(&self, event: &crate::JobEvent) {
+                self.0.lock().unwrap().push(event.clone());
+            }
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("actual.bcarto");
+        let mut session = Session::new("Actual closed save");
+        let project = session.project_json().unwrap();
+        session.set_job_journal_directory(Some(directory.path().join("journal")));
+        let original_observer = Arc::new(Observer::default());
+        session.set_job_observer(Some(original_observer.clone()));
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let request = save_request(&session, "actual-closed-save");
+        let NativeSaveEffectPreparation::Prepared(proof) =
+            session.prepare_native_save_effect(&control, request, "save", &output)
+        else {
+            panic!("prepared actual save")
+        };
+        assert_eq!(proof.claim(), NativeEffectAdmission::Issued);
+        let prepared = session
+            .snapshot_package_write_for_native_effect(&proof)
+            .unwrap()
+            .prepare()
+            .unwrap();
+        let contents = session.complete_package_write(prepared).unwrap();
+        let registry = session.jobs();
+        let id = registry.list()[0].id.to_string();
+        registry.close();
+        let replacement = Session::new("Independent replacement");
+        let replacement_observer = Arc::new(Observer::default());
+        replacement.set_job_observer(Some(replacement_observer.clone()));
+        assert_eq!(
+            registry.record(&id).unwrap().state,
+            crate::JobState::UnknownEffect
+        );
+        contents.write_contents(&output, None).unwrap();
+        let actual = json!({"saved":true,"path":output,"document_id":contents.project().document_id,"written_revision":contents.project().revision.to_string()});
+        assert!(
+            matches!(proof.finish_native_save(Some(actual.clone()),None),Outcome::Success{result,..} if result == actual)
+        );
+        assert_eq!(
+            registry.record(&id).unwrap().state,
+            crate::JobState::Completed
+        );
+        assert!(
+            original_observer
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|event| event.job.id.as_str() == id
+                    && event.job.state == crate::JobState::Completed)
+        );
+        assert!(replacement_observer.0.lock().unwrap().is_empty());
+        assert!(
+            registry
+                .retirement_snapshot()
+                .physical_live_job_ids
+                .is_empty()
+        );
+        drop(session);
+        let mut reopened = Session::new("Read durable callback");
+        reopened.load_project_json(&project).unwrap();
+        reopened.set_job_journal_directory(Some(directory.path().join("journal")));
+        let current = reopened
+            .begin_agent_run(&reopened.document_id().to_string())
+            .unwrap();
+        assert!(
+            matches!(reopened.prepare_native_save_effect(&current,save_request(&reopened,"actual-closed-save"),"save",&output),NativeSaveEffectPreparation::Existing(Outcome::Success{result,..}) if result == actual)
+        );
+    }
+
+    #[test]
+    fn initial_native_package_close_before_issuance_keeps_old_document_and_no_public_file() {
+        let mut session = Session::new("Keep original");
+        let before = session.project_json().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let destination = directory.path().join("never.bcarto");
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let mut request = InvokeRequest {
+            expected_revision: Some(session.revision()),
+            idempotency_key: Some("closed-initial-package".into()),
+            ..InvokeRequest::new(
+                "document.project.open_blank",
+                json!({"name":"Candidate","package_path":destination}),
+            )
+        };
+        let prepared = session.prepare_native_host_request_controlled(&control, request.clone());
+        if let Outcome::NeedsApproval { approval_id, .. } = prepared.outcome {
+            session
+                .grant_agent_approval(&control, &approval_id)
+                .unwrap();
+            request.approval_id = Some(approval_id);
+        }
+        let proof = session
+            .prepare_native_effect(&control, request, "primary")
+            .unwrap();
+        assert_eq!(proof.claim(), NativeEffectAdmission::Issued);
+        let registry = session.jobs();
+        let gate = Arc::new(Barrier::new(2));
+        session.native_initial_package_before_issuance = Some(gate.clone());
+        let worker = std::thread::spawn(move || {
+            let outcome = session.apply_native_document_effect(&proof, None);
+            (session, outcome)
+        });
+        gate.wait();
+        control.invalidate_document();
+        gate.wait();
+        let (session, outcome) = worker.join().unwrap();
+        assert!(matches!(
+            outcome,
+            Outcome::Failed { .. } | Outcome::Denied { .. }
+        ));
+        assert_eq!(session.project_json().unwrap(), before);
+        assert!(!destination.exists());
+        let record = &registry.list()[0];
+        assert!(!record.outputs.iter().any(|output| output.published));
+        assert!(
+            registry
+                .retirement_snapshot()
+                .physical_live_job_ids
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn initial_native_package_is_known_when_close_wins_only_final_document_replacement() {
+        let mut session = Session::new("Keep original after actual output");
+        let before = session.project_json().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let destination = directory.path().join("actual.bcarto");
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let mut request = InvokeRequest {
+            expected_revision: Some(session.revision()),
+            idempotency_key: Some("known-initial-package".into()),
+            ..InvokeRequest::new(
+                "document.project.open_blank",
+                json!({"name":"Actual candidate","package_path":destination}),
+            )
+        };
+        let prepared = session.prepare_native_host_request_controlled(&control, request.clone());
+        if let Outcome::NeedsApproval { approval_id, .. } = prepared.outcome {
+            session
+                .grant_agent_approval(&control, &approval_id)
+                .unwrap();
+            request.approval_id = Some(approval_id);
+        }
+        let proof = session
+            .prepare_native_effect(&control, request, "primary")
+            .unwrap();
+        assert_eq!(proof.claim(), NativeEffectAdmission::Issued);
+        control.stop(); // This original native action and its file owner already issued.
+        let registry = session.jobs();
+        let gate = Arc::new(Barrier::new(2));
+        session.native_replacement_before_publication = Some(gate.clone());
+        let worker = std::thread::spawn(move || {
+            let outcome = session.apply_native_document_effect(&proof, None);
+            (session, outcome)
+        });
+        gate.wait();
+        control.invalidate_document();
+        gate.wait();
+        let (session, outcome) = worker.join().unwrap();
+        assert!(matches!(
+            outcome,
+            Outcome::Failed { .. } | Outcome::Denied { .. }
+        ));
+        assert_eq!(session.project_json().unwrap(), before);
+        assert_eq!(
+            Session::open_package(&destination)
+                .unwrap()
+                .document_info()
+                .name,
+            "Actual candidate"
+        );
+        let record = &registry.list()[0];
+        assert_eq!(record.state, crate::JobState::Completed);
+        assert!(record.outputs[0].published);
+        assert!(
+            record
+                .result
+                .as_ref()
+                .unwrap()
+                .get("native_binding")
+                .is_some()
+        );
+        assert!(
+            registry
+                .retirement_snapshot()
+                .physical_live_job_ids
+                .is_empty()
+        );
+    }
+
     #[test]
     fn native_save_unknown_checkpoint_survives_restart_and_never_mints_another_effect() {
         let directory = tempfile::tempdir().unwrap();

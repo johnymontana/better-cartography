@@ -170,7 +170,11 @@ final class DocumentNativeHostAdapter {
                 return .engineOutcome(text)
             case "document.project.open_blank":
                 guard decision == .discardUnsavedWork else { return .denied(reason: "host.unsaved_decision_required") }
-                guard let issuance, issuance.beginEffect() else { return .cancelled }
+                guard let issuance else { return .cancelled }
+                guard issuance.beginEffect() else {
+                    if request.arguments["package_path"]?.stringValue != nil { return .engineOutcome(await issuance.finishSave(result:nil,diagnostic:"Stop prevented initial package issuance")) }
+                    return .cancelled
+                }
                 let text = try await issuance.applyDocumentEffect()
                 switch Outcome.decode(text) {
                 case .success(_, let result, let summary):

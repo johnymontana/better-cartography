@@ -705,9 +705,8 @@ fn native_registration_retains_prior_registry_and_close_never_waits_for_entered_
     let project = engine.project_json().unwrap();
     engine.load_project_json(project.clone()).unwrap();
     let before_close = receipt.job_retirement_snapshots();
-    assert_eq!(before_close.len(), 2);
-    assert_eq!(before_close[0].registry_id, first);
-    assert_ne!(before_close[1].registry_id, first);
+    assert_eq!(before_close.len(), 1);
+    assert_ne!(before_close[0].registry_id, first);
     let (entered, reached) = mpsc::channel();
     let (release, gate) = mpsc::channel();
     let worker_engine = engine.clone();
@@ -735,7 +734,7 @@ fn native_registration_retains_prior_registry_and_close_never_waits_for_entered_
     );
     assert_eq!(
         receipt.job_retirement_snapshots().len(),
-        2,
+        1,
         "retired receipt cannot follow late equal-UUID replacement"
     );
     assert!(receipt.clear_hooks());
@@ -750,4 +749,27 @@ fn native_registration_retains_prior_registry_and_close_never_waits_for_entered_
     let fresh = engine.attach_job_registration(None, None);
     assert_ne!(fresh.job_admission_snapshot().registry_id, first);
     assert_eq!(fresh.job_retirement_snapshots().len(), 1);
+}
+
+#[test]
+fn native_registration_metadata_stays_bounded_across_many_same_uuid_and_new_replacements() {
+    let engine = Engine::new();
+    let receipt = engine.attach_job_registration(Some(Arc::new(Recorder::default())), None);
+    let project = engine.project_json().unwrap();
+    for index in 0..48 {
+        if index % 2 == 0 {
+            engine.load_project_json(project.clone()).unwrap();
+        } else {
+            engine.new_project(format!("Replacement {index}")).unwrap();
+        }
+        let snapshots = receipt.job_retirement_snapshots();
+        assert_eq!(
+            snapshots.len(),
+            1,
+            "quiescent old metadata must not accumulate"
+        );
+        assert!(snapshots[0].settled && snapshots[0].physical_live_job_ids.is_empty());
+    }
+    receipt.retire();
+    assert!(receipt.clear_hooks());
 }

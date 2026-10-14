@@ -642,7 +642,7 @@ pub fn fit_view_extent(extent: ViewExtent, width: f64, height: f64) -> ViewExten
 
 #[derive(uniffi::Object)]
 pub struct Engine {
-    session: Mutex<Session>,
+    session: std::sync::Arc<Mutex<Session>>,
     /// What `set_scene_observer` set, for the sessions of projects opened
     /// later.
     observer: Mutex<Option<carto_session::SceneObserver>>,
@@ -738,18 +738,23 @@ impl Engine {
         f: impl FnOnce(&mut Session) -> T,
     ) -> T {
         let previous_registry = s.jobs();
+        let previous_lifecycle = s.agent_document_control();
         let result = f(&mut s);
         let current_registry = s.jobs();
+        let lifecycle = s.agent_document_control();
         if !std::sync::Arc::ptr_eq(&previous_registry, &current_registry) {
             // Every replacement route, including shared JSON adapters and
             // same-UUID Revert, invalidates old frame completion and recovery.
             // A rejected replacement keeps both the registry and receipt.
             self.begin_native_frame();
-            self.jobs.set(current_registry);
+        }
+        if !std::sync::Arc::ptr_eq(&previous_registry, &current_registry)
+            || !previous_lifecycle.same_document(&lifecycle)
+        {
+            self.jobs.set(current_registry, lifecycle.clone());
         }
         // All replacement routes and identity adoption update this tiny native
         // close mirror before releasing Session; callers never select a session.
-        let lifecycle = s.agent_document_control();
         let mut mirror = self
             .native_document
             .lock()
@@ -840,7 +845,7 @@ impl Engine {
         let jobs = session.jobs();
         let native_document = session.agent_document_control();
         std::sync::Arc::new(Engine {
-            session: Mutex::new(session),
+            session: std::sync::Arc::new(Mutex::new(session)),
             observer: Mutex::new(None),
             change_observer: Mutex::new(None),
             jobs: jobs::CurrentRegistry::new(jobs),
