@@ -49,12 +49,18 @@ is still rejected by the runner.
 The draft compiles against accepted CI12's frozen generated CartoEngine package
 (tested merge `d035b258f6571b54daca828ed33a10fb33f92d86`, tree
 `5f9444c335d87ae4d9f9d83ea25f8f506888b4ff`) and the published Runner prerequisite.
-Focused Xcode verification passed **19 tests**: 11 native/presentation tests and
-8 provider/history/SDK continuation tests. First-run harness corrections retained
+Full Xcode verification at `327ee9ca` passed **174 native tests and 382 Agent
+tests** using the frozen accepted package. The final focused rerun passed **21
+tests**: 13 native/presentation tests and 8 provider/history/SDK continuation
+tests, including queued progress/approval after Stop and an actual paused-question
+revised-goal transition. First-run harness corrections retained
 the actual nonstreaming SDK stage path and filtered separate correlation records
 from engine outcomes. The selected test suites actually ran; no zero-test pass is
-claimed. Broad Swift verification and final guard/observer integration remain
-pending.
+claimed. Local-only, deployment-target and diff guards pass. The Runner directory
+inventory patch is identical to the prerequisite owner's pending patch and will be
+deduplicated on integration. Final invocation-guard/observer integration remains
+pending. Logs: `/private/tmp/carto-45-full.log` and
+`/private/tmp/carto-45-focused-7.log`.
 Presentation tests cover cumulative text, separate turns, verified stale outcomes,
 operation keys, duplicate document names, same-UUID invalidation, native-only
 continuations, bounded rows/text and truthful incomplete-effect summaries.

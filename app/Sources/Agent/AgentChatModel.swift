@@ -66,6 +66,7 @@ final class AgentChatModel {
     @ObservationIgnored private var boundIncarnation: UUID?
     @ObservationIgnored private var streamingRowID: UUID?
     @ObservationIgnored private var closed = false
+    @ObservationIgnored private var transitioning = false
 
     init(backend: any AgentChatBackend) {
         self.backend = backend
@@ -76,7 +77,7 @@ final class AgentChatModel {
     var canSend: Bool { !closed && !busy && !hasInFlightEffect && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var canStop: Bool { busy && !stopping }
     var canContinueNative: Bool { nativeInput != nil && stage == .waitingForInput && !stopping }
-    var canSteer: Bool { busy && !stopping && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canSteer: Bool { busy && !stopping && !transitioning && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     func reload(conversationID selected: UUID? = nil) {
         guard !busy, !closed else { return }
@@ -165,7 +166,8 @@ final class AgentChatModel {
         guard canSteer, let runner else { return }
         let goal = composer.trimmingCharacters(in: .whitespacesAndNewlines); composer = ""
         append(.init(kind: .user, text: "Revise goal: \(goal)"))
-        perform { try await runner.steer(goal: goal) }
+        transitioning = true
+        perform(transition: true) { try await runner.steer(goal: goal) }
     }
     func answer(_ text: String? = nil) {
         let answer = (text ?? composer).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -174,12 +176,12 @@ final class AgentChatModel {
         perform { try await runner.answer(answer) }
     }
     func allow() {
-        guard let approval, case .needsApproval(let id, _, _) = approval.outcome, let runner else { return }
+        guard !stopping, stage == .waitingForApproval, let approval, case .needsApproval(let id, _, _) = approval.outcome, let runner else { return }
         self.approval = nil
         perform { try await runner.approve(approvalID: id) }
     }
     func deny() {
-        guard approval != nil, let runner else { return }
+        guard !stopping, stage == .waitingForApproval, approval != nil, let runner else { return }
         approval = nil
         perform { try await runner.denyApproval() }
     }
@@ -191,11 +193,21 @@ final class AgentChatModel {
             perform { try await runner.resumeHostInputAsync(handler: handler) }
         } catch { unavailable = Self.errorText(error) }
     }
-    private func perform(_ work: @escaping @MainActor () async throws -> Void) {
+    private func perform(transition: Bool = false, _ work: @escaping @MainActor () async throws -> Void) {
         let session = sessionID
         actionTask = Task { [weak self] in
-            do { try await work() }
-            catch { guard let self, session == self.sessionID else { return }; self.unavailable = Self.errorText(error) }
+            do {
+                try await work()
+                if transition, let self, session == self.sessionID { self.transitioning = false }
+            } catch {
+                guard let self, session == self.sessionID else { return }
+                if transition {
+                    self.transitioning = false; self.busy = false
+                    self.stage = self.stopping || error is CancellationError ? .cancelled : .failed
+                    self.stopping = false; self.activity = Self.stageText(self.stage)
+                }
+                self.unavailable = error is CancellationError ? nil : Self.errorText(error)
+            }
         }
     }
 
@@ -203,7 +215,7 @@ final class AgentChatModel {
     /// Stop remains core-owned; this prevents stale UI callbacks adopting a new map.
     func invalidate(closing: Bool = false) {
         runner?.stop(); detachRunner(); sessionID = UUID(); closed = closing
-        busy = false; stopping = false; currentRunID = nil; question = nil; approval = nil; nativeInput = nil
+        busy = false; stopping = false; transitioning = false; currentRunID = nil; question = nil; approval = nil; nativeInput = nil
         hasInFlightEffect = false; conversationID = nil; rows = []; recoveryRuns = []; stage = .idle
         modelName = "Selected local profile"; unavailable = nil
         activity = closing ? "Map closed" : "Map replaced; start a fresh run for the current map"
@@ -217,17 +229,17 @@ final class AgentChatModel {
         guard !closed else { return }
         guard backend.documentID == boundDocumentID, backend.incarnation == boundIncarnation else { invalidate(); return }
         guard event.documentID == boundDocumentID else { return }
-        if case .stage(.preparing) = event.value { currentRunID = event.runID; streamingRowID = nil }
+        if case .stage(.preparing) = event.value, currentRunID != event.runID { currentRunID = event.runID; streamingRowID = nil }
         if currentRunID == nil { currentRunID = event.runID }
         guard currentRunID == event.runID else { return }
         switch event.value {
         case .stage(let value):
-            stage = value; activity = Self.stageText(value)
+            if !stopping { stage = value; activity = Self.stageText(value) }
             if [.planning, .inspecting, .preparing, .committing, .observing, .waitingForInput, .waitingForApproval, .cancelling].contains(value) { busy = true }
-        case .loading(let value): activity = Self.loadingText(value)
+        case .loading(let value): if !stopping { activity = Self.loadingText(value) }
         case .model(let identity): modelName = identity.reference.repo
         case .generation(let value):
-            activity = Self.generationText(value)
+            if !stopping { activity = Self.generationText(value) }
             if case .waitingForFirstOutput = value { streamingRowID = nil }
         case .modelText(let text):
             if let streamingRowID, let index = rows.firstIndex(where: { $0.id == streamingRowID }) {
@@ -240,16 +252,17 @@ final class AgentChatModel {
         case .correlated: break
         case .verified(let completion):
             append(.init(kind: .verified, text: Self.outcomeText(completion), runID: event.runID, operationKey: completion.key.description))
-            if case .needsInput = completion.outcome, backend.hasNativeRequest(completion) { nativeInput = completion }
+            if !stopping, case .needsInput = completion.outcome, backend.hasNativeRequest(completion) { nativeInput = completion }
         case .job(let job):
             activity = "\(job.label): \(job.state)"
             if let progress = job.progress { activity += " · \(progress.stage): \(progress.done)\(progress.total.map { " of \($0)" } ?? "")" }
         case .compacted: append(.init(kind: .status, text: "Earlier context summarized; recorded changes remain in history.", runID: event.runID))
-        case .question(let pending): if nativeInput == nil { question = pending }
-        case .approval(let completion): approval = completion
+        case .question(let pending): if !stopping, nativeInput == nil { question = pending }
+        case .approval(let completion): if !stopping { approval = completion }
         case .limits: break
         case .ended(let summary):
-            stage = summary.stage; activity = Self.stageText(summary.stage); busy = false; stopping = false
+            stage = summary.stage; activity = transitioning ? "Finishing the previous run for the revised goal" : Self.stageText(summary.stage)
+            busy = transitioning; if !transitioning { stopping = false }
             hasInFlightEffect = summary.hasInFlightEffect; question = nil; approval = nil; nativeInput = nil
             append(.init(kind: .status, text: summary.message + (summary.hasInFlightEffect ? " An issued effect is still in flight; inspect its actual result before retrying." : ""), runID: event.runID))
             refreshConversationList()

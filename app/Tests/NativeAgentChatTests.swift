@@ -118,6 +118,22 @@ struct NativeAgentChatTests {
         #expect(store.recentEvents(conversationID: conversation).filter { $0.kind == .toolResult && $0.capabilityID == "layer.tree.list" }.count == 10)
     }
 
+    @Test func revisedGoalUsesTheSameActualRunnerAfterQuiescingAPausedQuestion() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let document = MapDocument(); defer { document.close() }
+        let model = try await model(document: document, root: root, script: [
+            FakeTurn(steps: [.toolCall(name: "ask_user", argumentsJSON: #"{"question":"Which layer?","options":[]}"#)]),
+            FakeTurn(steps: [.text("The explicit revised goal completed.")])
+        ])
+        model.composer = "Choose a layer"; model.send()
+        try await eventually { model.question != nil }
+        model.composer = "Use my revised goal"; model.steer()
+        try await eventually { !model.busy }
+        #expect(model.stage == .completed && model.question == nil)
+        #expect(model.rows.contains { $0.kind == .user && $0.text == "Revise goal: Use my revised goal" })
+        #expect(model.rows.contains { $0.kind == .generated && $0.text.contains("explicit revised goal") })
+    }
+
     @Test func sameUUIDReadRefreshesActualNativeHostAndChat() throws {
         let document = MapDocument(); defer { document.close() }
         let original = try document.nativeAgentHost(); let id = document.engine.documentId()

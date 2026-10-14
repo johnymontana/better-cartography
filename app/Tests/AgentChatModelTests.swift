@@ -27,6 +27,19 @@ struct AgentChatModelTests {
         #expect(model.unavailable == nil && model.activity == "Stopped before inference")
     }
 
+    @Test func queuedProgressCannotVisuallyUndoStopOrRestoreAnOldApproval() {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
+        func send(_ value: AgentRunEvent.Value) { model.consume(.init(runID: run, documentID: backend.documentID, revision: 0, value: value)) }
+        send(.stage(.planning)); model.stop()
+        send(.stage(.preparing)); send(.loading(.loadingWeights)); send(.generation(.streaming))
+        let old = AgentToolCompletion(key: .init(runID: run, index: 1), operationID: "document.package.save", arguments: .object([:]), expectedRevision: 0,
+                                      outcome: .needsApproval(approvalID: "expired", effect: "external", scope: "saved file"))
+        send(.approval(old))
+        #expect(model.stage == .cancelling && model.stopping && model.approval == nil)
+        send(.ended(.init(goal: "Save", stage: .cancelled, toolCompletions: [], message: "Stopped", finalRevision: 0)))
+        #expect(model.stage == .cancelled && !model.busy)
+    }
+
     @Test func cumulativeStreamingAndSeparateTurnsNeverBecomeVerifiedEffects() {
         let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
         func send(_ value: AgentRunEvent.Value) { model.consume(.init(runID: run, documentID: backend.documentID, revision: 4, value: value)) }
