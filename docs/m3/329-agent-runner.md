@@ -165,6 +165,17 @@ and **342 agent tests** (86.245 seconds for the agent suite), **TEST SUCCEEDED**
 
 ## Acceptance still required
 
+Subsequent static source now retains a Stop generation across goal/model handoff
+and atomically compares it while installing a fresh preparation admission. Public
+explicit start captures its generation before entering the actor. Two drafted
+gated native-callback regressions cover Stop while steer/model-switch awaits the
+old issued callback, with no replacement inference/commit and a later explicit
+start still permitted. Terminal summaries expose the actual distinct SDK tool-call
+budget counter, rather than inferring it from completion count. These corrections
+await their focused/full Swift verification with the current bindings.
+
+The local-only guard now scans Runner, with no installer/network exceptions.
+
 The #44 engine cancellation/revision commit guard, edit-storm/late-commit integration
 regressions, actual renderer interruption, and native/headless client wiring must be
 completed before #329 closes. Swift admission and job cancellation are insufficient

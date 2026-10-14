@@ -13,6 +13,10 @@ public actor AgentRunner {
     private nonisolated let broadcaster = Broadcaster<AgentRunEvent>()
     private nonisolated let activeMonitor = Mutex<AgentRunMonitor?>(nil)
     private nonisolated let activePreparation = Mutex<PreparationAdmission?>(nil)
+    /// Stop and installation of a fresh preparation share this lock. Transitions
+    /// retain their original generation across awaits; explicit starts capture a
+    /// new one before crossing the actor hop. No host call runs under this lock.
+    private nonisolated let stopGeneration = Mutex<UInt64>(0)
     private let host: any AgentRunHost
     private let coordinator: ResourceCoordinator
     private let store: ConversationStore
@@ -95,8 +99,11 @@ public actor AgentRunner {
     /// Immediate cancellation admission; it never waits for the actor or a model load.
     /// Effects already inside the engine remain in-flight until their real answer.
     public nonisolated func stop() {
-        activePreparation.withLock { $0 }?.stop()
-        let monitor = activeMonitor.withLock({ $0 })
+        let (preparation, monitor) = stopGeneration.withLock { generation in
+            generation &+= 1
+            return (activePreparation.withLock { $0 }, activeMonitor.withLock { $0 })
+        }
+        preparation?.stop()
         monitor?.stop(reason: "Stopped by the user.")
         host.revokeNativePermissions()
         guard let monitor else { return }
@@ -104,13 +111,16 @@ public actor AgentRunner {
     }
 
     @discardableResult
-    public func start(goal: String, profile: ModelProfile, phase: ToolPhase = .documentData,
+    public nonisolated func start(goal: String, profile: ModelProfile, phase: ToolPhase = .documentData,
                       limits: AgentRunLimits? = nil, history: Transcript? = nil) async throws -> UUID {
-        try await begin(goal: goal, profile: profile, phase: phase, limits: limits, history: history, userAuthoredGoal: true)
+        let generation = stopGeneration.withLock { $0 }
+        return try await begin(goal: goal, profile: profile, phase: phase, limits: limits, history: history,
+                               userAuthoredGoal: true, expectedStopGeneration: generation)
     }
 
     private func begin(goal: String, profile: ModelProfile, phase: ToolPhase = .documentData,
-                       limits: AgentRunLimits? = nil, history: Transcript? = nil, userAuthoredGoal: Bool) async throws -> UUID {
+                       limits: AgentRunLimits? = nil, history: Transcript? = nil, userAuthoredGoal: Bool,
+                       expectedStopGeneration: UInt64) async throws -> UUID {
         guard context == nil && !starting else { throw AgentRunnerError.busy }
         guard !store.runs(conversationID: conversationID).contains(where: { run in
             run.state != .running && store.effects(runID: run.id).contains {
@@ -119,9 +129,14 @@ public actor AgentRunner {
         }) else { throw AgentRunnerError.recoveryRequiresInspection }
         let limits = limits ?? profile.runLimits ?? AgentRunLimits()
         guard limits.isValid else { throw AgentRunnerError.invalidLimits }
-        starting = true
         let preparation = PreparationAdmission()
-        activePreparation.withLock { $0 = preparation }
+        let admitted = stopGeneration.withLock { generation in
+            guard generation == expectedStopGeneration else { return false }
+            activePreparation.withLock { $0 = preparation }
+            return true
+        }
+        guard admitted else { throw CancellationError() }
+        starting = true
         lifecycleStage = .preparing
         defer { starting = false; activePreparation.withLock { $0 = nil } }
         let host = host
@@ -213,11 +228,11 @@ public actor AgentRunner {
         do {
             try store.endRun(id, state: storedState, finalRevision: revision, transcript: nil)
             summary = AgentRunSummary(goal: goal, stage: stage, toolCompletions: [], message: message,
-                                      finalRevision: revision, hasInFlightEffect: false, jobs: [])
+                                      finalRevision: revision, hasInFlightEffect: false, jobs: [], toolCalls: snapshot.calls)
         } catch {
             summary = AgentRunSummary(goal: goal, stage: .failed, toolCompletions: [],
                                       message: "\(message) Conversation persistence failed: \(error)",
-                                      finalRevision: revision, hasInFlightEffect: false, jobs: [])
+                                      finalRevision: revision, hasInFlightEffect: false, jobs: [], toolCalls: snapshot.calls)
         }
         lastSummary = summary
         lifecycleStage = summary.stage
@@ -230,6 +245,7 @@ public actor AgentRunner {
     /// Clarification interrupts incompatible preparation, then starts a new run
     /// retaining the conversation. A stopped operation-key lease is never revived.
     public func steer(goal: String) async throws {
+        let generation = stopGeneration.withLock { $0 }
         guard let current = context else { throw AgentRunnerError.noRun }
         current.monitor.stop(reason: "The user changed the goal; preparation was interrupted.")
         host.revokeNativePermissions()
@@ -243,14 +259,16 @@ public actor AgentRunner {
         let profile = current.profile
         let limits = current.limits
         if context != nil { await finish(stage: .cancelled, message: "Interrupted for the revised goal.") }
-        _ = try await start(goal: goal, profile: profile, phase: current.phase, limits: limits,
-                      history: store.run(current.id)?.transcript ?? current.transcript)
+        _ = try await begin(goal: goal, profile: profile, phase: current.phase, limits: limits,
+                      history: store.run(current.id)?.transcript ?? current.transcript, userAuthoredGoal: true,
+                      expectedStopGeneration: generation)
     }
 
     /// A client changes the selected model only after its old generation quiesces.
     /// The coordinator owns provider registration; this operation does not install or
     /// download anything. The next load must match the explicit selected profile.
     public func switchModel(profile: ModelProfile) async throws {
+        let generation = stopGeneration.withLock { $0 }
         guard let current = context else { throw AgentRunnerError.noRun }
         guard current.monitor.snapshot.pendingJobIDs.isEmpty else { throw AgentRunnerError.recoveryRequiresInspection }
         current.monitor.stop(reason: "Interrupted for the selected model change.")
@@ -263,7 +281,8 @@ public actor AgentRunner {
         try store.record(ConversationEvent(conversationID: conversationID, kind: .modelSwitched,
                                            text: "Selected \(profile.text.repo); the old generation ended before handoff."))
         _ = try await begin(goal: current.goal, profile: profile, phase: current.phase, limits: profile.runLimits ?? current.limits,
-                      history: store.run(current.id)?.transcript ?? current.transcript, userAuthoredGoal: false)
+                      history: store.run(current.id)?.transcript ?? current.transcript, userAuthoredGoal: false,
+                      expectedStopGeneration: generation)
     }
 
     /// A native preview adapter requests a read-only visual critique at a paused turn
@@ -532,6 +551,7 @@ public actor AgentRunner {
     /// Reconciliation happens when the document store opens. Recovered mutation work
     /// is never resumed automatically, and unknown effects must be inspected first.
     public func resume(interruptedRunID: UUID, profile: ModelProfile, explicitlyRequested: Bool) async throws -> UUID {
+        let generation = stopGeneration.withLock { $0 }
         guard explicitlyRequested else { throw AgentRunnerError.explicitResumeRequired }
         guard let record = store.run(interruptedRunID), record.conversationID == conversationID,
               record.state == .interrupted else { throw AgentRunnerError.noRun }
@@ -539,7 +559,8 @@ public actor AgentRunner {
             $0.status == .unknown || $0.flags.contains(EffectFlag.requiresInspection)
         }) else { throw AgentRunnerError.recoveryRequiresInspection }
         return try await begin(goal: record.goal ?? store.goal(conversationID: conversationID) ?? "Resume the interrupted request.",
-                         profile: profile, history: record.transcript, userAuthoredGoal: false)
+                         profile: profile, history: record.transcript, userAuthoredGoal: false,
+                         expectedStopGeneration: generation)
     }
 
     private func send(_ value: AgentRunEvent.Value, runID: UUID) {
@@ -745,14 +766,16 @@ public actor AgentRunner {
         let revision = await current.bridge.turn.withActionSlot { _ in closingMonitor.currentRevision() }
         let finalSnapshot = current.monitor.snapshot
         let summary = AgentRunSummary(goal: current.goal, stage: stage, toolCompletions: finalSnapshot.completions,
-                                      message: message, finalRevision: revision, hasInFlightEffect: !finalSnapshot.inFlight.isEmpty, jobs: finalSnapshot.jobs)
+                                      message: message, finalRevision: revision, hasInFlightEffect: !finalSnapshot.inFlight.isEmpty,
+                                      jobs: finalSnapshot.jobs, toolCalls: finalSnapshot.calls)
         let storedState: RunState = stage == .completed ? .completed : stage == .cancelled ? .cancelled : stage == .interrupted ? .interrupted : .failed
         do { try store.endRun(current.id, state: storedState, finalRevision: revision, transcript: current.transcript) }
         catch {
             self.lifecycleStage = .failed
             send(.ended(AgentRunSummary(goal: current.goal, stage: .failed, toolCompletions: finalSnapshot.completions,
                                         message: "\(message) Conversation persistence failed: \(error)", finalRevision: revision,
-                                        hasInFlightEffect: !finalSnapshot.inFlight.isEmpty, jobs: finalSnapshot.jobs)), runID: current.id)
+                                        hasInFlightEffect: !finalSnapshot.inFlight.isEmpty, jobs: finalSnapshot.jobs,
+                                        toolCalls: finalSnapshot.calls)), runID: current.id)
             context = nil; activeMonitor.withLock { $0 = nil }; return
         }
         jobRelay.retireIfQuiescent(current.monitor)

@@ -558,6 +558,58 @@ struct AgentRunnerTests {
         #expect(fixture.host.calls.count == 1)
     }
 
+    @Test(arguments: [false, true])
+    func stopDuringTransitionCallbackWaitPreventsAReplacementRun(modelSwitch: Bool) async throws {
+        let fixture = try await Self.harness([
+            FakeTurn(steps: [.toolCall(name: "document_package_save", argumentsJSON: #"{"path":"/tmp/native-protocol.bcarto"}"#)]),
+            FakeTurn(steps: [.toolCall(name: "projection_crs_set", argumentsJSON: #"{"crs":"EPSG:3857"}"#)]),
+            FakeTurn(steps: [.text("Only a later explicit start may play these turns.")]),
+        ], outcomes: ["document.package.save": [.needsInput(field: "host_request_id", question: "Choose the native save target.")]])
+        let waiting = fixture.runner.subscribe()
+        let id = try await fixture.runner.start(goal: "Save the document", profile: Self.profile)
+        _ = try await Self.wait(waiting) { if case .question = $0.value { true } else { false } }
+        let entered = Latch(), completed = Latch()
+        let resuming = Task {
+            try await fixture.runner.resumeHostInputAsync { _ in
+                entered.open()
+                await completed.wait()
+                return .success(revision: 0, result: .null, summary: "Actual issued callback completed")
+            }
+        }
+        await entered.wait()
+        let cancelling = fixture.runner.subscribe()
+        let transition = Task {
+            if modelSwitch { try await fixture.runner.switchModel(profile: Self.profile) }
+            else { try await fixture.runner.steer(goal: "Change projection") }
+        }
+        // This event is emitted by the transition's old monitor before it awaits
+        // the real native callback. It gates Stop at the actual vulnerable point.
+        _ = try await Self.wait(cancelling) { if case .stage(.cancelling) = $0.value { true } else { false } }
+        fixture.runner.stop()
+        #expect(await fixture.runner.stage == .cancelling)
+        #expect(fixture.provider.model.turnsPlayed == 1)
+        let terminal = fixture.runner.subscribe()
+        completed.open()
+        try await resuming.value
+        await #expect(throws: CancellationError.self) { try await transition.value }
+        let (summary, _) = try await Self.ended(terminal)
+        #expect(summary.stage == .cancelled)
+        #expect(summary.toolCompletions.map(\.outcome.tag) == ["needs_input", "success"])
+        #expect(summary.toolCalls == 1)
+        #expect(fixture.store.run(id)?.state == .cancelled)
+        let oldRecord = try #require(fixture.store.run(id))
+        #expect(fixture.store.runs(conversationID: oldRecord.conversationID).count == 1)
+        #expect(fixture.provider.model.turnsPlayed == 1)
+        #expect(fixture.host.calls.count == 1)
+        // A new explicit user action captures the current Stop generation.
+        let explicit = fixture.runner.subscribe()
+        _ = try await fixture.runner.start(goal: "Change projection now", profile: Self.profile)
+        let (newSummary, _) = try await Self.ended(explicit)
+        #expect(newSummary.stage == .completed)
+        #expect(fixture.provider.model.turnsPlayed == 3)
+        #expect(fixture.host.calls.count == 2)
+    }
+
     @Test func visualCritiqueUsesTheVisionLeaseAndItsIndependentIterationBudget() async throws {
         let fixture = try await Self.harness([
             FakeTurn(steps: [.toolCall(name: "ask_user", argumentsJSON: #"{"question":"Choose a view.","options":[]}"#)]),

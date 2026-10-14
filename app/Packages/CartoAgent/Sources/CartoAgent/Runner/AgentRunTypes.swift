@@ -60,16 +60,21 @@ public struct AgentRunSummary: Sendable {
     public let stage: AgentRunStage
     /// Only answers actually received from the engine. A model claim never adds one.
     public let toolCompletions: [AgentToolCompletion]
+    /// Distinct SDK tool-call attempts admitted against the run's tool budget.
+    /// Approval/native replays can yield multiple completions for one attempt.
+    public let toolCalls: Int
     public let message: String
     public let finalRevision: UInt64
     public let hasInFlightEffect: Bool
     public let jobs: [JobRecord]
 
     public init(goal: String, stage: AgentRunStage, toolCompletions: [AgentToolCompletion],
-                message: String, finalRevision: UInt64, hasInFlightEffect: Bool = false, jobs: [JobRecord] = []) {
+                message: String, finalRevision: UInt64, hasInFlightEffect: Bool = false, jobs: [JobRecord] = [],
+                toolCalls: Int = 0) {
         self.goal = goal
         self.stage = stage
         self.toolCompletions = toolCompletions
+        self.toolCalls = toolCalls
         self.message = message
         self.finalRevision = finalRevision
         self.hasInFlightEffect = hasInFlightEffect
