@@ -115,7 +115,7 @@ All of these were run from `engine/`:
 | `cargo run -p carto-cli -- eval validate` | `ok` for 001 and the empty recipe |
 | `cargo run -p carto-core --example schemas -- --check` | up to date |
 | `cargo run -p carto-session --example capabilities -- --check` | up to date |
-| `cargo test --workspace` | all 60 test binaries passed. One earlier run timed out `terrain_render::tests::ordinary_model_commands_cancel_obsolete_work_at_the_command_boundary` ("controller operation deadlocked: Timeout") while a runaway scratch process was loading the disk. That test passed alone and in the full rerun, and it is unrelated to `eval.rs`. |
+| `cargo test --workspace` | after rebasing on a3f0d48, all 69 test binaries passed. One earlier run, before the rebase, timed out `terrain_render::tests::ordinary_model_commands_cancel_obsolete_work_at_the_command_boundary` ("controller operation deadlocked: Timeout") while a runaway scratch process was loading the disk. That test passed alone and in the full rerun, and it is unrelated to `eval.rs`. |
 
 **CLI checks.**
 
