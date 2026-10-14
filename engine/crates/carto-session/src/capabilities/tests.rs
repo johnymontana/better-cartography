@@ -94,6 +94,22 @@ const EXCLUDED: &[(&str, &str)] = &[
         "authorization is granted by the host from the user's own act; an agent never calls it",
     ),
     (
+        "Session.authorize_user_constraint_request",
+        "#556 trusted host attests a fresh user event and authorizes only its exact constraint request; never a model-callable operation",
+    ),
+    (
+        "Session.grant_host_context_scope",
+        "#556 trusted runner installs its opaque context-sync scope outside model tools and transcripts",
+    ),
+    (
+        "Session.authorize_host_context_request",
+        "#556 trusted runner mints an exact context-sync lease; the scope grants no ambient invoke privilege",
+    ),
+    (
+        "Session.revoke_host_context_scope",
+        "#556 host detaches its synchronizer and invalidates context-sync leases",
+    ),
+    (
         "canonical_json",
         "the approval id's canonical form (#322 policy), a helper of approval binding, not \
          a user operation",

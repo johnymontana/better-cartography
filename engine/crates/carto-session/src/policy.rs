@@ -53,9 +53,11 @@
 //! skills, model output) is data: [`Untrusted`] marks it with its
 //! [`Provenance`] before it reaches the model (#502, #46, #323). No text
 //! path authorises anything: the only channels are [`Session::grant_approval`],
-//! [`Session::grant_scope`] and an `approval_id` that matches a grant.
+//! [`Session::grant_scope`], the #556 trusted-host exact-request APIs, and
+//! an `approval_id` that matches a grant. Claimed constraint provenance never
+//! authorizes an invoke call; runner scopes give no ambient tool privilege.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -434,9 +436,60 @@ pub struct Approvals {
     pending: VecDeque<PendingApproval>,
     granted: Vec<PendingApproval>,
     scopes: Vec<ScopeGrant>,
+    trusted: Vec<TrustedRequestGrant>,
+    user_event_window: Option<UserEventWindow>,
+    host_context_scope: Option<HostContextScope>,
+    trusted_epoch: u64,
+}
+
+/// A one-use grant minted only by a trusted host, never by a manifest tool.
+/// The host retains the receipt with the user event; only the exact request
+/// that was authorised carries its `approval_id` through `invoke`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TrustedRequestAuthorization {
+    pub approval_id: String,
+    pub operation_id: String,
+    pub document_id: String,
+    pub revision: u64,
+    pub user_event_id: Option<i64>,
+}
+
+/// A runner's opaque permission to mint exact host-context requests. Keeping
+/// this token out of tools/transcripts prevents model calls from borrowing it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HostContextScope {
+    pub scope_id: String,
+    pub document_id: String,
+}
+
+#[derive(Debug)]
+struct TrustedRequestGrant {
+    authorization: TrustedRequestAuthorization,
+    binding_id: String,
+    idempotency_key: Option<String>,
+    host_context_scope_id: Option<String>,
+    epoch: u64,
+}
+
+/// Only the latest host-attested user event retains request proofs. Older
+/// event ids stay refused by the watermark, so eviction cannot reauthorize
+/// an old event by changing a request or its retry key.
+#[derive(Debug)]
+struct UserEventWindow {
+    event_id: i64,
+    document_id: String,
+    revision: u64,
+    epoch: u64,
+    proofs: HashSet<String>,
 }
 
 impl Approvals {
+    /// Loading or replacing a document must never revive a trusted lease,
+    /// even if a later load brings the same UUID/revision back.
+    pub(crate) fn invalidate_trusted(&mut self) {
+        self.trusted_epoch = self.trusted_epoch.saturating_add(1);
+        self.host_context_scope = None;
+    }
     fn stage(&mut self, approval: PendingApproval) {
         self.pending
             .retain(|p| p.approval_id != approval.approval_id);
@@ -449,11 +502,44 @@ impl Approvals {
     /// Ends a grant once its call did what was asked.
     pub(crate) fn consume(&mut self, approval_id: &str) {
         self.granted.retain(|g| g.approval_id != approval_id);
+        self.trusted
+            .retain(|g| g.authorization.approval_id != approval_id);
     }
 
     /// `None` when `approval_id` is granted for exactly `binding_id` at
     /// `revision`, else the reason code.
-    fn verdict(&self, approval_id: &str, binding_id: &str, revision: u64) -> Option<&'static str> {
+    fn verdict(
+        &self,
+        approval_id: &str,
+        binding_id: &str,
+        revision: u64,
+        document_id: &str,
+        idempotency_key: &Option<String>,
+    ) -> Option<&'static str> {
+        if let Some(grant) = self
+            .trusted
+            .iter()
+            .find(|g| g.authorization.approval_id == approval_id)
+        {
+            if grant.binding_id != binding_id || &grant.idempotency_key != idempotency_key {
+                return Some("policy.approval_mismatch");
+            }
+            if grant.epoch != self.trusted_epoch
+                || grant.authorization.revision != revision
+                || grant.authorization.document_id != document_id
+            {
+                return Some("policy.approval_stale");
+            }
+            if let Some(scope_id) = &grant.host_context_scope_id
+                && !self
+                    .host_context_scope
+                    .as_ref()
+                    .is_some_and(|s| &s.scope_id == scope_id && s.document_id == document_id)
+            {
+                return Some("policy.approval_unknown");
+            }
+            return None;
+        }
         let Some(grant) = self.granted.iter().find(|g| g.approval_id == approval_id) else {
             return Some("policy.approval_unknown");
         };
@@ -479,7 +565,13 @@ fn decide(
     let id = binding.id();
     let revision = session.revision();
     if let Some(given) = request.approval_id.as_deref() {
-        return match session.approvals.verdict(given, &id, revision) {
+        return match session.approvals.verdict(
+            given,
+            &id,
+            revision,
+            &session.document_id().to_string(),
+            &request.idempotency_key,
+        ) {
             None => Decision::Allow,
             Some(reason_code) => Decision::Deny {
                 reason_code: reason_code.into(),
@@ -657,14 +749,269 @@ impl Session {
     /// Decline or cancel `approval_id`: it is no longer waiting or granted,
     /// so the call can never run with it. `false` when there was nothing.
     pub fn revoke_approval(&mut self, approval_id: &str) -> bool {
-        let before = self.approvals.pending.len() + self.approvals.granted.len();
+        let before = self.approvals.pending.len()
+            + self.approvals.granted.len()
+            + self.approvals.trusted.len();
         self.approvals
             .pending
             .retain(|p| p.approval_id != approval_id);
         self.approvals
             .granted
             .retain(|g| g.approval_id != approval_id);
-        before != self.approvals.pending.len() + self.approvals.granted.len()
+        self.approvals
+            .trusted
+            .retain(|g| g.authorization.approval_id != approval_id);
+        before
+            != self.approvals.pending.len()
+                + self.approvals.granted.len()
+                + self.approvals.trusted.len()
+    }
+
+    /// Authorise the exact constraint action the user just typed, without a
+    /// second approval sheet (#556). Host-only: the caller attests that
+    /// `user_event_id` is a fresh durable user event, not model output,
+    /// imported text, compaction or restored constraint facts. The engine
+    /// cannot read the Swift conversation database; this API is its trust
+    /// boundary, like `grant_approval`, and is never a manifest operation.
+    /// An add must say `user_explicit` and cite that same event. A proposed
+    /// (`user_confirmed`) add still uses ordinary approval.
+    pub fn authorize_user_constraint_request(
+        &mut self,
+        request: &InvokeRequest,
+        user_event_id: i64,
+    ) -> Result<TrustedRequestAuthorization, Outcome> {
+        if !matches!(
+            request.operation_id.as_str(),
+            "agent.constraint.add" | "agent.constraint.set" | "agent.constraint.remove"
+        ) {
+            return Err(Outcome::problem(
+                "/operation_id",
+                "not_dispatchable",
+                "a user constraint authorization covers only a direct constraint add, set or remove",
+            ));
+        }
+        if user_event_id <= 0 {
+            return Err(Outcome::problem(
+                "/user_event_id",
+                "range",
+                "a trusted user event id must be positive",
+            ));
+        }
+        let (row, values) = self.trusted_request_values(request)?;
+        if row.id == "agent.constraint.add" {
+            if values["record"]["provenance"]["source"] != "user_explicit" {
+                return Err(Outcome::problem(
+                    "/record/provenance/source",
+                    "enum",
+                    "a proposed constraint needs ordinary user approval",
+                ));
+            }
+            if values["record"]["provenance"]["event_id"].as_i64() != Some(user_event_id) {
+                return Err(Outcome::problem(
+                    "/record/provenance/event_id",
+                    "format",
+                    "the constraint must cite the host-attested user event",
+                ));
+            }
+        }
+        let proof = canonical_json(&json!({
+            "document_id": self.document_id().to_string(),
+            "user_event_id": user_event_id,
+            "binding": ApprovalBinding::from_values(row, &values, request.expected_revision).id(),
+            "idempotency_key": request.idempotency_key,
+        }));
+        let proof: String = Sha256::digest(proof.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let document_id = self.document_id().to_string();
+        let revision = self.revision();
+        let epoch = self.approvals.trusted_epoch;
+        if let Some(window) = &self.approvals.user_event_window {
+            if user_event_id < window.event_id
+                || (user_event_id == window.event_id
+                    && (window.document_id != document_id
+                        || window.revision != revision
+                        || window.epoch != epoch))
+            {
+                return Err(Outcome::problem(
+                    "/user_event_id",
+                    "range",
+                    "this event is older than the latest authorization or its document state; a fresh actual user event is required",
+                ));
+            }
+            if user_event_id == window.event_id {
+                if window.proofs.contains(&proof) {
+                    return Err(Outcome::problem(
+                        "/user_event_id",
+                        "format",
+                        "this user event already authorized that exact request; restored facts cannot mint it again",
+                    ));
+                }
+                if window.proofs.len() >= MAX_PENDING {
+                    return Err(Outcome::problem(
+                        "/user_event_id",
+                        "range",
+                        "this event already authorized the maximum number of constraint requests",
+                    ));
+                }
+            }
+        }
+        let authorization =
+            self.mint_trusted_request(row, request, &values, Some(user_event_id), None)?;
+        let window = self
+            .approvals
+            .user_event_window
+            .get_or_insert_with(|| UserEventWindow {
+                event_id: user_event_id,
+                document_id: document_id.clone(),
+                revision,
+                epoch,
+                proofs: HashSet::new(),
+            });
+        if user_event_id > window.event_id {
+            *window = UserEventWindow {
+                event_id: user_event_id,
+                document_id,
+                revision,
+                epoch,
+                proofs: HashSet::new(),
+            };
+        }
+        window.proofs.insert(proof);
+        Ok(authorization)
+    }
+
+    /// Give the production host synchronizer an opaque document/session scope.
+    /// This is permission to mint exact requests with
+    /// `authorize_host_context_request`, not ambient permission for `invoke`.
+    /// The host keeps the token outside tools, transcripts and saved facts.
+    pub fn grant_host_context_scope(&mut self) -> HostContextScope {
+        self.revoke_host_context_scope();
+        let scope = HostContextScope {
+            scope_id: carto_core::project::DocumentId::new().to_string(),
+            document_id: self.document_id().to_string(),
+        };
+        self.approvals.host_context_scope = Some(scope.clone());
+        scope
+    }
+
+    /// Authorise one immutable context request built by the trusted host.
+    /// A model's `host.context.set` remains behind the usual policy gate:
+    /// it cannot borrow the runner scope or substitute another selection.
+    pub fn authorize_host_context_request(
+        &mut self,
+        scope_id: &str,
+        request: &InvokeRequest,
+    ) -> Result<TrustedRequestAuthorization, Outcome> {
+        let document_id = self.document_id().to_string();
+        if !self
+            .approvals
+            .host_context_scope
+            .as_ref()
+            .is_some_and(|s| s.scope_id == scope_id && s.document_id == document_id)
+        {
+            return Err(Outcome::Denied {
+                reason_code: "policy.approval_unknown".into(),
+                scope: request.operation_id.clone(),
+            });
+        }
+        if request.operation_id != "host.context.set" {
+            return Err(Outcome::problem(
+                "/operation_id",
+                "not_dispatchable",
+                "a runner host-context scope covers only host.context.set",
+            ));
+        }
+        let (row, values) = self.trusted_request_values(request)?;
+        if values["context"]["document_id"] != document_id {
+            return Err(Outcome::problem(
+                "/context/document_id",
+                "missing_target",
+                "the host context is for another document",
+            ));
+        }
+        self.mint_trusted_request(row, request, &values, None, Some(scope_id.to_string()))
+    }
+
+    /// End the runner scope and every context request it minted.
+    pub fn revoke_host_context_scope(&mut self) -> bool {
+        let revoked = self.approvals.host_context_scope.take().is_some();
+        self.approvals
+            .trusted
+            .retain(|g| g.host_context_scope_id.is_none());
+        revoked
+    }
+
+    fn trusted_request_values(
+        &self,
+        request: &InvokeRequest,
+    ) -> Result<(&'static Capability, Value), Outcome> {
+        if request.approval_id.is_some() {
+            return Err(Outcome::problem(
+                "/approval_id",
+                "format",
+                "a host authorizes the original request before attaching a lease",
+            ));
+        }
+        if let Some(expected) = request.expected_revision
+            && expected != self.revision()
+        {
+            return Err(Outcome::StaleRevision {
+                expected,
+                actual: self.revision(),
+            });
+        }
+        let (row, arguments) = crate::invoke::resolve(request, Registry::PRODUCTION)?;
+        Ok((row, Value::Object(arguments.values().clone())))
+    }
+
+    fn mint_trusted_request(
+        &mut self,
+        row: &Capability,
+        request: &InvokeRequest,
+        values: &Value,
+        user_event_id: Option<i64>,
+        host_context_scope_id: Option<String>,
+    ) -> Result<TrustedRequestAuthorization, Outcome> {
+        let document_id = self.document_id().to_string();
+        let revision = self.revision();
+        let epoch = self.approvals.trusted_epoch;
+        self.approvals.trusted.retain(|g| {
+            g.epoch == epoch
+                && g.authorization.document_id == document_id
+                && g.authorization.revision == revision
+        });
+        if self.approvals.trusted.len() >= MAX_PENDING {
+            return Err(Outcome::problem(
+                "/approval_id",
+                "range",
+                "too many outstanding trusted requests; complete or revoke them first",
+            ));
+        }
+        let binding_id = ApprovalBinding::from_values(row, values, request.expected_revision).id();
+        let salt = carto_core::project::DocumentId::new().to_string();
+        let proof = canonical_json(&json!({ "salt": salt, "binding": binding_id,
+            "document_id": document_id, "revision": revision, "user_event_id": user_event_id,
+            "idempotency_key": request.idempotency_key, "host_context_scope_id": host_context_scope_id }));
+        let authorization = TrustedRequestAuthorization {
+            approval_id: Sha256::digest(proof.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect(),
+            operation_id: row.id.to_string(),
+            document_id,
+            revision,
+            user_event_id,
+        };
+        self.approvals.trusted.push(TrustedRequestGrant {
+            authorization: authorization.clone(),
+            binding_id,
+            idempotency_key: request.idempotency_key.clone(),
+            host_context_scope_id,
+            epoch,
+        });
+        Ok(authorization)
     }
 
     /// Let the calls `scope` covers run without staging.
@@ -675,6 +1022,7 @@ impl Session {
     /// End every scope grant.
     pub fn revoke_scopes(&mut self) {
         self.approvals.scopes.clear();
+        self.revoke_host_context_scope();
     }
 }
 

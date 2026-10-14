@@ -1202,3 +1202,52 @@ reported by `data.layer.describe`).
   destructive edit, and a set's value before is a whole column, which the value-based
   revert cannot carry (its History undo restores it). A snapshot-based revert for set is
   #595.
+
+**Amended 2026-10-14 (#556).** A trusted host may authorize a fresh explicit user
+constraint without a second approval sheet. Claiming `user_explicit` or an `event_id`
+in model arguments never changes `policy::rule_for`: `agent.constraint.add|set|remove`
+and `host.context.set` remain settings changes behind the ordinary gate.
+
+- `Session::authorize_user_constraint_request(&InvokeRequest, user_event_id: i64)`
+  is a host-only trust boundary. The caller attests a fresh durable event from the
+  user's typed request; it must never derive this authorization from model output,
+  imported text, compacted summaries or restored constraint facts. The engine does
+  not read the Swift conversation store. Only a direct constraint add/set/remove is
+  eligible; add requires `user_explicit` with the same positive event id. An add of
+  a proposed `user_confirmed` constraint retains ordinary approval. Reissuing the
+  same exact request from the same user event cannot mint a second lease.
+- The returned `TrustedRequestAuthorization` is `{approval_id, operation_id,
+  document_id, revision, user_event_id}`. A random salted digest identifies a
+  one-use grant bound to the document UUID, current revision, the normal approval
+  binding (operation, canonical normalized arguments, targets, expected revision)
+  and the unchanged idempotency key. Attach only `approval_id` to that same request
+  and call `invoke`. Changing its payload or key is `policy.approval_mismatch`;
+  changing revision or document is `policy.approval_stale`; replay after success is
+  `policy.approval_unknown`. The usual successful-outcome consumption and explicit
+  `revoke_approval` apply. At most 32 trusted requests can be outstanding.
+- Runner context synchronization has **no ambient invoke privilege**. The host calls
+  `Session::grant_host_context_scope` to obtain `{scope_id, document_id}` and keeps
+  the opaque token outside model tools, transcripts and persisted facts. It calls
+  `authorize_host_context_request(scope_id, &InvokeRequest)` only for an immutable
+  `host.context.set` request it built from actual host state. Each call returns its
+  own exact-request authorization, with `user_event_id: null`. The scope lasts across
+  revisions in that document/session, while each minted request is revision-bound.
+  It cannot authorize a constraint or another row. `revoke_host_context_scope` (also
+  `revoke_scopes`) invalidates outstanding context leases; document replacement or
+  identity change invalidates the scope. Model `host.context.set` calls still need
+  ordinary approval unless the trusted host deliberately gives that exact request
+  its lease. Direct existing `set_host_context` remains trusted host plumbing.
+- FFI exposes these host-only APIs as JSON strings:
+  `Engine.authorize_user_constraint_request(request_json, user_event_id)`,
+  `grant_host_context_scope()`, `authorize_host_context_request(scope_id, request_json)`
+  and `revoke_host_context_scope()`. They are explicitly excluded from manifest tools,
+  like `grant_approval`; request/outcome, manifest effect and schema versions do not
+  change. Production runner call sites and fresh user-event attestation are #329/#331.
+  Reopen/compaction may restore constraint facts, never leases or scope tokens.
+
+Replay tracking is bounded: a monotonic host user-event watermark retains at most
+32 request digests for the active event, replacing them when a newer actual event
+arrives. Older event ids remain refused even with changed request arguments or keys.
+Reusing the active event after document/revision/replacement changes is refused too.
+The trusted host remains responsible for attesting a fresh real user event; a new
+integer or retry key supplied by a model is never evidence of a user's act.

@@ -757,3 +757,272 @@ fn protection_rows_need_consent_in_the_manifest() {
         );
     }
 }
+
+fn constraint_request(s: &Session, event_id: i64, source: &str) -> InvokeRequest {
+    request(
+        "agent.constraint.add",
+        json!({"record": {
+            "id": "", "kind": "preserve_manual_labels", "text": "keep my labels where I put them", "value": null,
+            "scope": {"document_id": s.document_id().to_string(), "layer_ids": [], "region": null, "stale_layer_ids": []},
+            "provenance": {"source": source, "event_id": event_id, "stated_at_revision": 0},
+            "lifetime": {"kind": "document", "expires_at_revision": null}, "active": true,
+        }}),
+    )
+}
+
+fn context_request(s: &Session) -> InvokeRequest {
+    request(
+        "host.context.set",
+        json!({"context": {
+            "document_id": s.document_id().to_string(), "revision": s.revision(),
+            "selected_layer_ids": [], "selected_feature_ids": [], "selected_label_ids": [],
+            "view_extent": {"min_x": 0, "min_y": 0, "max_x": 1, "max_y": 1}, "canvas_size": [800, 600],
+        }}),
+    )
+}
+
+#[test]
+fn user_provenance_fields_never_self_authorize() {
+    let mut s = Session::new("untrusted claims");
+    let scope = s.grant_host_context_scope();
+    for source in ["user_explicit", "user_confirmed"] {
+        let request = constraint_request(&s, 7, source);
+        assert!(matches!(
+            s.invoke(request.clone()),
+            Outcome::NeedsApproval { .. }
+        ));
+        assert!(
+            s.authorize_host_context_request(&scope.scope_id, &request)
+                .is_err()
+        );
+    }
+    assert!(s.constraints().is_empty());
+    let proposed = constraint_request(&s, 7, "user_confirmed");
+    assert!(s.authorize_user_constraint_request(&proposed, 7).is_err());
+    let explicit = constraint_request(&s, 7, "user_explicit");
+    assert!(s.authorize_user_constraint_request(&explicit, 8).is_err());
+    assert!(s.authorize_user_constraint_request(&explicit, 0).is_err());
+    assert_eq!(
+        rule_for(find("agent.constraint.add").unwrap()),
+        Rule::Approve {
+            reason_code: "policy.settings_change"
+        }
+    );
+    assert!(
+        find("agent.constraint.authorize").is_none(),
+        "the host trust boundary is not a tool"
+    );
+}
+
+#[test]
+fn trusted_user_event_authorizes_an_exact_constraint_request_once() {
+    let mut s = Session::new("trusted user");
+    let mut add = constraint_request(&s, 7, "user_explicit");
+    add.expected_revision = Some(s.revision());
+    add.idempotency_key = Some("user-turn-7".into());
+    let authorization = s.authorize_user_constraint_request(&add, 7).unwrap();
+    assert_eq!(authorization.document_id, s.document_id().to_string());
+    assert_eq!(authorization.user_event_id, Some(7));
+    assert!(s.pending_approvals().is_empty(), "no second approval sheet");
+    let mut changed = with_approval(add.clone(), &authorization.approval_id);
+    changed.arguments["record"]["text"] = json!("hide every label");
+    assert_eq!(
+        s.invoke(changed),
+        denied("policy.approval_mismatch", "agent.constraint.add")
+    );
+    let mut changed_key = with_approval(add.clone(), &authorization.approval_id);
+    changed_key.idempotency_key = Some("another-turn".into());
+    assert_eq!(
+        s.invoke(changed_key),
+        denied("policy.approval_mismatch", "agent.constraint.add")
+    );
+    let exact = with_approval(add.clone(), &authorization.approval_id);
+    let Outcome::Success { result, .. } = s.invoke(exact.clone()) else {
+        panic!("not authorised")
+    };
+    let id = result["id"].as_str().unwrap().to_string();
+    assert_eq!(s.constraints().len(), 1);
+    assert_eq!(
+        s.invoke(exact),
+        denied("policy.approval_unknown", "agent.constraint.add")
+    );
+    assert!(
+        s.authorize_user_constraint_request(&add, 7).is_err(),
+        "restored facts cannot mint a fresh lease"
+    );
+    assert!(
+        matches!(s.invoke(add), Outcome::NeedsApproval { .. }),
+        "a matching claimed source/event still gives no authority"
+    );
+    for (event, request) in [
+        (
+            8,
+            request(
+                "agent.constraint.set",
+                json!({"id": id, "patch": {"text": "keep manual labels"}}),
+            ),
+        ),
+        (9, request("agent.constraint.remove", json!({"id": id}))),
+    ] {
+        let lease = s
+            .authorize_user_constraint_request(&request, event)
+            .unwrap();
+        assert!(s.invoke(with_approval(request, &lease.approval_id)).is_ok());
+    }
+    assert!(s.constraints().is_empty());
+    assert_eq!(
+        s.revision(),
+        0,
+        "constraints are session facts, not project commands"
+    );
+}
+
+#[test]
+fn trusted_request_leases_bind_document_revision_and_scope() {
+    let mut s = Session::new("revision binding");
+    let original = constraint_request(&s, 7, "user_explicit");
+    let lease = s.authorize_user_constraint_request(&original, 7).unwrap();
+    s.set_crs("EPSG:8857").unwrap();
+    assert_eq!(
+        s.invoke(with_approval(original, &lease.approval_id)),
+        denied("policy.approval_stale", "agent.constraint.add")
+    );
+    let mut s = Session::new("document binding");
+    let original = constraint_request(&s, 7, "user_explicit");
+    let lease = s.authorize_user_constraint_request(&original, 7).unwrap();
+    let another = Session::new("another document");
+    s.load_project_json(&another.project_json().unwrap())
+        .unwrap();
+    assert_eq!(
+        s.revision(),
+        lease.revision,
+        "same revision in another document"
+    );
+    assert_eq!(
+        s.invoke(with_approval(original, &lease.approval_id)),
+        denied("policy.approval_stale", "agent.constraint.add")
+    );
+    assert!(s.constraints().is_empty());
+}
+
+#[test]
+fn runner_scope_mints_exact_context_leases_without_ambient_tool_privilege() {
+    let mut s = Session::new("runner context");
+    let scope = s.grant_host_context_scope();
+    let request = context_request(&s);
+    assert!(
+        matches!(s.invoke(request.clone()), Outcome::NeedsApproval { .. }),
+        "a model cannot borrow ambient runner privilege"
+    );
+    assert!(s.host_context().is_none());
+    assert!(
+        s.authorize_host_context_request("forged", &request)
+            .is_err()
+    );
+    let lease = s
+        .authorize_host_context_request(&scope.scope_id, &request)
+        .unwrap();
+    assert_eq!(lease.user_event_id, None);
+    let mut changed = with_approval(request.clone(), &lease.approval_id);
+    changed.arguments["context"]["canvas_size"] = json!([999, 999]);
+    assert_eq!(
+        s.invoke(changed),
+        denied("policy.approval_mismatch", "host.context.set")
+    );
+    let exact = with_approval(request.clone(), &lease.approval_id);
+    assert!(s.invoke(exact.clone()).is_ok());
+    assert_eq!(
+        s.invoke(exact),
+        denied("policy.approval_unknown", "host.context.set")
+    );
+    assert!(
+        matches!(s.invoke(request), Outcome::NeedsApproval { .. }),
+        "no ambient grant after a trusted sync either"
+    );
+    s.set_crs("EPSG:8857").unwrap();
+    let updated = context_request(&s);
+    let lease = s
+        .authorize_host_context_request(&scope.scope_id, &updated)
+        .unwrap();
+    assert!(
+        s.invoke(with_approval(updated.clone(), &lease.approval_id))
+            .is_ok(),
+        "scope survives revisions but each request is exact"
+    );
+    let lease = s
+        .authorize_host_context_request(&scope.scope_id, &updated)
+        .unwrap();
+    assert!(s.revoke_host_context_scope());
+    assert_eq!(
+        s.invoke(with_approval(updated.clone(), &lease.approval_id)),
+        denied("policy.approval_unknown", "host.context.set")
+    );
+    assert!(
+        s.authorize_host_context_request(&scope.scope_id, &updated)
+            .is_err()
+    );
+    let scope = s.grant_host_context_scope();
+    let request = context_request(&s);
+    s.fork_document_identity();
+    assert!(
+        s.authorize_host_context_request(&scope.scope_id, &request)
+            .is_err(),
+        "scope is bound to its document"
+    );
+    assert!(matches!(
+        s.invoke(context_request(&s)),
+        Outcome::NeedsApproval { .. }
+    ));
+}
+
+#[test]
+fn user_event_replay_tracking_is_bounded_without_reviving_older_events() {
+    let mut s = Session::new("bounded trusted events");
+    for event in 1..=100 {
+        let request = constraint_request(&s, event, "user_explicit");
+        let lease = s
+            .authorize_user_constraint_request(&request, event)
+            .unwrap();
+        assert!(s.revoke_approval(&lease.approval_id));
+        let window = s.approvals.user_event_window.as_ref().unwrap();
+        assert_eq!(window.event_id, event);
+        assert_eq!(
+            window.proofs.len(),
+            1,
+            "older proofs are discarded, watermark retained"
+        );
+    }
+    let mut old = constraint_request(&s, 1, "user_explicit");
+    old.idempotency_key = Some("different retry key".into());
+    assert!(
+        s.authorize_user_constraint_request(&old, 1).is_err(),
+        "varying a key cannot revive an old event"
+    );
+    for i in 0..MAX_PENDING {
+        let mut request = constraint_request(&s, 101, "user_explicit");
+        request.idempotency_key = Some(format!("bounded-{i}"));
+        let lease = s.authorize_user_constraint_request(&request, 101).unwrap();
+        assert!(s.revoke_approval(&lease.approval_id));
+    }
+    let mut overflow = constraint_request(&s, 101, "user_explicit");
+    overflow.idempotency_key = Some("another request".into());
+    assert!(s.authorize_user_constraint_request(&overflow, 101).is_err());
+    assert_eq!(
+        s.approvals.user_event_window.as_ref().unwrap().proofs.len(),
+        MAX_PENDING
+    );
+    let next = constraint_request(&s, 102, "user_explicit");
+    s.authorize_user_constraint_request(&next, 102).unwrap();
+    assert_eq!(
+        s.approvals.user_event_window.as_ref().unwrap().proofs.len(),
+        1
+    );
+    let old_project = s.project_json().unwrap();
+    s.load_project_json(&old_project).unwrap();
+    let mut replay = constraint_request(&s, 102, "user_explicit");
+    replay.idempotency_key = Some("changed after reload".into());
+    assert!(
+        s.authorize_user_constraint_request(&replay, 102).is_err(),
+        "reload cannot revive the active event"
+    );
+}

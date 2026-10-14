@@ -145,6 +145,22 @@ const EXCLUDED: &[(&str, &str)] = &[
         "authorization is granted by the host from the user's own act; an agent never calls it",
     ),
     (
+        "Engine.authorize_user_constraint_request",
+        "#556 host-only authorization of a fresh durable user event's exact constraint request; never a model tool",
+    ),
+    (
+        "Engine.grant_host_context_scope",
+        "#556 trusted runner installs an opaque context-sync scope kept outside model tools and transcripts",
+    ),
+    (
+        "Engine.authorize_host_context_request",
+        "#556 host-only exact request lease for trusted context synchronization; no ambient invoke privilege",
+    ),
+    (
+        "Engine.revoke_host_context_scope",
+        "#556 host detaches its context synchronizer and invalidates its leases",
+    ),
+    (
         "Engine.set_job_admission",
         "app plumbing: installs the resource coordinator's admission hook (#325); policy, not a \
          user operation, like the excluded Session.set_job_admission",
