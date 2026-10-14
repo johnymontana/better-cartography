@@ -789,3 +789,363 @@ fn job_schema_lists_records_and_defines_events() {
     assert!(schema["$defs"]["JobRecord"].is_object());
     assert!(schema["$defs"]["JobEvent"].is_object());
 }
+
+/// A mirrored terrain status of `layer` for registry-level tests.
+fn terrain_status(layer: LayerId, request: &str, stage: TerrainRenderStage) -> TerrainRenderStatus {
+    TerrainRenderStatus {
+        layer,
+        generation: 1,
+        request_id: request.to_string(),
+        quality: carto_core::terrain::TerrainQuality::Preview,
+        available_quality: None,
+        displayed_quality: None,
+        stage,
+        compatible_fallback: false,
+        diagnostic: None,
+        statistics: None,
+    }
+}
+
+/// The mirrored terrain render jobs.
+fn terrain_jobs(session: &Session) -> Vec<JobRecord> {
+    session
+        .jobs()
+        .list()
+        .into_iter()
+        .filter(|r| r.kind == JobKind::TerrainRender)
+        .collect()
+}
+
+#[test]
+fn terrain_churn_never_evicts_a_keyed_export_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = square_session(dir.path());
+    let path = dir.path().join("kept.png");
+    let request = || JobRequest {
+        idempotency_key: Some("op:run:1".into()),
+        label: None,
+    };
+    let job = session.prepare_raster_export(&png_options()).unwrap();
+    let Started::New(_) = job
+        .run_registered(&session.jobs(), request(), &path, &mut |_| true)
+        .unwrap()
+    else {
+        panic!("a new export");
+    };
+    let first = session.job_list()[0].clone();
+    assert_eq!(first.state, JobState::Completed);
+    assert_eq!(first.label, "Export kept.png");
+
+    // A canvas pan or zoom per request: each supersedes the one before,
+    // ending it cancelled. Far more than one ring's worth.
+    let layer = LayerId::new();
+    for n in 0..(TERMINAL_RECORDS * 2 + 5) {
+        session.mirror_terrain_jobs(&[terrain_status(
+            layer,
+            &format!("canvas:{n}"),
+            TerrainRenderStage::Executing,
+        )]);
+    }
+    let terrain = terrain_jobs(&session);
+    assert_eq!(
+        terrain.len(),
+        TERMINAL_RECORDS + 1,
+        "the last 64 terrain records and the live one"
+    );
+    std::fs::remove_file(&path).unwrap();
+    match session
+        .prepare_raster_export(&png_options())
+        .unwrap()
+        .run_registered(&session.jobs(), request(), &path, &mut |_| true)
+        .unwrap()
+    {
+        Started::Existing(record) => assert_eq!(record, first),
+        Started::New(_) => panic!("the retry ran the export a second time"),
+    }
+    assert!(!path.exists(), "the retry wrote nothing");
+    assert_eq!(session.job_record(first.id.as_str()), Some(first.clone()));
+    // The list keeps the order jobs ended in: the export first.
+    let listed = session.jobs().list();
+    let finished: Vec<_> = listed.iter().filter(|r| r.state.is_terminal()).collect();
+    assert_eq!(finished[0].id, first.id);
+}
+
+#[test]
+fn a_superseded_terrain_render_is_never_recorded_completed() {
+    let session = Session::new("terrain");
+    let layer = LayerId::new();
+    session.mirror_terrain_jobs(&[terrain_status(layer, "c", TerrainRenderStage::Executing)]);
+    let c = terrain_jobs(&session)[0].clone();
+    // d replaced c and finished before the next poll.
+    session.mirror_terrain_jobs(&[terrain_status(layer, "d", TerrainRenderStage::Ready)]);
+    let ended = session.jobs().record(c.id.as_str()).unwrap();
+    assert_eq!(ended.state, JobState::Cancelled);
+    assert_eq!(
+        ended.diagnostic.as_deref(),
+        Some("superseded by a newer terrain render request")
+    );
+    assert_ne!(
+        ended.progress.as_ref().map(|p| p.stage.as_str()),
+        Some("ready"),
+        "not d's result"
+    );
+    // A failed newer request is not c's outcome either.
+    session.mirror_terrain_jobs(&[terrain_status(layer, "e", TerrainRenderStage::Executing)]);
+    let e = terrain_jobs(&session)
+        .into_iter()
+        .find(|r| !r.state.is_terminal())
+        .unwrap();
+    session.mirror_terrain_jobs(&[terrain_status(layer, "f", TerrainRenderStage::Failed)]);
+    assert_eq!(
+        session.jobs().record(e.id.as_str()).unwrap().state,
+        JobState::Cancelled
+    );
+    // The controller's rename of a cancelled request still ends the job
+    // with the cancelled status.
+    session.mirror_terrain_jobs(&[terrain_status(layer, "g", TerrainRenderStage::Executing)]);
+    let g = terrain_jobs(&session)
+        .into_iter()
+        .find(|r| !r.state.is_terminal())
+        .unwrap();
+    session.mirror_terrain_jobs(&[terrain_status(
+        layer,
+        "g-cancelled",
+        TerrainRenderStage::Cancelled,
+    )]);
+    let renamed = session.jobs().record(g.id.as_str()).unwrap();
+    assert_eq!(renamed.state, JobState::Cancelled);
+    assert_eq!(renamed.progress.unwrap().stage, "cancelled");
+}
+
+#[test]
+fn closed_terrain_renderer_ends_live_terrain_jobs_on_the_next_list() {
+    // `Session::new` has no terrain renderer, as after
+    // `close_terrain_authoring`: a job mirrored earlier must not stay live.
+    let mut session = Session::new("closed");
+    let layer = LayerId::new();
+    session.mirror_terrain_jobs(&[terrain_status(layer, "c", TerrainRenderStage::Executing)]);
+    let live = terrain_jobs(&session)[0].clone();
+    assert_eq!(live.state, JobState::Running);
+    let listed = session.job_list();
+    let ended = listed.iter().find(|r| r.id == live.id).unwrap();
+    assert_eq!(ended.state, JobState::Cancelled);
+    assert_eq!(
+        ended.diagnostic.as_deref(),
+        Some("the terrain renderer stopped before the render finished")
+    );
+    // And it is no longer a cancel target that cannot be cancelled.
+    assert!(!session.cancel_job(live.id.as_str()).unwrap());
+}
+
+/// Holds every job.
+struct HoldAll;
+
+impl JobAdmission for HoldAll {
+    fn admit(&self, _spec: &JobSpec, _live: &[JobRecord]) -> Admission {
+        Admission::Hold
+    }
+}
+
+#[test]
+fn an_inline_job_is_refused_rather_than_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dem(dir.path());
+    let mut session = Session::new("inline");
+    session.project.crs = carto_core::Crs::Epsg { code: 3857 };
+    session.set_job_admission(Some(Arc::new(HoldAll)));
+    let (done, finished) = mpsc::channel();
+    let prepared = crate::prepare_raster_import(&path).unwrap();
+    std::thread::spawn(move || {
+        let outcome = session
+            .import_prepared_raster_job(prepared, None, JobRequest::default())
+            .map(|_| ());
+        let _ = done.send((outcome, session));
+    });
+    let (outcome, session) = finished
+        .recv_timeout(WAIT)
+        .expect("an inline import never blocks on a hold");
+    match outcome {
+        Err(SessionError::JobRefused { reason }) => assert!(reason.contains("inline"), "{reason}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(session.list_layers().is_empty());
+    assert!(session.job_list().is_empty(), "a refused job is no record");
+    // A job started off the lock can still be held.
+    let held = new_handle(
+        session
+            .register_job(JobSpec::export("export.raster.run", JobRequest::default()))
+            .unwrap(),
+    );
+    assert!(session.jobs().release(held.id().as_str()));
+    held.finish(Ok(()), Vec::new(), None).unwrap();
+}
+
+#[test]
+fn an_error_after_a_cancel_request_is_failed_and_cancelled_publishes_nothing() {
+    let session = Session::new("finish");
+    let start = || {
+        let handle = new_handle(
+            session
+                .register_job(JobSpec::export("export.raster.run", JobRequest::default()))
+                .unwrap(),
+        );
+        handle.start().unwrap();
+        handle
+    };
+    let registry = session.jobs();
+    // A real failure after a late cancel keeps its diagnostic and outputs.
+    let handle = start();
+    let id = handle.id().clone();
+    assert!(registry.cancel(id.as_str()).unwrap());
+    let image = PathBuf::from("/tmp/map.png");
+    let _ = handle.finish::<()>(
+        Err(SessionError::Other("writing map.pgw: disk full".into())),
+        published(std::slice::from_ref(&image)),
+        None,
+    );
+    let record = registry.record(id.as_str()).unwrap();
+    assert_eq!(record.state, JobState::Failed);
+    assert_eq!(
+        record.diagnostic.as_deref(),
+        Some("writing map.pgw: disk full")
+    );
+    assert_eq!(record.outputs, published(std::slice::from_ref(&image)));
+    // A cancellation error that reports a published output is not cancelled.
+    let handle = start();
+    let id = handle.id().clone();
+    let _ = handle.finish::<()>(
+        Err(SessionError::Cancelled),
+        published(std::slice::from_ref(&image)),
+        None,
+    );
+    let record = registry.record(id.as_str()).unwrap();
+    assert_eq!(record.state, JobState::Failed);
+    assert!(record.diagnostic.unwrap().contains("published"));
+    // A clean cancel: cancelled, no diagnostic, nothing published.
+    let handle = start();
+    let id = handle.id().clone();
+    assert!(registry.cancel(id.as_str()).unwrap());
+    let _ = handle.finish::<()>(
+        Err(SessionError::Terrain(
+            carto_terrain::TerrainReadError::Cancelled,
+        )),
+        Vec::new(),
+        None,
+    );
+    let record = registry.record(id.as_str()).unwrap();
+    assert_eq!(record.state, JobState::Cancelled);
+    assert_eq!(record.diagnostic, None);
+    assert!(record.outputs.is_empty());
+}
+
+fn tall_map_options() -> MapExportOptions {
+    MapExportOptions {
+        size: ExportSize::Pixels {
+            width: 64,
+            height: 2048,
+            dpi: 72.,
+        },
+        extent: Some(Bbox::new(0., 0., 1., 32.)),
+        ..map_options()
+    }
+}
+
+/// Run a map export on a worker, hold it at the strip `at` picks, cancel
+/// it through `Session::cancel_job` and let it go on.
+fn cancel_map_export_at(at: fn(u32, u32) -> bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = square_session(dir.path());
+    let recorder = observed(&session);
+    let control = map_control();
+    let target = dir.path().join("kept.png");
+    std::fs::write(&target, b"existing").unwrap();
+    let job = session
+        .finish_map_export(
+            session
+                .capture_map_export(tall_map_options(), &control)
+                .unwrap()
+                .prepare()
+                .unwrap(),
+        )
+        .unwrap();
+    let id = job.job_id().unwrap().clone();
+    let (at_strip, reached) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let (done, result) = mpsc::channel();
+    let worker_target = target.clone();
+    std::thread::spawn(move || {
+        let mut held = false;
+        let outcome = job.run(&worker_target, &mut |p| {
+            if !held && at(p.done_rows, p.total_rows) {
+                held = true;
+                at_strip.send((p.done_rows, p.total_rows)).unwrap();
+                released
+                    .recv_timeout(WAIT)
+                    .expect("the test releases the worker");
+            }
+            true
+        });
+        let _ = done.send(outcome);
+    });
+    let (done_rows, total_rows) = reached.recv_timeout(WAIT).expect("the export runs");
+    assert!(total_rows > 1, "{total_rows} strips");
+    assert_eq!(
+        session.job_record(id.as_str()).unwrap().progress,
+        Some(JobProgress {
+            stage: "rows".into(),
+            done: done_rows.into(),
+            total: Some(total_rows.into())
+        })
+    );
+    assert!(session.cancel_job(id.as_str()).unwrap(), "acknowledged");
+    let acknowledged = session.job_record(id.as_str()).unwrap();
+    assert_eq!(acknowledged.state, JobState::Cancelling);
+    assert!(
+        control.terrain().check_cancelled().is_err(),
+        "the cancel reached the export control"
+    );
+    release.send(()).unwrap();
+    let outcome = result.recv_timeout(WAIT).expect("the export ends");
+    assert!(outcome.cancelled);
+    assert_eq!(outcome.publication.state, ExportCommitState::Uncommitted);
+    assert!(outcome.publication.files.is_empty());
+    assert_eq!(
+        std::fs::read(&target).unwrap(),
+        b"existing",
+        "target unchanged"
+    );
+    let record = session.job_record(id.as_str()).unwrap();
+    assert_eq!(record.state, JobState::Cancelled);
+    assert!(record.outputs.is_empty());
+    assert_eq!(
+        recorder.states(&id),
+        [
+            JobState::Queued,
+            JobState::Running,
+            JobState::Cancelling,
+            JobState::Cancelled
+        ]
+    );
+    let events = recorder.events();
+    let last = events.iter().rposition(|e| e.job.id == id).unwrap();
+    assert!(events[last].job.state.is_terminal(), "no late event");
+    assert_increasing(&events);
+    let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name != "kept.png" && name != "square.geojson")
+        .collect();
+    assert!(leftovers.is_empty(), "no late file: {leftovers:?}");
+}
+
+#[test]
+fn map_export_cancelled_through_the_registry_at_row_one_publishes_nothing() {
+    cancel_map_export_at(|done, _| done == 1);
+}
+
+#[test]
+fn map_export_cancelled_through_the_registry_at_the_publish_boundary_publishes_nothing() {
+    // The last strip is written: the next step is publication.
+    cancel_map_export_at(|done, total| done == total);
+}

@@ -633,6 +633,9 @@ pub struct Engine {
     change_observer: Mutex<Option<std::sync::Arc<dyn ChangeObserver>>>,
     /// What `set_job_observer` set; kept across sessions like `observer`.
     job_observer: Mutex<Option<std::sync::Arc<dyn JobObserver>>>,
+    /// The current session's job registry, replaced with the session, so
+    /// `cancel_job` and the export jobs reach it without the engine lock.
+    jobs: Mutex<std::sync::Arc<carto_session::JobRegistry>>,
     /// Change events not yet delivered, in commit order; see
     /// [`Engine::deliver_pending`].
     outbox: Mutex<Outbox>,
@@ -662,6 +665,9 @@ impl Engine {
             // Revert reopens the same document: its revision moves on, with
             // one whole-document event.
             session.continue_revision(s.document_id(), s.revision());
+            if let Ok(mut jobs) = self.jobs.lock() {
+                *jobs = session.jobs();
+            }
             *s = session;
             self.queue_events(&mut s);
         }
@@ -800,11 +806,14 @@ impl Engine {
 impl Engine {
     #[uniffi::constructor]
     pub fn new() -> std::sync::Arc<Self> {
+        let session = Session::new("Untitled Map");
+        let jobs = session.jobs();
         std::sync::Arc::new(Engine {
-            session: Mutex::new(Session::new("Untitled Map")),
+            session: Mutex::new(session),
             observer: Mutex::new(None),
             change_observer: Mutex::new(None),
             job_observer: Mutex::new(None),
+            jobs: Mutex::new(jobs),
             outbox: Mutex::new(Outbox::default()),
         })
     }

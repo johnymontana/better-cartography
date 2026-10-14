@@ -32,7 +32,9 @@ the amendment that matches the merged code.
   events. Both export paths (legacy and shared map export) are jobs.
 - Manifest: `job.registry.list`, `job.registry.cancel`, new `job.registry.observe` with
   bindings and tests; job bindings cited in `export.raster.run`, `export.svg.run`,
-  `terrain.layer.import`, `data.raster.import`; `schemas/jobs.schema.json` generated.
+  `terrain.layer.import`, `data.raster.import`, `data.raster_url.import`;
+  `schemas/jobs.schema.json` generated. The `job list`/`job cancel` CLI bindings are
+  marked process-local in the row summaries (#538).
 - Swift: `app/Tests/JobObserverTests.swift` (hostless, Swift Testing).
 
 ## Verification (this Mac: Apple M3 Max, macOS 27.0.1, Xcode 27.0)
@@ -60,6 +62,18 @@ From the repository root: `make bindings`, `make app` (BUILD SUCCEEDED), `make a
 The existing export, map_export and terrain_render tests pass unchanged through the
 registry (no existing test was edited).
 
+## Review round 1 (fix attempt 1)
+
+Tests added: `jobs::tests::terrain_churn_never_evicts_a_keyed_export_record`,
+`a_superseded_terrain_render_is_never_recorded_completed`,
+`closed_terrain_renderer_ends_live_terrain_jobs_on_the_next_list`,
+`an_inline_job_is_refused_rather_than_held`,
+`an_error_after_a_cancel_request_is_failed_and_cancelled_publishes_nothing`,
+`map_export_cancelled_through_the_registry_at_row_one_publishes_nothing`,
+`map_export_cancelled_through_the_registry_at_the_publish_boundary_publishes_nothing`
+(carto-session) and `jobs::tests::cancel_job_is_acknowledged_while_the_engine_lock_is_held`
+(carto-ffi). Every worker wait is `mpsc::recv_timeout(5 s)` (#529 idiom).
+
 ## Native check (human)
 
 The app does not show job events yet; nothing new is visible. Check that nothing regressed:
@@ -75,8 +89,11 @@ The app does not show job events yet; nothing new is visible. Check that nothing
 
 - Persistence of job records across a crash (the consumer contract is #324's ledger:
   a non-terminal job with no terminal event is to be recorded `unknown_effect`).
-- Cross-process `carto job list|cancel` of an app-run export: a CLI process has its own
-  session; `job list` honestly prints `no jobs` for a freshly opened package.
+- Cross-process `carto job list|cancel` and cross-process idempotency keys: a CLI process
+  has its own session, so `job list` prints `no jobs` for a freshly opened package and
+  `job cancel` fails with `job not found`. The acceptance item "the CLI lists and cancels
+  a running export" is met in-process only
+  (`jobs::tests::job_commands_list_and_cancel_a_running_export`); follow-up #538.
 - `invoke` outcomes for jobs (`job_started`/`job_progress`) are #43's; resource policy in the
   admission hook is #325's; showing job events in the app is later UI work.
 - Vector imports (`import_vector`) are not prepared operations and are not jobs.
@@ -95,4 +112,12 @@ The app does not show job events yet; nothing new is visible. Check that nothing
 - Raster import jobs use `data.raster.import`/`data.raster_url.import`, `Kind::Action` rows.
 - Export progress is recorded before the listener runs, and a cancel acknowledged while the
   listener runs stops that step (`listener(p) && !cancel_requested`).
-- An error after a cancel request is recorded `cancelled`, the error text as diagnostic.
+- (Review round 1) `finish` no longer records an arbitrary error after a cancel request as
+  `cancelled`: only cancellation errors with nothing published are `cancelled`; every
+  other error is `failed`, matching the contract.
+- (Review round 1) Terminal records are kept in two rings of 64 (exports/imports, terrain
+  renders) rather than one; `job_list` returns both, in end order.
+- (Review round 1) `JobSpec` gained `inline: bool` (`run_inline()`); an admission `Hold`
+  of an inline job is `JobRefused`.
+- (Review round 1) `JobRegistry` gained `register_export` and `is_live_terrain_render`;
+  `RasterExportJob`/`SvgExportJob` gained `run_registered`; `JobSpec::export_to`.

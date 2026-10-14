@@ -415,7 +415,10 @@ Until then the ad hoc controls stay cited as they are (`MapExportControl.cancel`
 
 - `carto_session::JobRegistry` (module `jobs`), one per `Session` (`Session::jobs()`),
   `Arc`-shared with its own mutex, never the engine lock. Records: live jobs in
-  registration order, then the last 64 terminal ones; nothing is persisted.
+  registration order, then the terminal ones in the order they ended, kept in two rings
+  of 64: exports and imports, and mirrored terrain renders, so canvas churn (one job per
+  pan or zoom) never evicts the record an idempotency key returns; nothing is
+  persisted.
   `JobRecord {id, kind, operation_id, idempotency_key, label, state, cancel_requested,
   progress: {stage, done, total|null}|null, outputs: [{path, published}], result,
   diagnostic, recovery_directory}`; every event is a full snapshot,
@@ -429,7 +432,9 @@ Until then the ad hoc controls stay cited as they are (`MapExportControl.cancel`
   each taking a `JobRequest {idempotency_key, label}`; the existing entry points delegate
   with `JobRequest::default()`, so every export and prepared import is a job without a
   caller change. `RasterExportJob::run_job`/`SvgExportJob::run_job` wrap `run` (stages
-  `strips`/`files`); a map export's handle rides capture → prepared → job (stages
+  `strips`/`files`); `run_registered(&JobRegistry, JobRequest, path, listener) ->
+  Started<…>` registers (`JobRegistry::register_export`, label `Export <file>`) and runs,
+  the one entry point the session, FFI and CLI use; a map export's handle rides capture → prepared → job (stages
   `prepare`, `rows`) and its outcome is the publication's (committed → completed with the
   published files; uncommitted → cancelled or failed; recovery required →
   `unknown_effect` with `recovery_directory`). Imports report `prepare` and `commit`; a
@@ -438,17 +443,30 @@ Until then the ad hoc controls stay cited as they are (`MapExportControl.cancel`
   exists for them.
 - Cancel: `Session::cancel_job` → queued jobs are `cancelled` at once, running ones
   `cancelling` (`on_cancel` runs: the export or terrain read control), `true`; a
-  terminal job `false`; an unknown id `JobNotFound`. An error after a cancel request is
-  recorded `cancelled` (diagnostic kept). Dropping a handle unfinished records
+  terminal job `false`; an unknown id `JobNotFound`. `finish` records `cancelled` only for
+  a cancellation error (`SessionError::Cancelled`, `Terrain(Cancelled)`) with nothing
+  published; any other error is `failed` with its text, also after a cancel request (a
+  world-file or disk-full failure is not a clean cancel), and a cancellation error that
+  still reports a published output is `failed` too, so `cancelled` always means no effect.
+  The FFI's `Engine.cancel_job` cancels exports and imports through the registry alone,
+  without the engine lock, so the acknowledgement is immediate; only a live terrain render
+  takes the lock to reach its controller. Dropping a handle unfinished records
   `cancelled` if cancel was requested, else `failed` ("job handle dropped before
   completion"). Admission (#325): `JobAdmission::admit(spec, live) -> Admit | Refuse
   {reason} | Hold`, called under the registry lock; `Refuse` is
   `SessionError::JobRefused`, `Hold` keeps the job queued until `JobRegistry::release`.
+  A job marked inline (`JobSpec::inline`, `run_inline()`: `import_prepared_raster_job`,
+  which runs inside `&mut Session` under the app's engine lock) cannot wait, so a `Hold`
+  for it is refused (`JobRefused`) rather than block every engine call; #325 should answer
+  inline jobs with `Admit` or `Refuse`.
 - Terrain renders are mirrored, not re-implemented: `terrain_render_status` (and
   `job_list`/`job_record`/`cancel_job`) reconcile the controller's statuses, one job per
   (layer, request id), events only on change. Idle and first-seen terminal statuses are
-  no job; a retry is a new job; a request the controller renames on cancel ends the same
-  job; a request replaced by another ends `cancelled` ("superseded"). Cancel routes to
+  no job; a retry is a new job; a request the controller renames on cancel (a `cancelled`
+  status of the same layer under a request id no job has) ends the same job; a request
+  replaced by another ends `cancelled` ("superseded"), never with the newer request's
+  `ready` or `failed`. With no controller (terrain authoring closed) the statuses are
+  empty and every live terrain job ends `cancelled`. Cancel routes to
   `cancel_terrain_render`.
 - Session close (`Drop for Session`, which is also how the FFI's `replace_session`
   closes the old session): queued and terrain jobs `cancelled`, running ones
@@ -458,8 +476,9 @@ Until then the ad hoc controls stay cited as they are (`MapExportControl.cancel`
   sessions): called on the thread that changed the job, or the one already delivering,
   possibly with the engine lock held; they must not call into the engine synchronously.
   No outbox in the FFI. CLI: `carto job list <package> [--json]`, `carto job cancel
-  <package> <job_id>` (this process's session only: a freshly opened package has no
-  jobs; cross-process cancel is excluded), `carto export --idempotency-key`, and
+  <package> <job_id>` (process-local: a freshly opened package has no jobs, so these see
+  no job of another process, the app's included; cross-process visibility is #538),
+  `carto export --idempotency-key` (keys likewise per process), and
   `carto --events export` prints each `JobEvent` as a JSON line.
 - Manifest: `job.registry.list`, `job.registry.cancel` and the new `job.registry.observe`
   cite the bindings, `pending-adapter` on #43 with owner #43 (as #496's rows; the

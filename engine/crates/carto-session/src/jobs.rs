@@ -18,10 +18,12 @@
 //! The registry has its own mutex and never takes the engine lock, so
 //! workers report through their [`JobHandle`] while the session (and the
 //! app's engine lock) is free. Records are kept in memory only: the live
-//! jobs and the last [`TERMINAL_RECORDS`] terminal ones.
+//! jobs and the last [`TERMINAL_RECORDS`] terminal ones of each class
+//! (exports and imports; canvas terrain renders), so terrain churn on the
+//! canvas never evicts the recorded outcome an idempotency key returns.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use carto_core::LayerId;
@@ -31,7 +33,8 @@ use serde::{Deserialize, Serialize};
 use crate::terrain_render::{TerrainRenderStage, TerrainRenderStatus};
 use crate::{Session, SessionError};
 
-/// How many terminal records a registry keeps, oldest dropped first.
+/// How many terminal records a registry keeps of each class (exports and
+/// imports; mirrored terrain renders), oldest of its class dropped first.
 pub const TERMINAL_RECORDS: usize = 64;
 
 /// A job's identity: a UUID v4 string.
@@ -197,6 +200,10 @@ pub struct JobSpec {
     /// Called (outside the registry lock) when cancel is acknowledged, to
     /// stop the work: an export's control, a terrain read control.
     pub on_cancel: Option<CancelHook>,
+    /// The job runs on the caller's thread inside a `&mut Session` call
+    /// (the app's engine lock is held), so it cannot wait: an admission
+    /// [`Admission::Hold`] is refused instead (`JobRefused`).
+    pub inline: bool,
 }
 
 impl JobSpec {
@@ -211,6 +218,7 @@ impl JobSpec {
             request,
             label,
             on_cancel: None,
+            inline: false,
         }
     }
 
@@ -238,6 +246,29 @@ impl JobSpec {
         self.on_cancel = Some(Arc::new(hook));
         self
     }
+
+    /// Marks the job inline (see [`JobSpec::inline`]).
+    pub fn run_inline(mut self) -> Self {
+        self.inline = true;
+        self
+    }
+
+    /// An export job of `operation_id` writing `path`, labelled
+    /// `Export <file name>` unless the request names a label. The one
+    /// place the session, the FFI and the CLI build an export job.
+    pub fn export_to(operation_id: &'static str, path: &Path, request: JobRequest) -> Self {
+        Self::export(operation_id, request).labelled(format!("Export {}", file_label(path)))
+    }
+}
+
+/// The file name of `path` (the whole path when it has none, and without a
+/// URL's query or fragment), for a label.
+pub(crate) fn file_label(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let raw = raw.split(['?', '#']).next().unwrap_or(&raw);
+    Path::new(raw)
+        .file_name()
+        .map_or_else(|| raw.to_string(), |n| n.to_string_lossy().into_owned())
 }
 
 fn default_label(kind: JobKind, operation_id: Option<&str>) -> String {
@@ -275,16 +306,6 @@ fn already(record: &JobRecord) -> SessionError {
     ))
 }
 
-impl JobTicket {
-    /// The new job's handle; `Err` naming the existing job otherwise.
-    pub(crate) fn into_handle(self) -> Result<JobHandle, SessionError> {
-        match self {
-            JobTicket::New(handle) => Ok(handle),
-            JobTicket::Existing(record) => Err(already(&record)),
-        }
-    }
-}
-
 impl<T> Started<T> {
     /// The new value; `Err` naming the existing job when there is none.
     pub fn into_new(self) -> Result<T, SessionError> {
@@ -309,6 +330,15 @@ pub enum Admission {
 
 /// Decides whether a job may start. Called with the registry locked: it
 /// must not call the registry.
+///
+/// [`Admission::Hold`] keeps the job `queued` and makes its
+/// [`JobHandle::start`] block until [`JobRegistry::release`] or a cancel.
+/// That is only safe for a job started off the engine lock (an export or
+/// terrain import worker). A job with [`JobSpec::inline`] set runs inside a
+/// `&mut Session` call, under the app's engine lock: holding it would block
+/// every engine call, `Engine.cancel_job` included, so the registry refuses
+/// it (`JobRefused`, naming the hold) rather than wait. #325 should decide
+/// such jobs with `Admit` or `Refuse`.
 pub trait JobAdmission: Send + Sync {
     fn admit(&self, spec: &JobSpec, live: &[JobRecord]) -> Admission;
 }
@@ -342,8 +372,13 @@ struct Table {
     jobs: HashMap<JobId, Entry>,
     /// Live jobs in registration order.
     live: Vec<JobId>,
-    /// Terminal jobs, oldest first.
-    terminal: VecDeque<JobId>,
+    /// Terminal exports and imports, oldest first, with the sequence of
+    /// their terminal event.
+    terminal: VecDeque<(u64, JobId)>,
+    /// Terminal mirrored terrain renders, oldest first: a ring of their own,
+    /// so canvas churn never evicts an export's or import's record (and the
+    /// idempotency key it answers).
+    terrain_terminal: VecDeque<(u64, JobId)>,
     sequence: u64,
     /// Mirrored terrain renders by (layer, request id).
     terrain: HashMap<(LayerId, String), JobId>,
@@ -385,16 +420,39 @@ impl Table {
         }
         if entry.record.state.is_terminal() {
             entry.on_cancel = None;
+            let ring = if entry.record.kind == JobKind::TerrainRender {
+                &mut self.terrain_terminal
+            } else {
+                &mut self.terminal
+            };
+            // The sequence `emit` below gives the terminal event.
+            ring.push_back((self.sequence + 1, id.clone()));
+            let evicted = if ring.len() > TERMINAL_RECORDS {
+                ring.pop_front()
+            } else {
+                None
+            };
             self.live.retain(|live| live != id);
-            self.terminal.push_back(id.clone());
-            while self.terminal.len() > TERMINAL_RECORDS {
-                if let Some(old) = self.terminal.pop_front() {
-                    self.jobs.remove(&old);
-                }
+            if let Some((_, old)) = evicted {
+                self.jobs.remove(&old);
             }
         }
         self.emit(id);
         true
+    }
+
+    /// Terminal records of both rings, in the order they ended.
+    fn terminal_records(&self) -> Vec<JobRecord> {
+        let mut ended: Vec<&(u64, JobId)> = self
+            .terminal
+            .iter()
+            .chain(self.terrain_terminal.iter())
+            .collect();
+        ended.sort_by_key(|(sequence, _)| *sequence);
+        ended
+            .into_iter()
+            .filter_map(|(_, id)| self.jobs.get(id).map(|e| e.record.clone()))
+            .collect()
     }
 
     fn live_records(&self) -> Vec<JobRecord> {
@@ -508,6 +566,11 @@ impl JobRegistry {
                 None => false,
                 Some(admission) => match admission.admit(&spec, &table.live_records()) {
                     Admission::Admit => false,
+                    Admission::Hold if spec.inline => {
+                        return Err(SessionError::JobRefused {
+                            reason: "admission held an inline job, which cannot wait while it holds the session".into(),
+                        });
+                    }
                     Admission::Hold => true,
                     Admission::Refuse { reason } => {
                         return Err(SessionError::JobRefused { reason });
@@ -539,18 +602,37 @@ impl JobRegistry {
         Ok(ticket)
     }
 
-    /// Live jobs in registration order, then the last
-    /// [`TERMINAL_RECORDS`] terminal ones, oldest first.
+    /// Live jobs in registration order, then the terminal ones in the
+    /// order they ended: the last [`TERMINAL_RECORDS`] exports and imports
+    /// and the last [`TERMINAL_RECORDS`] terrain renders.
     pub fn list(&self) -> Vec<JobRecord> {
         let table = self.shared.lock();
         let mut out = table.live_records();
-        out.extend(
-            table
-                .terminal
-                .iter()
-                .filter_map(|id| table.jobs.get(id).map(|e| e.record.clone())),
-        );
+        out.extend(table.terminal_records());
         out
+    }
+
+    /// Whether `id` is a live mirrored terrain render, which only
+    /// `Session::cancel_job` can cancel (it needs the render controller).
+    /// The FFI cancels every other job through the registry alone, off the
+    /// engine lock.
+    pub fn is_live_terrain_render(&self, id: &str) -> bool {
+        self.shared
+            .lock()
+            .jobs
+            .get(&JobId(id.to_string()))
+            .is_some_and(|e| e.terrain.is_some() && !e.record.state.is_terminal())
+    }
+
+    /// Register an export job of `operation_id` writing `path` (see
+    /// [`JobSpec::export_to`]).
+    pub fn register_export(
+        &self,
+        operation_id: &'static str,
+        path: &Path,
+        request: JobRequest,
+    ) -> Result<JobTicket, SessionError> {
+        self.register(JobSpec::export_to(operation_id, path, request))
     }
 
     pub fn record(&self, id: &str) -> Option<JobRecord> {
@@ -669,9 +751,11 @@ impl JobRegistry {
     /// status first seen in a terminal stage is no job (the registry never
     /// saw it run), and a request that runs again after a terminal record
     /// (a retry) is a new job. When a live job's request disappears, a
-    /// terminal status of the same layer under a new request id (the
-    /// controller renames a request it cancels) ends it; otherwise it was
-    /// superseded and is `cancelled`. O(statuses) under the registry lock.
+    /// `cancelled` status of the same layer under a request id no job has
+    /// (the controller renames only a request it cancels) ends it as
+    /// cancelled; otherwise it was superseded (or the renderer stopped, when
+    /// there is no status) and is `cancelled` too, never `completed` from a
+    /// newer request's result. O(statuses) under the registry lock.
     pub(crate) fn reconcile_terrain_jobs(
         &self,
         statuses: &[TerrainRenderStatus],
@@ -699,19 +783,27 @@ impl JobRegistry {
             }
             // Requests the controller renamed or replaced.
             for ((layer, _), id) in &missing_live {
-                let next = statuses.iter().find(|s| s.layer == *layer);
-                match next {
-                    Some(status) if is_terminal_stage(status.stage) => {
+                let renamed = statuses.iter().find(|s| {
+                    s.layer == *layer
+                        && s.stage == TerrainRenderStage::Cancelled
+                        && !table.terrain.contains_key(&(s.layer, s.request_id.clone()))
+                });
+                match renamed {
+                    Some(status) => {
                         table.update(id, |r| mirror(r, status));
                         table
                             .terrain
                             .insert((status.layer, status.request_id.clone()), id.clone());
                     }
-                    _ => {
+                    None => {
+                        let diagnostic = if statuses.iter().any(|s| s.layer == *layer) {
+                            "superseded by a newer terrain render request"
+                        } else {
+                            "the terrain renderer stopped before the render finished"
+                        };
                         table.update(id, |r| {
                             r.state = JobState::Cancelled;
-                            r.diagnostic =
-                                Some("superseded by a newer terrain render request".into());
+                            r.diagnostic = Some(diagnostic.into());
                         });
                     }
                 }
@@ -970,9 +1062,12 @@ impl JobHandle {
     }
 
     /// End the job with `result`, which is returned. `Ok` → completed with
-    /// `outputs` and `value`; `Err(Cancelled)` (or a cancelled terrain
-    /// read), or any error after a cancel request → cancelled; any other
-    /// error → failed, its text the diagnostic.
+    /// `outputs` and `value`; a cancellation error (`Err(Cancelled)` or a
+    /// cancelled terrain read) → cancelled, with no diagnostic; any other
+    /// error → failed, its text the diagnostic, even after a cancel request
+    /// (a disk-full or world-file failure is not a clean cancel). A
+    /// cancellation error that still reports a published output is
+    /// recorded failed too: `cancelled` always means nothing was published.
     pub fn finish<T>(
         mut self,
         result: Result<T, SessionError>,
@@ -982,11 +1077,16 @@ impl JobHandle {
         self.finished = true;
         let (state, diagnostic) = match &result {
             Ok(_) => (JobState::Completed, None),
-            Err(SessionError::Cancelled)
-            | Err(SessionError::Terrain(carto_terrain::TerrainReadError::Cancelled)) => {
-                (JobState::Cancelled, None)
+            Err(error) if is_cancellation(error) => {
+                if outputs.iter().any(|o| o.published) {
+                    (
+                        JobState::Failed,
+                        Some(format!("{error} after an output was published")),
+                    )
+                } else {
+                    (JobState::Cancelled, None)
+                }
             }
-            Err(error) if self.cancel_requested() => (JobState::Cancelled, Some(error.to_string())),
             Err(error) => (JobState::Failed, Some(error.to_string())),
         };
         self.end(|r| {
@@ -1034,6 +1134,14 @@ impl Drop for JobHandle {
             }
         });
     }
+}
+
+/// The errors the lower layers return when a cancel stopped the work.
+fn is_cancellation(error: &SessionError) -> bool {
+    matches!(
+        error,
+        SessionError::Cancelled | SessionError::Terrain(carto_terrain::TerrainReadError::Cancelled)
+    )
 }
 
 /// The outputs of a finished export: each file at its destination.
@@ -1104,11 +1212,11 @@ impl Session {
         self.jobs.close();
     }
 
-    /// Mirror the controller's current statuses (a no-op without one).
+    /// Mirror the controller's current statuses. Without a controller (the
+    /// terrain renderer closed, or never started) there are none, which
+    /// ends every terrain job still live.
     fn reconcile_terrain_jobs(&self) {
-        if self.terrain_scene.is_some() {
-            self.terrain_render_status();
-        }
+        self.terrain_render_status();
     }
 
     /// Mirror `statuses` as terrain render jobs; see

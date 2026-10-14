@@ -164,7 +164,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Job,
         kind: Kind::Inspect,
-        summary: "The session's jobs (exports, prepared imports, canvas terrain renders): live ones in registration order, then the last 64 finished, each with its state, counted progress, outputs and outcome. Only this process's session (carto job list opens a fresh one).",
+        summary: "The session's jobs (exports, prepared imports, canvas terrain renders): live ones in registration order, then the finished ones in the order they ended (the last 64 exports and imports and, separately, the last 64 terrain renders), each with its state, counted progress, outputs and outcome. Process-local: the session of the calling process only; carto job list opens a fresh session and so lists no job of another process (the app included) until #538.",
         arguments: &[opt(
             "job_id",
             ValueType::String,
@@ -183,6 +183,7 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "raster_export_job_reports_queued_running_completed_with_outputs",
             "terrain_render_statuses_are_mirrored_as_jobs_and_cancel_routes_to_the_controller",
+            "terrain_churn_never_evicts_a_keyed_export_record",
             "job_commands_list_and_cancel_a_running_export",
         ],
         bindings: Bindings {
@@ -197,7 +198,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Job,
         kind: Kind::Action,
-        summary: "Request cancellation of a job: acknowledged at once (a queued job is cancelled, a running one cancelling), teardown reported by a later terminal event; a terrain render is cancelled through its controller.",
+        summary: "Request cancellation of a job: acknowledged at once (a queued job is cancelled, a running one cancelling), teardown reported by a later terminal event; a terrain render is cancelled through its controller. Process-local: carto job cancel reaches only jobs of its own process, so it cannot cancel the app's jobs until #538.",
         arguments: &[arg("job_id", ValueType::String, Unit::None, "The job.")],
         result: ValueType::Boolean,
         availability: pending("#43"),
@@ -209,6 +210,8 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "cancel_is_acknowledged_before_teardown_and_leaves_no_file_or_late_event",
             "map_export_cancel_before_prepare_ends_cancelled_without_outputs",
+            "map_export_cancelled_through_the_registry_at_row_one_publishes_nothing",
+            "cancel_job_is_acknowledged_while_the_engine_lock_is_held",
             "engine_job_observer_sees_export_lifecycle_and_cancel_job_acknowledges",
             "job_commands_list_and_cancel_a_running_export",
         ],

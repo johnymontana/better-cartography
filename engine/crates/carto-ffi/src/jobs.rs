@@ -157,7 +157,9 @@ pub(crate) fn relay(observer: Option<Arc<dyn JobObserver>>) -> Option<Arc<dyn co
 
 #[uniffi::export]
 impl Engine {
-    /// The live jobs in registration order, then the last 64 finished ones.
+    /// The live jobs in registration order, then the finished ones in the
+    /// order they ended: the last 64 exports and imports and the last 64
+    /// terrain renders.
     pub fn job_list(&self) -> Vec<JobRecord> {
         self.with_infallible(|s| s.job_list())
             .into_iter()
@@ -172,9 +174,17 @@ impl Engine {
 
     /// Ask a job to stop: `true` once acknowledged (a queued job is then
     /// cancelled, a running one cancelling until its teardown ends),
-    /// `false` for a finished job; an error for an unknown id.
+    /// `false` for a finished job; an error for an unknown id. Exports and
+    /// imports are cancelled through the registry alone, without the
+    /// engine lock, so the acknowledgement never waits behind a long
+    /// engine call; only a live terrain render takes the lock, to reach
+    /// its render controller.
     pub fn cancel_job(&self, job_id: String) -> Result<bool, EngineError> {
-        self.with(|s| s.cancel_job(&job_id))
+        let jobs = self.job_registry();
+        if jobs.is_live_terrain_render(&job_id) {
+            return self.with(|s| s.cancel_job(&job_id));
+        }
+        Ok(jobs.cancel(&job_id)?)
     }
 
     /// Call `observer.job_changed` for every job event; `None` stops it.
@@ -189,30 +199,13 @@ impl Engine {
 }
 
 impl Engine {
-    /// The session's registry, for export jobs that register when they run.
+    /// The current session's registry (without the engine lock), for
+    /// cancel and for export jobs that register when they run.
     pub(crate) fn job_registry(&self) -> Arc<core::JobRegistry> {
-        self.with_infallible(|s| s.jobs())
-    }
-}
-
-/// A new export job of `jobs`, labelled after the file it writes.
-fn export_job(
-    jobs: &core::JobRegistry,
-    operation_id: &'static str,
-    path: &str,
-) -> Result<core::JobHandle, EngineError> {
-    let name = Path::new(path)
-        .file_name()
-        .map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned());
-    let spec = core::JobSpec::export(operation_id, core::JobRequest::default())
-        .labelled(format!("Export {name}"));
-    match jobs.register(spec)? {
-        core::JobTicket::New(handle) => Ok(handle),
-        core::JobTicket::Existing(record) => Err(EngineError::Failed(format!(
-            "job {} is already {}",
-            record.id,
-            record.state.as_str()
-        ))),
+        match self.jobs.lock() {
+            Ok(jobs) => jobs.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
     }
 }
 
@@ -232,9 +225,14 @@ pub(crate) fn run_raster(
     path: String,
     listener: Option<Arc<dyn ExportListener>>,
 ) -> Result<RasterExport, EngineError> {
-    let handle = export_job(jobs, "export.raster.run", &path)?;
     Ok(job
-        .run_job(handle, Path::new(&path), &mut listen(&listener))?
+        .run_registered(
+            jobs,
+            core::JobRequest::default(),
+            Path::new(&path),
+            &mut listen(&listener),
+        )?
+        .into_new()?
         .into())
 }
 
@@ -244,9 +242,14 @@ pub(crate) fn run_svg(
     path: String,
     listener: Option<Arc<dyn ExportListener>>,
 ) -> Result<SvgExport, EngineError> {
-    let handle = export_job(jobs, "export.svg.run", &path)?;
     Ok(job
-        .run_job(handle, Path::new(&path), &mut listen(&listener))?
+        .run_registered(
+            jobs,
+            core::JobRequest::default(),
+            Path::new(&path),
+            &mut listen(&listener),
+        )?
+        .into_new()?
         .into())
 }
 

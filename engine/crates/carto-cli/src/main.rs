@@ -243,7 +243,8 @@ enum Command {
         #[arg(long)]
         timings: bool,
         /// The export job's idempotency key (#497): within this process's
-        /// session, a second export with the key starts nothing.
+        /// session, a second export with the key starts nothing. In-process
+        /// only: another `carto` process does not see the key (#538).
         #[arg(long)]
         idempotency_key: Option<String>,
         #[command(flatten)]
@@ -259,6 +260,8 @@ enum Command {
         action: capability::CapabilityAction,
     },
     /// The jobs of this process's session (#497): `carto job list|cancel`.
+    /// In-process only: a new `carto` process opens a fresh session, so it
+    /// sees no job of another process, the app's included (#538).
     Job {
         #[command(subcommand)]
         action: jobs::JobAction,
@@ -2086,19 +2089,8 @@ fn export_legacy(
     request: carto_session::JobRequest,
 ) -> Result<()> {
     let (width, height) = size;
-    // The export is a job of the session (#497), as in the app.
-    let new_job = |operation: &'static str| -> Result<carto_session::JobHandle> {
-        match session.register_job(carto_session::JobSpec::export(operation, request.clone()))? {
-            carto_session::JobTicket::New(handle) => Ok(handle),
-            carto_session::JobTicket::Existing(record) => {
-                bail!(
-                    "export job {} is already {}",
-                    record.id,
-                    record.state.as_str()
-                )
-            }
-        }
-    };
+    // The export is a job of the session (#497), registered as in the app.
+    let jobs = session.jobs();
     let mut progress = |p: carto_session::ExportProgress| {
         if raster.progress {
             eprintln!("completed {}/{} export steps", p.done_rows, p.total_rows);
@@ -2115,8 +2107,9 @@ fn export_legacy(
                 eprintln!("warning: {warning}");
             }
             let written = job
-                .run_job(new_job("export.raster.run")?, out, &mut progress)
-                .context("exporting")?;
+                .run_registered(&jobs, request, out, &mut progress)
+                .context("exporting")?
+                .into_new()?;
             println!(
                 "wrote {} ({}×{} px)",
                 out.display(),
@@ -2135,8 +2128,9 @@ fn export_legacy(
                 eprintln!("warning: {warning}");
             }
             let written = job
-                .run_job(new_job("export.svg.run")?, out, &mut progress)
-                .context("exporting SVG")?;
+                .run_registered(&jobs, request, out, &mut progress)
+                .context("exporting SVG")?
+                .into_new()?;
             println!(
                 "wrote {} ({width}×{height}, {} linked image(s))",
                 written.svg.display(),

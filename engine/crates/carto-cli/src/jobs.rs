@@ -3,7 +3,7 @@
 //! `Session::cancel_job`); a CLI process has its own session, so `job list`
 //! lists only the jobs of this process, which for a freshly opened package
 //! is none. Listing or cancelling the jobs of another process (the app's)
-//! is not supported.
+//! is not supported yet (#538).
 
 use std::io::Write;
 use std::path::PathBuf;

@@ -203,3 +203,48 @@ fn job_observer_survives_session_replacement() {
         .unwrap();
     assert_eq!(recorder.0.lock().unwrap().len(), before);
 }
+
+#[test]
+fn cancel_job_is_acknowledged_while_the_engine_lock_is_held() {
+    let engine = Engine::new();
+    let handle = match engine
+        .job_registry()
+        .register(core::JobSpec::export(
+            "export.raster.run",
+            core::JobRequest::default(),
+        ))
+        .unwrap()
+    {
+        core::JobTicket::New(handle) => handle,
+        core::JobTicket::Existing(record) => panic!("{record:?}"),
+    };
+    handle.start().unwrap();
+    let id = handle.id().to_string();
+    // A long engine call (or an import the admission hook would hold)
+    // owns the session lock.
+    let guard = engine.session.lock().unwrap();
+    let (acknowledged, answer) = mpsc::channel();
+    let canceller = engine.clone();
+    let job_id = id.clone();
+    std::thread::spawn(move || {
+        let _ = acknowledged.send(canceller.cancel_job(job_id));
+    });
+    let outcome = answer
+        .recv_timeout(Duration::from_secs(5))
+        .expect("cancel does not wait for the engine lock");
+    assert!(outcome.unwrap());
+    assert!(handle.cancel_requested());
+    drop(guard);
+    assert_eq!(
+        engine.job_record(id.clone()).unwrap().state,
+        JobState::Cancelling
+    );
+    drop(handle);
+    assert_eq!(
+        engine.job_record(id.clone()).unwrap().state,
+        JobState::Cancelled
+    );
+    // A new session brings a new registry: the old job is unknown to it.
+    engine.new_project("Second".into());
+    assert!(engine.cancel_job(id).is_err());
+}
