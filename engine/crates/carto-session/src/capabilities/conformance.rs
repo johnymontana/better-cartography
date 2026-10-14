@@ -13,9 +13,40 @@ use crate::Session;
 use crate::invoke::{InvokeRequest, Outcome};
 
 fn run(session: &mut Session, id: &str, args: Value) -> (Outcome, Option<Vec<String>>) {
-    let (outcome, read) = session.dispatch(InvokeRequest::new(id, args), Registry::with_fakes());
+    let request = InvokeRequest::new(id, args);
+    let (mut outcome, mut read) = session.dispatch(request.clone(), Registry::with_fakes());
+    // A row the policy stages (#322) runs once the user approves it.
+    if let Outcome::NeedsApproval { approval_id, .. } = &outcome {
+        session
+            .grant_approval(approval_id)
+            .expect("the staged call is granted");
+        let approved = InvokeRequest {
+            approval_id: Some(approval_id.clone()),
+            ..request
+        };
+        (outcome, read) = session.dispatch(approved, Registry::with_fakes());
+    }
     let read = read.map(|a| a.names_read().map(str::to_string).collect());
     (outcome, read)
+}
+
+/// `session.invoke(request)` as the user approving whatever the policy
+/// stages (#322): a `needs_approval` outcome is granted and the call is
+/// made again with its `approval_id`, as the host's approval sheet does.
+/// For the tests of rows whose effect the policy stages (a settings change
+/// or a file overwrite), so they test the handler behind the gate.
+pub(crate) fn invoke_approved(session: &mut Session, request: InvokeRequest) -> Outcome {
+    let outcome = session.invoke(request.clone());
+    let Outcome::NeedsApproval { approval_id, .. } = outcome else {
+        return outcome;
+    };
+    session
+        .grant_approval(&approval_id)
+        .expect("the staged call is granted");
+    session.invoke(InvokeRequest {
+        approval_id: Some(approval_id),
+        ..request
+    })
 }
 
 /// A session with one imported square layer (revision 1), the directory
