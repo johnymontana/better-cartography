@@ -6,7 +6,10 @@ import Synchronization
 import Testing
 @testable import CartoAgent
 
-@Suite(.timeLimit(.minutes(1)))
+// Schema catalogs are synchronous/CPU intensive; one fixture at a time avoids
+// starving the other suites' cooperative cancellation tests. The two-document test
+// still runs both documents through their own runners.
+@Suite(.timeLimit(.minutes(1)), .serialized)
 struct AgentRunnerTests {
     static let profile = ModelProfile(id: "fake", name: "Protocol fake", text: Fixtures.textIdentity.reference, vision: nil)
 

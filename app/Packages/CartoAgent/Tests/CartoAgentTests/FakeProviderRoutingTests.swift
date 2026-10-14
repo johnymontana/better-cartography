@@ -46,12 +46,16 @@ struct FakeProviderRoutingTests {
         let outputs = Self.outputs(result)
         #expect(outputs.map(\.tool) == Array(repeating: "discover_capabilities", count: 3))
         // Bounded: 40 lines and a note of how many more the filters left out.
-        let lines = outputs[0].text.split(separator: "\n")
+        let framed = outputs[0].text.split(separator: "\n")
+        #expect(framed.first == Substring("operation_key: \(OperationKey(runID: bridge.turn.runID, index: 1))"))
+        let lines = framed.dropFirst()
         #expect(lines.count == DiscoverCapabilitiesTool.lineLimit + 1)
         #expect(lines.dropLast().allSatisfy { $0.hasPrefix("terrain_") })
         #expect(lines.last?.hasPrefix("… ") == true)
         // Terrain v2 says so.
-        let unavailable = outputs[1].text.split(separator: "\n")
+        let framedUnavailable = outputs[1].text.split(separator: "\n")
+        #expect(framedUnavailable.first == Substring("operation_key: \(OperationKey(runID: bridge.turn.runID, index: 2))"))
+        let unavailable = framedUnavailable.dropFirst()
         #expect(!unavailable.isEmpty && unavailable.allSatisfy { $0.contains("[unavailable (M3.5 #317/#318/#477), ") })
         #expect(outputs[1].text.contains("terrain_retouch_apply — "))
         #expect(outputs[2].text.contains("terrain_contours_run — "))

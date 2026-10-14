@@ -2,7 +2,7 @@
 
 ## Status
 
-Implementation draft for review; #329 remains open. The shared runtime exists in
+Implementation core for review; #329 remains open. The shared runtime exists in
 `CartoAgent`, but the engine-owned late-commit acceptance gate is not implemented
 by this Swift admission gate. #44 must provide short prepare/commit revalidation
 and cancellation admission before #329 can claim that an edit storm or Stop
@@ -12,6 +12,8 @@ cannot cause a late commit. Consuming chat/command-bar/headless adapters remain
 ## Runtime contract
 
 - One `AgentRunner` per explicit document/conversation, one `ToolBridge` per run.
+  Catalog construction runs on dedicated GCD workers with Stop admission installed
+  first; async start/resume does not block cooperative cancellation/document actors.
   Chat, command bar and headless clients consume `AgentRunEvent`/subscribe streams.
   Model text, SDK proposals, key correlation, actual engine answers, job records
   and final summaries are different typed events. Named stages carry known
@@ -97,9 +99,12 @@ On the actual host/toolchain, against main `0c50f64a` plus both reviewed #625 co
   compaction. Scripted outcomes are state-machine evidence, not model qualification.
 - A full Swift suite exposed expected output-format assertions (updated to assert
   exact keys) and the existing critical-pressure test recorder timeout under load.
-  The latter passes alone in 0.068 seconds. Final whole-package/Xcode verification
-  after the last repair/pairing additions remains pending the exclusive CI train's
-  benchmark-clear signal; this draft does not claim those checks passed.
+  The latter passes alone in 0.068 seconds. The same five pressure assertions also
+  reproduce with all new runner tests excluded (290 existing tests). Immutable Rust
+  metadata repeatedly rebuilds; #636 owns its production cache. No timers/assertions
+  were weakened. The release Engine package matching local CI passes all 316 Swift
+  tests in 48 suites (26.272 seconds), including the 26 final runner regressions.
+  The final full hostless Xcode scheme check is running; not yet claimed passed.
 - No new native chat/command-bar UI is added here. GUI checks of consuming clients
   are required when #45/#507/#331/#629 wire the shared runtime. The package tests are
   not evidence of a GUI click-through or real local-model/hardware qualification.

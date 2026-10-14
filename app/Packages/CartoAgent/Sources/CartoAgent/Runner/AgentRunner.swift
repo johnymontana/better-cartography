@@ -18,6 +18,7 @@ public actor AgentRunner {
     private let conversationID: UUID
     private nonisolated let jobRelay: AgentJobRelay
     private var context: Context?
+    private var starting = false
     private var lifecycleStage: AgentRunStage = .idle
     public var stage: AgentRunStage {
         if lifecycleStage == .planning { return context?.monitor.snapshot.stage ?? lifecycleStage }
@@ -75,13 +76,13 @@ public actor AgentRunner {
 
     @discardableResult
     public func start(goal: String, profile: ModelProfile, phase: ToolPhase = .documentData,
-                      limits: AgentRunLimits? = nil, history: Transcript? = nil) throws -> UUID {
-        try begin(goal: goal, profile: profile, phase: phase, limits: limits, history: history, userAuthoredGoal: true)
+                      limits: AgentRunLimits? = nil, history: Transcript? = nil) async throws -> UUID {
+        try await begin(goal: goal, profile: profile, phase: phase, limits: limits, history: history, userAuthoredGoal: true)
     }
 
     private func begin(goal: String, profile: ModelProfile, phase: ToolPhase = .documentData,
-                       limits: AgentRunLimits? = nil, history: Transcript? = nil, userAuthoredGoal: Bool) throws -> UUID {
-        guard context == nil else { throw AgentRunnerError.busy }
+                       limits: AgentRunLimits? = nil, history: Transcript? = nil, userAuthoredGoal: Bool) async throws -> UUID {
+        guard context == nil && !starting else { throw AgentRunnerError.busy }
         guard !store.runs(conversationID: conversationID).contains(where: { run in
             run.state != .running && store.effects(runID: run.id).contains {
                 $0.status == .unknown || $0.status == .prepared || $0.flags.contains(EffectFlag.requiresInspection)
@@ -90,6 +91,8 @@ public actor AgentRunner {
         guard host.documentID() == documentID else { throw AgentRunnerError.wrongDocument }
         let limits = limits ?? profile.runLimits ?? AgentRunLimits()
         guard limits.isValid else { throw AgentRunnerError.invalidLimits }
+        starting = true
+        defer { starting = false }
         let revision = host.currentRevision()
         let reference = profile.text
         let model = ModelIdentity(reference: reference, runtime: "awaiting local provider")
@@ -103,7 +106,19 @@ public actor AgentRunner {
             }
             // Stop can revoke admission even while the one-time schema catalog builds.
             activeMonitor.withLock { $0 = monitor }
-            let bridge = try ToolBridge(invoker: monitor, runID: id)
+            lifecycleStage = .preparing
+            broadcaster.send(AgentRunEvent(runID: id, documentID: documentID, revision: revision, value: .stage(.preparing)))
+            // Catalog/schema work is synchronous; keep it off Swift's cooperative
+            // workers so cancellation and unrelated document actors stay responsive.
+            let bridge = try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do { continuation.resume(returning: try ToolBridge(invoker: monitor, runID: id)) }
+                    catch { continuation.resume(throwing: error) }
+                }
+            }
+            if host.documentID() != documentID {
+                monitor.stop(reason: "The document identity changed during preparation.", kind: .documentChanged)
+            }
             context = Context(id: id, goal: goal, limits: limits, monitor: monitor, bridge: bridge,
                               phase: phase, transcript: history, profile: profile)
             activeMonitor.withLock { $0 = monitor }
@@ -135,7 +150,7 @@ public actor AgentRunner {
         let profile = current.profile
         let limits = current.limits
         if context != nil { await finish(stage: .cancelled, message: "Interrupted for the revised goal.") }
-        _ = try start(goal: goal, profile: profile, phase: current.phase, limits: limits,
+        _ = try await start(goal: goal, profile: profile, phase: current.phase, limits: limits,
                       history: store.run(current.id)?.transcript ?? current.transcript)
     }
 
@@ -152,7 +167,7 @@ public actor AgentRunner {
         if context != nil { await finish(stage: .cancelled, message: "Interrupted for the selected model change.") }
         try store.record(ConversationEvent(conversationID: conversationID, kind: .modelSwitched,
                                            text: "Selected \(profile.text.repo); the old generation ended before handoff."))
-        _ = try begin(goal: current.goal, profile: profile, phase: current.phase, limits: profile.runLimits ?? current.limits,
+        _ = try await begin(goal: current.goal, profile: profile, phase: current.phase, limits: profile.runLimits ?? current.limits,
                       history: store.run(current.id)?.transcript ?? current.transcript, userAuthoredGoal: false)
     }
 
@@ -364,14 +379,14 @@ public actor AgentRunner {
 
     /// Reconciliation happens when the document store opens. Recovered mutation work
     /// is never resumed automatically, and unknown effects must be inspected first.
-    public func resume(interruptedRunID: UUID, profile: ModelProfile, explicitlyRequested: Bool) throws -> UUID {
+    public func resume(interruptedRunID: UUID, profile: ModelProfile, explicitlyRequested: Bool) async throws -> UUID {
         guard explicitlyRequested else { throw AgentRunnerError.explicitResumeRequired }
         guard let record = store.run(interruptedRunID), record.conversationID == conversationID,
               record.state == .interrupted else { throw AgentRunnerError.noRun }
         guard !store.effects(runID: interruptedRunID).contains(where: {
             $0.status == .unknown || $0.flags.contains(EffectFlag.requiresInspection)
         }) else { throw AgentRunnerError.recoveryRequiresInspection }
-        return try begin(goal: record.goal ?? store.goal(conversationID: conversationID) ?? "Resume the interrupted request.",
+        return try await begin(goal: record.goal ?? store.goal(conversationID: conversationID) ?? "Resume the interrupted request.",
                          profile: profile, history: record.transcript, userAuthoredGoal: false)
     }
 
