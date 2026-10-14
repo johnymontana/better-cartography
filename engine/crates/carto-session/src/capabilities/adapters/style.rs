@@ -145,9 +145,9 @@ fn style_set(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionErro
     let style = args
         .json("style")
         .ok_or_else(|| SessionError::Other("argument style: required but not given".into()))?;
-    // The schema checked a vector style; a raster layer's is style.raster.set's.
-    s.style(&id)?;
-    let command = s.prepare_style_json(&id, &serde_json::to_string(&style)?)?;
+    // The shared vector-only preparer closes the schema too. A raster
+    // layer's style belongs to style.raster.set, directly and as a step.
+    let command = s.prepare_vector_style_document(&id, &style)?;
     Ok(changed(
         s.execute_command(command)?,
         "Style replaced",
@@ -186,3 +186,6 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
 
 #[cfg(test)]
 pub(in crate::capabilities) mod tests;
+
+#[cfg(test)]
+mod full_validation_tests;

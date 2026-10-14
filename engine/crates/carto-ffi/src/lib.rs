@@ -2592,7 +2592,7 @@ mod tests {
         let err = engine
             .set_style(LAYER.into(), "{\"rules\": 1}".into())
             .unwrap_err();
-        assert!(err.to_string().starts_with("invalid style JSON"));
+        assert!(err.to_string().contains("array"), "{err}");
     }
 
     /// The app's sidebar path: group two layers, drag one out of the group,

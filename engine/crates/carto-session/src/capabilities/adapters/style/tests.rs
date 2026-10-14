@@ -327,7 +327,7 @@ fn style_symbol_default_get_matches_session() {
 }
 
 /// A session with one GeoTIFF raster layer.
-fn raster_session(dir: &std::path::Path) -> (Session, String) {
+pub(in crate::capabilities) fn raster_session(dir: &std::path::Path) -> (Session, String) {
     let path = dir.join("dem.tif");
     carto_data::raster::test_rasters::write_gradient(&path);
     let mut s = Session::new("Rasters");
