@@ -9,7 +9,7 @@ use carto_core::terrain::{
     TerrainDependencyManifest, TerrainDependencyState, TerrainLocation, TerrainPreprocessing,
     TerrainResampling, TerrainSampleType, TerrainSource, TerrainTile, TerrainValues, VerticalUnit,
 };
-use carto_terrain::sampling::footprint_cubic_v1;
+use carto_terrain::sampling::FootprintCubicSampler;
 use carto_terrain::{BudgetedTerrainTile, ElevationProvider, TerrainReadControl, TerrainReadError};
 use std::{fs, path::Path, sync::Arc};
 
@@ -675,6 +675,7 @@ impl NativeElevationProvider {
         let mut filled = super::filled_buffer(count, false)?;
         let TerrainResampling::FootprintCubicV1(policy) = self.prepared.preprocessing.resampling;
         let grid = &self.prepared.grid;
+        let mut sampler = FootprintCubicSampler::default();
         for source_index in 0..self.sources.len() {
             self.sources[source_index].acquired.check()?;
             for row in 0..window.height {
@@ -691,9 +692,9 @@ impl NativeElevationProvider {
                     if x < 0 || y < 0 || x as u64 >= grid.width || y as u64 >= grid.height {
                         continue;
                     }
-                    let sample = |source: &mut WorkerSource| {
+                    let mut sample = |source: &mut WorkerSource| {
                         let footprint = source.projection.footprint(grid, x, y)?;
-                        let result = footprint_cubic_v1(&footprint, &policy, control, |x, y| {
+                        let result = sampler.sample(&footprint, &policy, control, |x, y| {
                             source.native.sample(x, y)
                         });
                         if let Err(error) = result {

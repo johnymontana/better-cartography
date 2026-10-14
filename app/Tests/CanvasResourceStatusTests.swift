@@ -5,6 +5,25 @@ import Testing
 
 @MainActor
 struct CanvasResourceStatusTests {
+    @Test func nativeScratchCleanupDoesNotQueryOrRedrawAnUnblockedCanvas() {
+        var recovery = CanvasResourceRecovery()
+        var queries = 0
+        for _ in 0..<16_384 {
+            #expect(!recovery.shouldRetry(currentReceipt: { queries += 1; return nil },
+                                         capacityEpoch: { _ in queries += 1; return 1 }))
+        }
+        #expect(queries == 0)
+        let receipt = NativeResourceRefusalReceipt(reason: "Shared resources are in use", frameRequest: 5,
+                                                   scopeId: 7, capacityEpoch: 3)
+        recovery.record(receipt)
+        #expect(!recovery.shouldRetry(currentReceipt: { receipt }, capacityEpoch: { _ in 3 }))
+        #expect(recovery.shouldRetry(currentReceipt: { receipt }, capacityEpoch: { _ in 4 }))
+        #expect(!recovery.shouldRetry(currentReceipt: { nil }, capacityEpoch: { _ in Issue.record("superseded receipt queried capacity"); return 5 }))
+        #expect(recovery.refusal == nil)
+        #expect(!recovery.shouldRetry(currentReceipt: { queries += 1; return receipt }, capacityEpoch: { _ in 6 }))
+        #expect(queries == 0)
+    }
+
     @Test func friendlyTypedRefusalIsVisibleWithOneExplicitRetry() {
         let status = CanvasResourceStatusView()
         var retries = 0
