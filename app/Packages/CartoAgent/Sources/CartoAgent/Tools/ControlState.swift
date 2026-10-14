@@ -2,14 +2,21 @@
 import Foundation
 import Synchronization
 
-/// A `switch_phase` call: the phase the next turn presents.
+/// A `switch_phase` call: the phase the next turn presents, the routing request its
+/// tools were ranked for and the tool names the `switch_phase` answer promised (#564).
+/// `ToolBridge.generationTools(for:)` presents exactly `toolNames`.
 public struct PhaseSwitch: Sendable, Equatable {
     public let phase: ToolPhase
     public let reason: String
+    public let request: RoutingRequest
+    /// `ControlToolName.all` then the ranked domain tool names, as the answer listed them.
+    public let toolNames: [String]
 
-    public init(phase: ToolPhase, reason: String) {
+    public init(phase: ToolPhase, reason: String, request: RoutingRequest, toolNames: [String]) {
         self.phase = phase
         self.reason = reason
+        self.request = request
+        self.toolNames = toolNames
     }
 }
 

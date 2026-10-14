@@ -41,24 +41,36 @@ public struct ManifestTool: Tool, Sendable {
         return text
     }
 
+    /// Runs in the run's action slot (`TurnContext.withActionSlot`): on its serial GCD
+    /// engine queue, off Swift's cooperative pool, one engine call at a time (#564).
     public func call(arguments: GeneratedContent) async throws -> OutcomeRepresentation {
-        invoke(argumentsJSON: arguments.jsonString)
+        let json = arguments.jsonString
+        let tool = self
+        return await turn.withActionSlot { expected in
+            tool.run(argumentsJSON: json, expectedRevision: tool.row.kind == "inspect" ? nil : expected)
+        }
     }
 
-    /// Normalises model-written arguments and invokes the row. Synchronous: the engine
-    /// call blocks the calling thread, never the main actor's caller (a tool call runs
-    /// off it).
+    /// Normalises model-written arguments and invokes the row, blocking the caller until
+    /// the run's action slot is free and the engine answered. Must not be called from
+    /// inside a slot.
     public func invoke(argumentsJSON: String) -> OutcomeRepresentation {
+        turn.withActionSlotSync { expected in
+            run(argumentsJSON: argumentsJSON, expectedRevision: row.kind == "inspect" ? nil : expected)
+        }
+    }
+
+    /// One call inside the slot: the next key, normalisation, `invoke`, `observe`.
+    func run(argumentsJSON: String, expectedRevision: UInt64?) -> OutcomeRepresentation {
         let key = turn.nextKey(operationID: row.id)
         let outcome: Outcome
         switch ArgumentNormalizer.normalize(argumentsJSON, bridged: bridged) {
         case .invalid(let problems):
             outcome = .validationError(problems)
         case .arguments(let json):
-            let expected = row.kind == "inspect" ? nil : turn.lastKnownRevision
             do {
                 outcome = Outcome.decode(try invoker.invoke(operationID: row.id, argumentsJSON: json,
-                                                            expectedRevision: expected, idempotencyKey: key))
+                                                            expectedRevision: expectedRevision, idempotencyKey: key))
             } catch {
                 outcome = .failed(message: String(describing: error))
             }

@@ -1,21 +1,28 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import Dispatch
 import Foundation
 import Synchronization
 
-/// The per-run state every tool call of the bridge shares (#502): the revision the agent
-/// last saw and the next idempotency key. #329 creates one per agent run and calls
-/// `ToolBridge.beginTurn()` before each turn.
+/// The per-run state every tool call of the bridge shares (#502, #564): the revision the
+/// agent last saw, the next idempotency key and the run's engine queue. #329 creates one
+/// per agent run and calls `ToolBridge.beginTurn()` before each turn.
 ///
 /// - Every tool call, manifest or control, takes the next key, `OperationKey(runID:index:)`
 ///   with a 1-based index, so a key's index is the call's ordinal in the run (#324) and
 ///   the engine sees it as `idempotency_key` on every `invoke` (#535).
-/// - `action` and `job` rows are sent with `expectedRevision = lastKnownRevision`;
+/// - Every engine call of the run (action, job, inspect, discovery) runs inside an action
+///   slot: on the run's serial GCD queue, one at a time. GCD threads are not Swift's
+///   cooperative pool, so a blocking engine call never occupies a cooperative thread, and
+///   read → invoke → observe of one call cannot interleave with another call's (#564).
+/// - `action` and `job` rows are sent with `expectedRevision` read inside the slot;
 ///   `inspect` rows with none. `lastKnownRevision` follows every `success` and
-///   `unchanged` outcome, never a `stale_revision`: after a stale call the agent must read
-///   again (an inspection reports the current revision) before it can act.
+///   `unchanged` outcome, never a `stale_revision`, and never moves backwards: after a
+///   stale call the agent must read again (an inspection reports the current revision)
+///   before it can act.
 public final class TurnContext: Sendable {
     public let runID: UUID
     private let state: Mutex<State>
+    private let queue: DispatchQueue
 
     struct State {
         var lastKnownRevision: UInt64
@@ -23,12 +30,38 @@ public final class TurnContext: Sendable {
         var calls: [(key: String, operationID: String)] = []
     }
 
+    /// Set on every run's engine queue to that run's id.
+    private static let queueKey = DispatchSpecificKey<UUID>()
+
     public init(runID: UUID, startingRevision: UInt64) {
         self.runID = runID
         state = Mutex(State(lastKnownRevision: startingRevision))
+        queue = DispatchQueue(label: "com.bettercartography.agent.turn.\(runID.uuidString.lowercased())", qos: .userInitiated)
+        queue.setSpecific(key: Self.queueKey, value: runID)
     }
 
+    /// Whether the caller runs inside an action slot (on a run's engine queue).
+    public static var isOnEngineQueue: Bool { DispatchQueue.getSpecific(key: queueKey) != nil }
+
     public var lastKnownRevision: UInt64 { state.withLock { $0.lastKnownRevision } }
+
+    /// Runs `body` on the run's serial engine queue; no other call of the run runs an
+    /// engine operation meanwhile. `expectedRevision` is `lastKnownRevision` read inside
+    /// the slot, so a call sent after another call committed carries that commit's
+    /// revision.
+    public func withActionSlot<T: Sendable>(_ body: @escaping @Sendable (_ expectedRevision: UInt64) -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: body(self.lastKnownRevision))
+            }
+        }
+    }
+
+    /// `withActionSlot`, blocking the caller. Must not be called from inside a slot.
+    public func withActionSlotSync<T>(_ body: (_ expectedRevision: UInt64) -> T) -> T {
+        dispatchPrecondition(condition: .notOnQueue(queue))
+        return queue.sync { body(lastKnownRevision) }
+    }
 
     /// The next key of the run. `operationID` (an operation id, or a control tool's name)
     /// is recorded in `calls` with it.
@@ -41,16 +74,20 @@ public final class TurnContext: Sendable {
         }
     }
 
-    /// Every keyed call so far, in order.
+    /// Every keyed call so far, in execution order (not transcript order: #329 maps keys
+    /// to transcript call ids, never by position).
     public var calls: [(key: String, operationID: String)] { state.withLock { $0.calls } }
 
-    /// Records the revision a `success` or `unchanged` outcome reported.
+    /// Records the revision a `success` or `unchanged` outcome reported; the revision
+    /// never moves backwards (an inspection finishing after an action reports an older
+    /// one).
     public func observe(_ outcome: Outcome) {
         guard let revision = outcome.revision else { return }
-        state.withLock { $0.lastKnownRevision = revision }
+        state.withLock { $0.lastKnownRevision = max($0.lastKnownRevision, revision) }
     }
 
-    /// The revision the next turn's context was read at (`ToolBridge.beginTurn()`).
+    /// Sets the revision the next turn's context was read at: an explicit set, which may
+    /// lower it (an undo elsewhere). Between turns only, through `ToolBridge.beginTurn()`.
     public func resync(to revision: UInt64) {
         state.withLock { $0.lastKnownRevision = revision }
     }
