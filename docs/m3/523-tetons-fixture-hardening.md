@@ -44,5 +44,9 @@ pending-confirmation changelog wording is superseded by those approvals. The
 issue fragment records the current ruling; shared CHANGELOG close-out is made
 only at merge, per AGENTS.md. Cartographic review, CPU parity and the real-agent
 demo remain #47/#513/#50. The actual 16 GB qualification remains UNMET under
-#509. Rust checks, exact merge local CI and native click-through are added after
-they run.
+#509. After stacking the separately reviewed #644 extent fix, format, strict
+workspace Clippy and full GPU-required workspace tests passed: **1,721 passed,
+zero failed, eight retained ignored**. Both actual terrain capability sequences
+and both Metal Tetons goldens ran with the real DEM and passed. Exact merge
+local CI and new native click-through remain pending. The computer-use server
+timed out during new app launch/routing; no GUI pass is invented.
