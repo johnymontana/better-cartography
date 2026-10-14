@@ -98,7 +98,7 @@ void responder-chain selector.
 
 ## Verification and remaining gates
 
-Checks passed on this branch on the MacBook Pro M4 Max, macOS 27.0.1 (26A434),
+Checks passed on this branch on the MacBook Pro M3 Max, macOS 27.0.1 (26A434),
 Xcode 27 (27A266a):
 
 - `cargo fmt --all --check` and strict workspace/all-target Clippy.
