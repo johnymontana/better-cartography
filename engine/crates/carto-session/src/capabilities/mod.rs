@@ -81,6 +81,13 @@ pub const VERBS: &[&str] = &[
 /// target row, and #322 classifies and gates the run by that target.
 pub const EFFECT_OF_TARGET: &[&str] = &["capability.registry.run"];
 
+/// `pending-adapter` rows that name an operation their owner has yet to
+/// add, so they cite no binding; every other pending row cites at least
+/// one. A reserved row that gains a binding leaves this list in the same
+/// change. Empty since every former reserved row gained bindings (#496,
+/// #43, #497, #324, #502).
+pub const RESERVED: &[&str] = &[];
+
 /// The generator named in `schemas/capabilities.json`.
 pub const GENERATED_BY: &str = "cargo run -p carto-session --example capabilities";
 
@@ -154,8 +161,9 @@ pub enum Kind {
 pub enum Availability {
     /// Callable through `invoke`, with conformance tests (#43).
     Implemented,
-    /// The operation exists in the engine, CLI or app; its agent adapter is
-    /// owed by `owner` (an issue such as `#326`).
+    /// The operation exists in the engine, CLI or app, or is reserved
+    /// ([`RESERVED`], no bindings yet) for the M3 issue `owner` that adds
+    /// it; `owner` (an issue such as `#326`) owes the agent path.
     PendingAdapter { owner: &'static str },
     /// Exists only through AppKit (a file picker, a window toggle): reached
     /// through the narrow native-host adapter (#326), never by simulated
@@ -622,6 +630,29 @@ fn row_problems(row: &Capability, problems: &mut Vec<String>) {
         }
         _ => {}
     }
+    // A pending row without bindings is reserved for an operation its owner
+    // has yet to add; any other one lost the bindings it should cite.
+    let pending = matches!(row.availability, Availability::PendingAdapter { .. });
+    let reserved = RESERVED.contains(&row.id);
+    if pending && row.bindings == Bindings::NONE && !reserved {
+        found.push("pending with no bindings and not in RESERVED".into());
+    }
+    if reserved && !pending {
+        found.push("reserved but not pending".into());
+    }
+    if reserved && row.bindings != Bindings::NONE {
+        found.push("reserved but cites bindings; remove it from RESERVED".into());
+    }
+    // A lock or the terrain permission is never changed without the user's
+    // decision (#322); the manifest says so to every caller.
+    if crate::policy::PROTECTION_ROWS.contains(&row.id)
+        && !row.prerequisites.contains(&Prerequisite::UserConsent)
+    {
+        found.push(
+            "a protection change (policy::PROTECTION_ROWS) without the user_consent prerequisite"
+                .into(),
+        );
+    }
     if row.kind == Kind::Inspect && row.effect != Effect::Inspect {
         found.push(format!("an inspect row with effect {:?}", row.effect));
     }
@@ -718,6 +749,11 @@ pub fn validate() -> Result<(), Vec<String>> {
             problems.push(format!("{}: id repeated", row.id));
         }
         row_problems(row, &mut problems);
+    }
+    for id in RESERVED {
+        if find(id).is_none() {
+            problems.push(format!("{id}: in RESERVED but not a row"));
+        }
     }
     if problems.is_empty() {
         Ok(())

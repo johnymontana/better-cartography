@@ -1,0 +1,1 @@
+- Changed: the capability manifest marks locking or unlocking a layer and allowing terrain authoring as needing the user's consent, declares raster export `bits` as an integer (8 or 16), and refuses a pending row with no bindings unless it is listed as reserved (#519).

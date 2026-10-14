@@ -737,3 +737,22 @@ fn pending_approvals_are_bounded_and_stay_in_memory() {
         .is_ok()
     );
 }
+
+#[test]
+fn protection_rows_need_consent_in_the_manifest() {
+    for id in PROTECTION_ROWS {
+        let row = find(id).unwrap_or_else(|| panic!("{id} is not a row"));
+        assert!(
+            row.prerequisites.contains(&Prerequisite::UserConsent),
+            "{id}: {:?}",
+            row.prerequisites
+        );
+        assert_eq!(
+            rule_for(row),
+            Rule::Approve {
+                reason_code: "policy.protection_change"
+            },
+            "{id}"
+        );
+    }
+}

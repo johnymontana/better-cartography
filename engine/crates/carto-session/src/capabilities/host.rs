@@ -570,7 +570,7 @@ pub(super) const ROWS: &[Capability] = &[
         },
         availability: Availability::HostOnly,
         effect: Effect::SettingsChange,
-        prerequisites: &[Prerequisite::OpenDocument],
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::UserConsent],
         cancellable: false,
         undoable: false,
         owner: "#326",

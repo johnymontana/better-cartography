@@ -68,8 +68,9 @@ use crate::invoke::{InvokeRequest, Outcome};
 /// Rows that change what is protected: locking or unlocking a layer and the
 /// terrain authoring permission. They need the user's explicit decision
 /// whatever their effect, so that a lock is never worked around by an
-/// automatic unlock. The rule also reads `Prerequisite::UserConsent`, which
-/// #519 adds to these rows; until then this list is what classes them.
+/// automatic unlock. Both rows carry `Prerequisite::UserConsent` (#519) and
+/// `capabilities::validate()` refuses one without it; this list keeps their
+/// reason code `policy.protection_change`.
 pub const PROTECTION_ROWS: &[&str] = &["layer.lock.set", "host.terrain_authoring.set"];
 
 /// At most this many calls wait for approval; staging another drops the

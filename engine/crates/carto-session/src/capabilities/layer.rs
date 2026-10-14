@@ -248,7 +248,7 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Boolean,
         availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
-        prerequisites: &[Prerequisite::OpenDocument],
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::UserConsent],
         cancellable: false,
         undoable: true,
         owner: "#322",
