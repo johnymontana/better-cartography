@@ -18,6 +18,7 @@ use carto_render::{
 use carto_terrain::{TerrainMemoryReservation, TerrainReadControl};
 
 pub struct MapExportCapture {
+    agent: Option<crate::publication::AgentExportBinding>,
     pub(super) bounds_context: Option<super::MapExportCoordinateContext>,
     proof: Project,
     project: Project,
@@ -46,6 +47,7 @@ pub struct PreparedMapExport {
 }
 
 pub struct MapExportJob {
+    pub(super) agent: Option<crate::publication::AgentExportBinding>,
     pub(super) options: MapExportOptions,
     pub(super) layout: ExportLayout,
     pub(super) scene: DisplayList,
@@ -213,6 +215,7 @@ impl Session {
             ));
         }
         Ok(MapExportCapture {
+            agent: self.agent_export_binding(),
             bounds_context: None,
             proof: self.project.clone(),
             project,
@@ -258,6 +261,14 @@ impl Session {
     ) -> Result<MapExportJob, SessionError> {
         let _span = candidate.capture.cancellation.phase(Phase::SnapshotFinish);
         candidate.capture.control.check_cancelled()?;
+        if candidate
+            .capture
+            .agent
+            .as_ref()
+            .is_some_and(crate::publication::AgentExportBinding::stopped)
+        {
+            return Err(SessionError::Cancelled);
+        }
         candidate.capture.alive.check()?;
         if self.terrain_instance() != candidate.capture.instance
             || self.project != candidate.capture.proof
@@ -276,6 +287,7 @@ impl Session {
         }
         let capture = candidate.capture;
         Ok(MapExportJob {
+            agent: capture.agent,
             options: capture.options,
             layout: capture.layout,
             scene: candidate.scene,
@@ -301,6 +313,16 @@ impl MapExportCapture {
     /// `prepare`. A failure ends the job.
     pub fn prepare(mut self) -> Result<PreparedMapExport, SessionError> {
         let job = self.job.take();
+        if self
+            .agent
+            .as_ref()
+            .is_some_and(crate::publication::AgentExportBinding::stopped)
+        {
+            return match job {
+                Some(job) => job.finish(Err(SessionError::Cancelled), Vec::new(), None),
+                None => Err(SessionError::Cancelled),
+            };
+        }
         if let Some(job) = &job {
             // The control is the UI's cancel: while #325 holds the job it
             // cancels the queued job (`start_unless_cancelled`).

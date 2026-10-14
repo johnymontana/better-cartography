@@ -497,3 +497,130 @@ mod tests {
         assert_eq!(fs::read(output).unwrap(), b"user output");
     }
 }
+
+/// Private immutable ownership carried by off-lock export workers. Replacement
+/// invalidates the run control; final issue never needs the Engine lock. Neither
+/// the control nor its registry can be supplied by model JSON.
+#[derive(Debug, Clone)]
+pub(crate) struct AgentExportBinding {
+    control: crate::AgentRunControl,
+    registry: std::sync::Arc<crate::JobRegistry>,
+}
+impl Session {
+    pub(crate) fn agent_export_binding(&self) -> Option<AgentExportBinding> {
+        self.active_agent_run().map(|control| AgentExportBinding {
+            control,
+            registry: self.jobs.clone(),
+        })
+    }
+}
+impl AgentExportBinding {
+    pub(crate) fn stopped(&self) -> bool {
+        self.control.is_stopped()
+    }
+    pub(crate) fn validate_registry(
+        &self,
+        registry: &crate::JobRegistry,
+    ) -> Result<(), SessionError> {
+        if self.stopped() {
+            return Err(SessionError::Cancelled);
+        }
+        if !self.registry.same_registry(registry) {
+            return Err(SessionError::Other(
+                "Export target session was replaced".into(),
+            ));
+        }
+        Ok(())
+    }
+    pub(crate) fn attach(&self, handle: &JobHandle) -> Result<(), SessionError> {
+        if !handle.belongs_to(&self.registry) {
+            return Err(SessionError::Other(
+                "Export job belongs to another session registry".into(),
+            ));
+        }
+        self.control.attach_new_job(&self.registry, handle)
+    }
+}
+pub(crate) fn issue_export(
+    binding: Option<&AgentExportBinding>,
+    handle: Option<&JobHandle>,
+    outputs: Vec<JobOutput>,
+    recovery: PathBuf,
+    issued: &mut bool,
+) -> std::io::Result<()> {
+    // Prepare all evidence allocation before taking the tiny publication gate.
+    let control = binding.map(|binding| binding.control.commit());
+    let mut permit = control
+        .as_ref()
+        .map(carto_core::command::CommitControl::admit)
+        .transpose()
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::Interrupted, error.to_string()))?;
+    *issued = true;
+    if let Some(handle) = handle {
+        handle.mark_external_issued();
+        if let Some(permit) = &mut permit {
+            permit.published();
+        }
+        drop(permit);
+        handle.record_external_issued(outputs, Some(recovery));
+    } else {
+        if let Some(permit) = &mut permit {
+            permit.published();
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn export_publication_result(
+    publication: &crate::map_export::ExportPublication,
+    binding: Option<&AgentExportBinding>,
+    handle: Option<&JobHandle>,
+) -> Result<(), SessionError> {
+    use crate::map_export::ExportCommitState;
+    match publication.state {
+        ExportCommitState::Committed => Ok(()),
+        ExportCommitState::Uncommitted
+            if binding.is_some_and(AgentExportBinding::stopped)
+                || handle.is_some_and(JobHandle::cancel_requested) =>
+        {
+            Err(SessionError::Cancelled)
+        }
+        ExportCommitState::Uncommitted => Err(SessionError::Other(
+            publication
+                .diagnostic
+                .clone()
+                .unwrap_or_else(|| "Export was not published".into()),
+        )),
+        ExportCommitState::RecoveryRequired => Err(SessionError::Other(format!(
+            "Unknown external export effect: {}; retained recovery at {:?}. Inspect outputs before using a new key",
+            publication
+                .diagnostic
+                .as_deref()
+                .unwrap_or("rollback failed"),
+            publication.recovery_directory
+        ))),
+    }
+}
+pub(crate) fn finish_legacy_export<T>(
+    handle: JobHandle,
+    result: Result<T, SessionError>,
+    publication: Option<crate::map_export::ExportPublication>,
+) -> Result<T, SessionError> {
+    if let Some(publication) = publication {
+        let outputs = crate::jobs::published(&publication.files);
+        if publication.state == crate::map_export::ExportCommitState::RecoveryRequired {
+            handle.finish_unknown(
+                publication
+                    .diagnostic
+                    .unwrap_or_else(|| "Export recovery required".into()),
+                outputs,
+                publication.recovery_directory,
+            );
+            result
+        } else {
+            handle.finish(result, outputs, None)
+        }
+    } else {
+        handle.finish(result, Vec::new(), None)
+    }
+}

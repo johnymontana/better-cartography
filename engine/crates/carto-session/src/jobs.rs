@@ -784,6 +784,10 @@ impl JobRegistry {
 
     /// Register a job: `queued`, or the existing job of the same
     /// idempotency key. `Err(JobRefused)` when the admission hook refuses.
+    pub(crate) fn same_registry(&self, other: &JobRegistry) -> bool {
+        Arc::ptr_eq(&self.shared, &other.shared)
+    }
+
     pub fn register(&self, spec: JobSpec) -> Result<JobTicket, SessionError> {
         self.register_in(spec, None)
     }
@@ -890,7 +894,7 @@ impl JobRegistry {
                 id,
                 finished: false,
                 agent_control: owner.map(|(_, control)| control.commit()),
-                external_issued: false,
+                external_issued: std::sync::atomic::AtomicBool::new(false),
             })
         };
         self.shared.deliver();
@@ -1485,7 +1489,7 @@ pub struct JobHandle {
     id: JobId,
     finished: bool,
     agent_control: Option<carto_core::command::CommitControl>,
-    external_issued: bool,
+    external_issued: std::sync::atomic::AtomicBool,
 }
 
 impl std::fmt::Debug for JobHandle {
@@ -1497,6 +1501,9 @@ impl std::fmt::Debug for JobHandle {
 impl JobHandle {
     pub fn id(&self) -> &JobId {
         &self.id
+    }
+    pub(crate) fn belongs_to(&self, registry: &JobRegistry) -> bool {
+        Arc::ptr_eq(&self.shared, &registry.shared)
     }
 
     /// Queued → running. Blocks while the admission hook holds the job;
@@ -1666,8 +1673,9 @@ impl JobHandle {
 
     /// Bounded in-memory issuance mark. The owner sets this under its commit
     /// permit, then records the evidence outside that permit before any I/O.
-    pub(crate) fn mark_external_issued(&mut self) {
-        self.external_issued = true;
+    pub(crate) fn mark_external_issued(&self) {
+        self.external_issued
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     /// Journal/observer work is deliberately outside cancellation admission.
@@ -1754,7 +1762,7 @@ impl Drop for JobHandle {
             return;
         }
         self.end(|r| {
-            if self.external_issued {
+            if self.external_issued.load(std::sync::atomic::Ordering::Acquire) {
                 r.state = JobState::UnknownEffect;
                 r.diagnostic = Some("issued external effect ended without a verified completion; inspect outputs/recovery before retrying with a new key".into());
             } else if r.cancel_requested {

@@ -58,7 +58,23 @@ impl VectorImportSnapshot {
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| "layer".into());
         let display_name = self.name.clone().unwrap_or_else(|| stem.clone());
-        let table = sanitize_table_name(&stem);
+        let base = sanitize_table_name(&stem);
+        let tables: std::collections::HashSet<_> = database
+            .list_tables()?
+            .into_iter()
+            .map(|table| table.name)
+            .collect();
+        let table = if tables.contains(&base) {
+            (2_u64..)
+                .map(|n| format!("{base}_{n}"))
+                .find(|name| !tables.contains(name))
+                .expect("unused table suffix")
+        } else {
+            base
+        };
+        // Import never rewrites data used by a pre-existing layer. Its History
+        // command owns only the added layer; an unreferenced new table is safe
+        // after Undo, whereas overwriting an old table was not reversible.
         let imported = database.import_vector(&self.source, &table)?;
         let crs = imported
             .crs
@@ -362,6 +378,24 @@ mod tests {
         session.redo().unwrap();
         assert_eq!(rows(&session), before);
     }
+    #[test]
+    fn repeated_source_stem_never_rewrites_the_existing_layers_data() {
+        let (mut session, directory, _path, layer) = fixture();
+        let before = rows(&session);
+        let path = directory.path().join("first.geojson");
+        std::fs::write(&path, ROWS.replace("first", "replacement")).unwrap();
+        let added = session.import_vector(&path, None).unwrap();
+        assert_eq!(rows(&session), before);
+        assert_ne!(
+            session.describe_layer(&layer).unwrap().table,
+            session.describe_layer(&added.id).unwrap().table
+        );
+        session.undo().unwrap();
+        assert_eq!(rows(&session), before);
+        session.redo().unwrap();
+        assert_eq!(rows(&session), before);
+    }
+
     #[test]
     fn publishing_after_undo_releases_data_slot_before_discarded_redo_cleanup() {
         let (mut session, _directory, path, layer) = fixture();

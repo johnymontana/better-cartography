@@ -45,6 +45,34 @@ pub struct ExportPublication {
     pub(super) _leases: Vec<TerrainMemoryReservation>,
 }
 
+// Unverified issued publication must not delete its recorded recovery files.
+// The flag is set only by the bounded final claim; completion/known rollback
+// clears the ownership obligation outside that permit.
+struct StageDirectory {
+    directory: Option<tempfile::TempDir>,
+    issued: bool,
+    finished: bool,
+}
+impl StageDirectory {
+    fn path(&self) -> &Path {
+        self.directory.as_ref().expect("owned export stage").path()
+    }
+    fn keep(mut self) -> PathBuf {
+        self.finished = true;
+        self.directory.take().expect("owned export stage").keep()
+    }
+}
+impl Drop for StageDirectory {
+    fn drop(&mut self) {
+        if self.issued
+            && !self.finished
+            && let Some(directory) = self.directory.take()
+        {
+            let _ = directory.keep();
+        }
+    }
+}
+
 struct Artifact {
     staged: PathBuf,
     target: PathBuf,
@@ -52,8 +80,8 @@ struct Artifact {
     installed: bool,
 }
 
-pub(super) struct StagedExport {
-    directory: tempfile::TempDir,
+pub(crate) struct StagedExport {
+    directory: StageDirectory,
     artifacts: Vec<Artifact>,
     control: TerrainReadControl,
     leases: Vec<TerrainMemoryReservation>,
@@ -82,7 +110,11 @@ impl StagedExport {
             .join("payload")
             .join(main.file_name().unwrap());
         Ok(Self {
-            directory,
+            directory: StageDirectory {
+                directory: Some(directory),
+                issued: false,
+                finished: false,
+            },
             artifacts: vec![Artifact {
                 staged,
                 target: main.to_owned(),
@@ -166,14 +198,32 @@ impl StagedExport {
         Ok(staged)
     }
 
+    #[cfg(test)]
     pub fn publish(self, cancelled: impl FnMut() -> bool) -> ExportPublication {
         self.publish_with(cancelled, |_, _, _| Ok(()))
     }
 
+    #[cfg(test)]
     fn publish_with(
+        self,
+        cancelled: impl FnMut() -> bool,
+        before_rename: impl FnMut(bool, usize, &Path) -> io::Result<()>,
+    ) -> ExportPublication {
+        self.publish_with_issue(cancelled, before_rename, false, |_, _, _| Ok(()))
+    }
+    pub(crate) fn publish_issued(
+        self,
+        cancelled: impl FnMut() -> bool,
+        issue: impl FnOnce(Vec<crate::JobOutput>, PathBuf, &mut bool) -> io::Result<()>,
+    ) -> ExportPublication {
+        self.publish_with_issue(cancelled, |_, _, _| Ok(()), true, issue)
+    }
+    fn publish_with_issue(
         mut self,
         mut cancelled: impl FnMut() -> bool,
         mut before_rename: impl FnMut(bool, usize, &Path) -> io::Result<()>,
+        issued_checkpoint: bool,
+        issue: impl FnOnce(Vec<crate::JobOutput>, PathBuf, &mut bool) -> io::Result<()>,
     ) -> ExportPublication {
         // Only file publication is serialized. Preparation/rendering are fully
         // outside this guard. It covers backup/install/rollback as one process
@@ -244,8 +294,26 @@ impl StagedExport {
             if self.artifacts[0].target.is_dir() {
                 return Err(io::Error::other("export destination is a directory"));
             }
+            if cancelled() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "export cancelled before issue",
+                ));
+            }
+            let outputs = self
+                .artifacts
+                .iter()
+                .map(|a| crate::JobOutput {
+                    path: a.target.clone(),
+                    published: false,
+                })
+                .collect();
+            let recovery = self.directory.path().to_path_buf();
+            issue(outputs, recovery, &mut self.directory.issued)?;
+            // The whole companion/main checkpoint is now issued. Stop must
+            // not turn its later authoritative completion into a clean cancel.
             for index in (1..self.artifacts.len()).chain(std::iter::once(0)) {
-                if cancelled() {
+                if !issued_checkpoint && cancelled() {
                     return Err(io::Error::new(
                         io::ErrorKind::Interrupted,
                         "export cancelled before commit",
@@ -261,6 +329,7 @@ impl StagedExport {
             Ok(())
         })();
         if result.is_ok() {
+            self.directory.finished = true;
             return ExportPublication {
                 state: ExportCommitState::Committed,
                 files: self.artifacts.iter().map(|a| a.target.clone()).collect(),
@@ -288,6 +357,7 @@ impl StagedExport {
             }
         }
         if rollback_errors.is_empty() {
+            self.directory.finished = true;
             ExportPublication {
                 state: ExportCommitState::Uncommitted,
                 files: Vec::new(),

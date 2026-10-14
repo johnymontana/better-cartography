@@ -27,7 +27,9 @@ impl MapExportJob {
         self,
         path: &Path,
         progress: &mut dyn FnMut(ExportProgress) -> bool,
+        job: Option<&crate::JobHandle>,
     ) -> Result<MapExportResult, SessionError> {
+        let agent = self.agent.clone();
         let MapExportFormat::Svg(options) = self.options.format else {
             unreachable!()
         };
@@ -163,7 +165,17 @@ impl MapExportJob {
         drop(stream_span);
         drop(worker);
         let publication_span = measurement.phase(Phase::Publication);
-        let publication = staged.publish(|| control.check_cancelled().is_err());
+        let publication = staged.publish_issued(
+            || {
+                control.check_cancelled().is_err()
+                    || agent
+                        .as_ref()
+                        .is_some_and(crate::publication::AgentExportBinding::stopped)
+            },
+            |outputs, recovery, issued| {
+                crate::publication::issue_export(agent.as_ref(), job, outputs, recovery, issued)
+            },
+        );
         drop(publication_span);
         Ok(MapExportResult {
             publication,
