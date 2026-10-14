@@ -1,0 +1,10 @@
+{
+  "connected": false,
+  "errno": 1,
+  "error": "[Errno 1] Operation not permitted",
+  "monotonic_ns": 49939272682750,
+  "pid": 50401,
+  "ppid": 50395,
+  "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+  "qualified": true
+}

@@ -1,0 +1,24 @@
+{
+  "arguments": [
+    "-AgentProbe",
+    "all",
+    "-AgentProbeExit",
+    "YES",
+    "/private/tmp/i518.bcarto"
+  ],
+  "binary": "~/github/johnymontana/better-cartography/.claude/worktrees/wf_0d9376fa-77d-10/app/build/Build/Products/Debug/Better Cartography.app/Contents/MacOS/Better Cartography",
+  "binary_sha256": "2efdb0b982ae4f5e4c9976dd66da37bf7f5920555c0b5b1173c1b71195f45953",
+  "bundle_id": "com.bettercartography.app",
+  "command": "probe",
+  "confine_sha256": "8a3d408594389ba9dd3f20b89b2d091fa53cff80e72b4b5153f94de24450eac3",
+  "environment": {
+    "PROJ_NETWORK": "OFF"
+  },
+  "launcher_sha256": "6e3fa9e9db839ab9644c13c9030e29910468197146f0b56d9a4b3b0f81ad6a71",
+  "log_dir": "~/Library/Application Support/Better Cartography/Diagnostics",
+  "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+  "port": 62042,
+  "profile": "~/Library/Application Support/Better Cartography/Diagnostics/agent-launch-20261014T092135Z/deny-network.sb",
+  "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+  "python": "/opt/homebrew/Cellar/python@3.14/3.14.6/Frameworks/Python.framework/Versions/3.14/bin/python3.14"
+}
