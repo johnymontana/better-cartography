@@ -1275,3 +1275,30 @@ remains a staged destructive edit and is never admitted as a step.
 - Save As carries applied records to the new document identity; snapshots follow the
   commands' shared `DataLink`. Reopen preserves saved column values, starts a fresh ledger
   and removes stale snapshots. No destructive-edit policy or inference path changes.
+
+
+**Amended 2026-10-14 (#628, part of #326).** Thirty pending shared document,
+layer, view/projection and host-setting rows now dispatch through the existing session
+methods. Document replacement/package I/O and the 18 native-only host rows remain
+owned by #629; #326 remains open until that stage and combined acceptance complete.
+
+- History/project inspections and Undo/Redo reuse the document History. Layer mutations
+  preserve shared ID targeting, locks, validation and one-step Undo/Redo, including the
+  native/session visibility exception on locked layers. Group returns its generated ID;
+  no name lookup substitutes for a layer ID. The existing change-set vocabulary is kept:
+  tree/group/history/CRS operations do not acquire an invented value-based compensation.
+- `layer.tree.query` is a new bounded inspection, preserving `layer.tree.list`'s existing
+  array contract. It returns absolute tree depths/parent IDs, offset/limit/total,
+  `next_offset` (null at end) and revision. Limit defaults to 100 and is 1–500. A caller
+  continuing a page uses the normal expected-revision gate to refuse a reordered tree.
+- CRS catalog inspection is bounded to 1–100 results (default 20), with typed catalog
+  fields including kind, bounds in longitude/latitude degrees and method. Preview is
+  bounded to 1–1024 pixels per side and returns a standard base64 PNG string, matching the
+  manifest's Bytes/string representation. Other canvas/page dimensions must be positive
+  and at most 100000 points; fitted extents reject non-finite resulting bounds.
+- Optional scale ends and move parents are omitted for open/top-level values; the earlier
+  null wording described a value the argument schema does not accept and is corrected.
+  Cache/journal directory settings take absolute local paths, reject remote/relative
+  paths, and use the existing settings approval gate. Omission chooses the session's
+  default tile-cache root or disables its job journal. These settings emit an explicit
+  success without adding a project revision or Undo step and do not redirect the database.

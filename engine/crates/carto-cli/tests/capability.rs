@@ -212,9 +212,9 @@ fn capability_list_describe_and_invoke_round_trip() {
             "capability",
             "invoke",
             package,
-            "layer.opacity.set",
+            "document.package.open",
             "--args",
-            r#"{"layer_id": "0b6f1c3e-6f4e-4c55-9d43-2a1c7b1f8e10", "opacity": 0.5}"#,
+            r#"{"path": "/tmp/missing.bcarto"}"#,
         ],
         None,
     );
@@ -574,4 +574,70 @@ fn invoke_applies_the_host_context_file() {
             .unwrap()
             .contains("host context is for document")
     );
+}
+
+#[test]
+fn shared_layer_and_projection_invocations_persist_like_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("Adapters.bcarto");
+    let mut session = carto_session::Session::new("Same names");
+    let geojson = r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[1,2]}}]}"#;
+    let mut ids = Vec::new();
+    for file in ["a.geojson", "b.geojson"] {
+        let path = dir.path().join(file);
+        std::fs::write(&path, geojson).unwrap();
+        ids.push(session.import_vector(&path, Some("Same")).unwrap().id);
+    }
+    session.save_package(&package).unwrap();
+    let mut direct = carto_session::Session::open_package(&package).unwrap();
+    let package = package.to_str().unwrap();
+    direct.rename_layer(&ids[0], "Chosen ID").unwrap();
+    let args = serde_json::json!({"layer_id":ids[0],"name":"Chosen ID"}).to_string();
+    let renamed = lines(ok(&carto(
+        &[
+            "capability",
+            "invoke",
+            package,
+            "layer.name.set",
+            "--args",
+            &args,
+        ],
+        None,
+    )));
+    assert_eq!(renamed[0]["outcome"], "success");
+    direct.set_crs("EPSG:4326").unwrap();
+    let projected = lines(ok(&carto(
+        &[
+            "capability",
+            "invoke",
+            package,
+            "projection.crs.set",
+            "--args",
+            r#"{"crs":"EPSG:4326"}"#,
+        ],
+        None,
+    )));
+    assert_eq!(projected[0]["outcome"], "success");
+    let reopened = carto_session::Session::open_package(std::path::Path::new(package)).unwrap();
+    assert_eq!(
+        reopened.project_json().unwrap(),
+        direct.project_json().unwrap()
+    );
+    assert_eq!(reopened.list_layers()[0].name, "Chosen ID");
+    assert_eq!(reopened.list_layers()[1].name, "Same");
+    let page = lines(ok(&carto(
+        &[
+            "capability",
+            "invoke",
+            package,
+            "layer.tree.query",
+            "--args",
+            r#"{"offset":1,"limit":1}"#,
+        ],
+        None,
+    )));
+    assert_eq!(page[0]["result"]["layers"][0]["id"], ids[1]);
+    assert_eq!(page[0]["result"]["total"], 2);
+    assert!(page[0]["result"]["next_offset"].is_null());
+    assert_eq!(page[0]["revision"], reopened.revision());
 }

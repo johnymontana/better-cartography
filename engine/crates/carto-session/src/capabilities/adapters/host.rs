@@ -82,7 +82,45 @@ fn get(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&s.host_context())?, summary))
 }
 
+fn tile_cache(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let path = local_directory(args)?;
+    s.set_tile_cache_directory(path.clone());
+    Ok(Reply::Outcome(Outcome::Success {
+        revision: s.revision(),
+        result: json!({"path":path}),
+        summary: "Tile-cache directory updated".into(),
+    }))
+}
+fn journal(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let path = local_directory(args)?;
+    s.set_job_journal_directory(path.clone());
+    Ok(Reply::Outcome(Outcome::Success {
+        revision: s.revision(),
+        result: json!({"path":path}),
+        summary: "Job-journal directory updated".into(),
+    }))
+}
+fn local_directory(args: &mut Arguments) -> Result<Option<std::path::PathBuf>, SessionError> {
+    let path = args.opt_str("path")?;
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let path = std::path::PathBuf::from(path);
+    if !path.is_absolute() {
+        return Err(args.refuse(
+            "path",
+            "format",
+            "directory must be an absolute local path".into(),
+        ));
+    }
+    // Read again with the shared local-only path guard; no URL, remote VSI or connection string.
+    args.local_path("path")?;
+    Ok(Some(path))
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("host.settings.set_tile_cache_directory", tile_cache),
+    ("host.settings.set_job_journal_directory", journal),
     ("host.context.get", get),
     ("host.context.set", set),
     ("host.selection.get", selection),

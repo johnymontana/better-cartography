@@ -23,8 +23,122 @@ fn lock(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(changed, summary))
 }
 
-pub(super) const HANDLERS: &[(&str, Handler)] =
-    &[("layer.lock.set", lock), ("layer.tree.list", tree)];
+fn page(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let offset = args.opt::<usize>("offset")?.unwrap_or(0);
+    let limit = args.opt::<usize>("limit")?.unwrap_or(100);
+    if !(1..=500).contains(&limit) {
+        return Err(args.refuse("limit", "range", "limit must be between 1 and 500".into()));
+    }
+    let layers = s.list_layers();
+    let total = layers.len();
+    let selected: Vec<_> = layers.into_iter().skip(offset).take(limit).collect();
+    let next = offset.saturating_add(selected.len());
+    Ok(Reply::value(
+        serde_json::json!({
+            "layers": selected, "offset": offset, "limit": limit, "total": total,
+            "next_offset": (next < total).then_some(next), "revision": s.revision(),
+        }),
+        format!("{} of {total} layer(s)", next.saturating_sub(offset)),
+    ))
+}
+
+fn blends(_: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
+    Ok(Reply::value(
+        result_json(&crate::blend_modes())?,
+        "Blend modes",
+    ))
+}
+
+fn name(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    let name = args.str("name")?;
+    Ok(Reply::value(s.rename_layer(&id, &name)?, "Layer renamed"))
+}
+
+fn visibility(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    let visible = args.bool("visible")?;
+    s.existing_layer(&id)?;
+    s.set_layer_visibility(&id, visible)?;
+    Ok(Reply::value(
+        serde_json::Value::Null,
+        "Layer visibility updated",
+    ))
+}
+
+fn opacity(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    let opacity: f32 = args.get("opacity")?;
+    Ok(Reply::value(
+        s.set_layer_opacity(&id, opacity)?,
+        "Layer opacity updated",
+    ))
+}
+
+fn blend(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    let blend = args.str("blend")?;
+    Ok(Reply::value(
+        s.set_layer_blend(&id, &blend)?,
+        "Layer blend updated",
+    ))
+}
+
+fn scale(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    let min = args.opt_f64("min_scale")?;
+    let max = args.opt_f64("max_scale")?;
+    Ok(Reply::value(
+        s.set_layer_scale_range(&id, min, max)?,
+        "Layer scale range updated",
+    ))
+}
+
+fn move_layer(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    let parent = args.opt_layer_id("parent_id")?;
+    let index: usize = args.get("index")?;
+    Ok(Reply::value(
+        s.move_layer(&id, parent.as_deref(), index)?,
+        "Layer moved",
+    ))
+}
+
+fn group(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let ids: Vec<String> = args.get("layer_ids")?;
+    let name = args.str("name")?;
+    let group = s.group_layers(&ids, &name)?;
+    let summary = format!("Created group {}", group.id);
+    Ok(Reply::value(result_json(&group)?, summary))
+}
+
+fn ungroup(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    s.ungroup_layer(&id)?;
+    Ok(Reply::value(serde_json::Value::Null, "Layer ungrouped"))
+}
+
+fn remove(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let ids: Vec<String> = args.get("layer_ids")?;
+    let removed = s.remove_layers(&ids)?;
+    Ok(Reply::value(removed, format!("Removed {removed} layer(s)")))
+}
+
+pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("layer.lock.set", lock),
+    ("layer.tree.list", tree),
+    ("layer.tree.query", page),
+    ("layer.blend.list", blends),
+    ("layer.name.set", name),
+    ("layer.visibility.set", visibility),
+    ("layer.opacity.set", opacity),
+    ("layer.blend.set", blend),
+    ("layer.scale_range.set", scale),
+    ("layer.tree.move", move_layer),
+    ("layer.tree.group", group),
+    ("layer.tree.ungroup", ungroup),
+    ("layer.tree.remove", remove),
+];
 
 #[cfg(test)]
 mod tests {

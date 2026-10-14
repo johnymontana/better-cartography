@@ -17,6 +17,7 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 tempfile = { workspace = true }
 sha2 = "0.10"
+base64 = "0.22"
 libc = "0.2"
 # Validates `invoke` arguments against each capability row's JSON Schema
 # (#43), and schemas/capabilities.json in tests. Every schema is embedded,

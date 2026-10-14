@@ -9,7 +9,8 @@ use std::sync::OnceLock;
 use carto_core::Bbox;
 
 /// Whether a CRS has angular (longitude, latitude) or projected coordinates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CrsKind {
     Geographic,
     Projected,
@@ -26,7 +27,7 @@ impl CrsKind {
 }
 
 /// One CRS of the PROJ database.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct CrsEntry {
     /// `AUTHORITY:CODE`, e.g. `EPSG:2056`: what `Session::set_crs` takes.
     pub crs: String,

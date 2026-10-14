@@ -59,9 +59,8 @@ struct ToolBridgeHardeningTests {
     }
 
     /// Two same-turn edits through `Tool.call` both commit: the second is sent at the
-    /// revision the first committed. `layer.visibility.set` is pending-adapter (#326) on
-    /// main, so only the scripted invoker can make it commit; nothing here is engine
-    /// evidence of the edit itself.
+    /// revision the first committed. A scripted invoker fixes the returned revisions;
+    /// this proves action-slot ordering, not engine evidence of the edit itself.
     @Test func twoConcurrentEditsBothCommit() async throws {
         let invoker = ScriptedInvoker(outcomes: ["layer.visibility.set": [Self.success(8), Self.success(9)]], revision: 7)
         let (catalog, turn) = try BridgeFixtures.catalog(invoker: invoker)
