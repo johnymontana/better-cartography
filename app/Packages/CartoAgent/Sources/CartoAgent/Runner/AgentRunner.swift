@@ -12,6 +12,7 @@ public actor AgentRunner {
     public nonisolated let documentID: String
     private nonisolated let broadcaster = Broadcaster<AgentRunEvent>()
     private nonisolated let activeMonitor = Mutex<AgentRunMonitor?>(nil)
+    private nonisolated let activePreparation = Mutex<PreparationAdmission?>(nil)
     private let host: any AgentRunHost
     private let coordinator: ResourceCoordinator
     private let store: ConversationStore
@@ -25,6 +26,22 @@ public actor AgentRunner {
         return lifecycleStage
     }
     public private(set) var lastSummary: AgentRunSummary?
+
+    /// Covers the brief preflight before a persisted run/monitor exists. Its transfer
+    /// to the monitor is atomic, so Stop cannot fall between the two admission gates.
+    private final class PreparationAdmission: Sendable {
+        private struct State { var stopped = false; var monitor: AgentRunMonitor? }
+        private let state = Mutex(State())
+        var stopped: Bool { state.withLock { $0.stopped } }
+        func stop() {
+            let monitor = state.withLock { value in value.stopped = true; return value.monitor }
+            monitor?.stop(reason: "Stopped by the user.")
+        }
+        func install(_ monitor: AgentRunMonitor) {
+            let stopped = state.withLock { value in value.monitor = monitor; return value.stopped }
+            if stopped { monitor.stop(reason: "Stopped by the user.") }
+        }
+    }
 
     private struct Context: Sendable {
         let id: UUID
@@ -55,6 +72,7 @@ public actor AgentRunner {
     }
 
     deinit {
+        activePreparation.withLock { $0 }?.stop()
         activeMonitor.withLock { $0 }?.stop(reason: "The runner closed.")
         jobRelay.close()
         broadcaster.finish()
@@ -69,6 +87,7 @@ public actor AgentRunner {
     /// Immediate cancellation admission; it never waits for the actor or a model load.
     /// Effects already inside the engine remain in-flight until their real answer.
     public nonisolated func stop() {
+        activePreparation.withLock { $0 }?.stop()
         guard let monitor = activeMonitor.withLock({ $0 }) else { return }
         monitor.stop(reason: "Stopped by the user.")
         Task { [weak self] in await self?.settleStopped(monitor) }
@@ -88,36 +107,66 @@ public actor AgentRunner {
                 $0.status == .unknown || $0.status == .prepared || $0.flags.contains(EffectFlag.requiresInspection)
             }
         }) else { throw AgentRunnerError.recoveryRequiresInspection }
-        guard host.documentID() == documentID else { throw AgentRunnerError.wrongDocument }
         let limits = limits ?? profile.runLimits ?? AgentRunLimits()
         guard limits.isValid else { throw AgentRunnerError.invalidLimits }
         starting = true
-        defer { starting = false }
-        let revision = host.currentRevision()
+        let preparation = PreparationAdmission()
+        activePreparation.withLock { $0 = preparation }
+        lifecycleStage = .preparing
+        defer { starting = false; activePreparation.withLock { $0 = nil } }
+        let host = host
+        let documentID = documentID
+        // Document identity and revision can wait on the engine lock too. Install
+        // cancellation admission before even this first synchronous host read.
+        let revision: UInt64
+        do {
+            revision = try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    guard !preparation.stopped else { continuation.resume(throwing: CancellationError()); return }
+                    guard host.documentID() == documentID else { continuation.resume(throwing: AgentRunnerError.wrongDocument); return }
+                    continuation.resume(returning: host.currentRevision())
+                }
+            }
+        } catch {
+            lifecycleStage = preparation.stopped ? .cancelled : .failed
+            throw error
+        }
+        guard !preparation.stopped else { lifecycleStage = .cancelled; throw CancellationError() }
         let reference = profile.text
         let model = ModelIdentity(reference: reference, runtime: "awaiting local provider")
-        let id = try store.beginRun(conversationID: conversationID, model: model, goal: goal, baseRevision: revision)
+        let id: UUID
+        do { id = try store.beginRun(conversationID: conversationID, model: model, goal: goal, baseRevision: revision) }
+        catch { lifecycleStage = .failed; throw error }
         let broadcaster = broadcaster
-        let documentID = documentID
-        do {
-            let monitor = try AgentRunMonitor(host: host, documentID: documentID, runID: id, limits: limits,
-                                              store: store, conversationID: conversationID) { value, knownRevision in
+        let monitor = AgentRunMonitor(host: host, documentID: documentID, runID: id, limits: limits,
+                                      store: store, conversationID: conversationID, initialRevision: revision) { value, knownRevision in
                 broadcaster.send(AgentRunEvent(runID: id, documentID: documentID, revision: knownRevision, value: value))
-            }
-            // Stop can revoke admission even while the one-time schema catalog builds.
-            activeMonitor.withLock { $0 = monitor }
+        }
+        activeMonitor.withLock { $0 = monitor }
+        preparation.install(monitor)
+        do {
+            // Stop can revoke admission even while the first manifest/schema read waits.
             lifecycleStage = .preparing
             broadcaster.send(AgentRunEvent(runID: id, documentID: documentID, revision: revision, value: .stage(.preparing)))
             // Catalog/schema work is synchronous; keep it off Swift's cooperative
             // workers so cancellation and unrelated document actors stay responsive.
-            let bridge = try await withCheckedThrowingContinuation { continuation in
+            let bridge: ToolBridge? = try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    do { continuation.resume(returning: try ToolBridge(invoker: monitor, runID: id)) }
-                    catch { continuation.resume(throwing: error) }
+                    do {
+                        guard !monitor.snapshot.stopped else { continuation.resume(returning: nil); return }
+                        try monitor.prepareMetadata()
+                        guard !monitor.snapshot.stopped else { continuation.resume(returning: nil); return }
+                        let bridge = try ToolBridge(invoker: monitor, runID: id)
+                        if host.documentID() != documentID {
+                            monitor.stop(reason: "The document identity changed during preparation.", kind: .documentChanged)
+                        }
+                        continuation.resume(returning: bridge)
+                    } catch { continuation.resume(throwing: error) }
                 }
             }
-            if host.documentID() != documentID {
-                monitor.stop(reason: "The document identity changed during preparation.", kind: .documentChanged)
+            guard let bridge, !monitor.snapshot.stopped else {
+                await endPreparation(id: id, goal: goal, monitor: monitor)
+                return id
             }
             context = Context(id: id, goal: goal, limits: limits, monitor: monitor, bridge: bridge,
                               phase: phase, transcript: history, profile: profile)
@@ -129,11 +178,42 @@ public actor AgentRunner {
             launch(prompt: goal)
             return id
         } catch {
-            try? store.endRun(id, state: .failed, finalRevision: revision, transcript: nil)
-            context = nil
-            activeMonitor.withLock { $0 = nil }
+            if monitor.snapshot.stopped {
+                await endPreparation(id: id, goal: goal, monitor: monitor)
+                return id
+            }
+            monitor.stop(reason: "Run preparation failed: \(error)", kind: .persistence)
+            await endPreparation(id: id, goal: goal, monitor: monitor)
             throw error
         }
+    }
+
+    /// Preparation has no bridge/effects yet, but a created run still needs one
+    /// truthful terminal record and event. The final engine read also stays off actor.
+    private func endPreparation(id: UUID, goal: String, monitor: AgentRunMonitor) async {
+        let revision = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: monitor.currentRevision()) }
+        }
+        let snapshot = monitor.snapshot
+        let stage = Self.haltedStage(snapshot)
+        let message = snapshot.reason ?? "Run preparation stopped."
+        let storedState: RunState = stage == .cancelled ? .cancelled : stage == .interrupted ? .interrupted : .failed
+        let summary: AgentRunSummary
+        do {
+            try store.endRun(id, state: storedState, finalRevision: revision, transcript: nil)
+            summary = AgentRunSummary(goal: goal, stage: stage, toolCompletions: [], message: message,
+                                      finalRevision: revision, hasInFlightEffect: false, jobs: [])
+        } catch {
+            summary = AgentRunSummary(goal: goal, stage: .failed, toolCompletions: [],
+                                      message: "\(message) Conversation persistence failed: \(error)",
+                                      finalRevision: revision, hasInFlightEffect: false, jobs: [])
+        }
+        lastSummary = summary
+        lifecycleStage = summary.stage
+        broadcaster.send(AgentRunEvent(runID: id, documentID: documentID, revision: revision, value: .ended(summary)))
+        context = nil
+        jobRelay.retireIfQuiescent(monitor)
+        activeMonitor.withLock { $0 = nil }
     }
 
     /// Clarification interrupts incompatible preparation, then starts a new run

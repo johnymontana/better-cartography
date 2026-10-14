@@ -107,6 +107,20 @@ On the actual host/toolchain, against main `0c50f64a` plus both reviewed #625 co
   Full hostless Xcode scheme passes: 156 app tests (5.577 seconds) and 316 agent
   tests (71.469 seconds), TEST SUCCEEDED. These checks ran before rebasing the core
   onto verified main d8cd931; the final exact-merge local-CI gate remains required.
+- After rebasing to current main d8cd931, the simultaneous Swift package run passed
+  all 26 then-current runner tests but still failed two existing admission pressure
+  assertions. The earlier release-package success does not qualify this later tree;
+  #636 remains a required production responsiveness correction, with no weakened
+  assertions. The exact-merge local-CI/Xcode gate must verify the integrated result.
+- Startup review found the first manifest read preceded the monitor's admission
+  installation. Preparation now installs a revocable token before document/revision
+  preflight; the monitor initializer performs no host work. GCD loads the first
+  manifest after monitor installation, and ToolBridge reuses that immutable text.
+  Stop during a blocked first manifest read persists one cancelled terminal summary
+  without a model load, inference, capability invocation or claimed effect. The
+  gated regression fails on the previous implementation: it completed, ran two fake
+  inference turns and invoked `layer.tree.list` despite Stop. The corrected 27-test
+  runner suite passes. Scripted inference is state-machine evidence only.
 - No new native chat/command-bar UI is added here. GUI checks of consuming clients
   are required when #45/#507/#331/#629 wire the shared runtime. The package tests are
   not evidence of a GUI click-through or real local-model/hardware qualification.

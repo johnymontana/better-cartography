@@ -15,7 +15,8 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
     let limits: AgentRunLimits
     let store: ConversationStore
     let conversationID: UUID
-    private let manifest: CapabilityManifest
+    private struct Metadata: Sendable { let json: String; let manifest: CapabilityManifest }
+    private let metadata = Mutex<Metadata?>(nil)
     private let publish: @Sendable (AgentRunEvent.Value, UInt64) -> Void
     private let state = Mutex(State())
 
@@ -61,8 +62,8 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
     }
 
     init(host: any AgentRunHost, documentID: String, runID: UUID, limits: AgentRunLimits,
-         store: ConversationStore, conversationID: UUID,
-         emit: @escaping @Sendable (AgentRunEvent.Value, UInt64) -> Void) throws {
+         store: ConversationStore, conversationID: UUID, initialRevision: UInt64,
+         emit: @escaping @Sendable (AgentRunEvent.Value, UInt64) -> Void) {
         self.host = host
         self.documentID = documentID
         self.runID = runID
@@ -70,9 +71,18 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         self.store = store
         self.conversationID = conversationID
         self.publish = emit
-        self.manifest = try CapabilityManifest.load(from: host)
-        state.withLock { $0.knownRevision = host.currentRevision() }
+        state.withLock { $0.knownRevision = initialRevision }
     }
+
+    /// Synchronous engine metadata is prepared only on the dedicated GCD worker,
+    /// after this pure monitor has been installed as the revocable admission gate.
+    func prepareMetadata() throws {
+        let json = host.capabilitiesJSON()
+        let manifest = try CapabilityManifest(json: json)
+        metadata.withLock { $0 = Metadata(json: json, manifest: manifest) }
+    }
+
+    private func row(id: String) -> CapabilityRow? { metadata.withLock { $0?.manifest.row(id: id) } }
 
     var snapshot: Snapshot {
         state.withLock { value in
@@ -178,7 +188,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         } catch { stop(reason: "Conversation evidence could not be stored: \(error)", kind: .persistence) }
     }
 
-    func capabilitiesJSON() -> String { host.capabilitiesJSON() }
+    func capabilitiesJSON() -> String { metadata.withLock { $0?.json ?? "" } }
     func describeCapability(id: String) throws -> String { try host.describeCapability(id: id) }
     func currentRevision() -> UInt64 { host.currentRevision() }
 
@@ -217,7 +227,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
             stop(reason: "The document identity changed. Start a new run for the copied document.", kind: .documentChanged)
             return .denied(reasonCode: "runner.document_changed", scope: documentID)
         }
-        let row = manifest.row(id: operationID)
+        let row = row(id: operationID)
         let external = isExternal(row, operationID: operationID, argumentsJSON: argumentsJSON)
         let signature = operationID + "\n" + argumentsJSON
         let refusal = state.withLock { value -> Outcome? in
@@ -268,7 +278,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         let args = (try? JSONValue.parse(argumentsJSON)) ?? .string(argumentsJSON)
         let completion = AgentToolCompletion(key: key, operationID: operationID, arguments: args,
                                             expectedRevision: expectedRevision, outcome: outcome)
-        let row = manifest.row(id: operationID)
+        let row = row(id: operationID)
         let external = isExternal(row, operationID: operationID, argumentsJSON: argumentsJSON)
         let signature = operationID + "\n" + argumentsJSON
         let revisionAdvancedOnFailure: Bool
@@ -346,7 +356,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         var id = operationID
         var arguments = try? JSONValue.parse(argumentsJSON)
         for _ in 0..<4 {
-            let row = id == operationID ? row : manifest.row(id: id)
+            let row = id == operationID ? row : self.row(id: id)
             if row?.effect == "file_overwrite" || row?.effect == "download" || row?.kind == "job"
                 || (id.hasPrefix("data.") && id.hasSuffix(".import")) { return true }
             guard id == "capability.registry.run", let nested = arguments?["id"]?.stringValue else { return false }

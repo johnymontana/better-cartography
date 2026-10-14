@@ -22,9 +22,9 @@ struct AgentRunnerTests {
         let provider: FakeModelProvider
     }
 
-    static func harness(_ script: [FakeTurn], outcomes: [String: [Outcome]] = [:]) async throws -> Harness {
+    static func harness(_ script: [FakeTurn], outcomes: [String: [Outcome]] = [:], manifestGate: RunnerManifestGate? = nil) async throws -> Harness {
         let directory = try TemporaryDirectory()
-        let host = RunnerHost(outcomes: outcomes)
+        let host = RunnerHost(outcomes: outcomes, manifestGate: manifestGate)
         let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), host.documentID())
         let conversation = try store.createConversation(title: "Protocol runner")
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource())
@@ -62,8 +62,37 @@ struct AgentRunnerTests {
         } else { false } })
         #expect(fixture.store.run(id)?.model.runtime == "fake")
         #expect(fixture.store.run(id)?.state == .completed)
+        #expect(fixture.host.manifestReads == 1)
         #expect((await fixture.coordinator.snapshot()).leases.isEmpty)
         #expect((await fixture.coordinator.snapshot()).reservations.filter { if case .kvCache = $0.request.kind { true } else { false } }.isEmpty)
+    }
+
+    @Test func stopDuringTheFirstManifestReadRevokesPreparationBeforeInference() async throws {
+        let gate = RunnerManifestGate()
+        let fixture = try await Self.harness([
+            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.text("Must never run.")]),
+        ], manifestGate: gate)
+        let stream = fixture.runner.subscribe()
+        let starting = Task { try await fixture.runner.start(goal: "List layers", profile: Self.profile) }
+        await gate.entered.wait()
+        // The first manifest read is still blocked. Stop must revoke admission now;
+        // releasing that host read later cannot resurrect the prepared run.
+        fixture.runner.stop()
+        #expect(fixture.host.calls.isEmpty)
+        #expect(fixture.provider.model.turnsPlayed == 0)
+        gate.release()
+        let id = try await starting.value
+        let (summary, events) = try await Self.ended(stream)
+        #expect(summary.stage == .cancelled)
+        #expect(summary.toolCompletions.isEmpty && !summary.hasInFlightEffect)
+        #expect(fixture.provider.model.turnsPlayed == 0)
+        #expect(fixture.host.calls.isEmpty)
+        #expect(fixture.host.manifestReads == 1)
+        #expect(fixture.store.run(id)?.state == .cancelled)
+        #expect(events.filter { if case .ended = $0.value { true } else { false } }.count == 1)
+        #expect(!events.contains { if case .model = $0.value { true } else { false } })
+        #expect(await fixture.runner.stage == .cancelled)
     }
 
     @Test func aFailedToolCannotBecomeSuccessBecauseTheModelSaysDone() async throws {
@@ -542,6 +571,7 @@ final class RunnerHost: AgentRunHost, Sendable {
     }
     private struct State {
         var outcomes: [String: [Outcome]]
+        var manifestReads = 0
         var calls: [Call] = []
         var revision: UInt64 = 0
         var granted: [String] = []
@@ -549,12 +579,21 @@ final class RunnerHost: AgentRunHost, Sendable {
     }
     let engine = Engine()
     private let state: Mutex<State>
-    init(outcomes: [String: [Outcome]] = [:]) { state = Mutex(State(outcomes: outcomes)) }
+    private let manifestGate: RunnerManifestGate?
+    init(outcomes: [String: [Outcome]] = [:], manifestGate: RunnerManifestGate? = nil) {
+        state = Mutex(State(outcomes: outcomes))
+        self.manifestGate = manifestGate
+    }
+    var manifestReads: Int { state.withLock { $0.manifestReads } }
     var calls: [Call] { state.withLock { $0.calls } }
     var granted: [String] { state.withLock { $0.granted } }
     var revoked: [String] { state.withLock { $0.revoked } }
     func documentID() -> String { engine.documentId() }
-    func capabilitiesJSON() -> String { engine.capabilitiesJson() }
+    func capabilitiesJSON() -> String {
+        let index = state.withLock { value in value.manifestReads += 1; return value.manifestReads }
+        if index == 1 { manifestGate?.hold() }
+        return engine.capabilitiesJson()
+    }
     func describeCapability(id: String) throws -> String { try engine.describeCapability(id: id) }
     func currentRevision() -> UInt64 { state.withLock { $0.revision } }
     func invoke(operationID: String, argumentsJSON: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
@@ -579,4 +618,12 @@ final class RunnerHost: AgentRunHost, Sendable {
                           expectedRevision: revision, idempotencyKey: request["idempotency_key"]?.stringValue)
     }
     func cancel(jobID: String) throws -> Bool { true }
+}
+
+/// Holds synchronous host metadata on its GCD worker while the test issues Stop.
+final class RunnerManifestGate: Sendable {
+    let entered = Latch()
+    private let gate = DispatchSemaphore(value: 0)
+    func hold() { entered.open(); gate.wait() }
+    func release() { gate.signal() }
 }
