@@ -20,8 +20,10 @@ import FoundationModels
 /// loopback `connect()` and records the result, so a network-denied run carries its
 /// own denial evidence.
 ///
-/// Weights are only downloaded with `-AgentProbePrepare YES` (`ModelFetch`); without
-/// it a missing model is recorded as unavailable and nothing is fetched. The log is
+/// Weights are only downloaded with `-AgentProbePrepare YES` (`ModelFetch`, through #42's
+/// verified installer at the catalog's pinned commits); without it a missing model is
+/// recorded as unavailable and nothing is fetched. MLX providers load the catalog's
+/// pinned commit. `-AgentProbeModels <dir>` uses another store root. The log is
 /// `ProbeLog.defaultDirectory/agent-probe-<timestamp>-<pid>.jsonl`, metadata only.
 public enum ProviderProbe {
     @MainActor private static var started = false
@@ -47,7 +49,11 @@ public enum ProviderProbe {
         log.record(ProbeEntry(provider: host, event: "probe.start", detail: hostDetail().merging(["selection": which, "prepare": String(prepare)]) { $1 }))
         log.record(loopbackProbe())
 
-        let store = LocalModelStore()
+        // `-AgentProbeModels <dir>` probes a store other than the default one.
+        let store = UserDefaults.standard.string(forKey: "AgentProbeModels").map {
+            LocalModelStore(rootDirectory: URL(filePath: $0, directoryHint: .isDirectory))
+        } ?? LocalModelStore()
+        let catalog = try? ModelCatalog.shipped()
         let wanted = selection(which)
         if wanted.isEmpty {
             log.record(ProbeEntry(provider: host, event: "probe.unknownSelection", ok: false, detail: ["selection": which]))
@@ -55,18 +61,43 @@ public enum ProviderProbe {
         }
         let mlxReferences = wanted.compactMap { $0.kind == .mlx ? $0 : nil }
         if prepare, !mlxReferences.isEmpty {
-            let start = ContinuousClock.now
-            do {
-                let installed = try await ModelFetch.prepare(mlxReferences, into: store) { _, _ in }
-                for model in installed {
-                    log.record(ProbeEntry(provider: identity(of: model), event: "prepare.installed",
-                                          durationMs: start.duration(to: .now).milliseconds, ok: true,
-                                          detail: ["files": String(model.files.count), "bytes": String(model.bytes)]))
+            // #42: install through the verified installer; stage timings per entry.
+            if let management = try? ModelManagement.live(store: store, unload: { _ in }) {
+                for result in await ModelFetch.prepare(mlxReferences, management: management) {
+                    let model = ModelIdentity(reference: result.reference, resolvedCommit: result.record?.commit,
+                                              runtime: ProviderRuntime.mlxSwiftLM, weightsBytes: result.bytes)
+                    let facts = ["bytes": String(result.bytes), "files": String(result.files),
+                                 "commit": result.reference.revision ?? "", "entry": result.entryID ?? ""]
+                    guard let record = result.record else {
+                        log.record(ProbeEntry(provider: model, event: "install.failed", durationMs: result.totalMs, ok: false,
+                                              detail: facts.merging(["error": result.terminal.map { "\($0)" } ?? "none"]) { $1 }))
+                        continue
+                    }
+                    if result.terminal != nil {
+                        log.record(ProbeEntry(provider: model, event: "install.download", durationMs: record.timings.downloadMs, ok: true, detail: facts))
+                        log.record(ProbeEntry(provider: model, event: "install.verify", durationMs: record.timings.verificationMs, ok: true, detail: facts))
+                    }
+                    log.record(ProbeEntry(provider: model, event: "install.installed", durationMs: result.totalMs, ok: true,
+                                          detail: facts.merging(["alreadyVerified": String(result.terminal == nil),
+                                                                 "source": "\(record.source)"]) { $1 }))
                 }
-            } catch {
-                log.record(ProbeEntry(provider: host, event: "prepare.failed", durationMs: start.duration(to: .now).milliseconds,
-                                      ok: false, detail: ["error": String(describing: type(of: error))]))
+                _ = try? await management.setProfile(id: ModelProfile.defaultID)
+            } else {
+                log.record(ProbeEntry(provider: host, event: "install.failed", ok: false, detail: ["error": "catalog"]))
             }
+        }
+        // What the store holds for each catalog model, and the selected profile.
+        let profileID = (try? ProfileStore(url: store.profileURL).load())?.id ?? "none"
+        for reference in mlxReferences {
+            guard let entry = catalog?.entry(repo: reference.repo) else { continue }
+            let state = switch store.installState(for: entry) {
+            case .missing: "missing"
+            case .installing: "staged"
+            case .installedUnverified: "installedUnverified"
+            case .verified: "verified"
+            }
+            log.record(ProbeEntry(provider: ModelIdentity(reference: entry.reference, runtime: ProviderRuntime.mlxSwiftLM), event: "install.state",
+                                  ok: state == "verified", detail: ["state": state, "profile": profileID, "commit": entry.commit]))
         }
 
         let layout = LayerListProbeTool.layers(of: engine)
@@ -75,7 +106,8 @@ public enum ProviderProbe {
         for reference in wanted {
             let provider: any AgentModelProvider = switch reference.kind {
             case .system: SystemModelProvider()
-            case .mlx: MLXModelProvider(reference: reference, role: role(of: reference), store: store)
+            case .mlx: MLXModelProvider(reference: catalog?.entry(repo: reference.repo)?.reference ?? reference,
+                                        role: role(of: reference), store: store)
             }
             if let outcome = await probe(provider, engine: engine, layout: layout, image: image, log: log) {
                 outcomes.append(outcome)

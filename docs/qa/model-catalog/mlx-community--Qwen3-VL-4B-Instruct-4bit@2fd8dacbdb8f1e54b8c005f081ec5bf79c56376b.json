@@ -1,0 +1,211 @@
+{
+  "commit": "2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b",
+  "config": {
+    "max_position_embeddings": 262144,
+    "quantization": {
+      "bits": 4,
+      "group_size": 64,
+      "mode": "affine"
+    }
+  },
+  "files": [
+    {
+      "bytes": 572,
+      "checked": "git blob id equal to tree oid (raw at commit); sha256 computed",
+      "path": "README.md",
+      "sha256": "d0761303276b99006238f4a2c88f153109025c796b5e929145985b05700d1042"
+    },
+    {
+      "bytes": 707,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "added_tokens.json",
+      "sha256": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680"
+    },
+    {
+      "bytes": 5292,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "chat_template.jinja",
+      "sha256": "3636d0f0bd6bef02654cdffdc447b79cb2cef8ab02cc75267345946291a489e4"
+    },
+    {
+      "bytes": 5502,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "chat_template.json",
+      "sha256": "6f8a6a55027e3da5160105556cda5dd69f6423f1c32645f6730d32de7773d0c4"
+    },
+    {
+      "bytes": 7137,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "config.json",
+      "sha256": "07406d087dfb8a8849427a4da81bc9edd1dd942e518493629b5a983169b47820"
+    },
+    {
+      "bytes": 269,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "generation_config.json",
+      "sha256": "8469742d1fce0de951c8909b26a2c0c0d8490837ce476efb114da9e0cefc4d44"
+    },
+    {
+      "bytes": 3093767283,
+      "checked": "lfs.oid; local blob hashed and equal",
+      "path": "model.safetensors",
+      "sha256": "90eeb02604181dbcccd0a30a1f550a4a8928ca7dcbee4aee1449239306cfdfca"
+    },
+    {
+      "bytes": 64742,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "model.safetensors.index.json",
+      "sha256": "58a7841d7bff2548dd91577d216274a83cf1b500bc6a534b809d6c1b1707cf2b"
+    },
+    {
+      "bytes": 782,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "preprocessor_config.json",
+      "sha256": "93585062a80db5e8ca038efc7726a3e6411d9db948472d81d63c6303993be8c5"
+    },
+    {
+      "bytes": 613,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "special_tokens_map.json",
+      "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd"
+    },
+    {
+      "bytes": 11422654,
+      "checked": "lfs.oid; local blob hashed and equal",
+      "path": "tokenizer.json",
+      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+    },
+    {
+      "bytes": 5445,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "tokenizer_config.json",
+      "sha256": "81ec7bb9530159b326c0bef1d0b6c33d392090524014ea3f0123a3c1eb9c2af5"
+    },
+    {
+      "bytes": 817,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "video_preprocessor_config.json",
+      "sha256": "59c5c9eb52182eb14c06ffb10ca9effd29adce5f238a95de23ca14a38dbd2cb1"
+    },
+    {
+      "bytes": 2776833,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "vocab.json",
+      "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+    }
+  ],
+  "pinned_at": "2026-10-13",
+  "repo": "mlx-community/Qwen3-VL-4B-Instruct-4bit",
+  "schema_version": 1,
+  "tree": [
+    {
+      "oid": "52373fe24473b1aa44333d318f578ae6bf04b49b",
+      "path": ".gitattributes",
+      "size": 1570,
+      "type": "file"
+    },
+    {
+      "oid": "e133536106c6cef082fb8c1b5ef3f1fbdf26ea06",
+      "path": "README.md",
+      "size": 572,
+      "type": "file"
+    },
+    {
+      "oid": "b54f9135e44c1e81047e8d05cb027af8bc039eed",
+      "path": "added_tokens.json",
+      "size": 707,
+      "type": "file"
+    },
+    {
+      "oid": "124386803f142761528f710e77ae483f5f8c4fc4",
+      "path": "chat_template.jinja",
+      "size": 5292,
+      "type": "file"
+    },
+    {
+      "oid": "e49e75bdda104c8de941eb20e0b3765184fb27bc",
+      "path": "chat_template.json",
+      "size": 5502,
+      "type": "file"
+    },
+    {
+      "oid": "f16fd1e371d6d513f2864c8f357aa51758541f83",
+      "path": "config.json",
+      "size": 7137,
+      "type": "file"
+    },
+    {
+      "oid": "e116347d7ef42621c7a5957f82c015c38d939c1f",
+      "path": "generation_config.json",
+      "size": 269,
+      "type": "file"
+    },
+    {
+      "oid": "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7",
+      "path": "merges.txt",
+      "size": 1671853,
+      "type": "file"
+    },
+    {
+      "lfs": {
+        "oid": "90eeb02604181dbcccd0a30a1f550a4a8928ca7dcbee4aee1449239306cfdfca",
+        "pointerSize": 135,
+        "size": 3093767283
+      },
+      "oid": "fd5592a4bc4c5078f67c65213552a03f814adcd4",
+      "path": "model.safetensors",
+      "size": 3093767283,
+      "type": "file",
+      "xetHash": "68659d9b486af1d248e8c4c3f5696df37ea32a688feb18ab70b756da3c77b900"
+    },
+    {
+      "oid": "3b52de97496e2f4501dfa92a87642f60db3e22a1",
+      "path": "model.safetensors.index.json",
+      "size": 64742,
+      "type": "file"
+    },
+    {
+      "oid": "2fa6553554f69b4e3a6b742a75264ff9dff90ad0",
+      "path": "preprocessor_config.json",
+      "size": 782,
+      "type": "file"
+    },
+    {
+      "oid": "ac23c0aaa2434523c494330aeb79c58395378103",
+      "path": "special_tokens_map.json",
+      "size": 613,
+      "type": "file"
+    },
+    {
+      "lfs": {
+        "oid": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "pointerSize": 133,
+        "size": 11422654
+      },
+      "oid": "cd71f61a15a522601badb3dc960d800d9cb3766c",
+      "path": "tokenizer.json",
+      "size": 11422654,
+      "type": "file",
+      "xetHash": "693ec4b3922b0bd306bf7b4989e115ffbfeb7b0c08b31bc6d956818c6bb07f61"
+    },
+    {
+      "oid": "fec7f182135c384a08ea2fc9635566ca79c45afc",
+      "path": "tokenizer_config.json",
+      "size": 5445,
+      "type": "file"
+    },
+    {
+      "oid": "e32b1d90356f74457edbfca27aa1e121dab7cdc7",
+      "path": "video_preprocessor_config.json",
+      "size": 817,
+      "type": "file"
+    },
+    {
+      "oid": "4783fe10ac3adce15ac8f358ef5462739852c569",
+      "path": "vocab.json",
+      "size": 2776833,
+      "type": "file"
+    }
+  ],
+  "tree_url": "https://huggingface.co/api/models/mlx-community/Qwen3-VL-4B-Instruct-4bit/tree/2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b?recursive=1"
+}

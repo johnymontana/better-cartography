@@ -34,7 +34,8 @@ let package = Package(
                 .product(name: "MLXLMCommon", package: "mlx-swift-lm"),
                 .product(name: "HuggingFace", package: "swift-huggingface"),
                 .product(name: "Tokenizers", package: "swift-transformers"),
-            ]
+            ],
+            resources: [.copy("Catalog/Resources")]
         ),
         .testTarget(
             name: "CartoAgentTests",
