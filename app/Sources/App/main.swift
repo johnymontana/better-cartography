@@ -5,6 +5,9 @@
 // app has no nib, so the delegate must be created and installed here.
 import AppKit
 import CartoEngine
+#if DEBUG
+import CartoAgent
+#endif
 
 let application = NSApplication.shared
 
@@ -30,13 +33,18 @@ if Bundle.main.object(forInfoDictionaryKey: "CartoBundledRuntime") as? Bool == t
 }
 
 do {
-    try AgentResources.coordinator.installNativeResources()
+    try AgentResources.startupCoordinator().installNativeResources()
 } catch {
     NSLog("Local rendering resources failed to initialize: %@", String(describing: error))
     let alert = NSAlert()
     alert.alertStyle = .critical
     alert.messageText = "Better Cartography could not start"
     alert.informativeText = "Local rendering resources could not be initialized. Quit and reopen the app."
+    #if DEBUG
+    if let fixtureError = error as? DebugResourceProfileFixture.FixtureError {
+        alert.informativeText = fixtureError.localizedDescription
+    }
+    #endif
     alert.addButton(withTitle: "Quit")
     alert.runModal()
     exit(EXIT_FAILURE)

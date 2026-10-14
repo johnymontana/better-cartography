@@ -20,7 +20,25 @@ Swift tests cover concurrent weights/KV/native reservation races, the bounded me
 
 ## Validation status
 
-In progress. Initial private terrain regressions pass (5/5). Full Rust, generated bindings, Swift/native suites, independent review, exact integration local CI and accepted-build GUI checks remain pending. No 16 GB measurement is claimed; #509 remains the qualification gate.
+Engineering checks passed on the final resource-hook source, then the branch was rebased onto #642 `20a0f304d86d5464dad779ede85984829f2f433b`; that rebase adds only the prerequisite's evidence receipt.
+
+- `cargo fmt --all --check`, strict workspace/all-targets Clippy, local-only/deployment guards and diff checks pass.
+- `CARGO_INCREMENTAL=0 CARTO_REQUIRE_GPU=1 cargo test --workspace`: 1,737 passed, zero failed, eight intentionally ignored (aggregated output includes the process-isolated Metal child). Both capability coverage scanners pass. The private terrain regressions pass 5/5, all real controller regressions pass, and the actual Metal refusal/recovery verifies retained pixels and queue/GPU teardown. Fetched-data tests retain the repository's documented skip behavior when input is absent.
+- Fresh debug UniFFI bindings/XCFramework generated and embedded terrain kernel verified. Full `xcodebuild test`: 158 native tests and 333 agent tests pass, including two banner tests, eight native-resource coordination tests and three Debug fixture-loader tests.
+- Negative control restoring release-before-unload ran the actual eight-test suite and failed exactly two assertions in `suspendedPhysicalUnloadRetainsWeightsAgainstNativeAndKVRequests`: weights were released early and a preview was incorrectly admitted. The reviewed safe order was restored (verified identical) and the same eight tests passed.
+- Root's independent reading review found no remaining must-fix after the physical-unload, vector-cache, bounded-capacity-stream and visible typed-recovery fixes.
+
+Hardware: Apple M3 Max, Mac15,8, 64 GiB RAM, macOS 27.0.1. Native callbacks/GPU paths are exercised; arbitration tests use controlled providers/inputs and declared budgets, not actual model/hardware qualification.
+
+Exact integration local CI and accepted-build GUI checks remain pending. The CUA server currently times out on launch; no running-app receipt is claimed. #325 and #509 parent qualification gates remain open; no actual 16 GB measurement is claimed.
+
+## Isolated Debug QA profiles
+
+The Debug-only loader accepts `-AgentResourceProfileFixture <absolute temporary JSON>` or the cloned bundle's `CartoResourceProfileFixture` Info.plist string. Both use `ResourceProfileStore` and the production coordinator/native hook. It reads no alternate policy and writes no user store/preferences. Missing, malformed, oversized, non-temporary or invalid profile input fails explicitly at startup. Release builds omit this fixture path.
+
+Verified exported files are `/private/tmp/bcarto-639-qa/refused.json` (128 MiB minus one byte, no model/KV allowance) and `/private/tmp/bcarto-639-qa/recovered.json` (normal higher profile). The explicit export ran three actual test cases and verified both files. Xcode forwards this test input using `TEST_RUNNER_CARTO_NATIVE_RESOURCE_PROFILE_FIXTURES=/private/tmp/bcarto-639-qa` with the `DebugResourceProfileFixtureTests` suite; normal tests export nothing.
+
+For CUA, clone the accepted **Debug** bundle under `/private/tmp`, put `CartoResourceProfileFixture` in that clone's Info.plist pointing to the refused file, re-sign the clone ad hoc after editing metadata, and leave the original bundle unchanged. Open a copy of `/private/tmp/bcarto-style603-fixture.bcarto`; the first cache reservation exceeds the test budget, so the real host hook must show **Preview paused** with the local reason and **Retry Preview**. Click the button once; it remains refused without changing selected profiles/quality or continuously redrawing. Quit the clone, point its metadata at the recovered file (re-sign), reopen the same fixture, and confirm normal canvas drawing with no refusal banner. This restart checks normal startup/clear behavior; in-process capacity recovery and retained pixels are separately proved by the real Metal regression. A malformed fixture must show the explicit startup error instead of silently using the user profile. None of these steps qualifies a 16 GB machine.
 
 ## Native verification steps for the accepted integration build
 
