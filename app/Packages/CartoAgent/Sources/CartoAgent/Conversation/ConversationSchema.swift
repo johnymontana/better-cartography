@@ -13,7 +13,8 @@ enum ConversationSchema {
     static let statements = """
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
     CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, opened_at REAL, package_path_redacted TEXT,
-        app_build TEXT, revision INTEGER);
+        app_build TEXT, revision INTEGER, opened_seq INTEGER, saved_revision INTEGER, saved_seq INTEGER,
+        saved_at REAL);
     CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, title TEXT, created_at REAL, updated_at REAL,
         goal TEXT);
     CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY,
@@ -25,7 +26,7 @@ enum ConversationSchema {
         payload_json TEXT, model_json TEXT, attachment_id TEXT);
     CREATE TABLE IF NOT EXISTS effects (operation_key TEXT PRIMARY KEY, run_id TEXT, capability_id TEXT,
         status TEXT, job_id TEXT, revision_before INTEGER, revision_after INTEGER, change_label TEXT,
-        flags_json TEXT, updated_at REAL);
+        flags_json TEXT, updated_at REAL, session_id TEXT);
     CREATE TABLE IF NOT EXISTS approvals (id TEXT PRIMARY KEY, run_id TEXT, operation_key TEXT,
         capability_id TEXT, effect TEXT, binding_sha256 TEXT, state TEXT, created_at REAL, resolved_at REAL,
         expiry_reason TEXT);
@@ -64,6 +65,23 @@ enum ConversationSchema {
                 try db.run("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)", [.text(key), .optional(value)])
             }
             try db.setUserVersion(version)
+        }
+    }
+
+    /// Columns added to version 1 before it was released (#324 review round 3: the
+    /// session that committed an effect, and each session's last recorded save).
+    /// A file an earlier development build wrote gets them on open.
+    static let addedColumns: [(table: String, column: String, type: String)] = [
+        ("sessions", "opened_seq", "INTEGER"), ("sessions", "saved_revision", "INTEGER"),
+        ("sessions", "saved_seq", "INTEGER"), ("sessions", "saved_at", "REAL"), ("effects", "session_id", "TEXT"),
+    ]
+
+    /// Adds any of `addedColumns` a version-1 file lacks.
+    static func addMissingColumns(on db: SQLiteConnection) throws(ConversationStoreError) {
+        for (table, column, type) in addedColumns {
+            let present = try db.query("SELECT name FROM pragma_table_info(?)", [.text(table)])
+                .contains { $0.string("name") == column }
+            if !present { try db.exec("ALTER TABLE \(table) ADD COLUMN \(column) \(type)") }
         }
     }
 

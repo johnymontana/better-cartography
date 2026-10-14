@@ -116,6 +116,7 @@ pub(super) const ROWS: &[Capability] = &[
             "assets_are_named_uniquely_and_saved_with_the_package",
             "packages_open_without_stale_backups_and_undo_follows_the_save",
             "simple_style_edits_are_undoable_and_saved",
+            "prepared_contents_report_the_revision_they_write",
         ],
         bindings: Bindings {
             session: &[
@@ -131,6 +132,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "Engine.save_package",
                 "Engine.prepare_package_write",
                 "PreparedPackageContents.write_contents",
+                "PreparedPackageContents.revision",
                 "Engine.export_database",
                 "Engine.manifest_json",
                 "Engine.asset_data",

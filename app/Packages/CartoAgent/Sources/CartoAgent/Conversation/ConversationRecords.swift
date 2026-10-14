@@ -159,18 +159,27 @@ public struct EffectRecord: Codable, Sendable, Equatable {
     public var revisionBefore: UInt64?
     public var revisionAfter: UInt64?
     public var changeLabel: String?
-    /// `EffectFlag` values: "abandoned", "notInDocument", "requiresInspection", "imported".
+    /// `EffectFlag` values: "abandoned", "notInDocument", "requiresInspection", "imported",
+    /// "inDocument".
     public var flags: Set<String>
     public var updatedAt: Date
+    /// The document session (`sessions.id`) that committed it; nil when it was
+    /// committed through a handle that recorded no session.
+    public var sessionID: UUID? = nil
 }
 
 /// Flags reconciliation sets on an effect.
 public enum EffectFlag {
     /// Prepared, never started, and the process ended: it is never retried.
     public static let abandoned = "abandoned"
-    /// Committed in a session whose edits are not in the reopened document (the
-    /// user did not save, or reverted).
+    /// Committed, but no save recorded by the session that committed it includes
+    /// it: that session ended without saving it (or its save was never recorded).
+    /// Set together with `unknown` status and `requiresInspection`.
     public static let notInDocument = "notInDocument"
+    /// Committed and proven to be in the document: the session that committed it
+    /// recorded a save that includes it, and every recorded save since leads to
+    /// the revision the document was reopened at.
+    public static let inDocument = "inDocument"
     /// The outcome is unknown: someone must look before anything is redone.
     public static let requiresInspection = "requiresInspection"
     /// Copied from the original map by `importHistory`: its revisions and jobs belong
@@ -313,6 +322,8 @@ public struct ReconciliationReport: Codable, Sendable, Equatable {
     public var unknown: [OperationKey] = []
     public var abandoned: [OperationKey] = []
     public var notInDocument: [OperationKey] = []
+    /// Committed effects proven to be in the reopened document.
+    public var inDocument: [OperationKey] = []
 
     public init() {}
 

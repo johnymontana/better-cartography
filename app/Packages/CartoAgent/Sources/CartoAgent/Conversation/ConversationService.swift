@@ -346,6 +346,8 @@ public final class ConversationService: Sendable {
                     continue
                 }
                 effect.flags.insert(EffectFlag.imported)
+                // The original's session, not one of this store's.
+                effect.sessionID = nil
                 switch effect.status {
                 case .prepared where effect.jobID == nil:
                     effect.flags.insert(EffectFlag.abandoned)

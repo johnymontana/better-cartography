@@ -2,6 +2,7 @@
 import CartoEngine
 import Foundation
 import FoundationModels
+import Synchronization
 
 /// One document's local conversation history (#324): a SQLite file in Application
 /// Support named by the document's id, never inside the `.bcarto` package. It records
@@ -24,6 +25,12 @@ public final class ConversationStore: Sendable {
 
     private let lock = NSLock()
     private let connection: SQLiteConnection
+    /// The `sessions` row this handle recorded (`recordSession`), if any: effects
+    /// committed through it and saves recorded through it belong to that session.
+    private let session = Mutex<UUID?>(nil)
+
+    /// The document session this handle recorded, if it recorded one.
+    public var sessionID: UUID? { session.withLock { $0 } }
 
     /// Each attachment is at most this large (512 KiB).
     public static let maxAttachmentSize = 512 * 1024
@@ -44,6 +51,7 @@ public final class ConversationStore: Sendable {
         let connection = try SQLiteConnection(url: fileURL, create: create, verify: verify)
         if existed {
             try ConversationSchema.check(on: connection, documentID: documentID)
+            try ConversationSchema.addMissingColumns(on: connection)
         } else {
             try ConversationSchema.create(on: connection, documentID: documentID, parentDocumentID: parentDocumentID,
                                           appBuild: appBuild, now: clock())
@@ -449,6 +457,7 @@ public final class ConversationStore: Sendable {
                 effect.status = .committed
                 effect.revisionAfter = change.revision
                 effect.changeLabel = change.label
+                effect.sessionID = sessionID ?? effect.sessionID
                 effect.updatedAt = clock()
                 try Self.write(effect, on: db)
                 capability = effect.capabilityID.isEmpty ? nil : effect.capabilityID
@@ -476,6 +485,7 @@ public final class ConversationStore: Sendable {
             effect.revisionBefore = revisionBefore ?? effect.revisionBefore
             effect.revisionAfter = revisionAfter ?? effect.revisionAfter
             effect.flags = flags
+            if status == .committed { effect.sessionID = sessionID ?? effect.sessionID }
             effect.updatedAt = clock()
             try Self.write(effect, on: db)
             var detail = ["status": status.rawValue, "flags": flags.sorted().joined(separator: ",")]
@@ -514,15 +524,16 @@ public final class ConversationStore: Sendable {
     static func write(_ effect: EffectRecord, on db: SQLiteConnection) throws(ConversationStoreError) {
         try db.run("""
             INSERT INTO effects (operation_key, run_id, capability_id, status, job_id, revision_before, revision_after,
-              change_label, flags_json, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              change_label, flags_json, updated_at, session_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(operation_key) DO UPDATE SET run_id = excluded.run_id, capability_id = excluded.capability_id,
               status = excluded.status, job_id = excluded.job_id, revision_before = excluded.revision_before,
               revision_after = excluded.revision_after, change_label = excluded.change_label,
-              flags_json = excluded.flags_json, updated_at = excluded.updated_at
+              flags_json = excluded.flags_json, updated_at = excluded.updated_at, session_id = excluded.session_id
             """, [.text(effect.key.description), .text(effect.runID.key), .text(effect.capabilityID),
                   .text(effect.status.rawValue), .optional(effect.jobID), .optional(effect.revisionBefore),
                   .optional(effect.revisionAfter), .optional(effect.changeLabel),
-                  .optional(ConversationCoding.string(effect.flags.sorted())), .date(effect.updatedAt)])
+                  .optional(ConversationCoding.string(effect.flags.sorted())), .date(effect.updatedAt),
+                  .optional(effect.sessionID?.key)])
     }
 
     static func effectRecord(_ row: SQLRow) -> EffectRecord? {
@@ -533,7 +544,7 @@ public final class ConversationStore: Sendable {
         return EffectRecord(key: key, runID: run, capabilityID: row.string("capability_id") ?? "", status: status,
                             jobID: row.string("job_id"), revisionBefore: row.uint("revision_before"),
                             revisionAfter: row.uint("revision_after"), changeLabel: row.string("change_label"),
-                            flags: Set(flags), updatedAt: updated)
+                            flags: Set(flags), updatedAt: updated, sessionID: row.uuid("session_id"))
     }
 
     // MARK: - Approvals
@@ -840,17 +851,50 @@ public final class ConversationStore: Sendable {
 
     /// Records that a session opened this store: when, the package path (redacted),
     /// the app build and the document revision.
+    /// This handle then belongs to that session: effects it commits are recorded as
+    /// that session's, and `recordSave` records that session's saves.
     func recordSession(packagePath: String?, revision: UInt64, appBuild: String) throws(ConversationStoreError) {
         let redacted = packagePath.map(DiagnosticsRedactor.redact(path:))
+        let id = UUID()
         try transaction { (db) throws(ConversationStoreError) in
-            let id = UUID()
-            try db.run("INSERT INTO sessions (id, opened_at, package_path_redacted, app_build, revision) VALUES (?, ?, ?, ?, ?)",
-                       [.text(id.key), .date(clock()), .optional(redacted), .text(appBuild), .optional(revision)])
+            try db.run("""
+                INSERT INTO sessions (id, opened_at, package_path_redacted, app_build, revision, opened_seq)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """, [.text(id.key), .date(clock()), .optional(redacted), .text(appBuild), .optional(revision),
+                      .integer(try Self.nextSessionSeq(on: db))])
             var detail = ["session_id": id.key, "app_build": appBuild]
             if let redacted { detail["package_path"] = redacted }
             _ = try insert(ConversationEvent(conversationID: ConversationEvent.storeScope, kind: .sessionOpened,
                                              revision: revision, payload: Self.payload(detail)), on: db)
         }
+        session.withLock { $0 = id }
+    }
+
+    /// Records that this handle's session saved the document at `revision` (the
+    /// revision the written package holds). Reconciliation trusts a committed effect
+    /// to be in a reopened document only through such records (`EffectReconciler`).
+    /// A handle with no recorded session records nothing and returns false.
+    /// Within a session revisions only grow, so the highest saved one is kept.
+    @discardableResult
+    public func recordSave(revision: UInt64) throws(ConversationStoreError) -> Bool {
+        guard let id = sessionID else { return false }
+        try transaction { (db) throws(ConversationStoreError) in
+            try db.run("""
+                UPDATE sessions SET saved_revision = MAX(COALESCE(saved_revision, 0), ?), saved_seq = ?, saved_at = ?
+                WHERE id = ?
+                """, [.optional(revision), .integer(try Self.nextSessionSeq(on: db)), .date(clock()),
+                      .text(id.key)])
+        }
+        return true
+    }
+
+    /// One more than the highest `opened_seq` or `saved_seq`: the order sessions
+    /// opened and saved in, independent of the clock.
+    static func nextSessionSeq(on db: SQLiteConnection) throws(ConversationStoreError) -> Int64 {
+        let row = try db.query("""
+            SELECT MAX(COALESCE(MAX(opened_seq), 0), COALESCE(MAX(saved_seq), 0)) AS top FROM sessions
+            """).first
+        return (row?.int("top") ?? 0) + 1
     }
 
     /// The sessions that opened this store: (opened at, redacted package path).

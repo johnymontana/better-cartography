@@ -59,8 +59,32 @@ public struct NoJobOutcomes: JobOutcomeSource {
 ///   failed or cancelled → `failed`, anything else (unknown_effect, still live, or no
 ///   record) → `unknown`, flagged `requiresInspection`: someone must look before
 ///   anything is redone;
-/// - a `committed` effect whose revision is above the reopened document's revision is
-///   flagged `notInDocument` (its session's edits were not saved, or were reverted).
+/// - a `committed` effect that changed the document (it has a `revisionAfter`)
+///   stays `committed`, flagged `inDocument`, only when the store can prove it is in
+///   the document that was reopened; otherwise it becomes `unknown`, flagged
+///   `requiresInspection` (and `notInDocument` when its session recorded no save
+///   that includes it).
+///
+/// Proof uses the document's own identity and revision, never a revision
+/// comparison alone: revision numbers repeat across sessions (a session that
+/// reopened an older save numbers its edits from there), so "11 <= 12" says nothing
+/// about whether an effect at 11 is in a file saved at 12. The store is keyed by the
+/// document id, and each document session records the revision it opened at and the
+/// revision of its last save (`ConversationStore.recordSave`). An effect is proven
+/// in the document when
+///
+/// 1. the most recent recorded save is at exactly the revision the document was
+///    reopened at, and, walking back, the most recent save before each session in
+///    the chain opened is at exactly that session's opening revision; and
+/// 2. the session that committed the effect is in that chain and its last save is
+///    at or above the effect's `revisionAfter`.
+///
+/// A session that saved without the store recording it (the history was
+/// unreachable, the app stopped between the write and the record, or the map was
+/// edited on another Mac or from an older copy) breaks the chain, and everything
+/// before the break is `unknown`: the store cannot prove it reached the document.
+/// An undo of an agent effect within its own session is not visible here; the
+/// runner (#329) records it on the effect.
 ///
 /// Effects flagged `imported` (copied from the original map) are left alone: their
 /// revisions and jobs belong to the original's timeline, and the import settled them.
@@ -87,6 +111,7 @@ public enum EffectReconciler {
                 try store.resolve(id, state: .expired, reason: reopenedReason, on: db)
                 report.expiredApprovals.append(id)
             }
+            let lineage = try Lineage(documentRevision: currentRevision, on: db)
             let effects = try db.query("SELECT * FROM effects ORDER BY updated_at, rowid")
                 .compactMap(ConversationStore.effectRecord)
             for var effect in effects where !effect.flags.contains(EffectFlag.imported) {
@@ -118,13 +143,32 @@ public enum EffectReconciler {
                     }
                     try update(effect, now: now, store: store, db: db, detail: detail)
                 case .committed:
-                    if let after = effect.revisionAfter, after > currentRevision,
-                       !effect.flags.contains(EffectFlag.notInDocument) {
+                    guard let after = effect.revisionAfter, !effect.flags.contains(EffectFlag.inDocument) else {
+                        continue
+                    }
+                    var detail = ["document_revision": String(currentRevision), "reason": reopenedReason]
+                    if let session = effect.sessionID, let saved = lineage.proven[session], after <= saved {
+                        effect.flags.insert(EffectFlag.inDocument)
+                        detail["saved_revision"] = String(saved)
+                        try update(effect, now: now, store: store, db: db, detail: detail)
+                        report.inDocument.append(effect.key)
+                        continue
+                    }
+                    effect.status = .unknown
+                    effect.flags.insert(EffectFlag.requiresInspection)
+                    let saved = effect.sessionID.flatMap { lineage.lastSave[$0] }
+                    if let saved, saved >= after {
+                        // Its session saved it, but no recorded chain of saves leads
+                        // from that save to the document that was reopened.
+                        detail["proof"] = "unverified_lineage"
+                        detail["saved_revision"] = String(saved)
+                    } else {
+                        detail["proof"] = "not_saved"
                         effect.flags.insert(EffectFlag.notInDocument)
-                        try update(effect, now: now, store: store, db: db,
-                                   detail: ["document_revision": String(currentRevision)])
                         report.notInDocument.append(effect.key)
                     }
+                    try update(effect, now: now, store: store, db: db, detail: detail)
+                    report.unknown.append(effect.key)
                 case .failed, .unknown:
                     if effect.status == .unknown, !effect.flags.contains(EffectFlag.requiresInspection) {
                         effect.flags.insert(EffectFlag.requiresInspection)
@@ -135,6 +179,42 @@ public enum EffectReconciler {
             }
         }
         return report
+    }
+
+    /// Which sessions' saves lead to the reopened document (see the type's comment).
+    struct Lineage {
+        /// Session id → the revision of its last save, for the sessions whose last
+        /// save is an ancestor of (or is) the reopened document.
+        var proven: [UUID: UInt64] = [:]
+        /// Session id → the revision of its last recorded save, for every session.
+        var lastSave: [UUID: UInt64] = [:]
+
+        init(documentRevision: UInt64, on db: SQLiteConnection) throws(ConversationStoreError) {
+            struct Save {
+                var session: UUID
+                var openingRevision: UInt64?
+                var openedSeq: Int64?
+                var revision: UInt64
+                var seq: Int64
+            }
+            let saves = try db.query("SELECT id, revision, opened_seq, saved_revision, saved_seq FROM sessions")
+                .compactMap { row -> Save? in
+                    guard let id = row.uuid("id"), let revision = row.uint("saved_revision"),
+                          let seq = row.int("saved_seq") else { return nil }
+                    return Save(session: id, openingRevision: row.uint("revision"), openedSeq: row.int("opened_seq"),
+                                revision: revision, seq: seq)
+                }
+            for save in saves { lastSave[save.session] = save.revision }
+            var target = documentRevision
+            var before = Int64.max
+            while let latest = saves.filter({ $0.seq < before }).max(by: { $0.seq < $1.seq }),
+                  latest.revision == target {
+                proven[latest.session] = latest.revision
+                guard let opening = latest.openingRevision, let openedSeq = latest.openedSeq else { break }
+                target = opening
+                before = openedSeq
+            }
+        }
     }
 
     /// Writes the effect and an event for its (possibly unchanged) status.

@@ -120,13 +120,19 @@ struct ReopenReconciliationTests {
                                 revisionAfter: 4, flags: [])
             try store.setEffect(OperationKey(runID: run, index: 2), status: .committed, jobID: nil, revisionBefore: 4,
                                 revisionAfter: 5, flags: [])
+            // Saved at revision 4, then the app quit without saving revision 5.
+            try #require(try store.recordSave(revision: 4))
             try store.endRun(run, state: .completed, finalRevision: 5, transcript: nil)
         }
-        // Saved at revision 4, then the app quit without saving revision 5.
         let (store, report) = try ConversationFixtures.open(ConversationFixtures.service(directory), id, revision: 4)
+        #expect(report.inDocument == [OperationKey(runID: run, index: 1)])
         #expect(report.notInDocument == [OperationKey(runID: run, index: 2)])
-        #expect(store.effect(OperationKey(runID: run, index: 2))?.flags == [EffectFlag.notInDocument])
-        #expect(store.effect(OperationKey(runID: run, index: 1))?.flags.isEmpty == true)
-        #expect(store.effect(OperationKey(runID: run, index: 2))?.status == .committed)
+        #expect(report.unknown == [OperationKey(runID: run, index: 2)])
+        #expect(store.effect(OperationKey(runID: run, index: 1))?.status == .committed)
+        #expect(store.effect(OperationKey(runID: run, index: 1))?.flags == [EffectFlag.inDocument])
+        // Not provably in the document: unknown, for inspection, never redone.
+        #expect(store.effect(OperationKey(runID: run, index: 2))?.status == .unknown)
+        #expect(store.effect(OperationKey(runID: run, index: 2))?.flags
+            == [EffectFlag.notInDocument, EffectFlag.requiresInspection])
     }
 }

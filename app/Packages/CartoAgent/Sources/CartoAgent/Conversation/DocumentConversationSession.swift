@@ -13,13 +13,16 @@ import Synchronization
 /// id opens (and reconciles) the new id's store once. After the history is deleted
 /// (`forget`, or its file is gone), the next store is opened afresh.
 ///
-/// Reconciliation compares committed effects with the revision the document had
-/// when it was *opened*, not when the store is first asked for: edits made in
-/// between are this session's, and an earlier session's unsaved effects are still
-/// not in the document. The document reports that revision with `documentOpened`
-/// (MapDocument does it in `read(from:)`); without it, the revision passed to the
-/// first `store` call is used (right for a new, untitled document, which has no
-/// earlier history).
+/// Reconciliation checks committed effects against the revision the document had
+/// when it was *opened*, not when the store is first asked for (edits made in
+/// between are this session's), and against the saves earlier sessions recorded:
+/// an effect counts as in the document only when a recorded chain of saves leads
+/// from its session's save to the opened revision (`EffectReconciler`). The
+/// document reports the opening revision with `documentOpened` (MapDocument does it
+/// in `read(from:)`) and each save with `documentWritten`, `takeWrittenSave` and
+/// `recordSave` (MapDocument's `write` and `save` completion); without
+/// `documentOpened`, the revision passed to the first `store` call is used (right
+/// for a new, untitled document, which has no earlier history).
 ///
 /// Contract for callers (#329's runner): reconciliation happens on the first
 /// `store` call of the document session, not at document open. Call `store`
@@ -34,6 +37,8 @@ public final class DocumentConversationSession: Sendable {
     public let service: ConversationService
     private let jobs: any JobOutcomeSource
     private let state = Mutex<State>(State())
+    /// A write awaiting its save's outcome: the document id and revision written.
+    private let pendingSave = Mutex<(documentID: String, revision: UInt64)?>(nil)
 
     private struct State: Sendable {
         var documentID: String?
@@ -82,6 +87,41 @@ public final class DocumentConversationSession: Sendable {
             state = State(documentID: id, store: store, report: report, opened: opened)
             return store
         }
+    }
+
+    /// Records that the document was written at `revision` (the revision the
+    /// written contents hold, not the live engine's). Nothing reaches the store
+    /// until the save's completion takes it (`takeWrittenSave`) and, the save having
+    /// succeeded, passes it to `recordSave`: a write that NSDocument then fails to
+    /// put in place is not a save.
+    public func documentWritten(documentID: String, revision: UInt64) {
+        guard let id = try? ConversationService.normalized(documentID) else { return }
+        pendingSave.withLock { $0 = (id, revision) }
+    }
+
+    /// The write `documentWritten` recorded, cleared. Take it in the save's
+    /// completion handler itself (saves of one document are serial), then record it
+    /// off the main thread.
+    public func takeWrittenSave() -> (documentID: String, revision: UInt64)? {
+        pendingSave.withLock { value in
+            defer { value = nil }
+            return value
+        }
+    }
+
+    /// Records a save of the document at `revision` in its history, so a later
+    /// session's reconciliation can prove which effects reached the saved file
+    /// (`EffectReconciler`). A document without history records nothing (its
+    /// history is not created by saving). A document session that saves without
+    /// ever asking for its store still opens it here, once, so that every save of a
+    /// document with history is recorded: an unrecorded save would leave the
+    /// effects before it `unknown`.
+    public func recordSave(documentID: String, revision: UInt64, packagePath: String?) {
+        guard let id = try? ConversationService.normalized(documentID), service.hasStore(documentID: id),
+              let store = try? store(documentID: id, parentDocumentID: nil, currentRevision: revision,
+                                     packagePath: packagePath)
+        else { return }
+        _ = try? store.recordSave(revision: revision)
     }
 
     /// Drops the held store (after its history was deleted); the next `store` call

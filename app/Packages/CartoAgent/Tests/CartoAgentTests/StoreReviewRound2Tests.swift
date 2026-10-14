@@ -35,7 +35,9 @@ struct StoreReviewRound2Tests {
         let store = try #require(try session.store(documentID: id, parentDocumentID: nil, currentRevision: 15,
                                                    packagePath: nil))
         #expect(session.report?.notInDocument == [OperationKey(runID: run, index: 1), OperationKey(runID: run, index: 2)])
-        #expect(store.effect(OperationKey(runID: run, index: 2))?.flags == [EffectFlag.notInDocument])
+        #expect(store.effect(OperationKey(runID: run, index: 2))?.flags
+            == [EffectFlag.notInDocument, EffectFlag.requiresInspection])
+        #expect(store.effect(OperationKey(runID: run, index: 2))?.status == .unknown)
         let revision = try store.withConnection { (db) throws(ConversationStoreError) in
             try db.query("SELECT revision FROM sessions ORDER BY rowid DESC LIMIT 1").first?.uint("revision")
         }
@@ -46,16 +48,19 @@ struct StoreReviewRound2Tests {
     @Test func withoutAnOpeningRevisionTheCurrentOneIsUsed() throws {
         let directory = try TemporaryDirectory()
         let id = ConversationFixtures.documentID()
+        let run: UUID
         do {
             let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), id, revision: 1)
-            let run = try ConversationFixtures.seed(store).run
+            run = try ConversationFixtures.seed(store).run
             try store.setEffect(OperationKey(runID: run, index: 1), status: .committed, jobID: nil,
                                 revisionBefore: 1, revisionAfter: 2, flags: [])
+            try #require(try store.recordSave(revision: 2))
         }
         let session = DocumentConversationSession(service: ConversationFixtures.service(directory),
                                                   jobs: FakeJobOutcomeSource())
         _ = try session.store(documentID: id, parentDocumentID: nil, currentRevision: 2, packagePath: nil)
         #expect(session.report?.notInDocument.isEmpty == true)
+        #expect(session.report?.inDocument == [OperationKey(runID: run, index: 1)])
     }
 
     /// A map whose history is never opened again is still pruned: the app starts

@@ -89,7 +89,17 @@ final class MapDocument: DraftAwareDocument {
         // A copy gets its own identity, adopted only once a Save As
         // succeeded (#496, #324; DocumentIdentitySaves).
         identitySaves.willSave(saveOperation, hasSavedLocation: fileURL != nil)
+        let conversationSession = conversationSession
         super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
+            // Records the save in this map's conversation history, if it has one, so
+            // a later reopening can prove which agent effects reached the file. Off
+            // the main actor: it may open the history store.
+            if let written = conversationSession.takeWrittenSave(), error == nil {
+                Task.detached(priority: .utility) {
+                    conversationSession.recordSave(documentID: written.documentID, revision: written.revision,
+                                                   packagePath: url.path)
+                }
+            }
             MainActor.assumeIsolated {
                 if let self, self.identitySaves.didSave(error: error, engine: self.engine) {
                     self.state.refresh(from: self.engine)
@@ -118,6 +128,12 @@ final class MapDocument: DraftAwareDocument {
         // Never dispatch synchronously to MainActor from a document writer.
         unblockUserInteraction()
         try DocumentPackageIO.write(contents: contents, to: url, original: original)
+        // The revision this package holds, for the conversation history's record of
+        // saves; `save(to:)` confirms it once the save succeeded (#324). A Save To
+        // writes a copy, not this document.
+        if saveOperation != .saveToOperation {
+            conversationSession.documentWritten(documentID: contents.documentId(), revision: contents.revision())
+        }
     }
 
     override func canAsynchronouslyWrite(to url: URL, ofType typeName: String,
