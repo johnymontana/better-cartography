@@ -16,11 +16,16 @@ public final class FakeTransport: ModelTransport {
         public var corrupt: Set<String>
         /// Sleep before and after each fetch, so a test can cancel mid-install.
         public var delay: Duration
+        /// Keep each finished file in a cache, as the Hugging Face transport's `.hub` cache does, and serve
+        /// later fetches of it from there until `discard` drops it.
+        public var caches: Bool
 
-        public init(failAfterBytes: [String: Int64] = [:], corrupt: Set<String> = [], delay: Duration = .zero) {
+        public init(failAfterBytes: [String: Int64] = [:], corrupt: Set<String> = [], delay: Duration = .zero,
+                    caches: Bool = false) {
             self.failAfterBytes = failAfterBytes
             self.corrupt = corrupt
             self.delay = delay
+            self.caches = caches
         }
     }
 
@@ -28,7 +33,12 @@ public final class FakeTransport: ModelTransport {
         var plan: Plan
         var calls: [String] = []
         var bytesWritten: Int64 = 0
+        var discarded: [String] = []
     }
+
+    /// Where `Plan.caches` keeps finished files (`<cache>/<path>`).
+    public let cacheDirectory = FileManager.default.temporaryDirectory
+        .appending(path: "fake-transport-cache-\(UUID().uuidString)", directoryHint: .isDirectory)
 
     private let state: Mutex<State>
 
@@ -41,6 +51,15 @@ public final class FakeTransport: ModelTransport {
     /// Paths fetched, in order (one per call).
     public var calls: [String] { state.withLock { $0.calls } }
     public var bytesWritten: Int64 { state.withLock { $0.bytesWritten } }
+    /// Paths passed to `discard`, in order.
+    public var discarded: [String] { state.withLock { $0.discarded } }
+
+    deinit { try? FileManager.default.removeItem(at: cacheDirectory) }
+
+    public func discard(_ file: CatalogFile, of entry: ModelCatalog.Entry) {
+        state.withLock { $0.discarded.append(file.path) }
+        try? FileManager.default.removeItem(at: cacheDirectory.appending(path: file.path))
+    }
 
     public func fetch(_ file: CatalogFile, of entry: ModelCatalog.Entry, to partial: URL,
                       progress: @Sendable (Int64) -> Void) async throws {
@@ -54,11 +73,24 @@ public final class FakeTransport: ModelTransport {
             state.withLock { $0.bytesWritten += written }
         }
         if plan.delay > .zero { try await Task.sleep(for: plan.delay) }
+        let cached = cacheDirectory.appending(path: file.path)
+        if plan.caches, FileManager.default.fileExists(atPath: cached.path) {
+            // The cached fast path: the same bytes as last time, whatever the plan says now.
+            try? FileManager.default.removeItem(at: partial)
+            try FileManager.default.copyItem(at: cached, to: partial)
+            progress(Self.size(partial))
+            return
+        }
         let transform: ((inout Data, Int64) -> Void)? = plan.corrupt.contains(file.path)
             ? { data, offset in if offset == 0, !data.isEmpty { data[data.startIndex] ^= 0xFF } }
             : nil
         try LocalCopy.resume(from: root.appending(path: file.path), to: partial, limit: plan.failAfterBytes[file.path],
                              transform: transform, progress: progress)
+        if plan.caches {
+            try FileManager.default.createDirectory(at: cached.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.default.removeItem(at: cached)
+            try FileManager.default.copyItem(at: partial, to: cached)
+        }
         if plan.delay > .zero { try await Task.sleep(for: plan.delay) }
     }
 

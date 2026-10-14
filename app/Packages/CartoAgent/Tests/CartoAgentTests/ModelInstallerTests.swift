@@ -87,6 +87,38 @@ struct ModelInstallerTests {
         #expect(fixture.exists(fixture.staging.appending(path: "config.json.partial")))
     }
 
+    @Test func aCorruptFileInTheTransportsCacheIsDiscardedSoTheRetrySucceeds() async throws {
+        let fixture = try InstallFixture()
+        // Like HubTransport's `.hub`: the first fetch caches what it wrote (corrupt), and
+        // a later fetch of a cached file replays it without the network.
+        let transport = fixture.transport(.init(corrupt: ["model.safetensors"], caches: true))
+        let installer = fixture.installer(transport)
+        let first = await InstallFixture.events(installer.install(fixture.entry, consent: fixture.consent))
+        guard case .hashMismatch(let file, _, _) = try #require(first.last?.failure, "\(first)") else {
+            Issue.record("expected a hash mismatch, got \(String(describing: first.last))")
+            return
+        }
+        #expect(file == "model.safetensors")
+        #expect(transport.discarded == ["model.safetensors"])
+        #expect(!fixture.exists(transport.cacheDirectory.appending(path: "model.safetensors")))
+        #expect(fixture.exists(transport.cacheDirectory.appending(path: "config.json")), "good files stay cached")
+
+        // The source is good now; without the discard the cache would replay the bad bytes.
+        transport.setPlan(.init(caches: true))
+        let second = await InstallFixture.events(installer.install(fixture.entry, consent: fixture.consent))
+        #expect(second.last?.installedRecord != nil, "\(second)")
+        #expect(fixture.store.installState(for: fixture.entry).isVerified)
+    }
+
+    @Test func installErrorsReadAsActionableMessages() {
+        let disk = InstallError.insufficientDisk(needed: 3_000_000_000, available: 1_800_000_000)
+        #expect(disk.localizedDescription.hasPrefix("Not enough disk space: free 1.2 GB more"), "\(disk.localizedDescription)")
+        let corrupt = InstallError.hashMismatch(file: "model.safetensors", expected: "a", actual: "b")
+        #expect(corrupt.localizedDescription.contains("model.safetensors is corrupt"))
+        #expect(corrupt.localizedDescription.contains("install again"))
+        #expect(InstallError.busy(entryID: "x").localizedDescription.contains("x is already being installed or removed"))
+    }
+
     @Test func insufficientDiskFailsBeforeAnyFetch() async throws {
         let fixture = try InstallFixture()
         let transport = fixture.transport()
@@ -177,10 +209,7 @@ struct ModelInstallerTests {
         let installer = fixture.installer(fixture.transport(.init(delay: .milliseconds(200))))
         let first = installer.install(fixture.entry, consent: fixture.consent)
         let second = await InstallFixture.events(installer.install(fixture.entry, consent: fixture.consent))
-        guard case .transport = try #require(second.last?.failure) else {
-            Issue.record("expected a refusal")
-            return
-        }
+        #expect(second.last?.failure == .busy(entryID: fixture.entry.id))
         #expect(installer.progress(entryID: fixture.entry.id) != nil)
         #expect(await InstallFixture.events(first).last?.installedRecord != nil)
         #expect(installer.progress(entryID: fixture.entry.id) == nil)

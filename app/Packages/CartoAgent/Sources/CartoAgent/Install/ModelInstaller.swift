@@ -15,7 +15,7 @@ import Synchronization
 ///  3. fetch each file to `staging/<repo-dir>/<commit>/<path>.partial`, resuming what
 ///     an earlier attempt left there;
 ///  4. check every file's size and stream its SHA-256 (CryptoKit); a mismatch deletes
-///     that partial only and fails;
+///     that partial and the transport's cached copy of it (`discard`) and fails;
 ///  5. when every file verified: rename the partials into `blobs/<sha256>`, build the
 ///     snapshot directory in staging with relative symlinks, move it live with one
 ///     `rename` (an atomic swap when the commit's directory exists), then write
@@ -50,9 +50,13 @@ public final class ModelInstaller: Sendable {
         self.availableBytes = availableBytes
     }
 
-    /// Start installing `entry`. The handle's stream reports progress and ends with
-    /// `.installed`, `.cancelled` or `.failed`.
-    public func install(_ entry: ModelCatalog.Entry, consent: InstallConsent) -> InstallHandle {
+    /// Start installing `entry` from this installer's transport (or `transport`, for an
+    /// offline bundle). The handle's stream reports progress and ends with `.installed`,
+    /// `.cancelled` or `.failed`. One `running` table covers every transport, so a Hub
+    /// install and a bundle import of the same entry never share its staging directory.
+    public func install(_ entry: ModelCatalog.Entry, consent: InstallConsent,
+                        transport: (any ModelTransport)? = nil) -> InstallHandle {
+        let transport = transport ?? self.transport
         let id = InstallHandle.ID()
         let (events, continuation) = AsyncStream.makeStream(of: InstallEvent.self)
         let handle = InstallHandle(id: id, entryID: entry.id, events: events, cancelAction: { [weak self] in self?.cancel(id) })
@@ -62,12 +66,12 @@ public final class ModelInstaller: Sendable {
             return false
         }
         if busy {
-            continuation.yield(.failed(.transport("an install of \(entry.id) is already running")))
+            continuation.yield(.failed(.busy(entryID: entry.id)))
             continuation.finish()
             return handle
         }
         let task = Task { [self] in
-            let terminal = await run(entry, consent: consent, id: id, continuation: continuation)
+            let terminal = await run(entry, consent: consent, transport: transport, id: id, continuation: continuation)
             running.withLock { _ = $0.removeValue(forKey: id) }
             continuation.yield(terminal)
             continuation.finish()
@@ -100,7 +104,7 @@ public final class ModelInstaller: Sendable {
 
     // MARK: - One install
 
-    private func run(_ entry: ModelCatalog.Entry, consent: InstallConsent, id: InstallHandle.ID,
+    private func run(_ entry: ModelCatalog.Entry, consent: InstallConsent, transport: any ModelTransport, id: InstallHandle.ID,
                      continuation: AsyncStream<InstallEvent>.Continuation) async -> InstallEvent {
         continuation.yield(.queued)
         guard consent.matches(entry) else { return .failed(.consentMismatch) }
@@ -165,12 +169,16 @@ public final class ModelInstaller: Sendable {
                 let actualSize = Self.size(of: partial)
                 if actualSize != file.bytes {
                     try? FileManager.default.removeItem(at: partial)
+                    transport.discard(file, of: entry)
                     throw InstallError.sizeMismatch(file: file.path, expected: file.bytes, actual: actualSize)
                 }
                 if seeded.contains(file.path) { continue }
                 let actual = try Self.sha256(of: partial)
                 if actual != file.sha256 {
                     try? FileManager.default.removeItem(at: partial)
+                    // A transport's own cache (Hugging Face's `.hub`) would otherwise
+                    // serve the same bad bytes to every retry.
+                    transport.discard(file, of: entry)
                     throw InstallError.hashMismatch(file: file.path, expected: file.sha256, actual: actual)
                 }
             }

@@ -14,10 +14,25 @@ public protocol ModelTransport: Sendable {
     /// cancelled, leaving what was written in place for a later resume.
     func fetch(_ file: CatalogFile, of entry: ModelCatalog.Entry, to partial: URL,
                progress: @Sendable (Int64) -> Void) async throws
+    /// Forget any copy of `file` the transport keeps outside `partial` (a download
+    /// cache), so the next `fetch` gets fresh bytes. The installer calls it when the
+    /// file fails its size or SHA-256 check. Best effort; never throws.
+    func discard(_ file: CatalogFile, of entry: ModelCatalog.Entry)
+}
+
+extension ModelTransport {
+    /// Transports that keep nothing but `partial` (an offline bundle) have nothing to discard.
+    public func discard(_ file: CatalogFile, of entry: ModelCatalog.Entry) {}
 }
 
 /// The user's agreement to download one entry, bound to what they were shown: the
 /// entry, its pinned commit and its size. Any difference refuses the install.
+///
+/// The source is not a field: it is fixed by the call the consent is passed to.
+/// `ModelManagement.install` only ever downloads from Hugging Face at the pinned commit
+/// (`HubTransport`, whose host is fixed), and `ModelManagement.importBundle` copies from
+/// the bundle directory the user chose in the same step that granted the consent; every
+/// file from either source is checked against the catalog's SHA-256 before it goes live.
 public struct InstallConsent: Codable, Sendable, Equatable {
     public var entryID: String
     public var commit: String
@@ -82,6 +97,41 @@ public enum InstallError: Error, Sendable, Equatable {
     case cancelled
     /// A local file operation failed (staging, renaming into the store, the record).
     case io(String)
+    /// Another install, import or removal of this entry is running.
+    case busy(entryID: String)
+}
+
+/// One wording for the native UI (#503) and the agent's Model-domain tool results (#502):
+/// what went wrong and what the user can do about it.
+extension InstallError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .consentMismatch:
+            "The model changed since you agreed to download it. Review its size and version, then try again."
+        case .insufficientDisk(let needed, let available):
+            "Not enough disk space: free \(Self.bytes(needed - available)) more (\(Self.bytes(needed)) needed, \(Self.bytes(available)) available), then try again."
+        case .hashMismatch(let file, _, _):
+            "\(file) is corrupt (its checksum does not match the catalog). It was discarded; install again to fetch it afresh."
+        case .sizeMismatch(let file, let expected, let actual):
+            "\(file) has the wrong size (\(Self.bytes(actual)) instead of \(Self.bytes(expected))). It was discarded; install again to fetch it afresh."
+        case .transport(let message):
+            "The download did not finish: \(message). Downloaded bytes are kept; install again to resume."
+        case .bundleMismatch(let file):
+            "The offline bundle does not match this app's model catalog (\(file)). Use a bundle made for this version of Better Cartography."
+        case .notInCatalog(let id):
+            "\(id) is not in this app's model catalog."
+        case .cancelled:
+            "The install was cancelled. Downloaded bytes are kept; install again to resume."
+        case .io(let message):
+            "The model could not be written to disk: \(message)."
+        case .busy(let id):
+            "\(id) is already being installed or removed. Wait for that to finish, or cancel it, then try again."
+        }
+    }
+
+    static func bytes(_ count: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: max(count, 0), countStyle: .file)
+    }
 }
 
 public enum InstallEvent: Sendable, Equatable {

@@ -14,7 +14,12 @@ struct ModelManagementTests {
         let management: ModelManagement
         let unloaded: Locked<[ModelReference]>
 
-        init(available: Int64 = .max) throws {
+        /// - Parameter onUnload: runs inside `unload`, with the management actor, so a
+        ///   test can reach the actor while `remove` is suspended.
+        /// - Parameter gate: when set, every install waits in its free-space check until
+        ///   the gate reads true, so a test can hold installs running deterministically.
+        init(available: Int64 = .max, gate: Locked<Bool>? = nil,
+             onUnload: (@Sendable (ModelManagement, ModelReference) async -> Void)? = nil) throws {
             text = try InstallFixture()
             vision = try InstallFixture(repo: "test-org/fake-vision-4bit", id: "fake-vision-4bit", role: .vision, seed: 5, sharing: text)
             let pair = ModelProfile(id: "fake-pair", name: "Fake pair", text: text.entry.reference, vision: vision.entry.reference)
@@ -25,9 +30,18 @@ struct ModelManagementTests {
             // One transport serving both fixtures' files by path is not possible (same
             // names), so the installer's transport routes by repo.
             let transport = RoutingTransport(routes: [text.entry.repo: text.transport(), vision.entry.repo: vision.transport()])
+            let availableBytes: @Sendable (URL) throws -> Int64 = { _ in
+                while let gate, !gate.withLock({ $0 }) { Thread.sleep(forTimeInterval: 0.005) }
+                return available
+            }
+            let me = Locked<ModelManagement?>(nil)
             management = ModelManagement(store: text.store, catalog: catalog,
-                                         installer: ModelInstaller(store: text.store, transport: transport, availableBytes: { _ in available }),
-                                         unload: { reference in unloaded.withLock { $0.append(reference) } })
+                                         installer: ModelInstaller(store: text.store, transport: transport, availableBytes: availableBytes),
+                                         unload: { reference in
+                                             unloaded.withLock { $0.append(reference) }
+                                             if let onUnload, let management = me.withLock({ $0 }) { await onUnload(management, reference) }
+                                         })
+            me.withLock { $0 = management }
         }
 
         func installAll() async throws {
@@ -95,6 +109,89 @@ struct ModelManagementTests {
         #expect(!setup.text.exists(setup.text.repoDirectory))
         // The vision model's blobs are intact.
         #expect(try setup.vision.store.installedSnapshot(for: setup.vision.entry.reference).commit == setup.vision.entry.commit)
+    }
+
+    @Test func anInstallStartedWhileARemovalUnloadsIsRefused() async throws {
+        let attempts = Locked<[Result<InstallHandle.ID, InstallError>]>([])
+        let consentBox = Locked<InstallConsent?>(nil)
+        let bundleBox = Locked<URL?>(nil)
+        let setup = try Setup(onUnload: { management, reference in
+            guard let consent = consentBox.withLock({ $0 }) else { return }
+            // Both ways in: a Hub install (#503 / #502 `model.weights.add`) and an
+            // offline import (`model.weights.import`), arriving during `await unload`.
+            for start in [0, 1] {
+                do {
+                    let handle = start == 0
+                        ? try await management.install(entryID: consent.entryID, consent: consent)
+                        : try await management.importBundle(at: try #require(bundleBox.withLock { $0 }), consent: consent)
+                    attempts.withLock { $0.append(.success(handle.id)) }
+                    _ = await InstallFixture.events(handle)
+                } catch let error as InstallError {
+                    attempts.withLock { $0.append(.failure(error)) }
+                } catch {
+                    Issue.record("unexpected \(error)")
+                }
+            }
+        })
+        try await setup.installAll()
+        try await setup.management.setProfile(id: "fake-pair")
+        bundleBox.withLock { $0 = try? Self.makeBundle(for: setup.text) }
+        consentBox.withLock { $0 = setup.text.consent }
+
+        let impact = try await setup.management.deletionImpact(entryID: setup.text.entry.id)
+        try await setup.management.remove(entryID: setup.text.entry.id, consent: impact)
+
+        let refused = InstallError.busy(entryID: setup.text.entry.id)
+        #expect(attempts.withLock { $0 } == [.failure(refused), .failure(refused)])
+        #expect(setup.unloaded.withLock { $0 } == [setup.text.entry.reference])
+        // The removal completed cleanly: nothing of the entry is left behind.
+        #expect(await setup.management.list().first?.state == .missing)
+        #expect(!setup.text.exists(setup.text.repoDirectory))
+        #expect(!setup.text.exists(setup.text.staging))
+        // Once removed, installing again is allowed.
+        let events = await InstallFixture.events(try await setup.management.install(entryID: setup.text.entry.id, consent: setup.text.consent))
+        #expect(events.last?.installedRecord != nil, "\(events)")
+    }
+
+    @Test func aHubInstallAndABundleImportOfOneEntryNeverRunTogether() async throws {
+        let gate = Locked(false)
+        let setup = try Setup(gate: gate)
+        let bundle = try Self.makeBundle(for: setup.text)
+        let refused = InstallError.busy(entryID: setup.text.entry.id)
+
+        let hub = try await setup.management.install(entryID: setup.text.entry.id, consent: setup.text.consent)
+        await #expect(throws: refused) {
+            try await setup.management.importBundle(at: bundle, consent: setup.text.consent)
+        }
+        await #expect(throws: refused) {
+            try await setup.management.install(entryID: setup.text.entry.id, consent: setup.text.consent)
+        }
+        // Another entry is independent.
+        let vision = try await setup.management.install(entryID: setup.vision.entry.id, consent: setup.vision.consent)
+        let impact = try await setup.management.deletionImpact(entryID: setup.text.entry.id)
+        await #expect(throws: refused) {
+            try await setup.management.remove(entryID: setup.text.entry.id, consent: impact)
+        }
+        gate.withLock { $0 = true }
+        #expect(await InstallFixture.events(hub).last?.installedRecord != nil)
+        #expect(await InstallFixture.events(vision).last?.installedRecord != nil)
+
+        // An import holds the entry the same way, on the same installer.
+        let removal = try await setup.management.deletionImpact(entryID: setup.text.entry.id)
+        try await setup.management.remove(entryID: setup.text.entry.id, consent: removal)
+        let slowBundle = try Self.makeBundle(for: setup.text)
+        gate.withLock { $0 = false }
+        let imported = try await setup.management.importBundle(at: slowBundle, consent: setup.text.consent)
+        #expect(await setup.management.installer.progress(entryID: setup.text.entry.id) != nil)
+        await #expect(throws: refused) {
+            try await setup.management.importBundle(at: slowBundle, consent: setup.text.consent)
+        }
+        await #expect(throws: refused) {
+            try await setup.management.install(entryID: setup.text.entry.id, consent: setup.text.consent)
+        }
+        gate.withLock { $0 = true }
+        let record = try #require(await InstallFixture.events(imported).last?.installedRecord)
+        #expect(record.source == .offlineBundle(path: slowBundle.path))
     }
 
     @Test func verificationReportsACorruptFileAndWithdrawsTheRecordWithoutDeleting() async throws {
@@ -198,6 +295,10 @@ struct RoutingTransport: ModelTransport {
     func fetch(_ file: CatalogFile, of entry: ModelCatalog.Entry, to partial: URL, progress: @Sendable (Int64) -> Void) async throws {
         guard let transport = routes[entry.repo] else { throw CocoaError(.fileNoSuchFile) }
         try await transport.fetch(file, of: entry, to: partial, progress: progress)
+    }
+
+    func discard(_ file: CatalogFile, of entry: ModelCatalog.Entry) {
+        routes[entry.repo]?.discard(file, of: entry)
     }
 }
 

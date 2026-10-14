@@ -14,7 +14,10 @@ public actor ModelManagement {
     public let catalog: ModelCatalog
     public let installer: ModelInstaller
     private let unload: @Sendable (ModelReference) async -> Void
-    private var imports: [InstallHandle.ID: ModelInstaller] = [:]
+    /// Entries whose removal is in progress. Set before `remove`'s first suspension and
+    /// cleared when it returns, so an install or import that arrives while `unload`
+    /// runs (actor reentrancy) is refused instead of racing the deletion.
+    private var removing: Set<String> = []
 
     /// - Parameter unload: unloads the app's loaded provider for a reference before its
     ///   files are deleted (a no-op when nothing is loaded).
@@ -43,7 +46,7 @@ public actor ModelManagement {
     /// Every catalog entry with its state; a running install reports live progress.
     public func list() -> [CatalogStatus] {
         catalog.entries.map { entry in
-            if let progress = installer.progress(entryID: entry.id) ?? importProgress(entryID: entry.id) {
+            if let progress = installer.progress(entryID: entry.id) {
                 return CatalogStatus(entry: entry, state: .installing(progress))
             }
             return CatalogStatus(entry: entry, state: store.installState(for: entry))
@@ -53,12 +56,20 @@ public actor ModelManagement {
     public func install(entryID: String, consent: InstallConsent) throws(InstallError) -> InstallHandle {
         guard let entry = catalog.entry(id: entryID) else { throw .notInCatalog(entryID) }
         guard consent.matches(entry) else { throw .consentMismatch }
+        try refuseIfBusy(entry.id)
         return installer.install(entry, consent: consent)
     }
 
     public func cancel(_ id: InstallHandle.ID) {
         installer.cancel(id)
-        imports[id]?.cancel(id)
+    }
+
+    /// One install, import or removal per entry at a time: they share the entry's
+    /// staging directory, blobs and snapshot.
+    private func refuseIfBusy(_ entryID: String) throws(InstallError) {
+        if removing.contains(entryID) || installer.progress(entryID: entryID) != nil {
+            throw .busy(entryID: entryID)
+        }
     }
 
     /// Install `consent.entryID` from an offline bundle directory, verified against the
@@ -67,15 +78,9 @@ public actor ModelManagement {
         let importer = try OfflineBundleImporter(directory: directory)
         let entry = try importer.entry(consent.entryID, in: catalog)
         guard consent.matches(entry) else { throw .consentMismatch }
-        let bundleInstaller = ModelInstaller(store: store, transport: importer.transport, availableBytes: installer.availableBytes)
-        let handle = bundleInstaller.install(entry, consent: consent)
-        imports = imports.filter { $0.value.isRunning($0.key) }
-        imports[handle.id] = bundleInstaller
-        return handle
-    }
-
-    private func importProgress(entryID: String) -> InstallProgress? {
-        imports.values.lazy.compactMap { $0.progress(entryID: entryID) }.first
+        try refuseIfBusy(entry.id)
+        // The shared installer, so its one-install-per-entry table covers imports too.
+        return installer.install(entry, consent: consent, transport: importer.transport)
     }
 
     // MARK: - Verify and remove
@@ -146,9 +151,11 @@ public actor ModelManagement {
         let impact = try deletionImpact(entryID: entryID)
         guard consent == impact else { throw InstallError.consentMismatch }
         guard let entry = catalog.entry(id: entryID) else { throw InstallError.notInCatalog(entryID) }
-        if installer.progress(entryID: entryID) != nil || importProgress(entryID: entryID) != nil {
-            throw InstallError.transport("an install of \(entryID) is running; cancel it first")
-        }
+        try refuseIfBusy(entryID)
+        // Reserve the entry before the first suspension: `unload` may let an install
+        // or import of it reach this actor, and `refuseIfBusy` refuses it.
+        removing.insert(entryID)
+        defer { removing.remove(entryID) }
         for (_, reference) in profile().references where reference.repo == entry.repo {
             await unload(reference)
         }

@@ -6,9 +6,17 @@ import Synchronization
 /// Downloads catalog files from Hugging Face at the entry's pinned commit, never a
 /// branch (#42 source policy). Each file goes through `HubClient.downloadFile` with a
 /// `HubCache` inside the entry's staging directory, so Hugging Face's own
-/// `.incomplete` blob and HTTP Range request resume an interrupted transfer; the
-/// finished file is cloned to `partial` (APFS) and the cache is dropped when the
-/// install completes. Nothing here is ever read by inference.
+/// `.incomplete` blob and HTTP Range request are what resume an interrupted transfer
+/// (the installer's resume tests use `FakeTransport`; this path's resume has not been
+/// exercised against the network, see docs/m3/42-model-store.md); the finished file is
+/// cloned to `partial` (APFS) and the cache is dropped when the install completes. A
+/// file that fails verification is also dropped from the cache (`discard`), so a retry
+/// downloads it again rather than replaying the cached bytes. Nothing here is ever
+/// read by inference.
+///
+/// The client is built with a fixed host and no token: never `HF_ENDPOINT`, `HF_TOKEN`
+/// or the Hugging Face token file, so the recorded `.huggingFace` source is true and no
+/// user credential is sent for these public repositories.
 ///
 /// Install/ is the only agent directory allowed to import HuggingFace and download
 /// (scripts/check-agent-local-only.sh).
@@ -21,6 +29,31 @@ public struct HubTransport: ModelTransport {
 
     public var source: InstallRecord.Source { .huggingFace }
 
+    /// The only host the installer downloads from.
+    public static let host = "https://huggingface.co"
+
+    /// `staging/<repo-dir>/<commit>/.hub`: the client's cache for this entry.
+    func cacheDirectory(for entry: ModelCatalog.Entry) -> URL {
+        store.stagingDirectory(repo: entry.repo, commit: entry.commit).appending(path: ".hub", directoryHint: .isDirectory)
+    }
+
+    /// Removes the cache's snapshot link for `file` at the pinned commit and the blob it
+    /// points to (with any `.incomplete` sibling), so `downloadFile`'s cached fast path
+    /// cannot serve those bytes again.
+    public func discard(_ file: CatalogFile, of entry: ModelCatalog.Entry) {
+        guard let repo = Repo.ID(rawValue: entry.repo) else { return }
+        let cache = HubCache(cacheDirectory: cacheDirectory(for: entry))
+        guard let snapshot = try? cache.snapshotPath(repo: repo, kind: .model, commitHash: entry.commit) else { return }
+        let fileManager = FileManager.default
+        let link = snapshot.appending(path: file.path)
+        if let target = try? fileManager.destinationOfSymbolicLink(atPath: link.path) {
+            let blob = URL(filePath: target, relativeTo: link.deletingLastPathComponent()).standardizedFileURL
+            try? fileManager.removeItem(at: blob)
+            try? fileManager.removeItem(at: blob.appendingPathExtension("incomplete"))
+        }
+        try? fileManager.removeItem(at: link)
+    }
+
     public func fetch(_ file: CatalogFile, of entry: ModelCatalog.Entry, to partial: URL,
                       progress: @Sendable (Int64) -> Void) async throws {
         guard let repo = Repo.ID(rawValue: entry.repo) else {
@@ -29,10 +62,14 @@ public struct HubTransport: ModelTransport {
         guard ModelCatalog.isHex(entry.commit, count: 40) else {
             throw CocoaError(.fileReadUnknown, userInfo: [NSLocalizedDescriptionKey: "\(entry.id) is not pinned to a commit"])
         }
-        let cache = store.stagingDirectory(repo: entry.repo, commit: entry.commit)
-            .appending(path: ".hub", directoryHint: .isDirectory)
+        guard let host = URL(string: Self.host) else {
+            throw CocoaError(.fileReadUnknown, userInfo: [NSLocalizedDescriptionKey: "Invalid Hugging Face host"])
+        }
+        let cache = cacheDirectory(for: entry)
         try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
-        let hub = HubClient(cache: HubCache(cacheDirectory: cache))
+        // Explicit host and no bearer token: the environment-detecting initializer would
+        // honour HF_ENDPOINT and send HF_TOKEN or the saved token.
+        let hub = HubClient(host: host, bearerToken: nil, cache: HubCache(cacheDirectory: cache))
         // The resumable bytes live in the cache's .incomplete blob; a torn copy at
         // `partial` (the clone was interrupted) is redone from the cache.
         try? FileManager.default.removeItem(at: partial)
