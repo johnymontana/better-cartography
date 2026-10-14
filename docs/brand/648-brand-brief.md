@@ -1,17 +1,17 @@
 # Better Cartography — brand foundation
 
-Issue: #648 · Prepared 2026-10-14 · Status: **proposal for founder selection**
+Issue: #648 · Prepared 2026-10-14 · Status: **D + G visual direction selected by founder**
 
 ## Expanded options
 
 The [research and second-round directions](648-cartographic-inspiration.md) add five
 options D–H based on Swiss, USGS, NPS, physical-atlas and panorama traditions.
 The A recommendation below is the original round, not a founder decision.
-Current shortlist: D — Alpine Atelier and G — Living Atlas.
+Selected direction: D — Alpine Atelier + G — Living Atlas (2026-10-14).
 
 This brief defines the early brand, not a production-release announcement. The
 three original vector sketches in [the comparison board](concepts/directions.svg)
-are directional studies, not approved logos. No founder selection is recorded yet.
+are directional studies, not approved logos. The founder selected the D + G direction; individual logo sketches remain unapproved.
 
 ## Positioning
 
@@ -78,7 +78,7 @@ See [directions.svg](concepts/directions.svg). All linework is original vector c
 contours are abstract decorative motifs, not geographic observations or app output.
 The board uses system fonts; no font binaries or third-party artwork are included.
 
-### A. Field Atlas — recommended
+### A. Field Atlas — original recommendation, superseded by D + G
 
 Warm paper, deep evergreen, restrained rust and contour linework. An open, nested
 contour symbol suggests terrain and the iterative craft of making a map. Editorial
@@ -143,11 +143,32 @@ if they were public support or download destinations.
 
 ## Founder decision and downstream handoff
 
-**Requested decision:** select A, B or C, or name concrete changes to a direction.
-Recommendation: A, Field Atlas. Selection is pending; no proposal is called approved.
+**Founder decision — 2026-10-14:** In the project conversation, William responded
+“Yes that sounds good. D and G” to the recommendation of D's typography/restraint
+alongside G's palette/map treatment. This records selection of that combined visual
+direction, not approval of every draft sentence or either preliminary logo. No durable
+conversation URL is available; the exact response and date are recorded here.
 
-Record the decision here with date and a link to the owner's actual response. Review
-the positioning and voice at the same time. This is the acceptance checkpoint for #648.
+### Selected design contract
+
+- **Composition and typography from D:** spacious editorial layouts, refined serif
+  display headings and clear sans-serif body/interface text; restrained rules and
+  generous whitespace. Final typeface selection and licensing belong to #649.
+- **Palette and map treatment from G:** warm paper `#F4F0E6`, deep ink `#253D40`,
+  teal `#287178`, with sage and sand `#CBB486` in cartographic imagery. Keep muted
+  terrain colors separate from interactive controls and semantic status colors.
+  Final tokens must pass the contrast checks in #649.
+- **Logo development:** explore an original landform/layer symbol under this combined
+  direction. Neither D's summit sketch nor G's wave sketch is the approved final logo.
+  Refine distinctiveness and small-size legibility before final selection in #649.
+- **Website expression:** the calm structure of D with the richer natural-color maps
+  of G. Use verified real app/map imagery when available; concept artwork stays labeled.
+- **Scope:** this is one coherent identity, not two alternate website themes. A–C and
+  E/F/H remain historical exploration; the second-round research document retains the
+  proposal language as a record of the options presented.
+
+Visual selection is resolved. Final copy, identity assets and applicable review/CI
+acceptance remain distinct; do not infer that the entire milestone is complete.
 The repository requires dependencies to merge before dependent implementation; #649
 and #650 follow this accepted brief. Keep one issue per branch/PR. Do not merge solely
 to bypass the selection or exact-current-main review/CI gates.
