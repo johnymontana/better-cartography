@@ -16,6 +16,9 @@ public enum CoordinatorEvent: Sendable, Equatable {
     case reservationGranted(Reservation)
     case reservationReleased(Reservation.ID)
     case reservationRefused(ReservationRequest, ResourceRefusal)
+    /// Coalesced off allocation/guard-drop stacks. A refused visible frame can
+    /// request one redraw; successful frames ignore their own release wake.
+    case nativeCapacityChanged(UInt64)
     case jobHeld(jobID: String, reason: String)
     case jobReleased(jobID: String)
     case jobRefused(kind: JobKind, reason: String)

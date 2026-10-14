@@ -39,8 +39,9 @@ impl Budget {
         self.peak.fetch_max(used + bytes, Ordering::AcqRel);
         Ok(SubmissionLease {
             bytes,
-            budget: self.clone(),
+            budget: Some(self.clone()),
             _process: None,
+            _host: None,
         })
     }
     fn stats(&self) -> TerrainSubmissionStats {
@@ -60,16 +61,33 @@ pub(super) fn stats() -> TerrainSubmissionStats {
 }
 pub(super) struct SubmissionLease {
     bytes: u64,
-    budget: Arc<Budget>,
+    budget: Option<Arc<Budget>>,
     _process: Option<carto_terrain::TerrainMemoryReservation>,
+    _host: Option<Arc<dyn carto_terrain::NativeResourceGrant>>,
 }
 impl Drop for SubmissionLease {
     fn drop(&mut self) {
-        self.budget.used.fetch_sub(self.bytes, Ordering::AcqRel);
+        if let Some(budget) = &self.budget {
+            budget.used.fetch_sub(self.bytes, Ordering::AcqRel);
+        }
     }
 }
 fn overflow() -> RenderError {
     RenderError::Gpu("terrain canvas allowance size overflow".into())
+}
+pub(super) fn resource_error(error: carto_terrain::TerrainReadError) -> RenderError {
+    match error {
+        carto_terrain::TerrainReadError::ResourceRefused {
+            reason,
+            scope_id,
+            capacity_epoch,
+        } => RenderError::NativeResourceRefused {
+            reason,
+            scope_id,
+            capacity_epoch,
+        },
+        other => RenderError::Gpu(other.to_string()),
+    }
 }
 fn plus(a: u64, b: u64) -> Result<u64, RenderError> {
     a.checked_add(b).ok_or_else(overflow)
@@ -82,7 +100,12 @@ fn times(a: u64, b: u64) -> Result<u64, RenderError> {
 /// image admit staging + texture. Surface policy charges BGRA8 main MSAA/resolve,
 /// plus four times that per isolated group (approximate-fit surface slack).
 /// These are explicit workload admission coefficients, not opaque-driver bounds.
-fn bytes(dl: &DisplayList, width: u32, height: u32) -> Result<Option<u64>, RenderError> {
+fn estimate(
+    dl: &DisplayList,
+    width: u32,
+    height: u32,
+    owned_only: bool,
+) -> Result<(u64, bool), RenderError> {
     fn walk(group: &Group, images: &mut u64, isolated: &mut u64) -> Result<(), RenderError> {
         if group.opacity < 1. || group.blend != BlendMode::Normal || group.clip.is_some() {
             *isolated = plus(*isolated, 1)?;
@@ -101,26 +124,53 @@ fn bytes(dl: &DisplayList, width: u32, height: u32) -> Result<Option<u64>, Rende
     }
     let (mut images, mut isolated) = (0, 0);
     walk(&dl.root, &mut images, &mut isolated)?;
-    if images == 0 {
-        return Ok(None);
+    if images == 0 && owned_only {
+        return Ok((0, false));
     }
     let rgba = times(times(width.into(), height.into())?, 4)?;
     let surfaces = times(
         times(rgba, super::MSAA as u64 + 1)?,
         plus(1, times(isolated, 4)?)?,
     )?;
-    Ok(Some(plus(plus(images, surfaces)?, 4096)?))
+    Ok((plus(plus(images, surfaces)?, 4096)?, images != 0))
+}
+fn bytes(dl: &DisplayList, width: u32, height: u32) -> Result<Option<u64>, RenderError> {
+    let (bytes, owned_images) = estimate(dl, width, height, true)?;
+    Ok(owned_images.then_some(bytes))
 }
 pub(super) fn reserve(
     dl: &DisplayList,
     width: u32,
     height: u32,
 ) -> Result<Option<SubmissionLease>, RenderError> {
-    bytes(dl, width, height)?
+    let terrain = bytes(dl, width, height)?;
+    if terrain.is_none() && carto_terrain::native_resources_installed() {
+        let (bytes, _) = estimate(dl, width, height, false)?;
+        let host = carto_terrain::process_terrain_budget()
+            .and_then(|budget| {
+                budget
+                    .control()
+                    .with_resource_context(carto_terrain::NativeResourceContext::preview())
+                    .reserve_host_bytes(bytes)
+            })
+            .map_err(resource_error)?;
+        return Ok(host.map(|host| SubmissionLease {
+            bytes: 0,
+            budget: None,
+            _process: None,
+            _host: Some(host),
+        }));
+    }
+    terrain
         .map(|bytes| {
             let process = carto_terrain::process_terrain_budget()
-                .and_then(|budget| budget.control().reserve_bytes(bytes))
-                .map_err(|e| RenderError::Gpu(e.to_string()))?;
+                .and_then(|budget| {
+                    budget
+                        .control()
+                        .with_resource_context(carto_terrain::NativeResourceContext::preview())
+                        .reserve_bytes(bytes)
+                })
+                .map_err(resource_error)?;
             let mut lease = budget().reserve(bytes)?;
             lease._process = Some(process);
             Ok(lease)
@@ -199,6 +249,38 @@ mod tests {
         unsafe { proc(context) };
         assert_eq!(budget.stats().used_bytes, 0);
         assert_eq!(budget.stats().peak_bytes, 4096);
+    }
+    #[test]
+    fn host_grant_remains_owned_by_the_native_completion_callback() {
+        #[derive(Debug)]
+        struct HostGrant(Arc<AtomicU64>);
+        impl carto_terrain::NativeResourceGrant for HostGrant {}
+        impl Drop for HostGrant {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
+        let live = Arc::new(AtomicU64::new(1));
+        let lease = SubmissionLease {
+            bytes: 0,
+            budget: None,
+            _process: None,
+            _host: Some(Arc::new(HostGrant(live.clone()))),
+        };
+        let (proc, context) = {
+            let info = lease.transfer_to_flush();
+            (
+                info.inner().fFinishedProc.unwrap(),
+                info.inner().fFinishedContext,
+            )
+        };
+        assert_eq!(
+            live.load(Ordering::Acquire),
+            1,
+            "logical frame completion cannot release physical GPU accounting"
+        );
+        unsafe { proc(context) };
+        assert_eq!(live.load(Ordering::Acquire), 0);
     }
     #[test]
     fn native_context_completion_and_abandonment_release_transferred_allowance() {

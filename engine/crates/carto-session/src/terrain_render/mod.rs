@@ -166,6 +166,7 @@ struct Entry {
     prepared_invalid: bool,
     stale_dependencies: bool,
     blocked_capacity_epoch: Option<u64>,
+    blocked_resource_epoch: Option<(u64, u64)>,
     requested: Option<TerrainOutputGrid>,
     handle: Option<TerrainTaskHandle<Rendered>>,
     ready: Option<Arc<TerrainTaskOutput<Rendered>>>,
@@ -196,7 +197,7 @@ impl TerrainSceneController {
             .budget()
             .control()
             .reserve_bytes(64 * 1024 + MAX_LAYERS as u64 * size_of::<Entry>() as u64 * 2)?;
-        Ok(Arc::new_cyclic(|weak| Self {
+        let controller = Arc::new_cyclic(|weak| Self {
             scheduler,
             state: Mutex::new(State {
                 entries: HashMap::new(),
@@ -208,7 +209,13 @@ impl TerrainSceneController {
             compatibility: AtomicU64::new(1),
             weak: weak.clone(),
             _metadata: metadata,
-        }))
+        });
+        let listener: Arc<dyn carto_terrain::NativeResourceCapacityListener> = controller.clone();
+        controller
+            .scheduler
+            .budget()
+            .add_capacity_listener(Arc::downgrade(&listener))?;
+        Ok(controller)
     }
     fn notify(&self) {
         self.wake.notify_all();
@@ -388,6 +395,7 @@ impl TerrainSceneController {
                     prepared_invalid: false,
                     stale_dependencies,
                     blocked_capacity_epoch: None,
+                    blocked_resource_epoch: None,
                     requested: None,
                     handle: None,
                     ready,
@@ -466,6 +474,14 @@ impl TerrainSceneController {
             TerrainReadError::SchedulerBusy { capacity_epoch } => Some(capacity_epoch),
             _ => None,
         };
+        let resource = match error {
+            TerrainReadError::ResourceRefused {
+                scope_id,
+                capacity_epoch,
+                ..
+            } => Some((scope_id, capacity_epoch)),
+            _ => None,
+        };
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let live_channel = state
             .entries
@@ -477,7 +493,8 @@ impl TerrainSceneController {
             && !entry.stale_model
         {
             entry.blocked_capacity_epoch = busy;
-            entry.stage = if busy.is_some() {
+            entry.blocked_resource_epoch = resource;
+            entry.stage = if busy.is_some() || resource.is_some() {
                 TerrainRenderStage::WaitingForCapacity
             } else if error == TerrainReadError::Cancelled {
                 TerrainRenderStage::Cancelled
@@ -501,7 +518,11 @@ impl TerrainSceneController {
         // Full-queue retries are driven by its one-shot capacity notification,
         // never a self-notification loop. Cover capacity advancing before this
         // failure was installed, too.
-        if busy.is_none_or(|epoch| self.scheduler.capacity_epoch() != epoch) {
+        if resource
+            .is_some_and(|(scope, epoch)| self.scheduler.budget().resource_epoch(scope) != epoch)
+            || (resource.is_none()
+                && busy.is_none_or(|epoch| self.scheduler.capacity_epoch() != epoch))
+        {
             self.notify();
         } else {
             self.wake.notify_all();
@@ -783,6 +804,7 @@ impl TerrainSceneController {
             entry.user_cancelled = false;
             entry.requested = None;
             entry.blocked_capacity_epoch = None;
+            entry.blocked_resource_epoch = None;
             entry.submitted_quality = None;
             entry.submitted_image = None;
             entry.error = if selected || shared {
@@ -836,6 +858,7 @@ impl TerrainSceneController {
         entry.generation = 0;
         entry.user_cancelled = cancelled;
         entry.blocked_capacity_epoch = None;
+        entry.blocked_resource_epoch = None;
         entry.stage = if cancelled {
             TerrainRenderStage::Cancelled
         } else {
@@ -968,8 +991,12 @@ impl TerrainSceneSource for TerrainSceneController {
         let capacity_released = entry
             .blocked_capacity_epoch
             .is_some_and(|epoch| self.scheduler.capacity_epoch() != epoch);
+        let resource_released = entry
+            .blocked_resource_epoch
+            .is_some_and(|(scope, epoch)| self.scheduler.budget().resource_epoch(scope) != epoch);
         if entry.requested == Some(grid)
             && !capacity_released
+            && !resource_released
             && !matches!(
                 entry.stage,
                 TerrainRenderStage::Idle | TerrainRenderStage::Cancelled
@@ -988,6 +1015,7 @@ impl TerrainSceneSource for TerrainSceneController {
         entry.requested = Some(grid);
         entry.stage = TerrainRenderStage::Queued;
         entry.blocked_capacity_epoch = None;
+        entry.blocked_resource_epoch = None;
         entry.error = None;
         retired = entry.handle.take();
         self.changed(entry);
@@ -1003,9 +1031,15 @@ impl TerrainSceneSource for TerrainSceneController {
         let initial_reply = reply(entry, grid);
         drop(state);
         drop(retired);
-        let submitted = self.scheduler.submit_preview_task_with_notify(
+        let context = if snapshot.quality == TerrainQuality::Preview {
+            carto_terrain::NativeResourceContext::preview()
+        } else {
+            carto_terrain::NativeResourceContext::default()
+        };
+        let submitted = self.scheduler.submit_preview_task_with_context(
             channel,
             generation,
+            context,
             move |executor, control| {
                 let worker_started = Instant::now();
                 let queue_ns = worker_started
@@ -1259,6 +1293,24 @@ impl TerrainSceneSource for TerrainSceneController {
             std::mem::replace(&mut state.observer, observer)
         };
         drop(retired);
+    }
+}
+
+impl carto_terrain::NativeResourceCapacityListener for TerrainSceneController {
+    fn capacity_changed(&self) {
+        let interested = {
+            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            !state.closed
+                && state.entries.values().any(|entry| {
+                    entry.blocked_resource_epoch.is_some_and(|(scope, epoch)| {
+                        self.scheduler.budget().resource_epoch(scope) != epoch
+                    })
+                })
+        };
+        if !interested {
+            return;
+        }
+        self.notify();
     }
 }
 fn dependency_in_document(

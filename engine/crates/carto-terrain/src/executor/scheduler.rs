@@ -262,6 +262,12 @@ impl TerrainScheduler {
                             && current(&s, job.ticket)
                             && job.control.check_cancelled().is_ok()
                     };
+                    // The consumed task closure no longer exists. Release its
+                    // metadata before publishing an error/notification, so a
+                    // capacity-refused consumer stamps its retry epoch after
+                    // temporary task guards unwind rather than spinning on its
+                    // own later metadata release.
+                    drop(job._metadata);
                     // Sending can drop an arbitrary result when the receiver
                     // disappeared. Its destructor may reenter this scheduler.
                     // Publication still checks the generation after delivery.
@@ -342,6 +348,27 @@ impl TerrainScheduler {
         T: Send + 'static,
         F: FnOnce(&mut TerrainExecutor, &TerrainReadControl) -> Result<T> + Send + 'static,
     {
+        self.submit_preview_task_with_context(
+            channel,
+            generation,
+            crate::NativeResourceContext::default(),
+            execute,
+            notify,
+        )
+    }
+
+    pub fn submit_preview_task_with_context<T, F>(
+        &self,
+        channel: PreviewChannel,
+        generation: u64,
+        context: crate::NativeResourceContext,
+        execute: F,
+        notify: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<TerrainTaskHandle<T>>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut TerrainExecutor, &TerrainReadControl) -> Result<T> + Send + 'static,
+    {
         self.submit_task_notifying(
             Ticket {
                 channel: Some(channel),
@@ -350,6 +377,7 @@ impl TerrainScheduler {
             },
             execute,
             Some(notify),
+            context,
         )
     }
 
@@ -477,19 +505,29 @@ impl TerrainScheduler {
         T: Send + 'static,
         F: FnOnce(&mut TerrainExecutor, &TerrainReadControl) -> Result<T> + Send + 'static,
     {
-        self.submit_task_notifying(ticket, execute, None)
+        let context = if ticket.channel.is_none() {
+            crate::NativeResourceContext::new(
+                crate::NativeResourceKind::TerrainRender,
+                crate::NativeResourcePriority::UserRequest,
+                "terrain export",
+            )
+        } else {
+            crate::NativeResourceContext::preview()
+        };
+        self.submit_task_notifying(ticket, execute, None, context)
     }
     fn submit_task_notifying<T, F>(
         &self,
         mut ticket: Ticket,
         execute: F,
         notify: Option<Arc<dyn Fn() + Send + Sync>>,
+        context: crate::NativeResourceContext,
     ) -> Result<TerrainTaskHandle<T>>
     where
         T: Send + 'static,
         F: FnOnce(&mut TerrainExecutor, &TerrainReadControl) -> Result<T> + Send + 'static,
     {
-        let control = self.budget.control();
+        let control = self.budget.control().with_resource_context(context);
         let metadata = control.reserve_bytes(std::mem::size_of::<F>() as u64)?;
         let output_bytes = std::mem::size_of::<TerrainTaskOutput<T>>()
             .checked_add(2 * std::mem::size_of::<usize>())

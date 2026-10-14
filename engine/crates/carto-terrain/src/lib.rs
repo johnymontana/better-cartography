@@ -25,6 +25,14 @@ pub use provider::{
     TerrainReadControl, TerrainReadError, physical_memory_bytes, process_terrain_budget,
 };
 
+mod resources;
+pub use resources::{
+    NativeResourceAdmission, NativeResourceCapacityListener, NativeResourceCapacityNotifier,
+    NativeResourceContext, NativeResourceGrant, NativeResourceKind, NativeResourcePriority,
+    NativeResourceRequest, install_process_native_resources, mark_native_runtime_started,
+    native_resources_installed,
+};
+
 pub use hillshade::{HillshadeParams, hillshade, multidirectional};
 
 /// A north-up, row-major elevation grid. `NaN` marks no-data.
@@ -78,3 +86,6 @@ impl Grid {
 }
 
 pub mod masks;
+
+#[cfg(test)]
+mod resource_tests;

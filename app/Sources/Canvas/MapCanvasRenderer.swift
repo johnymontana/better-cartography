@@ -42,6 +42,7 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
     /// The drawable size changed recently (live resize, sidebar animation).
     private var resizing = false
     private var resizeSettle: Task<Void, Never>?
+    private var capacityWatch: Task<Void, Never>?
     /// How long the size must stay put before the scene is rebuilt for it.
     private static let resizeSettleDelay = Duration.milliseconds(150)
 
@@ -65,6 +66,8 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
         self.extent = extent
     }
 
+    deinit { capacityWatch?.cancel() }
+
     /// Redraw `view` whenever the engine's render thread has built a scene
     /// it asked for (a settled frame drew the previous one meanwhile).
     func redrawWhenScenesAreReady(in view: MTKView) {
@@ -74,6 +77,20 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
                 self?.onSceneReady?()
             }
         })
+        capacityWatch?.cancel()
+        let events = AgentResources.coordinator.subscribe()
+        capacityWatch = Task { [weak self, weak view] in
+            for await event in events {
+                guard !Task.isCancelled else { break }
+                guard case .nativeCapacityChanged = event, let self, let view,
+                      let refusal = self.engine.lastNativeResourceRefusal() else { continue }
+                // A newer frame/session invalidates the receipt in Rust. Ignore
+                // this failed frame's own cleanup and older coalesced wakes.
+                if AgentResources.coordinator.nativeCapacityEpoch(scopeId: refusal.scopeId) > refusal.capacityEpoch {
+                    view.needsDisplay = true
+                }
+            }
+        }
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {

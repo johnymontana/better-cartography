@@ -29,6 +29,19 @@ if Bundle.main.object(forInfoDictionaryKey: "CartoBundledRuntime") as? Bool == t
     }
 }
 
+do {
+    try AgentResources.coordinator.installNativeResources()
+} catch {
+    NSLog("Local rendering resources failed to initialize: %@", String(describing: error))
+    let alert = NSAlert()
+    alert.alertStyle = .critical
+    alert.messageText = "Better Cartography could not start"
+    alert.informativeText = "Local rendering resources could not be initialized. Quit and reopen the app."
+    alert.addButton(withTitle: "Quit")
+    alert.runModal()
+    exit(EXIT_FAILURE)
+}
+
 let appDelegate = AppDelegate()
 application.delegate = appDelegate
 exit(NSApplicationMain(CommandLine.argc, CommandLine.unsafeArgv))
