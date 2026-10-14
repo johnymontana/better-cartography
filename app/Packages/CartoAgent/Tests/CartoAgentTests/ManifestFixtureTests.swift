@@ -1,0 +1,106 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import Foundation
+import FoundationModels
+import Testing
+@testable import CartoAgent
+
+/// The real engine's manifest through the bridge (#502): every row becomes a tool, names
+/// are unique, and the arguments the SDK cannot type are a pinned list.
+struct ManifestFixtureTests {
+    @Test func everyManifestRowBecomesOneUniquelyNamedTool() throws {
+        let engine = Engine()
+        let manifest = try CapabilityManifest.load(from: engine)
+        #expect(manifest.rows.count > 100)
+        let (catalog, _) = try BridgeFixtures.catalog(invoker: engine)
+        #expect(catalog.tools.count == manifest.rows.count)
+        #expect(Set(catalog.names).count == catalog.names.count)
+        for row in manifest.rows {
+            let tool = try #require(catalog.tool(named: row.toolName), "\(row.id)")
+            #expect(tool.row.id == row.id)
+            #expect(manifest.operationID(forTool: tool.name) == row.id)
+        }
+        #expect(CapabilityManifest.toolName(for: "layer.tree.list") == "layer_tree_list")
+        #expect(manifest.operationID(forTool: "layer_tree_list") == "layer.tree.list")
+        #expect(manifest.operationID(forTool: "set_projection") == nil)
+        // Rows that are not implemented are tools too, and say so.
+        let crs = try #require(catalog.tool(named: "projection_crs_set"))
+        #expect(!crs.row.isImplemented)
+        #expect(crs.description.contains("Not callable in this build: pending-adapter (#326)"))
+        // No control tool name is a row's.
+        #expect(Set(ControlToolName.all).isDisjoint(with: catalog.names))
+    }
+
+    /// Arguments carried as JSON text that are not free-form `object` arguments (those,
+    /// `x-shape` with no properties, always are, and a row adding one needs no change
+    /// here). Each is a shape `SchemaBridge` or the SDK cannot type, recorded from the
+    /// macOS 27.0 SDK; a change to this list is a reviewed change:
+    ///
+    /// - `prefixItems` tuples: `project.RampSpec` stops (`[number, colour]`) in
+    ///   `style.raster.set style`, feature-id pairs in `host.context.set context`;
+    /// - values of any JSON type (`{}` or `true` schemas): a constraint's `value`
+    ///   (`agent.constraint.add record`, `agent.constraint.set patch`), a reference's
+    ///   `target` (`agent.reference.query conversation_refs`), an eval recipe step's
+    ///   `arguments` (`agent.eval_fixture.run recipe`), a whole eval task
+    ///   (`agent.eval_task.check task`).
+    ///
+    /// Every other `$defs` tree, the terrain pipeline, node and input unions, the vector
+    /// style and `project.Bbox` included, is accepted by `GenerationSchema(root:dependencies:)`.
+    static let pinnedRefusals: [String] = [
+        "agent.constraint.add record",
+        "agent.constraint.set patch",
+        "agent.eval_fixture.run recipe",
+        "agent.eval_task.check task",
+        "agent.reference.query conversation_refs",
+        "host.context.set context",
+        "style.raster.set style",
+    ]
+
+    @Test func theFallbackListIsPinned() throws {
+        let (catalog, _) = try BridgeFixtures.catalog(invoker: Engine())
+        let actual = catalog.fallbacks.map { "\($0.operationID) \($0.argument)" }.sorted()
+        for fallback in catalog.fallbacks.sorted(by: { ($0.operationID, $0.argument) < ($1.operationID, $1.argument) }) {
+            print("fallback: \(fallback.operationID) \(fallback.argument): \(fallback.reason)")
+        }
+        // Every free-form object argument of the manifest is a fallback, for that reason.
+        let manifest = try CapabilityManifest.load(from: Engine())
+        let objects = Set(manifest.rows.flatMap { row in
+            row.arguments.filter { $0.type == "object" }.map { "\(row.id) \($0.name)" }
+        })
+        #expect(objects.count >= 8)
+        #expect(objects.isSubset(of: Set(actual)))
+        for fallback in catalog.fallbacks where objects.contains("\(fallback.operationID) \(fallback.argument)") {
+            #expect(fallback.reason.contains("a free-form object"), "\(fallback.operationID) \(fallback.argument)")
+        }
+        // Everything else is pinned.
+        #expect(actual.filter { !objects.contains($0) } == Self.pinnedRefusals)
+        for fallback in catalog.fallbacks {
+            let tool = try #require(catalog.tool(named: CapabilityManifest.toolName(for: fallback.operationID)))
+            #expect(tool.bridged.jsonTextProperties.contains(fallback.argument))
+        }
+    }
+
+    @Test func aManifestRowAddedLaterNeedsNoSwiftChange() throws {
+        // A row and a field this build has never heard of.
+        let json = #"""
+            {"operations": [{"id": "map.future.thing", "version": 3, "domain": "map", "kind": "action",
+              "summary": "Something a later issue adds.", "arguments": [
+                {"name": "amount", "type": "number", "unit": "fraction", "required": true, "doc": "How much."}],
+              "result": {"type": "boolean"}, "availability": {"state": "pending-adapter", "owner": "#999"},
+              "effect": "reversible_edit", "prerequisites": [], "cancellable": false, "undoable": true,
+              "brand_new_field": {"x": 1}}]}
+            """#
+        let schema = #"""
+            {"argument_schema": {"type": "object", "additionalProperties": false, "required": ["amount"],
+              "properties": {"amount": {"type": "number", "minimum": 0, "maximum": 1, "x-unit": "fraction",
+                                        "description": "How much."}}}}
+            """#
+        let invoker = ScriptedInvoker(manifestJSON: json, schemas: ["map.future.thing": schema])
+        let (catalog, _) = try BridgeFixtures.catalog(invoker: invoker)
+        let tool = try #require(catalog.tool(named: "map_future_thing"))
+        #expect(tool.row.version == 3)
+        #expect(catalog.fallbacks.isEmpty)
+        // An unknown domain is presented by the control phase.
+        #expect(ToolPhase.phase(forDomain: "map") == .control)
+    }
+}
