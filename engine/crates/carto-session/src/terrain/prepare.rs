@@ -120,6 +120,23 @@ impl Session {
         })
     }
 
+    /// The revert of a terrain change-set step: the pipeline and the scale
+    /// exactly as recorded, so `None` clears a scale an unresolved legacy
+    /// document did not have (which `terrain.pipeline.set` cannot express).
+    /// Crate-internal; no capability row reaches it.
+    pub(crate) fn prepare_terrain_restore(
+        &self,
+        id: &str,
+        pipeline: TerrainPipeline,
+        map_scale_denominator: Option<f64>,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        self.prepare_terrain_edit(id, |d| {
+            d.pipeline = pipeline;
+            d.map_scale_denominator = map_scale_denominator;
+            Ok(())
+        })
+    }
+
     /// `terrain.node.set`: one node replaced, keeping its id.
     pub(crate) fn prepare_terrain_node(
         &self,

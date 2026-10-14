@@ -255,7 +255,22 @@ pub fn run_terrain_pipeline(
     budget: &TerrainMemoryBudget,
     control: &TerrainReadControl,
 ) -> Result<serde_json::Value, crate::SessionError> {
-    use carto_data::terrain::{TerrainPrepareRequest, TerrainResolver, prepare_elevation_sources};
+    run_terrain_pipeline_with(
+        request,
+        budget,
+        control,
+        &carto_data::terrain::TerrainResolver::default(),
+    )
+}
+
+/// [`run_terrain_pipeline`] resolving remote inputs through `resolver`.
+fn run_terrain_pipeline_with(
+    request: TerrainRunRequest,
+    budget: &TerrainMemoryBudget,
+    control: &TerrainReadControl,
+    resolver: &carto_data::terrain::TerrainResolver,
+) -> Result<serde_json::Value, crate::SessionError> {
+    use carto_data::terrain::{TerrainPrepareRequest, prepare_elevation_sources};
     if let Some(pipeline) = &request.pipeline {
         pipeline.validate().map_err(|errors| {
             crate::SessionError::Other(format!("invalid terrain pipeline: {errors:?}"))
@@ -279,7 +294,7 @@ pub fn run_terrain_pipeline(
         },
     };
     let started = std::time::Instant::now();
-    let prepared = prepare_elevation_sources(&prepare, &TerrainResolver::default(), control)?;
+    let prepared = prepare_elevation_sources(&prepare, resolver, control)?;
     let preparation_ns = started.elapsed().as_nanos();
     let mut checksum = 0.0f64;
     let mut cells = 0u64;
@@ -355,7 +370,8 @@ impl crate::Session {
     /// `terrain.pipeline.run`, label "Run terrain pipeline", stage `run`,
     /// result the report) under a budget of `budget_bytes`. Cancelling the
     /// job cancels the run; nothing in the document changes either way. A
-    /// retried idempotency key returns the existing job.
+    /// retried idempotency key returns the existing job. It reads local
+    /// inputs only: a URL, including a VRT's remote child, is refused.
     pub fn run_terrain_pipeline_job(
         &self,
         run: TerrainRunRequest,
@@ -378,8 +394,14 @@ impl crate::Session {
             return Err(cancelled_or(&control, e));
         }
         job.progress("run", 0, None);
-        let result =
-            run_terrain_pipeline(run, &budget, &control).map_err(|e| cancelled_or(&control, e));
+        // Local inputs only (#328): a linked VRT's remote child is refused
+        // before any network access.
+        let resolver = carto_data::terrain::TerrainResolver {
+            package_dir: None,
+            url_resolver: Some(crate::terrain::local_only_url_resolver()),
+        };
+        let result = run_terrain_pipeline_with(run, &budget, &control, &resolver)
+            .map_err(|e| cancelled_or(&control, e));
         let value = result.as_ref().ok().cloned();
         job.finish(result, Vec::new(), value)
             .map(crate::Started::New)

@@ -220,6 +220,11 @@ pub enum SessionError {
     /// The layer, or a group it is in, is locked; the message names it.
     #[error("{0}")]
     Locked(String),
+    /// Terrain authoring is read-only for this document
+    /// (`set_terrain_edit_permission(false)`); distinct from a lock so an
+    /// agent is told `prerequisite.terrain_writable`, not to unlock a layer.
+    #[error("document is read-only")]
+    TerrainReadOnly,
     /// The message carries the cause (the field is not a `source`), so the
     /// app, which only sees the message, can tell the user why.
     #[error("writing {}: {error}", path.display())]

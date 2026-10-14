@@ -699,6 +699,9 @@ fn terrain_step(
 ) -> Result<PreparedStep, SessionError> {
     let id = a.layer_id("layer_id")?;
     let target = StepTarget::Layer(layer_target(s, &id)?);
+    // Read-only terrain is refused as `SessionError::TerrainReadOnly`
+    // (`denied prerequisite.terrain_writable`), before any preparer runs.
+    s.terrain_writable()?;
     let command = prepare(s, &id, a)?;
     prepared(s, target, "/terrain", command)
 }
@@ -911,20 +914,21 @@ fn inverse(step: &StepRecord) -> (&'static str, Value) {
                 )
             }
         }
-        // Every terrain step reverts as one complete pipeline and scale
-        // (an unresolved legacy scale stays as it is).
-        op if op.starts_with("terrain.") => {
-            let mut out = Map::new();
-            out.insert("layer_id".into(), layer_id);
-            out.insert(
-                "pipeline".into(),
-                before.get("pipeline").cloned().unwrap_or(Value::Null),
-            );
-            if let Some(v) = before.get("map_scale_denominator").filter(|v| !v.is_null()) {
-                out.insert("map_scale_denominator".into(), v.clone());
-            }
-            ("terrain.pipeline.set", Value::Object(out))
-        }
+        // Every terrain step reverts as one complete pipeline and scale.
+        // A null scale (an unresolved legacy document) is kept as null:
+        // `revert_change_set` applies terrain inverses through
+        // `prepare_terrain_restore`, which clears it.
+        op if op.starts_with("terrain.") => (
+            "terrain.pipeline.set",
+            json!({
+                "layer_id": layer_id,
+                "pipeline": before.get("pipeline").cloned().unwrap_or(Value::Null),
+                "map_scale_denominator": before
+                    .get("map_scale_denominator")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+            }),
+        ),
         _ => ("view.extent.set", json!({"extent": before})),
     }
 }
@@ -1455,8 +1459,12 @@ impl Session {
         let mut commands = Vec::new();
         for i in to_revert {
             let (operation, arguments) = inverse(&steps[i]);
-            let prepared = self.prepare_step(operation, &arguments)?;
-            if let Some(command) = prepared.command {
+            let command = if steps[i].operation.starts_with("terrain.") {
+                self.prepare_terrain_inverse(&arguments)?
+            } else {
+                self.prepare_step(operation, &arguments)?.command
+            };
+            if let Some(command) = command {
                 commands.push(self.changesets.wrap(operation_id, i, command));
             }
         }
@@ -1556,6 +1564,18 @@ impl Session {
     }
 
     /// `operation`'s preparer on `arguments`, validated against its row.
+    /// A terrain step's [`inverse`] (`terrain.pipeline.set` arguments whose
+    /// scale may be null) as the command that restores `/terrain` exactly.
+    fn prepare_terrain_inverse(
+        &self,
+        arguments: &Value,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        let id = arguments["layer_id"].as_str().unwrap_or_default();
+        let pipeline = serde_json::from_value(arguments["pipeline"].clone())?;
+        let scale = arguments["map_scale_denominator"].as_f64();
+        self.prepare_terrain_restore(id, pipeline, scale)
+    }
+
     fn prepare_step(
         &self,
         operation: &str,
@@ -3083,6 +3103,111 @@ mod tests {
             });
             assert_eq!(operation, "terrain.pipeline.set", "{row}");
             assert_eq!(args["pipeline"], before["pipeline"]);
+            assert_eq!(
+                args["map_scale_denominator"], before["map_scale_denominator"],
+                "{row}"
+            );
         }
+    }
+
+    /// A terrain step never meets a null scale: the only documents without
+    /// one are unresolved legacy imports, which no terrain step may change
+    /// (`validate_storage`), so `begin` refuses the step and records
+    /// nothing. The inverse still carries a null scale verbatim, and
+    /// `revert_change_set` restores it exactly (`prepare_terrain_restore`).
+    #[test]
+    fn terrain_steps_refuse_an_unresolved_legacy_document_and_invert_a_null_scale() {
+        let document = carto_core::terrain::TerrainDocument::from_legacy(
+            carto_core::RasterSource::File {
+                path: "missing-relative-dem.tif".into(),
+            },
+            carto_core::terrain::LegacyTerrainPipeline::classic(),
+        );
+        assert_eq!(document.map_scale_denominator, None);
+        let mut project = carto_core::Project::new("Legacy");
+        project.layers.push(carto_core::Layer::new(
+            "Relief",
+            carto_core::LayerKind::Terrain { document },
+        ));
+        let mut s = Session::new("legacy");
+        s.load_project_json(&serde_json::to_string(&project).unwrap())
+            .unwrap();
+        let layer = s.list_layers()[0].id.clone();
+        let before = current_value(
+            &s,
+            StepTarget::Layer(s.existing_layer(&layer).unwrap()),
+            "/terrain",
+        )
+        .unwrap();
+        assert_eq!(before["map_scale_denominator"], Value::Null);
+        let revision = s.revision();
+        for (row, args) in [
+            (
+                "terrain.scale.set",
+                json!({"layer_id": layer, "map_scale_denominator": 50000.0}),
+            ),
+            (
+                "terrain.pipeline.set",
+                json!({"layer_id": layer, "pipeline": before["pipeline"],
+                       "map_scale_denominator": 50000.0}),
+            ),
+            (
+                "terrain.builtin_preset.apply",
+                json!({"layer_id": layer, "name": "swiss-generalization-v1-100000"}),
+            ),
+        ] {
+            let refused = s.begin_change_set(spec("op-legacy", "Scale", vec![(row, args)]));
+            assert!(
+                matches!(refused, Err(ChangeSetError::Session(SessionError::Other(ref m))) if m.contains("unresolved legacy")),
+                "{row}: {refused:?}"
+            );
+            assert!(s.change_set("op-legacy").is_none(), "{row}");
+        }
+        assert_eq!(s.revision(), revision);
+        let (operation, args) = inverse(&StepRecord {
+            operation: "terrain.scale.set".into(),
+            arguments: json!({"layer_id": layer}),
+            layer_id: Some(layer.clone()),
+            layer_revision: None,
+            path: "/terrain".into(),
+            before: before.clone(),
+            after: None,
+            noop: false,
+        });
+        assert_eq!(operation, "terrain.pipeline.set");
+        assert_eq!(args["map_scale_denominator"], Value::Null);
+        assert_eq!(args["pipeline"], before["pipeline"]);
+    }
+
+    /// Read-only terrain refuses a terrain step as `TerrainReadOnly`, so
+    /// `agent.changeset.begin` reports `denied prerequisite.terrain_writable`
+    /// (not a lock), and nothing is recorded.
+    #[test]
+    fn terrain_steps_on_read_only_terrain_are_denied_terrain_writable() {
+        use crate::terrain::test_support::terrain_session;
+        let (_dir, mut s, layer) = terrain_session();
+        s.set_terrain_edit_permission(false);
+        let steps = vec![(
+            "terrain.scale.set",
+            json!({"layer_id": layer, "map_scale_denominator": 50000.0}),
+        )];
+        assert!(matches!(
+            s.begin_change_set(spec("op-ro", "Scale", steps)),
+            Err(ChangeSetError::Session(SessionError::TerrainReadOnly))
+        ));
+        let outcome = s.invoke(InvokeRequest::new(
+            "agent.changeset.begin",
+            json!({"operation_id": "op-ro", "label": "Scale", "steps": [
+                {"operation": "terrain.scale.set",
+                 "arguments": {"layer_id": layer, "map_scale_denominator": 50000.0}}]}),
+        ));
+        assert_eq!(
+            outcome,
+            Outcome::Denied {
+                reason_code: "prerequisite.terrain_writable".into(),
+                scope: "agent.changeset.begin".into(),
+            }
+        );
+        assert!(s.change_set("op-ro").is_none());
     }
 }

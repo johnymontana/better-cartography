@@ -308,6 +308,7 @@ pub(crate) fn outcome_of_error(row: &Capability, arguments: &Value, e: SessionEr
             format!("no layer has the id {id}"),
         ),
         SessionError::Locked(_) => denied(row, Prerequisite::Unlocked),
+        SessionError::TerrainReadOnly => denied(row, Prerequisite::TerrainWritable),
         SessionError::NoDatabase => denied(row, Prerequisite::Database),
         SessionError::NotVectorLayer(_) => denied(row, Prerequisite::VectorLayer),
         SessionError::NotRasterLayer(_) => denied(row, Prerequisite::RasterLayer),

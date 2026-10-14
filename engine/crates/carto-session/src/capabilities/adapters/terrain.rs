@@ -35,6 +35,7 @@ use crate::terrain::{
     terrain_editor_diagnostics, terrain_node_parameters, terrain_node_ports,
     terrain_operation_catalog, terrain_operation_key,
 };
+use crate::terrain::{is_remote_refusal, local_only_url_resolver};
 use crate::terrain_execution::{Backend, TerrainRunRequest};
 use crate::{JobRecord, JobRequest, Session, SessionError, Started};
 use carto_core::{Crs, LayerId, LayerKind};
@@ -54,7 +55,7 @@ fn denied(row: &str, prerequisite: &str) -> Reply {
 /// read-only (a locked or read-only document), before any work starts.
 fn read_only(s: &Session, row: &str) -> Option<Reply> {
     match s.terrain_writable() {
-        Err(SessionError::Locked(_)) => Some(denied(row, "terrain_writable")),
+        Err(SessionError::TerrainReadOnly) => Some(denied(row, "terrain_writable")),
         _ => None,
     }
 }
@@ -182,20 +183,60 @@ fn local_only(
 
 // ---------------------------------------------------------------- sources
 
+/// A resolver that refuses every URL: a local row's linked VRT whose
+/// children are `https://` or `/vsicurl/` never reaches the network.
+fn local_resolver() -> TerrainResolver {
+    TerrainResolver {
+        package_dir: None,
+        url_resolver: Some(local_only_url_resolver()),
+    }
+}
+
+/// [`local_resolver`]'s refusal as `validation_error` code `enum` at
+/// argument `name`, naming the Network row; any other error unchanged.
+fn remote_member(
+    a: &mut Arguments,
+    name: &str,
+    network_row: &str,
+    e: SessionError,
+) -> SessionError {
+    if is_remote_refusal(&e) {
+        a.refuse(
+            name,
+            "enum",
+            format!(
+                "a source reads a remote member (a VRT child at an https:// or /vsicurl/ \
+                 location); this row reads local files only, remote sources need {network_row}"
+            ),
+        )
+    } else {
+        e
+    }
+}
+
+/// `denied prerequisite.network` when layer `id`'s terrain reads a remote
+/// input (an HTTPS or tile source, or a VRT's remote child): these rows
+/// read local inputs only and never contact the network.
+fn remote_layer(s: &Session, id: &str, row: &str) -> Option<Reply> {
+    match s.terrain_remote_input(id) {
+        Ok(Some(_)) => Some(denied(row, "network")),
+        _ => None,
+    }
+}
+
 fn source_describe(_s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let source: TerrainSourceRequest = a.get("source")?;
     local_only(a, "source", std::slice::from_ref(&source), false)?;
-    describe_source(&source)
+    describe_source(&source, &local_resolver())
+        .map_err(|e| remote_member(a, "source", "terrain.source_url.describe", e))
 }
 
-fn describe_source(source: &TerrainSourceRequest) -> Result<Reply, SessionError> {
+fn describe_source(
+    source: &TerrainSourceRequest,
+    resolver: &TerrainResolver,
+) -> Result<Reply, SessionError> {
     let control = TerrainReadControl::new(IMPORT_BUDGET)?;
-    let info = inspect_elevation_source(
-        source,
-        &TerrainResolver::default(),
-        StatsMode::default(),
-        &control,
-    )?;
+    let info = inspect_elevation_source(source, resolver, StatsMode::default(), &control)?;
     let summary = format!("{} source", info.driver);
     Ok(Reply::value(result_json(&info)?, summary))
 }
@@ -273,7 +314,7 @@ fn vertical_unit(name: &str) -> VerticalUnit {
 
 fn source_url_describe(_s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let source = url_source(a)?;
-    describe_source(&source)
+    describe_source(&source, &TerrainResolver::default())
 }
 
 // ------------------------------------------------------------------ layers
@@ -314,22 +355,30 @@ fn import_spec(
     }))
 }
 
-/// Prepare and commit an import as one inline job of `row`.
+/// Prepare and commit an import as one inline job of `row`; a `local`
+/// import refuses every URL (a VRT's remote child) before any network
+/// access.
 fn run_import(
     s: &mut Session,
     a: &mut Arguments,
     row: &'static str,
     spec: TerrainImportSpec,
+    local: bool,
 ) -> Result<Reply, SessionError> {
     let name = a.str("name")?;
     let control = TerrainReadControl::new(IMPORT_BUDGET)?;
-    let snapshot =
+    let mut snapshot =
         match s.snapshot_terrain_import_registered(row, spec, control, request_of(a), true)? {
             Started::New(snapshot) => snapshot,
             Started::Existing(record) => return existing(&record),
         };
+    if local {
+        snapshot = snapshot.with_url_resolver(local_only_url_resolver());
+    }
     let job_id = snapshot.job_id().map(ToString::to_string);
-    let prepared = snapshot.prepare()?;
+    let prepared = snapshot
+        .prepare()
+        .map_err(|e| remote_member(a, "sources", "terrain.layer_url.import", e))?;
     let warnings = prepared.warnings().to_vec();
     let layer = s.commit_terrain_import(prepared, &name)?;
     let summary = format!("Added terrain layer “{}”", layer.name);
@@ -347,17 +396,28 @@ fn layer_import(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionErro
         return Ok(reply);
     }
     let spec = gate!(import_spec(s, a, sources));
-    run_import(s, a, ROW, spec)
+    run_import(s, a, ROW, spec, true)
 }
 
 fn layer_url_import(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     const ROW: &str = "terrain.layer_url.import";
     let source = url_source(a)?;
+    // The asset store copies local numeric TIFFs only: a managed copy of a
+    // remote source would fail after the download, so it is refused first.
+    if a.bool("copy_into_map")? {
+        return Err(a.refuse(
+            "copy_into_map",
+            "range",
+            "a remote source is kept as a remote link: copy_into_map must be false (a managed \
+             copy needs a local numeric TIFF; import one with terrain.layer.import)"
+                .into(),
+        ));
+    }
     if let Some(reply) = read_only(s, ROW) {
         return Ok(reply);
     }
     let spec = gate!(import_spec(s, a, vec![source]));
-    run_import(s, a, ROW, spec)
+    run_import(s, a, ROW, spec, false)
 }
 
 fn layer_get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
@@ -508,7 +568,10 @@ fn pipeline_run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionErro
         backend: backend(a)?,
     };
     let budget = budget_bytes(a)?;
-    match s.run_terrain_pipeline_job(run, budget, request_of(a))? {
+    let started = s
+        .run_terrain_pipeline_job(run, budget, request_of(a))
+        .map_err(|e| remote_member(a, "dem", "terrain.layer_url.import", e))?;
+    match started {
         Started::New(report) => {
             let summary = format!(
                 "{} tile(s), {} valid cell(s)",
@@ -818,9 +881,13 @@ fn baseline_revert(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionE
     // original was captured.
     s.check_unlocked(s.existing_layer(&id)?)?;
     let Some(baseline) = s.terrain_comparison_baseline(&id) else {
-        return Ok(Reply::Outcome(Outcome::Failed {
-            message: "no original captured: call terrain.compare.toggle enabled first".into(),
-        }));
+        return Ok(Reply::Outcome(Outcome::problem(
+            "/layer_id",
+            "missing_target",
+            "no original captured for this layer in this session: terrain.compare.toggle \
+             captures it the first time it is used on the layer"
+                .to_string(),
+        )));
     };
     let changed = s.reset_terrain_to_baseline(&baseline)?;
     Ok(Reply::value(
@@ -960,6 +1027,9 @@ fn mask_verify(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError
         "terrain.mask.verify",
         false
     ));
+    if let Some(reply) = remote_layer(s, &id, "terrain.mask.verify") {
+        return Ok(reply);
+    }
     let control = TerrainReadControl::new(IMPORT_BUDGET)?;
     match s.verify_terrain_masks_registered(&id, control, request_of(a))? {
         Started::New((job, dependencies)) => {
@@ -981,6 +1051,9 @@ fn source_verify(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionErr
         "terrain.source.verify",
         false
     ));
+    if let Some(reply) = remote_layer(s, &id, "terrain.source.verify") {
+        return Ok(reply);
+    }
     let control = TerrainReadControl::new(IMPORT_BUDGET)?;
     match s.verify_terrain_sources_registered(&id, control, request_of(a))? {
         Started::New((job, verification)) => {
@@ -1152,6 +1225,9 @@ fn contours_run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionErro
         return Ok(reply);
     }
     let (source, replace, parent) = generation_layers(s, a)?;
+    if let Some(reply) = remote_layer(s, &source.to_string(), ROW) {
+        return Ok(reply);
+    }
     let spec = ContourSpec {
         source,
         aoi,
@@ -1194,6 +1270,9 @@ fn classes_run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError
         return Ok(reply);
     }
     let (source, replace, parent) = generation_layers(s, a)?;
+    if let Some(reply) = remote_layer(s, &source.to_string(), ROW) {
+        return Ok(reply);
+    }
     let spec = ClassSpec {
         source,
         aoi,

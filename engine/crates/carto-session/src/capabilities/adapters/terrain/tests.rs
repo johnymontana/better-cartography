@@ -742,10 +742,11 @@ fn terrain_compare_toggle_and_baseline_revert_restore_the_original() {
     s.take_change_events();
     let original = terrain_state(&s, &id);
     let revert = json!({"layer_id": id});
-    assert!(matches!(
-        call(&mut s, "terrain.baseline.revert", revert.clone()),
-        Outcome::Failed { message } if message.contains("terrain.compare.toggle")
-    ));
+    assert_eq!(
+        problems(&call(&mut s, "terrain.baseline.revert", revert.clone())),
+        vec![("/layer_id".to_string(), "missing_target".to_string())],
+        "no original captured yet"
+    );
     let revision = s.revision();
     let on = json!({"layer_id": id, "enabled": true});
     assert_eq!(
@@ -1266,9 +1267,10 @@ fn terrain_layer_import_matches_session() {
     assert!(r.job_list().is_empty());
 }
 
-/// Cancels the first job that reports `prepare`, from another thread,
+/// Cancels the first job that reports `stage`, from another thread,
 /// through the registry, before the observer returns.
 struct CancelOnPrepare {
+    stage: &'static str,
     requests: Mutex<Option<mpsc::Sender<String>>>,
     done: Mutex<mpsc::Receiver<()>>,
 }
@@ -1278,7 +1280,7 @@ impl JobObserver for CancelOnPrepare {
             .job
             .progress
             .as_ref()
-            .is_some_and(|p| p.stage == "prepare");
+            .is_some_and(|p| p.stage == self.stage);
         if !preparing {
             return;
         }
@@ -1291,10 +1293,21 @@ impl JobObserver for CancelOnPrepare {
 
 /// Run `row` with `args` while another thread cancels its job at `prepare`.
 fn cancelled_during_prepare(s: &mut Session, row: &str, args: Value) -> (Outcome, JobRecord) {
+    cancelled_during(s, row, args, "prepare")
+}
+
+/// Run `row` with `args` while another thread cancels its job at `stage`.
+fn cancelled_during(
+    s: &mut Session,
+    row: &str,
+    args: Value,
+    stage: &'static str,
+) -> (Outcome, JobRecord) {
     let registry = s.jobs();
     let (requests, received) = mpsc::channel::<String>();
     let (done, finished) = mpsc::channel();
     s.set_job_observer(Some(Arc::new(CancelOnPrepare {
+        stage,
         requests: Mutex::new(Some(requests)),
         done: Mutex::new(finished),
     })));
@@ -1844,4 +1857,231 @@ fn terrain_render_cancel_retry_and_status_through_invoke() {
         "terrain.render.cancel",
         json!({"layer_id": id, "request_id": current}),
     );
+}
+
+// ------------------------------------------------------- local-only reads
+
+/// A 16 × 16 VRT whose only child is the remote `child`.
+fn remote_child_vrt(path: &Path, child: &str) {
+    std::fs::write(
+        path,
+        format!(
+            r#"<VRTDataset rasterXSize="16" rasterYSize="16">
+  <SRS>EPSG:2056</SRS>
+  <GeoTransform>2600000, 10, 0, 1200000, 0, -10</GeoTransform>
+  <VRTRasterBand dataType="Float32" band="1">
+    <SimpleSource>
+      <SourceFilename relativeToVRT="0">{child}</SourceFilename>
+      <SourceBand>1</SourceBand>
+    </SimpleSource>
+  </VRTRasterBand>
+</VRTDataset>
+"#
+        ),
+    )
+    .unwrap();
+}
+
+/// The local rows read local files only: a linked VRT whose child is
+/// `https://` or `/vsicurl/` is refused as `validation_error` code `enum`
+/// before any request (the child is a closed local port, so a request
+/// would fail as `failed`, not as this refusal), and a layer whose terrain
+/// reads a remote source is `denied prerequisite.network` on the
+/// layer-reading job rows, before any job is registered.
+#[test]
+fn terrain_local_rows_refuse_a_vrt_with_a_remote_child_without_network() {
+    let dir = tempfile::tempdir().unwrap();
+    for (i, child) in [
+        "https://127.0.0.1:9/child.tif",
+        "/vsicurl/https://127.0.0.1:9/child.tif",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let vrt = dir.path().join(format!("remote-{i}.vrt"));
+        remote_child_vrt(&vrt, child);
+        let mut s = Session::new("local");
+        let source = json!({"location": {"type": "linked_file", "path": vrt},
+                            "band": 1, "horizontal_crs": null, "vertical_unit": "metres",
+                            "expected_revision": null, "tile_selection": null});
+        let outcome = s.invoke(InvokeRequest::new(
+            "terrain.source.describe",
+            json!({"source": source}),
+        ));
+        assert_eq!(
+            problems(&outcome),
+            vec![("/source".to_string(), "enum".to_string())],
+            "{child}"
+        );
+        let mut import = import_args(&vrt);
+        import["copy_into_map"] = json!(false);
+        let outcome = s.invoke(InvokeRequest::new("terrain.layer.import", import));
+        assert_eq!(
+            problems(&outcome),
+            vec![("/sources".to_string(), "enum".to_string())],
+            "{child}"
+        );
+        assert!(s.list_layers().is_empty());
+        let run = json!({"dem": vrt, "vertical_unit": "metres", "processing_crs": "EPSG:2056",
+                         "origin_x": 2600000.0, "origin_y": 1200000.0, "resolution": 10.0,
+                         "width": 16, "height": 16, "backend": "cpu"});
+        let outcome = s.invoke(InvokeRequest::new("terrain.pipeline.run", run));
+        assert_eq!(
+            problems(&outcome),
+            vec![("/dem".to_string(), "enum".to_string())],
+            "{child}"
+        );
+        assert_eq!(s.revision(), 0);
+    }
+    // A layer whose source is remote (as terrain.layer_url.import links
+    // one): the layer-reading job rows are denied before any job.
+    let (_dir, mut s, id) = terrain_session();
+    let layer = s.existing_layer(&id).unwrap();
+    let Some(carto_core::LayerKind::Terrain { document }) =
+        s.project.layer_mut(layer).map(|l| &mut l.kind)
+    else {
+        panic!("a terrain layer");
+    };
+    document.sources[0].location = TerrainLocation::Https {
+        url: "https://127.0.0.1:9/dem.tif".into(),
+    };
+    let jobs = s.job_list().len();
+    for (row, args) in [
+        ("terrain.source.verify", json!({"layer_id": id})),
+        ("terrain.mask.verify", json!({"layer_id": id})),
+        (
+            "terrain.contours.run",
+            json!({"source_layer_id": id, "interval_m": 20.0, "name": "C"}),
+        ),
+        (
+            "terrain.classes.run",
+            json!({"source_layer_id": id, "kind": "slope",
+                   "boundaries": [0.0, 15.0, 90.0], "name": "S"}),
+        ),
+    ] {
+        assert_eq!(
+            s.invoke(InvokeRequest::new(row, args)),
+            denied(row, "network"),
+            "{row}"
+        );
+    }
+    assert_eq!(s.job_list().len(), jobs, "no job for a refused call");
+}
+
+/// A remote source stays a remote link: `copy_into_map: true` is refused
+/// before any job or download.
+#[test]
+fn terrain_layer_url_import_refuses_a_managed_copy_before_any_download() {
+    let mut s = Session::new("url copy");
+    let args = json!({"url": "https://127.0.0.1:9/dem.tif", "copy_into_map": true,
+                      "processing_crs": "EPSG:2056", "resolution": 10.0,
+                      "map_scale_denominator": 25000.0, "name": "Remote"});
+    assert_eq!(
+        problems(&invoke_approved(
+            &mut s,
+            InvokeRequest::new("terrain.layer_url.import", args)
+        )),
+        vec![("/copy_into_map".to_string(), "range".to_string())]
+    );
+    assert!(s.job_list().is_empty());
+    assert!(s.list_layers().is_empty());
+}
+
+/// The original is the terrain when compare was first used on the layer:
+/// an edit made before that call is part of it, and baseline.revert keeps
+/// that edit.
+#[test]
+fn terrain_compare_toggle_after_an_edit_keeps_that_edit_in_the_original() {
+    let (_dir, mut s, id) = terrain_session();
+    let scale = |v: f64| json!({"layer_id": id, "map_scale_denominator": v});
+    result(call(&mut s, "terrain.scale.set", scale(50_000.)));
+    let first = terrain_state(&s, &id);
+    let on = json!({"layer_id": id, "enabled": true});
+    let off = json!({"layer_id": id, "enabled": false});
+    result(call(&mut s, "terrain.compare.toggle", on));
+    result(call(&mut s, "terrain.compare.toggle", off));
+    result(call(&mut s, "terrain.scale.set", scale(100_000.)));
+    assert_eq!(
+        result(call(
+            &mut s,
+            "terrain.baseline.revert",
+            json!({"layer_id": id})
+        )),
+        json!(true)
+    );
+    assert_eq!(
+        terrain_state(&s, &id),
+        first,
+        "the original includes the edit before the first compare"
+    );
+    assert_eq!(
+        s.terrain_document(&id).unwrap().map_scale_denominator,
+        Some(50_000.)
+    );
+}
+
+/// Every cancellable terrain job row ends `cancelled` with nothing
+/// committed when its job is cancelled from outside the invoke (the
+/// registry, as Engine.cancel_job and job.registry.cancel do), and a
+/// replayed idempotency key returns the job it started.
+#[test]
+fn terrain_job_rows_cancel_from_the_registry_and_replay_their_key() {
+    let (dir, mut s, terrain) = terrain_session();
+    lakes(&mut s, &terrain, dir.path());
+    let args = json!({"layer_id": terrain, "shade": node_ref(&s, &terrain, 0),
+                      "polygon_layer": lakes_id(&s), "feather": 60.0});
+    result(call(&mut s, "terrain.lake_flattening.add", args));
+    let dem = dir.path().join("run.tif");
+    gradient_geotiff(&dem);
+    let run = json!({"dem": dem, "vertical_unit": "metres", "processing_crs": "EPSG:2056",
+                     "origin_x": 2600000.0, "origin_y": 1200000.0, "resolution": 10.0,
+                     "width": 16, "height": 16, "backend": "cpu", "tile_size": 8});
+    let classes = json!({"source_layer_id": terrain, "kind": "slope",
+                         "boundaries": [0.0, 15.0, 90.0], "name": "Slope"});
+    let contours = json!({"source_layer_id": terrain, "interval_m": 20.0, "name": "Contours"});
+    s.take_change_events();
+    let revision = s.revision();
+    let layers = s.list_layers().len();
+    for (row, args, stage) in [
+        ("terrain.classes.run", classes.clone(), "prepare"),
+        (
+            "terrain.mask.verify",
+            json!({"layer_id": terrain}),
+            "verify",
+        ),
+        (
+            "terrain.source.verify",
+            json!({"layer_id": terrain}),
+            "verify",
+        ),
+        ("terrain.pipeline.run", run.clone(), "run"),
+    ] {
+        let (outcome, record) = cancelled_during(&mut s, row, args, stage);
+        assert_eq!(outcome, Outcome::Cancelled { job_id: None }, "{row}");
+        assert_eq!(record.state, JobState::Cancelled, "{row}");
+        assert_eq!(record.operation_id.as_deref(), Some(row));
+        assert_eq!(s.revision(), revision, "{row}: committed");
+        assert_eq!(s.list_layers().len(), layers, "{row}");
+        assert!(s.take_change_events().is_empty(), "{row}");
+    }
+    // Replays: the job the key started, nothing more.
+    for (row, args) in [
+        ("terrain.contours.run", contours),
+        ("terrain.classes.run", classes),
+        ("terrain.source.verify", json!({"layer_id": terrain})),
+        ("terrain.pipeline.run", run),
+    ] {
+        let request =
+            InvokeRequest::new(row, args).with_idempotency_key(Some(format!("key {row}")));
+        result(s.invoke(request.clone()));
+        let jobs = s.job_list().len();
+        let revision = s.revision();
+        let layers = s.list_layers().len();
+        let replay = result(s.invoke(request));
+        assert_eq!(replay["operation_id"], json!(row), "{row}: {replay}");
+        assert_eq!(replay["state"], json!("completed"), "{row}");
+        assert_eq!(s.job_list().len(), jobs, "{row}: a second job");
+        assert_eq!(s.revision(), revision, "{row}");
+        assert_eq!(s.list_layers().len(), layers, "{row}");
+    }
 }

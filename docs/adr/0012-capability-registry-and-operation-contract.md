@@ -979,8 +979,12 @@ Terrain v2 rows (`terrain.retouch.apply|remove`, `terrain.source.set`,
   `terrain.node.remove`, `terrain.node.move`, `terrain.node.set_enabled`,
   `terrain.output.set`, `terrain.preset.apply`, `terrain.builtin_preset.apply`. Target
   `StepTarget::Layer`, path `/terrain`, value `{"pipeline", "map_scale_denominator"}`;
-  the inverse of every terrain step is one `terrain.pipeline.set` with the value before
-  (an unresolved legacy scale is left as it is). A commit or revert that includes a
+  the inverse of every terrain step is one `terrain.pipeline.set` with the value before,
+  including a null scale; a revert applies it through the crate-internal
+  `prepare_terrain_restore`, so `/terrain` is restored exactly (a null scale only occurs
+  on unresolved legacy documents, which no terrain step may change: `begin` refuses
+  them). Read-only terrain is `SessionError::TerrainReadOnly`, which `invoke` and the
+  change-set rows report as `denied prerequisite.terrain_writable`. A commit or revert that includes a
   terrain step ends terrain previews and comparisons, as a direct terrain edit does.
   `terrain.pipeline.set` gained the optional `map_scale_denominator` for that inverse.
 - Jobs: `JobKind::Terrain` (`"terrain"`) is appended (FFI `JobKind::Terrain`,
@@ -998,7 +1002,7 @@ Terrain v2 rows (`terrain.retouch.apply|remove`, `terrain.source.set`,
   pipeline") and `terrain_benchmark_job` ("Terrain benchmark"), both `JobKind::Terrain`,
   stage `run`. Terrain imports keep "Import terrain" under `terrain.layer.import` or
   `terrain.layer_url.import`. A cancel through the registry (`Engine.cancel_job`,
-  `job.registry.cancel`, `terrain.operation.cancel`) runs the job's `on_cancel`, which
+  `job.registry.cancel`) runs the job's `on_cancel`, which
   cancels its `TerrainReadControl`; the call ends `cancelled` (`job_id` null), the record
   `cancelled`, and nothing is committed (a cancelled read reported as another error is
   recorded as the cancellation it is). Inline jobs finish before the handler returns, so
@@ -1014,7 +1018,16 @@ Terrain v2 rows (`terrain.retouch.apply|remove`, `terrain.source.set`,
   `terrain.layer.import` other than `sources`). The policy stages both
   (`policy.download`). `terrain.source.describe` and `terrain.layer.import` take local
   sources only (`linked_file`; import also `managed`): any other location is
-  `validation_error` `enum` at `/source` or `/sources`, naming the Network row.
+  `validation_error` `enum` at `/source` or `/sources`, naming the Network row. These
+  local rows (and `terrain.pipeline.run`) resolve every URL through a resolver that
+  refuses it, so a linked VRT whose child is `https://` or `/vsicurl/` is the same
+  `validation_error` before any request. `terrain.source.verify`, `terrain.mask.verify`,
+  `terrain.contours.run` and `terrain.classes.run` on a layer whose terrain reads a
+  remote input (an HTTPS or tile source, or a remote member of a source's dependency
+  manifest) are `denied prerequisite.network` before any job; they never contact the
+  network. `terrain.layer_url.import` keeps remote sources linked: `copy_into_map: true`
+  is `validation_error` `range` before any job or download (the asset store copies local
+  numeric TIFFs only).
 - `terrain.pipeline.run` takes the CLI's arguments (`dem`, optional `pipeline`,
   `map_scale`, `vertical_unit`, `processing_crs`, `origin_x`/`origin_y` in map units,
   `resolution` in metres, `width`, `height`, `tile_size`, `backend`, `budget_bytes`); it
@@ -1028,7 +1041,9 @@ Terrain v2 rows (`terrain.retouch.apply|remove`, `terrain.source.set`,
   edits, unlike the presentation comparison, and dropped when authoring closes or no
   longer matching the layer's sources and grid) and shows or hides it;
   `terrain.baseline.revert` resets the pipeline and scale to that original as one undo
-  step (`failed` when none was captured). This is the engine's approximation of the
+  step (`missing_target` at `/layer_id` when none was captured). The original is the
+  terrain as it was when compare was first used on the layer in this session, so edits
+  made before that call are part of it; the row summaries say so. This is the engine's approximation of the
   native editor's open-time baseline, which Swift keeps for its own window.
 - `terrain.node.list` is `Session::terrain_editor_node_summaries` (moved from the FFI,
   which now maps it), `terrain.catalog.list` returns `{"catalog", "default_node"}` and

@@ -7096,7 +7096,7 @@
       "version": 1,
       "domain": "terrain",
       "kind": "action",
-      "summary": "Reset a terrain layer to the baseline captured when the editor opened (for the agent: the original terrain.compare.toggle captured).",
+      "summary": "Reset a terrain layer to its original: the terrain as it was when terrain.compare.toggle was first used on this layer in this session; without one, missing_target at /layer_id.",
       "arguments": [
         {
           "name": "layer_id",
@@ -7410,7 +7410,7 @@
       "version": 1,
       "domain": "terrain",
       "kind": "job",
-      "summary": "Generate slope or aspect class polygons with exact cell boundaries as a new (or replaced) vector layer.",
+      "summary": "Generate slope or aspect class polygons with exact cell boundaries as a new (or replaced) vector layer; a source layer reading a remote source is denied prerequisite.network (local inputs only).",
       "arguments": [
         {
           "name": "source_layer_id",
@@ -7518,7 +7518,7 @@
       "version": 1,
       "domain": "terrain",
       "kind": "action",
-      "summary": "Show the original (baseline) terrain instead of the edited one, for comparison; presentation only.",
+      "summary": "Show the original terrain instead of the edited one, for comparison; presentation only. The original is the terrain as it was when compare was first used on this layer in this session (edits made before that call are part of it).",
       "arguments": [
         {
           "name": "layer_id",
@@ -7624,7 +7624,7 @@
       "version": 1,
       "domain": "terrain",
       "kind": "job",
-      "summary": "Generate contour lines from a terrain layer as a new (or replaced) vector layer.",
+      "summary": "Generate contour lines from a terrain layer as a new (or replaced) vector layer; a source layer reading a remote source is denied prerequisite.network (local inputs only).",
       "arguments": [
         {
           "name": "source_layer_id",
@@ -8047,7 +8047,7 @@
       "version": 1,
       "domain": "terrain",
       "kind": "job",
-      "summary": "Prepare local elevation sources without mutation, then add one terrain layer (managed copy or linked file); remote sources are terrain.layer_url.import.",
+      "summary": "Prepare local elevation sources without mutation, then add one terrain layer (managed copy or linked file); never contacts the network: a remote source, or a VRT with an https:// or /vsicurl/ child, is validation_error enum at /sources, use terrain.layer_url.import.",
       "arguments": [
         {
           "name": "sources",
@@ -8203,7 +8203,7 @@
       "version": 1,
       "domain": "terrain",
       "kind": "job",
-      "summary": "Prepare a remote elevation source (HTTPS COG or tile template) and add one terrain layer, as a managed copy or a remote link; contacts the network.",
+      "summary": "Prepare a remote elevation source (HTTPS COG or tile template) and add one terrain layer as a remote link; contacts the network. copy_into_map must be false (a managed copy needs a local numeric TIFF).",
       "arguments": [
         {
           "name": "url",
@@ -8276,7 +8276,7 @@
           "type": "boolean",
           "unit": "none",
           "required": true,
-          "doc": "Managed copy inside the package rather than a remote link."
+          "doc": "Must be false: remote sources stay remote links (true is validation_error range, refused before any download)."
         },
         {
           "name": "processing_crs",
@@ -8404,7 +8404,7 @@
       "version": 1,
       "domain": "terrain",
       "kind": "job",
-      "summary": "Prepare a terrain layer's current mask dependencies (vector geometry in the grid) without changing it.",
+      "summary": "Prepare a terrain layer's current mask dependencies (vector geometry in the grid) without changing it; a layer reading a remote source is denied prerequisite.network (local inputs only).",
       "arguments": [
         {
           "name": "layer_id",
@@ -8439,7 +8439,8 @@
           "Session.snapshot_terrain_masks",
           "Session.terrain_masks_publication",
           "Session.snapshot_terrain_mask_revalidation",
-          "Session.verify_terrain_masks_job"
+          "Session.verify_terrain_masks_job",
+          "verify_terrain_masks_with"
         ],
         "ffi": [
           "Engine.verify_terrain_masks"
@@ -9075,7 +9076,7 @@
       "version": 1,
       "domain": "terrain",
       "kind": "action",
-      "summary": "Cancel an in-flight terrain import, contour, class or verification job through the job registry.",
+      "summary": "Cancel a job through the job registry by id. The terrain job rows run inline under the caller's lock, so a terrain job started through invoke has ended before another invoke can run: cancel it from outside invoke (Engine.cancel_job, job.registry.cancel, #502/#329).",
       "arguments": [
         {
           "name": "job_id",
@@ -9297,7 +9298,7 @@
       "version": 1,
       "domain": "terrain",
       "kind": "job",
-      "summary": "Stream a typed terrain graph over a local DEM on an explicit grid and report tiles, a checksum and timings, without document edits.",
+      "summary": "Stream a typed terrain graph over a local DEM on an explicit grid and report tiles, a checksum and timings, without document edits or a raster output; a URL, or a VRT with a remote child, is validation_error at /dem.",
       "arguments": [
         {
           "name": "dem",
@@ -10227,7 +10228,7 @@
       "version": 1,
       "domain": "terrain",
       "kind": "inspect",
-      "summary": "Inspect a local elevation source (GeoTIFF/VRT): metadata, sampled heights, assumptions; remote sources are terrain.source_url.describe.",
+      "summary": "Inspect a local elevation source (GeoTIFF/VRT): metadata, sampled heights, assumptions; never contacts the network: a remote source, or a VRT with an https:// or /vsicurl/ child, is validation_error enum, use terrain.source_url.describe.",
       "arguments": [
         {
           "name": "source",
@@ -10254,7 +10255,8 @@
       "owner": "#328",
       "tests": [
         "terrain_source_describe_matches_session",
-        "terrain_sources_refuse_remote_locations_on_local_rows"
+        "terrain_sources_refuse_remote_locations_on_local_rows",
+        "terrain_local_rows_refuse_a_vrt_with_a_remote_child_without_network"
       ],
       "bindings": {
         "session": [],
@@ -10309,7 +10311,7 @@
       "version": 1,
       "domain": "terrain",
       "kind": "job",
-      "summary": "Hash and reopen the exact recorded local inputs of a terrain layer, without saving.",
+      "summary": "Hash and reopen the exact recorded local inputs of a terrain layer, without saving; a layer reading a remote source is denied prerequisite.network (local inputs only).",
       "arguments": [
         {
           "name": "layer_id",

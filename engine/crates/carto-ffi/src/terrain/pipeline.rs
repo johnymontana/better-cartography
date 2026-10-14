@@ -1022,6 +1022,23 @@ pub struct TerrainMaskMetadataSpec {
     pub filter: Option<String>,
     pub diagnostic: Option<String>,
 }
+/// The engine lock taken for each step of the shared mask verification
+/// loop, so preparation runs off it.
+struct EngineLock<'a>(&'a Engine);
+impl carto_session::terrain_masks::SessionAccess for EngineLock<'_> {
+    fn with_session<R>(
+        &self,
+        f: impl FnOnce(&carto_session::Session) -> Result<R, carto_session::SessionError>,
+    ) -> Result<R, carto_session::SessionError> {
+        let session = self
+            .0
+            .session
+            .lock()
+            .map_err(|_| carto_session::SessionError::Other("engine lock poisoned".into()))?;
+        f(&session)
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct TerrainMaskDependencySpec {
     pub vector_layer_id: String,
@@ -1039,36 +1056,21 @@ impl Engine {
         layer_id: String,
         control: std::sync::Arc<super::TerrainOperationControl>,
     ) -> Result<Vec<TerrainMaskDependencySpec>, EngineError> {
-        use carto_session::terrain_masks::TerrainMaskPublication;
-        let snapshot = self.with(|s| s.snapshot_terrain_masks(&layer_id))?;
-        let mut prepared = snapshot.prepare(&control.control)?;
-        for _ in 0..3 {
-            control.control.check_cancelled().map_err(failed)?;
-            let ready = self.with(|s| {
-                if s.terrain_masks_publication(&prepared)? == TerrainMaskPublication::Ready {
-                    Ok(Some(prepared.dependencies()))
-                } else {
-                    Ok(None)
-                }
-            })?;
-            if let Some(dependencies) = ready {
-                return Ok(dependencies
-                    .into_iter()
-                    .map(|d| TerrainMaskDependencySpec {
-                        vector_layer_id: d.layer.to_string(),
-                        filter: d.filter,
-                        sha256: d.sha256,
-                        feature_count: d.features,
-                        staged_bytes: d.staged_bytes,
-                    })
-                    .collect());
-            }
-            let recheck = self.with(|s| s.snapshot_terrain_mask_revalidation(prepared))?;
-            prepared = recheck.verify(&control.control)?;
-        }
-        Err(failed(
-            "map data kept changing during mask verification; try again",
-        ))
+        let dependencies = carto_session::terrain_masks::verify_terrain_masks_with(
+            &EngineLock(self),
+            &layer_id,
+            &control.control,
+        )?;
+        Ok(dependencies
+            .into_iter()
+            .map(|d| TerrainMaskDependencySpec {
+                vector_layer_id: d.layer.to_string(),
+                filter: d.filter,
+                sha256: d.sha256,
+                feature_count: d.features,
+                staged_bytes: d.staged_bytes,
+            })
+            .collect())
     }
     pub fn terrain_mask_metadata(
         &self,

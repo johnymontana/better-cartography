@@ -168,7 +168,7 @@ impl Lifecycle {
             return Err(SessionError::Cancelled);
         }
         if !self.writable.load(Ordering::Acquire) {
-            return Err(SessionError::Locked("document is read-only".into()));
+            return Err(SessionError::TerrainReadOnly);
         }
         Ok(())
     }
@@ -336,6 +336,32 @@ impl PreparedTerrainImport {
         &self.warnings
     }
 }
+
+/// The message of a remote input refused by [`local_only_url_resolver`].
+pub(crate) const REMOTE_INPUT_REFUSED: &str =
+    "remote elevation input refused: this operation reads local files only";
+
+/// A URL resolver that refuses every URL (#328): installed on the
+/// capability rows that read local sources only, so a linked VRT whose
+/// children are `https://` or `/vsicurl/` cannot reach the network.
+pub(crate) fn local_only_url_resolver() -> Arc<TerrainUrlResolver> {
+    Arc::new(|url: &str| {
+        Err(TerrainReadError::InvalidSource(format!(
+            "{REMOTE_INPUT_REFUSED} ({url})"
+        )))
+    })
+}
+
+/// Whether `error` is [`local_only_url_resolver`]'s refusal.
+pub(crate) fn is_remote_refusal(error: &SessionError) -> bool {
+    match error {
+        SessionError::Terrain(TerrainReadError::InvalidSource(m)) | SessionError::Other(m) => {
+            m.contains(REMOTE_INPUT_REFUSED)
+        }
+        _ => false,
+    }
+}
+
 impl TerrainImportSnapshot {
     /// An ephemeral authenticated/test resolver; never serialized into the project.
     pub fn with_url_resolver(mut self, resolver: Arc<TerrainUrlResolver>) -> Self {
@@ -667,6 +693,47 @@ impl Session {
     }
     pub(crate) fn terrain_writable(&self) -> Result<(), SessionError> {
         self.terrain_authoring.lifecycle.check()
+    }
+    /// The first remote input (#328) layer `id`'s terrain reads: a source
+    /// at an HTTPS or tile-template location, or an HTTPS member recorded in
+    /// a source's dependency manifest (a linked VRT's `https://` or
+    /// `/vsicurl/` child). Reopening such a layer contacts the network, so
+    /// the local-only capability rows refuse it before any job starts. A
+    /// manifest that cannot be read here is left to the job to report.
+    pub(crate) fn terrain_remote_input(&self, id: &str) -> Result<Option<String>, SessionError> {
+        let document = self.terrain_document(id)?;
+        for source in &document.sources {
+            match &source.location {
+                TerrainLocation::Https { url } => return Ok(Some(url.clone())),
+                TerrainLocation::TerrainTiles { template, .. } => {
+                    return Ok(Some(template.clone()));
+                }
+                _ => {}
+            }
+            let Some(preparation) = &source.preparation else {
+                continue;
+            };
+            let manifest = &preparation.dependency_manifest;
+            if manifest.bytes > 16 * 1024 * 1024 {
+                continue;
+            }
+            let Ok(leases) = self.terrain_assets.require(std::slice::from_ref(manifest)) else {
+                continue;
+            };
+            let Some(Ok(bytes)) = leases.first().map(|lease| std::fs::read(lease.path())) else {
+                continue;
+            };
+            let Ok(manifest) = serde_json::from_slice::<TerrainDependencyManifest>(&bytes) else {
+                continue;
+            };
+            if let Some(url) = manifest.members.into_iter().find_map(|m| match m.location {
+                TerrainLocation::Https { url } => Some(url),
+                _ => None,
+            }) {
+                return Ok(Some(url));
+            }
+        }
+        Ok(None)
     }
     pub(crate) fn terrain_destination(
         &self,

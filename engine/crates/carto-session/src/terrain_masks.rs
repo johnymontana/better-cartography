@@ -392,20 +392,61 @@ impl Session {
         id: &str,
         control: &TerrainReadControl,
     ) -> Result<Vec<TerrainMaskDependency>, SessionError> {
-        let mut prepared = self.snapshot_terrain_masks(id)?.prepare(control)?;
-        for _ in 0..3 {
-            control.check_cancelled().map_err(error)?;
-            if self.terrain_masks_publication(&prepared)? == TerrainMaskPublication::Ready {
-                return Ok(prepared.dependencies());
-            }
-            prepared = self
-                .snapshot_terrain_mask_revalidation(prepared)?
-                .verify(control)?;
-        }
-        Err(error(
-            "map data kept changing during mask verification; try again",
-        ))
+        verify_terrain_masks_with(&self, id, control)
     }
+}
+
+/// How many times [`verify_terrain_masks_with`] revalidates before it
+/// reports that the map data kept changing.
+pub const MASK_VERIFY_ATTEMPTS: usize = 3;
+
+/// Short access to a session: the FFI takes its engine lock for each call,
+/// a caller already holding the session calls through directly.
+pub trait SessionAccess {
+    fn with_session<R>(
+        &self,
+        f: impl FnOnce(&Session) -> Result<R, SessionError>,
+    ) -> Result<R, SessionError>;
+}
+
+impl SessionAccess for &Session {
+    fn with_session<R>(
+        &self,
+        f: impl FnOnce(&Session) -> Result<R, SessionError>,
+    ) -> Result<R, SessionError> {
+        f(self)
+    }
+}
+
+/// Mask verification (#328), the one loop the FFI and `terrain.mask.verify`
+/// share: snapshot under `access`, prepare off it, prove publication under
+/// it, and revalidate up to [`MASK_VERIFY_ATTEMPTS`] times when the map
+/// data moved meanwhile. Through `invoke` the session is held throughout,
+/// so nothing can move and the first proof is ready.
+pub fn verify_terrain_masks_with(
+    access: &impl SessionAccess,
+    id: &str,
+    control: &TerrainReadControl,
+) -> Result<Vec<TerrainMaskDependency>, SessionError> {
+    let snapshot = access.with_session(|s| s.snapshot_terrain_masks(id))?;
+    let mut prepared = snapshot.prepare(control)?;
+    for _ in 0..MASK_VERIFY_ATTEMPTS {
+        control.check_cancelled().map_err(error)?;
+        let ready = access.with_session(|s| {
+            Ok(
+                (s.terrain_masks_publication(&prepared)? == TerrainMaskPublication::Ready)
+                    .then(|| prepared.dependencies()),
+            )
+        })?;
+        if let Some(dependencies) = ready {
+            return Ok(dependencies);
+        }
+        let recheck = access.with_session(|s| s.snapshot_terrain_mask_revalidation(prepared))?;
+        prepared = recheck.verify(control)?;
+    }
+    Err(error(
+        "map data kept changing during mask verification; try again",
+    ))
 }
 
 /// A cancellation of `control` reported as one, whatever error the lower
