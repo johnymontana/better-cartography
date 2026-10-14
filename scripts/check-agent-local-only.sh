@@ -3,7 +3,7 @@
 # Cloud Compute, no Anthropic or other cloud package, and no download in the inference
 # path. Fail when any of these appear:
 #   - in the agent package's inference directories (Providers, Conversation, Store,
-#     Catalog, Probe, Testing) or anywhere in the app's own sources: Private Cloud Compute under
+#     Catalog, Probe, Testing, Tools) or anywhere in the app's own sources: Private Cloud Compute under
 #     any spelling (PrivateCloudCompute…, privateCloudCompute…), Anthropic/anthropic,
 #     the Hugging Face download APIs (HubClient, HubDownloader, HubApi, downloadSnapshot,
 #     snapshot(from:, from(pretrained:, #hubDownloader), networking (URLSession,
@@ -34,6 +34,7 @@ SCANNED=(
   "$AGENT/Sources/CartoAgent/Catalog"
   "$AGENT/Sources/CartoAgent/Probe"
   "$AGENT/Sources/CartoAgent/Testing"
+  "$AGENT/Sources/CartoAgent/Tools"
   "app/Sources"
 )
 
@@ -95,7 +96,7 @@ if [[ -d "$ROOT/$AGENT/Sources/CartoAgent" ]]; then
   while IFS= read -r dir; do
     name="$(basename "$dir")"
     case "$name" in
-      Install|Providers|Conversation|Store|Catalog|Probe|Testing) ;;
+      Install|Providers|Conversation|Store|Catalog|Probe|Testing|Tools) ;;
       *)
         echo "error: $AGENT/Sources/CartoAgent/$name is not covered by this guard; add it to SCANNED (or justify it like Install/)" >&2
         status=1 ;;
