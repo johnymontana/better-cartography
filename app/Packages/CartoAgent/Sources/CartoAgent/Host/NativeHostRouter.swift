@@ -307,7 +307,8 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
             // A callback from an old document must never borrow its replacement's
             // revision. Saves retain the exact revision actually written.
             let written = value["written_revision"]?.stringValue.flatMap(UInt64.init)
-            let revision = written ?? (engine.documentId() == request.documentID ? engine.revision() : request.revision)
+            let evidenceDocument = value["document_id"]?.stringValue ?? request.documentID
+            let revision = engine.documentId() == evidenceDocument ? engine.revision() : (written ?? request.revision)
             return encode(SuccessWire(revision: revision, result: value, summary: summary))
         case .engineOutcome(let text):
             guard (try? JSONDecoder().decode(Outcome.self, from: Data(text.utf8))) != nil else {

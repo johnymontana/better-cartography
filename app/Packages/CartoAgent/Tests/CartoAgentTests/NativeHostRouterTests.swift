@@ -142,6 +142,7 @@ struct NativeHostRouterTests {
             let evidence=try JSONValue.parse(result)
             #expect(evidence["result"]?["document_id"]?.stringValue == "document-a")
             #expect(evidence["result"]?["written_revision"]?.stringValue == "7")
+            #expect(evidence["revision"] == .integer(replace ? 7 : 8))
             // Completion is authoritative, but its old permission is never a
             // new admission against the changed revision or replacement.
             #expect(Outcome.decode(router.complete(permission:permission) { _,_ in Issue.record("Stale completion was retried");return .cancelled }).tag == "denied")

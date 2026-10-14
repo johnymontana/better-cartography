@@ -17,6 +17,10 @@ use super::*;
 /// needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Session.snapshot_package_write_for_document",
+        "native save immutable target binding; same package I/O, not a new model operation",
+    ),
+    (
         "Session.invoke_for_document",
         "native immutable target binding; not a separate model tool or authority grant",
     ),

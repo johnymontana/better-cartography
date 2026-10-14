@@ -90,6 +90,9 @@ final class DocumentNativeHostAdapter {
             return .denied(reason: "host.finish_pending_edits_first")
         }
         guard handle.beginEffect() else { return .cancelled }
+        let replacing = ["host.document.revert","document.package.open","document.project.open_blank"].contains(request.operationID)
+        if replacing, !document.beginNativeDocumentReplacement() { return .denied(reason:"host.native_save_in_flight") }
+        defer { if replacing { document.finishNativeDocumentReplacement() } }
         do {
             switch request.operationID {
             case "host.document.open_blank":
@@ -112,10 +115,10 @@ final class DocumentNativeHostAdapter {
                 guard case .destination(let destination) = decision else { return .denied(reason: "host.destination_decision_required") }
                 if let exact = request.arguments["path"]?.stringValue, exact != destination.path { return .denied(reason: "host.destination_mismatch") }
                 let operation: NSDocument.SaveOperationType = request.operationID == "host.document.save_as" ? .saveAsOperation : .saveOperation
-                return await save(document, destination: destination, operation: operation)
+                return await save(document, request:request, destination: destination, operation: operation)
             case "host.document.close":
                 if case .saveThenClose(let destination) = decision {
-                    let saved = await save(document, destination: destination, operation: document.fileURL == nil ? .saveAsOperation : .saveOperation)
+                    let saved = await save(document, request:request, destination: destination, operation: document.fileURL == nil ? .saveAsOperation : .saveOperation)
                     guard case .completed(let receipt, _) = saved else { return saved }
                     if document.isDocumentEdited || receipt["document_id"]?.stringValue != document.engine.documentId() || receipt["written_revision"]?.stringValue != String(document.engine.revision()) {
                         return .completed(result: .object(["saved":.bool(true),"closed":.bool(false),"path":.string(destination.path)]), summary: "Saved package; newer unsaved edits kept the document open")
@@ -235,9 +238,9 @@ final class DocumentNativeHostAdapter {
     private func hasLiveJobs(_ document: MapDocument) -> Bool {
         document.engine.jobList().contains { [.queued,.running,.cancelling].contains($0.state) }
     }
-    private func save(_ document: MapDocument, destination: URL, operation: NSDocument.SaveOperationType) async -> NativeHostResult {
+    private func save(_ document: MapDocument, request: NativeHostRequest, destination: URL, operation: NSDocument.SaveOperationType) async -> NativeHostResult {
         await withCheckedContinuation { continuation in
-            document.saveWithReceipt(to:destination,ofType:"com.bettercartography.bcarto.project",for:operation) { receipt, error in
+            document.saveWithReceipt(to:destination,ofType:"com.bettercartography.bcarto.project",for:operation,nativeBinding:.init(documentID:request.documentID,revision:request.revision,operation:operation)) { receipt, error in
                 if let error { continuation.resume(returning:.failed(message:error.localizedDescription)) }
                 else if let receipt {
                     struct Saved: Encodable { let path: String; let saved = true; let document_id: String; let written_revision: String }

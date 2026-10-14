@@ -23,6 +23,23 @@ struct DocumentNativeHostAdapterTests {
         #expect(Outcome.decode(text).tag == "needs_input")
         return try #require(adapter.router.pendingRequests.first(where:{$0.operationKey==key}))
     }
+    @Test func nativeWriterUsesExactBindingAndOwnsItThroughCompletion() throws {
+        let engine=Engine();let original=engine.documentId();let revision=engine.revision()
+        let binding=NativeDocumentSaveBinding(documentID:original,revision:revision,operation:.saveOperation)
+        let ownership=NativeDocumentSaveOwnership()
+        #expect(ownership.begin(binding));#expect(!ownership.begin(nil));#expect(!ownership.begin(binding));#expect(!ownership.beginReplacement())
+        #expect(try ownership.binding(for:.saveOperation)?.documentID == original)
+        #expect(throws:CocoaError.self) { _ = try ownership.binding(for:.autosaveElsewhereOperation) }
+        let identities=DocumentIdentitySaves()
+        let snapshot=try identities.contents(for:.saveOperation,engine:engine,nativeBinding:binding)
+        try engine.newProject(name:"Same revision replacement")
+        #expect(engine.revision() == revision);#expect(engine.documentId() != original)
+        #expect(throws:EngineError.self) { _ = try identities.contents(for:.saveOperation,engine:engine,nativeBinding:binding) }
+        #expect(snapshot.documentId() == original);#expect(snapshot.revision() == revision)
+        ownership.finish(native:true);#expect(ownership.begin(nil));#expect(!ownership.begin(binding))
+        ownership.finish(native:false);#expect(ownership.beginReplacement());#expect(!ownership.begin(binding));#expect(!ownership.begin(nil))
+        ownership.finishReplacement();#expect(ownership.begin(binding));ownership.finish(native:true)
+    }
     @Test func nativePickerImportTargetsTheExplicitDocumentWithDuplicateNames() async throws {
         let dir=try directory();defer {try? FileManager.default.removeItem(at:dir)}
         let source=dir.appendingPathComponent("square.geojson")

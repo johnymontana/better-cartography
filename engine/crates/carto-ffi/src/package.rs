@@ -56,6 +56,21 @@ impl PreparedPackageContents {
 
 #[uniffi::export]
 impl Engine {
+    /// Capture only the native admission's exact document and revision. The
+    /// expensive independent DB export remains outside the session mutex.
+    pub fn prepare_package_write_for_document(
+        &self,
+        document_id: String,
+        expected_revision: u64,
+    ) -> Result<Arc<PreparedPackageContents>, EngineError> {
+        let snapshot = self.with(|session| {
+            session.snapshot_package_write_for_document(&document_id, expected_revision)
+        })?;
+        let prepared = snapshot.prepare()?;
+        let contents = self.with(|session| session.complete_package_write(prepared))?;
+        Ok(Arc::new(PreparedPackageContents { contents }))
+    }
+
     /// Call on a worker: short capture, independent DB export, short coherence
     /// check. The returned snapshot can outlive document close and Save As.
     pub fn prepare_package_write(&self) -> Result<Arc<PreparedPackageContents>, EngineError> {
@@ -69,6 +84,35 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bound_native_save_refuses_replacement_and_manual_edit_before_snapshot() {
+        let engine = Engine::new();
+        let original = engine.document_id();
+        let revision = engine.revision();
+        let contents = engine
+            .prepare_package_write_for_document(original.clone(), revision)
+            .unwrap();
+        engine
+            .new_project("Same revision replacement".into())
+            .unwrap();
+        assert_eq!(engine.revision(), revision);
+        assert_ne!(engine.document_id(), original);
+        assert!(
+            engine
+                .prepare_package_write_for_document(original.clone(), revision)
+                .is_err()
+        );
+        assert_eq!(contents.document_id(), original);
+        assert_eq!(contents.revision(), revision);
+        let current = engine.document_id();
+        engine.set_crs("EPSG:4326".into()).unwrap();
+        assert!(
+            engine
+                .prepare_package_write_for_document(current, revision)
+                .is_err()
+        );
+    }
+
     #[test]
     fn prepared_contents_report_the_revision_they_write() {
         let engine = Engine::new();

@@ -75,11 +75,18 @@ completed save. No engine/router lock spans the AppKit await. #329 reconciles th
 actual outcome through its serial evidence slot using the original operation key,
 without retargeting or a blind retry.
 
-Save and Save As use NSDocument's existing atomic/background writer. The callback
+Save and Save As use NSDocument's existing atomic/background writer. Native
+save ownership remains held until the actual callback and excludes an overlapping
+save from borrowing its binding. The actual background writer uses the frozen
+UUID/revision when capturing its snapshot, so a replacement or edit before capture
+refuses the write instead of saving a different document. After capture, immutable
+metadata and file leases retain the original written contents through later edits.
+ The callback
 returns its immutable written UUID/revision receipt, distinct from the later live
 engine state. `written_revision` is decimal text in the native result so every u64
 remains exact; the ordinary outcome revision remains a typed u64 and uses the
-actual written revision for saves. A late callback cannot borrow a replacement
+originating document's live revision while it remains bound, or its written
+revision after replacement. A late callback cannot borrow a replacement
 document's revision. Import
 children retain exact picker-selected paths and stable per-file keys, ordinary
 policy approval and Agent origin. Partial import results identify every actual

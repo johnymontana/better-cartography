@@ -115,6 +115,10 @@ fn ffi_exports() -> BTreeSet<String> {
 /// reason; every other export needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Engine.prepare_package_write_for_document",
+        "native save immutable target binding; same package I/O, not a new model operation",
+    ),
+    (
         "Engine.invoke_agent_for_document",
         "native immutable target binding; not a separate model tool or authority grant",
     ),
