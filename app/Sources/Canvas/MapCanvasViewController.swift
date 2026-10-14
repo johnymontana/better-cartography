@@ -60,6 +60,17 @@ final class MapCanvasViewController: NSViewController {
         let overlay = LabelOverlayView(frame: v.bounds)
         overlay.autoresizingMask = [.width, .height]
         v.addSubview(overlay)
+        let resourceStatus = CanvasResourceStatusView()
+        v.addSubview(resourceStatus)
+        NSLayoutConstraint.activate([
+            resourceStatus.centerXAnchor.constraint(equalTo: v.centerXAnchor),
+            resourceStatus.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: -12),
+            resourceStatus.leadingAnchor.constraint(greaterThanOrEqualTo: v.leadingAnchor, constant: 12),
+            resourceStatus.trailingAnchor.constraint(lessThanOrEqualTo: v.trailingAnchor, constant: -12),
+            resourceStatus.widthAnchor.constraint(lessThanOrEqualToConstant: 600),
+        ])
+        resourceStatus.onRetry = { [weak v] in v?.needsDisplay = true }
+        renderer.onResourceStatus = { [weak resourceStatus] in resourceStatus?.update($0) }
         let editor = CanvasLabelEditor(document: document, overlay: overlay)
         labelEditor = editor
         v.onLabelMouseDown = { [weak editor] point, clicks in editor?.mouseDown(at: point, clickCount: clicks) }
@@ -134,6 +145,7 @@ final class MapCanvasViewController: NSViewController {
     /// the on-screen extent, which runs ahead of it during a gesture, and
     /// redraw for whatever else changed (a layer, a style).
     private func syncWithEngine() {
+        renderer.clearSupersededResourceStatus()
         labelEditor?.suspend()
         let engineExtent = document.engine.viewExtent()
         if engineExtent != committedExtent {

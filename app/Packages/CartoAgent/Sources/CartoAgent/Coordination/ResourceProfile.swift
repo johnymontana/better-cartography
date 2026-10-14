@@ -62,8 +62,9 @@ public struct ResourceProfile: Codable, Sendable, Equatable, Identifiable {
     /// terrain render).
     public var declaredBudgetBytes: Int64
     /// The engine's own terrain processing ledger (`process_terrain_budget`, 512 MiB).
-    /// Data only: it is engine-internal, not exposed over FFI, and the coordinator
-    /// neither reads nor changes it; recorded so a profile names the whole budget.
+    /// An additional native hard bound. The process host hook charges these same
+    /// RAII allocation lifetimes to the shared declared budget, without changing
+    /// this engine limit or treating declared bytes as measured driver/RSS use.
     public var engineTerrainLedgerBytes: Int64
     public var targets: LatencyTargets
     public var runBudgets: RunBudgets

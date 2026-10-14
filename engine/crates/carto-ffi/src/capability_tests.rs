@@ -115,6 +115,14 @@ fn ffi_exports() -> BTreeSet<String> {
 /// reason; every other export needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Engine.last_native_resource_refusal",
+        "#639 host-only canvas recovery receipt, revalidated for the newest frame; no model authority",
+    ),
+    (
+        "install_process_native_resources",
+        "#639 host-only startup installs the shared resource coordinator before engines or canvases; not a model operation",
+    ),
+    (
         "Engine.job_admission_snapshot",
         "#592 host-only own-registry admission reconciliation, off the engine lock; never a model tool",
     ),

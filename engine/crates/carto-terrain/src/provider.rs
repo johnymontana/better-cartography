@@ -1,7 +1,11 @@
 //! Thread-local native providers implement this interface; kernels need no GDAL.
+use crate::resources::{
+    NativeResourceAdmission, NativeResourceCapacityListener, NativeResourceCapacityNotifier,
+    NativeResourceContext, NativeResourceGrant, NativeResourceRequest,
+};
 use carto_core::terrain::{GridWindow, ProcessingGrid, TerrainTile, TerrainValues};
 use std::sync::{
-    Arc,
+    Arc, Mutex, Weak,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
@@ -16,6 +20,14 @@ pub enum TerrainReadError {
     BudgetExceeded {
         requested: u64,
         available: u64,
+    },
+    /// Shared model/KV/native resource admission refused this allocation. The
+    /// controller retries only after genuine host capacity changes, never by
+    /// silently changing the selected quality.
+    ResourceRefused {
+        reason: String,
+        scope_id: u64,
+        capacity_epoch: u64,
     },
     InvalidSource(String),
     SourceChanged(String),
@@ -36,6 +48,10 @@ impl std::fmt::Display for TerrainReadError {
             } => write!(
                 f,
                 "terrain memory budget exceeded: requested {requested} bytes, {available} available"
+            ),
+            Self::ResourceRefused { reason, .. } => write!(
+                f,
+                "native resources unavailable: {reason}; free resources or retry when capacity recovers"
             ),
             Self::InvalidSource(s) => write!(f, "invalid elevation source: {s}"),
             Self::SourceChanged(s) => write!(f, "elevation source changed: {s}"),
@@ -67,11 +83,26 @@ pub(crate) fn filled_buffer<T: Clone>(count: usize, value: T) -> Result<Vec<T>, 
     Ok(result)
 }
 
-#[derive(Debug)]
 struct MemoryBudget {
     limit: u64,
     used: AtomicU64,
     peak: AtomicU64,
+    resources: Mutex<ResourceState>,
+}
+
+#[derive(Default)]
+struct ResourceState {
+    admission: Option<Arc<dyn NativeResourceAdmission>>,
+    listeners: Vec<Weak<dyn NativeResourceCapacityListener>>,
+}
+
+impl std::fmt::Debug for MemoryBudget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MemoryBudget")
+            .field("limit", &self.limit)
+            .field("used", &self.used.load(Ordering::Acquire))
+            .finish_non_exhaustive()
+    }
 }
 
 /// Installed physical memory, used for the aggregate scheduler cap. A failure
@@ -148,12 +179,14 @@ impl TerrainMemoryBudget {
             limit,
             used: AtomicU64::new(0),
             peak: AtomicU64::new(0),
+            resources: Mutex::new(ResourceState::default()),
         })))
     }
     pub fn control(&self) -> TerrainReadControl {
         TerrainReadControl {
             cancelled: Arc::new(AtomicBool::new(false)),
             memory: Arc::clone(&self.0),
+            resource_context: NativeResourceContext::default(),
         }
     }
     pub fn limit(&self) -> u64 {
@@ -165,6 +198,72 @@ impl TerrainMemoryBudget {
     pub fn peak_bytes(&self) -> u64 {
         self.0.peak.load(Ordering::Acquire)
     }
+    /// A fresh private budget may inject a policy for tests. Replacement or
+    /// retroactive adoption of unaccounted live allocations is refused.
+    pub fn install_resources(
+        &self,
+        admission: Arc<dyn NativeResourceAdmission>,
+    ) -> Result<(), TerrainReadError> {
+        let mut resources = self.0.resources.lock().unwrap_or_else(|e| e.into_inner());
+        if resources.admission.is_some() || self.used_bytes() != 0 {
+            return Err(TerrainReadError::InvalidConfiguration(
+                "native resource hook cannot replace policy or adopt live allocations".into(),
+            ));
+        }
+        resources.admission = Some(admission);
+        Ok(())
+    }
+    pub fn resource_epoch(&self, scope_id: u64) -> u64 {
+        let admission = self
+            .0
+            .resources
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .admission
+            .clone();
+        admission.map_or(0, |admission| admission.capacity_epoch(scope_id))
+    }
+    pub fn add_capacity_listener(
+        &self,
+        listener: Weak<dyn NativeResourceCapacityListener>,
+    ) -> Result<(), TerrainReadError> {
+        const LIMIT: usize = 1024;
+        let mut resources = self.0.resources.lock().unwrap_or_else(|e| e.into_inner());
+        resources
+            .listeners
+            .retain(|listener| listener.strong_count() != 0);
+        if resources.listeners.len() >= LIMIT {
+            return Err(TerrainReadError::InvalidConfiguration(
+                "too many native capacity listeners; close unused documents".into(),
+            ));
+        }
+        resources
+            .listeners
+            .try_reserve(1)
+            .map_err(|e| TerrainReadError::AllocationFailed(e.to_string()))?;
+        resources.listeners.push(listener);
+        Ok(())
+    }
+    pub fn capacity_notifier(&self) -> NativeResourceCapacityNotifier {
+        let weak = Arc::downgrade(&self.0);
+        NativeResourceCapacityNotifier::new(move || {
+            let Some(memory) = weak.upgrade() else { return };
+            let listeners = {
+                let mut resources = memory.resources.lock().unwrap_or_else(|e| e.into_inner());
+                resources
+                    .listeners
+                    .retain(|listener| listener.strong_count() != 0);
+                resources
+                    .listeners
+                    .iter()
+                    .filter_map(Weak::upgrade)
+                    .collect::<Vec<_>>()
+            };
+            for listener in listeners {
+                listener.capacity_changed();
+            }
+        })
+    }
 }
 
 /// Clones share one job's cancellation and accounting, including retained tiles.
@@ -174,6 +273,7 @@ impl TerrainMemoryBudget {
 pub struct TerrainReadControl {
     cancelled: Arc<AtomicBool>,
     memory: Arc<MemoryBudget>,
+    resource_context: NativeResourceContext,
 }
 impl TerrainReadControl {
     pub fn new(max_bytes: u64) -> Result<Self, TerrainReadError> {
@@ -192,11 +292,24 @@ impl TerrainReadControl {
                 limit: max_bytes,
                 used: AtomicU64::new(0),
                 peak: AtomicU64::new(0),
+                resources: Mutex::new(ResourceState::default()),
             }),
+            resource_context: NativeResourceContext::new(
+                crate::NativeResourceKind::TerrainRender,
+                crate::NativeResourcePriority::UserRequest,
+                "terrain processing",
+            ),
         })
     }
     pub fn cancellation_token(&self) -> &Arc<AtomicBool> {
         &self.cancelled
+    }
+    pub fn with_resource_context(&self, context: NativeResourceContext) -> Self {
+        Self {
+            cancelled: self.cancelled.clone(),
+            memory: self.memory.clone(),
+            resource_context: context,
+        }
     }
     /// A provider's retained caches belong to one token AND one memory ledger.
     pub fn same_budget(&self, other: &Self) -> bool {
@@ -239,22 +352,87 @@ impl TerrainReadControl {
     }
     pub fn reserve_bytes(&self, bytes: u64) -> Result<TerrainMemoryReservation, TerrainReadError> {
         self.check_cancelled()?;
-        let old = self
-            .memory
-            .used
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-                used.checked_add(bytes)
-                    .filter(|&next| next <= self.memory.limit)
-            })
-            .map_err(|used| TerrainReadError::BudgetExceeded {
-                requested: bytes,
-                available: self.memory.limit.saturating_sub(used),
-            })?;
+        crate::resources::mark_native_runtime_started();
+        // Claim the native bound atomically with hook selection. Installation
+        // cannot race an unhooked live allocation; no host callback runs under
+        // this mutex. No allocation occurs until the host grant succeeds.
+        let (old, admission) = {
+            let mut resources = self
+                .memory
+                .resources
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if resources.admission.is_none() {
+                resources.admission = crate::resources::process_native_admission();
+            }
+            let old = self
+                .memory
+                .used
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+                    used.checked_add(bytes)
+                        .filter(|&next| next <= self.memory.limit)
+                })
+                .map_err(|used| TerrainReadError::BudgetExceeded {
+                    requested: bytes,
+                    available: self.memory.limit.saturating_sub(used),
+                })?;
+            (old, resources.admission.clone())
+        };
+        let host = match admission.filter(|_| bytes != 0) {
+            Some(admission) => match admission.reserve(NativeResourceRequest {
+                context: self.resource_context,
+                bytes,
+            }) {
+                Ok(grant) => Some(grant),
+                Err(error) => {
+                    self.memory.used.fetch_sub(bytes, Ordering::AcqRel);
+                    return Err(error);
+                }
+            },
+            None => None,
+        };
+        if let Err(error) = self.check_cancelled() {
+            self.memory.used.fetch_sub(bytes, Ordering::AcqRel);
+            drop(host);
+            return Err(error);
+        }
         self.memory.peak.fetch_max(old + bytes, Ordering::AcqRel);
         Ok(TerrainMemoryReservation {
             memory: Arc::clone(&self.memory),
             bytes,
+            _host: host,
         })
+    }
+    /// Preview GPU surfaces without terrain still use host admission, while
+    /// retaining the existing terrain-only native hard bound.
+    pub fn reserve_host_bytes(
+        &self,
+        bytes: u64,
+    ) -> Result<Option<Arc<dyn NativeResourceGrant>>, TerrainReadError> {
+        self.check_cancelled()?;
+        crate::resources::mark_native_runtime_started();
+        let admission = {
+            let mut resources = self
+                .memory
+                .resources
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if resources.admission.is_none() {
+                resources.admission = crate::resources::process_native_admission();
+            }
+            resources.admission.clone()
+        };
+        let host = admission
+            .filter(|_| bytes != 0)
+            .map(|admission| {
+                admission.reserve(NativeResourceRequest {
+                    context: self.resource_context,
+                    bytes,
+                })
+            })
+            .transpose()?;
+        self.check_cancelled()?;
+        Ok(host)
     }
 }
 
@@ -262,6 +440,7 @@ impl TerrainReadControl {
 pub struct TerrainMemoryReservation {
     memory: Arc<MemoryBudget>,
     bytes: u64,
+    _host: Option<Arc<dyn NativeResourceGrant>>,
 }
 impl TerrainMemoryReservation {
     pub fn bytes(&self) -> u64 {

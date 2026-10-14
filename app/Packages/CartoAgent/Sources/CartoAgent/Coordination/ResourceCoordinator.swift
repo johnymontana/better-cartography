@@ -39,8 +39,11 @@ import Synchronization
 /// - Job admission is process-wide (`AdmissionDecider`): at warning pressure one export,
 ///   import or terrain render is in flight across every open document, a new export or
 ///   import never passes a held one, and held jobs are released oldest first across
-///   documents, only when both this actor and the bridges' `AdmissionBox` see nothing
-///   heavy in flight (#565).
+///   documents. A render-only hold is bounded to one scheduling response; visible
+///   renders keep running while exports/imports remain serialized with each other.
+/// - Native terrain/cache/GPU guards and provisional model weights/KV use one Mutex
+///   check-and-reserve ledger. Logical cancellation retains accounting until the
+///   final physical owner drops. Capacity wakes are coalesced off allocation stacks.
 ///
 /// One coordinator per process; one `EngineJobBridge` per `Engine`, and its job events
 /// carry the bridge's id.
@@ -51,7 +54,8 @@ public actor ResourceCoordinator {
     /// bound.
     public nonisolated let events: AsyncStream<CoordinatorEvent>
     public static let eventsBufferLimit = 256
-    private nonisolated let broadcaster = Broadcaster<CoordinatorEvent>()
+    private nonisolated let broadcaster: Broadcaster<CoordinatorEvent>
+    private nonisolated let reservationLedger: ReservationLedger
     nonisolated let admission: AdmissionBox
     private nonisolated let pressureSource: any MemoryPressureSource
     private nonisolated let pressureWatch = Locked<Task<Void, Never>?>(nil)
@@ -126,7 +130,7 @@ public actor ResourceCoordinator {
     private var resident: [ModelRole: Resident] = [:]
     private var leases: [UUID: ModelLease] = [:]
     private var generations: [GenerationHandle.ID: Tracked] = [:]
-    private var reservations: [Reservation] = []
+    private var reservations: [Reservation] { reservationLedger.reservations }
     /// Roles critical pressure unloaded, oldest first, that nothing loaded or unloaded
     /// since: what `.retry` may reload.
     private var unloadedByPressure: [ModelRole] = []
@@ -147,6 +151,10 @@ public actor ResourceCoordinator {
         self.pressureSource = pressure
         self.thermalSource = thermal
         self.clock = clock
+        let broadcaster = Broadcaster<CoordinatorEvent>()
+        self.broadcaster = broadcaster
+        self.reservationLedger = ReservationLedger(profile: profile, pressure: pressure, thermal: thermal,
+                                                   broadcaster: broadcaster)
         let levels = pressure.levels
         let level = pressure.current
         self.pressureLevel = level
@@ -182,6 +190,24 @@ public actor ResourceCoordinator {
 
     /// Another stream of every later event.
     public nonisolated func subscribe() -> AsyncStream<CoordinatorEvent> { broadcaster.stream() }
+
+    /// App startup only, before any engine/canvas. The native source retains
+    /// this selected coordinator; callbacks only use its synchronized ledger.
+    public nonisolated func installNativeResources() throws {
+        try installProcessNativeResources(admission: nativeResourceAdmission())
+    }
+    /// Testable adapter construction without installing a process-global policy.
+    nonisolated func nativeResourceAdmission() -> NativeResourceBridge {
+        NativeResourceBridge(owner: self, ledger: reservationLedger)
+    }
+    /// Latest capacity recovery only: a slow canvas cannot retain per-allocation
+    /// events or obsolete wakes. Ordinary model/KV events keep their own stream.
+    public nonisolated var nativeCapacityChanges: AsyncStream<UInt64> {
+        reservationLedger.capacityChanges
+    }
+    public nonisolated func nativeCapacityEpoch(scopeId: UInt64) -> UInt64 {
+        reservationLedger.capacityEpoch(for: scopeId)
+    }
 
     private func emit(_ event: CoordinatorEvent) { broadcaster.send(event) }
 
@@ -325,15 +351,8 @@ public actor ResourceCoordinator {
     /// warning, everything but visible UI at critical) and when the declared total or the
     /// kind's own budget (weights, KV cache) would be exceeded.
     public func reserve(_ request: ReservationRequest) async throws(ResourceRefusal) -> Reservation {
-        do {
-            try admitReservation(request)
-        } catch {
-            emit(.reservationRefused(request, error))
-            throw error
-        }
-        let reservation = Reservation(request: request, grantedAt: clock.now)
-        reservations.append(reservation)
-        emit(.reservationGranted(reservation))
+        refreshAdmission()
+        let reservation = try reservationLedger.reserve(request, at: clock.now)
         refreshAdmission()
         return reservation
     }
@@ -341,30 +360,6 @@ public actor ResourceCoordinator {
     /// A reservation already released (or never granted here) is ignored.
     public func release(_ reservation: Reservation) async {
         releaseReservation(reservation.id)
-    }
-
-    private func admitReservation(_ request: ReservationRequest) throws(ResourceRefusal) {
-        try refuseUnderThermal(priority: request.priority)
-        if pressureLevel == .critical, request.priority != .visibleUI {
-            throw ResourceRefusal(reason: .pressure(.critical), choices: pressureChoices())
-        }
-        if pressureLevel == .warning, request.priority == .background {
-            throw ResourceRefusal(reason: .pressure(.warning), choices: pressureChoices())
-        }
-        let bytes = max(0, request.bytes)
-        let choices = budgetChoices()
-        if case .modelWeights = request.kind, weightsBytes + bytes > profile.weightsBudgetBytes {
-            throw ResourceRefusal(reason: .budgetExceeded(declared: weightsBytes, requested: bytes, budget: profile.weightsBudgetBytes),
-                                  choices: choices)
-        }
-        if case .kvCache = request.kind, kvCacheBytes + bytes > profile.kvCacheBudgetBytes {
-            throw ResourceRefusal(reason: .budgetExceeded(declared: kvCacheBytes, requested: bytes, budget: profile.kvCacheBudgetBytes),
-                                  choices: choices)
-        }
-        if declaredBytes + bytes > profile.declaredBudgetBytes {
-            throw ResourceRefusal(reason: .budgetExceeded(declared: declaredBytes, requested: bytes, budget: profile.declaredBudgetBytes),
-                                  choices: choices)
-        }
     }
 
     // MARK: - Recovery
@@ -731,6 +726,10 @@ public actor ResourceCoordinator {
             throw ResourceRefusal(reason: .budgetExceeded(declared: declaredBytes, requested: weights, budget: profile.declaredBudgetBytes),
                                   choices: budgetChoices())
         }
+        // Reserve before the provider can allocate/load asynchronously. Native
+        // callbacks and KV cannot consume this same budget while loading waits.
+        let reservation = try await reserve(ReservationRequest(kind: .modelWeights(role), bytes: weights,
+            priority: priority, label: "weights \(identity.reference.repo)"))
         let events = broadcaster
         events.send(.modelLoading(role, LoadProgress(stage: .resolvingAssets)))
         let start = clock.now
@@ -740,15 +739,12 @@ public actor ResourceCoordinator {
                 progress(step)
             }
         } catch {
+            await provider.unload()
+            releaseReservation(reservation.id)
             throw ResourceRefusal(reason: .loadFailed(ProviderError(error)), choices: [.retry] + profileChoices())
         }
         let elapsed = start.duration(to: clock.now)
         let loadedIdentity = provider.identity
-        let reservation = Reservation(request: ReservationRequest(kind: .modelWeights(role), bytes: weights, priority: priority,
-                                                                  label: "weights \(loadedIdentity.reference.repo)"),
-                                      grantedAt: clock.now)
-        reservations.append(reservation)
-        emit(.reservationGranted(reservation))
         resident[role] = Resident(provider: provider, token: token, identity: loadedIdentity, weights: reservation)
         // Loaded again (by anyone): a later `.retry` has nothing of this role to reload.
         unloadedByPressure.removeAll { $0 == role }
@@ -830,8 +826,10 @@ public actor ResourceCoordinator {
         // pressure's to reload. The pressure pass records its own unload after this.
         unloadedByPressure.removeAll { $0 == role }
         revokeLeases(of: role)
-        releaseReservation(loaded.weights.id)
+        // The removed resident is logically retired, but its provider may
+        // still own weights while an asynchronous unload is suspended.
         await loaded.provider.unload()
+        releaseReservation(loaded.weights.id)
         emit(.modelEvicted(role, reason: reason))
     }
 
@@ -862,9 +860,7 @@ public actor ResourceCoordinator {
     }
 
     private func releaseReservation(_ id: Reservation.ID) {
-        guard let index = reservations.firstIndex(where: { $0.id == id }) else { return }
-        reservations.remove(at: index)
-        emit(.reservationReleased(id))
+        guard reservationLedger.release(id) else { return }
         refreshAdmission()
     }
 
@@ -872,18 +868,14 @@ public actor ResourceCoordinator {
         [ModelRole.text, .vision].filter { resident[$0] != nil }
     }
 
-    private var declaredBytes: Int64 { reservations.reduce(0) { $0 + max(0, $1.request.bytes) } }
+    private var declaredBytes: Int64 { reservationLedger.declaredBytes }
 
     private var weightsBytes: Int64 {
-        reservations.reduce(0) { total, reservation in
-            if case .modelWeights = reservation.request.kind { total + max(0, reservation.request.bytes) } else { total }
-        }
+        reservationLedger.weightsBytes
     }
 
     private var kvCacheBytes: Int64 {
-        reservations.reduce(0) { total, reservation in
-            if case .kvCache = reservation.request.kind { total + max(0, reservation.request.bytes) } else { total }
-        }
+        reservationLedger.kvBytes
     }
 
     /// Whether loading one more model with `weights` needs room first.
@@ -903,6 +895,7 @@ public actor ResourceCoordinator {
     /// The coordinator's part of the admission snapshot; the job counts are the bridges'
     /// (`AdmissionBox.set` keeps them).
     private func refreshAdmission() {
+        reservationLedger.update(profile: profile, pressureChoices: pressureChoices(), budgetChoices: budgetChoices())
         admission.set(AdmissionSnapshot(pressure: pressureLevel, declaredBytes: declaredBytes,
                                         budgetBytes: profile.declaredBudgetBytes, runningExportOrImportCount: 0,
                                         thermal: thermalLevel))

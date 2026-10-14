@@ -1356,6 +1356,7 @@ pub struct Session {
 
 impl Session {
     pub fn new(name: impl Into<String>) -> Self {
+        carto_terrain::mark_native_runtime_started();
         carto_data::runtime::begin_use();
         Session {
             terrain_assets: TerrainAssetStore::default(),
@@ -10476,11 +10477,13 @@ pub use feature_hits::{FeatureHits, FeatureProbe, FeatureRef};
 pub mod style_patch;
 
 mod jobs;
+mod native_resources;
 pub use jobs::{
     Admission, JobAdmission, JobAdmissionEntry, JobAdmissionIdentity, JobAdmissionSnapshot,
     JobEvent, JobHandle, JobId, JobKind, JobObserver, JobOutput, JobProgress, JobRecord,
     JobRegistry, JobRequest, JobSpec, JobState, JobTicket, Started,
 };
+pub use native_resources::*;
 
 mod job_journal;
 pub use job_journal::{
