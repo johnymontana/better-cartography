@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The minimum macOS (ADR 0006) is written in four places that must agree (#175): the app,
-# the engine, the engine's Swift package and the static vcpkg dependencies. Print each and
+# The minimum macOS (ADR 0006) is written in five places that must agree (#175): the app,
+# the engine, the engine's and the agent's Swift packages and the static vcpkg dependencies. Print each and
 # fail when one is missing or they differ. CI's Engine job and `make test` run it.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -10,6 +10,7 @@ CHECKS=(
   'app/project.yml|s/^[[:space:]]*MACOSX_DEPLOYMENT_TARGET:[[:space:]]*"\([0-9.]*\)".*/\1/p'
   'engine/.cargo/config.toml|s/^[[:space:]]*MACOSX_DEPLOYMENT_TARGET[[:space:]]*=[[:space:]]*"\([0-9.]*\)".*/\1/p'
   'app/Packages/CartoEngine/Package.swift|s/.*platforms:[[:space:]]*\[\.macOS("\([0-9.]*\)")\].*/\1/p'
+  'app/Packages/CartoAgent/Package.swift|s/.*platforms:[[:space:]]*\[\.macOS("\([0-9.]*\)")\].*/\1/p'
   'deps/triplets/arm64-osx-release.cmake|s/^[[:space:]]*set(VCPKG_OSX_DEPLOYMENT_TARGET[[:space:]]*"\([0-9.]*\)").*/\1/p'
 )
 

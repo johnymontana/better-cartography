@@ -25,6 +25,14 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   describe <package>` prints the document card. Save As, Save To and Duplicate give
   the copy its own identity with the original as parent (a failed Save As changes
   nothing); transactions no longer join one held open (#496).
+- Add the `CartoAgent` package: local-only agent model providers for Apple's
+  on-device model and installed MLX text/vision models behind one typed lifecycle
+  (availability, load, warm-up, unload, cancellable generation, measured
+  capabilities), a model store that never downloads during inference, and
+  model switching that keeps tool outcomes and drops hidden reasoning. A debug
+  `-AgentProbe` launch option records metadata-only integration evidence in
+  Application Support; the #4 spike and its `/tmp` log are removed. A CI guard keeps
+  cloud providers and downloads out of the inference path (#41).
 
 - Draw terrain relief through the shared canvas layer stack, with bounded background
   work, compatible Preview/Final continuity, explicit fallback/error status, and

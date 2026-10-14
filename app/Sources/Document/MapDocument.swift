@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import CartoAgent
 import CartoEngine
 import SwiftUI
 import UniformTypeIdentifiers
@@ -54,7 +55,7 @@ final class MapDocument: DraftAwareDocument {
         state.refresh(from: engine)
         addWindowController(MapWindowController(document: self))
         #if DEBUG
-        AgentSpike.runIfRequested(engine: engine)
+        ProviderProbe.runIfRequested(engine: engine)
         #endif
     }
 

@@ -27,6 +27,72 @@ and [ADR 0011](0011-approved-release-baseline.md) amend the original scope below
 The original decision and measured spike below remain historical evidence; their
 cloud and transaction wording does not define the current release contract.
 
+## Amendment — local-only provider scope (#41, 2026-10-13)
+
+This amendment covers model providers only. The short revision-checked commit
+architecture that replaces whole-turn undo is ADR 0012's (#321) and #44's, and is not
+described here.
+
+- **Two providers, both on-device.** `SystemModelProvider` wraps
+  `SystemLanguageModel.default`; `MLXModelProvider` wraps `MLXLanguageModel`
+  (mlx-swift-lm 3.32.3) for an installed text or vision model. Both sit behind one
+  typed `AgentModelProvider` protocol (availability, load, warm-up, unload,
+  cancellable `GenerationHandle`, lifecycle events, declared and, only when measured
+  in this process, measured capabilities) in the `app/Packages/CartoAgent` SwiftPM
+  package, which the app and the headless runner (#331) share. There is no
+  `PrivateCloudComputeLanguageModel`, no Anthropic or other cloud package, no API-key
+  UI, no remote endpoint and no automatic network fallback.
+- **No download in the inference path.** Weights live in a store with the Hugging
+  Face cache layout under `~/Library/Application Support/Better Cartography/Models`
+  (`models--<org>--<name>/refs/<ref>` and `snapshots/<commit>/`). `ModelStore`
+  resolves a reference to a complete snapshot (config, tokenizer, every shard the
+  index names) or reports `assetsMissing`/`assetsIncomplete` with the expected path;
+  `weightsLocation` returns that snapshot or a path that does not exist. The MLX
+  loader reads the local directory and is handed a downloader that refuses every
+  request. Installation and verification belong to #42; until then only the probe's
+  explicit `-AgentProbePrepare YES` step (`Install/ModelFetch`) downloads. The probe
+  and `Install/` compile into debug builds only (`#if DEBUG`), so no download code
+  ships in a release build. A pinned `revision` (a commit, #42) selects the snapshot
+  for availability and load alike; `refs/main` is used only when no revision is given.
+- **System-model preconditions are user-visible.** `deviceNotEligible`,
+  `appleIntelligenceNotEnabled`, `modelNotReady` and an unsupported locale are
+  reported as unavailable reasons, never retried or worked around.
+- **Model switching** happens only at a quiescent boundary: `ConversationHandoff`
+  refuses while a generation is in flight, drops reasoning entries, keeps
+  instructions, prompts, tool calls, tool outputs and responses verbatim (so committed
+  outcomes and call ids survive and nothing is re-executed), replaces images for a
+  target without vision, and compacts by whole turns for the target's budget. A
+  cancelled or failed turn keeps what it did (`.preserveTranscript`): its handle
+  exposes the session transcript and the committed tool calls with their call ids,
+  so a switch after an interruption carries them over too. Compaction cannot
+  recognise a confirmed constraint; the caller pins the entries that state one
+  (`pinnedEntryIDs`) or restates them from the dropped entries (#324, #44). Failed
+  generations are reported, never moved to another provider by this layer (#325
+  decides what happens next).
+- **Guard.** `scripts/check-agent-local-only.sh` (CI's Engine job, `make test`) fails
+  if Private Cloud Compute (any `PrivateCloudCompute…`/`privateCloudCompute…` spelling),
+  Anthropic, a Hugging Face download API (`HubClient`, `HubDownloader`, `HubApi`,
+  `downloadSnapshot`, `snapshot(from:`, `from(pretrained:`, `#hubDownloader`),
+  networking (`URLSession`, `URLRequest`, `NWConnection`) or an import of `HuggingFace`,
+  `Hub`, `Network` or `MLXHuggingFace` appears in the package's inference directories or
+  the app's sources; if `ModelFetch` is used outside `Install/` and `Probe/`; if a file in
+  `Install/` is not wrapped in `#if DEBUG`; or if a manifest references an Anthropic
+  package or the `MLXHuggingFace` product. `Install/` is the only directory allowed to
+  import HuggingFace.
+- **Test subjects** are #499's (`mlx-community/Qwen3-4B-Instruct-2507-4bit` for
+  text/tools, `mlx-community/Qwen3-VL-4B-Instruct-4bit` for vision,
+  `SystemLanguageModel.default`), not qualified defaults; #42's catalog replaces them.
+  The MLX configurations are built by hand because neither subject is in the
+  mlx-swift-lm registries, and `.reasoning` is not declared for the non-thinking
+  Instruct-2507. Measured results are in `docs/m3-status.md`.
+- The #4 spike (`AgentSpike`, `ListLayersTool`, the `/tmp` log) is removed; the
+  addendum below stays as its historical record. The `MLXHuggingFace` macro finding
+  still holds: the package writes the two adapters out (the downloader in `Install/`,
+  the local-folder tokenizer loader in `Providers/`) and never links `MLXHuggingFace`.
+- **Generation ids** are `GenerationHandle.ID`, not a top-level `GenerationID`: a
+  top-level type of that name shadows FoundationModels' own `GenerationID` and breaks
+  every `@Generable` expansion in a module that imports both.
+
 ## Context
 
 The agent must run on-device by default, call typed tools, produce structured

@@ -21,9 +21,13 @@ settings:
 packages:
   CartoEngine:
     path: Packages/CartoEngine
-  # On-device open-weights models for the agent (ADR 0004). Exact: the
-  # generated project (and its Package.resolved) is not committed, and the
-  # FoundationModels adapter's API still moves between minor releases.
+  # The agent runtime (#41): local providers, model store, handoff, probe.
+  CartoAgent:
+    path: Packages/CartoAgent
+  # On-device open-weights models for the agent (ADR 0004), used by CartoAgent;
+  # listed here so the app resolves the same versions as Packages/CartoAgent/Package.swift.
+  # Exact: the generated project (and its Package.resolved) is not committed, and
+  # the FoundationModels adapter's API still moves between minor releases.
   mlx-swift-lm:
     url: https://github.com/ml-explore/mlx-swift-lm
     exactVersion: "3.32.3"
@@ -42,16 +46,8 @@ targets:
     dependencies:
       - package: CartoEngine
         product: CartoEngine
-      - package: mlx-swift-lm
-        product: MLXFoundationModels
-      - package: mlx-swift-lm
-        product: MLXLLM
-      - package: mlx-swift-lm
-        product: MLXLMCommon
-      - package: swift-huggingface
-        product: HuggingFace
-      - package: swift-transformers
-        product: Tokenizers
+      - package: CartoAgent
+        product: CartoAgent
     info:
       path: Sources/Info.plist
       properties:
@@ -132,5 +128,6 @@ schemes:
     test:
       targets:
         - BetterCartographyTests
+        - package: CartoAgent/CartoAgentTests
     run:
       config: Debug

@@ -5,8 +5,10 @@
 acceptance index: a fully local, complete-capability collaborative agent. This file is the
 one place later M3 issues append their evidence: pull requests, exact tested commits, local
 CI receipts, model/runtime profiles, the capability matrix, native steps, human signoffs and
-limitations. Read [AGENTS.md](../AGENTS.md), [the M1 handoff](m1-status.md),
-[the M2 record](m2-status.md) and [the M3 readiness review](m3-readiness-review.md) first.
+limitations. The record is append-only: each issue adds its own dated section, and
+corrections are new entries, not edits of old ones. Read [AGENTS.md](../AGENTS.md),
+[the M1 handoff](m1-status.md), [the M2 record](m2-status.md) and
+[the M3 readiness review](m3-readiness-review.md) first.
 The architecture decisions are [ADR 0012](adr/0012-capability-registry-and-operation-contract.md)
 (capability registry and operation contract) and [ADR 0004](adr/0004-foundation-models-agent-runtime.md)
 as amended (local-only runtime).
@@ -34,7 +36,7 @@ the PR that changes it.
 | Issue | Scope | State |
 |---|---|---|
 | [#321](https://github.com/johnymontana/better-cartography/issues/321) | Capability inventory, manifest, completeness tests, ADR 0012, this file | PR open |
-| [#41](https://github.com/johnymontana/better-cartography/issues/41) | Local-only providers, `CartoAgent` package | open |
+| [#41](https://github.com/johnymontana/better-cartography/issues/41) | Local-only providers, `CartoAgent` package | PR [#517](https://github.com/johnymontana/better-cartography/pull/517) open |
 | [#42](https://github.com/johnymontana/better-cartography/issues/42) | Local model store, catalog, verified install | open |
 | [#43](https://github.com/johnymontana/better-cartography/issues/43) | Typed registry: `invoke`, validation, outcomes, conformance scaffolding | open |
 | [#322](https://github.com/johnymontana/better-cartography/issues/322) | Authorization, SQL boundaries, untrusted content | open |
@@ -77,6 +79,13 @@ One row per merged PR, appended by the PR that lands it (or by the merge close-o
 
 | Issue | PR | Merge sha | CI receipt |
 |---|---|---|---|
+| #41 | [#517](https://github.com/johnymontana/better-cartography/pull/517) | pending | pending |
+
+Evidence other than PRs and receipts:
+
+| Issue | Evidence | Section |
+|---|---|---|
+| #41 | Provider probe logs in [`qa/agent-providers/`](qa/agent-providers/) | [#41 provider integration evidence](#41-provider-integration-evidence--2026-10-13) |
 
 ## Capability matrix
 
@@ -157,6 +166,169 @@ eligibility, Apple Intelligence, model ready), small context, image input to be 
 
 No weights are committed or downloaded into evidence by #321.
 
+### Providers exercised by #41
+
+The #41 probe ran these references; none is qualified by it.
+
+| Role | Reference | Commit (refs/main, 2026-10-13) | Status |
+|---|---|---|---|
+| Text / tools | `mlx-community/Qwen3-4B-Instruct-2507-4bit` | `50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b` | #499 test subject, not qualified |
+| Vision | `mlx-community/Qwen3-VL-4B-Instruct-4bit` | `2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b` | #499 test subject, not qualified |
+| OS model | `SystemLanguageModel.default` | OS build 26A434 | #499 test subject, not qualified |
+| Experiment 2 | `mlx-community/Qwen3.5-2B-4bit` | `674aaa7240b91e8012fcad5d791b7dfe5ba90207` | #499 experiment only |
+
+#42's catalog pins commits and hashes; these are what `refs/main` resolved to on the day.
+
+### #41 provider integration evidence — 2026-10-13
+
+**Hardware and build.** Apple M3 Max, 64 GB (`hw.memsize` 68719476736), macOS 27.0.1
+(26A434), Xcode 27.0 (27A266a), debug build of `com.bettercartography.app` 0.2.0 (2) from
+branch `issue-41-agent-local-providers`; runtimes FoundationModels (macOS 27.0 SDK) and
+mlx-swift-lm 3.32.3. Apple Intelligence was enabled; the system model reported
+`available`. A 16 GB machine was not available, so #509's lower memory tier is unmet, not
+measured.
+
+**How it was run.** A package built as CI does (`carto new /tmp/i41-probe.bcarto --crs
+EPSG:8857`, `carto add` of the 110m countries, lakes and populated places, lakes hidden),
+then `Better Cartography -AgentProbe all -AgentProbeExit YES /tmp/i41-probe.bcarto`. Weights
+were fetched once by the explicit `-AgentProbePrepare YES` run; every other run loaded from
+the store. The network-denied runs wrap the same command in
+`sandbox-exec -p '(version 1)(allow default)(deny network*)'` (the profile of
+`scripts/terrain-offline/launch.py`, which was not modified). The probe's loopback
+`connect()` to 127.0.0.1:9 returns `ECONNREFUSED` when allowed and `EPERM` when denied,
+so each log carries its own denial evidence. Logs are metadata only (event names, tool
+names, entry kinds, counts, durations), mode 0600; copies with the home directory written
+as `~` are in [`qa/agent-providers/`](qa/agent-providers/).
+
+| Log | Run |
+|---|---|
+| `00-prepare-all.jsonl` | `-AgentProbePrepare YES`, before two fixes below (stale-index store rule, cancel recovery timing) |
+| `01-warm-all.jsonl` | warm, network allowed |
+| `02-network-denied-all.jsonl` | warm, network denied |
+| `03-network-denied-store-missing.jsonl` | network denied, store directory renamed |
+| `04-experiment2-qwen3.5-2b.jsonl` | `-AgentProbe mlx-small -AgentProbePrepare YES` |
+
+**Measured (runs 01 and 02; ms).** Load is `preload()` (MLX) or a prewarmed session
+(system); warm-up is a one-token generation (shader JIT). The typed read is one request
+with the `listLayers` tool and the layer list as structured output (`@Generable`), checked
+against `Engine.listLayers()`.
+
+| | Qwen3-4B-Instruct-2507 | Qwen3-VL-4B-Instruct | System model |
+|---|---|---|---|
+| Declared | tools, guided, context 262144 | tools, guided, vision, context 262144 | tools, guided, vision, context 8192 |
+| Weights | 2 277 297 844 B, 4-bit g64 | 3 108 058 076 B, 4-bit g64 | OS |
+| Load | 1204 / 1088 | 1155 / 1075 | 2 / 2 |
+| Warm-up | 79 / 70 | 1093 / 96 | 694 / 552 |
+| Typed read: tool called, structured output decoded, ids match | yes / yes | yes / yes | yes / yes |
+| Typed read: all fields match | yes / no (non-null `parentId` ×3) | yes / yes | no: `""` for null `parentId` ×3, both runs |
+| Typed read first visible / total | 5500 / 10857; 4823 / 13646 | 7929 / 19315; 7862 / 15699 | 1410 / 4230; 1261 / 4111 |
+| Short text first visible / total | 102 / 216; 104 / 246 | 171 / 562; 160 / 528 | 401 / 486; 399 / 547 |
+| Streams visible text | yes (8–10 partial events) | yes (13–14) | yes (9–10) |
+| Cancel → generation task ended, median of 5 | 0.03 | 0.03 | 0.02 |
+| One-token generation right after cancel | 55–56 | 86–125 | 248–261 |
+| Image prompt (`Attachment(imageURL:)`, 512² PNG render) | refused: `capabilityMismatch(vision)` | accepted | accepted |
+| Handoff from text, follow-up without a second tool call | — | yes / yes, tokenizer estimate | yes / yes, approximate estimate |
+| Handed-off transcript `Codable` round trip equivalent; tool-call entries preserved | — | yes / yes | yes / yes |
+
+Run 03 (store renamed, network denied) logged `assetsMissing` with the expected path and
+loaded nothing; no `Models` directory was created, so nothing was fetched.
+
+**Findings.**
+
+- Every installed provider ran the typed read and returned structured output; the text and
+  vision MLX models and the system model all called the tool once and reproduced the layer
+  ids. Field-exact output is not guaranteed: the system model writes `""` for a null
+  `parentId` in both runs, and Qwen3-4B filled all three null `parentId` fields with a
+  non-empty value in run 02. #502's schemas and argument validation must not trust
+  model-written ids: optional ids need explicit null handling and every id must resolve.
+- Network-denied inference works for all three providers with prepared assets (the system
+  model too: it runs out of process). Missing assets fail as `assetsMissing` before any
+  load, with no request.
+- `cancel()` ends the generation task in well under 1 ms for every provider: the response
+  stream stops at the next await. The time until the runtime can serve again, measured as
+  a one-token generation started immediately after, is 55–125 ms for MLX and about 250 ms
+  for the system model. Both are far inside #325's 1 s. Whether the OS model stops
+  computing at once is not observable from the app.
+- MLX enforces `.vision` itself: the text model refuses an image prompt with
+  `unsupportedCapability`, surfaced as `capabilityMismatch(required: "vision")`. The
+  system model on 26A434 declares `.vision` and accepted the image.
+- Qwen3-4B-Instruct-2507 and Qwen3-VL emit an empty response entry before the tool call
+  (`instructions,prompt,response,toolCalls,toolOutput,response`); the system model does not.
+  Consumers must not treat an empty response as a final answer.
+- `Transcript`'s `Codable` round trip gives generated content (tool-call arguments,
+  structured responses) a fresh `GenerationID`, so a reloaded transcript is not `==` to the
+  original. `ConversationHandoff.equivalent` compares by `==` or canonical JSON; #324 should
+  use it (or the same rule) for stored transcripts.
+- `mlx-community/Qwen3-VL-4B-Instruct-4bit` ships a stale `model.safetensors.index.json`
+  naming two shards beside one `model.safetensors`. mlx-swift-lm then loads the
+  conventional file; `LocalModelStore` follows the same rule (none of the named shards and a
+  conventional file present is complete; some named shards present and others absent is a
+  partial download). The prepare run in log 00 predates this rule and reported the vision
+  snapshot incomplete. #42's verified install should record the actual file list, not the
+  index.
+- The first MLX run after a download paid 14 s of warm-up (shader JIT) for the text model;
+  later processes paid 70–100 ms (Metal's shader cache), the vision model once 1.1 s.
+
+**#499 experiments.**
+
+1. *Qwen3-VL-4B-Instruct alone for both roles.* It passed the probe's tool and
+   structured-output turn in both runs (fields exact) and accepted the image prompt. The
+   #502 tool suite does not exist yet; this is one tool turn, not the experiment's tool
+   tests, which stay pending on #502.
+2. *Qwen3.5-2B-4bit* (prepared for this run, 1 749 079 691 B): tool called and structured
+   output exact in one run (first visible 6344 ms, total 14149 ms), short text 92 / 254 ms,
+   cancel recovery 56 ms, image prompt accepted (305 input tokens against 47 for the
+   text-only prompt, so the image was encoded). One run is not a measurement of
+   reliability; #48 decides.
+
+**Not done here.** Real-model qualification, repeated runs on an idle machine and named
+lower-memory hardware (#509, #325, #48); the #502 tool suite for experiment 1; model
+licensing and catalog (#42); conversation storage (#324). The probe's tool
+(`LayerListProbeTool`) is evidence scaffolding that #502 replaces.
+
+### #41 review corrections — 2026-10-13
+
+Review of #517 (fix attempt 1). The probe logs above were recorded before these changes;
+none of them alters a measured value, and no logged error string carried content (the two
+`error` values in the logs are `ProviderError` and `capabilityMismatch(required: "vision")`).
+
+- **Network-denied runs: an explicit exception to the issue's `launch.py` wording.** The
+  #41 amendment asks for network-denied runs through `scripts/terrain-offline/launch.py`
+  as #476 did. That launcher is specific to the M2 terrain QA build: it refuses any bundle
+  whose `CFBundleIdentifier` is not `com.bettercartography.m2-authoring-qa-3`, requires a
+  `--binary-sha256` and an `--artifact-receipt` for terrain artefacts, and its denial probe
+  is a loopback server/connect pair inside the launcher. It cannot launch the debug app
+  (`com.bettercartography.app`) the probe needs without being changed, and #41 does not own
+  it. Runs 02 and 03 therefore used `sandbox-exec` with launch.py's exact `PROFILE` string.
+  The same-PID denial proof is kept by other means: the probe's own first step is a TCP
+  `connect()` to 127.0.0.1:9 from inside the app process, logged as `network.loopback`
+  (`EPERM` in logs 02 and 03, `ECONNREFUSED` in log 01). What is lost is launch.py's
+  receipt (binary hash, bundle identity, argv); the logs record the app build and OS
+  instead. #518 generalises the launcher for agent runs (#331, #50).
+- **Pinned revisions.** `MLXModelProvider`'s `weightsLocation` now resolves the
+  reference's own snapshot (a pinned commit when #42 sets one), so availability and load
+  inspect the same directory; before, availability followed `refs/main`.
+- **Interrupted generations.** Sessions run with `.preserveTranscript`; a cancelled or
+  failed `GenerationHandle` exposes `partialTranscript` and `committedToolCalls` (call id
+  and tool name of every call whose output was recorded) before its terminal event. Tests
+  cancel after a committed tool call, hand the transcript to another provider and check
+  the call id survives and the tool does not run again; a failing tool surfaces `.failed`
+  with no request to a second provider.
+- **Error text.** `ProviderError(_:)` names error kinds only (case names, or the type
+  plus bridged domain and code), never descriptions or associated values.
+- **Load lifecycle.** Concurrent `load()` calls share one load; a failed load ends with
+  `.error` then `.availabilityChanged` (the availability after it), never a stale
+  `.busy`. `unload()` documents that callers (#325) cancel generations first.
+- **Handoff constraints.** `ConversationHandoff.prepare` takes `pinnedEntryIDs`, whose
+  turns compaction keeps; recognising a confirmed constraint stays with #324/#44.
+- **Release builds.** `ProviderProbe`, `LayerListProbeTool` and `Install/` (`ModelFetch`,
+  `HubDownloader`) are `#if DEBUG`; the local tokenizer loader moved to `Providers/`. The
+  guard checks it, and its pattern now also covers `HubApi`, `snapshot(from:`,
+  `from(pretrained:`, `#hubDownloader`, `URLRequest`, `NWConnection`, every
+  Private Cloud Compute spelling and `import Hub|Network|MLXHuggingFace`.
+- **`GenerationHandle.ID`** replaces the contract's top-level `GenerationID` (it shadows
+  FoundationModels' `GenerationID` and breaks `@Generable`); #329, #325 and #502 are told.
+
 ## Human signoffs
 
 | Gate | Owner | State |
@@ -185,6 +357,15 @@ No weights are committed or downloaded into evidence by #321.
   host context and `host.selection.set` is host-only. The canvas has no feature pick; its
   gestures are `view.extent.set` (pan, pinch, wheel) and, with the Labels tool on,
   `label.override.set` and `host.selection.set`.
+- #41 (see its section under Model profiles): real-model qualification, repeated runs on
+  an idle machine and named lower-memory hardware stay with #509, #325 and #48; no 16 GB
+  machine was available, so #509's lower memory tier is unmet, not measured. The #502 tool
+  suite for #499 experiment 1, model licensing and catalog (#42) and conversation storage
+  (#324) are not done by #41. `LayerListProbeTool` is evidence scaffolding #502 replaces.
+- #41's network-denied runs used `sandbox-exec` with `scripts/terrain-offline/launch.py`'s
+  profile, not the launcher itself, which accepts only the M2 terrain QA bundle; launch.py's
+  receipt (binary hash, bundle identity, argv) is therefore absent. #518 generalises the
+  launcher for agent runs (#331, #50).
 
 ## Engineering contracts to preserve
 
