@@ -49,11 +49,21 @@ described here.
   index names) or reports `assetsMissing`/`assetsIncomplete` with the expected path;
   `weightsLocation` returns that snapshot or a path that does not exist. The MLX
   loader reads the local directory and is handed a downloader that refuses every
-  request. Installation and verification belong to #42; until then only the probe's
-  explicit `-AgentProbePrepare YES` step (`Install/ModelFetch`) downloads. The probe
-  and `Install/` compile into debug builds only (`#if DEBUG`), so no download code
-  ships in a release build. A pinned `revision` (a commit, #42) selects the snapshot
-  for availability and load alike; `refs/main` is used only when no revision is given.
+  request. A pinned `revision` (a commit, #42) selects the snapshot for availability
+  and load alike; `refs/main` is used only when no revision is given.
+- **Consent-gated installer (#42, 2026-10-13; replaces "Install/ compiles into debug
+  builds only").** `Install/` is release code: `ModelInstaller` installs only a
+  catalog entry (`Catalog/Resources/model-catalog.json` in the signed bundle: Hugging
+  Face repo + commit + per-file SHA-256) and only with an `InstallConsent` equal to the
+  entry's id, commit and size. It downloads from Hugging Face at the pinned commit
+  (`HubTransport`, never `main`) or copies from an offline bundle
+  (`OfflineBundleImporter`), stages under `staging/` (never read by `ModelStore`),
+  checks free space first, hashes every file, and moves the snapshot live with one
+  rename before writing `verified/<commit>.json` and `refs/main`; a known-good commit
+  is never touched by a failed update. `ModelManagement` is the one facade for the
+  native UI (#503) and the agent's Model-domain tools (#502). Inference still never
+  installs; only the probe's `-AgentProbePrepare YES` (`Install/ModelFetch`, still
+  `#if DEBUG`) stands in for the user's consent.
 - **System-model preconditions are user-visible.** `deviceNotEligible`,
   `appleIntelligenceNotEnabled`, `modelNotReady` and an unsupported locale are
   reported as unavailable reasons, never retried or worked around.
@@ -75,10 +85,12 @@ described here.
   `downloadSnapshot`, `snapshot(from:`, `from(pretrained:`, `#hubDownloader`),
   networking (`URLSession`, `URLRequest`, `NWConnection`) or an import of `HuggingFace`,
   `Hub`, `Network` or `MLXHuggingFace` appears in the package's inference directories or
-  the app's sources; if `ModelFetch` is used outside `Install/` and `Probe/`; if a file in
-  `Install/` is not wrapped in `#if DEBUG`; or if a manifest references an Anthropic
-  package or the `MLXHuggingFace` product. `Install/` is the only directory allowed to
-  import HuggingFace.
+  the app's sources; if `ModelFetch` is used outside `Install/` and `Probe/`; if
+  `Install/ModelFetch.swift` is not wrapped in `#if DEBUG`; if `ModelInstaller`,
+  `ModelManagement`, `OfflineBundleImporter` or `HubTransport` is named in `Providers/`,
+  `Conversation/`, `Store/`, `Catalog/` or `Testing/`; or if a manifest references an
+  Anthropic package or the `MLXHuggingFace` product. `Install/` is the only directory
+  allowed to import HuggingFace.
 - **Test subjects** are #499's (`mlx-community/Qwen3-4B-Instruct-2507-4bit` for
   text/tools, `mlx-community/Qwen3-VL-4B-Instruct-4bit` for vision,
   `SystemLanguageModel.default`), not qualified defaults; #42's catalog replaces them.
@@ -87,8 +99,9 @@ described here.
   Instruct-2507. Measured results are in `docs/m3-status.md`.
 - The #4 spike (`AgentSpike`, `ListLayersTool`, the `/tmp` log) is removed; the
   addendum below stays as its historical record. The `MLXHuggingFace` macro finding
-  still holds: the package writes the two adapters out (the downloader in `Install/`,
-  the local-folder tokenizer loader in `Providers/`) and never links `MLXHuggingFace`.
+  still holds: the package never links `MLXHuggingFace` (the local-folder tokenizer
+  loader is written out in `Providers/`; since #42, downloads go through
+  `HubClient.downloadFile` in `Install/HubTransport` and no `Downloader` adapter remains).
 - **Generation ids** are `GenerationHandle.ID`, not a top-level `GenerationID`: a
   top-level type of that name shadows FoundationModels' own `GenerationID` and breaks
   every `@Generable` expansion in a module that imports both.

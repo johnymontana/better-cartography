@@ -1,0 +1,178 @@
+# #42 Local model store: verified installation, catalog and profiles
+
+Branch `issue-42-model-store-catalog-install`. This file holds the evidence the
+orchestrator folds into `docs/m3-status.md`: a `### #42 install evidence` section under
+"Model profiles", one Limitations bullet and one row in the Evidence index.
+
+## What shipped
+
+- **Catalog** (`app/Packages/CartoAgent/Sources/CartoAgent/Catalog/`). `ModelCatalog` is
+  loaded from `Catalog/Resources/model-catalog.json`, a resource inside the signed app
+  bundle (`Contents/Resources/CartoAgent_CartoAgent.bundle`). It holds exactly #499's
+  shipped pair, each pinned by repo, commit and per-file SHA-256 and size:
+  `mlx-community/Qwen3-4B-Instruct-2507-4bit@50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b`
+  (11 files, 2 277 298 813 B) and
+  `mlx-community/Qwen3-VL-4B-Instruct-4bit@2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b`
+  (14 files, 3 108 058 648 B). The pinned files are the weights, the JSON configs and
+  tokenizer, the chat template, and `README.md`, the model card that declares Apache-2.0.
+  Neither repo has a LICENSE file. One candidate profile, `qwen3-4b-pair`, has
+  `recommended: false`. `Qwen3-4B-4bit` and `Qwen3-8B-4bit` are left out because #509
+  has not recorded them. `validate()` rejects a bad commit, hash, size, total, licence or
+  profile reference.
+- **Pins** (`scripts/model-catalog/pin.py`). The script reads
+  `https://huggingface.co/api/models/<repo>/tree/<commit>?recursive=1`, run once on
+  2026-10-13. For an LFS file it takes `lfs.oid` and checks it against the local blob it
+  hashes. For any other file it checks the git blob id against the tree, using the
+  local copy or `raw/<commit>/<path>`, then computes the SHA-256. All 4 LFS blobs and 19
+  of the 21 non-LFS files were checked against the local snapshot. The 2 README.md
+  files came from `raw` at the commit. The receipts are in
+  `docs/qa/model-catalog/<org>--<name>@<commit>.json`. `pin.py --check` and
+  `scripts/tests/test_model_catalog.py` rebuild the catalog from the receipts offline.
+- **Store additions** (`Catalog/InstallRecord.swift`). Each commit gets
+  `models--<org>--<name>/verified/<commit>.json` (an `InstallRecord` with the verified
+  files, the source and the stage timings). Partial files live under
+  `staging/<repo-dir>/<commit>/<path>.partial`. `profile.json` sits at the root.
+  `installState(for:)` reports one of `missing`, `installing(bytes)`,
+  `installedUnverified` or `verified`. `installedSnapshot` behaves as before.
+- **Installer** (`Install/ModelInstaller.swift`). The installer works in this order:
+  1. It refuses to start unless the consent matches the entry's id, commit and size.
+  2. It checks free space for the bytes still to fetch plus a 5 % margin before any
+     fetch starts.
+  3. It clones files the store already holds at the right hash into staging, so a
+     repair or update fetches only what is missing or wrong.
+  4. It fetches the rest into staging.
+  5. It checks the size and streams a SHA-256 over every file. A mismatch deletes only
+     that partial file.
+  6. It renames the blobs into place, then moves the snapshot live with one `rename`
+     (`RENAME_SWAP` when that commit's directory already exists).
+  7. It writes the record, then `refs/main`, then drops blobs that no snapshot links to.
+
+  An older verified commit is never touched and stays installed.
+- **Transports**:
+  - `HubTransport` downloads from Hugging Face at the pinned commit only, through
+    `HubClient.downloadFile`. Its `HubCache` lives inside the entry's staging directory,
+    so Hugging Face's `.incomplete` file and Range requests handle resume.
+  - `DirectoryTransport` reads from offline bundles.
+  - `Testing/FakeTransport` is for tests.
+- **Offline bundles** (`OfflineBundleImporter`). A bundle is `model-bundle.json` plus
+  `models--<org>--<name>/<commit>/<files>`. The manifest must list exactly the
+  catalog's files, or the import is refused before any copy. The installer then hashes
+  every copied file again.
+- **Facade** (`Install/ModelManagement.swift`). `list`, `install`, `cancel`,
+  `importBundle`, `verify` (re-hashes, writes or withdraws the record, never deletes
+  files), `deletionImpact`/`remove` (unloads the active model first and leaves
+  `profile.json` as it was), `profile`, `setProfile(id:)` (every MLX reference must be
+  verified at its pinned commit) and `providers`.
+- **Probe**. `-AgentProbePrepare YES` now installs through `ModelFetch` →
+  `ModelManagement.install` with `InstallConsent.probe`. It logs `install.download`,
+  `install.verify`, `install.installed` and an `install.state` line per model.
+  `-AgentProbeModels <dir>` selects a different store root. MLX providers load the
+  catalog's pinned commit. `HubDownloader.swift` is deleted.
+- **Manifest** (`capabilities/model.rs`; only the `model.*` block changed). Host-only
+  rows, owned by #42: `model.weights.add`, `model.weights.cancel` (new),
+  `model.weights.remove` and `model.weights.import` (new). Rows pending on **#502**
+  (owner #502, summary "Swift-hosted; #502 routes Model-domain tools to
+  CartoAgent.ModelManagement"): `model.catalog.list`, `model.weights.verify`,
+  `model.profile.get`, `model.profile.set` (version 2, one `profile_id` argument) and
+  `model.provider.list`. Every row cites the `ModelManagement` members as
+  `bindings.native`. Installs are Swift-side jobs (InstallHandle events), not #497
+  engine jobs.
+- **Guard** (`scripts/check-agent-local-only.sh`). `Catalog/` is now scanned. Only
+  `Install/ModelFetch.swift` must be `#if DEBUG`. Naming `ModelInstaller`,
+  `ModelManagement`, `OfflineBundleImporter` or `HubTransport` in Providers/,
+  Conversation/, Store/, Catalog/ or Testing/ is an error. ADR 0004 is amended to match.
+
+## Verification (this Mac: Apple M3 Max, 64 GB, macOS 27.0.1, Xcode 27.0)
+
+| Command | Result |
+|---|---|
+| `scripts/check-agent-local-only.sh` | `agent local-only guard: ok` |
+| `python3 -m unittest discover -s scripts/tests` | 62 tests OK (5 new catalog tests, 4 new guard tests) |
+| `scripts/model-catalog/pin.py --check` | `model catalog: matches receipts` |
+| `make bindings && make app` | `BUILD SUCCEEDED`; the catalog resource is in the app bundle |
+| `xcodebuild … test` (`make app-test`) | `TEST SUCCEEDED`. App suite: 124 tests; CartoAgent suite: 68 tests (21 new: ModelInstallerTests 9, ModelManagementTests 8 including offline bundles, ProfileStoreTests 2, ModelCatalogTests 5) |
+| `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `cargo test -p carto-session -p carto-ffi -p carto-cli -- capabilit` | ok |
+| `cargo run -p carto-session --example capabilities -- --check` | 185 operations: implemented 0, pending-adapter 156, host-only 22, unavailable 7 |
+| `CARTO_REQUIRE_GPU=1 cargo test --workspace` | 1 373 passed, 0 failed. `carto-data/tests/terrain_masks.rs::cancel_interrupts_a_native_filter_without_committing_a_partial_snapshot` hung for more than 10 min and was skipped; this is the known #529 hang, and no `carto-data` code changed here |
+| CLI smoke (new/add/render/export) | ok; the PNG was inspected |
+
+The mocked installer tests are infrastructure tests: interruption and resume, corrupt
+bytes, insufficient disk (injected `availableBytes`), cancel, update with a
+known-good commit kept, consent mismatch, a repair that fetches nothing, a good and a
+tampered offline bundle, and a refused bundle manifest. They are not model qualification.
+
+### #42 install evidence (real network and real models, this Mac)
+
+Logs: `docs/qa/agent-providers/10-42-install-prepare-all.jsonl`,
+`11-42-network-denied-verified.jsonl` and `12-42-network-denied-store-empty.jsonl`. Each
+run used `-AgentProbeModels` with a fresh store root, so the user's default store was not
+touched.
+
+| Stage | Qwen3-4B-Instruct-2507-4bit | Qwen3-VL-4B-Instruct-4bit |
+|---|---|---|
+| Download (`install.download`) | 268.1 s for 2 277 298 813 B (≈8.5 MB/s) | 531.3 s for 3 108 058 648 B (≈5.9 MB/s) |
+| Verification (`install.verify`, SHA-256 of every file) | 1.7 s | 4.3 s |
+| Install total (`install.installed`) | 269.8 s | 535.7 s |
+| First cold load (`provider.load`) | 5.58 s | 5.60 s |
+| Shader compilation (`provider.warmUp`) | 20.16 s | 5.40 s |
+| Warm text response (`generation.text`) | 0.93 s (first visible 0.37 s) | 2.41 s (first visible 0.60 s) |
+| Relaunch with network denied: load / warm-up / text | 1.82 s / 0.08 s / 0.23 s | 1.20 s / 0.11 s / 0.52 s |
+
+Download time depends on the network; what was measured is throughput. A fixed
+first-launch deadline cannot be derived from it. After installing, the probe selected
+`qwen3-4b-pair`. The relaunch under
+`sandbox-exec -p '(version 1)(allow default)(deny network*)'` recorded
+`network.loopback` EPERM / `networkDenied: true` and `install.state` `verified` for both
+models with profile `qwen3-4b-pair`. Both models loaded and answered. The empty store
+under the same denial reported `install.state` `missing` and `assetsMissing` for both
+MLX models, and nothing was fetched: absent assets need an explicit install. Run 1
+took 949 s in total, the denied relaunch 35 s.
+
+## Deferred (and why)
+
+- First-run choice, the management UI, the native delete-while-active check, a genuine
+  low-disk run and the DMG/offline-bundle recipe belong to #503.
+- Profile recommendation, the 16 GB hardware run and RAM estimates belong to
+  #509/#325/#48. `recommended` stays false and `ram_estimate_bytes` is null.
+- Agent tool exposure of the five pending rows belongs to #502.
+- Measured capabilities in the catalog are not recorded until #509 measures them.
+- #42's Task 3 (UI) and Task 6 (offline recipe/DMG) are #503's, per the 2026-10-13
+  amendment.
+
+## Contract deviations from the round's #42 contract
+
+- `InstallError` has one more case, `io(String)`, for local file failures.
+- `ModelTransport` requires `var source: InstallRecord.Source`, because the record
+  must say where its bytes came from.
+- `VerificationReport.files` holds `FileResult` structs instead of tuples, so the
+  report can be `Equatable`.
+- `CatalogStatus`, `VerificationReport` and `ProviderStatus` are nested in
+  `ModelManagement`.
+- These are added: `ModelManagement.deletionImpact(entryID:)`, `ModelManagement.live`,
+  `ModelInstaller.progress(entryID:)`, `ModelProfile.references`, and
+  `LocalModelStore.writeInstallRecord`, `.removeInstallRecord`, `.stagedBytes`,
+  `.snapshotDirectory` and `.stagingDirectory(repo:commit:)`.
+- A second install of an entry that is already installing fails at once with
+  `.transport("an install of … is already running")`.
+- `licence.files` is `["README.md"]` because neither repo ships a LICENSE.
+- The `model.weights.import` arguments are `path` and `repo`.
+- In `capabilities/tests.rs`, besides the second root in `app_surface()` and one fixture
+  assertion, `"actor "` was added to the Swift type keywords (`ModelManagement` is an
+  actor) and `#502` to `ADAPTER_OWNERS`.
+
+## Native check (person or GUI agent)
+
+There is no UI yet (#503). The check is the probe:
+
+1. Run `make app`.
+2. Make an empty store directory and run
+   `"app/build/Build/Products/Debug/Better Cartography.app/Contents/MacOS/Better Cartography" -AgentProbe all -AgentProbePrepare YES -AgentProbeExit YES -AgentProbeModels /tmp/m42 <any .bcarto>`.
+   This downloads about 5.4 GB.
+3. In the newest `~/Library/Application Support/Better Cartography/Diagnostics/agent-probe-*.jsonl`,
+   expect `install.download`, `install.verify` and `install.installed` for both models,
+   and `install.state` `verified` with profile `qwen3-4b-pair`.
+4. Relaunch without `-AgentProbePrepare` under
+   `sandbox-exec -p '(version 1)(allow default)(deny network*)'`. Expect `network.loopback`
+   `networkDenied: true`, both MLX models `provider.load` ok, and `generation.text` ok.
+5. Delete `/tmp/m42`.
