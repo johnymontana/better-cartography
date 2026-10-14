@@ -797,12 +797,13 @@ impl JobRegistry {
         Ok(true)
     }
 
-    /// Let a held job start; `false` when it is not held (or unknown).
+    /// Let a held job start; `false` when it is not held (or unknown, or
+    /// cancelled while held).
     pub fn release(&self, id: &str) -> bool {
         let released = {
             let mut table = self.shared.lock();
             match table.jobs.get_mut(&JobId(id.to_string())) {
-                Some(entry) if entry.held => {
+                Some(entry) if entry.held && entry.record.state == JobState::Queued => {
                     entry.held = false;
                     true
                 }
@@ -1154,6 +1155,10 @@ fn mirror(record: &mut JobRecord, status: &TerrainRenderStatus) {
     record.diagnostic = status.diagnostic.clone();
 }
 
+/// How often a held job's runner checks its own cancel
+/// ([`JobHandle::start_unless_cancelled`]).
+pub const HELD_CANCEL_POLL: std::time::Duration = std::time::Duration::from_millis(5);
+
 /// A job, as its runner holds it: reports progress and the outcome. One
 /// per job; dropped before [`finish`](Self::finish) it records `cancelled`
 /// when cancel was requested, else `failed`.
@@ -1178,27 +1183,69 @@ impl JobHandle {
     /// `Err(Cancelled)` when it was cancelled (or its session closed)
     /// before it started. A second call on a running job is `Ok`.
     pub fn start(&self) -> Result<(), SessionError> {
-        {
+        self.start_held(None)
+    }
+
+    /// [`start`](Self::start) for a runner whose own cancel (an export
+    /// listener, a map-export or terrain control) is not the registry's:
+    /// while the admission hook holds the job, `cancelled` is polled every
+    /// [`HELD_CANCEL_POLL`], without the registry lock, and `true` cancels
+    /// the job through the registry, exactly as `JobRegistry::cancel` of a
+    /// queued job (#325), so a held job's Cancel button is never queued
+    /// behind the release. `cancelled` must not call the engine.
+    pub fn start_unless_cancelled(&self, cancelled: &dyn Fn() -> bool) -> Result<(), SessionError> {
+        self.start_held(Some(cancelled))
+    }
+
+    fn start_held(&self, cancelled: Option<&dyn Fn() -> bool>) -> Result<(), SessionError> {
+        loop {
             let mut table = self.shared.lock();
-            loop {
-                let Some(entry) = table.jobs.get(&self.id) else {
-                    return Err(SessionError::Cancelled);
-                };
-                match entry.record.state {
-                    JobState::Queued if entry.held => {
-                        table = self
-                            .shared
-                            .changed
-                            .wait(table)
-                            .unwrap_or_else(PoisonError::into_inner);
+            let Some(entry) = table.jobs.get(&self.id) else {
+                return Err(SessionError::Cancelled);
+            };
+            match entry.record.state {
+                JobState::Queued if entry.held => match cancelled {
+                    None => {
+                        drop(
+                            self.shared
+                                .changed
+                                .wait(table)
+                                .unwrap_or_else(PoisonError::into_inner),
+                        );
                     }
-                    JobState::Queued => {
-                        table.update(&self.id, |r| r.state = JobState::Running);
-                        break;
+                    Some(cancelled) => {
+                        drop(table);
+                        if cancelled() {
+                            // A release racing this cancel leaves it queued
+                            // and not held: `cancel` still ends it. The next
+                            // turn sees the terminal state.
+                            let _ = JobRegistry {
+                                shared: self.shared.clone(),
+                            }
+                            .cancel(&self.id.0);
+                            continue;
+                        }
+                        let table = self.shared.lock();
+                        let still_held = table
+                            .jobs
+                            .get(&self.id)
+                            .is_some_and(|e| e.held && e.record.state == JobState::Queued);
+                        if still_held {
+                            drop(
+                                self.shared
+                                    .changed
+                                    .wait_timeout(table, HELD_CANCEL_POLL)
+                                    .unwrap_or_else(PoisonError::into_inner),
+                            );
+                        }
                     }
-                    JobState::Running | JobState::Cancelling => return Ok(()),
-                    _ => return Err(SessionError::Cancelled),
+                },
+                JobState::Queued => {
+                    table.update(&self.id, |r| r.state = JobState::Running);
+                    break;
                 }
+                JobState::Running | JobState::Cancelling => return Ok(()),
+                _ => return Err(SessionError::Cancelled),
             }
         }
         self.shared.deliver();

@@ -241,6 +241,11 @@ fn listen(
     }
 }
 
+/// The listener's own cancel, polled while #325's admission holds the job.
+fn cancel_requested(listener: &Option<Arc<dyn ExportListener>>) -> impl Fn() -> bool + '_ {
+    move || listener.as_ref().is_some_and(|l| l.cancel_requested())
+}
+
 pub(crate) fn run_raster(
     job: &core::RasterExportJob,
     jobs: &core::JobRegistry,
@@ -248,11 +253,12 @@ pub(crate) fn run_raster(
     listener: Option<Arc<dyn ExportListener>>,
 ) -> Result<RasterExport, EngineError> {
     Ok(job
-        .run_registered(
+        .run_registered_unless_cancelled(
             jobs,
             core::JobRequest::default(),
             Path::new(&path),
             &mut listen(&listener),
+            &cancel_requested(&listener),
         )?
         .into_new()?
         .into())
@@ -265,11 +271,12 @@ pub(crate) fn run_svg(
     listener: Option<Arc<dyn ExportListener>>,
 ) -> Result<SvgExport, EngineError> {
     Ok(job
-        .run_registered(
+        .run_registered_unless_cancelled(
             jobs,
             core::JobRequest::default(),
             Path::new(&path),
             &mut listen(&listener),
+            &cancel_requested(&listener),
         )?
         .into_new()?
         .into())
@@ -294,6 +301,109 @@ impl Engine {
             current.clone_from(&root);
         }
         self.with_infallible(|s| s.set_job_journal_directory(root));
+    }
+}
+
+/// A job the admission hook is asked about (#325): what `carto_session`'s
+/// `JobSpec` says, without its cancel hook.
+///
+/// Only jobs that register through the registry reach the hook: exports,
+/// imports. Mirrored canvas terrain renders are inserted by the session's
+/// `reconcile_terrain_jobs` without `admit` (the render controller's own
+/// `WaitingForCapacity` scheduling decides when they run); the coordinator
+/// sees them only as `JobEvent`s (`kind == TerrainRender`) through the job
+/// observer and cancels them with `Engine.cancel_job`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct JobAdmissionRequest {
+    pub kind: JobKind,
+    pub operation_id: Option<String>,
+    pub idempotency_key: Option<String>,
+    pub label: String,
+    /// The job runs inside an engine call, under the engine lock: it must
+    /// get `Admit` or `Refuse` (the registry refuses a `Hold` of it).
+    pub inline: bool,
+}
+
+impl From<&core::JobSpec> for JobAdmissionRequest {
+    fn from(spec: &core::JobSpec) -> Self {
+        JobAdmissionRequest {
+            kind: spec.kind.into(),
+            operation_id: spec.operation_id.map(str::to_string),
+            idempotency_key: spec.request.idempotency_key.clone(),
+            label: spec.label.clone(),
+            inline: spec.inline,
+        }
+    }
+}
+
+/// The hook's answer; mirrors `carto_session::Admission`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum Admission {
+    Admit,
+    /// The registration fails with `JobRefused { reason }`.
+    Refuse {
+        reason: String,
+    },
+    /// Registered but kept `queued` until `Engine.release_job` (or a
+    /// cancel). Never for an inline job.
+    Hold,
+}
+
+impl From<Admission> for core::Admission {
+    fn from(admission: Admission) -> Self {
+        match admission {
+            Admission::Admit => core::Admission::Admit,
+            Admission::Refuse { reason } => core::Admission::Refuse { reason },
+            Admission::Hold => core::Admission::Hold,
+        }
+    }
+}
+
+/// #325's admission hook for Swift; see `Engine.set_job_admission`. The
+/// policy lives in the app's resource coordinator (CartoAgent), the single
+/// policy owner; the engine has none.
+#[uniffi::export(with_foreign)]
+pub trait JobAdmission: Send + Sync {
+    /// Under the registry lock, on the registering thread, possibly with the
+    /// engine lock held: decide from a snapshot, never call the engine.
+    /// `request.inline` must get Admit or Refuse (a Hold is refused by the
+    /// registry). `live` is the registry's live jobs in registration order.
+    fn admit(&self, request: JobAdmissionRequest, live: Vec<JobRecord>) -> Admission;
+}
+
+/// Adapts the Swift hook to the session's, like `Relay` for the observer.
+struct AdmissionRelay(Arc<dyn JobAdmission>);
+
+impl core::JobAdmission for AdmissionRelay {
+    fn admit(&self, spec: &core::JobSpec, live: &[core::JobRecord]) -> core::Admission {
+        self.0
+            .admit(spec.into(), live.iter().cloned().map(Into::into).collect())
+            .into()
+    }
+}
+
+pub(crate) fn admission_relay(
+    admission: Option<Arc<dyn JobAdmission>>,
+) -> Option<Arc<dyn core::JobAdmission>> {
+    admission.map(|a| Arc::new(AdmissionRelay(a)) as Arc<dyn core::JobAdmission>)
+}
+
+#[uniffi::export]
+impl Engine {
+    /// `None` admits every job. Kept across sessions like
+    /// `set_job_observer`: open, new and revert install it on the new
+    /// session's registry. Mirrored terrain renders never pass through it.
+    pub fn set_job_admission(&self, admission: Option<Arc<dyn JobAdmission>>) {
+        if let Ok(mut current) = self.job_admission.lock() {
+            current.clone_from(&admission);
+        }
+        self.with_infallible(|s| s.set_job_admission(admission_relay(admission)));
+    }
+
+    /// Let a held job start; `true` when it was held. No engine lock: the
+    /// registry alone, like `cancel_job` for an export.
+    pub fn release_job(&self, job_id: String) -> bool {
+        self.job_registry().release(&job_id)
     }
 }
 

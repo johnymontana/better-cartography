@@ -466,4 +466,8 @@ final class ExportProgressRelay: ExportListener {
         onProgress(done, total)
         return !isCancelled
     }
+
+    /// Polled while the resource coordinator (#325) holds the export queued, so
+    /// Cancel ends a held export at once instead of after its release.
+    func cancelRequested() -> Bool { isCancelled }
 }

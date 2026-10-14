@@ -526,6 +526,13 @@ pub trait ExportListener: Send + Sync {
     /// files it wrote are deleted and `run` fails with "the export was
     /// cancelled").
     fn progress(&self, done: u32, total: u32) -> bool;
+
+    /// Whether the listener's owner cancelled the export. Polled (about
+    /// every 5 ms, on the export's thread) only while #325's admission hook
+    /// holds the job queued, before any `progress`; `true` cancels the held
+    /// job through the job registry, so Cancel never waits for the release.
+    /// Must not call the engine.
+    fn cancel_requested(&self) -> bool;
 }
 
 /// An SVG export with its scene built, from `Engine.prepare_svg_export`.
@@ -638,6 +645,8 @@ pub struct Engine {
     change_observer: Mutex<Option<std::sync::Arc<dyn ChangeObserver>>>,
     /// What `set_job_observer` set; kept across sessions like `observer`.
     job_observer: Mutex<Option<std::sync::Arc<dyn JobObserver>>>,
+    /// What `set_job_admission` set; kept across sessions like `job_observer`.
+    job_admission: Mutex<Option<std::sync::Arc<dyn jobs::JobAdmission>>>,
     /// The current session's job registry, replaced with the session, so
     /// `cancel_job` and the export jobs reach it without the engine lock.
     jobs: jobs::CurrentRegistry,
@@ -671,6 +680,9 @@ impl Engine {
         }
         if let Ok(root) = self.job_journal_directory.lock() {
             session.set_job_journal_directory(root.clone());
+        }
+        if let Ok(admission) = self.job_admission.lock() {
+            session.set_job_admission(jobs::admission_relay(admission.clone()));
         }
         if let Ok(mut s) = self.session.lock() {
             // Revert reopens the same document: its revision moves on, with
@@ -822,6 +834,7 @@ impl Engine {
             observer: Mutex::new(None),
             change_observer: Mutex::new(None),
             job_observer: Mutex::new(None),
+            job_admission: Mutex::new(None),
             jobs: jobs::CurrentRegistry::new(jobs),
             outbox: Mutex::new(Outbox::default()),
             job_journal_directory: Mutex::new(None),
@@ -2903,6 +2916,9 @@ mod tests {
                 self.calls.fetch_add(1, Ordering::Relaxed);
                 done < self.cancel_after
             }
+            fn cancel_requested(&self) -> bool {
+                false
+            }
         }
         let dir = tempfile::tempdir().unwrap();
         let geojson = dir.path().join("square.geojson");
@@ -3205,6 +3221,9 @@ mod tests {
                         .recv_timeout(Duration::from_secs(10));
                 }
                 true
+            }
+            fn cancel_requested(&self) -> bool {
+                false
             }
         }
         let (reached_tx, reached_rx) = mpsc::channel();

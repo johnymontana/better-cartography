@@ -599,6 +599,48 @@ endpoint.
   job runs leaves that job's earlier events under the old document id, where they read
   `unknown_effect` once the old journal is closed.
 
+**Amended 2026-10-14 (#325):** the admission hook reaches Swift, and its policy lives in
+the app's resource coordinator (CartoAgent `Coordination/`), the single policy owner (M6
+#70 extends it; the engine keeps none).
+
+- FFI (`carto-ffi/src/jobs.rs`, appended): `JobAdmissionRequest {kind, operation_id,
+  idempotency_key, label, inline}` (`JobSpec` without its cancel hook), `Admission ::
+  Admit | Refuse {reason} | Hold` (mirrors `carto_session::Admission`), the foreign
+  callback trait `JobAdmission::admit(request, live: Vec<JobRecord>) -> Admission`
+  (adapted by `AdmissionRelay`, as `Relay` adapts `JobObserver`), `Engine.set_job_admission(
+  Option<JobAdmission>)` (kept across sessions like `set_job_observer`: `replace_session`
+  re-installs it on open, new and revert) and `Engine.release_job(job_id) -> bool`
+  (registry only, no engine lock; `true` when the job was held). Swift:
+  `setJobAdmission(admission:)`, `releaseJob(jobId:)`. Both exports are EXCLUDED plumbing
+  in the manifest completeness check, like `Session.set_job_admission`.
+- `admit` runs under the registry lock on the registering thread, possibly with the engine
+  lock held: it decides from a snapshot and never calls the engine. An inline job gets
+  `Admit` or `Refuse` only (the registry still refuses a `Hold` of it).
+- Mirrored terrain renders never pass through `admit`: `reconcile_terrain_jobs` inserts
+  them without it, and the render controller's own `WaitingForCapacity`/`capacity_epoch`
+  scheduling and `process_terrain_budget` ledger (engine-internal, unchanged) decide when
+  they run. The coordinator records them as live jobs (`kind: terrain_render`) and counts
+  the running ones: at warning pressure a running render holds new exports and imports.
+  No rule holds, refuses or cancels a render, and nothing reserves `.terrainRender` or
+  `.kvCache` yet. The reservation interface exists; its declaring call sites belong to #329 (KV cache
+  per generation) and M6 #70 (renderer, terrain and database budgets). A caller that must
+  stop a render uses `EngineJobBridge.cancel(jobID:)` (`Engine.cancel_job`).
+- A held job is never out of reach of its Cancel: the UI's cancels are not the
+  registry's, so the held runner polls its own one while it waits
+  (`JobHandle::start_unless_cancelled`, every 5 ms, without the registry lock) and a
+  `true` cancels the queued job through the registry. The probe is the new
+  `ExportListener.cancel_requested()` for SVG/raster exports (`run_registered_unless_cancelled`)
+  and the `TerrainReadControl` token for map exports (`MapExportControl.cancel`) and
+  terrain imports (`TerrainOperationControl.cancel`). `release_job` answers `false` for a
+  job cancelled while held.
+- Policy (Swift `AdmissionDecider`), process-wide (one coordinator for every open
+  document): critical pressure refuses every job; warning pressure holds an export or
+  import while another export or import is in flight (admitted or released and not ended)
+  or a terrain render runs, in any engine; otherwise admit. The coordinator releases held
+  jobs (`release_job`), oldest first across engines, one at a time at warning once nothing
+  heavy is in flight, all of them when pressure returns to normal, none at critical. A
+  bridge's detach releases the jobs still held for its engine.
+
 ### Registry ownership and `invoke`
 
 The registry and the dispatcher are Rust-owned, in `carto-session`, so that `cargo

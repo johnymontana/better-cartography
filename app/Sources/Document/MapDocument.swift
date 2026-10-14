@@ -28,6 +28,9 @@ final class MapDocument: DraftAwareDocument {
     /// Only one clipboard render at a time; closing the document discards
     /// its result even if the engine is still finishing the render.
     private var copySVGTask: Task<Void, Never>?
+    /// This engine's connection to the process's resource coordinator (#325): job
+    /// admission and job events. Detached on close.
+    @MainActor private var jobBridge: EngineJobBridge?
     nonisolated override var fileURL: URL? {
         get { super.fileURL }
         set {
@@ -60,6 +63,7 @@ final class MapDocument: DraftAwareDocument {
         state.refresh(from: engine)
         hostContextSync.start()
         addWindowController(MapWindowController(document: self))
+        if jobBridge == nil { jobBridge = AgentResources.coordinator.attach(to: engine) }
         #if DEBUG
         ProviderProbe.runIfRequested(engine: engine)
         #endif
@@ -75,6 +79,8 @@ final class MapDocument: DraftAwareDocument {
         try? engine.closeTerrainAuthoring()
         copySVGTask?.cancel()
         hostContextSync.stop()
+        jobBridge?.detach()
+        jobBridge = nil
         super.close()
     }
 

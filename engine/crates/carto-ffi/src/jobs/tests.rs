@@ -50,6 +50,10 @@ impl ExportListener for Gated {
         }
         true
     }
+
+    fn cancel_requested(&self) -> bool {
+        false
+    }
 }
 
 fn engine_with_square(dir: &std::path::Path) -> Arc<Engine> {
@@ -337,4 +341,276 @@ fn engine_job_list_includes_journaled_jobs_of_another_engine() {
     assert_eq!(record.outputs[0].path, path.to_string_lossy());
     assert_eq!(b.job_list().len(), 1);
     assert!(!b.cancel_job(id).unwrap(), "already finished");
+}
+
+/// A Swift-style admission hook (#325): decides from its own state, never
+/// calls the engine, and records what it was asked.
+struct Policy {
+    answer: Mutex<Admission>,
+    asked: Mutex<Vec<(JobAdmissionRequest, usize)>>,
+}
+
+impl Policy {
+    fn new(answer: Admission) -> Arc<Self> {
+        Arc::new(Policy {
+            answer: Mutex::new(answer),
+            asked: Mutex::new(Vec::new()),
+        })
+    }
+}
+
+impl JobAdmission for Policy {
+    fn admit(&self, request: JobAdmissionRequest, live: Vec<JobRecord>) -> Admission {
+        self.asked.lock().unwrap().push((request, live.len()));
+        self.answer.lock().unwrap().clone()
+    }
+}
+
+#[test]
+fn admission_hook_holds_an_export_until_release_job() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine_with_square(dir.path());
+    let policy = Policy::new(Admission::Hold);
+    engine.set_job_admission(Some(policy.clone()));
+    let path = dir.path().join("held.png");
+    let job = engine.prepare_raster_export(tall_png()).unwrap();
+    let (done_tx, outcome) = mpsc::channel();
+    let target = path.to_string_lossy().into_owned();
+    std::thread::spawn(move || {
+        let _ = done_tx.send(job.run(target, None));
+    });
+    // The export registers and stays queued while held.
+    let held = (0..500)
+        .find_map(|_| {
+            let found = engine.job_list().into_iter().next();
+            if found.is_none() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            found
+        })
+        .expect("the export registers");
+    assert_eq!(held.state, JobState::Queued);
+    assert!(
+        outcome.recv_timeout(Duration::from_millis(200)).is_err(),
+        "a held export does not run"
+    );
+    assert_eq!(
+        engine.job_record(held.id.clone()).unwrap().state,
+        JobState::Queued
+    );
+    {
+        let asked = policy.asked.lock().unwrap();
+        assert_eq!(asked.len(), 1);
+        let (request, live) = &asked[0];
+        assert_eq!(request.kind, JobKind::Export);
+        assert_eq!(request.operation_id.as_deref(), Some("export.raster.run"));
+        assert_eq!(request.label, "Export held.png");
+        assert!(!request.inline);
+        assert_eq!(*live, 0);
+    }
+    assert!(engine.release_job(held.id.clone()));
+    assert!(!engine.release_job(held.id.clone()), "released once");
+    assert!(!engine.release_job("not-a-job".into()));
+    outcome
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the released export ends")
+        .expect("the released export completes");
+    assert_eq!(
+        engine.job_record(held.id).unwrap().state,
+        JobState::Completed
+    );
+    assert!(path.exists());
+}
+
+#[test]
+fn admission_hook_refuses_and_an_inline_hold_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine_with_square(dir.path());
+    let policy = Policy::new(Admission::Refuse {
+        reason: "memory pressure critical".into(),
+    });
+    engine.set_job_admission(Some(policy.clone()));
+    let out = dir.path().join("refused.png");
+    let refused = engine
+        .prepare_raster_export(tall_png())
+        .unwrap()
+        .run(out.to_string_lossy().into(), None);
+    let message = format!("{:?}", refused.expect_err("refused"));
+    assert!(message.contains("memory pressure critical"), "{message}");
+    assert!(
+        engine.job_list().is_empty(),
+        "a refused job is not recorded"
+    );
+    assert!(!out.exists());
+    // An inline job (it runs under the engine lock) cannot wait: the
+    // registry refuses a Hold of it rather than block.
+    *policy.answer.lock().unwrap() = Admission::Hold;
+    let inline = engine.job_registry().register(
+        core::JobSpec::import("data.import.raster", core::JobRequest::default()).run_inline(),
+    );
+    match inline {
+        Err(core::SessionError::JobRefused { reason }) => {
+            assert!(reason.contains("inline"), "{reason}")
+        }
+        Err(other) => panic!("{other:?}"),
+        Ok(_) => panic!("an inline hold must be refused"),
+    }
+    let asked = policy.asked.lock().unwrap();
+    let (last, _) = asked.last().unwrap();
+    assert!(last.inline);
+    assert_eq!(last.kind, JobKind::Import);
+}
+
+#[test]
+fn admission_hook_survives_session_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine_with_square(dir.path());
+    let policy = Policy::new(Admission::Admit);
+    engine.set_job_admission(Some(policy.clone()));
+    engine.new_project("Second".into());
+    let square = dir.path().join("square.geojson");
+    engine
+        .import_vector(square.to_string_lossy().into(), None)
+        .unwrap();
+    let out = dir.path().join("second.png");
+    engine
+        .prepare_raster_export(tall_png())
+        .unwrap()
+        .run(out.to_string_lossy().into(), None)
+        .unwrap();
+    assert_eq!(
+        policy.asked.lock().unwrap().len(),
+        1,
+        "the new session asks"
+    );
+    engine.set_job_admission(None);
+    engine
+        .prepare_raster_export(tall_png())
+        .unwrap()
+        .run(out.to_string_lossy().into(), None)
+        .unwrap();
+    assert_eq!(
+        policy.asked.lock().unwrap().len(),
+        1,
+        "None admits without asking"
+    );
+}
+
+/// The export sheet's listener (`ExportProgressRelay`): Cancel sets a flag
+/// that `progress` and `cancel_requested` read.
+#[derive(Default)]
+struct Relay {
+    cancelled: std::sync::atomic::AtomicBool,
+    progressed: std::sync::atomic::AtomicBool,
+}
+
+impl ExportListener for Relay {
+    fn progress(&self, _done: u32, _total: u32) -> bool {
+        self.progressed
+            .store(true, std::sync::atomic::Ordering::Release);
+        !self.cancel_requested()
+    }
+
+    fn cancel_requested(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+fn first_job(engine: &Engine) -> JobRecord {
+    (0..500)
+        .find_map(|_| {
+            let found = engine.job_list().into_iter().next();
+            if found.is_none() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            found
+        })
+        .expect("the export registers")
+}
+
+/// A job #325 holds is cancelled by the same cancel the UI sends (the
+/// listener's flag for an SVG or raster export), at once: no release, no
+/// file, `queued → cancelled`.
+#[test]
+fn a_held_export_is_cancelled_through_its_listener() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine_with_square(dir.path());
+    let recorder = Arc::new(Recorder::default());
+    engine.set_job_observer(Some(recorder.clone()));
+    engine.set_job_admission(Some(Policy::new(Admission::Hold)));
+    let path = dir.path().join("held.png");
+    let job = engine.prepare_raster_export(tall_png()).unwrap();
+    let relay = Arc::new(Relay::default());
+    let listener: Arc<dyn ExportListener> = relay.clone();
+    let (done_tx, outcome) = mpsc::channel();
+    let target = path.to_string_lossy().into_owned();
+    std::thread::spawn(move || {
+        let _ = done_tx.send(job.run(target, Some(listener)));
+    });
+    let held = first_job(&engine);
+    assert_eq!(held.state, JobState::Queued);
+    assert!(outcome.recv_timeout(Duration::from_millis(100)).is_err());
+    relay
+        .cancelled
+        .store(true, std::sync::atomic::Ordering::Release);
+    let result = outcome
+        .recv_timeout(Duration::from_secs(2))
+        .expect("cancel does not wait for a release");
+    assert!(result.is_err(), "cancelled");
+    assert!(!path.exists());
+    assert!(!relay.progressed.load(std::sync::atomic::Ordering::Acquire));
+    let record = engine.job_record(held.id.clone()).unwrap();
+    assert_eq!(record.state, JobState::Cancelled);
+    assert!(record.cancel_requested);
+    assert_eq!(
+        recorder.states(&held.id),
+        [JobState::Queued, JobState::Cancelled]
+    );
+    assert!(!engine.release_job(held.id), "no longer held");
+}
+
+/// The same for a map export, whose Cancel is `MapExportControl.cancel`
+/// (a terrain import's `TerrainOperationControl.cancel` works the same
+/// way): `prepare_captured_map_export` ends as cancelled while held.
+#[test]
+fn a_held_map_export_is_cancelled_through_its_control() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine_with_square(dir.path());
+    let recorder = Arc::new(Recorder::default());
+    engine.set_job_observer(Some(recorder.clone()));
+    let policy = Policy::new(Admission::Hold);
+    engine.set_job_admission(Some(policy.clone()));
+    let control = crate::MapExportControl::new().unwrap();
+    let capture = engine
+        .capture_map_raster_export(tall_png(), None, control.clone())
+        .unwrap();
+    let id = capture.job_id();
+    assert_eq!(policy.asked.lock().unwrap().len(), 1);
+    let (done_tx, outcome) = mpsc::channel();
+    let preparer = engine.clone();
+    std::thread::spawn(move || {
+        let _ = done_tx.send(preparer.prepare_captured_map_export(capture).map(|_| ()));
+    });
+    assert!(
+        outcome.recv_timeout(Duration::from_millis(100)).is_err(),
+        "a held map export does not prepare"
+    );
+    assert_eq!(
+        engine.job_record(id.clone()).unwrap().state,
+        JobState::Queued
+    );
+    control.cancel();
+    let result = outcome
+        .recv_timeout(Duration::from_secs(2))
+        .expect("cancel does not wait for a release");
+    let message = format!("{:?}", result.expect_err("cancelled"));
+    assert!(message.to_lowercase().contains("cancel"), "{message}");
+    assert_eq!(
+        engine.job_record(id.clone()).unwrap().state,
+        JobState::Cancelled
+    );
+    assert_eq!(
+        recorder.states(&id),
+        [JobState::Queued, JobState::Cancelled]
+    );
 }
