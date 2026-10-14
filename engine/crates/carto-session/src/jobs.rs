@@ -1696,6 +1696,18 @@ impl JobHandle {
         self.shared.deliver();
     }
 
+    pub(crate) fn record_native_callback(
+        &self,
+        binding: serde_json::Value,
+        result: Option<serde_json::Value>,
+    ) {
+        self.shared.lock().advance(&self.id, |record| {
+            record.result =
+                Some(serde_json::json!({"native_binding":binding,"native_callback":result}));
+        });
+        self.shared.deliver();
+    }
+
     /// Bounded in-memory issuance mark. The owner sets this under its commit
     /// permit, then records the evidence outside that permit before any I/O.
     pub(crate) fn mark_external_issued(&self) {

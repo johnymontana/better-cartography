@@ -9,6 +9,7 @@ pub(super) struct NativeSaveCheckpoint {
     issued: Arc<AtomicBool>,
     binding: serde_json::Value,
     destination: std::path::PathBuf,
+    completed: std::sync::OnceLock<Outcome>,
 }
 impl NativeSaveCheckpoint {
     pub(super) fn mark_issued(&self) {
@@ -44,16 +45,39 @@ impl AgentNativeEffectProof {
             };
         };
         let issued = self.state.issued.load(Ordering::Acquire);
+        let verified = result.as_ref().is_some_and(|result| {
+            let document = result
+                .get("document_id")
+                .and_then(serde_json::Value::as_str);
+            let written = result
+                .get("written_revision")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|v| v.parse::<u64>().ok());
+            let ordinary = document == Some(self.control.document_id())
+                && written == Some(self.version.revision);
+            let fork = self.state.operation_id == "host.document.save_as"
+                && document.is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+                && written == self.version.revision.checked_add(1);
+            self.state.applied.load(Ordering::Acquire)
+                && result.get("saved").and_then(serde_json::Value::as_bool) == Some(true)
+                && result
+                    .get("path")
+                    .and_then(serde_json::Value::as_str)
+                    .map(std::path::Path::new)
+                    == Some(checkpoint.destination.as_path())
+                && (ordinary || fork)
+        });
+        job.record_native_callback(checkpoint.binding.clone(), result.clone());
         let outputs = vec![crate::JobOutput {
             path: checkpoint.destination.clone(),
-            published: issued && result.is_some(),
+            published: issued && verified,
         }];
-        if let Some(result) = result.filter(|_| issued) {
+        if let Some(result) = result.filter(|_| issued && verified) {
             let written = result
                 .get("written_revision")
                 .and_then(serde_json::Value::as_str)
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(self.version.revision);
+                .expect("verified actual native revision");
             let outcome = Outcome::Success {
                 revision: written,
                 result,
@@ -61,13 +85,21 @@ impl AgentNativeEffectProof {
             };
             let value =
                 serde_json::json!({"native_binding":checkpoint.binding,"native_outcome":outcome});
+            let _ = checkpoint.completed.set(outcome.clone());
             let _ = job.finish(Ok(()), outputs, Some(value));
             outcome
         } else if issued {
             let message=diagnostic.unwrap_or_else(||"Issued native save has no verified successful callback; inspect its target before using another operation key".into());
-            job.finish_unknown(message.clone(), outputs, None);
-            Outcome::Failed { message }
+            let outcome = Outcome::Failed {
+                message: message.clone(),
+            };
+            let _ = checkpoint.completed.set(outcome.clone());
+            job.finish_unknown(message, outputs, None);
+            outcome
         } else {
+            let _ = checkpoint
+                .completed
+                .set(Outcome::Cancelled { job_id: None });
             let _ = job.finish::<()>(
                 Err(SessionError::Cancelled),
                 Vec::new(),
@@ -241,7 +273,13 @@ impl Session {
         let binding = serde_json::json!({"document_id":control.document_id,"revision":proof.version.revision,"request":serde_json::from_str::<serde_json::Value>(&proof.state.request).expect("normalized native request"),"destination":destination});
         if let Some(checkpoint) = proof.state.checkpoint.get() {
             return if checkpoint.binding == binding {
-                NativeSaveEffectPreparation::Prepared(proof)
+                if let Some(outcome) = checkpoint.completed.get() {
+                    NativeSaveEffectPreparation::Existing(outcome.clone())
+                } else if proof.state.issued.load(Ordering::Acquire) {
+                    NativeSaveEffectPreparation::Existing(Outcome::Failed{message:"Native save checkpoint is already issued; await/inspect its actual callback before any new operation".into()})
+                } else {
+                    NativeSaveEffectPreparation::Prepared(proof)
+                }
             } else {
                 NativeSaveEffectPreparation::Existing(Outcome::Denied {
                     reason_code: "host.native_checkpoint_binding_mismatch".into(),
@@ -334,6 +372,7 @@ impl Session {
             job: Mutex::new(Some(job)),
             binding,
             destination: destination.to_path_buf(),
+            completed: std::sync::OnceLock::new(),
         });
         let _ = proof.state.checkpoint.set(checkpoint);
         NativeSaveEffectPreparation::Prepared(proof)
@@ -873,7 +912,17 @@ mod tests {
         assert_eq!(session.jobs.list()[0].state, crate::JobState::Running);
         assert_eq!(proof.claim(), NativeEffectAdmission::Issued);
         control.stop();
-        let actual = json!({"saved":true,"path":output,"document_id":session.document_id(),"written_revision":session.revision().to_string()});
+        let contents = session
+            .complete_package_write(
+                session
+                    .snapshot_package_write_for_native_effect(&proof)
+                    .unwrap()
+                    .prepare()
+                    .unwrap(),
+            )
+            .unwrap();
+        contents.write_contents(&output, None).unwrap();
+        let actual = json!({"saved":true,"path":output,"document_id":contents.project().document_id,"written_revision":contents.project().revision.to_string()});
         assert!(
             matches!(proof.finish_native_save(Some(actual.clone()),None),Outcome::Success{result,..} if result==actual)
         );

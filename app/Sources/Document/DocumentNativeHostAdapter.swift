@@ -277,7 +277,8 @@ final class DocumentNativeHostAdapter {
         }
         switch actual {
         case .completed(let result,_):
-            _ = await issuance.finishSave(result:result,diagnostic:nil)
+            let evidence = await issuance.finishSave(result:result,diagnostic:nil)
+            guard case .success = Outcome.decode(evidence) else { return .engineOutcome(evidence) }
             return actual
         case .failed(let message): return .engineOutcome(await issuance.finishSave(result:nil,diagnostic:message))
         case .denied(let reason): return .engineOutcome(await issuance.finishSave(result:nil,diagnostic:reason))

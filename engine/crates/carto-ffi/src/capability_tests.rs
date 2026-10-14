@@ -114,7 +114,10 @@ fn ffi_exports() -> BTreeSet<String> {
 /// Exports that are app plumbing rather than a user operation, with the
 /// reason; every other export needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
-    ("NativeEffectProof.finish_native_save", "#579 actual NSDocument checkpoint callback reconciliation off-main, no model callable authority; ADR0013"),
+    (
+        "NativeEffectProof.finish_native_save",
+        "#579 actual NSDocument checkpoint callback reconciliation off-main, no model callable authority; ADR0013",
+    ),
     (
         "AgentRunControl.cancel_job",
         "#44 host cleanup selects only this run's captured registry/job identity; no model-selected owner; ADR0013",
