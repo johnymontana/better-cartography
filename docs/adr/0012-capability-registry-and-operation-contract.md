@@ -599,6 +599,33 @@ endpoint.
   job runs leaves that job's earlier events under the old document id, where they read
   `unknown_effect` once the old journal is closed.
 
+**Amended 2026-10-14 (#325):** the admission hook reaches Swift, and its policy lives in
+the app's resource coordinator (CartoAgent `Coordination/`), the single policy owner (M6
+#70 extends it; the engine keeps none).
+
+- FFI (`carto-ffi/src/jobs.rs`, appended): `JobAdmissionRequest {kind, operation_id,
+  idempotency_key, label, inline}` (`JobSpec` without its cancel hook), `Admission ::
+  Admit | Refuse {reason} | Hold` (mirrors `carto_session::Admission`), the foreign
+  callback trait `JobAdmission::admit(request, live: Vec<JobRecord>) -> Admission`
+  (adapted by `AdmissionRelay`, as `Relay` adapts `JobObserver`), `Engine.set_job_admission(
+  Option<JobAdmission>)` (kept across sessions like `set_job_observer`: `replace_session`
+  re-installs it on open, new and revert) and `Engine.release_job(job_id) -> bool`
+  (registry only, no engine lock; `true` when the job was held). Swift:
+  `setJobAdmission(admission:)`, `releaseJob(jobId:)`. Both exports are EXCLUDED plumbing
+  in the manifest completeness check, like `Session.set_job_admission`.
+- `admit` runs under the registry lock on the registering thread, possibly with the engine
+  lock held: it decides from a snapshot and never calls the engine. An inline job gets
+  `Admit` or `Refuse` only (the registry still refuses a `Hold` of it).
+- Mirrored terrain renders never pass through `admit`: `reconcile_terrain_jobs` inserts
+  them without it, and the render controller's own `WaitingForCapacity`/`capacity_epoch`
+  scheduling and `process_terrain_budget` ledger (engine-internal, unchanged) decide when
+  they run. The coordinator sees them as job events (`kind: terrain_render`) and cancels
+  them only through `Engine.cancel_job`.
+- Policy (Swift `AdmissionDecider`): critical pressure refuses every job; warning pressure
+  holds an export or import while another runs; otherwise admit. The coordinator releases
+  held jobs (`release_job`) when the running export or import ends (one at a time at
+  warning) or all of them when pressure returns to normal; none at critical.
+
 ### Registry ownership and `invoke`
 
 The registry and the dispatcher are Rust-owned, in `carto-session`, so that `cargo

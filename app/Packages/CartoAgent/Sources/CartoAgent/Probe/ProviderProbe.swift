@@ -45,6 +45,8 @@ public enum ProviderProbe {
     static let instructions = "You help edit a map in Better Cartography. Use the tools to look at the map before answering."
 
     static func run(which: String, prepare: Bool, engine: Engine) async {
+        // #325: the resource coordinator's probe (Probe/CoordinatorProbe.swift).
+        if which == "coordinator" { await CoordinatorProbe.run(engine: engine); return }
         guard let log = try? ProbeLog() else { return }
         log.record(ProbeEntry(provider: host, event: "probe.start", detail: hostDetail().merging(["selection": which, "prepare": String(prepare)]) { $1 }))
         log.record(loopbackProbe())
