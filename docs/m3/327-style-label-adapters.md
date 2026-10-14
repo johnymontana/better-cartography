@@ -200,3 +200,16 @@ Takeover verification on macOS 27.0.1, main base `8cc37c1`:
 - Independent correctness review of this correction found no blocking issue.
 - Exact-merge local CI and native/human acceptance remain separate orchestrator
   gates; no new native acceptance is asserted here.
+
+Integration with the first train, base `3dfa909e` (tree
+`46ba925f5d27765d3d0435be83c165144cdf9842`): both style and Terrain v1 handlers,
+step rows/preparers, value paths and ADR amendments are retained. Compensation
+iterates every inverse pair: terrain uses its exact pipeline/nullable-scale restore,
+while other steps use their ordinary preparer. Existing terrain inverse regressions
+now inspect their single pair in the inverse vector. The new mixed terrain/style/
+bulk-label regression passed and proves one compensation transaction restores all
+three values, including both actual imported feature overrides.
+
+Final integrated verification: formatting, strict workspace Clippy, core schemas
+and capability/schema checks passed; `CARTO_REQUIRE_GPU=1 cargo test --workspace`
+completed with 1651 passed, 0 failed, 8 existing ignored (including doctests). No new native/human acceptance is claimed.

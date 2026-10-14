@@ -3349,4 +3349,75 @@ mod tests {
         );
         assert!(s.change_set("op-ro").is_none());
     }
+
+    /// Integration of the terrain inverse and the multi-command label inverse:
+    /// both restoration paths run in the same compensation transaction.
+    #[test]
+    fn mixed_terrain_style_and_bulk_label_steps_revert_together() {
+        let (_terrain_dir, mut s, terrain_id) = crate::terrain::test_support::terrain_session();
+        let vector_dir = tempfile::tempdir().unwrap();
+        let source = vector_dir.path().join("two-points.geojson");
+        std::fs::write(&source, r#"{"type":"FeatureCollection","features":[
+            {"type":"Feature","properties":{"name":"a"},"geometry":{"type":"Point","coordinates":[0,0]}},
+            {"type":"Feature","properties":{"name":"b"},"geometry":{"type":"Point","coordinates":[1,0]}}
+        ]}"#).unwrap();
+        let vector_id = s.import_vector(&source, None).unwrap().id;
+        for feature_id in [0, 1] {
+            s.set_label_override(
+                &vector_id,
+                feature_id,
+                LabelOverride {
+                    position: Some([feature_id as f64, 0.5]),
+                    ..LabelOverride::default()
+                },
+            )
+            .unwrap();
+        }
+        let terrain_before = current_value(
+            &s,
+            StepTarget::Layer(s.existing_layer(&terrain_id).unwrap()),
+            "/terrain",
+        )
+        .unwrap();
+        let style_before = s.style_json(&vector_id).unwrap();
+        let labels_before = s.label_overrides(&vector_id).unwrap();
+        let scale = terrain_before["map_scale_denominator"].as_f64().unwrap() * 2.0;
+        s.begin_change_set(spec(
+            "mixed-inverses",
+            "Restyle and generalize",
+            vec![
+                (
+                    "terrain.scale.set",
+                    json!({"layer_id": terrain_id, "map_scale_denominator": scale}),
+                ),
+                (
+                    "style.simple.set",
+                    json!({"layer_id": vector_id, "width": 3.0}),
+                ),
+                (
+                    "label.layer_overrides.remove",
+                    json!({"layer_id": vector_id}),
+                ),
+            ],
+        ))
+        .unwrap();
+        s.commit_change_set("mixed-inverses").unwrap();
+        assert!(s.label_overrides(&vector_id).unwrap().is_empty());
+        assert_ne!(s.style_json(&vector_id).unwrap(), style_before);
+        let revision = s.revision();
+        let reverted = s.revert_change_set("mixed-inverses").unwrap();
+        assert!(matches!(reverted, ChangeSetOutcome::Committed(_)));
+        assert_eq!(s.revision(), revision + 1, "one compensation transaction");
+        assert_eq!(s.style_json(&vector_id).unwrap(), style_before);
+        assert_eq!(s.label_overrides(&vector_id).unwrap(), labels_before);
+        assert_eq!(
+            current_value(
+                &s,
+                StepTarget::Layer(s.existing_layer(&terrain_id).unwrap()),
+                "/terrain"
+            )
+            .unwrap(),
+            terrain_before
+        );
+    }
 }
