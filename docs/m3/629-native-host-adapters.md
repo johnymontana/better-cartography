@@ -31,14 +31,17 @@ now throws on busy replacement; callers observe refusal instead of silently losi
 work. A specified initial CRS uses the ordinary CRS command, matching the CLI's
 new-project setup, and can be undone in the fresh session until a reload.
 
-`Engine.invoke_agent` and `invoke_agent_request` set Agent origin, invoke and queue
+`Engine.invoke_agent_for_document` and `invoke_agent_request_for_document` check
+the immutable runner document UUID, set Agent origin, invoke and queue
 committed events under one engine lock, then restore the previous origin before
-releasing it. No model argument selects an origin. Reversible project mutations
+releasing it. A same-revision replacement cannot redirect an action or stage its
+approval in another document. Native preparation and native selection publication
+use the same atomic UUID/revision boundary. No model argument selects an origin. Reversible project mutations
 still use the existing command/Undo implementation.
 
 ## Native boundary
 
-`Session.prepare_native_host_request` shares Rust registry/schema and policy
+`Session.prepare_native_host_request_for_document` shares Rust registry/schema and policy
 validation, resolves one `capability.registry.run` wrapper, validates both revision
 checks and produces a private native preparation receipt. It executes no native
 operation and grants no consent. Selection preparation pins one current explicit
@@ -75,7 +78,9 @@ without retargeting or a blind retry.
 Save and Save As use NSDocument's existing atomic/background writer. The callback
 returns its immutable written UUID/revision receipt, distinct from the later live
 engine state. `written_revision` is decimal text in the native result so every u64
-remains exact; the ordinary outcome's current revision remains a typed u64. Import
+remains exact; the ordinary outcome revision remains a typed u64 and uses the
+actual written revision for saves. A late callback cannot borrow a replacement
+document's revision. Import
 children retain exact picker-selected paths and stable per-file keys, ordinary
 policy approval and Agent origin. Partial import results identify every actual
 outcome and preserve earlier effects. Copy SVG rechecks target/revision before
@@ -84,13 +89,14 @@ void responder-chain selector.
 
 ## Verification and remaining gates
 
-Focused Rust verification on the draft: atomic origin 2 passed, lifecycle 1 passed,
-native preparation 1 passed, FFI jobs 10 passed. Selection, new Swift/router/native
-app tests and the final delta remain unverified while CI11 measurements hold builds.
-Mandatory workspace/Clippy/schema/bindings/app checks and exact merge local CI are
-required before merge. #329 async continuation/conformance integration and the
-running-app computer-use checks remain open. No real-model/hardware/human acceptance
-is inferred from deterministic tests.
+Focused checks passed on the draft: the original two attribution tests, lifecycle
+and native preparation, ten FFI job tests, and the new atomic UUID barrier regression.
+The first native Xcode receipt confirms eleven real tests passed (seven router and
+four concrete MapDocument tests), none skipped. Final bound-method bindings, new
+Stop/callback regressions, mandatory workspace/Clippy/schema checks and full app
+checks remain pending. Exact merge local CI is required before merge. #329 async
+continuation/conformance integration and running-app computer-use checks remain open.
+No real-model/hardware/human acceptance is inferred from deterministic tests.
 
 ## Running-app check steps
 

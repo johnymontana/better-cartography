@@ -393,7 +393,8 @@ struct DocumentPackageIOTests {
         var commits = 0
         draft.set(in: document.pendingEdits, phase: .text) {
             commits += 1
-            try document.engine.newProject(name: "Pending autosave draft")
+            do { try document.engine.newProject(name: "Pending autosave draft") }
+            catch { Issue.record("The quiescent draft fixture refused replacement: \(error)") }
             document.markDocumentNonUndoableChange()
         }
         // Drafts must participate in Quit/autosave discovery before they have
@@ -899,7 +900,8 @@ struct DocumentPackageIOTests {
         var commits = 0
         draft.set(in: document.pendingEdits, phase: .text) {
             commits += 1
-            try document.engine.newProject(name: "Draft saved before close approval")
+            do { try document.engine.newProject(name: "Draft saved before close approval") }
+            catch { Issue.record("The quiescent draft fixture refused replacement: \(error)") }
             document.markDocumentNonUndoableChange()
         }
         #expect(document.hasUnautosavedChanges)
@@ -944,7 +946,8 @@ struct DocumentPackageIOTests {
         var commits = 0
         draft.set(in: document.pendingEdits, phase: .style) {
             commits += 1
-            try document.engine.newProject(name: "Pending duplicate draft")
+            do { try document.engine.newProject(name: "Pending duplicate draft") }
+            catch { Issue.record("The quiescent draft fixture refused replacement: \(error)") }
             document.markDocumentNonUndoableChange()
         }
         let terrain = PendingTerrainEdit()
@@ -988,7 +991,8 @@ struct DocumentPackageIOTests {
         var commits = 0
         draft.set(in: document.pendingEdits, phase: .text) {
             commits += 1
-            try document.engine.newProject(name: "Stale draft must not return")
+            do { try document.engine.newProject(name: "Stale draft must not return") }
+            catch { Issue.record("The quiescent draft fixture refused replacement: \(error)") }
             document.markDocumentNonUndoableChange()
         }
         try document.revert(toContentsOf: package, ofType: type)

@@ -363,6 +363,18 @@ impl Session {
         self.dispatch(request, Registry::PRODUCTION).0
     }
 
+    /// Native caller binding. The engine holds its session lock across this
+    /// identity check and dispatch; a revision alone cannot identify a document.
+    pub fn invoke_for_document(&mut self, document_id: &str, request: InvokeRequest) -> Outcome {
+        if document_id != self.document_id().to_string() {
+            return Outcome::Denied {
+                reason_code: "host.document_closed_or_replaced".into(),
+                scope: request.operation_id,
+            };
+        }
+        self.invoke(request)
+    }
+
     /// [`invoke`](Self::invoke) through `registry`, also returning the
     /// arguments the handler read (for conformance).
     pub(crate) fn dispatch(

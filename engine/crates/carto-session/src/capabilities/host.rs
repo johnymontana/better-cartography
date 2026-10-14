@@ -24,7 +24,11 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "NSDocumentController.newDocument"],
+            native: &[
+                "DocumentNativeHostAdapter",
+                "NativeHostRouter",
+                "NSDocumentController.newDocument",
+            ],
         },
     },
     Capability {
@@ -48,7 +52,11 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "NSDocumentController.openDocument"],
+            native: &[
+                "DocumentNativeHostAdapter",
+                "NativeHostRouter",
+                "NSDocumentController.openDocument",
+            ],
         },
     },
     Capability {
@@ -72,7 +80,11 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "NSDocument.save"],
+            native: &[
+                "DocumentNativeHostAdapter",
+                "NativeHostRouter",
+                "NSDocument.save",
+            ],
         },
     },
     Capability {
@@ -113,7 +125,13 @@ pub(super) const ROWS: &[Capability] = &[
                 "Engine.fork_document_identity",
             ],
             cli: &[],
-            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "NSDocument.saveAs", "DocumentIdentitySaves", "MapDocument"],
+            native: &[
+                "DocumentNativeHostAdapter",
+                "NativeHostRouter",
+                "NSDocument.saveAs",
+                "DocumentIdentitySaves",
+                "MapDocument",
+            ],
         },
     },
     Capability {
@@ -137,7 +155,11 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "NSDocument.revertToSaved"],
+            native: &[
+                "DocumentNativeHostAdapter",
+                "NativeHostRouter",
+                "NSDocument.revertToSaved",
+            ],
         },
     },
     Capability {
@@ -161,7 +183,11 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "NSWindow.performClose"],
+            native: &[
+                "DocumentNativeHostAdapter",
+                "NativeHostRouter",
+                "NSWindow.performClose",
+            ],
         },
     },
     Capability {
@@ -185,7 +211,11 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "MapDocument.importData"],
+            native: &[
+                "DocumentNativeHostAdapter",
+                "NativeHostRouter",
+                "MapDocument.importData",
+            ],
         },
     },
     Capability {
@@ -209,7 +239,11 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "MapDocument.importSymbol"],
+            native: &[
+                "DocumentNativeHostAdapter",
+                "NativeHostRouter",
+                "MapDocument.importSymbol",
+            ],
         },
     },
     Capability {
@@ -233,7 +267,11 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "MapDocument.copyAsSVG"],
+            native: &[
+                "DocumentNativeHostAdapter",
+                "NativeHostRouter",
+                "MapDocument.copyAsSVG",
+            ],
         },
     },
     Capability {
@@ -257,7 +295,9 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["DocumentNativeHostAdapter", "NativeHostRouter",
+            native: &[
+                "DocumentNativeHostAdapter",
+                "NativeHostRouter",
                 "MapWindowController.toggleLabels",
                 "MapCanvasViewController.toggleLabels",
             ],
@@ -284,7 +324,11 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "MapWindowController.toggleLayersSidebar"],
+            native: &[
+                "DocumentNativeHostAdapter",
+                "NativeHostRouter",
+                "MapWindowController.toggleLayersSidebar",
+            ],
         },
     },
     Capability {
@@ -308,7 +352,9 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["DocumentNativeHostAdapter", "NativeHostRouter",
+            native: &[
+                "DocumentNativeHostAdapter",
+                "NativeHostRouter",
                 "MapWindowController.toggleAttributeTable",
                 "AttributeTableView",
             ],
@@ -335,7 +381,12 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "MapDocument.chooseProjection", "ProjectionPicker"],
+            native: &[
+                "DocumentNativeHostAdapter",
+                "NativeHostRouter",
+                "MapDocument.chooseProjection",
+                "ProjectionPicker",
+            ],
         },
     },
     Capability {
@@ -408,7 +459,9 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["DocumentNativeHostAdapter", "NativeHostRouter",
+            native: &[
+                "DocumentNativeHostAdapter",
+                "NativeHostRouter",
                 "LayerListView",
                 "NativeAttributeTable",
                 "CanvasLabelEditor",

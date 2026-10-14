@@ -56,12 +56,15 @@ final class DocumentNativeHostAdapter {
                 default: decision = .cancel
                 }
             } else { decision = .perform }
-        case "host.document.revert", "document.package.open", "document.project.open_blank":
+        case "host.document.revert":
+            guard let saved = document.fileURL else { return nil }
+            decision = confirm("Reload “\(document.displayName ?? "Map")” from \(saved.path) and discard its unsaved edits?", button: "Revert") ? .revertFrom(saved) : .cancel
+        case "document.package.open", "document.project.open_blank":
             let destination = request.arguments["path"]?.stringValue ?? request.arguments["package_path"]?.stringValue
             let detail = destination.map { " Destination: \($0)." } ?? ""
-            decision = confirm("Replace “\(document.displayName ?? "Map”)” and discard its unsaved edits?\(detail)", button: "Replace") ? .discardUnsavedWork : .cancel
+            decision = confirm("Replace “\(document.displayName ?? "Map")” and discard its unsaved edits?\(detail)", button: "Replace") ? .discardUnsavedWork : .cancel
         default:
-            decision = confirm("Allow \(request.operationID) for “\(document.displayName ?? "Map”)”?", button: "Continue") ? .perform : .cancel
+            decision = confirm("Allow \(request.operationID) for “\(document.displayName ?? "Map")”?", button: "Continue") ? .perform : .cancel
         }
         guard current(document, request) else { return nil }
         return router.authorize(requestID: request.id, decision: decision)
@@ -125,18 +128,33 @@ final class DocumentNativeHostAdapter {
                 document.close()
                 return .completed(result: .object(["closed":.bool(true)]), summary: "Closed the target map document")
             case "host.document.revert":
-                guard decision == .discardUnsavedWork, let file = document.fileURL else { return .denied(reason: "host.saved_package_and_discard_decision_required") }
-                try document.revert(toContentsOf: file, ofType: "com.bettercartography.bcarto.project")
-                return .completed(result: .object(["path":.string(file.path)]), summary: "Reloaded the saved target package")
+                guard case .revertFrom(let file) = decision, document.fileURL == file else { return .denied(reason: "host.saved_package_and_discard_decision_required") }
+                let args = JSONValue.object(["path":.string(file.path)])
+                let key = "\(request.operationKey):revert"
+                var text = try document.engine.invokeAgentForDocument(documentId:request.documentID,operationId:"document.package.open",argumentsJson:args.jsonText,expectedRevision:request.revision,idempotencyKey:key)
+                if case .needsApproval(let approval,_,_) = Outcome.decode(text) {
+                    _ = try document.engine.grantApproval(approvalId:approval)
+                    struct Approved:Encodable { let operation_id = "document.package.open"; let arguments:JSONValue; let expected_revision:UInt64; let idempotency_key:String; let approval_id:String }
+                    let replay=Approved(arguments:args,expected_revision:request.revision,idempotency_key:key,approval_id:approval)
+                    text=try document.engine.invokeAgentRequestForDocument(documentId:request.documentID,requestJson:String(decoding:try JSONEncoder().encode(replay),as:UTF8.self))
+                }
+                guard case .success = Outcome.decode(text) else { return .engineOutcome(text) }
+                document.conversationSession.documentOpened(documentID:document.engine.documentId(),revision:document.engine.revision(),packagePath:file.path)
+                document.documentModelDidRead();document.discardPendingDocumentEdits();document.undoManager?.removeAllActions();document.changed()
+                document.updateChangeCount(.changeCleared)
+                return .engineOutcome(text)
             case "document.package.open":
                 guard decision == .discardUnsavedWork, let path = request.arguments["path"]?.stringValue, path.hasPrefix("/") else { return .denied(reason: "host.package_decision_required") }
                 let file = URL(fileURLWithPath:path)
-                try document.read(from: file, ofType: "com.bettercartography.bcarto.project")
+                let text = try document.engine.invokeAgentRequestForDocument(documentId:request.documentID,requestJson: request.requestJSON)
+                guard case .success = Outcome.decode(text) else { return .engineOutcome(text) }
+                document.conversationSession.documentOpened(documentID:document.engine.documentId(),revision:document.engine.revision(),packagePath:path)
+                document.documentModelDidRead()
                 document.discardPendingDocumentEdits(); document.fileURL = file; document.undoManager?.removeAllActions(); document.changed()
-                return .completed(result: .object(["document_id":.string(document.engine.documentId()),"path":.string(path)]), summary: "Opened package in the explicit target document")
+                return .engineOutcome(text)
             case "document.project.open_blank":
                 guard decision == .discardUnsavedWork else { return .denied(reason: "host.unsaved_decision_required") }
-                let text = try document.engine.invokeAgentRequest(requestJson: request.requestJSON)
+                let text = try document.engine.invokeAgentRequestForDocument(documentId:request.documentID,requestJson: request.requestJSON)
                 switch Outcome.decode(text) {
                 case .success(_, let result, let summary):
                     document.discardPendingDocumentEdits();document.undoManager?.removeAllActions()
@@ -144,7 +162,7 @@ final class DocumentNativeHostAdapter {
                     document.documentModelDidRead();document.changed()
                     if document.fileURL == nil { document.markDocumentNonUndoableChange() }
                     return .completed(result:result,summary:summary)
-                default: return .failed(message:text)
+                default: return .engineOutcome(text)
                 }
             case "host.file.pick_import", "host.file.pick_symbol":
                 guard case .files(let files) = decision else { return .denied(reason: "host.file_decision_required") }
@@ -154,14 +172,14 @@ final class DocumentNativeHostAdapter {
                     let operation = request.operationID == "host.file.pick_symbol" ? "asset.file.import" : "data.file.import"
                     let arguments=JSONValue.object(["path":.string(file.path)]).jsonText
                     let key="\(request.operationKey):file:\(index)"
-                    var text=try document.engine.invokeAgent(operationId:operation,argumentsJson:arguments,expectedRevision:expected,idempotencyKey:key)
+                    var text=try document.engine.invokeAgentForDocument(documentId:request.documentID,operationId:operation,argumentsJson:arguments,expectedRevision:expected,idempotencyKey:key)
                     if case .needsApproval(let approval,_,_) = Outcome.decode(text) {
                         // The concrete file was selected by the actual native
                         // user, so approve precisely this native-built child.
                         _ = try document.engine.grantApproval(approvalId:approval)
                         struct Approved:Encodable { let operation_id:String;let arguments:JSONValue;let expected_revision:UInt64;let idempotency_key:String;let approval_id:String }
                         let approved=Approved(operation_id:operation,arguments:.object(["path":.string(file.path)]),expected_revision:expected,idempotency_key:key,approval_id:approval)
-                        text=try document.engine.invokeAgentRequest(requestJson:String(decoding:try JSONEncoder().encode(approved),as:UTF8.self))
+                        text=try document.engine.invokeAgentRequestForDocument(documentId:request.documentID,requestJson:String(decoding:try JSONEncoder().encode(approved),as:UTF8.self))
                     }
                     results.append(try JSONValue.parse(text))
                     guard case .success(let revision,let childResult,_) = Outcome.decode(text) else {
@@ -199,16 +217,16 @@ final class DocumentNativeHostAdapter {
                 document.chooseProjection(nil)
                 return .completed(result:.object(["opened":.bool(true)]),summary:"Opened projection picker for target map")
             case "host.selection.set":
-                if let ids=request.arguments["layer_ids"]?.arrayValue { document.state.selectedLayerIDs=Set(ids.compactMap(\.stringValue)) }
-                if let values=request.arguments["feature_ids"]?.arrayValue {
-                    document.state.selectedFeatureIDs=Set(values.compactMap { value in if case .integer(let id)=value {return id};return nil })
-                    document.state.selectedFeatureLayerID=document.state.selectedLayerID
-                } else if let selected=document.state.selectedFeatureLayerID, !document.state.selectedLayerIDs.contains(selected) {
-                    document.state.selectedFeatureIDs=[];document.state.selectedFeatureLayerID=nil
-                }
-                try document.engine.setHostContext(json:HostContextSync.payload(state:document.state,engine:document.engine).json())
-                let result=try JSONValue.parse(document.engine.invokeAgent(operationId:"host.selection.get",argumentsJson:"{}",expectedRevision:request.revision,idempotencyKey:nil))
-                return .completed(result:result["result"] ?? .null,summary:"Updated target document selection")
+                let layers = request.arguments["layer_ids"]?.arrayValue.map { Set($0.compactMap(\.stringValue)) } ?? document.state.selectedLayerIDs
+                let featureIDs = request.arguments["feature_ids"]?.arrayValue.map { Set($0.compactMap { value -> Int64? in if case .integer(let id)=value { return id };return nil }) } ?? document.state.selectedFeatureIDs
+                let featureLayer = request.arguments["feature_ids"] != nil ? layers.sorted().first : document.state.selectedFeatureLayerID.flatMap { layers.contains($0) ? $0 : nil }
+                let existing = HostContextSync.payload(state:document.state,engine:document.engine)
+                let payload = HostContextPayload(documentID:request.documentID,revision:request.revision,selectedLayerIDs:layers.sorted(),selectedFeatureIDs:featureLayer.map { layer in featureIDs.sorted().map { .init(layerID:layer,featureID:$0) } } ?? [],selectedLabelIDs:existing.selectedLabelIDs,viewExtent:existing.viewExtent,canvasSize:existing.canvasSize)
+                let text = try document.engine.setNativeHostContext(json:payload.json(),expectedRevision:request.revision)
+                guard case .success = Outcome.decode(text) else { return .engineOutcome(text) }
+                guard current(document,request) else { return .denied(reason:"host.document_closed_or_changed") }
+                document.state.selectedLayerIDs=layers;document.state.selectedFeatureIDs=featureLayer == nil ? [] : featureIDs;document.state.selectedFeatureLayerID=featureLayer
+                return .engineOutcome(text)
             default: return .denied(reason:"host.native_adapter_unavailable")
             }
         } catch { return .failed(message:error.localizedDescription) }

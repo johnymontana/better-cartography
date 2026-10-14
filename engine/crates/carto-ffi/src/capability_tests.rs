@@ -115,6 +115,22 @@ fn ffi_exports() -> BTreeSet<String> {
 /// reason; every other export needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Engine.invoke_agent_for_document",
+        "native immutable target binding; not a separate model tool or authority grant",
+    ),
+    (
+        "Engine.invoke_agent_request_for_document",
+        "native immutable target binding; not a separate model tool or authority grant",
+    ),
+    (
+        "Engine.prepare_native_host_request_for_document",
+        "native immutable target binding; not a separate model tool or authority grant",
+    ),
+    (
+        "Engine.set_native_host_context",
+        "native immutable target binding; not a separate model tool or authority grant",
+    ),
+    (
         "Engine.prepare_native_host_request",
         "native host schema/policy preparation; model dispatch still reports host-only unavailable",
     ),

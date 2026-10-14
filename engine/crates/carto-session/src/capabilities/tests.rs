@@ -17,6 +17,18 @@ use super::*;
 /// needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Session.invoke_for_document",
+        "native immutable target binding; not a separate model tool or authority grant",
+    ),
+    (
+        "Session.prepare_native_host_request_for_document",
+        "native immutable target binding; not a separate model tool or authority grant",
+    ),
+    (
+        "Session.set_native_host_context",
+        "native immutable target binding; not a separate model tool or authority grant",
+    ),
+    (
         "Session.prepare_native_host_request",
         "native adapter schema/policy preparation only; not an agent tool or host consent grant",
     ),

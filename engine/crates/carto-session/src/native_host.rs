@@ -17,6 +17,69 @@ pub struct NativeHostPreparation {
     pub outcome: Outcome,
 }
 impl Session {
+    /// Freeze the document target before any policy state can be staged.
+    pub fn prepare_native_host_request_for_document(
+        &mut self,
+        document_id: &str,
+        request: InvokeRequest,
+    ) -> NativeHostPreparation {
+        if document_id != self.document_id().to_string() {
+            let outcome = Outcome::Denied {
+                reason_code: "host.document_closed_or_replaced".into(),
+                scope: request.operation_id.clone(),
+            };
+            return NativeHostPreparation {
+                document_id: self.document_id().to_string(),
+                revision: self.revision(),
+                request,
+                outcome,
+            };
+        }
+        self.prepare_native_host_request(request)
+    }
+
+    /// Trusted native selection publication, atomically bound to its captured
+    /// document and revision. Regular host synchronization may carry stale refs;
+    /// an admitted tool action cannot use those refs to retarget a selection.
+    pub fn set_native_host_context(
+        &mut self,
+        context: crate::HostContext,
+        expected_revision: u64,
+    ) -> Outcome {
+        if context.document_id != self.document_id().to_string() {
+            return Outcome::Denied {
+                reason_code: "host.document_closed_or_replaced".into(),
+                scope: "host.selection.set".into(),
+            };
+        }
+        if let Err(error) = self.check_revision(Some(expected_revision)) {
+            return crate::invoke::outcome_of_error(
+                capabilities::find("host.selection.set").expect("selection row"),
+                &serde_json::json!({}),
+                error,
+            );
+        }
+        if context.revision != expected_revision {
+            return Outcome::problem(
+                "/revision",
+                "revision_mismatch",
+                "Native selection context must keep the admitted revision",
+            );
+        }
+        if let Err(error) = self.set_host_context(context) {
+            return Outcome::Failed {
+                message: error.to_string(),
+            };
+        }
+        self.invoke_for_document(
+            &self.document_id().to_string(),
+            InvokeRequest {
+                expected_revision: Some(expected_revision),
+                ..InvokeRequest::new("host.selection.get", serde_json::json!({}))
+            },
+        )
+    }
+
     /// Check one native-only row without weakening its ordinary availability.
     /// Trusted Swift dispatch owns the actual user decision and AppKit action.
     /// This entry is excluded from manifest tools.
@@ -123,33 +186,90 @@ impl Session {
             };
         if row.id == "host.selection.set" {
             let mut values = arguments.values().clone();
-            let features: Vec<i64> = serde_json::from_value(values.get("feature_ids").cloned().unwrap_or_else(|| serde_json::json!([]))).unwrap_or_default();
+            let features: Vec<i64> = serde_json::from_value(
+                values
+                    .get("feature_ids")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!([])),
+            )
+            .unwrap_or_default();
             if features.len() > 500 {
-                return Outcome::problem("/feature_ids", "range", "Native tool selection accepts at most 500 feature IDs");
+                return Outcome::problem(
+                    "/feature_ids",
+                    "range",
+                    "Native tool selection accepts at most 500 feature IDs",
+                );
             }
             if !features.is_empty() && !values.contains_key("layer_ids") {
-                let Some(context) = self.host_context().filter(|c| c.revision == self.revision() && c.selected_layer_ids.len() == 1) else {
-                    return Outcome::NeedsInput { field:"layer_ids".into(), question:"Choose one current vector layer for this feature selection".into() };
+                let Some(context) = self
+                    .host_context()
+                    .filter(|c| c.revision == self.revision() && c.selected_layer_ids.len() == 1)
+                else {
+                    return Outcome::NeedsInput {
+                        field: "layer_ids".into(),
+                        question: "Choose one current vector layer for this feature selection"
+                            .into(),
+                    };
                 };
-                values.insert("layer_ids".into(),serde_json::json!(context.selected_layer_ids));
+                values.insert(
+                    "layer_ids".into(),
+                    serde_json::json!(context.selected_layer_ids),
+                );
             }
-            let layers:Vec<String> = serde_json::from_value(values.get("layer_ids").cloned().unwrap_or_else(||serde_json::json!([]))).unwrap_or_default();
+            let layers: Vec<String> = serde_json::from_value(
+                values
+                    .get("layer_ids")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!([])),
+            )
+            .unwrap_or_default();
             for layer in &layers {
-                if let Err(error)=self.layer_revision(layer) { return crate::invoke::outcome_of_error(row,&Value::Object(values.clone()),error); }
-            }
-            if !features.is_empty() {
-                if layers.len()!=1 { return Outcome::NeedsInput { field:"layer_ids".into(),question:"Feature selection needs one explicitly pinned vector layer".into() }; }
-                let ids:std::collections::BTreeSet<i64> = features.into_iter().collect();
-                let filter=ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
-                let query=carto_data::TableQuery { limit:1,filter:Some(format!("rowid IN ({filter})")),..Default::default() };
-                match self.query_table(&layers[0],&query) {
-                    Ok(page) if page.total==ids.len() as i64 => {},
-                    Ok(_) => return Outcome::problem("/feature_ids", "missing_target", "One or more requested features do not exist in the pinned layer"),
-                    Err(error) => return crate::invoke::outcome_of_error(row,&Value::Object(values.clone()),error),
+                if let Err(error) = self.layer_revision(layer) {
+                    return crate::invoke::outcome_of_error(
+                        row,
+                        &Value::Object(values.clone()),
+                        error,
+                    );
                 }
             }
-            request.arguments=Value::Object(values);
-            arguments=match registry::validate_in(row,&request.arguments,Registry::PRODUCTION) { Ok(args)=>args,Err(problems)=>return Outcome::validation(problems) };
+            if !features.is_empty() {
+                if layers.len() != 1 {
+                    return Outcome::NeedsInput {
+                        field: "layer_ids".into(),
+                        question: "Feature selection needs one explicitly pinned vector layer"
+                            .into(),
+                    };
+                }
+                let ids: std::collections::BTreeSet<i64> = features.into_iter().collect();
+                let filter = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+                let query = carto_data::TableQuery {
+                    limit: 1,
+                    filter: Some(format!("rowid IN ({filter})")),
+                    ..Default::default()
+                };
+                match self.query_table(&layers[0], &query) {
+                    Ok(page) if page.total == ids.len() as i64 => {}
+                    Ok(_) => {
+                        return Outcome::problem(
+                            "/feature_ids",
+                            "missing_target",
+                            "One or more requested features do not exist in the pinned layer",
+                        );
+                    }
+                    Err(error) => {
+                        return crate::invoke::outcome_of_error(
+                            row,
+                            &Value::Object(values.clone()),
+                            error,
+                        );
+                    }
+                }
+            }
+            request.arguments = Value::Object(values);
+            arguments = match registry::validate_in(row, &request.arguments, Registry::PRODUCTION) {
+                Ok(args) => args,
+                Err(problems) => return Outcome::validation(problems),
+            };
         }
         arguments.set_idempotency_key(request.idempotency_key.clone());
         arguments.set_approval_id(request.approval_id.clone());
@@ -181,17 +301,51 @@ mod tests {
     use serde_json::json;
     #[test]
     fn native_selection_pins_current_layer_and_checks_real_rowids() {
-        let (mut s,_dir,layer)=crate::capabilities::conformance::session_with_layer();
-        let request=|args:Value|InvokeRequest {idempotency_key:Some("selection-key".into()),..InvokeRequest::new("host.selection.set",args)};
-        assert!(matches!(s.prepare_native_host_request(request(serde_json::json!({"feature_ids":[0]}))).outcome,Outcome::NeedsInput {ref field,..} if field=="layer_ids"));
-        s.set_host_context(crate::HostContext {document_id:s.document_id().to_string(),revision:s.revision(),selected_layer_ids:vec![layer.clone()],selected_feature_ids:vec![],selected_label_ids:vec![],view_extent:crate::Bbox::new(-1.,-1.,2.,2.),canvas_size:(800,600)}).unwrap();
-        let prepared=s.prepare_native_host_request(request(serde_json::json!({"feature_ids":[0,0]})));
-        assert_eq!(prepared.request.arguments["layer_ids"],serde_json::json!([layer]));
-        assert!(matches!(prepared.outcome,Outcome::NeedsInput {ref field,..} if field=="native_host_action"));
-        assert!(matches!(s.prepare_native_host_request(request(serde_json::json!({"layer_ids":[layer],"feature_ids":[9999]}))).outcome,Outcome::ValidationError {..}));
-        assert!(matches!(s.prepare_native_host_request(request(serde_json::json!({"layer_ids":[layer],"feature_ids":vec![0;501]}))).outcome,Outcome::ValidationError {..}));
-        s.rename_layer(&layer,"Manual revision change").unwrap();
-        assert!(matches!(s.prepare_native_host_request(request(serde_json::json!({"feature_ids":[0]}))).outcome,Outcome::NeedsInput {ref field,..} if field=="layer_ids"));
+        let (mut s, _dir, layer) = crate::capabilities::conformance::session_with_layer();
+        let request = |args: Value| InvokeRequest {
+            idempotency_key: Some("selection-key".into()),
+            ..InvokeRequest::new("host.selection.set", args)
+        };
+        assert!(
+            matches!(s.prepare_native_host_request(request(serde_json::json!({"feature_ids":[0]}))).outcome,Outcome::NeedsInput {ref field,..} if field=="layer_ids")
+        );
+        s.set_host_context(crate::HostContext {
+            document_id: s.document_id().to_string(),
+            revision: s.revision(),
+            selected_layer_ids: vec![layer.clone()],
+            selected_feature_ids: vec![],
+            selected_label_ids: vec![],
+            view_extent: crate::Bbox::new(-1., -1., 2., 2.),
+            canvas_size: (800, 600),
+        })
+        .unwrap();
+        let prepared =
+            s.prepare_native_host_request(request(serde_json::json!({"feature_ids":[0,0]})));
+        assert_eq!(
+            prepared.request.arguments["layer_ids"],
+            serde_json::json!([layer])
+        );
+        assert!(
+            matches!(prepared.outcome,Outcome::NeedsInput {ref field,..} if field=="native_host_action")
+        );
+        assert!(matches!(
+            s.prepare_native_host_request(request(
+                serde_json::json!({"layer_ids":[layer],"feature_ids":[9999]})
+            ))
+            .outcome,
+            Outcome::ValidationError { .. }
+        ));
+        assert!(matches!(
+            s.prepare_native_host_request(request(
+                serde_json::json!({"layer_ids":[layer],"feature_ids":vec![0;501]})
+            ))
+            .outcome,
+            Outcome::ValidationError { .. }
+        ));
+        s.rename_layer(&layer, "Manual revision change").unwrap();
+        assert!(
+            matches!(s.prepare_native_host_request(request(serde_json::json!({"feature_ids":[0]}))).outcome,Outcome::NeedsInput {ref field,..} if field=="layer_ids")
+        );
     }
 
     #[test]

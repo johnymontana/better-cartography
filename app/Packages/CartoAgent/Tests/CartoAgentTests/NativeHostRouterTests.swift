@@ -21,12 +21,12 @@ private final class ScriptedNativeEngine: NativeHostEngine, @unchecked Sendable 
     func describeCapability(id: String) throws -> String { "{}" }
     func documentId() -> String { state.withLock { $0.document } }
     func revision() -> UInt64 { state.withLock { $0.revision } }
-    func invokeAgent(operationId: String, argumentsJson: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
-        state.withLock { $0.direct += 1 }; return "{\"outcome\":\"success\",\"revision\":7,\"result\":[],\"summary\":\"Direct domain result\"}"
+    func invokeAgentForDocument(documentId: String, operationId: String, argumentsJson: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
+        guard documentId == self.documentId() else { return "{\"outcome\":\"denied\",\"reason_code\":\"host.document_closed_or_replaced\",\"scope\":\"test\"}" };state.withLock { $0.direct += 1 }; return "{\"outcome\":\"success\",\"revision\":7,\"result\":[],\"summary\":\"Direct domain result\"}"
     }
-    func invokeAgentRequest(requestJson: String) throws -> String { try invokeAgent(operationId:"",argumentsJson:"{}",expectedRevision:nil,idempotencyKey:nil) }
-    func prepareNativeHostRequest(requestJson: String) throws -> String {
-        state.withLock { $0.requests.append(requestJson) }
+    func invokeAgentRequestForDocument(documentId: String, requestJson: String) throws -> String { try invokeAgentForDocument(documentId:documentId,operationId:"",argumentsJson:"{}",expectedRevision:nil,idempotencyKey:nil) }
+    func prepareNativeHostRequestForDocument(documentId: String, requestJson: String) throws -> String {
+        guard documentId == self.documentId() else { return "{\"outcome\":{\"outcome\":\"denied\",\"reason_code\":\"host.document_closed_or_replaced\",\"scope\":\"test\"}}" };state.withLock { $0.requests.append(requestJson) }
         let request = try JSONValue.parse(requestJson)
         if request["operation_id"]?.stringValue == "capability.registry.run" {
             return "{\"outcome\":{\"outcome\":\"denied\",\"reason_code\":\"native.not_host_only\",\"scope\":\"layer.tree.list\"}}"
@@ -107,6 +107,45 @@ struct NativeHostRouterTests {
         #expect(try JSONValue.parse(result)["outcome"]?.stringValue == "success")
         #expect(try JSONValue.parse(result)["result"]?["written"]?.boolValue == true)
         #expect(router.documentID().isEmpty)
+    }
+    @Test func stopRevokesQueuedAndRemainingBatchClaimsButKeepsActualCallback() async throws {
+        let engine=ScriptedNativeEngine();let router=try NativeHostRouter(engine:engine)
+        let queued=try staged(router,key:"queued-before-stop")
+        let permission=try #require(router.authorize(requestID:queued.id,decision:.perform))
+        let result=await router.completeAsync(permission:permission) { _,_,handle in
+            router.revokeNativePermissions()
+            #expect(!handle.beginEffect())
+            return .cancelled
+        }
+        #expect(Outcome.decode(result).tag == "cancelled")
+        let batch=try staged(router,key:"issued-batch")
+        let next=try #require(router.authorize(requestID:batch.id,decision:.perform))
+        let actual=await router.completeAsync(permission:next) { _,_,handle in
+            #expect(handle.beginEffect())
+            router.revokeNativePermissions()
+            #expect(!handle.beginEffect())
+            return .completed(result:.object(["written":.bool(true),"remaining":.bool(false)]),summary:"First issued callback completed; Stop blocked the next batch action")
+        }
+        #expect(Outcome.decode(actual).tag == "success")
+        #expect(try JSONValue.parse(actual)["result"]?["written"]?.boolValue == true)
+    }
+    @Test func manualEditAndReplacementDuringCallbackDoNotRetargetActualEvidence() async throws {
+        for replace in [false,true] {
+            let engine=ScriptedNativeEngine();let router=try NativeHostRouter(engine:engine)
+            let request=try staged(router);let permission=try #require(router.authorize(requestID:request.id,decision:.perform))
+            let result=await router.completeAsync(permission:permission) { original,_,handle in
+                #expect(original.documentID == "document-a");#expect(original.revision == 7)
+                #expect(handle.beginEffect())
+                engine.state.withLock { if replace { $0.document="document-b" };$0.revision=8 }
+                return .completed(result:.object(["document_id":.string(original.documentID),"written_revision":.string(String(original.revision))]),summary:"Actual callback identifies the original write")
+            }
+            let evidence=try JSONValue.parse(result)
+            #expect(evidence["result"]?["document_id"]?.stringValue == "document-a")
+            #expect(evidence["result"]?["written_revision"]?.stringValue == "7")
+            // Completion is authoritative, but its old permission is never a
+            // new admission against the changed revision or replacement.
+            #expect(Outcome.decode(router.complete(permission:permission) { _,_ in Issue.record("Stale completion was retried");return .cancelled }).tag == "denied")
+        }
     }
     @Test func domainAndRegistryFallbackUseAtomicAgentForwarding() throws {
         let engine=ScriptedNativeEngine();let router=try NativeHostRouter(engine:engine)

@@ -11,6 +11,7 @@ public enum NativeHostDecision: Sendable, Equatable {
     case destination(URL)
     case discardUnsavedWork
     case saveThenClose(URL)
+    case revertFrom(URL)
     case cancel
 }
 
@@ -43,6 +44,8 @@ public struct NativeHostEffectHandle: Sendable {
 
 public enum NativeHostResult: Sendable {
     case completed(result: JSONValue, summary: String)
+    /// A freshly observed shared-engine outcome, preserving its actual tag.
+    case engineOutcome(String)
     case cancelled
     case denied(reason: String)
     case failed(message: String)
@@ -56,9 +59,9 @@ public protocol NativeHostEngine: Sendable {
     func describeCapability(id: String) throws -> String
     func documentId() -> String
     func revision() -> UInt64
-    func invokeAgent(operationId: String, argumentsJson: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String
-    func invokeAgentRequest(requestJson: String) throws -> String
-    func prepareNativeHostRequest(requestJson: String) throws -> String
+    func invokeAgentForDocument(documentId: String, operationId: String, argumentsJson: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String
+    func invokeAgentRequestForDocument(documentId: String, requestJson: String) throws -> String
+    func prepareNativeHostRequestForDocument(documentId: String, requestJson: String) throws -> String
     func grantApproval(approvalId: String) throws -> String
     func revokeApproval(approvalId: String) -> Bool
     func cancelJob(jobId: String) throws -> Bool
@@ -144,7 +147,7 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
     public func invoke(operationID: String, argumentsJSON: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
         if !hostOperations.contains(operationID) {
             guard isCurrent else { return denied("host.document_closed_or_replaced", operationID) }
-            return try engine.invokeAgent(operationId: operationID, argumentsJson: argumentsJSON, expectedRevision: expectedRevision, idempotencyKey: idempotencyKey)
+            return try engine.invokeAgentForDocument(documentId: target, operationId: operationID, argumentsJson: argumentsJSON, expectedRevision: expectedRevision, idempotencyKey: idempotencyKey)
         }
         let arguments: JSONValue
         do { arguments = try JSONValue.parse(argumentsJSON) }
@@ -157,10 +160,10 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
     public func invokeAuthorized(requestJSON: String) throws -> String {
         let request = try JSONValue.parse(requestJSON)
         guard isCurrent else { return denied("host.document_closed_or_replaced", target) }
-        guard let operation = request["operation_id"]?.stringValue else { return try engine.invokeAgentRequest(requestJson: requestJSON) }
+        guard let operation = request["operation_id"]?.stringValue else { return try engine.invokeAgentRequestForDocument(documentId: target, requestJson: requestJSON) }
         if hostOperations.contains(operation) { return try prepare(requestJSON) }
         guard isCurrent else { return denied("host.document_closed_or_replaced", operation) }
-        return try engine.invokeAgentRequest(requestJson: requestJSON)
+        return try engine.invokeAgentRequestForDocument(documentId: target, requestJson: requestJSON)
     }
     public func approve(approvalID: String) throws { guard isCurrent else { throw CocoaError(.fileNoSuchFile) }; _ = try engine.grantApproval(approvalId: approvalID) }
     public func revoke(approvalID: String) { _ = engine.revokeApproval(approvalId: approvalID) }
@@ -172,7 +175,7 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
         guard isCurrent else { return nil }
         switch decision {
         case .files(let files): guard !files.isEmpty, files.allSatisfy(\.isFileURL) else { return nil }
-        case .destination(let file), .saveThenClose(let file): guard file.isFileURL else { return nil }
+        case .destination(let file), .saveThenClose(let file), .revertFrom(let file): guard file.isFileURL else { return nil }
         default: break
         }
         return state.withLock { state in
@@ -191,7 +194,7 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
             let result: NativeHostResult
             do { result = claimEffect(key) ? try effect(request, permission.decision) : .cancelled }
             catch { result = .failed(message: error.localizedDescription) }
-            return finish(key: key, request: request, result: wire(result, operation: request.operationID))
+            return finish(key: key, request: request, result: wire(result, request: request))
         }
     }
 
@@ -207,7 +210,7 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
             let handle = NativeHostEffectHandle(begin: { [self] in claimEffect(key) })
             do { result = try await effect(request, permission.decision, handle) }
             catch { result = .failed(message: error.localizedDescription) }
-            return finish(key: key, request: request, result: wire(result, operation: request.operationID))
+            return finish(key: key, request: request, result: wire(result, request: request))
         }
     }
 
@@ -265,12 +268,12 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
                 return existing.resultJSON
             }) { return replay }
         }
-        let preparation = try JSONDecoder().decode(PreparationWire.self, from: Data(try engine.prepareNativeHostRequest(requestJson: text).utf8))
+        let preparation = try JSONDecoder().decode(PreparationWire.self, from: Data(try engine.prepareNativeHostRequestForDocument(documentId: target, requestJson: text).utf8))
         let outcome = preparation.outcome
         // Rust resolved/validated the generic wrapper and classified its target;
         // domain calls continue through ordinary atomic agent invocation.
         if outcome["reason_code"]?.stringValue == "native.not_host_only" {
-            return try engine.invokeAgentRequest(requestJson: text)
+            return try engine.invokeAgentRequestForDocument(documentId: target, requestJson: text)
         }
         guard outcome["outcome"]?.stringValue == "needs_input", outcome["field"]?.stringValue == "native_host_action" else { return outcome.jsonText }
         guard let original, preparation.document_id == target,
@@ -298,12 +301,21 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
     private func denied(_ reason: String, _ scope: String) -> String {
         JSONValue.object(["outcome":.string("denied"),"reason_code":.string(reason),"scope":.string(scope)]).jsonText
     }
-    private func wire(_ result: NativeHostResult, operation: String) -> String {
+    private func wire(_ result: NativeHostResult, request: NativeHostRequest) -> String {
         switch result {
         case .completed(let value, let summary):
-            return encode(SuccessWire(revision: engine.revision(), result: value, summary: summary))
+            // A callback from an old document must never borrow its replacement's
+            // revision. Saves retain the exact revision actually written.
+            let written = value["written_revision"]?.stringValue.flatMap(UInt64.init)
+            let revision = written ?? (engine.documentId() == request.documentID ? engine.revision() : request.revision)
+            return encode(SuccessWire(revision: revision, result: value, summary: summary))
+        case .engineOutcome(let text):
+            guard (try? JSONDecoder().decode(Outcome.self, from: Data(text.utf8))) != nil else {
+                return wire(.failed(message: "The native adapter received an invalid engine outcome"), request: request)
+            }
+            return text
         case .cancelled: return JSONValue.object(["outcome":.string("cancelled"),"job_id":.null]).jsonText
-        case .denied(let reason): return denied(reason,operation)
+        case .denied(let reason): return denied(reason,request.operationID)
         case .failed(let message): return JSONValue.object(["outcome":.string("failed"),"message":.string(message)]).jsonText
         }
     }
