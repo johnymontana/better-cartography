@@ -35,13 +35,13 @@ the PR that changes it.
 
 | Issue | Scope | State |
 |---|---|---|
-| [#321](https://github.com/johnymontana/better-cartography/issues/321) | Capability inventory, manifest, completeness tests, ADR 0012, this file | PR open |
-| [#41](https://github.com/johnymontana/better-cartography/issues/41) | Local-only providers, `CartoAgent` package | PR [#517](https://github.com/johnymontana/better-cartography/pull/517) open |
-| [#42](https://github.com/johnymontana/better-cartography/issues/42) | Local model store, catalog, verified install | open |
-| [#43](https://github.com/johnymontana/better-cartography/issues/43) | Typed registry: `invoke`, validation, outcomes, conformance scaffolding | open |
+| [#321](https://github.com/johnymontana/better-cartography/issues/321) | Capability inventory, manifest, completeness tests, ADR 0012, this file | merged `a29bacf` ([#515](https://github.com/johnymontana/better-cartography/pull/515)); follow-up [#519](https://github.com/johnymontana/better-cartography/issues/519) |
+| [#41](https://github.com/johnymontana/better-cartography/issues/41) | Local-only providers, `CartoAgent` package | merged `49b78e2` ([#517](https://github.com/johnymontana/better-cartography/pull/517)); follow-ups [#518](https://github.com/johnymontana/better-cartography/issues/518), [#522](https://github.com/johnymontana/better-cartography/issues/522); native check pending |
+| [#42](https://github.com/johnymontana/better-cartography/issues/42) | Local model store, catalog, verified install | in progress (round 2) |
+| [#43](https://github.com/johnymontana/better-cartography/issues/43) | Typed registry: `invoke`, validation, outcomes, conformance scaffolding | in progress (round 2) |
 | [#322](https://github.com/johnymontana/better-cartography/issues/322) | Authorization, SQL boundaries, untrusted content | open |
 | [#323](https://github.com/johnymontana/better-cartography/issues/323) | Document context, selection grounding, constraints | open |
-| [#324](https://github.com/johnymontana/better-cartography/issues/324) | Local conversation storage and provenance | open |
+| [#324](https://github.com/johnymontana/better-cartography/issues/324) | Local conversation storage and provenance | in progress (round 2) |
 | [#325](https://github.com/johnymontana/better-cartography/issues/325) | Shared resource coordinator | open |
 | [#44](https://github.com/johnymontana/better-cartography/issues/44) | Revision-aware commits (engine) | open |
 | [#326](https://github.com/johnymontana/better-cartography/issues/326) | Adapters: documents, layer tree, view, native host | open |
@@ -56,11 +56,11 @@ the PR that changes it.
 | [#45](https://github.com/johnymontana/better-cartography/issues/45) | Chat panel | open |
 | [#48](https://github.com/johnymontana/better-cartography/issues/48) | Qualification corpus (≥100 tasks) | open |
 | [#49](https://github.com/johnymontana/better-cartography/issues/49) | App Intents and Shortcuts | open |
-| [#496](https://github.com/johnymontana/better-cartography/issues/496) | Document identity, project revision, change events | open |
-| [#497](https://github.com/johnymontana/better-cartography/issues/497) | Shared job registry | open |
+| [#496](https://github.com/johnymontana/better-cartography/issues/496) | Document identity, project revision, change events | merged `0c56161` ([#514](https://github.com/johnymontana/better-cartography/pull/514)); follow-ups [#520](https://github.com/johnymontana/better-cartography/issues/520), [#521](https://github.com/johnymontana/better-cartography/issues/521); native check pending |
+| [#497](https://github.com/johnymontana/better-cartography/issues/497) | Shared job registry | in progress (round 2) |
 | [#498](https://github.com/johnymontana/better-cartography/issues/498) | Eval task schema v1 | open |
-| [#499](https://github.com/johnymontana/better-cartography/issues/499) | Model shortlist, licences, owner disposition | owner disposition recorded 2026-10-13; table below |
-| [#500](https://github.com/johnymontana/better-cartography/issues/500) | Tetons fixture pack | open |
+| [#499](https://github.com/johnymontana/better-cartography/issues/499) | Model shortlist, licences, owner disposition | closed; owner disposition recorded 2026-10-13; table below |
+| [#500](https://github.com/johnymontana/better-cartography/issues/500) | Tetons fixture pack | merged `a59bc23` ([#516](https://github.com/johnymontana/better-cartography/pull/516)); follow-up [#523](https://github.com/johnymontana/better-cartography/issues/523); owner confirmations pending |
 | [#501](https://github.com/johnymontana/better-cartography/issues/501) | Proposal staging (shadow project) | open |
 | [#502](https://github.com/johnymontana/better-cartography/issues/502) | Foundation Models tool bridge | open |
 | [#503](https://github.com/johnymontana/better-cartography/issues/503) | Model manager UI and offline bundle | open |
@@ -79,12 +79,17 @@ One row per merged PR, appended by the PR that lands it (or by the merge close-o
 
 | Issue | PR | Merge sha | CI receipt |
 |---|---|---|---|
-| #41 | [#517](https://github.com/johnymontana/better-cartography/pull/517) | pending | pending |
+| #321 | [#515](https://github.com/johnymontana/better-cartography/pull/515) | `a29bacf` | `LOCAL CI PASSED 0a2435a1adb8811d4758587459a61cd3ede4fdf5` (base `0fd3c1f`, head `a8d1b6b`); all 20 ci.yml steps, 1,366 Rust tests, app build |
+| #524 | [#525](https://github.com/johnymontana/better-cartography/pull/525) | `5c95cf5` | `LOCAL CI PASSED 73f46b88f51a2a49664e7b9b465c76e96fdc4894` (base `a29bacf`, head `20d298c`); cache seeding fix, no M3 capability change |
+| #500 | [#516](https://github.com/johnymontana/better-cartography/pull/516) | `a59bc23` | `LOCAL CI PASSED 9a2e1086cabdd7c3783932978be8bc242036a709`, tree `be5be32ae37cabee4328cefaf7f7894ccf07a270`; app job skipped (no app-affecting path) |
+| #496 | [#514](https://github.com/johnymontana/better-cartography/pull/514) | `0c56161` | `LOCAL CI PASSED 886d293e87b2207d567885bbdf639bc44b1093c8`, tree `2d26e5b78245450e2ac9ef466bdee9553f750179`; engine and app jobs, nextest plus doctests |
+| #41 | [#517](https://github.com/johnymontana/better-cartography/pull/517) | `49b78e2` | `LOCAL CI PASSED 47c16f5e9c93f178d78b006641210e76666e9e33`, tree `db470ed13b70183a679a686c187e686b9b1f0110`; engine and app jobs, app tests passed |
 
 Evidence other than PRs and receipts:
 
 | Issue | Evidence | Section |
 |---|---|---|
+| #500 | Tetons fixture recipe and README with the pending owner confirmations | [`qa/tetons-fixture/README.md`](qa/tetons-fixture/README.md) |
 | #41 | Provider probe logs in [`qa/agent-providers/`](qa/agent-providers/) | [#41 provider integration evidence](#41-provider-integration-evidence--2026-10-13) |
 
 ## Capability matrix
@@ -333,7 +338,10 @@ none of them alters a measured value, and no logged error string carried content
 
 | Gate | Owner | State |
 |---|---|---|
-| #499 model disposition recorded | owner | recorded 2026-10-13 (issue body); hash table above |
+| #499 model disposition recorded | owner | recorded 2026-10-13 (issue body); hash table above; #499 closed |
+| #500 owner confirmations: AOI -111.00/43.45/-110.50/43.95 and CRS EPSG:26912 at 1:100000; USGS GNIS towns and NHD rivers/lakes in place of Natural Earth 10m (no town within 100 km of the range); licence/attribution record; authorising the ~85 MB USGS fetch for local runs | owner | open (reply on #500; recipe is parameterised) |
+| #496 native check of [#514](https://github.com/johnymontana/better-cartography/pull/514) (click-by-click in the PR body, "Native check") | whoever checks on an idle Mac | open |
+| #41 native check of [#517](https://github.com/johnymontana/better-cartography/pull/517) (click-by-click in the PR body, "Native check (debug build)") | whoever checks on an idle Mac | open |
 | #325/#509 16 GB Apple Silicon hardware evidence | owner / named hardware | open |
 | #46 cartographer review of skills | cartographer | open |
 | #47 vision-profile qualification | owner / named hardware | open |
@@ -366,6 +374,17 @@ none of them alters a measured value, and no logged error string carried content
   profile, not the launcher itself, which accepts only the M2 terrain QA bundle; launch.py's
   receipt (binary hash, bundle identity, argv) is therefore absent. #518 generalises the
   launcher for agent runs (#331, #50).
+
+- Round 1 (2026-10-13) follow-ups, none blocking acceptance of the merged issues but each
+  open: #519 manifest consent/types/reserved rows (from #321); #520 per-operation identity
+  saves against autosave overlap and #521 document id and revision kept across revert of a
+  pre-v5 package (from #496); #522 provider probe report, store checks and weak CartoAgent
+  tests, and #518 network-denied launcher for agent runs (from #41); #523 Tetons fixture
+  fetch hardening, tamper test, receipt and golden gating (from #500). #524 (merged,
+  #525) fixed cache seeding. #529 (in progress, round 2): a race in the `carto-data` vector-mask
+  cancel test hung the local CI of #516 for 96 minutes (it passed for #515 and #525). #528 (#526, faster local CI) is open and not an M3 checklist item.
+- #500: the fixture pack is merged but its AOI, CRS, source substitution, licence record
+  and fetch authorisation are unconfirmed by the owner (Human signoffs).
 
 ## Engineering contracts to preserve
 
