@@ -12,10 +12,25 @@ addition.
   `JobAdmissionRequest` record, `Admission` enum (mirrors `carto_session::Admission`), the
   foreign callback trait `JobAdmission` adapted by `AdmissionRelay`, `Engine.set_job_admission`
   (kept across sessions: `replace_session` re-installs it beside the job observer) and
-  `Engine.release_job` (registry only, no engine lock). `lib.rs` gains the
-  `job_admission` field, its initialiser and the re-install line, nothing else. Both
-  exports are EXCLUDED plumbing in `capability_tests.rs`. `JobRegistry`, the CLI and the
-  terrain scheduler are unchanged.
+  `Engine.release_job` (registry only, no engine lock). `carto-ffi/src/lib.rs` gains the
+  `job_admission` field, its initialiser and the re-install line. Both exports are
+  EXCLUDED plumbing in `capability_tests.rs`.
+- Engine changes for cancelling a held job (review fix 1, below): `carto-session`
+  `jobs.rs` (`JobRegistry::release` answers false for a job cancelled while held;
+  `JobHandle::start_unless_cancelled`; `HELD_CANCEL_POLL`), `lib.rs`
+  (`run_registered_unless_cancelled`), `map_export/capture.rs` (`MapExportCapture::prepare`
+  starts its job through `start_unless_cancelled` on the control's token) and `terrain.rs` (`TerrainImportSnapshot::prepare`, likewise). The
+  `capture.rs`/`terrain.rs` `prepare` edits overlap #532's `PreparationLease` work: whichever
+  merges second keeps both (#532's lease around the snapshot, this `start_unless_cancelled`
+  call where the job starts).
+- **Breaking for Swift conformers:** the foreign trait `ExportListener` gains a required
+  `cancel_requested() -> bool` (Swift `cancelRequested() -> Bool`), polled while a held
+  SVG/raster export waits. Every conformer must implement it: `ExportProgressRelay`
+  (`app/Sources/Export/ExportRunner.swift`) and the test listeners in
+  `app/Tests/JobObserverTests.swift` were updated here; a branch adding a new conformer
+  must add it too.
+- The CLI and the terrain render scheduler (`WaitingForCapacity`, `capacity_epoch`,
+  `process_terrain_budget`) are unchanged; the CLI never installs an admission hook.
 - CartoAgent `Sources/CartoAgent/Coordination/`:
   - `MemoryPressureSource.swift`: `MemoryPressureLevel`, the `MemoryPressureSource`
     protocol, `SystemMemoryPressureSource` (`DispatchSource.makeMemoryPressureSource` for
@@ -66,9 +81,11 @@ plus declared reservations; one coordinator per process (the debug probe excepte
 bridge per `Engine`.
 
 Facts recorded for the PR text: mirrored terrain renders are inserted by
-`reconcile_terrain_jobs` without `admit`, so the admission hook never sees them. The
-coordinator only records them as live jobs: no rule holds, refuses or cancels a terrain
-render, and nothing in the app calls `reserve` yet. The reservation kinds (`.kvCache`,
+`reconcile_terrain_jobs` without `admit`, so the admission hook never sees them. Since
+review fix 2 the coordinator counts running renders (`AdmissionSnapshot.runningTerrainRenderCount`,
+process-wide): at warning pressure a running render holds new exports and imports, and
+its end releases them. It never holds, refuses or cancels a render itself, and nothing in
+the app calls `reserve` yet. The reservation kinds (`.kvCache`,
 `.preview`, `.export`, `.importData`, `.terrainRender`) and the ledger are the interface;
 their declaring call sites belong to #329 (a `.kvCache` reservation per generation) and M6
 #70 (renderer, terrain and database budgets). `EngineJobBridge.cancel(jobID:)` is a
@@ -120,16 +137,76 @@ export on Natural Earth 110m (PNG looked at); `make bindings`, `make app` BUILD 
 `make app-test` TEST SUCCEEDED three consecutive runs (138 app tests, 177 CartoAgent tests);
 `scripts/check-agent-local-only.sh` ok.
 
+## Review fixes (PR #561, attempt 2)
+
+Swift only (CartoAgent `Coordination/`); no engine, FFI or app source change.
+
+- Stale pressure reloads (finding 1): a role leaves `unloadedByPressure` whenever it loads
+  (anyone's `load`) or unloads for a non-pressure reason. `.retry` reloads only roles still
+  unloaded, at most the most recent one on a resident-limit-1 profile, and only into free
+  room: it never evicts (`acquire(…, makingRoom: false)`); a role with no room or no
+  provider is dropped from the list. Tests: `aStalePressureUnloadIsNotReloadedByAnUnrelatedRetry`
+  (critical, ease, acquire vision, `.retry` of an unrelated warning-pressure refusal: no
+  load, no eviction, with the vision lease held and released),
+  `retryReloadsOnlyTheMostRecentRoleWhenOneModelIsResident`.
+- Released-but-not-started jobs (findings 2, 7): a released export/import counts as in
+  flight from its release until it ends, in the coordinator (a live heavy job that is not
+  held is in flight, `queued` included) and in the bridge (`markReleased` before
+  `releaseJob`, so a registration in the gap sees it). An admitted heavy job counts from
+  its admission (the pending FIFO entry). A release that finds the job cancelled
+  (`releaseJob` false) forgets it and passes the slot on. Tests:
+  `aReleasedJobCountsAsRunningUntilItStarts` (a terrain-render event between the release
+  and `running`, plus a registration in the gap), `aReleaseOfACancelledJobPassesTheSlotOn`;
+  `anAdmittedAndAHeldJobWithIdenticalLabelsAreTold` now has the admitted job run and end
+  before the held one is released.
+- Process-wide admission (finding 3): `AdmissionBox` keeps every bridge's in-flight counts
+  and sums them; the bridge decides and counts an admitted heavy job in one critical
+  section (`AdmissionBox.admit`), so two documents registering at once cannot both see
+  nothing in flight. Held jobs are one queue across bridges, released oldest first.
+  `AdmissionDecider`'s doc says so. Test: `admissionAtWarningIsProcessWide`. Native step 6
+  (document A and B under warning) relies on this.
+- Detach (findings 4, 6): the coordinator's `.detached` handling releases every job it still
+  held for that engine through the entry's weak control (the engine's slot is empty then,
+  so they run uncoordinated, like any later job), and the bridge's counts leave the box.
+  Test: `detachReleasesHeldJobs`.
+- Pressure watcher (finding 5): `pressureChanged` is synchronous: the level, the admission
+  snapshot, held-job releases and background cancellation apply at once; the
+  critical-pressure unload runs in its own coalesced task (one pass at a time, one more if
+  requested meanwhile, re-checking the level after each wait). Test:
+  `pressureChangesAreAppliedWhileALoadHoldsTheGate` (critical then normal while a load holds
+  the gate: the snapshot follows, a critical registration is refused, the held job is
+  released, the load is still waiting).
+- Terrain (finding 8): a small real hook. `AdmissionSnapshot.runningTerrainRenderCount`
+  (process-wide) and the coordinator's in-flight check count running terrain renders, so at
+  warning a running render holds new exports and imports and its end releases them. Test:
+  `aRunningTerrainRenderHoldsExportsAtWarning`. Scheduling renders against model work and
+  declaring `.terrainRender`/`.preview` reservations at call sites are not done here; the
+  issue's Task 1 wording is narrowed to match, pending the owner's disposition of that part
+  (recorded on #325).
+- `.useProfile` in the app (finding 9): not wired; recorded as a handoff to #329/#503 under
+  Contract deviations and on the issue.
+- Docs and PR text (findings 10, 11): What shipped lists every engine change and the
+  `ExportListener` break; numbers and native steps updated; the changelog fragment names the
+  held-job cancel and the process-wide rule.
+
 ## Verification (this Mac: Apple M3 Max, 64 GB, macOS 27.0.1, Xcode 27.0)
+
+Attempt 2 (2026-10-14): `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --
+-D warnings` clean; `cargo test --workspace` every suite ok; CLI smoke new/add/render/export
+on Natural Earth 110m (PNG looked at); `make bindings`; `make app` BUILD SUCCEEDED;
+`make app-test` TEST SUCCEEDED (138 app tests, 186 CartoAgent tests); the three coordinator
+suites (40 tests) passed three consecutive runs. The original verification follows.
 
 From `engine/`:
 
 - `cargo fmt --all --check` — clean.
 - `cargo clippy --workspace --all-targets -- -D warnings` — clean.
-- `cargo test -p carto-ffi -- jobs` — 7 passed (3 new:
+- `cargo test -p carto-ffi -- jobs` — 9 passed (5 new:
   `admission_hook_holds_an_export_until_release_job`,
   `admission_hook_refuses_and_an_inline_hold_is_refused`,
-  `admission_hook_survives_session_replacement`).
+  `admission_hook_survives_session_replacement`,
+  `a_held_export_is_cancelled_through_its_listener`,
+  `a_held_map_export_is_cancelled_through_its_control`).
 - `cargo test -p carto-session -p carto-ffi -p carto-cli -- capabilit` — all passed
   (manifest completeness with the two EXCLUDED rows).
 - `cargo test --workspace` — every suite ok, no failure.
@@ -141,8 +218,10 @@ From the repository root:
 
 - `make bindings` — ok; `make app` — `BUILD SUCCEEDED`; `make app-test` — `TEST SUCCEEDED`
   (both test runs passed).
-- `xcodebuild … test -only-testing:CartoAgentTests/ResourceCoordinatorTests` — 23 tests
-  passed, three consecutive runs (16 GB serialization order, higher profile keeps both,
+- `xcodebuild … test -only-testing:CartoAgentTests/ResourceCoordinatorTests
+  -only-testing:CartoAgentTests/ResourceCoordinatorRaceTests
+  -only-testing:CartoAgentTests/ResourceCoordinatorAdmissionTests` — 40 tests in 3 suites
+  passed, three consecutive runs (after review fix 2). `ResourceCoordinatorTests` (23): 16 GB serialization order, higher profile keeps both,
   eviction cancels background first, equal-priority user generation refused with
   choices and waited for, visible UI outranks a user lease, removal unload, provider
   replacement, failed load with local choices only, stale leases, critical pressure with
@@ -193,6 +272,13 @@ probe observations, not #509 measurements, and are not recorded as such.
    "Writing the export…"/"Rendering…" but does not progress (held). Press Cancel in B: B
    returns to the options at once with a cancelled message and writes no file; A finishes.
    Repeat B with a terrain map (bounded export) and with Terrain › Import while A runs.
+7. Release across documents and on close: still under `sudo memory_pressure -l warning`,
+   start A's large export, then B's (held, as in step 6). When A's export finishes, B's
+   starts and completes. Repeat, and this time close document B while its export is held:
+   no crash, and A's export completes.
+8. Terrain render holds at warning: under warning, open a terrain map, start a render
+   (Terrain › Settings…), and while its status shows rendering choose File › Export… PNG:
+   the export waits until the render ends, then writes.
 
 ## Deferred (not done here, by scope or because it needs hardware/people)
 
@@ -226,5 +312,15 @@ probe observations, not #509 measurements, and are not recorded as such.
 - A lease held at a priority at least as high as the request blocks eviction of its model
   even when no generation runs (#329 releases leases between turns); generations whose lease
   was released keep their priority and are waited for, not cancelled.
-- The admission snapshot's `runningExportOrImportCount` is kept by the bridge from the events
-  it has seen, and the decider also counts running exports/imports in `live`.
+- The admission snapshot's `runningExportOrImportCount` is process-wide: `AdmissionBox` sums
+  every attached bridge's in-flight exports and imports (admitted or released and not ended,
+  so also those not yet `running`), and the decider also counts running exports/imports in
+  `live`. Additive: `AdmissionSnapshot.runningTerrainRenderCount` (init default 0), counted
+  like it and holding exports/imports at warning.
+- `ExportListener.cancel_requested()` is a new required method of a foreign trait (see
+  What shipped): source-breaking for Swift conformers.
+- `.useProfile` choices appear only once a caller feeds `setDowngradeProfiles(_:)`; the app
+  does not yet (no provider is registered with the app's coordinator either, outside the
+  debug probe). Both are #329's (registering the active model profile's providers) and
+  #503's (which local profiles to offer); until then refusals in the app offer the other
+  local choices only.

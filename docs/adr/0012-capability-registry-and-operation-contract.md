@@ -619,9 +619,10 @@ the app's resource coordinator (CartoAgent `Coordination/`), the single policy o
 - Mirrored terrain renders never pass through `admit`: `reconcile_terrain_jobs` inserts
   them without it, and the render controller's own `WaitingForCapacity`/`capacity_epoch`
   scheduling and `process_terrain_budget` ledger (engine-internal, unchanged) decide when
-  they run. The coordinator only records them as live jobs (`kind: terrain_render`): no
-  rule holds, refuses or cancels one, and nothing reserves `.terrainRender` or `.kvCache`
-  yet. The reservation interface exists; its declaring call sites belong to #329 (KV cache
+  they run. The coordinator records them as live jobs (`kind: terrain_render`) and counts
+  the running ones: at warning pressure a running render holds new exports and imports.
+  No rule holds, refuses or cancels a render, and nothing reserves `.terrainRender` or
+  `.kvCache` yet. The reservation interface exists; its declaring call sites belong to #329 (KV cache
   per generation) and M6 #70 (renderer, terrain and database budgets). A caller that must
   stop a render uses `EngineJobBridge.cancel(jobID:)` (`Engine.cancel_job`).
 - A held job is never out of reach of its Cancel: the UI's cancels are not the
@@ -632,10 +633,13 @@ the app's resource coordinator (CartoAgent `Coordination/`), the single policy o
   and the `TerrainReadControl` token for map exports (`MapExportControl.cancel`) and
   terrain imports (`TerrainOperationControl.cancel`). `release_job` answers `false` for a
   job cancelled while held.
-- Policy (Swift `AdmissionDecider`): critical pressure refuses every job; warning pressure
-  holds an export or import while another runs; otherwise admit. The coordinator releases
-  held jobs (`release_job`) when the running export or import ends (one at a time at
-  warning) or all of them when pressure returns to normal; none at critical.
+- Policy (Swift `AdmissionDecider`), process-wide (one coordinator for every open
+  document): critical pressure refuses every job; warning pressure holds an export or
+  import while another export or import is in flight (admitted or released and not ended)
+  or a terrain render runs, in any engine; otherwise admit. The coordinator releases held
+  jobs (`release_job`), oldest first across engines, one at a time at warning once nothing
+  heavy is in flight, all of them when pressure returns to normal, none at critical. A
+  bridge's detach releases the jobs still held for its engine.
 
 ### Registry ownership and `invoke`
 
