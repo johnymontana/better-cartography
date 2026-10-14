@@ -1526,9 +1526,14 @@ mod tests {
         let [x1, y1] = mercator(32.0, 32.0);
         let view = vp(Bbox::new(x0, y0, x1, y1));
         assert!(cache.frame(&db, &project, view, Settled).unwrap().stale);
-        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        // The waits only bound how long the test can hang; the property under
+        // test is the order of events (a scene arrives while the raster is
+        // still blocked), not the latency. Under load from other builds the
+        // render thread has taken more than 5 s to start (#567).
+        let wait = Duration::from_secs(60);
+        started.recv_timeout(wait).unwrap();
         // A scene arrives while the raster is deliberately blocked.
-        changed.recv_timeout(Duration::from_secs(5)).unwrap();
+        changed.recv_timeout(wait).unwrap();
         let frame = cache.frame(&db, &project, view, Settled).unwrap();
         fn counts(items: &[Item]) -> (usize, usize) {
             items
