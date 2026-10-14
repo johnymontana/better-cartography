@@ -35,7 +35,9 @@ let package = Package(
                 .product(name: "HuggingFace", package: "swift-huggingface"),
                 .product(name: "Tokenizers", package: "swift-transformers"),
             ],
-            resources: [.copy("Catalog/Resources")]
+            resources: [.copy("Catalog/Resources")],
+            // The conversation store (#324) uses the system SQLite library.
+            linkerSettings: [.linkedLibrary("sqlite3")]
         ),
         .testTarget(
             name: "CartoAgentTests",
