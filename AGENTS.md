@@ -128,6 +128,11 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   make tests that need fetched fixtures skip and pass when they are absent.
 - Decisions that change §4.2 of the plan get an ADR in `docs/adr/` (template there).
 - Commit messages: imperative subject, body explains why; reference the issue (`Closes #N`).
+- Changelog and evidence from a branch go in new files, never in shared ones: the changelog
+  entry in `changelog.d/<issue>-<slug>.md` (folded into `CHANGELOG.md` at release time) and,
+  for M3, the issue's evidence in `docs/m3/<issue>-<slug>.md`. `docs/m3-status.md` and
+  `CHANGELOG.md` are edited only when merging, so concurrent branches and CI trains do not
+  conflict on them.
 - Do not commit anything under `app/build`, generated bindings, model weights or data; see
   `.gitignore`.
 
