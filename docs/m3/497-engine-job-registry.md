@@ -1,6 +1,6 @@
 # #497 Engine job registry — evidence
 
-Branch `issue-497-engine-job-registry`, PR #PRNUM. ADR 0012 "Jobs and cancellation" carries
+Branch `issue-497-engine-job-registry`, PR #533. ADR 0012 "Jobs and cancellation" carries
 the amendment that matches the merged code.
 
 ## What shipped

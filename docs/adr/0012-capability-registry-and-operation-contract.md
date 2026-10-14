@@ -411,7 +411,7 @@ under it; `job.registry.list` and `job.registry.cancel` are reserved (owner #497
 Until then the ad hoc controls stay cited as they are (`MapExportControl.cancel`,
 `TerrainOperationControl.cancel`, `cancel_terrain_render`).
 
-**Amended 2026-10-13 (#497, PR #PRNUM), to match the code as merged:**
+**Amended 2026-10-13 (#497, PR #533), to match the code as merged:**
 
 - `carto_session::JobRegistry` (module `jobs`), one per `Session` (`Session::jobs()`),
   `Arc`-shared with its own mutex, never the engine lock. Records: live jobs in
