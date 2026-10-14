@@ -302,7 +302,12 @@ impl MapExportCapture {
     pub fn prepare(mut self) -> Result<PreparedMapExport, SessionError> {
         let job = self.job.take();
         if let Some(job) = &job {
-            job.start()?;
+            // The control is the UI's cancel: while #325 holds the job it
+            // cancels the queued job (`start_unless_cancelled`).
+            let control = &self.control;
+            if let Err(error) = job.start_unless_cancelled(&|| control.check_cancelled().is_err()) {
+                return Err(control.check_cancelled().err().map_or(error, Into::into));
+            }
             job.progress("prepare", 0, None);
         }
         // An interrupted snapshot statement is DuckDB's error; while the

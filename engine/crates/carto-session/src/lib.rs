@@ -624,8 +624,26 @@ impl SvgExportJob {
         path: &Path,
         listener: &mut dyn FnMut(ExportProgress) -> bool,
     ) -> Result<Started<SvgExport>, SessionError> {
+        self.run_registered_unless_cancelled(jobs, request, path, listener, &|| false)
+    }
+
+    /// [`run_registered`](Self::run_registered) whose caller's own cancel
+    /// (`cancelled`, polled while #325's admission holds the job) cancels
+    /// the held job through the registry
+    /// ([`JobHandle::start_unless_cancelled`]).
+    pub fn run_registered_unless_cancelled(
+        &self,
+        jobs: &JobRegistry,
+        request: JobRequest,
+        path: &Path,
+        listener: &mut dyn FnMut(ExportProgress) -> bool,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Started<SvgExport>, SessionError> {
         match jobs.register_export("export.svg.run", path, request)? {
-            JobTicket::New(handle) => self.run_job(handle, path, listener).map(Started::New),
+            JobTicket::New(handle) => {
+                handle.start_unless_cancelled(cancelled)?;
+                self.run_job(handle, path, listener).map(Started::New)
+            }
             JobTicket::Existing(record) => Ok(Started::Existing(record)),
         }
     }
@@ -975,8 +993,26 @@ impl RasterExportJob {
         path: &Path,
         listener: &mut dyn FnMut(ExportProgress) -> bool,
     ) -> Result<Started<RasterExport>, SessionError> {
+        self.run_registered_unless_cancelled(jobs, request, path, listener, &|| false)
+    }
+
+    /// [`run_registered`](Self::run_registered) whose caller's own cancel
+    /// (`cancelled`, polled while #325's admission holds the job) cancels
+    /// the held job through the registry
+    /// ([`JobHandle::start_unless_cancelled`]).
+    pub fn run_registered_unless_cancelled(
+        &self,
+        jobs: &JobRegistry,
+        request: JobRequest,
+        path: &Path,
+        listener: &mut dyn FnMut(ExportProgress) -> bool,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Started<RasterExport>, SessionError> {
         match jobs.register_export("export.raster.run", path, request)? {
-            JobTicket::New(handle) => self.run_job(handle, path, listener).map(Started::New),
+            JobTicket::New(handle) => {
+                handle.start_unless_cancelled(cancelled)?;
+                self.run_job(handle, path, listener).map(Started::New)
+            }
             JobTicket::Existing(record) => Ok(Started::Existing(record)),
         }
     }

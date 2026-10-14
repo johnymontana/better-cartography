@@ -526,6 +526,13 @@ pub trait ExportListener: Send + Sync {
     /// files it wrote are deleted and `run` fails with "the export was
     /// cancelled").
     fn progress(&self, done: u32, total: u32) -> bool;
+
+    /// Whether the listener's owner cancelled the export. Polled (about
+    /// every 5 ms, on the export's thread) only while #325's admission hook
+    /// holds the job queued, before any `progress`; `true` cancels the held
+    /// job through the job registry, so Cancel never waits for the release.
+    /// Must not call the engine.
+    fn cancel_requested(&self) -> bool;
 }
 
 /// An SVG export with its scene built, from `Engine.prepare_svg_export`.
@@ -2909,6 +2916,9 @@ mod tests {
                 self.calls.fetch_add(1, Ordering::Relaxed);
                 done < self.cancel_after
             }
+            fn cancel_requested(&self) -> bool {
+                false
+            }
         }
         let dir = tempfile::tempdir().unwrap();
         let geojson = dir.path().join("square.geojson");
@@ -3211,6 +3221,9 @@ mod tests {
                         .recv_timeout(Duration::from_secs(10));
                 }
                 true
+            }
+            fn cancel_requested(&self) -> bool {
+                false
             }
         }
         let (reached_tx, reached_rx) = mpsc::channel();

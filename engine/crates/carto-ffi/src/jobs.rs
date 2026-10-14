@@ -241,6 +241,11 @@ fn listen(
     }
 }
 
+/// The listener's own cancel, polled while #325's admission holds the job.
+fn cancel_requested(listener: &Option<Arc<dyn ExportListener>>) -> impl Fn() -> bool + '_ {
+    move || listener.as_ref().is_some_and(|l| l.cancel_requested())
+}
+
 pub(crate) fn run_raster(
     job: &core::RasterExportJob,
     jobs: &core::JobRegistry,
@@ -248,11 +253,12 @@ pub(crate) fn run_raster(
     listener: Option<Arc<dyn ExportListener>>,
 ) -> Result<RasterExport, EngineError> {
     Ok(job
-        .run_registered(
+        .run_registered_unless_cancelled(
             jobs,
             core::JobRequest::default(),
             Path::new(&path),
             &mut listen(&listener),
+            &cancel_requested(&listener),
         )?
         .into_new()?
         .into())
@@ -265,11 +271,12 @@ pub(crate) fn run_svg(
     listener: Option<Arc<dyn ExportListener>>,
 ) -> Result<SvgExport, EngineError> {
     Ok(job
-        .run_registered(
+        .run_registered_unless_cancelled(
             jobs,
             core::JobRequest::default(),
             Path::new(&path),
             &mut listen(&listener),
+            &cancel_requested(&listener),
         )?
         .into_new()?
         .into())

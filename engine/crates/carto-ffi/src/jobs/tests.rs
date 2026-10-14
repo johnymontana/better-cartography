@@ -50,6 +50,10 @@ impl ExportListener for Gated {
         }
         true
     }
+
+    fn cancel_requested(&self) -> bool {
+        false
+    }
 }
 
 fn engine_with_square(dir: &std::path::Path) -> Arc<Engine> {
@@ -489,5 +493,124 @@ fn admission_hook_survives_session_replacement() {
         policy.asked.lock().unwrap().len(),
         1,
         "None admits without asking"
+    );
+}
+
+/// The export sheet's listener (`ExportProgressRelay`): Cancel sets a flag
+/// that `progress` and `cancel_requested` read.
+#[derive(Default)]
+struct Relay {
+    cancelled: std::sync::atomic::AtomicBool,
+    progressed: std::sync::atomic::AtomicBool,
+}
+
+impl ExportListener for Relay {
+    fn progress(&self, _done: u32, _total: u32) -> bool {
+        self.progressed
+            .store(true, std::sync::atomic::Ordering::Release);
+        !self.cancel_requested()
+    }
+
+    fn cancel_requested(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+fn first_job(engine: &Engine) -> JobRecord {
+    (0..500)
+        .find_map(|_| {
+            let found = engine.job_list().into_iter().next();
+            if found.is_none() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            found
+        })
+        .expect("the export registers")
+}
+
+/// A job #325 holds is cancelled by the same cancel the UI sends (the
+/// listener's flag for an SVG or raster export), at once: no release, no
+/// file, `queued → cancelled`.
+#[test]
+fn a_held_export_is_cancelled_through_its_listener() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine_with_square(dir.path());
+    let recorder = Arc::new(Recorder::default());
+    engine.set_job_observer(Some(recorder.clone()));
+    engine.set_job_admission(Some(Policy::new(Admission::Hold)));
+    let path = dir.path().join("held.png");
+    let job = engine.prepare_raster_export(tall_png()).unwrap();
+    let relay = Arc::new(Relay::default());
+    let listener: Arc<dyn ExportListener> = relay.clone();
+    let (done_tx, outcome) = mpsc::channel();
+    let target = path.to_string_lossy().into_owned();
+    std::thread::spawn(move || {
+        let _ = done_tx.send(job.run(target, Some(listener)));
+    });
+    let held = first_job(&engine);
+    assert_eq!(held.state, JobState::Queued);
+    assert!(outcome.recv_timeout(Duration::from_millis(100)).is_err());
+    relay
+        .cancelled
+        .store(true, std::sync::atomic::Ordering::Release);
+    let result = outcome
+        .recv_timeout(Duration::from_secs(2))
+        .expect("cancel does not wait for a release");
+    assert!(result.is_err(), "cancelled");
+    assert!(!path.exists());
+    assert!(!relay.progressed.load(std::sync::atomic::Ordering::Acquire));
+    let record = engine.job_record(held.id.clone()).unwrap();
+    assert_eq!(record.state, JobState::Cancelled);
+    assert!(record.cancel_requested);
+    assert_eq!(
+        recorder.states(&held.id),
+        [JobState::Queued, JobState::Cancelled]
+    );
+    assert!(!engine.release_job(held.id), "no longer held");
+}
+
+/// The same for a map export, whose Cancel is `MapExportControl.cancel`
+/// (a terrain import's `TerrainOperationControl.cancel` works the same
+/// way): `prepare_captured_map_export` ends as cancelled while held.
+#[test]
+fn a_held_map_export_is_cancelled_through_its_control() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine_with_square(dir.path());
+    let recorder = Arc::new(Recorder::default());
+    engine.set_job_observer(Some(recorder.clone()));
+    let policy = Policy::new(Admission::Hold);
+    engine.set_job_admission(Some(policy.clone()));
+    let control = crate::MapExportControl::new().unwrap();
+    let capture = engine
+        .capture_map_raster_export(tall_png(), None, control.clone())
+        .unwrap();
+    let id = capture.job_id();
+    assert_eq!(policy.asked.lock().unwrap().len(), 1);
+    let (done_tx, outcome) = mpsc::channel();
+    let preparer = engine.clone();
+    std::thread::spawn(move || {
+        let _ = done_tx.send(preparer.prepare_captured_map_export(capture).map(|_| ()));
+    });
+    assert!(
+        outcome.recv_timeout(Duration::from_millis(100)).is_err(),
+        "a held map export does not prepare"
+    );
+    assert_eq!(
+        engine.job_record(id.clone()).unwrap().state,
+        JobState::Queued
+    );
+    control.cancel();
+    let result = outcome
+        .recv_timeout(Duration::from_secs(2))
+        .expect("cancel does not wait for a release");
+    let message = format!("{:?}", result.expect_err("cancelled"));
+    assert!(message.to_lowercase().contains("cancel"), "{message}");
+    assert_eq!(
+        engine.job_record(id.clone()).unwrap().state,
+        JobState::Cancelled
+    );
+    assert_eq!(
+        recorder.states(&id),
+        [JobState::Queued, JobState::Cancelled]
     );
 }

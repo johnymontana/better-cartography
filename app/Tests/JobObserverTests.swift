@@ -29,6 +29,7 @@ final class RecordingJobObserver: JobObserver {
 /// Cancels the export at its first strip, as the export sheet's Cancel does.
 final class CancellingListener: ExportListener {
     func progress(done: UInt32, total: UInt32) -> Bool { false }
+    func cancelRequested() -> Bool { true }
 }
 
 /// The engine's job registry as Swift sees it: exports report their
@@ -99,5 +100,58 @@ struct JobObserverTests {
         #expect(record.state == .cancelled)
         #expect(record.outputs.isEmpty)
         #expect(observer.states(of: record.id) == [.queued, .running, .cancelled])
+    }
+}
+
+/// Holds every job, as the resource coordinator (#325) does at warning
+/// pressure while another export runs.
+final class HoldingAdmission: JobAdmission {
+    func admit(request: JobAdmissionRequest, live: [JobRecord]) -> Admission { .hold }
+}
+
+/// The export sheet's Cancel reaches an export the coordinator holds: the
+/// relay's flag (what `ExportRunner.cancel()` sets) cancels the queued job at
+/// once, without a release.
+struct HeldExportCancelTests {
+    @Test func heldExportIsCancelledByTheSheetsRelay() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let data = directory.appendingPathComponent("square.geojson")
+        try Data(#"""
+        {"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
+        "geometry":{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1],[0,0]]]}}]}
+        """#.utf8).write(to: data)
+        let engine = Engine()
+        _ = try engine.importVector(path: data.path, name: "Square")
+        engine.setJobAdmission(admission: HoldingAdmission())
+        let output = directory.appendingPathComponent("held.png")
+        let job = try engine.prepareRasterExport(options: RasterExportOptions(
+            format: .png, size: .pixels(width: 64, height: 64, dpi: 72), bits: 8,
+            background: nil, worldFile: false, extent: nil))
+        let relay = ExportProgressRelay { _, _ in }
+        let run = Task.detached { () -> Bool in
+            do {
+                _ = try job.run(path: output.path, listener: relay)
+                return false
+            } catch { return true }
+        }
+        var held: JobRecord?
+        for _ in 0..<500 {
+            held = engine.jobList().first
+            if held != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let record = try #require(held)
+        #expect(record.state == .queued)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(engine.jobRecord(jobId: record.id)?.state == .queued, "held until released or cancelled")
+        let start = ContinuousClock.now
+        relay.cancel()
+        #expect(await run.value, "the held export fails as cancelled")
+        #expect(start.duration(to: .now) < .seconds(2))
+        #expect(engine.jobRecord(jobId: record.id)?.state == .cancelled)
+        #expect(!FileManager.default.fileExists(atPath: output.path))
+        #expect(engine.releaseJob(jobId: record.id) == false)
     }
 }
