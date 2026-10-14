@@ -1,0 +1,27 @@
+# Natural Earth 110m countries, imported as the layer "Countries", Web Mercator.
+#
+# Tasks name the layer by its import step's name, $layer:Countries (evals/README.md,
+# "References"): its id is new each time the package is generated. Feature ids beside
+# it are the table's rowids, in the file's feature order from 0.
+#
+# The input is testdata/natural-earth/ne_110m_admin_0_countries.geojson from
+# testdata/fetch.sh, sha256
+# 6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f (its line in
+# testdata/natural-earth.sha256). The import sets the project view to the data's padded
+# extent, so project_sha256 follows the file's bytes: moving the fetch pin may change it.
+#
+# The package evals/fixtures/countries.bcarto is generated, never committed:
+#   cd engine && cargo run -p carto-cli -- eval fixture countries
+# project_sha256 is what that prints; check it with:
+#   cargo run -p carto-cli -- eval fixture --check countries
+schema_version: 1
+id: countries
+package: fixtures/countries.bcarto
+steps:
+  - op: new
+    name: Countries
+    crs: "EPSG:3857"
+  - op: import
+    path: testdata/natural-earth/ne_110m_admin_0_countries.geojson
+    name: Countries
+project_sha256: "7e04ca24ac9616c8c32d510c74a59be848b4cdbf558e4451141d3fa5a16a919e"

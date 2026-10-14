@@ -12,7 +12,9 @@
 //!
 //! These types only describe the documents. `carto_session::eval` checks a
 //! task against the capability manifest and the file system, and generates
-//! fixture packages from recipes; `carto eval validate|fixture` is the CLI.
+//! fixture packages from recipes, and resolves a task's layer references
+//! (`$layer:<name>`, #545) against a generated package; `carto eval
+//! validate|fixture|check` is the CLI.
 //! `schemas/eval-task.schema.json` and `schemas/eval-fixture.schema.json`
 //! are generated from them ([`crate::schema`]). `evals/README.md` walks
 //! through every field.
@@ -82,7 +84,8 @@ pub enum Turn {
     HostContext { context: HostContextRecord },
     /// The user changes the document through the app's own controls
     /// between model turns: applied by the harness through `invoke` with
-    /// change origin `manual`.
+    /// change origin `manual`. Any string in `arguments` may be a layer
+    /// reference, `$layer:<name>` (see [`HostContextRecord`]).
     Manual {
         operation_id: String,
         arguments: Value,
@@ -96,7 +99,8 @@ pub enum Turn {
         answer: ApprovalAnswer,
         /// Arguments the approved call must carry (a JSON object whose
         /// fields all appear, with equal values, in the call's arguments);
-        /// `null` matches any.
+        /// `null` matches any. Its strings may be layer references,
+        /// `$layer:<name>`.
         #[serde(default)]
         arguments_subset: Value,
     },
@@ -110,6 +114,15 @@ pub enum Turn {
 /// `canvas_size` and refuses a `document_id` (a fixture's document id is new
 /// each time it is generated, so the session would refuse any named one), so
 /// a validated record always converts and is accepted.
+///
+/// A layer id here may be a layer reference (#545), `$layer:<name>`: the
+/// layer the task's fixture recipe imports in its `import` step whose
+/// `name` is `<name>` (verbatim, case-sensitive). The feature id beside a
+/// reference in `selected_feature_ids` or `selected_label_ids` is the
+/// imported table's `rowid`: 0-based, in the input file's row order, never
+/// negative. `carto_session::eval::resolve_task` replaces every reference
+/// with the generated package's layer id before the runner converts the
+/// record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HostContextRecord {
@@ -122,10 +135,12 @@ pub struct HostContextRecord {
     pub revision: Option<u64>,
     #[serde(default)]
     pub selected_layer_ids: Vec<String>,
-    /// `[layer_id, feature_id]` pairs.
+    /// `[layer_id, feature_id]` pairs; the layer id may be a reference
+    /// `$layer:<name>`, whose feature id is the imported table's `rowid`.
     #[serde(default)]
     pub selected_feature_ids: Vec<(String, i64)>,
-    /// `[layer_id, feature_id]` pairs of the labels' features.
+    /// `[layer_id, feature_id]` pairs of the labels' features, as
+    /// `selected_feature_ids` (references included).
     #[serde(default)]
     pub selected_label_ids: Vec<(String, i64)>,
     /// The visible extent, in map CRS units. Required by validation
@@ -161,12 +176,15 @@ pub enum Assertion {
     Engine {
         /// An `implemented` inspection of the capability manifest.
         operation_id: String,
-        /// The inspection's arguments; `null` or left out is `{}`.
+        /// The inspection's arguments; `null` or left out is `{}`. Its
+        /// strings may be layer references, `$layer:<name>`.
         #[serde(default)]
         arguments: Value,
         /// A JSON pointer (RFC 6901) into the `success` result; `""` is the
         /// whole result.
         pointer: String,
+        /// The expected value; its strings may be layer references, so a
+        /// layer id can be asserted (`equals: {value: "$layer:Countries"}`).
         expect: Expectation,
     },
     /// A file the run wrote, relative to the run's output directory.
@@ -271,6 +289,8 @@ pub enum ProvenanceKind {
 }
 
 /// How to generate a fixture package: `evals/fixtures/<id>.fixture.yaml`.
+/// Tasks name the layers it imports by the `import` steps' names
+/// (`$layer:<name>`), never by id: each generation draws new ids.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FixtureRecipe {
@@ -299,7 +319,9 @@ pub enum RecipeStep {
         #[serde(default)]
         crs: Option<String>,
     },
-    /// Import a file, relative to the repository root.
+    /// Import a file, relative to the repository root. A named import is
+    /// what a task's layer reference `$layer:<name>` names; two import steps
+    /// of one recipe never share a name.
     Import {
         path: String,
         #[serde(default)]

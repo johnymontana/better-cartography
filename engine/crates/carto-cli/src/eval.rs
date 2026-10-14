@@ -1,17 +1,22 @@
-//! `carto eval validate|fixture` (#498): checks eval tasks and fixture
-//! recipes, and generates fixture packages, through `carto_session::eval`.
+//! `carto eval validate|fixture|check` (#498, #545): checks eval tasks and
+//! fixture recipes, generates fixture packages, and resolves a task's layer
+//! references (`$layer:<name>`) against a generated package, through
+//! `carto_session::eval`.
 //! This module only reads the YAML files and prints; what a task must meet
 //! and how a fixture is generated live in the session crate.
 //!
 //! `carto eval run` is the headless runner's (#331), with the JSONL
 //! protocol `evals/README.md` describes; it is not defined here.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use carto_core::eval::{EvalTask, FixtureRecipe};
 use carto_session::eval::{
     EvalProblem, ValidationReport, generate_fixture, parse_fixture_recipe, parse_task,
-    validate_fixture_recipe, validate_task,
+    resolve_task, task_references, validate_fixture_recipe, validate_task,
+    validate_task_references,
 };
 use clap::Subcommand;
 use serde_json::{Value, json};
@@ -20,9 +25,11 @@ use serde_json::{Value, json};
 pub enum EvalAction {
     /// Check eval tasks and fixture recipes against their schema, the
     /// capability manifest (assertions use implemented inspections only) and
-    /// the files they name: one line per problem (`<file>:<pointer> <code>
-    /// <message>`), exit status 1 on any. Without paths, every
-    /// `evals/tasks/*.yaml` and `evals/fixtures/*.fixture.yaml`.
+    /// the files they name, and each task's layer references
+    /// (`$layer:<name>`) against its recipe's import steps: one line per
+    /// problem (`<file>:<pointer> <code> <message>`), exit status 1 on any.
+    /// Without paths, every `evals/tasks/*.yaml` and
+    /// `evals/fixtures/*.fixture.yaml`.
     Validate {
         /// Task files, or recipe files (`*.fixture.yaml`).
         paths: Vec<PathBuf>,
@@ -50,6 +57,23 @@ pub enum EvalAction {
         check: bool,
         /// The repository root; found above the current directory when
         /// left out.
+        #[arg(long)]
+        root: Option<PathBuf>,
+    },
+    /// Validate tasks, generate each task's fixture into a temporary
+    /// directory and resolve its layer references (`$layer:<name>`) against
+    /// the package: `ok <file> (<n> reference(s) resolved)` per task, or one
+    /// line per problem, exit status 1 on any. Without paths, every
+    /// `evals/tasks/*.yaml`.
+    Check {
+        /// Task files.
+        paths: Vec<PathBuf>,
+        /// Print `[{"file": …, "problems": […], "resolved": <task or null>}]`
+        /// instead.
+        #[arg(long)]
+        json: bool,
+        /// The repository root; found above the first path, or above the
+        /// current directory, when left out.
         #[arg(long)]
         root: Option<PathBuf>,
     },
@@ -145,6 +169,32 @@ fn check_id(path: &Path, suffix: &str, id: &str, report: &mut ValidationReport) 
     }
 }
 
+/// The parsed recipe `evals/fixtures/<id>.fixture.yaml`, or `None` when it
+/// is absent or invalid (its own validation reports that).
+fn load_recipe(root: &Path, id: &str) -> Option<FixtureRecipe> {
+    let path = root
+        .join("evals")
+        .join("fixtures")
+        .join(format!("{id}.fixture.yaml"));
+    parse_fixture_recipe(&read_yaml(&path).ok()?).ok()
+}
+
+/// Every problem of a parsed task: [`validate_task`], its file name, and
+/// its references against its recipe (unless the recipe is missing, which
+/// is already reported as `fixture_missing`).
+fn validate_parsed_task(path: &Path, task: &EvalTask, root: &Path) -> ValidationReport {
+    let mut report = validate_task(task, root);
+    check_id(path, ".yaml", &task.id, &mut report);
+    if !report.problems.iter().any(|p| p.code == "fixture_missing")
+        && let Some(recipe) = load_recipe(root, &task.fixture)
+    {
+        report
+            .problems
+            .extend(validate_task_references(task, &recipe).problems);
+    }
+    report
+}
+
 /// Every problem of one task or recipe file.
 fn validate_file(path: &Path, root: &Path) -> ValidationReport {
     let doc = match read_yaml(path) {
@@ -162,11 +212,7 @@ fn validate_file(path: &Path, root: &Path) -> ValidationReport {
         }
     } else {
         match parse_task(&doc) {
-            Ok(task) => {
-                let mut report = validate_task(&task, root);
-                check_id(path, ".yaml", &task.id, &mut report);
-                report
-            }
+            Ok(task) => validate_parsed_task(path, &task, root),
             Err(report) => report,
         }
     }
@@ -183,8 +229,96 @@ fn shown(path: &Path, root: &Path) -> String {
         .to_string()
 }
 
+/// `carto eval check` of one task file: how many references it has and the
+/// resolved task, or its problems. `packages` holds each recipe's package,
+/// generated once per run.
+fn check_file(
+    path: &Path,
+    root: &Path,
+    scratch: &Path,
+    packages: &mut BTreeMap<String, Result<PathBuf, String>>,
+) -> Result<(usize, EvalTask), ValidationReport> {
+    let doc = read_yaml(path)?;
+    let task = parse_task(&doc)?;
+    let report = validate_parsed_task(path, &task, root);
+    if !report.is_ok() {
+        return Err(report);
+    }
+    let Some(recipe) = load_recipe(root, &task.fixture) else {
+        return Err(problem(
+            "/fixture",
+            "fixture_missing",
+            format!(
+                "evals/fixtures/{}.fixture.yaml does not parse: `carto eval validate` it",
+                task.fixture
+            ),
+        ));
+    };
+    let package = packages
+        .entry(recipe.id.clone())
+        .or_insert_with(|| {
+            let package = scratch.join(format!("{}.bcarto", recipe.id));
+            generate_fixture(&recipe, root, &package)
+                .map(|_| package)
+                .map_err(|e| e.to_string())
+        })
+        .clone()
+        .map_err(|e| {
+            problem(
+                "/fixture",
+                "fixture_missing",
+                format!("fixture {} could not be generated: {e}", recipe.id),
+            )
+        })?;
+    let resolved = resolve_task(&task, &recipe, &package)?;
+    Ok((task_references(&task).len(), resolved))
+}
+
 pub fn run(action: EvalAction) -> Result<()> {
     match action {
+        EvalAction::Check { paths, json, root } => {
+            let root = root_of(root, paths.first().map(PathBuf::as_path))?;
+            let files = if paths.is_empty() {
+                yaml_files(&root.join("evals").join("tasks"), ".yaml")?
+            } else {
+                paths
+            };
+            if files.is_empty() {
+                bail!("no task files under {}", root.display());
+            }
+            let scratch = tempfile::tempdir().context("a temporary directory")?;
+            let mut packages = BTreeMap::new();
+            let mut results = Vec::new();
+            let mut problems = 0;
+            for file in &files {
+                let name = shown(file, &root);
+                let (report, references, resolved) =
+                    match check_file(file, &root, scratch.path(), &mut packages) {
+                        Ok((n, resolved)) => (ValidationReport::default(), n, Some(resolved)),
+                        Err(report) => (report, 0, None),
+                    };
+                problems += report.problems.len();
+                if !json {
+                    if report.is_ok() {
+                        println!("ok {name} ({references} reference(s) resolved)");
+                    }
+                    for p in &report.problems {
+                        println!("{name}:{} {} {}", p.path, p.code, p.message);
+                    }
+                }
+                results.push(json!({
+                    "file": name,
+                    "problems": report.problems,
+                    "resolved": resolved,
+                }));
+            }
+            if json {
+                println!("{}", serde_json::to_string_pretty(&results)?);
+            }
+            if problems > 0 {
+                bail!("{problems} problem(s) in {} file(s)", files.len());
+            }
+        }
         EvalAction::Validate { paths, json, root } => {
             let root = root_of(root, paths.first().map(PathBuf::as_path))?;
             let files = if paths.is_empty() {

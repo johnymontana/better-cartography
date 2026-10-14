@@ -105,7 +105,7 @@
               "type": "string"
             },
             "arguments": {
-              "description": "The inspection's arguments; `null` or left out is `{}`.",
+              "description": "The inspection's arguments; `null` or left out is `{}`. Its\nstrings may be layer references, `$layer:<name>`.",
               "default": null
             },
             "pointer": {
@@ -113,6 +113,7 @@
               "type": "string"
             },
             "expect": {
+              "description": "The expected value; its strings may be layer references, so a\nlayer id can be asserted (`equals: {value: \"$layer:Countries\"}`).",
               "$ref": "#/$defs/Expectation"
             },
             "assert": {
@@ -348,7 +349,7 @@
           ]
         },
         {
-          "description": "The user changes the document through the app's own controls\nbetween model turns: applied by the harness through `invoke` with\nchange origin `manual`.",
+          "description": "The user changes the document through the app's own controls\nbetween model turns: applied by the harness through `invoke` with\nchange origin `manual`. Any string in `arguments` may be a layer\nreference, `$layer:<name>` (see [`HostContextRecord`]).",
           "type": "object",
           "properties": {
             "operation_id": {
@@ -379,7 +380,7 @@
               "$ref": "#/$defs/ApprovalAnswer"
             },
             "arguments_subset": {
-              "description": "Arguments the approved call must carry (a JSON object whose\nfields all appear, with equal values, in the call's arguments);\n`null` matches any.",
+              "description": "Arguments the approved call must carry (a JSON object whose\nfields all appear, with equal values, in the call's arguments);\n`null` matches any. Its strings may be layer references,\n`$layer:<name>`.",
               "default": null
             },
             "turn": {
@@ -397,7 +398,7 @@
       ]
     },
     "HostContextRecord": {
-      "description": "A host context (#323's `HostContext`) as a task scripts it. The runner\nfills `document_id` and `revision` from the open session when they are\nleft out, converts it with `carto_session::eval::host_context_from_record`\nand pushes the result with `Session::set_host_context`; the other fields\nserialize exactly as #323's do. Validation requires `view_extent` and\n`canvas_size` and refuses a `document_id` (a fixture's document id is new\neach time it is generated, so the session would refuse any named one), so\na validated record always converts and is accepted.",
+      "description": "A host context (#323's `HostContext`) as a task scripts it. The runner\nfills `document_id` and `revision` from the open session when they are\nleft out, converts it with `carto_session::eval::host_context_from_record`\nand pushes the result with `Session::set_host_context`; the other fields\nserialize exactly as #323's do. Validation requires `view_extent` and\n`canvas_size` and refuses a `document_id` (a fixture's document id is new\neach time it is generated, so the session would refuse any named one), so\na validated record always converts and is accepted.\n\nA layer id here may be a layer reference (#545), `$layer:<name>`: the\nlayer the task's fixture recipe imports in its `import` step whose\n`name` is `<name>` (verbatim, case-sensitive). The feature id beside a\nreference in `selected_feature_ids` or `selected_label_ids` is the\nimported table's `rowid`: 0-based, in the input file's row order, never\nnegative. `carto_session::eval::resolve_task` replaces every reference\nwith the generated package's layer id before the runner converts the\nrecord.",
       "type": "object",
       "properties": {
         "document_id": {
@@ -426,7 +427,7 @@
           "default": []
         },
         "selected_feature_ids": {
-          "description": "`[layer_id, feature_id]` pairs.",
+          "description": "`[layer_id, feature_id]` pairs; the layer id may be a reference\n`$layer:<name>`, whose feature id is the imported table's `rowid`.",
           "type": "array",
           "items": {
             "type": "array",
@@ -445,7 +446,7 @@
           "default": []
         },
         "selected_label_ids": {
-          "description": "`[layer_id, feature_id]` pairs of the labels' features.",
+          "description": "`[layer_id, feature_id]` pairs of the labels' features, as\n`selected_feature_ids` (references included).",
           "type": "array",
           "items": {
             "type": "array",

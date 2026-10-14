@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use carto_core::eval::{EvalTask, FixtureRecipe};
 
 use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
-use crate::eval::{generate_fixture, validate_task};
+use crate::eval::{generate_fixture, validate_task, validate_task_references};
 use crate::invoke::Outcome;
 use crate::{Session, SessionError};
 
@@ -22,7 +22,13 @@ fn root(args: &mut Arguments) -> Result<PathBuf, SessionError> {
 fn check(_: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let task: EvalTask = args.get("task")?;
     let root = root(args)?;
-    let report = validate_task(&task, &root);
+    let recipe: Option<FixtureRecipe> = args.opt("recipe")?;
+    let mut report = validate_task(&task, &root);
+    if let Some(recipe) = &recipe {
+        report
+            .problems
+            .extend(validate_task_references(&task, recipe).problems);
+    }
     let summary = if report.is_ok() {
         format!("Task {} is valid", task.id)
     } else {
@@ -95,7 +101,13 @@ mod tests {
             let parsed = serde_json::from_value(doc.clone()).unwrap();
             let direct = result_json(&validate_task(&parsed, dir.path())).unwrap();
             assert!(!direct["problems"].as_array().unwrap().is_empty());
-            let args = json!({"task": doc, "root": dir.path()});
+            // The recipe has no named import, and the task no reference, so
+            // it adds no problem.
+            let recipe = json!({
+                "schema_version": 1, "id": "empty", "package": "fixtures/empty.bcarto",
+                "steps": [{"op": "new", "name": "Empty"}], "project_sha256": "0".repeat(64)
+            });
+            let args = json!({"task": doc, "root": dir.path(), "recipe": recipe});
             assert_inspect_matches(&mut s, "agent.eval_task.check", args.clone(), direct);
             conformance::assert_reads_every_argument(&mut s, "agent.eval_task.check", args);
         }
@@ -129,6 +141,58 @@ mod tests {
             "{}",
             outcome.to_json()
         );
+    }
+
+    #[test]
+    fn eval_task_check_reads_the_optional_recipe() {
+        let (mut s, dir, _) = conformance::session_with_layer();
+        std::fs::create_dir_all(dir.path().join("evals/fixtures")).unwrap();
+        std::fs::write(dir.path().join("evals/fixtures/empty.fixture.yaml"), "").unwrap();
+        let mut doc = task("empty");
+        doc["expected"]["assertions"] = json!([
+            {"assert": "engine", "operation_id": "document.revision.get",
+             "arguments": {"layer_id": "$layer:Countries"},
+             "pointer": "", "expect": {"exists": {"exists": true}}}
+        ]);
+        let recipe = |name: &str| {
+            json!({
+                "schema_version": 1,
+                "id": "empty",
+                "package": "fixtures/empty.bcarto",
+                "steps": [
+                    {"op": "new", "name": "Empty"},
+                    {"op": "import", "path": "testdata/x.geojson", "name": name}
+                ],
+                "project_sha256": "0".repeat(64)
+            })
+        };
+        // Without a recipe the reference is only checked for its form and
+        // place, and the placeholder satisfies the layer_id pattern.
+        let args = json!({"task": doc, "root": dir.path()});
+        let parsed = serde_json::from_value(doc.clone()).unwrap();
+        let direct = result_json(&validate_task(&parsed, dir.path())).unwrap();
+        assert_eq!(direct["problems"], json!([]));
+        assert_inspect_matches(&mut s, "agent.eval_task.check", args, direct);
+        // With one, a name no import step has is unresolved.
+        let args = json!({"task": doc, "root": dir.path(), "recipe": recipe("Rivers")});
+        conformance::assert_reads_every_argument(&mut s, "agent.eval_task.check", args.clone());
+        let Outcome::Success { result, .. } =
+            s.invoke(InvokeRequest::new("agent.eval_task.check", args))
+        else {
+            panic!("the check did not succeed");
+        };
+        assert_eq!(result["problems"][0]["code"], "unresolved_reference");
+        assert_eq!(
+            result["problems"][0]["path"],
+            "/expected/assertions/0/arguments/layer_id"
+        );
+        let args = json!({"task": doc, "root": dir.path(), "recipe": recipe("Countries")});
+        let Outcome::Success { result, .. } =
+            s.invoke(InvokeRequest::new("agent.eval_task.check", args))
+        else {
+            panic!("the check did not succeed");
+        };
+        assert_eq!(result["problems"], json!([]));
     }
 
     #[test]

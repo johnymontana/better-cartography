@@ -38,7 +38,31 @@
 //!   a pending, host-only or unavailable row, a row the policy allows, and
 //!   `capability.registry.run` (staged as the row it dispatches) are each
 //!   reported, naming the row;
-//! - `budget`: a budget is zero.
+//! - `budget`: a budget is zero;
+//! - `layer_ref`: a layer reference (`$layer:<name>`, [`LAYER_REF_PREFIX`])
+//!   names no layer (`$layer:` alone), stands where no layer id does (a
+//!   title, a prompt, an input path: [`task_references`] lists the allowed
+//!   places), or pairs with a negative feature id;
+//! - `unresolved_reference`: a reference names no `import` step of the
+//!   task's fixture recipe ([`validate_task_references`]), or, against a
+//!   generated package ([`resolve_task`]), no layer, or a feature id that no
+//!   row of the layer has;
+//! - `ambiguous_reference`: a reference names several import steps or
+//!   layers; in a recipe ([`validate_fixture_recipe`]), two import steps
+//!   share a name.
+//!
+//! # Layer references (#545)
+//!
+//! A fixture's layer ids are new each time it is generated, so a task names
+//! a layer its recipe imports by the import step's `name`: the string
+//! `$layer:<name>`, verbatim and case-sensitive, wherever a layer id
+//! stands (a host context's selection, a manual turn's or an assertion's
+//! arguments, an approval's `arguments_subset`, an assertion's expected
+//! value). A feature or label id paired with a reference is the imported
+//! table's `rowid`: 0-based, in the input file's row order. The runner
+//! (#331) calls [`generate_fixture`], then [`resolve_task`] on the package
+//! it wrote, and runs the resolved task; it never parses a reference
+//! itself.
 
 use std::path::{Path, PathBuf};
 
@@ -53,7 +77,7 @@ use sha2::{Digest, Sha256};
 use crate::capabilities::{self, Availability, Capability, Kind, registry};
 use crate::invoke::{InvokeRequest, Outcome};
 use crate::policy::{self, Rule};
-use crate::{ChangeOrigin, HostContext, Session, SessionError, package_io};
+use crate::{ChangeOrigin, HostContext, Session, SessionError, TableQuery, package_io};
 
 /// Every problem found in one task or recipe; empty when it is valid.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -187,18 +211,28 @@ fn implemented(row: &Capability, at: &str, report: &mut ValidationReport) -> boo
     false
 }
 
-/// Validates `arguments` (`null` is `{}`) against `row`.
+/// Validates `arguments` (`null` is `{}`) against `row`. In a task
+/// (`references`), every layer reference among them stands for
+/// [`PLACEHOLDER_LAYER_ID`] first, so a `layer_id` argument's UUID pattern
+/// holds; what the reference names is [`validate_task_references`]'s
+/// concern.
 fn arguments_valid(
     row: &'static Capability,
     arguments: &Value,
     at: &str,
+    references: bool,
     report: &mut ValidationReport,
 ) {
-    let arguments = if arguments.is_null() {
+    let mut arguments = if arguments.is_null() {
         json!({})
     } else {
         arguments.clone()
     };
+    if references {
+        map_strings(&mut arguments, &mut String::new(), &mut |_, s| {
+            layer_ref(s).map(|_| PLACEHOLDER_LAYER_ID.to_string())
+        });
+    }
     if let Err(problems) = registry::validate_arguments(row, &arguments) {
         for p in problems {
             report.push(
@@ -229,7 +263,7 @@ fn check_inspection(id: &str, arguments: &Value, at: &str, report: &mut Validati
         return;
     }
     if implemented(row, &id_at, report) {
-        arguments_valid(row, arguments, &format!("{at}/arguments"), report);
+        arguments_valid(row, arguments, &format!("{at}/arguments"), true, report);
     }
 }
 
@@ -451,7 +485,7 @@ fn check_turn(turn: &Turn, at: &str, report: &mut ValidationReport) {
             if let Some(row) = known_row(operation_id, &id_at, report)
                 && implemented(row, &id_at, report)
             {
-                arguments_valid(row, arguments, &format!("{at}/arguments"), report);
+                arguments_valid(row, arguments, &format!("{at}/arguments"), true, report);
             }
         }
         Turn::Approval {
@@ -488,8 +522,10 @@ fn check_version(version: u32, report: &mut ValidationReport) {
 /// repository root): the version, the fixture recipe, inputs and their
 /// checksums, every operation id (`implemented` inspections for assertions
 /// and preconditions), arguments, pointers, image references and
-/// thresholds, approval scopes and budgets. The open document plays no
-/// part.
+/// thresholds, approval scopes, budgets, and the form and place of every
+/// layer reference (`layer_ref`; what a reference names is
+/// [`validate_task_references`]'s, against the recipe). The open document
+/// plays no part.
 pub fn validate_task(task: &EvalTask, root: &Path) -> ValidationReport {
     let mut report = ValidationReport::default();
     check_version(task.schema_version, &mut report);
@@ -595,12 +631,17 @@ pub fn validate_task(task: &EvalTask, root: &Path) -> ValidationReport {
         );
     }
     report
+        .problems
+        .extend(reference_form_problems(task).problems);
+    report
 }
 
 /// Every problem of `recipe`: the version, its id and package path, the
 /// recorded hash's form, a first `new` step (and no other), import files
-/// under `root`, and `invoke` steps naming `implemented` rows with valid
-/// arguments.
+/// under `root`, `invoke` steps naming `implemented` rows with valid
+/// arguments, and import step names that are unique (`ambiguous_reference`
+/// at the later step's `/steps/<i>/name`), so a task's `$layer:<name>`
+/// names one step.
 pub fn validate_fixture_recipe(recipe: &FixtureRecipe, root: &Path) -> ValidationReport {
     let mut report = ValidationReport::default();
     check_version(recipe.schema_version, &mut report);
@@ -629,6 +670,7 @@ pub fn validate_fixture_recipe(recipe: &FixtureRecipe, root: &Path) -> Validatio
     if !matches!(recipe.steps.first(), Some(RecipeStep::New { .. })) {
         report.push("/steps/0", "schema", "the first step is new");
     }
+    let mut import_names: Vec<&str> = Vec::new();
     for (i, step) in recipe.steps.iter().enumerate() {
         let at = format!("/steps/{i}");
         match step {
@@ -640,7 +682,21 @@ pub fn validate_fixture_recipe(recipe: &FixtureRecipe, root: &Path) -> Validatio
                     report.push(format!("{at}/name"), "schema", "an empty project name");
                 }
             }
-            RecipeStep::Import { path, .. } => {
+            RecipeStep::Import { path, name } => {
+                if let Some(name) = name {
+                    if import_names.contains(&name.as_str()) {
+                        report.push(
+                            format!("{at}/name"),
+                            "ambiguous_reference",
+                            format!(
+                                "another import step is named {name:?}: a task's \
+                                 {LAYER_REF_PREFIX}{name} must name one layer, so give each \
+                                 import its own name"
+                            ),
+                        );
+                    }
+                    import_names.push(name);
+                }
                 if !is_contained(path) || !root.join(path).is_file() {
                     report.push(
                         format!("{at}/path"),
@@ -660,12 +716,401 @@ pub fn validate_fixture_recipe(recipe: &FixtureRecipe, root: &Path) -> Validatio
                 if let Some(row) = known_row(operation_id, &id_at, &mut report)
                     && implemented(row, &id_at, &mut report)
                 {
-                    arguments_valid(row, arguments, &format!("{at}/arguments"), &mut report);
+                    arguments_valid(
+                        row,
+                        arguments,
+                        &format!("{at}/arguments"),
+                        false,
+                        &mut report,
+                    );
                 }
             }
         }
     }
     report
+}
+
+/// What starts a layer reference: `$layer:<name>` names the layer the
+/// fixture recipe's `import` step called `<name>` (#545).
+pub const LAYER_REF_PREFIX: &str = "$layer:";
+
+/// What static validation substitutes for a layer reference before it checks
+/// arguments against a manifest row, so a `layer_id`'s UUID pattern holds.
+/// Never written to a package and never what a resolved task holds.
+pub const PLACEHOLDER_LAYER_ID: &str = "00000000-0000-4000-8000-000000000000";
+
+/// The name a layer reference names (`Some("")` for `$layer:` alone, which
+/// validation reports), or `None` for any other string.
+pub fn layer_ref(s: &str) -> Option<&str> {
+    s.strip_prefix(LAYER_REF_PREFIX)
+}
+
+/// One layer reference of a task, at a place a layer id may stand.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Reference {
+    /// The JSON pointer of the reference string in the task.
+    pub path: String,
+    /// The import step name it names.
+    pub name: String,
+}
+
+/// `key` as one RFC 6901 pointer segment.
+fn pointer_segment(key: &str) -> String {
+    key.replace('~', "~0").replace('/', "~1")
+}
+
+/// Calls `f(pointer, string)` for every string value under `value`, in
+/// document order; `at` is `value`'s own pointer.
+fn walk_strings(value: &Value, at: &mut String, f: &mut dyn FnMut(&str, &str)) {
+    let len = at.len();
+    match value {
+        Value::String(s) => f(at, s),
+        Value::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                at.push_str(&format!("/{i}"));
+                walk_strings(item, at, f);
+                at.truncate(len);
+            }
+        }
+        Value::Object(map) => {
+            for (k, v) in map {
+                at.push('/');
+                at.push_str(&pointer_segment(k));
+                walk_strings(v, at, f);
+                at.truncate(len);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Replaces every string value under `value` for which `f(pointer, string)`
+/// returns a new one.
+fn map_strings(
+    value: &mut Value,
+    at: &mut String,
+    f: &mut dyn FnMut(&str, &str) -> Option<String>,
+) {
+    let len = at.len();
+    match value {
+        Value::String(s) => {
+            if let Some(new) = f(at, s) {
+                *s = new;
+            }
+        }
+        Value::Array(items) => {
+            for (i, item) in items.iter_mut().enumerate() {
+                at.push_str(&format!("/{i}"));
+                map_strings(item, at, f);
+                at.truncate(len);
+            }
+        }
+        Value::Object(map) => {
+            for (k, v) in map.iter_mut() {
+                at.push('/');
+                at.push_str(&pointer_segment(k));
+                map_strings(v, at, f);
+                at.truncate(len);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn is_index(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Whether a layer reference may stand at `pointer` of a task: wherever a
+/// layer id does. A host context's selected layers, the layer of a
+/// selected feature or label pair, and any string of a manual turn's
+/// arguments, an approval's `arguments_subset`, or an assertion's (or
+/// precondition's) arguments and expected value.
+fn reference_allowed(pointer: &str) -> bool {
+    let segments: Vec<&str> = pointer.split('/').skip(1).collect();
+    match segments.as_slice() {
+        ["turns", i, "context", "selected_layer_ids", j] => is_index(i) && is_index(j),
+        [
+            "turns",
+            i,
+            "context",
+            "selected_feature_ids" | "selected_label_ids",
+            j,
+            "0",
+        ] => is_index(i) && is_index(j),
+        ["turns", i, "arguments" | "arguments_subset", ..] => is_index(i),
+        ["preconditions", i, "arguments" | "expect", ..] => is_index(i),
+        ["expected", "assertions", i, "arguments" | "expect", ..] => is_index(i),
+        _ => false,
+    }
+}
+
+/// `task` as JSON, as its schema describes it.
+fn task_json(task: &EvalTask) -> Value {
+    // A task's types serialize infallibly: strings, numbers and JSON.
+    serde_json::to_value(task).unwrap_or(Value::Null)
+}
+
+/// Every layer reference of `task` that stands where a layer id may, in
+/// document order. A reference anywhere else is a `layer_ref` problem of
+/// [`validate_task`] and is never resolved.
+pub fn task_references(task: &EvalTask) -> Vec<Reference> {
+    let mut found = Vec::new();
+    walk_strings(&task_json(task), &mut String::new(), &mut |at, s| {
+        if let Some(name) = layer_ref(s)
+            && reference_allowed(at)
+        {
+            found.push(Reference {
+                path: at.to_string(),
+                name: name.to_string(),
+            });
+        }
+    });
+    found
+}
+
+/// The selected feature and label pairs of every host context turn, each
+/// with its pointer.
+fn selected_pairs(task: &EvalTask) -> Vec<(String, &str, i64)> {
+    let mut pairs = Vec::new();
+    for (i, turn) in task.turns.iter().enumerate() {
+        let Turn::HostContext { context } = turn else {
+            continue;
+        };
+        for (field, list) in [
+            ("selected_feature_ids", &context.selected_feature_ids),
+            ("selected_label_ids", &context.selected_label_ids),
+        ] {
+            for (j, (layer, id)) in list.iter().enumerate() {
+                pairs.push((
+                    format!("/turns/{i}/context/{field}/{j}"),
+                    layer.as_str(),
+                    *id,
+                ));
+            }
+        }
+    }
+    pairs
+}
+
+/// The `layer_ref` problems of `task`: a reference without a name, one
+/// where no layer id stands, and a reference paired with a negative
+/// feature id.
+fn reference_form_problems(task: &EvalTask) -> ValidationReport {
+    let mut report = ValidationReport::default();
+    walk_strings(&task_json(task), &mut String::new(), &mut |at, s| {
+        let Some(name) = layer_ref(s) else {
+            return;
+        };
+        if !reference_allowed(at) {
+            report.push(
+                at,
+                "layer_ref",
+                format!(
+                    "{s:?} is a layer reference where no layer id stands: a reference may \
+                     name a selected layer, a selected feature's or label's layer, or stand \
+                     in a manual turn's or an assertion's arguments, an approval's \
+                     arguments_subset or an assertion's expected value"
+                ),
+            );
+        } else if name.is_empty() {
+            report.push(
+                at,
+                "layer_ref",
+                format!(
+                    "{LAYER_REF_PREFIX} names no layer: write {LAYER_REF_PREFIX}<name> with \
+                     the name of an import step of the fixture recipe"
+                ),
+            );
+        }
+    });
+    for (at, layer, id) in selected_pairs(task) {
+        if layer_ref(layer).is_some() && id < 0 {
+            report.push(
+                format!("{at}/1"),
+                "layer_ref",
+                format!(
+                    "feature id {id} beside {layer:?}: a referenced layer's feature id is its \
+                     table rowid, 0 for the input file's first feature, never negative"
+                ),
+            );
+        }
+    }
+    report
+}
+
+/// The names of `recipe`'s named import steps, in order.
+fn import_names(recipe: &FixtureRecipe) -> Vec<&str> {
+    recipe
+        .steps
+        .iter()
+        .filter_map(|step| match step {
+            RecipeStep::Import { name: Some(n), .. } => Some(n.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn listed(names: &[&str]) -> String {
+    if names.is_empty() {
+        "it has no named import step".into()
+    } else {
+        let quoted: Vec<String> = names.iter().map(|n| format!("{n:?}")).collect();
+        format!("its import steps are named {}", quoted.join(", "))
+    }
+}
+
+/// Every reference of `task` that names no `import` step of `recipe`
+/// (`unresolved_reference`; the message lists the recipe's import names),
+/// or several (`ambiguous_reference`). Static: no package is read. A
+/// reference without a name is [`validate_task`]'s `layer_ref`, not
+/// reported here.
+pub fn validate_task_references(task: &EvalTask, recipe: &FixtureRecipe) -> ValidationReport {
+    let mut report = ValidationReport::default();
+    let names = import_names(recipe);
+    for r in task_references(task) {
+        if r.name.is_empty() {
+            continue;
+        }
+        match names.iter().filter(|n| **n == r.name).count() {
+            0 => report.push(
+                &r.path,
+                "unresolved_reference",
+                format!(
+                    "{LAYER_REF_PREFIX}{} names no import step of fixture recipe {}: {} \
+                     (names are verbatim and case-sensitive; an unnamed import cannot be \
+                     referenced)",
+                    r.name,
+                    recipe.id,
+                    listed(&names)
+                ),
+            ),
+            1 => {}
+            n => report.push(
+                &r.path,
+                "ambiguous_reference",
+                format!(
+                    "{LAYER_REF_PREFIX}{} names {n} import steps of fixture recipe {}: give \
+                     each import its own name",
+                    r.name, recipe.id
+                ),
+            ),
+        }
+    }
+    report
+}
+
+/// `task` with every layer reference replaced by the id of the layer it
+/// names in `package`, the package [`generate_fixture`] wrote from
+/// `recipe`, and every feature or label id paired with a reference checked
+/// to be a `rowid` of that layer's table. The problems are
+/// [`validate_task`]'s `layer_ref` ones, [`validate_task_references`]', and
+/// against the package `unresolved_reference` (no layer of the name, as an
+/// `invoke` step may have renamed or removed it, or no row of the rowid)
+/// and `ambiguous_reference` (several layers of the name), each at the
+/// task's pointer. Pure: the package is opened as a document is (a working
+/// copy of its database, ADR 0003), nothing is committed or saved and no
+/// change event is emitted. A task without references is returned as it
+/// is, the package unread.
+pub fn resolve_task(
+    task: &EvalTask,
+    recipe: &FixtureRecipe,
+    package: &Path,
+) -> Result<EvalTask, ValidationReport> {
+    let mut report = reference_form_problems(task);
+    report
+        .problems
+        .extend(validate_task_references(task, recipe).problems);
+    if !report.is_ok() {
+        return Err(report);
+    }
+    let references = task_references(task);
+    if references.is_empty() {
+        return Ok(task.clone());
+    }
+    let session = Session::open_package(package).map_err(|e| {
+        let mut report = ValidationReport::default();
+        report.push(
+            "/fixture",
+            "fixture_missing",
+            format!(
+                "cannot open the generated package {}: {e} (`carto eval fixture {}` \
+                 generates it)",
+                package.display(),
+                recipe.id
+            ),
+        );
+        report
+    })?;
+    let layers = session.list_layers();
+    let mut ids: Vec<(String, String)> = Vec::new();
+    for r in &references {
+        let matching: Vec<&str> = layers
+            .iter()
+            .filter(|l| l.name == r.name)
+            .map(|l| l.id.as_str())
+            .collect();
+        match matching.as_slice() {
+            [id] => ids.push((r.name.clone(), id.to_string())),
+            [] => report.push(
+                &r.path,
+                "unresolved_reference",
+                format!(
+                    "the package of fixture {} has no layer named {:?} (a later step may \
+                     have renamed or removed the layer its import step made)",
+                    recipe.id, r.name
+                ),
+            ),
+            several => report.push(
+                &r.path,
+                "ambiguous_reference",
+                format!(
+                    "the package of fixture {} has {} layers named {:?}",
+                    recipe.id,
+                    several.len(),
+                    r.name
+                ),
+            ),
+        }
+    }
+    let id_of = |name: &str| {
+        ids.iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, id)| id.clone())
+    };
+    for (at, layer, fid) in selected_pairs(task) {
+        let Some(id) = layer_ref(layer).and_then(id_of) else {
+            continue;
+        };
+        let query = TableQuery {
+            limit: 1,
+            filter: Some(format!("rowid = {fid}")),
+            ..Default::default()
+        };
+        let problem = match session.query_table(&id, &query) {
+            Ok(page) if page.total == 1 => continue,
+            Ok(_) => format!("{layer} has no feature with rowid {fid} (rowids count from 0)"),
+            Err(e) => format!("cannot read the features of {layer}: {e}"),
+        };
+        report.push(format!("{at}/1"), "unresolved_reference", problem);
+    }
+    if !report.is_ok() {
+        return Err(report);
+    }
+    let mut doc = task_json(task);
+    map_strings(&mut doc, &mut String::new(), &mut |at, s| {
+        let name = layer_ref(s)?;
+        if reference_allowed(at) {
+            id_of(name)
+        } else {
+            None
+        }
+    });
+    serde_json::from_value(doc).map_err(|e| {
+        let mut report = ValidationReport::default();
+        report.push("", "schema", e.to_string());
+        report
+    })
 }
 
 /// Problems of a document that does not match `schema` (or does not
@@ -1620,5 +2065,353 @@ mod tests {
         assert!(generate_fixture(&r, dir.path(), &inside).is_err());
         assert_eq!(std::fs::read(&file).unwrap(), b"x");
         assert!(staging_dirs(parent.path()).is_empty());
+    }
+
+    const SQUARE: &str = "$layer:Square";
+
+    /// A task naming `$layer:Square` at every place a reference may stand.
+    fn referencing_task(sha: &str, feature: i64) -> EvalTask {
+        let mut t = task(sha);
+        t.fixture = "square".into();
+        t.preconditions = vec![Assertion::Engine {
+            operation_id: "document.revision.get".into(),
+            arguments: json!({"layer_id": SQUARE}),
+            pointer: "".into(),
+            expect: Expectation::Exists { exists: true },
+        }];
+        t.turns = vec![
+            Turn::HostContext {
+                context: HostContextRecord {
+                    document_id: None,
+                    revision: None,
+                    selected_layer_ids: vec![SQUARE.into()],
+                    selected_feature_ids: vec![(SQUARE.into(), feature)],
+                    selected_label_ids: vec![(SQUARE.into(), 0)],
+                    view_extent: Some(Bbox::new(-1.0, -1.0, 2.0, 2.0)),
+                    canvas_size: Some([800, 600]),
+                },
+            },
+            Turn::Approval {
+                scope: "layer.lock.set".into(),
+                answer: ApprovalAnswer::Approve,
+                arguments_subset: json!({"layer_id": SQUARE, "locked": true}),
+            },
+        ];
+        t.expected.assertions = vec![Assertion::Engine {
+            operation_id: "layer.tree.list".into(),
+            arguments: json!({}),
+            pointer: "/0/id".into(),
+            expect: Expectation::Equals {
+                value: json!(SQUARE),
+            },
+        }];
+        t
+    }
+
+    #[test]
+    fn layer_references_are_found_at_their_pointers() {
+        let (_dir, sha) = root();
+        let mut t = referencing_task(&sha, 0);
+        t.turns.push(Turn::Manual {
+            operation_id: "layer.opacity.set".into(),
+            arguments: json!({"layer_id": SQUARE, "nested": [{"a/b": SQUARE}]}),
+        });
+        // Not a place a layer id stands: reported, never listed.
+        t.title = SQUARE.into();
+        let paths: Vec<(String, String)> = task_references(&t)
+            .into_iter()
+            .map(|r| (r.path, r.name))
+            .collect();
+        let expected = [
+            "/preconditions/0/arguments/layer_id",
+            "/turns/0/context/selected_layer_ids/0",
+            "/turns/0/context/selected_feature_ids/0/0",
+            "/turns/0/context/selected_label_ids/0/0",
+            "/turns/1/arguments_subset/layer_id",
+            "/turns/2/arguments/layer_id",
+            "/turns/2/arguments/nested/0/a~1b",
+            "/expected/assertions/0/expect/equals/value",
+        ];
+        assert_eq!(
+            paths,
+            expected
+                .iter()
+                .map(|p| (p.to_string(), "Square".to_string()))
+                .collect::<Vec<_>>()
+        );
+        let report = reference_form_problems(&t);
+        assert_eq!(codes(&report), [("/title", "layer_ref")]);
+        for p in expected {
+            assert!(reference_allowed(p), "{p}");
+        }
+        for p in [
+            "/title",
+            "/turns/0/text",
+            "/turns/0/context/selected_feature_ids/0/1",
+            "/turns/0/context/document_id",
+            "/turns/x/arguments",
+            "/inputs/0/path",
+            "/provenance/reference",
+            "/expected/assertions/0/pointer",
+        ] {
+            assert!(!reference_allowed(p), "{p}");
+        }
+        assert_eq!(layer_ref("$layer:A b"), Some("A b"));
+        assert_eq!(layer_ref("$layer:"), Some(""));
+        assert_eq!(layer_ref("layer:A"), None);
+    }
+
+    #[test]
+    fn references_validate_against_the_recipe() {
+        let (dir, sha) = root();
+        std::fs::write(dir.path().join("evals/fixtures/square.fixture.yaml"), "").unwrap();
+        let r = square_recipe(dir.path());
+        // The placeholder lets the manifest's UUID pattern pass: no
+        // invalid_arguments for `$layer:Square` as a layer_id.
+        let t = referencing_task(&sha, 0);
+        let report = validate_task(&t, dir.path());
+        assert!(report.is_ok(), "{report:?}");
+        assert!(validate_task_references(&t, &r).is_ok());
+        assert!(is_uuid(PLACEHOLDER_LAYER_ID));
+        // A real non-UUID is still refused, at the same path as before.
+        let mut bad = t.clone();
+        bad.preconditions[0] = Assertion::Engine {
+            operation_id: "document.revision.get".into(),
+            arguments: json!({"layer_id": "Square"}),
+            pointer: "".into(),
+            expect: Expectation::Exists { exists: true },
+        };
+        assert_eq!(
+            codes(&validate_task(&bad, dir.path())),
+            [("/preconditions/0/arguments/layer_id", "invalid_arguments")]
+        );
+
+        // Unresolved (case-sensitive), with the recipe's names listed.
+        let mut t = referencing_task(&sha, 0);
+        let context = |t: &mut EvalTask| match &mut t.turns[0] {
+            Turn::HostContext { context } => context.clone(),
+            _ => unreachable!(),
+        };
+        let set = |t: &mut EvalTask, c: HostContextRecord| {
+            t.turns[0] = Turn::HostContext { context: c };
+        };
+        let mut c = context(&mut t);
+        c.selected_layer_ids = vec!["$layer:square".into()];
+        set(&mut t, c);
+        let report = validate_task_references(&t, &r);
+        assert_eq!(
+            codes(&report),
+            [(
+                "/turns/0/context/selected_layer_ids/0",
+                "unresolved_reference"
+            )]
+        );
+        assert!(
+            report.problems[0].message.contains("\"Square\""),
+            "{report:?}"
+        );
+
+        // Empty names and negative rowids are layer_ref, from validate_task.
+        let mut c = context(&mut t);
+        c.selected_layer_ids = vec!["$layer:".into()];
+        c.selected_feature_ids = vec![(SQUARE.into(), -1)];
+        c.selected_label_ids = vec![("not-a-reference".into(), -1)];
+        set(&mut t, c);
+        let report = validate_task(&t, dir.path());
+        assert_eq!(
+            codes(&report),
+            [
+                ("/turns/0/context/selected_layer_ids/0", "layer_ref"),
+                ("/turns/0/context/selected_feature_ids/0/1", "layer_ref"),
+            ]
+        );
+        assert!(validate_task_references(&t, &r).is_ok());
+
+        // Two import steps of one name: the recipe and the reference are
+        // both ambiguous.
+        let mut twice = r.clone();
+        twice.steps.insert(2, r.steps[1].clone());
+        let report = validate_fixture_recipe(&twice, dir.path());
+        assert_eq!(
+            codes(&report)
+                .into_iter()
+                .filter(|(_, c)| *c != "fixture_hash")
+                .collect::<Vec<_>>(),
+            [("/steps/2/name", "ambiguous_reference")]
+        );
+        let t = referencing_task(&sha, 0);
+        let report = validate_task_references(&t, &twice);
+        assert_eq!(report.problems.len(), task_references(&t).len());
+        assert!(
+            report
+                .problems
+                .iter()
+                .all(|p| p.code == "ambiguous_reference")
+        );
+        // An unnamed import cannot be referenced.
+        let mut unnamed = r.clone();
+        unnamed.steps[1] = RecipeStep::Import {
+            path: "testdata/square.geojson".into(),
+            name: None,
+        };
+        let report = validate_task_references(&t, &unnamed);
+        assert!(
+            report
+                .problems
+                .iter()
+                .all(|p| p.code == "unresolved_reference"
+                    && p.message.contains("no named import step")),
+            "{report:?}"
+        );
+
+        // A manual turn may reference a layer too; the row being
+        // pending-adapter is reported, never the reference.
+        let mut t = referencing_task(&sha, 0);
+        t.turns = vec![Turn::Manual {
+            operation_id: "layer.lock.set".into(),
+            arguments: json!({"layer_id": SQUARE, "locked": true}),
+        }];
+        assert!(validate_task(&t, dir.path()).is_ok());
+        t.turns = vec![Turn::Manual {
+            operation_id: "layer.opacity.set".into(),
+            arguments: json!({"layer_id": SQUARE, "opacity": 0.5}),
+        }];
+        assert_eq!(
+            codes(&validate_task(&t, dir.path())),
+            [("/turns/0/operation_id", "operation_unavailable")]
+        );
+        assert!(validate_task_references(&t, &r).is_ok());
+    }
+
+    #[test]
+    fn resolve_task_substitutes_ids_and_checks_rowids() {
+        let (dir, sha) = root();
+        let r = square_recipe(dir.path());
+        let out = tempfile::tempdir().unwrap();
+        let package = out.path().join("square.bcarto");
+        generate_fixture(&r, dir.path(), &package).unwrap();
+        let project = std::fs::read(package.join("project.json")).unwrap();
+        let id = Session::open_package(&package).unwrap().list_layers()[0]
+            .id
+            .clone();
+
+        let t = referencing_task(&sha, 0);
+        let resolved = resolve_task(&t, &r, &package).unwrap();
+        assert!(task_references(&resolved).is_empty());
+        let doc = serde_json::to_value(&resolved).unwrap();
+        for r in task_references(&t) {
+            assert_eq!(doc.pointer(&r.path).unwrap(), &json!(id), "{}", r.path);
+        }
+        // Everything else is as it was.
+        let mut back = doc.clone();
+        map_strings(&mut back, &mut String::new(), &mut |_, s| {
+            (s == id).then(|| SQUARE.to_string())
+        });
+        assert_eq!(back, serde_json::to_value(&t).unwrap());
+        // The resolved host context converts and the session keeps the
+        // selection: the layer and its feature exist.
+        let Turn::HostContext { context } = &resolved.turns[0] else {
+            unreachable!()
+        };
+        let mut session = Session::open_package(&package).unwrap();
+        let hc = host_context_from_record(
+            context,
+            &session.document_id().to_string(),
+            session.revision(),
+        )
+        .unwrap();
+        session.set_host_context(hc).unwrap();
+        let kept = session.host_context().unwrap();
+        assert_eq!(kept.selected_layer_ids, std::slice::from_ref(&id));
+        assert_eq!(kept.selected_feature_ids, [(id.clone(), 0)]);
+        // Resolution changed nothing in the package.
+        assert_eq!(
+            std::fs::read(package.join("project.json")).unwrap(),
+            project
+        );
+
+        // A rowid the layer has no row of.
+        let report = resolve_task(&referencing_task(&sha, 7), &r, &package).unwrap_err();
+        assert_eq!(
+            codes(&report),
+            [(
+                "/turns/0/context/selected_feature_ids/0/1",
+                "unresolved_reference"
+            )]
+        );
+        // Static problems come first, and the package is not read.
+        let mut t = referencing_task(&sha, 0);
+        t.title = SQUARE.into();
+        let report = resolve_task(&t, &r, Path::new("/nonexistent")).unwrap_err();
+        assert_eq!(codes(&report), [("/title", "layer_ref")]);
+        // A task without references needs no package.
+        let plain = task(&sha);
+        assert_eq!(
+            resolve_task(&plain, &r, Path::new("/nonexistent")).unwrap(),
+            plain
+        );
+
+        // A package with two layers of the name (a later step imported the
+        // file again) is ambiguous at every reference.
+        let mut session = Session::open_package(&package).unwrap();
+        session
+            .import_file(&dir.path().join("testdata/square.geojson"), Some("Square"))
+            .unwrap();
+        let twice = out.path().join("twice.bcarto");
+        session.save_package(&twice).unwrap();
+        let t = referencing_task(&sha, 0);
+        let report = resolve_task(&t, &r, &twice).unwrap_err();
+        assert_eq!(report.problems.len(), task_references(&t).len());
+        assert!(
+            report
+                .problems
+                .iter()
+                .all(|p| p.code == "ambiguous_reference"),
+            "{report:?}"
+        );
+        // A package where the layer has another name.
+        let mut session = Session::open_package(&package).unwrap();
+        session.rename_layer(&id, "Renamed").unwrap();
+        let renamed = out.path().join("renamed.bcarto");
+        session.save_package(&renamed).unwrap();
+        let report = resolve_task(&t, &r, &renamed).unwrap_err();
+        assert_eq!(
+            codes(&report)[0],
+            (
+                "/preconditions/0/arguments/layer_id",
+                "unresolved_reference"
+            )
+        );
+    }
+
+    /// The reference work changes neither the receipt nor the hash of the
+    /// committed `empty` recipe.
+    #[test]
+    fn empty_recipe_hash_and_receipt_are_pinned() {
+        let (dir, _) = root();
+        let empty = FixtureRecipe {
+            schema_version: 1,
+            id: "empty".into(),
+            package: "fixtures/empty.bcarto".into(),
+            steps: vec![RecipeStep::New {
+                name: "Empty".into(),
+                crs: Some("EPSG:3857".into()),
+            }],
+            project_sha256: "eb549630c4dbd92b186c03573ae934999fb2ddde7bae44733c1eb6ee7b0b46a4"
+                .into(),
+        };
+        let out = tempfile::tempdir().unwrap();
+        let receipt =
+            generate_fixture(&empty, dir.path(), &out.path().join("empty.bcarto")).unwrap();
+        assert_eq!(receipt.project_sha256, empty.project_sha256);
+        assert_eq!(receipt.steps, 1);
+        let doc = serde_json::to_value(&receipt).unwrap();
+        let keys: Vec<&str> = doc
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ["package", "project_sha256", "revision", "steps"]);
     }
 }
