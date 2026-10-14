@@ -683,6 +683,40 @@ FFI, CLI, JSON, operation-id or job-event change.
   `ExportProgressRelay` (`app/Sources/Export/ExportRunner.swift`) and `CancellingListener`
   (`app/Tests/JobObserverTests.swift`); a branch adding a conformer (export UI, #329's
   runner listeners) adds the method.
+**Amended 2026-10-14 (#563):** the journal's reader race, list cost and re-key outcome,
+to match the code as merged. File names, `JournalHeader`, `JobEvent`, `JobRecord`, the
+FFI, the CLI and the `job.registry.*` rows are unchanged.
+
+- Creation is staged: a journal file is created as `<stem>.tmp` (`create_new`), locked
+  `flock(LOCK_EX)`, given its header, then renamed to `<stem>.jsonl`. The lock rides the
+  inode, so a reader never sees a `.jsonl` before its writer holds the lock or without
+  its header, and never reads a `.tmp`. Opening a journal also prunes every `.tmp` whose
+  writer is gone (a crash between staging and renaming), whatever its age; a staged file
+  pruned in the instant before its lock fails to rename and is restaged under a new name
+  (up to three times).
+- Reads are incremental: each `JobJournal` caches, per file path, the header, the byte
+  offset after the last complete line parsed and the last record per job id. Files are
+  append-only, so the length validates the entry: a longer file is parsed from the cached
+  offset only, a shorter one from scratch, an unchanged one not at all (no mtime is
+  needed). Liveness is rechecked on every call, before the read. A call costs one
+  `read_dir` and, per journal file of the document (64 gone ones at most, plus live
+  ones), one `open`, one non-blocking `flock`, one `stat` and the parse of the bytes
+  appended since the previous call. `read_all` uses a throwaway cache.
+- Host-context job cards (`ContextSnapshot.jobs`, `ContextSection::Jobs`, shape
+  unchanged) hold this session's jobs plus other processes' live jobs of the document;
+  other processes' terminal and `unknown_effect` records are only in `job.registry.list`
+  (`Session::job_list`, `Engine.job_list`, `carto job list`).
+- Re-key rule: when `set_journal` replaces the journal (Save As, adopt, another project)
+  while exports or imports are live, the old journal is retired for exactly those jobs:
+  their later events, the terminal one and `close()`'s `unknown_effect`/`cancelled`
+  included, are written to the file they started in, which keeps its lock until the last
+  of them is written. A job's events go to the journal it started in, never to two; jobs
+  registered after the re-key go to the new journal only. This supersedes the #538 limit
+  above: a job running at a Save As stays `running` under the original document id and
+  then reads its real outcome there (a keyed retry against the original returns it as
+  `Existing`); it is not listed under the copy's id by other processes, though the
+  app's own list has it.
+- Unchanged: cross-process cancel is refused, naming the pid; it is not transported.
 
 ### Registry ownership and `invoke`
 
