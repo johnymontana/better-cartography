@@ -640,3 +640,66 @@ such machine and explicitly directed all other work to continue. A forced
 #509 measurements, #511 three real ≥95% corpus runs, #510 critical suites,
 #46 cartographer review, #47 visual collaboration, accepted-build native
 click-through matrices and owner #50 acceptance remain open.
+
+## Rounds 10–11 close-out — 2026-10-14 (#643)
+
+This entry supersedes the prior in-flight rows for the merged issues. Main
+`3485c85e99f126e2657312883f503b86a9429230` is clean; its tree
+`f78d0533f1086d2ec3ca53bfa7a5a89bd69f1646` exactly equals the tested round11
+train. [Full heads, bases and ordered merge receipts](m3/643-rounds-10-11-receipts.json)
+retain both rounds.
+
+| Round | PRs in merge order | Tested merge / base / final tree | Tests passed |
+|---|---|---|---|
+|10| #625, #626, #627, #631 | `cf0dbb96` / `0c50f64a` / `5861442a7eaf61007cb2c072b7eb36af6bbe7375` |1705 engine,156 native,290 Agent|
+|11| #632, #634, #635, #638, #640 | `ebd5ecaf` / `d8cd9315` / `f78d0533f1086d2ec3ca53bfa7a5a89bd69f1646` |1721 engine,156 native,312 Agent|
+
+Both trains passed GPU-required engine tests (six retained skips plus doctests),
+formatting, strict Clippy, schema/manifest and infrastructure checks, benchmark
+budgets, app build/tests and CLI renders/exports. Their exclusive original-main
+scene gates passed: round10 −0.4%, −0.3%, −0.1%, +0.9%; round11 +0.1%, +0.4%,
++0.4%, −0.4%, each below the +10% limit. Immutable build snapshots were published
+only after both jobs passed. Each train merged in the recorded order and its
+final main tree was verified against the receipt.
+
+### Accepted changes and retained scope
+
+- #556 exact trusted user/context leases and #595 snapshot-backed column-set
+  compensation are merged and closed. Production caller adoption remains with
+  #329/#331; model assertions do not authorize a request.
+- #576 and #541 are closed after the real cancelled-download and distinct-process
+  SIGKILL resume evidence merged. #42's remaining model qualification/UI gates
+  stay open. The killed process is recorded as expected failure, not a test pass.
+- #588 reference-sibling schema handling, #603 native style round trips and #613
+  closed full-style validation are merged and closed. The #603 receipt includes
+  actual computer-use inspector mutation, export, Save, Undo and reopen, retaining
+  all seven variants, SQL/gradient/outline fields, manual overrides and assets.
+  #327 still retains its other style/label follow-ups.
+- #628 shared engine adapters are merged and closed. Current manifest has
+  **212 operations:157 implemented,26 pending-adapter,22 host-only,7 unavailable**.
+  This is dispatch coverage; native host integration remains #629/#326.
+- #562 thermal policy and stale-notification protection are merged and closed.
+  #325 stays open for actual production terrain/preview reservations under #639.
+  #592 admission ordering and #329 runner/Stop integrity remain implementation
+  work; passing policy tests is not physical hardware qualification.
+
+### Owner authorization and unmet gates
+
+The owner approved trusted explicit user constraints without redundant approval,
+trusted runner context grants, actual terrain/preview participation in shared
+resource scheduling, snapshot selective column-set revert, both qualification
+downloads, and the Tetons AOI/CRS/scale baseline with public-domain USGS GNIS/NHD
+substitution. Those approvals persist. Natural Earth was not used for Tetons
+vectors. Baseline approval does not attest cartographic or real-agent acceptance.
+
+**Actual16GB Apple Silicon qualification remains UNMET:** the owner confirmed
+no such machine is available and directed all other implementation, testing and
+merging to continue. A policy profile on this64GiB M3 Max is not a16GB measurement.
+#509, #511 three real ≥95% corpus runs, #510 integrity suites, #46/#47 human
+review and owner #50 acceptance remain open.
+
+The new Tetons hardware reproduction under #523 records actual M3 Max chip and
+Metal device, exact accepted binary/tree, all pinned USGS bytes, byte-exact vector
+re-derivation and zero RGBA differences from the retained golden. CPU terrain
+parity remains #513. A new native click-through is pending because computer-use
+launch/routing timed out; the earlier #603 native receipt remains valid.

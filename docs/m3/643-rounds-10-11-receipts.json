@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "source": "exact local CI receipts and ordered GitHub merge responses",
+  "rounds": [
+    {
+      "base": "0c50f64a8350d018b94da6f08d0e795d74b2b901",
+      "tested_merge": "cf0dbb96a88adfcd90ac9c53563ccee3c6f8c7cb",
+      "tree": "5861442a7eaf61007cb2c072b7eb36af6bbe7375",
+      "merges": [
+        {
+          "pr": 625,
+          "head": "dcb129157d3502875c27024acbffc129619b215f",
+          "merge": "046fc00d5015ce3be8e01d82da22be89b33de61b"
+        },
+        {
+          "pr": 626,
+          "head": "76a92024768a5d80e742d1ddd443cba60d13e4d3",
+          "merge": "0e981e9e991b3e44230ddff4e09c5d21b7285962"
+        },
+        {
+          "pr": 627,
+          "head": "429b70a41d52fd4241e73149d5ed9e3f19a235db",
+          "merge": "7f696ee9b82b8fcf6c08db6b2b9aa46cbe9fce72"
+        },
+        {
+          "pr": 631,
+          "head": "d13f24399d81885808cbdd07da92392d3eb89527",
+          "merge": "d8cd9315ae972b2a6b499bbd7b3d141266232a05"
+        }
+      ],
+      "round": 10,
+      "final_main": "d8cd9315ae972b2a6b499bbd7b3d141266232a05",
+      "engine_tests_passed": 1705,
+      "engine_retained_skips": 6,
+      "native_tests_passed": 156,
+      "agent_tests_passed": 290,
+      "scene_percent_change": [
+        -0.4,
+        -0.3,
+        -0.1,
+        0.9
+      ],
+      "app_job": "run",
+      "tree_verified": true
+    },
+    {
+      "round": 11,
+      "base": "d8cd9315ae972b2a6b499bbd7b3d141266232a05",
+      "tested_merge": "ebd5ecaf1a2b2c14f9123517ad049e7dbba31fd2",
+      "tree": "f78d0533f1086d2ec3ca53bfa7a5a89bd69f1646",
+      "merges": [
+        {
+          "pr": 632,
+          "head": "e03094ab79b7c15f8f8067d85ebc911180203e17",
+          "merge": "8105bea6039583b04d8c7471d10a29b395438bc2"
+        },
+        {
+          "pr": 634,
+          "head": "37fc6d101063d66cf84717615540b469b524adc2",
+          "merge": "3f9388f29b18cfe236fd2cf5c24bee18d1670ee7"
+        },
+        {
+          "pr": 635,
+          "head": "c6d2498399c7b8818d32ad441459d83a23424e48",
+          "merge": "c1a202d033e9935db1c9283a3038305d059e9559"
+        },
+        {
+          "pr": 638,
+          "head": "fb688fc49ecdba39f67e15bdbb65f04d2ee3b1d7",
+          "merge": "9ba6d626c56973b3b505c26ef5d825c3f3767e30"
+        },
+        {
+          "pr": 640,
+          "head": "b5ee7298c8b49b6276a1f9899bb327da27135f8c",
+          "merge": "3485c85e99f126e2657312883f503b86a9429230"
+        }
+      ],
+      "final_main": "3485c85e99f126e2657312883f503b86a9429230",
+      "engine_tests_passed": 1721,
+      "engine_retained_skips": 6,
+      "native_tests_passed": 156,
+      "agent_tests_passed": 312,
+      "scene_percent_change": [
+        0.1,
+        0.4,
+        0.4,
+        -0.4
+      ],
+      "app_job": "run",
+      "tree_verified": true
+    }
+  ]
+}
