@@ -55,9 +55,38 @@ Logs: `/private/tmp/carto-659-terrain-targeted-2.log`,
 assertion-macro fixture construction and incomplete package staging failed
 before tests; those failures are not counted as verification passes.
 
-Full mandatory workspace checks, fresh Rust-integrated app and actual Tetons
-relief/refusal result remain pending. This issue stays open until exact merge
-CI/native receipt. No speculative failed-request eligibility policy was changed.
+Mandatory strict workspace Clippy/format and GPU-required workspace checks now
+pass: **1,756 top-level tests**, six retained ignored tests and two ignored
+doctests. The isolated FFI child passes and is not double-counted. The pinned
+Tetons capability sequence and full CLI recipe golden actually ran and passed.
+Debug engine packaging/kernel verification and a fresh app build pass.
+
+Using that fresh engine, all **164 native tests** pass. The full **343 Agent
+tests** run has one existing failure at
+`ResourceCoordinatorRaceTests.aStaleHoldDoesNotWedgeLaterOnes`: its five-second
+observation deadline races the production five-second reconciliation timer.
+[#662](https://github.com/johnymontana/better-cartography/issues/662) owns that
+fixture correction; this is not presented as a full Swift pass.
+
+Frozen native QA app: `/private/tmp/bcarto-659-native-qa/Better Cartography.app`;
+source `7aa1aba12a67d6aa75f69ed73d9c11c03105323a`, tree
+`f751d5f356d40ce38b5fc8a661518e9016d7cfc8`. Original app name and
+`com.bettercartography.app` ID are verified, as is its strict deep signature.
+Debug dylib SHA-256:
+`ed65c115f822ccd111fdc2fa37b4121771798a95a68da1791e3e6cee91638bb9`;
+fresh static engine:
+`23a8b3649e5e8c7ece88c1579363905a961f35d20658155ff1d20c08c0a6802b`.
+Full local receipt is `/private/tmp/bcarto-659-native-qa/build-receipt.json`.
+The known approved fixture was independently cloned to the same QA directory,
+then fitted via the shared CLI capability (revision 11); its stored view is
+(497196, 4807986)–(543264, 4869234), not the blank world view.
+
+Full logs additionally include `/private/tmp/carto-659-clippy.log`,
+`/private/tmp/carto-659-workspace.log`, `/private/tmp/carto-659-bindings.log`,
+`/private/tmp/carto-659-app-build.log`, and
+`/private/tmp/carto-659-swift-full.log`. Actual native Tetons relief/refusal is
+pending the root agent's computer-use run. The issue remains open until exact
+merge CI/native receipt. No speculative failed-request eligibility policy changed.
 
 ## Native steps
 
