@@ -49,6 +49,7 @@ public struct NativeHostEffectHandle: Sendable {
     fileprivate let invoker: any NativeHostRunInvoker
     fileprivate let claim: (any NativeHostEffectClaim)?
     public func beginEffect() -> Bool { begin() }
+    public func closeDocument(control:DocumentLifecycleControl)->Bool { claim?.closeDocument(control:control) == .issued }
     /// Prepare away from MainActor immediately before each native issuance.
     public func prepareEffect(key: String) async throws -> NativeHostEffectHandle { try await prepare(key) }
     public func prepareSaveEffect(key:String,destination:String) async throws -> NativeHostSaveEffectPreparation { try await prepareSave(key,destination) }
@@ -182,14 +183,14 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
     public func capabilitiesJSON() -> String { engine.capabilitiesJson() }
     public func describeCapability(id: String) throws -> String { try engine.describeCapability(id: id) }
     public func currentRevision() -> UInt64 { engine.revision() }
-    public func documentID() -> String { state.withLock { $0.closed } ? "" : engine.documentId() }
+    public func documentID() -> String { state.withLock { $0.closed } || defaultOwner.invoker.isStopped ? "" : engine.documentId() }
     public func close() {
         let owners = state.withLock { state in
             state.closed = true
             for key in Array(state.entries.keys) { state.entries[key]?.permission = nil; state.entries[key]?.revoked = true }
             return state.entries.values.map(\.owner)
         }
-        defaultOwner.invoker.stop(); for owner in owners { owner.invoker.stop() }
+        defaultOwner.invoker.invalidateDocument(); for owner in owners { owner.invoker.stop() }
     }
     /// Stop revokes new admissions; an already admitted callback keeps its
     /// ownership and reports what it really wrote/opened.
@@ -364,7 +365,7 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
         return result
     }
 
-    private var isCurrent: Bool { !state.withLock { $0.closed } && engine.documentId() == target }
+    private var isCurrent: Bool { !state.withLock { $0.closed } && !defaultOwner.invoker.isStopped && engine.documentId() == target }
     private func prepare(_ text: String, owner: RunOwner) throws -> String {
         guard !owner.invoker.isStopped else { return denied("host.native_permission_revoked", target) }
         guard isCurrent else { return denied("host.document_closed_or_replaced", target) }

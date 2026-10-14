@@ -10,6 +10,7 @@ public protocol NativeHostRunInvoker: Sendable {
     var isStopped: Bool { get }
     /// Immediate commit revocation; never acquire Engine.session here.
     func stop()
+    func invalidateDocument()
     /// Actual cancellation on this run's owned registry, including after Stop.
     func cancel(jobID: String) throws -> Bool
     func invoke(operationID: String, argumentsJSON: String,
@@ -35,6 +36,7 @@ public enum NativeHostSavePreparation: Sendable {
 
 public protocol NativeHostEffectClaim: Sendable {
     func claim() -> NativeEffectAdmission
+    func closeDocument(control:DocumentLifecycleControl)->NativeEffectAdmission
     func applyDocumentEffect(path: String?) throws -> String
     func setHostContext(json: String) throws -> String
     func preparePackageWrite() throws -> PreparedPackageContents
@@ -45,6 +47,7 @@ private struct EngineNativeEffectClaim: NativeHostEffectClaim {
     let engine: Engine
     let proof: NativeEffectProof
     func claim() -> NativeEffectAdmission { proof.claim() }
+    func closeDocument(control:DocumentLifecycleControl)->NativeEffectAdmission {proof.closeDocument(control:control)}
     func applyDocumentEffect(path: String?) throws -> String { try engine.applyNativeDocumentEffect(proof: proof, path: path) }
     func setHostContext(json: String) throws -> String { try engine.setNativeHostContextForEffect(proof: proof, json: json) }
     func preparePackageWrite() throws -> PreparedPackageContents { try engine.preparePackageWriteForNativeEffect(proof:proof) }
@@ -68,6 +71,7 @@ private final class EngineNativeHostRunInvoker: NativeHostRunInvoker, Sendable {
     var documentID: String { control.documentId() }
     var isStopped: Bool { control.isStopped() }
     func cancel(jobID: String) throws -> Bool { try control.cancelJob(jobId: jobID) }
+    func invalidateDocument() { control.invalidateDocument() }
     func stop() {
         guard control.stop() else { return }
         let engine = engine, control = control

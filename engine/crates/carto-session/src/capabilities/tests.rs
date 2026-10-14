@@ -25,12 +25,16 @@ const EXCLUDED: &[(&str, &str)] = &[
         "#44/#556 exact host-built context lease, opaque run scope; never model authority; ADR0013",
     ),
     (
-        "Session.prepare_native_save_effect",
-        "#579 off-main exact run-owned native save checkpoint/proof; no model-callable authority; ADR0013",
+        "Session.agent_document_control",
+        "#579 opaque captured lifecycle mirror; no model authority or current-window routing; ADR0013",
     ),
     (
-        "Session.invalidate_agent_document",
-        "#579 actual native document-close epoch boundary; model cannot close/reopen runtime authority; ADR0013",
+        "Session.close_agent_document_resources",
+        "#579 background cleanup only for captured epoch/UUID; no model callable authority; ADR0013",
+    ),
+    (
+        "Session.prepare_native_save_effect",
+        "#579 off-main exact run-owned native save checkpoint/proof; no model-callable authority; ADR0013",
     ),
     (
         "Session.snapshot_package_write_for_native_effect",

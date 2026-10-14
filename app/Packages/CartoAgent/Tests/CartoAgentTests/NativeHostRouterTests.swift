@@ -54,6 +54,8 @@ private final class ScriptedNativeRun: NativeHostRunInvoker, Sendable {
     init(engine: ScriptedNativeEngine, documentID: String) { self.engine=engine;self.documentID=documentID }
     var isStopped: Bool { stopped.withLock { $0 } }
     func stop() { stopped.withLock { $0=true } }
+    func invalidateDocument() { stop() }
+    func cancel(jobID:String) throws -> Bool { true }
     func invoke(operationID:String,argumentsJSON:String,expectedRevision:UInt64?,idempotencyKey:String?) throws -> String {
         if isStopped { return "{\"outcome\":\"cancelled\",\"job_id\":null}" }
         return try engine.invokeAgentForDocument(documentId:documentID,operationId:operationID,argumentsJson:argumentsJSON,expectedRevision:expectedRevision,idempotencyKey:idempotencyKey)
@@ -78,6 +80,7 @@ private final class ScriptedNativeClaim: NativeHostEffectClaim, Sendable {
         if run.engine.revision() != revision { return .staleRevision(expected:revision,actual:run.engine.revision()) }
         return issued.withLock { if $0 { return .alreadyIssued };$0=true;return .issued }
     }
+    func closeDocument(control:DocumentLifecycleControl)->NativeEffectAdmission { .replaced }
     func applyDocumentEffect(path:String?) throws -> String { throw CocoaError(.coderInvalidValue) }
     func setHostContext(json:String) throws -> String { throw CocoaError(.coderInvalidValue) }
     func preparePackageWrite() throws -> PreparedPackageContents { throw CocoaError(.coderInvalidValue) }

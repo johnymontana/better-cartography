@@ -11,6 +11,17 @@ pub struct AgentRunControl {
     control: carto_session::AgentRunControl,
 }
 
+#[derive(uniffi::Object)]
+pub struct DocumentLifecycleControl {
+    control: carto_session::AgentDocumentControl,
+}
+#[uniffi::export]
+impl DocumentLifecycleControl {
+    pub fn invalidate(&self) {
+        self.control.invalidate();
+    }
+}
+
 #[derive(uniffi::Enum)]
 pub enum NativeEffectAdmission {
     Issued,
@@ -34,6 +45,9 @@ pub struct NativeEffectProof {
 
 #[uniffi::export]
 impl NativeEffectProof {
+    pub fn close_document(&self, control: Arc<DocumentLifecycleControl>) -> NativeEffectAdmission {
+        self.proof.close_document(&control.control).into()
+    }
     /// Actual NSDocument callback evidence; invoke only off MainActor.
     pub fn finish_native_save(
         &self,
@@ -47,7 +61,13 @@ impl NativeEffectProof {
     /// No document engine lock: safe for the last native action admission on
     /// MainActor. Issued callbacks report actual completion after this returns.
     pub fn claim(&self) -> NativeEffectAdmission {
-        match self.proof.claim() {
+        self.proof.claim().into()
+    }
+}
+
+impl From<carto_session::NativeEffectAdmission> for NativeEffectAdmission {
+    fn from(value: carto_session::NativeEffectAdmission) -> Self {
+        match value {
             carto_session::NativeEffectAdmission::Issued => NativeEffectAdmission::Issued,
             carto_session::NativeEffectAdmission::Stopped => NativeEffectAdmission::Stopped,
             carto_session::NativeEffectAdmission::Replaced => NativeEffectAdmission::Replaced,
@@ -66,6 +86,10 @@ impl NativeEffectProof {
 
 #[uniffi::export]
 impl AgentRunControl {
+    /// Actual host close for the captured incarnation. Never Engine.session.
+    pub fn invalidate_document(&self) {
+        self.control.invalidate_document();
+    }
     /// Immediate commit revocation; never acquires the document engine lock.
     pub fn stop(&self) -> bool {
         self.control.stop()
@@ -118,9 +142,18 @@ impl Engine {
         serde_json::to_string(&receipt).map_err(|error| EngineError::Failed(error.to_string()))
     }
 
-    /// Actual native document close only; this is never a model operation.
-    pub fn invalidate_agent_document(&self) {
-        self.with_infallible(|session| session.invalidate_agent_document());
+    /// Cached current lifecycle token; no Engine.session acquisition on Close.
+    pub fn document_lifecycle_control(&self) -> Arc<DocumentLifecycleControl> {
+        let control = self
+            .native_document
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        Arc::new(DocumentLifecycleControl { control })
+    }
+    /// Off MainActor only. An old queued close cannot touch a replacement epoch.
+    pub fn close_agent_document_resources(&self, control: Arc<DocumentLifecycleControl>) -> bool {
+        self.with_infallible(|session| session.close_agent_document_resources(&control.control))
     }
 
     pub fn prepare_native_host_request_controlled(
@@ -512,6 +545,66 @@ mod tests {
             engine
                 .authorize_agent_user_constraint_request(current, constraint.to_string(), 8)
                 .is_err()
+        );
+    }
+    #[test]
+    fn cached_close_token_acknowledges_while_session_is_entered_and_old_cleanup_cannot_retarget() {
+        let engine = Engine::new();
+        let original = engine.document_id();
+        let json = engine.project_json().unwrap();
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let worker = {
+            let engine = engine.clone();
+            let gate = gate.clone();
+            std::thread::spawn(move || {
+                engine
+                    .with(|session| {
+                        gate.wait();
+                        gate.wait();
+                        session.load_project_json(&json)
+                    })
+                    .unwrap()
+            })
+        };
+        gate.wait();
+        let (ack, received) = std::sync::mpsc::channel();
+        let closer = {
+            let engine = engine.clone();
+            std::thread::spawn(move || {
+                let token = engine.document_lifecycle_control();
+                token.invalidate();
+                ack.send(token).unwrap();
+            })
+        };
+        let acknowledged = received.recv_timeout(std::time::Duration::from_secs(2));
+        // Always release entered work, even in a negative control that wrongly
+        // makes the cached accessor wait on Engine.session.
+        gate.wait();
+        worker.join().unwrap();
+        closer.join().unwrap();
+        let old = acknowledged
+            .expect("Close token capture/revocation cannot wait for entered engine work");
+        assert_eq!(engine.document_id(), original);
+        assert!(!engine.close_agent_document_resources(old.clone()));
+        let current = engine.document_lifecycle_control();
+        assert!(!old.control.same_document(&current.control));
+        // Observable native authoring state remains alive in the replacement.
+        let error = engine
+            .begin_terrain_edit(uuid::Uuid::new_v4().to_string())
+            .err()
+            .unwrap();
+        assert!(!error.to_string().contains("cancelled"));
+        let run = engine.begin_agent_run(original).unwrap();
+        assert!(!run.is_stopped());
+        current.invalidate();
+        assert!(engine.close_agent_document_resources(current));
+        assert!(
+            engine
+                .begin_terrain_edit(uuid::Uuid::new_v4().to_string())
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("cancelled")
         );
     }
 }

@@ -663,6 +663,7 @@ pub struct Engine {
     job_journal_directory: Mutex<Option<std::path::PathBuf>>,
     native_frame_request: std::sync::atomic::AtomicU64,
     native_refusal: Mutex<Option<native_resources::NativeResourceRefusalReceipt>>,
+    native_document: Mutex<carto_session::AgentDocumentControl>,
 }
 
 /// Change events waiting for the observer. Events go in while the session
@@ -750,6 +751,16 @@ impl Engine {
             self.begin_native_frame();
             self.jobs.set(current_registry);
         }
+        // All replacement routes and identity adoption update this tiny native
+        // close mirror before releasing Session; callers never select a session.
+        let lifecycle = s.agent_document_control();
+        let mut mirror = self
+            .native_document
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let displaced = std::mem::replace(&mut *mirror, lifecycle);
+        drop(mirror);
+        drop(displaced);
         // No history transaction is ever open between two engine calls.
         debug_assert!(!s.history_is_open(), "a transaction outlived its call");
         self.queue_events(&mut s);
@@ -831,6 +842,7 @@ impl Engine {
     pub fn new() -> std::sync::Arc<Self> {
         let session = Session::new("Untitled Map");
         let jobs = session.jobs();
+        let native_document = session.agent_document_control();
         std::sync::Arc::new(Engine {
             session: Mutex::new(session),
             observer: Mutex::new(None),
@@ -842,6 +854,7 @@ impl Engine {
             job_journal_directory: Mutex::new(None),
             native_frame_request: std::sync::atomic::AtomicU64::new(0),
             native_refusal: Mutex::new(None),
+            native_document: Mutex::new(native_document),
         })
     }
 

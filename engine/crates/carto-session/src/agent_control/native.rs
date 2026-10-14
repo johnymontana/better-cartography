@@ -442,7 +442,10 @@ impl Session {
         };
         // No policy remint: the proof retains the exact schema/policy-normalized
         // request that the native user admitted. No ambient approval is created.
-        match handler(self, &mut arguments) {
+        let previous = self.active_native_document_effect.replace(proof.clone());
+        let result = handler(self, &mut arguments);
+        self.active_native_document_effect = previous;
+        match result {
             Ok(crate::capabilities::registry::Reply::Outcome(outcome)) => outcome,
             Ok(crate::capabilities::registry::Reply::Value { result, summary }) => {
                 Outcome::Success {
@@ -473,17 +476,24 @@ impl Session {
         }
         self.validate_native_effect(proof, scope)
             .map_err(|outcome| SessionError::Other(outcome.to_json()))?;
-        if proof
+        let snapshot = self.snapshot_package_write()?;
+        let publication = proof.control.epoch.publication();
+        if let Err(refusal) = self.probe_native_effect(proof, scope) {
+            drop(publication);
+            return Err(SessionError::Other(refusal.outcome(scope).to_json()));
+        }
+        let consumed = proof
             .state
             .applied
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
+            .is_err();
+        drop(publication);
+        if consumed {
             return Err(SessionError::Other(
                 "Native issued writer proof was already consumed".into(),
             ));
         }
-        self.snapshot_package_write()
+        Ok(snapshot)
     }
 
     pub fn set_native_host_context_for_effect(
@@ -494,18 +504,55 @@ impl Session {
         if let Err(outcome) = self.validate_native_effect(proof, "host.selection.set") {
             return outcome;
         }
+        if context.document_id != self.document_id().to_string()
+            || context.revision != proof.version.revision
+        {
+            return Outcome::Denied {
+                reason_code: "host.native_context_binding_mismatch".into(),
+                scope: "host.selection.set".into(),
+            };
+        }
+        let prepared = match self.prepare_host_context(context) {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                return Outcome::Failed {
+                    message: error.to_string(),
+                };
+            }
+        };
+        #[cfg(test)]
+        if let Some(gate) = self.native_context_before_publication.take() {
+            gate.wait();
+            gate.wait();
+        }
+        let publication = proof.control.epoch.publication();
+        if let Err(refusal) = self.probe_native_effect(proof, "host.selection.set") {
+            drop(publication);
+            return refusal.outcome("host.selection.set");
+        }
         if proof
             .state
             .applied
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
         {
+            drop(publication);
             return Outcome::Denied {
                 reason_code: "host.native_effect_already_applied".into(),
                 scope: "host.selection.set".into(),
             };
         }
-        self.set_native_host_context(context, proof.version.revision)
+        let displaced = std::mem::replace(&mut self.context, prepared);
+        self.history.revision_clock().publish(self.revision());
+        drop(publication);
+        drop(displaced);
+        self.invoke_for_document(
+            &self.document_id().to_string(),
+            InvokeRequest {
+                expected_revision: Some(proof.version.revision),
+                ..InvokeRequest::new("host.selection.get", serde_json::json!({}))
+            },
+        )
     }
 }
 
@@ -869,7 +916,7 @@ mod tests {
                     .unwrap(),
             )
             .unwrap();
-        session.invalidate_agent_document();
+        control.invalidate_document();
         assert!(matches!(
             session.apply_native_document_effect(&replacement, None),
             Outcome::Denied { .. }
@@ -1010,5 +1057,142 @@ mod tests {
         ));
         assert_eq!(session.jobs.list()[0].state, crate::JobState::Cancelled);
         assert!(!output.exists());
+    }
+    #[test]
+    fn native_close_acknowledgement_does_not_wait_for_entered_session_replacement_work() {
+        let mut session = Session::new("Keep closed target");
+        let before = session.project_json().unwrap();
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let proof = blank_proof(&mut session, &control, "close-held-worker");
+        assert_eq!(proof.claim(), NativeEffectAdmission::Issued);
+        let gate = Arc::new(Barrier::new(2));
+        session.native_replacement_before_publication = Some(gate.clone());
+        let worker = std::thread::spawn(move || {
+            let outcome = session.apply_native_document_effect(&proof, None);
+            (session, outcome)
+        });
+        gate.wait();
+        let (ack, sent) = std::sync::mpsc::channel();
+        let closer = std::thread::spawn(move || {
+            control.invalidate_document();
+            ack.send(()).unwrap();
+        });
+        sent.recv_timeout(std::time::Duration::from_secs(2))
+            .expect("Close must not wait for entered Session I/O/preparation");
+        gate.wait();
+        closer.join().unwrap();
+        let (session, outcome) = worker.join().unwrap();
+        assert!(
+            matches!(outcome,Outcome::Failed{ref message} if message.contains("host.document_closed_or_replaced"))
+        );
+        assert_eq!(session.project_json().unwrap(), before);
+    }
+    #[test]
+    fn old_close_owner_cannot_invalidate_a_reopened_equal_uuid_epoch() {
+        let mut session = Session::new("Equal UUID reopen");
+        let old = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let json = session.project_json().unwrap();
+        session.load_project_json(&json).unwrap();
+        let current = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let proof = session
+            .prepare_native_effect(&current, request(&session), "current-close")
+            .unwrap();
+        old.invalidate_document();
+        assert_eq!(proof.claim(), NativeEffectAdmission::Issued);
+        assert!(!current.is_stopped());
+        assert!(
+            session
+                .validate_native_effect(&proof, "host.document.close")
+                .is_ok()
+        );
+    }
+    #[test]
+    fn native_context_preparation_cannot_publish_after_captured_close() {
+        let mut session = Session::new("No closed selection");
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let native = InvokeRequest {
+            expected_revision: Some(session.revision()),
+            idempotency_key: Some("closed-selection".into()),
+            ..InvokeRequest::new("host.selection.set", json!({"layer_ids":[]}))
+        };
+        let proof = session
+            .prepare_native_effect(&control, native, "selection")
+            .unwrap();
+        assert_eq!(proof.claim(), NativeEffectAdmission::Issued);
+        let context = crate::HostContext {
+            document_id: session.document_id().to_string(),
+            revision: session.revision(),
+            selected_layer_ids: vec![],
+            selected_feature_ids: vec![],
+            selected_label_ids: vec![],
+            view_extent: crate::Bbox::new(0., 0., 1., 1.),
+            canvas_size: (800, 600),
+        };
+        let gate = Arc::new(Barrier::new(2));
+        session.native_context_before_publication = Some(gate.clone());
+        let worker = std::thread::spawn(move || {
+            let outcome = session.set_native_host_context_for_effect(&proof, context);
+            (session, outcome)
+        });
+        gate.wait();
+        control.invalidate_document();
+        gate.wait();
+        let (mut session, outcome) = worker.join().unwrap();
+        assert!(
+            matches!(outcome,Outcome::Denied{ref reason_code,..} if reason_code=="host.document_closed_or_replaced")
+        );
+        assert!(session.host_context().is_none());
+        assert!(session.take_change_events().is_empty());
+    }
+    #[test]
+    fn issued_native_close_refuses_changed_revision_and_replacement_token() {
+        let mut session = Session::new("Close exact scope");
+        let original = session.agent_document_control();
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let proof = session
+            .prepare_native_effect(&control, request(&session), "close-target")
+            .unwrap();
+        assert_eq!(proof.claim(), NativeEffectAdmission::Issued);
+        session.set_crs("EPSG:4326").unwrap();
+        assert!(matches!(
+            proof.close_document(&original),
+            NativeEffectAdmission::StaleRevision { .. }
+        ));
+        assert!(!control.is_stopped());
+        let json = session.project_json().unwrap();
+        session.load_project_json(&json).unwrap();
+        let replacement = session.agent_document_control();
+        assert!(!replacement.same_document(&original));
+        assert_eq!(
+            proof.close_document(&replacement),
+            NativeEffectAdmission::Replaced
+        );
+        let current = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let proof = session
+            .prepare_native_effect(&current, request(&session), "current-close")
+            .unwrap();
+        assert_eq!(proof.claim(), NativeEffectAdmission::Issued);
+        assert_eq!(
+            proof.close_document(&replacement),
+            NativeEffectAdmission::Issued
+        );
+        assert!(current.is_stopped());
+        assert!(
+            session
+                .begin_agent_run(&session.document_id().to_string())
+                .is_err()
+        );
     }
 }

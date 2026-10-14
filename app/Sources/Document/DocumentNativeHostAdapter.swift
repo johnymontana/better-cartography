@@ -145,7 +145,9 @@ final class DocumentNativeHostAdapter {
                 guard !hasLiveJobs(document) else { return .denied(reason: "host.jobs_not_quiescent") }
                 let closeIssue = try? await handle.prepareEffect(key: "close")
                 guard closeIssue?.beginEffect() == true else { return .completed(result:.object(["closed":.bool(false)]),summary:"Stop kept the target document open; any completed save remains written") }
-                document.close()
+                let lifecycle=document.engine.documentLifecycleControl()
+                guard closeIssue?.closeDocument(control:lifecycle) == true else {return .completed(result:.object(["closed":.bool(false)]),summary:"Changed native target stayed open; any completed save remains written")}
+                document.close(using:lifecycle)
                 return .completed(result: .object(["closed":.bool(true)]), summary: "Closed the target map document")
             case "host.document.revert":
                 guard case .revertFrom(let file) = decision, document.fileURL == file else { return .denied(reason: "host.saved_package_and_discard_decision_required") }

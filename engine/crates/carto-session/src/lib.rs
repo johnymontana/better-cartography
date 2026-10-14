@@ -1469,6 +1469,11 @@ fn check_not_feature_id(name: &str) -> Result<(), SessionError> {
 pub struct Session {
     agent_epoch: std::sync::Arc<agent_control::AgentEpoch>,
     active_agent_control: Option<AgentRunControl>,
+    active_native_document_effect: Option<AgentNativeEffectProof>,
+    #[cfg(test)]
+    native_replacement_before_publication: Option<std::sync::Arc<std::sync::Barrier>>,
+    #[cfg(test)]
+    native_context_before_publication: Option<std::sync::Arc<std::sync::Barrier>>,
     terrain_assets: TerrainAssetStore,
     terrain_scene: Option<std::sync::Arc<terrain_render::TerrainSceneController>>,
     terrain_authoring: terrain::TerrainAuthoringState,
@@ -1528,6 +1533,11 @@ impl Session {
         Session {
             agent_epoch: std::sync::Arc::new(agent_control::AgentEpoch::default()),
             active_agent_control: None,
+            active_native_document_effect: None,
+            #[cfg(test)]
+            native_replacement_before_publication: None,
+            #[cfg(test)]
+            native_context_before_publication: None,
             terrain_assets: TerrainAssetStore::default(),
             terrain_scene: None,
             terrain_authoring: terrain::TerrainAuthoringState::default(),
@@ -1634,7 +1644,29 @@ impl Session {
         let journal_root = self.job_journal_root.clone();
         replacement.set_change_origin(self.change_origin());
         replacement.continue_revision(self.document_id(), self.revision());
-        *self = replacement;
+        #[cfg(test)]
+        if let Some(gate) = self.native_replacement_before_publication.take() {
+            gate.wait();
+            gate.wait();
+        }
+        let proof = self.active_native_document_effect.clone();
+        let epoch = proof
+            .as_ref()
+            .map(AgentNativeEffectProof::publication_epoch);
+        let publication = epoch.as_ref().map(|epoch| epoch.publication());
+        if let Some(proof) = &proof
+            && let Err(refusal) = self.probe_native_effect(proof, proof.operation_id())
+        {
+            drop(publication);
+            self.jobs.resume_after_failed_replacement();
+            return Err(SessionError::Other(
+                refusal.outcome(proof.operation_id()).to_json(),
+            ));
+        }
+        // Only prepared owner moves belong under the epoch publication gate.
+        let previous = std::mem::replace(self, replacement);
+        drop(publication);
+        drop(previous);
         // Drop the old session (and release its journal lock) before opening
         // the journal of a reloaded package with the same document identity.
         self.set_scene_observer(scene_observer);
@@ -10604,7 +10636,8 @@ mod external_export_tests;
 mod invoke;
 mod native_host;
 pub use agent_control::{
-    AgentNativeEffectProof, AgentRunControl, NativeEffectAdmission, NativeSaveEffectPreparation,
+    AgentDocumentControl, AgentNativeEffectProof, AgentRunControl, NativeEffectAdmission,
+    NativeSaveEffectPreparation,
 };
 pub use invoke::{InvokeRequest, Outcome, ValidationProblem};
 pub use native_host::NativeHostPreparation;

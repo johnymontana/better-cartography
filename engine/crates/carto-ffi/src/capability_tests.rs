@@ -115,6 +115,22 @@ fn ffi_exports() -> BTreeSet<String> {
 /// reason; every other export needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "NativeEffectProof.close_document",
+        "#579 exact issued native Close token/revision gate without Engine.session; model cannot choose authority; ADR0013",
+    ),
+    (
+        "Engine.document_lifecycle_control",
+        "#579 cached native close token without engine lock; no model selectable scope; ADR0013",
+    ),
+    (
+        "Engine.close_agent_document_resources",
+        "#579 exact captured epoch cleanup off MainActor; old close cannot retarget; ADR0013",
+    ),
+    (
+        "DocumentLifecycleControl.invalidate",
+        "#579 actual captured native document-close epoch gate without Engine.session; never a model tool; ADR0013",
+    ),
+    (
         "NativeEffectProof.finish_native_save",
         "#579 actual NSDocument checkpoint callback reconciliation off-main, no model callable authority; ADR0013",
     ),
@@ -163,7 +179,7 @@ const EXCLUDED: &[(&str, &str)] = &[
         "#579 actual native writer epoch proof forwarding; no model authority; ADR0013",
     ),
     (
-        "Engine.invalidate_agent_document",
+        "AgentRunControl.invalidate_document",
         "#579 actual native close epoch forwarding; never a model capability; ADR0013",
     ),
     (

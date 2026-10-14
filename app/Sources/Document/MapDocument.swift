@@ -86,12 +86,16 @@ final class MapDocument: DraftAwareDocument {
     }
 
     override func close() {
+        close(using:engine.documentLifecycleControl())
+    }
+    func close(using lifecycle:DocumentLifecycleControl) {
+        lifecycle.invalidate()
         nativeHostClosed = true
         nativeHostAdapter?.close()
-        engine.invalidateAgentDocument()
         discardPendingDocumentEdits()
         terrainRequests.close()
-        try? engine.closeTerrainAuthoring()
+        let closingEngine=engine
+        DispatchQueue.global(qos:.utility).async { _ = closingEngine.closeAgentDocumentResources(control:lifecycle) }
         copySVGTask?.cancel()
         hostContextSync.stop()
         jobBridge?.detach()
