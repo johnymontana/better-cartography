@@ -10,6 +10,7 @@ public enum NativeHostDecision: Sendable, Equatable {
     case files([URL])
     case destination(URL)
     case discardUnsavedWork
+    case saveThenClose(URL)
     case cancel
 }
 
@@ -32,6 +33,14 @@ public struct NativeHostPermission: Sendable {
     public let decision: NativeHostDecision
 }
 
+/// Native-only ownership of an admitted async action. Call beginEffect on the
+/// main actor immediately before issuing each AppKit effect. Stop wins while the
+/// callback is still queued; after issue the actual callback remains authoritative.
+public struct NativeHostEffectHandle: Sendable {
+    fileprivate let begin: @Sendable () -> Bool
+    public func beginEffect() -> Bool { begin() }
+}
+
 public enum NativeHostResult: Sendable {
     case completed(result: JSONValue, summary: String)
     case cancelled
@@ -42,36 +51,92 @@ public enum NativeHostResult: Sendable {
 /// App-specific invocation boundary. The engine keeps host-only classification;
 /// only the bound native adapter may stage the UI step and report its real result.
 /// Domain operations continue through the ordinary Rust agent invocation path.
+public protocol NativeHostEngine: Sendable {
+    func capabilitiesJson() -> String
+    func describeCapability(id: String) throws -> String
+    func documentId() -> String
+    func revision() -> UInt64
+    func invokeAgent(operationId: String, argumentsJson: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String
+    func invokeAgentRequest(requestJson: String) throws -> String
+    func prepareNativeHostRequest(requestJson: String) throws -> String
+    func grantApproval(approvalId: String) throws -> String
+    func revokeApproval(approvalId: String) -> Bool
+    func cancelJob(jobId: String) throws -> Bool
+}
+extension Engine: NativeHostEngine {}
+
 public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
+    private struct RequestWire: Codable, Equatable {
+        let operation_id: String
+        let arguments: JSONValue?
+        let expected_revision: UInt64?
+        let idempotency_key: String?
+        let approval_id: String?
+        func matches(_ other: Self) -> Bool {
+            operation_id == other.operation_id && (arguments ?? .object([:])) == (other.arguments ?? .object([:])) && expected_revision == other.expected_revision && idempotency_key == other.idempotency_key
+        }
+    }
+    private struct PreparationWire: Decodable {
+        let document_id: String?
+        let revision: UInt64?
+        let request: RequestWire?
+        let outcome: JSONValue
+    }
+    private struct SuccessWire: Encodable {
+        let outcome = "success"
+        let revision: UInt64
+        let result: JSONValue
+        let summary: String
+    }
+    private struct StaleWire: Encodable {
+        let outcome = "stale_revision"
+        let expected: UInt64
+        let actual: UInt64
+    }
     private struct Entry {
         let request: NativeHostRequest
+        let original: RequestWire
+        let pendingJSON: String
         var permission: UUID?
         var running = false
+        var issued = false
+        var revoked = false
         var resultJSON: String?
     }
     private struct State {
         var closed = false
         var entries: [String: Entry] = [:]
     }
-    private let engine: Engine
+    private let engine: any NativeHostEngine
     private let target: String
     private let identity = UUID()
     private let state = Mutex(State())
     private let hostOperations: Set<String>
     public static let capacity = 256
 
-    public init(engine: Engine) throws {
+    public init(engine: any NativeHostEngine) throws {
         self.engine = engine
         target = engine.documentId()
-        let manifest = try CapabilityManifest.load(from: engine)
-        hostOperations = Set(manifest.rows.filter { $0.availability.state == "host-only" }.map(\.id))
+        let manifest = try CapabilityManifest(json: engine.capabilitiesJson())
+        hostOperations = Set(manifest.rows.filter { $0.availability.state == "host-only" }.map(\.id)).union(["document.package.open", "document.package.save", "document.project.open_blank", "capability.registry.run"])
     }
 
+    public var boundDocumentID: String { target }
     public func capabilitiesJSON() -> String { engine.capabilitiesJson() }
     public func describeCapability(id: String) throws -> String { try engine.describeCapability(id: id) }
     public func currentRevision() -> UInt64 { engine.revision() }
     public func documentID() -> String { state.withLock { $0.closed } ? "" : engine.documentId() }
-    public func close() { state.withLock { $0.closed = true; for key in $0.entries.keys { $0.entries[key]?.permission = nil } } }
+    public func close() { state.withLock { $0.closed = true; for key in Array($0.entries.keys) { $0.entries[key]?.permission = nil } } }
+    /// Stop revokes new admissions; an already admitted callback keeps its
+    /// ownership and reports what it really wrote/opened.
+    public func revokeNativePermissions() {
+        state.withLock { state in
+            for key in Array(state.entries.keys) {
+                state.entries[key]?.permission = nil
+                state.entries[key]?.revoked = true
+            }
+        }
+    }
     public var pendingRequests: [NativeHostRequest] {
         state.withLock { $0.entries.values.filter { $0.resultJSON == nil && !$0.running }.map(\.request).sorted { $0.operationKey < $1.operationKey } }
     }
@@ -84,14 +149,14 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
         let arguments: JSONValue
         do { arguments = try JSONValue.parse(argumentsJSON) }
         catch { return JSONValue.object(["outcome": .string("validation_error"), "errors": .array([.object(["path":.string(""),"code":.string("invalid_json"),"message":.string("Arguments are not JSON")])])]).jsonText }
-        var request: [String: JSONValue] = ["operation_id": .string(operationID), "arguments": arguments]
-        if let revision = expectedRevision { request["expected_revision"] = .integer(Int64(clamping: revision)) }
-        if let key = idempotencyKey { request["idempotency_key"] = .string(key) }
-        return try prepare(JSONValue.object(request).jsonText)
+        let request = RequestWire(operation_id: operationID, arguments: arguments,
+                                  expected_revision: expectedRevision, idempotency_key: idempotencyKey, approval_id: nil)
+        return try prepare(encode(request))
     }
 
     public func invokeAuthorized(requestJSON: String) throws -> String {
         let request = try JSONValue.parse(requestJSON)
+        guard isCurrent else { return denied("host.document_closed_or_replaced", target) }
         guard let operation = request["operation_id"]?.stringValue else { return try engine.invokeAgentRequest(requestJson: requestJSON) }
         if hostOperations.contains(operation) { return try prepare(requestJSON) }
         guard isCurrent else { return denied("host.document_closed_or_replaced", operation) }
@@ -99,41 +164,87 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
     }
     public func approve(approvalID: String) throws { guard isCurrent else { throw CocoaError(.fileNoSuchFile) }; _ = try engine.grantApproval(approvalId: approvalID) }
     public func revoke(approvalID: String) { _ = engine.revokeApproval(approvalId: approvalID) }
-    public func cancel(jobID: String) throws -> Bool { try engine.cancelJob(jobId: jobID) }
+    public func cancel(jobID: String) throws -> Bool { guard isCurrent else { return false };return try engine.cancelJob(jobId: jobID) }
 
     /// Native UI only. A permission never changes the document or grants model
     /// calls ambient rights; completion revalidates its original target and revision.
     public func authorize(requestID: UUID, decision: NativeHostDecision) -> NativeHostPermission? {
         guard isCurrent else { return nil }
+        switch decision {
+        case .files(let files): guard !files.isEmpty, files.allSatisfy(\.isFileURL) else { return nil }
+        case .destination(let file), .saveThenClose(let file): guard file.isFileURL else { return nil }
+        default: break
+        }
         return state.withLock { state in
             guard let key = state.entries.first(where: { $0.value.request.id == requestID })?.key,
                   var entry = state.entries[key], entry.resultJSON == nil, !entry.running, entry.permission == nil else { return nil }
-            let nonce = UUID(); entry.permission = nonce; state.entries[key] = entry
+            let nonce = UUID(); entry.permission = nonce; entry.revoked = false; state.entries[key] = entry
             return NativeHostPermission(router: identity, request: requestID, nonce: nonce, decision: decision)
         }
     }
 
-    /// Called by #329's native continuation in the serial action slot. The app
-    /// callback returns only after the actual host action's outcome is known.
+    /// Short synchronous effects in #329's serial action slot.
     public func complete(permission: NativeHostPermission, effect: @Sendable (NativeHostRequest, NativeHostDecision) throws -> NativeHostResult) -> String {
-        guard permission.router == identity, isCurrent else { return denied("host.permission_stale", target) }
+        switch begin(permission) {
+        case .finished(let result): return result
+        case .ready(let key, let request):
+            let result: NativeHostResult
+            do { result = claimEffect(key) ? try effect(request, permission.decision) : .cancelled }
+            catch { result = .failed(message: error.localizedDescription) }
+            return finish(key: key, request: request, result: wire(result, operation: request.operationID))
+        }
+    }
+
+    /// AppKit writes/open completion may finish asynchronously. The caller admits
+    /// the action before entering this bridge and records its actual completion;
+    /// a Stop after admission cannot convert a completed external write to Cancel.
+    /// No router mutex or engine lock is held across the async callback.
+    public func completeAsync(permission: NativeHostPermission, effect: @Sendable (NativeHostRequest, NativeHostDecision, NativeHostEffectHandle) async throws -> NativeHostResult) async -> String {
+        switch begin(permission) {
+        case .finished(let result): return result
+        case .ready(let key, let request):
+            let result: NativeHostResult
+            let handle = NativeHostEffectHandle(begin: { [self] in claimEffect(key) })
+            do { result = try await effect(request, permission.decision, handle) }
+            catch { result = .failed(message: error.localizedDescription) }
+            return finish(key: key, request: request, result: wire(result, operation: request.operationID))
+        }
+    }
+
+    private enum Admission {
+        case finished(String)
+        case ready(String, NativeHostRequest)
+    }
+    private func begin(_ permission: NativeHostPermission) -> Admission {
+        guard permission.router == identity, isCurrent else { return .finished(denied("host.permission_stale", target)) }
         let selected: (String, NativeHostRequest)? = state.withLock { state in
             guard !state.closed, let key = state.entries.first(where: { $0.value.request.id == permission.request })?.key,
                   var entry = state.entries[key], entry.permission == permission.nonce, !entry.running, entry.resultJSON == nil else { return nil }
             entry.permission = nil; entry.running = true; state.entries[key] = entry
             return (key, entry.request)
         }
-        guard let (key, request) = selected else { return denied("host.permission_consumed", target) }
-        let result: String
+        guard let (key, request) = selected else { return .finished(denied("host.permission_consumed", target)) }
+        let result: String?
         if engine.documentId() != request.documentID || state.withLock({ $0.closed }) {
             result = denied("host.document_closed_or_replaced", request.operationID)
         } else if engine.revision() != request.revision {
-            result = JSONValue.object(["outcome":.string("stale_revision"),"expected":.integer(Int64(clamping:request.revision)),"actual":.integer(Int64(clamping:engine.revision()))]).jsonText
+            result = encode(StaleWire(expected: request.revision, actual: engine.revision()))
         } else if permission.decision == .cancel {
             result = JSONValue.object(["outcome":.string("cancelled"),"job_id":.null]).jsonText
-        } else {
-            do { result = wire(try effect(request,permission.decision), operation: request.operationID) }
-            catch { result = wire(.failed(message: error.localizedDescription),operation: request.operationID) }
+        } else { result = nil }
+        if let result { return .finished(finish(key: key, request: request, result: result)) }
+        return .ready(key, request)
+    }
+    private func claimEffect(_ key: String) -> Bool {
+        state.withLock { state in
+            guard !state.closed, var entry = state.entries[key], entry.running, !entry.revoked else { return false }
+            entry.issued = true; state.entries[key] = entry
+            return true
+        }
+    }
+    private func finish(key: String, request: NativeHostRequest, result: String) -> String {
+        if let approval = try? JSONDecoder().decode(RequestWire.self, from: Data(request.requestJSON.utf8)).approval_id {
+            _ = engine.revokeApproval(approvalId: approval)
         }
         state.withLock { $0.entries[key]?.resultJSON = result; $0.entries[key]?.running = false }
         return result
@@ -142,25 +253,47 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
     private var isCurrent: Bool { !state.withLock { $0.closed } && engine.documentId() == target }
     private func prepare(_ text: String) throws -> String {
         guard isCurrent else { return denied("host.document_closed_or_replaced", target) }
-        let preparation = try JSONValue.parse(engine.prepareNativeHostRequest(requestJson: text))
-        guard let outcome = preparation["outcome"] else { return denied("host.invalid_preparation", target) }
+        // Known completed calls are replayed before a now-stale revision or
+        // consumed approval is checked. The exact original payload stays bound.
+        let allowed = Set(["operation_id", "arguments", "expected_revision", "idempotency_key", "approval_id"])
+        let fields = (try? JSONValue.parse(text).objectValue).map { Set($0.keys) }
+        let original = fields?.isSubset(of: allowed) == true ? try? JSONDecoder().decode(RequestWire.self, from: Data(text.utf8)) : nil
+        if let original, let key = original.idempotency_key {
+            if let replay = state.withLock({ state -> String? in
+                guard let existing = state.entries[key] else { return nil }
+                guard existing.original.matches(original) else { return denied("host.operation_key_mismatch", original.operation_id) }
+                return existing.resultJSON
+            }) { return replay }
+        }
+        let preparation = try JSONDecoder().decode(PreparationWire.self, from: Data(try engine.prepareNativeHostRequest(requestJson: text).utf8))
+        let outcome = preparation.outcome
+        // Rust resolved/validated the generic wrapper and classified its target;
+        // domain calls continue through ordinary atomic agent invocation.
+        if outcome["reason_code"]?.stringValue == "native.not_host_only" {
+            return try engine.invokeAgentRequest(requestJson: text)
+        }
         guard outcome["outcome"]?.stringValue == "needs_input", outcome["field"]?.stringValue == "native_host_action" else { return outcome.jsonText }
-        guard preparation["document_id"]?.stringValue == target,
-              let revision = preparation["revision"]?.integerValue.flatMap(UInt64.init(exactly:)),
-              let request = preparation["request"], let operation = request["operation_id"]?.stringValue,
-              let arguments = request["arguments"], let key = request["idempotency_key"]?.stringValue else { return denied("host.invalid_preparation", target) }
+        guard let original, preparation.document_id == target,
+              let revision = preparation.revision, let request = preparation.request,
+              let key = request.idempotency_key else { return denied("host.invalid_preparation", target) }
         return state.withLock { state in
+            guard !state.closed else { return denied("host.document_closed_or_replaced", target) }
             if let existing = state.entries[key] {
-                guard existing.request.operationID == operation, existing.request.arguments == arguments,
-                      existing.request.revision == revision else { return denied("host.operation_key_mismatch", operation) }
-                return existing.resultJSON ?? outcome.jsonText
+                guard existing.original.matches(original), existing.request.revision == revision else { return denied("host.operation_key_mismatch", request.operation_id) }
+                return existing.resultJSON ?? existing.pendingJSON
             }
-            guard state.entries.count < Self.capacity else { return denied("host.request_capacity", operation) }
-            let item = NativeHostRequest(id: UUID(), documentID: target, revision: revision, operationID: operation,
-                                         arguments: arguments, operationKey: key, requestJSON: request.jsonText)
-            state.entries[key] = Entry(request: item)
+            guard state.entries.count < Self.capacity else { return denied("host.request_capacity", request.operation_id) }
+            let item = NativeHostRequest(id: UUID(), documentID: target, revision: revision, operationID: request.operation_id,
+                                         arguments: request.arguments ?? .object([:]), operationKey: key, requestJSON: encode(request))
+            state.entries[key] = Entry(request: item, original: original, pendingJSON: outcome.jsonText)
             return outcome.jsonText
         }
+    }
+    private func encode<T: Encodable>(_ value: T) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(value) else { return "null" }
+        return String(decoding: data, as: UTF8.self)
     }
     private func denied(_ reason: String, _ scope: String) -> String {
         JSONValue.object(["outcome":.string("denied"),"reason_code":.string(reason),"scope":.string(scope)]).jsonText
@@ -168,7 +301,7 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
     private func wire(_ result: NativeHostResult, operation: String) -> String {
         switch result {
         case .completed(let value, let summary):
-            return JSONValue.object(["outcome":.string("success"),"revision":.integer(Int64(clamping:engine.revision())),"result":value,"summary":.string(summary)]).jsonText
+            return encode(SuccessWire(revision: engine.revision(), result: value, summary: summary))
         case .cancelled: return JSONValue.object(["outcome":.string("cancelled"),"job_id":.null]).jsonText
         case .denied(let reason): return denied(reason,operation)
         case .failed(let message): return JSONValue.object(["outcome":.string("failed"),"message":.string(message)]).jsonText

@@ -70,7 +70,11 @@ impl Engine {
             match InvokeRequest::from_json(&operation_id, &arguments_json, expected_revision)
                 .map(|r| r.with_idempotency_key(idempotency_key))
             {
-                Ok(request) => self.with(|s| { let outcome = s.invoke(request); self.jobs.set(s.jobs()); Ok(outcome) })?,
+                Ok(request) => self.with(|s| {
+                    let outcome = s.invoke(request);
+                    self.jobs.set(s.jobs());
+                    Ok(outcome)
+                })?,
                 Err(invalid) => invalid,
             };
         Ok(Outcome::to_json(&outcome))
@@ -90,7 +94,11 @@ impl Engine {
     /// `validation_error` outcome.
     pub fn invoke_request(&self, request_json: String) -> Result<String, EngineError> {
         let outcome = match InvokeRequest::from_request_json(&request_json) {
-            Ok(request) => self.with(|s| { let outcome = s.invoke(request); self.jobs.set(s.jobs()); Ok(outcome) })?,
+            Ok(request) => self.with(|s| {
+                let outcome = s.invoke(request);
+                self.jobs.set(s.jobs());
+                Ok(outcome)
+            })?,
             Err(invalid) => invalid,
         };
         Ok(Outcome::to_json(&outcome))
@@ -114,7 +122,11 @@ impl Engine {
             Ok(request) => request,
             Err(invalid) => return Ok(serde_json::json!({"outcome":invalid}).to_string()),
         };
-        self.with(|s| Ok(serde_json::to_string(&s.prepare_native_host_request(request))?))
+        self.with(|s| {
+            Ok(serde_json::to_string(
+                &s.prepare_native_host_request(request),
+            )?)
+        })
     }
 
     /// The calls waiting for the user's approval, oldest first, as a JSON
@@ -321,12 +333,12 @@ mod tests {
         assert_eq!(engine.list_layers()[0].opacity, 1.0);
         assert_eq!(events.0.lock().unwrap().len(), 4);
 
-        // Package replacement remains pending under #629.
+        // Conversation exports remain outside this engine adapter.
         let pending = outcome(
             &engine
                 .invoke(
-                    "document.package.open".into(),
-                    json!({"path":"/tmp/missing.bcarto"}).to_string(),
+                    "agent.history.export".into(),
+                    "{}".into(),
                     None,
                     None,
                 )

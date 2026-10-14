@@ -860,7 +860,9 @@ impl JobRegistry {
     }
 
     /// Native hooks survive replacement of the document, not the old jobs.
-    pub(crate) fn host_hooks(&self) -> (Option<Arc<dyn JobObserver>>, Option<Arc<dyn JobAdmission>>) {
+    pub(crate) fn host_hooks(
+        &self,
+    ) -> (Option<Arc<dyn JobObserver>>, Option<Arc<dyn JobAdmission>>) {
         let table = self.shared.lock();
         (table.observer.clone(), table.admission.clone())
     }
@@ -872,11 +874,19 @@ impl JobRegistry {
         let mut table = self.shared.lock();
         if !table.live.is_empty() {
             return Err(SessionError::JobRefused {
-                reason: "document replacement needs all queued, running and cancelling jobs to finish".into(),
+                reason:
+                    "document replacement needs all queued, running and cancelling jobs to finish"
+                        .into(),
             });
         }
         table.closed = true;
         Ok(())
+    }
+
+    /// Only a failed replacement's optional initial package write uses this;
+    /// the unchanged old session is still its owner and has not been dropped.
+    pub(crate) fn resume_after_failed_replacement(&self) {
+        self.shared.lock().closed = false;
     }
 
     /// `None` stops the events. A closed registry keeps none.

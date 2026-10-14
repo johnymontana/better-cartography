@@ -861,7 +861,9 @@ mod tests {
             shared::ExportLayout::new(options().size.into(), fresh.context.view_extent()).unwrap();
         assert_eq!(job.layout().extent, expected.extent);
         // Replacing the Session behind the same Engine invalidates the proof.
-        engine.replace_session(carto_session::Session::new("replacement"));
+        engine
+            .replace_session(carto_session::Session::new("replacement"))
+            .unwrap();
         assert!(
             engine
                 .validate_map_export_extent(

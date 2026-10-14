@@ -171,7 +171,7 @@ fn job_observer_survives_session_replacement() {
     let engine = engine_with_square(dir.path());
     let recorder = Arc::new(Recorder::default());
     engine.set_job_observer(Some(recorder.clone()));
-    // A capture registers a queued job; replacing the session closes it.
+    // A capture registers a queued job; replacement refuses until it ends.
     let control = crate::MapExportControl::new().unwrap();
     let capture = engine
         .capture_map_raster_export(tall_png(), None, control)
@@ -181,7 +181,16 @@ fn job_observer_survives_session_replacement() {
         engine.job_record(queued.clone()).unwrap().state,
         JobState::Queued
     );
-    engine.new_project("Second".into());
+    let identity = engine.document_id();
+    assert!(engine.new_project("Second".into()).is_err());
+    assert_eq!(engine.document_id(), identity);
+    assert_eq!(
+        engine.job_record(queued.clone()).unwrap().state,
+        JobState::Queued
+    );
+    assert!(engine.cancel_job(queued.clone()).unwrap());
+    drop(capture);
+    engine.new_project("Second".into()).unwrap();
     assert_eq!(
         recorder.states(&queued),
         [JobState::Queued, JobState::Cancelled]
@@ -256,7 +265,7 @@ fn cancel_job_is_acknowledged_while_the_engine_lock_is_held() {
         JobState::Cancelled
     );
     // A new session brings a new registry: the old job is unknown to it.
-    engine.new_project("Second".into());
+    engine.new_project("Second".into()).unwrap();
     assert!(engine.cancel_job(id).is_err());
 }
 
@@ -269,7 +278,7 @@ fn export_prepared_before_session_replacement_runs_in_the_current_registry() {
     let engine = engine_with_square(dir.path());
     let old = engine.job_registry();
     let prepared = engine.prepare_raster_export(tall_png()).unwrap();
-    engine.new_project("Second".into());
+    engine.new_project("Second".into()).unwrap();
     let recorder = Arc::new(Recorder::default());
     engine.set_job_observer(Some(recorder.clone()));
     let out = dir.path().join("replaced.png");
@@ -294,7 +303,7 @@ fn export_prepared_before_session_replacement_runs_in_the_current_registry() {
         .import_vector(square.to_string_lossy().into(), None)
         .unwrap();
     let prepared = engine.prepare_raster_export(tall_png()).unwrap();
-    engine.new_project("Third".into());
+    engine.new_project("Third".into()).unwrap();
     prepared.run(out.to_string_lossy().into(), None).unwrap();
     assert_eq!(recorder.0.lock().unwrap().len(), before);
 }
@@ -476,7 +485,7 @@ fn admission_hook_survives_session_replacement() {
     let engine = engine_with_square(dir.path());
     let policy = Policy::new(Admission::Admit);
     engine.set_job_admission(Some(policy.clone()));
-    engine.new_project("Second".into());
+    engine.new_project("Second".into()).unwrap();
     let square = dir.path().join("square.geojson");
     engine
         .import_vector(square.to_string_lossy().into(), None)

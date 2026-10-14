@@ -33,7 +33,7 @@ struct DocumentPackageIOTests {
         let chunk = Data(repeating: 37, count: 64 * 1024)
         for _ in 0..<1024 { try file.write(contentsOf: chunk) }
         try file.close()
-        document.engine.newProject(name: "Save As copy")
+        try document.engine.newProject(name: "Save As copy")
         document.markDocumentNonUndoableChange()
         try await save(document, to: copy, operation: .saveAsOperation)
         #expect(document.fileURL == copy)
@@ -55,7 +55,7 @@ struct DocumentPackageIOTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let package = directory.appendingPathComponent("background-open.bcarto")
         let engine = Engine()
-        engine.newProject(name: "Opened on AppKit's background queue")
+        try engine.newProject(name: "Opened on AppKit's background queue")
         try DocumentPackageIO.write(contents: engine.preparePackageWrite(), to: package, original: nil)
         let type = type
         let document = try await Task.detached {
@@ -76,9 +76,9 @@ struct DocumentPackageIOTests {
         let original = directory.appendingPathComponent("original.bcarto")
         let recovery = directory.appendingPathComponent("recovered.bcarto")
         let engine = Engine()
-        engine.newProject(name: "Original saved model")
+        try engine.newProject(name: "Original saved model")
         try DocumentPackageIO.write(contents: engine.preparePackageWrite(), to: original, original: nil)
-        engine.newProject(name: "Recovered accepted model")
+        try engine.newProject(name: "Recovered accepted model")
         try DocumentPackageIO.write(contents: engine.preparePackageWrite(), to: recovery, original: nil)
         let type = type
         let document = try await Task.detached {
@@ -136,7 +136,7 @@ struct DocumentPackageIOTests {
         document.markDocumentNonUndoableChange()
         try await save(document, to: package, operation: .saveOperation)
         let original = try Data(contentsOf: package.appendingPathComponent("project.json"))
-        document.engine.newProject(name: "Must not replace saved map")
+        try document.engine.newProject(name: "Must not replace saved map")
         document.markDocumentNonUndoableChange()
         document.probe.failAfterWriting = true
         do {
@@ -393,7 +393,7 @@ struct DocumentPackageIOTests {
         var commits = 0
         draft.set(in: document.pendingEdits, phase: .text) {
             commits += 1
-            document.engine.newProject(name: "Pending autosave draft")
+            try document.engine.newProject(name: "Pending autosave draft")
             document.markDocumentNonUndoableChange()
         }
         // Drafts must participate in Quit/autosave discovery before they have
@@ -403,7 +403,7 @@ struct DocumentPackageIOTests {
         var terrainCommits = 0
         terrain.set(in: document.terrainEdits, validate: {}, commit: {
             terrainCommits += 1
-            document.engine.newProject(name: "Pending autosave draft and terrain")
+            try document.engine.newProject(name: "Pending autosave draft and terrain")
             document.markDocumentNonUndoableChange()
         }, discard: {})
         #expect(document.hasUnautosavedChanges)
@@ -899,7 +899,7 @@ struct DocumentPackageIOTests {
         var commits = 0
         draft.set(in: document.pendingEdits, phase: .text) {
             commits += 1
-            document.engine.newProject(name: "Draft saved before close approval")
+            try document.engine.newProject(name: "Draft saved before close approval")
             document.markDocumentNonUndoableChange()
         }
         #expect(document.hasUnautosavedChanges)
@@ -907,7 +907,7 @@ struct DocumentPackageIOTests {
         var terrainCommits = 0
         terrain.set(in: document.terrainEdits, validate: {}, commit: {
             terrainCommits += 1
-            document.engine.newProject(name: "Draft saved before close approval including terrain")
+            try document.engine.newProject(name: "Draft saved before close approval including terrain")
             document.markDocumentNonUndoableChange()
         }, discard: {})
         let delegate = CloseApprovalProbe()
@@ -944,14 +944,14 @@ struct DocumentPackageIOTests {
         var commits = 0
         draft.set(in: document.pendingEdits, phase: .style) {
             commits += 1
-            document.engine.newProject(name: "Pending duplicate draft")
+            try document.engine.newProject(name: "Pending duplicate draft")
             document.markDocumentNonUndoableChange()
         }
         let terrain = PendingTerrainEdit()
         var terrainCommits = 0
         terrain.set(in: document.terrainEdits, validate: {}, commit: {
             terrainCommits += 1
-            document.engine.newProject(name: "Pending duplicate draft and terrain")
+            try document.engine.newProject(name: "Pending duplicate draft and terrain")
             document.markDocumentNonUndoableChange()
         }, discard: {})
         document.probe.failAfterWriting = true
@@ -982,13 +982,13 @@ struct DocumentPackageIOTests {
         document.markDocumentNonUndoableChange()
         try await save(document, to: package, operation: .saveOperation)
         let original = try document.engine.projectJson()
-        document.engine.newProject(name: "Unwanted committed changes")
+        try document.engine.newProject(name: "Unwanted committed changes")
         document.markDocumentNonUndoableChange()
         let draft = PendingDocumentEdit()
         var commits = 0
         draft.set(in: document.pendingEdits, phase: .text) {
             commits += 1
-            document.engine.newProject(name: "Stale draft must not return")
+            try document.engine.newProject(name: "Stale draft must not return")
             document.markDocumentNonUndoableChange()
         }
         try document.revert(toContentsOf: package, ofType: type)
@@ -1023,7 +1023,7 @@ struct DocumentPackageIOTests {
             if !validation.valid { throw CocoaError(.validationMissingMandatoryProperty) }
         }, commit: {
             events.append("terrain")
-            document.engine.newProject(name: "Corrected terrain draft")
+            try document.engine.newProject(name: "Corrected terrain draft")
             document.markDocumentNonUndoableChange()
         }, discard: { events.append("discard") })
         text.set(in: document.pendingEdits, phase: .text) {
@@ -1305,7 +1305,7 @@ struct DocumentPackageIOTests {
     @Test(arguments: ["inside", "across", "failed"])
     func identityStateIsPerOperation(ordering: String) throws {
         let engine = Engine()
-        engine.newProject(name: "Per-operation identity")
+        try engine.newProject(name: "Per-operation identity")
         let original = engine.documentId()
         let saves = DocumentIdentitySaves()
         let autosave = NSDocument.SaveOperationType.autosaveInPlaceOperation
@@ -1737,7 +1737,8 @@ private final class PackageProbeDocument: DraftAwareDocument {
     func setUndoableProjectName(_ name: String) {
         let previous = undoProjectName
         undoProjectName = name
-        engine.newProject(name: name)
+        do { try engine.newProject(name: name) }
+        catch { Issue.record("The quiescent test fixture refused replacement: \(error)"); return }
         let transition = recordDocumentModelCommand()
         registerProjectNameTransition(previous: previous, next: name, transition: transition, undo: true)
     }
@@ -1746,7 +1747,8 @@ private final class PackageProbeDocument: DraftAwareDocument {
         registerDocumentUndo(actionName: "Edit terrain") { manager in
             manager.registerUndo(withTarget: self) { target in
                 target.undoProjectName = undo ? previous : next
-                target.engine.newProject(name: target.undoProjectName)
+                do { try target.engine.newProject(name: target.undoProjectName) }
+                catch { Issue.record("The quiescent Undo fixture refused replacement: \(error)"); return }
                 target.restoreDocumentModelState(transition, undo: undo)
                 target.registerProjectNameTransition(previous: previous, next: next,
                                                      transition: transition, undo: !undo)
@@ -1779,7 +1781,7 @@ private final class PackageProbeDocument: DraftAwareDocument {
         willNotPresentError(error)
         return false
     }
-    nonisolated override init() { super.init(); engine.newProject(name: "Package probe") }
+    nonisolated override init() { super.init(); try? engine.newProject(name: "Package probe") }
     nonisolated override class func canConcurrentlyReadDocuments(ofType typeName: String) -> Bool {
         typeName == "com.bettercartography.bcarto.project"
     }

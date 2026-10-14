@@ -116,7 +116,7 @@ mod tests {
         // A coherent old save may finish after New/Open, but only its original
         // session can adopt the saved URL. This update never replaces a model.
         let pending = engine.prepare_package_write().unwrap();
-        engine.new_project("Replacement".into());
+        engine.new_project("Replacement".into()).unwrap();
         let other = directory.path().join("late.bcarto");
         pending
             .contents

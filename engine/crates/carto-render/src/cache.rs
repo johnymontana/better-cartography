@@ -438,7 +438,9 @@ impl SceneCache {
     /// Call `observer` on the render thread whenever it has built a scene
     /// (`None` stops it). The app asks for a frame from it.
     /// Preserve the host callback when an owning document session is replaced.
-    pub fn observer(&self) -> Option<SceneObserver> { self.observer.clone() }
+    pub fn observer(&self) -> Option<SceneObserver> {
+        self.observer.clone()
+    }
 
     pub fn set_observer(&mut self, observer: Option<SceneObserver>) {
         if let Some(worker) = &self.worker {

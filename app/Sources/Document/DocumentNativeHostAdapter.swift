@@ -1,0 +1,243 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoAgent
+import CartoEngine
+import UniformTypeIdentifiers
+
+struct NativeDocumentSaveReceipt: Sendable {
+    let documentID: String
+    let revision: UInt64
+    let path: String
+}
+
+/// A native adapter belongs to one actual document. It never looks up the key
+/// window, front document or responder chain to find a model call's target.
+@MainActor
+final class DocumentNativeHostAdapter {
+    private weak var document: MapDocument?
+    let router: NativeHostRouter
+    private var closed = false
+
+    init(document: MapDocument) throws {
+        self.document = document
+        router = try NativeHostRouter(engine: document.engine)
+    }
+    func close() { closed = true; router.close() }
+
+    /// Called by the native client after it displays the pending tool question.
+    /// Pickers/unsaved decisions happen before #329 admits any external effect.
+    func permission(requestID: UUID) -> NativeHostPermission? {
+        guard let request = router.pendingRequests.first(where: { $0.id == requestID }),
+              let document, current(document, request) else { return nil }
+        let decision: NativeHostDecision
+        switch request.operationID {
+        case "host.file.pick_import", "host.file.pick_symbol", "host.document.open":
+            let panel = NSOpenPanel()
+            panel.title = request.operationID == "host.document.open" ? "Open Map" : request.operationID == "host.file.pick_symbol" ? "Import Symbol" : "Import Data"
+            panel.allowsMultipleSelection = request.operationID != "host.document.open"
+            panel.canChooseDirectories = request.operationID == "host.document.open"
+            if request.operationID == "host.document.open" { panel.allowedContentTypes = [.bcartoProject] }
+            if request.operationID == "host.file.pick_symbol" { panel.allowedContentTypes = [.svg, .png] }
+            decision = panel.runModal() == .OK ? .files(panel.urls) : .cancel
+        case "host.document.save", "host.document.save_as", "document.package.save":
+            let proposed = request.arguments["path"]?.stringValue.map { URL(fileURLWithPath: $0) }
+            if request.operationID != "host.document.save_as", let destination = proposed ?? document.fileURL {
+                decision = confirm("Save “\(document.displayName ?? "Map")” to \(destination.path)?", button: "Save") ? .destination(destination) : .cancel
+            } else {
+                decision = saveDestination(document).map(NativeHostDecision.destination) ?? .cancel
+            }
+        case "host.document.close":
+            if document.isDocumentEdited {
+                let alert = NSAlert(); alert.messageText = "Save changes to “\(document.displayName ?? "Map")” before closing?"
+                alert.addButton(withTitle: "Save"); alert.addButton(withTitle: "Discard and Close"); alert.addButton(withTitle: "Cancel")
+                switch alert.runModal() {
+                case .alertFirstButtonReturn: decision = (document.fileURL ?? saveDestination(document)).map(NativeHostDecision.saveThenClose) ?? .cancel
+                case .alertSecondButtonReturn: decision = .discardUnsavedWork
+                default: decision = .cancel
+                }
+            } else { decision = .perform }
+        case "host.document.revert", "document.package.open", "document.project.open_blank":
+            let destination = request.arguments["path"]?.stringValue ?? request.arguments["package_path"]?.stringValue
+            let detail = destination.map { " Destination: \($0)." } ?? ""
+            decision = confirm("Replace “\(document.displayName ?? "Map”)” and discard its unsaved edits?\(detail)", button: "Replace") ? .discardUnsavedWork : .cancel
+        default:
+            decision = confirm("Allow \(request.operationID) for “\(document.displayName ?? "Map”)”?", button: "Continue") ? .perform : .cancel
+        }
+        guard current(document, request) else { return nil }
+        return router.authorize(requestID: request.id, decision: decision)
+    }
+
+    /// #329 admits this call with its immutable run/document/key, then awaits the
+    /// actual callback. Closing/Stop revokes later admissions but cannot erase an
+    /// already issued NSDocument write's completion.
+    func complete(permission: NativeHostPermission) async -> String {
+        await router.completeAsync(permission: permission) { [weak self] request, decision, handle in
+            guard let self else { return .denied(reason: "host.document_closed") }
+            return await self.perform(request: request, decision: decision, handle: handle)
+        }
+    }
+
+    private func current(_ document: MapDocument, _ request: NativeHostRequest) -> Bool {
+        !closed && document.engine.documentId() == request.documentID && document.engine.revision() == request.revision
+    }
+    private func perform(request: NativeHostRequest, decision: NativeHostDecision, handle: NativeHostEffectHandle) async -> NativeHostResult {
+        guard let document, current(document, request) else { return .denied(reason: "host.document_closed_or_changed") }
+        // No editor preflight may silently commit a new revision after admission.
+        if document.pendingEdits.hasPendingEdits || document.terrainEdits.hasPendingEdits {
+            return .denied(reason: "host.finish_pending_edits_first")
+        }
+        guard handle.beginEffect() else { return .cancelled }
+        do {
+            switch request.operationID {
+            case "host.document.open_blank":
+                let created = try NSDocumentController.shared.makeUntitledDocument(ofType: "com.bettercartography.bcarto.project")
+                NSDocumentController.shared.addDocument(created)
+                created.makeWindowControllers(); created.showWindows()
+                guard let map = created as? MapDocument else { return .failed(message: "The native controller created an unsupported document type") }
+                return .completed(result: .object(["document_id":.string(map.engine.documentId())]), summary: "Opened a new map window")
+            case "host.document.open":
+                guard case .files(let files) = decision, files.count == 1, let file = files.first else { return .denied(reason: "host.file_decision_required") }
+                return await withCheckedContinuation { continuation in
+                    NSDocumentController.shared.openDocument(withContentsOf: file, display: true) { opened, alreadyOpen, error in
+                        if let error { continuation.resume(returning: .failed(message: error.localizedDescription)) }
+                        else if let map = opened as? MapDocument {
+                            continuation.resume(returning: .completed(result: .object(["document_id":.string(map.engine.documentId()),"already_open":.bool(alreadyOpen)]), summary: "Opened selected map package"))
+                        } else { continuation.resume(returning: .failed(message: "The native controller returned no map document")) }
+                    }
+                }
+            case "host.document.save", "host.document.save_as", "document.package.save":
+                guard case .destination(let destination) = decision else { return .denied(reason: "host.destination_decision_required") }
+                if let exact = request.arguments["path"]?.stringValue, exact != destination.path { return .denied(reason: "host.destination_mismatch") }
+                let operation: NSDocument.SaveOperationType = request.operationID == "host.document.save_as" ? .saveAsOperation : .saveOperation
+                return await save(document, destination: destination, operation: operation)
+            case "host.document.close":
+                if case .saveThenClose(let destination) = decision {
+                    let saved = await save(document, destination: destination, operation: document.fileURL == nil ? .saveAsOperation : .saveOperation)
+                    guard case .completed(let receipt, _) = saved else { return saved }
+                    if document.isDocumentEdited || receipt["document_id"]?.stringValue != document.engine.documentId() || receipt["written_revision"]?.stringValue != String(document.engine.revision()) {
+                        return .completed(result: .object(["saved":.bool(true),"closed":.bool(false),"path":.string(destination.path)]), summary: "Saved package; newer unsaved edits kept the document open")
+                    }
+                } else if document.isDocumentEdited && decision != .discardUnsavedWork {
+                    return .denied(reason: "host.unsaved_decision_required")
+                }
+                guard !hasLiveJobs(document) else { return .denied(reason: "host.jobs_not_quiescent") }
+                guard handle.beginEffect() else { return .completed(result:.object(["closed":.bool(false)]),summary:"Stop kept the target document open; any completed save remains written") }
+                document.close()
+                return .completed(result: .object(["closed":.bool(true)]), summary: "Closed the target map document")
+            case "host.document.revert":
+                guard decision == .discardUnsavedWork, let file = document.fileURL else { return .denied(reason: "host.saved_package_and_discard_decision_required") }
+                try document.revert(toContentsOf: file, ofType: "com.bettercartography.bcarto.project")
+                return .completed(result: .object(["path":.string(file.path)]), summary: "Reloaded the saved target package")
+            case "document.package.open":
+                guard decision == .discardUnsavedWork, let path = request.arguments["path"]?.stringValue, path.hasPrefix("/") else { return .denied(reason: "host.package_decision_required") }
+                let file = URL(fileURLWithPath:path)
+                try document.read(from: file, ofType: "com.bettercartography.bcarto.project")
+                document.discardPendingDocumentEdits(); document.fileURL = file; document.undoManager?.removeAllActions(); document.changed()
+                return .completed(result: .object(["document_id":.string(document.engine.documentId()),"path":.string(path)]), summary: "Opened package in the explicit target document")
+            case "document.project.open_blank":
+                guard decision == .discardUnsavedWork else { return .denied(reason: "host.unsaved_decision_required") }
+                let text = try document.engine.invokeAgentRequest(requestJson: request.requestJSON)
+                switch Outcome.decode(text) {
+                case .success(_, let result, let summary):
+                    document.discardPendingDocumentEdits();document.undoManager?.removeAllActions()
+                    document.fileURL = request.arguments["package_path"]?.stringValue.map { URL(fileURLWithPath:$0) }
+                    document.documentModelDidRead();document.changed()
+                    if document.fileURL == nil { document.markDocumentNonUndoableChange() }
+                    return .completed(result:result,summary:summary)
+                default: return .failed(message:text)
+                }
+            case "host.file.pick_import", "host.file.pick_symbol":
+                guard case .files(let files) = decision else { return .denied(reason: "host.file_decision_required") }
+                var results:[JSONValue] = [];var expected=request.revision
+                for (index,file) in files.enumerated() {
+                    guard handle.beginEffect() else { return .completed(result:.object(["outcomes":.array(results),"complete":.bool(false)]),summary:"Stop ended the remaining native imports; earlier actual results remain") }
+                    let operation = request.operationID == "host.file.pick_symbol" ? "asset.file.import" : "data.file.import"
+                    let arguments=JSONValue.object(["path":.string(file.path)]).jsonText
+                    let key="\(request.operationKey):file:\(index)"
+                    var text=try document.engine.invokeAgent(operationId:operation,argumentsJson:arguments,expectedRevision:expected,idempotencyKey:key)
+                    if case .needsApproval(let approval,_,_) = Outcome.decode(text) {
+                        // The concrete file was selected by the actual native
+                        // user, so approve precisely this native-built child.
+                        _ = try document.engine.grantApproval(approvalId:approval)
+                        struct Approved:Encodable { let operation_id:String;let arguments:JSONValue;let expected_revision:UInt64;let idempotency_key:String;let approval_id:String }
+                        let approved=Approved(operation_id:operation,arguments:.object(["path":.string(file.path)]),expected_revision:expected,idempotency_key:key,approval_id:approval)
+                        text=try document.engine.invokeAgentRequest(requestJson:String(decoding:try JSONEncoder().encode(approved),as:UTF8.self))
+                    }
+                    results.append(try JSONValue.parse(text))
+                    guard case .success(let revision,let childResult,_) = Outcome.decode(text) else {
+                        return .completed(result:.object(["outcomes":.array(results),"complete":.bool(false)]),summary:"Import stopped at an actual non-success outcome; earlier imported files remain")
+                    }
+                    if operation == "data.file.import", childResult["existing"]?.boolValue == true,
+                       let layer = childResult["layer_id"]?.stringValue,
+                       !document.engine.listLayers().contains(where: { $0.id == layer }) {
+                        return .completed(result:.object(["outcomes":.array(results),"complete":.bool(false)]),summary:"The recorded import no longer has a layer in this document; no file was imported again")
+                    }
+                    if operation == "data.file.import", revision != expected { document.registerEngineUndo(actionName:"Import “\(file.lastPathComponent)”") }
+                    else if operation == "asset.file.import" { document.markDocumentNonUndoableChange() }
+                    expected=revision
+                    document.changed()
+                }
+                return .completed(result:.object(["outcomes":.array(results),"complete":.bool(true)]),summary:"Imported the selected files")
+            case "host.clipboard.set_svg":
+                let size=document.state.canvasSize
+                let options=SvgOptions(precision:2,unit:.px,illustrator:false,linkPrefix:nil,outlineText:false,extent:nil)
+                let rendered=try await Task.detached { [engine=document.engine] in
+                    try engine.renderSvg(width:UInt32(max(1,size.width.rounded())),height:UInt32(max(1,size.height.rounded())),options:options).svg
+                }.value
+                guard current(document, request) else { return .denied(reason:"host.document_closed_or_changed") }
+                guard handle.beginEffect() else { return .cancelled }
+                let svg=ExportOptions.pasteboardSvg(rendered);let board=NSPasteboard.general
+                board.clearContents()
+                let image=board.setData(Data(svg.utf8),forType:NSPasteboard.PasteboardType(UTType.svg.identifier));let text=board.setString(svg,forType:.string)
+                return image && text ? .completed(result:.object(["copied":.bool(true)]),summary:"Copied target view as SVG") : .failed(message:"The pasteboard refused the SVG data")
+            case "host.view.toggle_labels_tool", "host.view.toggle_layers_sidebar", "host.view.toggle_attribute_table":
+                guard let controller=document.windowControllers.compactMap({$0 as? MapWindowController}).first,
+                      controller.performNativeViewAction(request.operationID) else { return .failed(message:"The target document has no corresponding native view") }
+                return .completed(result:.null,summary:"Updated the target document view")
+            case "host.projection_picker.open":
+                guard document.windowForSheet?.contentViewController != nil else { return .failed(message:"The target document has no projection picker presenter") }
+                document.chooseProjection(nil)
+                return .completed(result:.object(["opened":.bool(true)]),summary:"Opened projection picker for target map")
+            case "host.selection.set":
+                if let ids=request.arguments["layer_ids"]?.arrayValue { document.state.selectedLayerIDs=Set(ids.compactMap(\.stringValue)) }
+                if let values=request.arguments["feature_ids"]?.arrayValue {
+                    document.state.selectedFeatureIDs=Set(values.compactMap { value in if case .integer(let id)=value {return id};return nil })
+                    document.state.selectedFeatureLayerID=document.state.selectedLayerID
+                } else if let selected=document.state.selectedFeatureLayerID, !document.state.selectedLayerIDs.contains(selected) {
+                    document.state.selectedFeatureIDs=[];document.state.selectedFeatureLayerID=nil
+                }
+                try document.engine.setHostContext(json:HostContextSync.payload(state:document.state,engine:document.engine).json())
+                let result=try JSONValue.parse(document.engine.invokeAgent(operationId:"host.selection.get",argumentsJson:"{}",expectedRevision:request.revision,idempotencyKey:nil))
+                return .completed(result:result["result"] ?? .null,summary:"Updated target document selection")
+            default: return .denied(reason:"host.native_adapter_unavailable")
+            }
+        } catch { return .failed(message:error.localizedDescription) }
+    }
+
+    private func hasLiveJobs(_ document: MapDocument) -> Bool {
+        document.engine.jobList().contains { [.queued,.running,.cancelling].contains($0.state) }
+    }
+    private func save(_ document: MapDocument, destination: URL, operation: NSDocument.SaveOperationType) async -> NativeHostResult {
+        await withCheckedContinuation { continuation in
+            document.saveWithReceipt(to:destination,ofType:"com.bettercartography.bcarto.project",for:operation) { receipt, error in
+                if let error { continuation.resume(returning:.failed(message:error.localizedDescription)) }
+                else if let receipt {
+                    struct Saved: Encodable { let path: String; let saved = true; let document_id: String; let written_revision: String }
+                    let saved = Saved(path: receipt.path, document_id: receipt.documentID, written_revision: String(receipt.revision))
+                    do {
+                        let value = try JSONValue.parse(String(decoding: try JSONEncoder().encode(saved), as: UTF8.self))
+                        continuation.resume(returning:.completed(result:value,summary:"Saved the target package through NSDocument"))
+                    } catch { continuation.resume(returning:.failed(message:"The save completed but its written receipt could not be encoded")) }
+                } else { continuation.resume(returning:.failed(message:"The native save callback has no written document receipt; do not retry blindly")) }
+            }
+        }
+    }
+    private func saveDestination(_ document: MapDocument) -> URL? {
+        let panel=NSSavePanel();panel.allowedContentTypes=[.bcartoProject];panel.nameFieldStringValue=document.displayName ?? "Map.bcarto"
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+    private func confirm(_ text:String,button:String) -> Bool {
+        let alert=NSAlert();alert.messageText=text;alert.addButton(withTitle:button);alert.addButton(withTitle:"Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+}

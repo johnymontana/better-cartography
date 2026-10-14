@@ -16,7 +16,10 @@ use super::*;
 /// rather than a user operation, each with the reason; every other one
 /// needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
-    ("Session.prepare_native_host_request", "native adapter schema/policy preparation only; not an agent tool or host consent grant"),
+    (
+        "Session.prepare_native_host_request",
+        "native adapter schema/policy preparation only; not an agent tool or host consent grant",
+    ),
     (
         "default_job_journal_directory",
         "where this Mac keeps job journals; the CLI's default root, the app passes its own",

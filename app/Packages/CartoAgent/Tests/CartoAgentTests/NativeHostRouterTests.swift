@@ -1,0 +1,127 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoAgent
+import Foundation
+import Synchronization
+import Testing
+
+private final class ScriptedNativeEngine: NativeHostEngine, @unchecked Sendable {
+    struct State {
+        var document = "document-a"
+        var revision: UInt64 = 7
+        var requests: [String] = []
+        var direct = 0
+        var revoked: [String] = []
+    }
+    let state = Mutex(State())
+    func capabilitiesJson() -> String {
+        """
+        {"operations":[{"id":"host.file.pick_import","version":1,"domain":"host","kind":"action","summary":"Choose files","availability":{"state":"host-only"},"effect":"host_mediated","arguments":[],"result":{"type":"object"}},{"id":"layer.tree.list","version":1,"domain":"layer","kind":"inspect","summary":"List layers","availability":{"state":"implemented"},"effect":"inspect","arguments":[],"result":{"type":"object"}}]}
+        """
+    }
+    func describeCapability(id: String) throws -> String { "{}" }
+    func documentId() -> String { state.withLock { $0.document } }
+    func revision() -> UInt64 { state.withLock { $0.revision } }
+    func invokeAgent(operationId: String, argumentsJson: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
+        state.withLock { $0.direct += 1 }; return "{\"outcome\":\"success\",\"revision\":7,\"result\":[],\"summary\":\"Direct domain result\"}"
+    }
+    func invokeAgentRequest(requestJson: String) throws -> String { try invokeAgent(operationId:"",argumentsJson:"{}",expectedRevision:nil,idempotencyKey:nil) }
+    func prepareNativeHostRequest(requestJson: String) throws -> String {
+        state.withLock { $0.requests.append(requestJson) }
+        let request = try JSONValue.parse(requestJson)
+        if request["operation_id"]?.stringValue == "capability.registry.run" {
+            return "{\"outcome\":{\"outcome\":\"denied\",\"reason_code\":\"native.not_host_only\",\"scope\":\"layer.tree.list\"}}"
+        }
+        struct Request: Codable { let operation_id:String;let arguments:JSONValue?;let expected_revision:UInt64?;let idempotency_key:String?;let approval_id:String? }
+        struct Wire: Encodable { let document_id: String; let revision: UInt64; let request: Request; let outcome: JSONValue }
+        let exact=try JSONDecoder().decode(Request.self,from:Data(requestJson.utf8))
+        let wire=Wire(document_id:documentId(),revision:revision(),request:exact,outcome:.object(["outcome":.string("needs_input"),"field":.string("native_host_action"),"question":.string("Choose files")]))
+        return String(decoding:try JSONEncoder().encode(wire),as:UTF8.self)
+    }
+    func grantApproval(approvalId: String) throws -> String { "{}" }
+    func revokeApproval(approvalId: String) -> Bool { state.withLock { $0.revoked.append(approvalId) }; return true }
+    func cancelJob(jobId: String) throws -> Bool { true }
+}
+
+struct NativeHostRouterTests {
+    private func staged(_ router: NativeHostRouter, key: String = "run:tool:1") throws -> NativeHostRequest {
+        let outcome=try router.invoke(operationID:"host.file.pick_import",argumentsJSON:"{}",expectedRevision:router.currentRevision(),idempotencyKey:key)
+        #expect(try JSONValue.parse(outcome)["outcome"]?.stringValue == "needs_input")
+        return try #require(router.pendingRequests.first(where: { $0.operationKey == key }))
+    }
+    @Test func permissionIsOneUseAndCompletedRetryReturnsRealOutcome() throws {
+        let engine=ScriptedNativeEngine();let router=try NativeHostRouter(engine:engine);let request=try staged(router)
+        let permission=try #require(router.authorize(requestID:request.id,decision:.files([URL(fileURLWithPath:"/tmp/chosen.geojson")])))
+        let count=Mutex(0)
+        let result=router.complete(permission:permission) { actual,decision in
+            #expect(actual.operationKey == "run:tool:1");#expect(actual.documentID == "document-a")
+            #expect(decision == .files([URL(fileURLWithPath:"/tmp/chosen.geojson")]))
+            count.withLock { $0 += 1 };engine.state.withLock { $0.revision = 8 }
+            return .completed(result:.object(["layer_id":.string("actual-layer")]),summary:"Imported chosen file")
+        }
+        #expect(try JSONValue.parse(result)["result"]?["layer_id"]?.stringValue == "actual-layer")
+        #expect(router.complete(permission:permission) { _,_ in count.withLock { $0 += 1 };return .failed(message:"duplicate") }.contains("host.permission_consumed"))
+        let replay=try router.invoke(operationID:"host.file.pick_import",argumentsJSON:"{}",expectedRevision:7,idempotencyKey:"run:tool:1")
+        #expect(replay == result);#expect(count.withLock { $0 } == 1);#expect(router.pendingRequests.isEmpty)
+        #expect(try router.invoke(operationID:"host.file.pick_import",argumentsJSON:"{\"path\":\"changed\"}",expectedRevision:7,idempotencyKey:"run:tool:1").contains("host.operation_key_mismatch"))
+    }
+    @Test func revisionReplacementCloseAndOtherRouterInvalidatePermissions() throws {
+        for change in ["revision","document","close","router"] {
+            let engine=ScriptedNativeEngine();let router=try NativeHostRouter(engine:engine);let request=try staged(router)
+            let permission=try #require(router.authorize(requestID:request.id,decision:.perform));let count=Mutex(0)
+            let receiver:NativeHostRouter
+            switch change {
+            case "revision":engine.state.withLock { $0.revision += 1 };receiver=router
+            case "document":engine.state.withLock { $0.document = "document-b" };receiver=router
+            case "close":router.close();receiver=router
+            default:receiver=try NativeHostRouter(engine:engine)
+            }
+            let result=receiver.complete(permission:permission) { _,_ in count.withLock { $0 += 1 };return .completed(result:.null,summary:"wrong") }
+            #expect(count.withLock { $0 } == 0);#expect(try JSONValue.parse(result)["outcome"]?.stringValue != "success")
+        }
+    }
+    @Test func pickerCancellationAndRemoteURLCannotPerformEffect() throws {
+        let engine=ScriptedNativeEngine();let router=try NativeHostRouter(engine:engine);let request=try staged(router)
+        #expect(router.authorize(requestID:request.id,decision:.files([])) == nil)
+        #expect(router.authorize(requestID:request.id,decision:.destination(try #require(URL(string:"https://example.com/out")))) == nil)
+        let permission=try #require(router.authorize(requestID:request.id,decision:.cancel))
+        let result=router.complete(permission:permission) { _,_ in Issue.record("Cancelled picker executed an effect");return .failed(message:"wrong") }
+        #expect(try JSONValue.parse(result)["outcome"]?.stringValue == "cancelled")
+    }
+    @Test func concurrentCompletionAdmitsOnlyOneEffect() async throws {
+        let engine=ScriptedNativeEngine();let router=try NativeHostRouter(engine:engine);let request=try staged(router)
+        let permission=try #require(router.authorize(requestID:request.id,decision:.perform));let count=Mutex(0)
+        await withTaskGroup(of:Void.self) { group in
+            for _ in 0..<8 { group.addTask { _ = router.complete(permission:permission) { _,_ in count.withLock { $0 += 1 };return .completed(result:.null,summary:"one") } } }
+        }
+        #expect(count.withLock { $0 } == 1)
+    }
+    @Test func asyncCompletionReportsActualWriteEvenWhenClosedInFlight() async throws {
+        let engine=ScriptedNativeEngine();let router=try NativeHostRouter(engine:engine);let request=try staged(router)
+        let permission=try #require(router.authorize(requestID:request.id,decision:.perform))
+        let result=await router.completeAsync(permission:permission) { _,_,handle in
+            #expect(handle.beginEffect())
+            router.close()
+            await Task.yield()
+            return .completed(result:.object(["written":.bool(true)]),summary:"Actual callback confirms save")
+        }
+        #expect(try JSONValue.parse(result)["outcome"]?.stringValue == "success")
+        #expect(try JSONValue.parse(result)["result"]?["written"]?.boolValue == true)
+        #expect(router.documentID().isEmpty)
+    }
+    @Test func domainAndRegistryFallbackUseAtomicAgentForwarding() throws {
+        let engine=ScriptedNativeEngine();let router=try NativeHostRouter(engine:engine)
+        _ = try router.invoke(operationID:"layer.tree.list",argumentsJSON:"{}",expectedRevision:7,idempotencyKey:"domain")
+        _ = try router.invoke(operationID:"capability.registry.run",argumentsJSON:"{\"id\":\"layer.tree.list\"}",expectedRevision:7,idempotencyKey:"wrapped")
+        #expect(engine.state.withLock { $0.direct } == 2)
+        router.close()
+        #expect(try router.invokeAuthorized(requestJSON:"{}").contains("host.document_closed_or_replaced"))
+        #expect(engine.state.withLock { $0.direct } == 2)
+    }
+    @Test func nativeRevisionWireKeepsUInt64Exact() throws {
+        let engine=ScriptedNativeEngine();engine.state.withLock { $0.revision = UInt64.max }
+        let router=try NativeHostRouter(engine:engine);_ = try staged(router)
+        struct Revision:Decodable { let expected_revision:UInt64 }
+        let text=try #require(engine.state.withLock { $0.requests.last })
+        #expect(try JSONDecoder().decode(Revision.self,from:Data(text.utf8)).expected_revision == UInt64.max)
+    }
+}

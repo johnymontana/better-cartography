@@ -24,7 +24,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["NSDocumentController.newDocument"],
+            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "NSDocumentController.newDocument"],
         },
     },
     Capability {
@@ -48,7 +48,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["NSDocumentController.openDocument"],
+            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "NSDocumentController.openDocument"],
         },
     },
     Capability {
@@ -72,7 +72,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["NSDocument.save"],
+            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "NSDocument.save"],
         },
     },
     Capability {
@@ -113,7 +113,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "Engine.fork_document_identity",
             ],
             cli: &[],
-            native: &["NSDocument.saveAs", "DocumentIdentitySaves", "MapDocument"],
+            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "NSDocument.saveAs", "DocumentIdentitySaves", "MapDocument"],
         },
     },
     Capability {
@@ -137,7 +137,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["NSDocument.revertToSaved"],
+            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "NSDocument.revertToSaved"],
         },
     },
     Capability {
@@ -161,7 +161,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["NSWindow.performClose"],
+            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "NSWindow.performClose"],
         },
     },
     Capability {
@@ -185,7 +185,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["MapDocument.importData"],
+            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "MapDocument.importData"],
         },
     },
     Capability {
@@ -209,7 +209,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["MapDocument.importSymbol"],
+            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "MapDocument.importSymbol"],
         },
     },
     Capability {
@@ -233,7 +233,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["MapDocument.copyAsSVG"],
+            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "MapDocument.copyAsSVG"],
         },
     },
     Capability {
@@ -257,7 +257,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &[
+            native: &["DocumentNativeHostAdapter", "NativeHostRouter",
                 "MapWindowController.toggleLabels",
                 "MapCanvasViewController.toggleLabels",
             ],
@@ -284,7 +284,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["MapWindowController.toggleLayersSidebar"],
+            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "MapWindowController.toggleLayersSidebar"],
         },
     },
     Capability {
@@ -308,7 +308,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &[
+            native: &["DocumentNativeHostAdapter", "NativeHostRouter",
                 "MapWindowController.toggleAttributeTable",
                 "AttributeTableView",
             ],
@@ -335,7 +335,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["MapDocument.chooseProjection", "ProjectionPicker"],
+            native: &["DocumentNativeHostAdapter", "NativeHostRouter", "MapDocument.chooseProjection", "ProjectionPicker"],
         },
     },
     Capability {
@@ -391,7 +391,7 @@ pub(super) const ROWS: &[Capability] = &[
                     of: &ValueType::FeatureId,
                 },
                 Unit::None,
-                "The rows to select in the attribute table of the one selected vector layer.",
+                "The rows to select in the attribute table of one pinned vector layer. Native agent requests accept at most 500 IDs; when layer_ids is omitted the native preparation pins one current host-selected layer or asks for it.",
             ),
         ],
         result: ValueType::Object {
@@ -408,7 +408,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &[
+            native: &["DocumentNativeHostAdapter", "NativeHostRouter",
                 "LayerListView",
                 "NativeAttributeTable",
                 "CanvasLabelEditor",

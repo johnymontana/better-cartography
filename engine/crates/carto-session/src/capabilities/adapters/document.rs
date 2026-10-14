@@ -84,7 +84,13 @@ fn redo(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
 
 fn absolute_package(args: &mut Arguments, key: &str) -> Result<std::path::PathBuf, SessionError> {
     let path = std::path::PathBuf::from(args.local_path(key)?);
-    if !path.is_absolute() { return Err(args.refuse(key, "format", "package path must be absolute and local".into())); }
+    if !path.is_absolute() {
+        return Err(args.refuse(
+            key,
+            "format",
+            "package path must be absolute and local".into(),
+        ));
+    }
     Ok(path)
 }
 fn open(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
@@ -92,29 +98,40 @@ fn open(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let replacement = Session::open_package(&path)?;
     s.replace_document(replacement)?;
     // A different document may have the same revision; replacement still succeeded.
-    Ok(Reply::Outcome(crate::invoke::Outcome::Success { revision: s.revision(),
-        result: result_json(&s.document_info())?, summary: "Document package opened".into() }))
+    Ok(Reply::Outcome(crate::invoke::Outcome::Success {
+        revision: s.revision(),
+        result: result_json(&s.document_info())?,
+        summary: "Document package opened".into(),
+    }))
 }
 fn blank(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
-    let name = args.opt_str("name")?.unwrap_or_else(|| "Untitled Map".into());
+    let name = args
+        .opt_str("name")?
+        .unwrap_or_else(|| "Untitled Map".into());
     let crs = args.opt_str("crs")?;
     let destination = args.opt_str("package_path")?;
     let mut replacement = Session::new(name);
-    if let Some(crs) = crs { replacement.set_crs(&crs)?; }
-    if destination.is_some() {
-        let path = absolute_package(args, "package_path")?;
-        // Prepare and write before discarding the existing document on any error.
-        replacement.save_package(&path)?;
+    if let Some(crs) = crs {
+        replacement.set_crs(&crs)?;
     }
-    s.replace_document(replacement)?;
-    Ok(Reply::Outcome(crate::invoke::Outcome::Success { revision: s.revision(),
-        result: result_json(&s.document_info())?, summary: "Blank document opened".into() }))
+    let destination = destination
+        .map(|_| absolute_package(args, "package_path"))
+        .transpose()?;
+    s.replace_document_with_destination(replacement, destination.as_deref())?;
+    Ok(Reply::Outcome(crate::invoke::Outcome::Success {
+        revision: s.revision(),
+        result: result_json(&s.document_info())?,
+        summary: "Blank document opened".into(),
+    }))
 }
 fn save(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let path = absolute_package(args, "path")?;
     let manifest = s.save_package(&path)?;
-    Ok(Reply::Outcome(crate::invoke::Outcome::Success { revision: s.revision(),
-        result: serde_json::from_str::<serde_json::Value>(&manifest.to_json()?)?, summary: "Document package saved".into() }))
+    Ok(Reply::Outcome(crate::invoke::Outcome::Success {
+        revision: s.revision(),
+        result: serde_json::from_str::<serde_json::Value>(&manifest.to_json()?)?,
+        summary: "Document package saved".into(),
+    }))
 }
 
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
@@ -139,6 +156,158 @@ mod tests {
     use crate::capabilities::conformance::{self, assert_inspect_matches};
     use crate::capabilities::registry::result_json;
     use crate::invoke::{InvokeRequest, Outcome};
+
+    #[test]
+    fn package_lifecycle_adapters_revalidate_and_preserve_session_behavior() {
+        use crate::capabilities::conformance::invoke_approved;
+        let (mut s, dir, layer) = conformance::session_with_layer();
+        let path = dir.path().join("saved.bcarto");
+        let original = s.document_id();
+        let revision = s.revision();
+        let project = s.project_json().unwrap();
+        let save = InvokeRequest {
+            expected_revision: Some(revision),
+            ..InvokeRequest::new("document.package.save", json!({"path":path}))
+        };
+        assert!(matches!(
+            s.invoke(save.clone()),
+            Outcome::NeedsApproval { .. }
+        ));
+        assert!(!path.exists());
+        assert!(matches!(
+            invoke_approved(&mut s, save),
+            Outcome::Success { .. }
+        ));
+        assert_eq!(s.project_json().unwrap(), project);
+        assert_eq!(s.document_id(), original);
+        assert_eq!(s.revision(), revision);
+        let saved_name = s.list_layers()[0].name.clone();
+        s.rename_layer(&layer, "Unsaved edit").unwrap();
+        let before_open = s.revision();
+        assert!(matches!(
+            invoke_approved(
+                &mut s,
+                InvokeRequest::new("document.package.open", json!({"path":path}))
+            ),
+            Outcome::Success { .. }
+        ));
+        assert_eq!(s.document_id(), original);
+        assert!(s.revision() > before_open);
+        assert_eq!(s.list_layers()[0].name, saved_name);
+        assert!(!s.can_undo());
+        let stale = InvokeRequest {
+            expected_revision: Some(revision),
+            ..InvokeRequest::new("document.package.open", json!({"path":path}))
+        };
+        let before = s.project_json().unwrap();
+        assert!(matches!(
+            invoke_approved(&mut s, stale),
+            Outcome::StaleRevision { .. }
+        ));
+        for args in [
+            json!({"path":"relative.bcarto"}),
+            json!({"path":"https://example.com/a.bcarto"}),
+            json!({"path":path,"extra":true}),
+        ] {
+            assert!(matches!(
+                invoke_approved(&mut s, InvokeRequest::new("document.package.open", args)),
+                Outcome::ValidationError { .. }
+            ));
+        }
+        assert!(matches!(
+            invoke_approved(
+                &mut s,
+                InvokeRequest::new(
+                    "document.package.open",
+                    json!({"path":dir.path().join("missing.bcarto")})
+                )
+            ),
+            Outcome::Failed { .. }
+        ));
+        assert_eq!(s.project_json().unwrap(), before);
+        let old_registry = s.jobs();
+        let blocked = dir.path().join("not-a-directory");
+        std::fs::write(&blocked, "file").unwrap();
+        assert!(matches!(
+            invoke_approved(
+                &mut s,
+                InvokeRequest::new(
+                    "document.project.open_blank",
+                    json!({"name":"Candidate","crs":"EPSG:4326","package_path":blocked.join("a.bcarto")})
+                )
+            ),
+            Outcome::Failed { .. }
+        ));
+        assert_eq!(s.project_json().unwrap(), before);
+        let crate::jobs::JobTicket::New(handle) = old_registry
+            .register(crate::jobs::JobSpec::export(
+                "export.raster.run",
+                Default::default(),
+            ))
+            .unwrap()
+        else {
+            panic!("new job")
+        };
+        handle.start().unwrap();
+        let busy_destination = dir.path().join("busy.bcarto");
+        assert!(matches!(
+            invoke_approved(
+                &mut s,
+                InvokeRequest::new(
+                    "document.project.open_blank",
+                    json!({"package_path":busy_destination})
+                )
+            ),
+            Outcome::Failed { .. }
+        ));
+        assert!(!busy_destination.exists());
+        assert_eq!(s.project_json().unwrap(), before);
+        assert_eq!(
+            old_registry.record(&handle.id().to_string()).unwrap().state,
+            crate::jobs::JobState::Running
+        );
+        handle.finish(Ok(()), vec![], None).unwrap();
+        let blank = dir.path().join("blank.bcarto");
+        assert!(matches!(
+            invoke_approved(
+                &mut s,
+                InvokeRequest::new(
+                    "document.project.open_blank",
+                    json!({"name":"New map","crs":"EPSG:4326","package_path":blank})
+                )
+            ),
+            Outcome::Success { .. }
+        ));
+        assert_ne!(s.document_id(), original);
+        assert!(s.list_layers().is_empty());
+        assert_eq!(s.crs(), "EPSG:4326");
+        let reopened = crate::Session::open_package(&blank).unwrap();
+        assert_eq!(reopened.document_id(), s.document_id());
+        assert_eq!(reopened.document_info().name, "New map");
+        assert!(
+            old_registry
+                .register(crate::jobs::JobSpec::export(
+                    "export.raster.run",
+                    Default::default()
+                ))
+                .is_err()
+        );
+        conformance::assert_reads_every_argument(
+            &mut s,
+            "document.package.save",
+            json!({"path":dir.path().join("all-save.bcarto")}),
+        );
+        conformance::assert_reads_every_argument(
+            &mut s,
+            "document.package.open",
+            json!({"path":blank}),
+        );
+        conformance::assert_reads_every_argument(
+            &mut s,
+            "document.project.open_blank",
+            json!({"name":"Full args","crs":"EPSG:4326","package_path":dir.path().join("all-blank.bcarto")}),
+        );
+    }
 
     #[test]
     fn document_identity_get_matches_session() {

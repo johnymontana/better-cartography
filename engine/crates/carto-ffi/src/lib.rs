@@ -1997,7 +1997,7 @@ mod revision_tests {
         // The observer survives a new project; the origin starts as Manual.
         let first = engine.document_id();
         engine.set_change_origin(ChangeOrigin::Agent);
-        engine.new_project("Next".into());
+        engine.new_project("Next".into()).unwrap();
         assert_eq!(engine.change_origin(), ChangeOrigin::Manual);
         assert_ne!(engine.document_id(), first);
         assert_eq!(engine.revision(), 0);
@@ -2484,7 +2484,7 @@ mod tests {
         let engine = Engine::new();
         let count = std::sync::Arc::new(Count(AtomicU32::new(0)));
         engine.set_scene_observer(Some(count.clone()));
-        engine.new_project("observed".into());
+        engine.new_project("observed".into()).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("square.geojson");
         std::fs::write(

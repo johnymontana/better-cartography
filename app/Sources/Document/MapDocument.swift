@@ -31,6 +31,18 @@ final class MapDocument: DraftAwareDocument {
     /// This engine's connection to the process's resource coordinator (#325): job
     /// admission and job events. Detached on close.
     @MainActor private var jobBridge: EngineJobBridge?
+    @MainActor private var nativeHostAdapter: DocumentNativeHostAdapter?
+    @MainActor private var nativeHostClosed = false
+    /// The agent client retains this document-specific adapter and its router.
+    /// No active-window lookup is involved in a tool call or continuation.
+    @MainActor func nativeAgentHost() throws -> DocumentNativeHostAdapter {
+        guard !nativeHostClosed else { throw CocoaError(.fileNoSuchFile) }
+        if let nativeHostAdapter, nativeHostAdapter.router.boundDocumentID == engine.documentId(), !nativeHostAdapter.router.documentID().isEmpty { return nativeHostAdapter }
+        nativeHostAdapter?.close()
+        let adapter = try DocumentNativeHostAdapter(document: self)
+        nativeHostAdapter = adapter
+        return adapter
+    }
     nonisolated override var fileURL: URL? {
         get { super.fileURL }
         set {
@@ -74,6 +86,8 @@ final class MapDocument: DraftAwareDocument {
     }
 
     override func close() {
+        nativeHostClosed = true
+        nativeHostAdapter?.close()
         discardPendingDocumentEdits()
         terrainRequests.close()
         try? engine.closeTerrainAuthoring()
@@ -102,6 +116,14 @@ final class MapDocument: DraftAwareDocument {
     override func save(to url: URL, ofType typeName: String,
                        for saveOperation: NSDocument.SaveOperationType,
                        completionHandler: @escaping (Error?) -> Void) {
+        saveWithReceipt(to: url, ofType: typeName, for: saveOperation) { _, error in completionHandler(error) }
+    }
+
+    /// The exact immutable metadata written by this NSDocument invocation,
+    /// captured before the engine can advance or open another document.
+    func saveWithReceipt(to url: URL, ofType typeName: String,
+                         for saveOperation: NSDocument.SaveOperationType,
+                         completionHandler: @escaping (NativeDocumentSaveReceipt?, Error?) -> Void) {
         // A copy gets its own identity, adopted only once a Save As
         // succeeded (#496, #324; DocumentIdentitySaves).
         identitySaves.willSave(saveOperation, hasSavedLocation: fileURL != nil)
@@ -110,7 +132,9 @@ final class MapDocument: DraftAwareDocument {
             // Records the save in this map's conversation history, if it has one, so
             // a later reopening can prove which agent effects reached the file. Off
             // the main actor: it may open the history store.
-            if let written = conversationSession.takeWrittenSave(), error == nil {
+            let written = conversationSession.takeWrittenSave()
+            let receipt = error == nil ? written.map { NativeDocumentSaveReceipt(documentID: $0.documentID, revision: $0.revision, path: url.path) } : nil
+            if let written, error == nil {
                 Task.detached(priority: .utility) {
                     conversationSession.recordSave(documentID: written.documentID, revision: written.revision,
                                                    packagePath: url.path)
@@ -121,7 +145,7 @@ final class MapDocument: DraftAwareDocument {
                     self.state.refresh(from: self.engine)
                 }
             }
-            completionHandler(error)
+            completionHandler(receipt, error)
         }
     }
 
