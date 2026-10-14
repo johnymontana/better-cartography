@@ -1,77 +1,118 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import Darwin
 import Foundation
 import Synchronization
 import Testing
 @testable import CartoAgent
 
-/// Opt-in network check (#42 review): interrupts a real Hugging Face download through
-/// `HubTransport` part-way, fetches the file again and records what the second fetch
-/// reused. It never runs by default: set `CARTO_HUB_RESUME=<entry-id>/<file path>`
+/// Opt-in network check (#42 review, #541): interrupts a real Hugging Face download
+/// through `HubTransport` part-way, fetches the file again and records where the second
+/// fetch started. It never runs by default: set `CARTO_HUB_RESUME=<entry-id>/<file path>`
 /// (through xcodebuild, `TEST_RUNNER_CARTO_HUB_RESUME=…`). It downloads into a temporary
 /// store (`CARTO_HUB_RESUME_DIR`, default a fresh temporary directory), never the
 /// user's. `CARTO_HUB_RESUME_CUT` is the fraction of the file after which the first
-/// fetch is cancelled (default 0.25). Lines prefixed `HUB-RESUME:` are the evidence
-/// recorded in docs/m3/42-model-store.md.
+/// fetch is interrupted (default 0.25).
+///
+/// `CARTO_HUB_RESUME_PHASE` splits the run across processes (`CARTO_HUB_RESUME_DIR` is
+/// then required):
+///  - unset: both fetches in this process (a task cancel);
+///  - `cut`: the first fetch only, leaving `<dir>/partial-<entry-id>-<path>` behind and
+///    printing `kept <bytes>`. With `CARTO_HUB_RESUME_KILL=1` the test process kills
+///    itself with SIGKILL at the cut instead of cancelling (xcodebuild then reports the
+///    runner crashed; that is the point);
+///  - `resume`: the second fetch only, from that file, in a new process.
+/// Two xcodebuild invocations are a genuine process termination between the fetches.
+/// Lines prefixed `HUB-RESUME:` are the evidence recorded in docs/m3/541-hub-resume.md.
 @Suite struct HubResumeTests {
     static let target = ProcessInfo.processInfo.environment["CARTO_HUB_RESUME"]
 
+    enum Phase: String { case both, cut, resume }
+
     @Test(.enabled(if: target != nil), .timeLimit(.minutes(60)))
-    func anInterruptedHubDownloadIsFetchedAgainAndVerifies() async throws {
+    func anInterruptedHubDownloadResumesFromTheInterruptedOffsetAndVerifies() async throws {
         let target = try #require(Self.target)
         let environment = ProcessInfo.processInfo.environment
         let cut = Double(environment["CARTO_HUB_RESUME_CUT"] ?? "") ?? 0.25
+        let phase = try #require(Phase(rawValue: environment["CARTO_HUB_RESUME_PHASE"] ?? "both"),
+                                 "CARTO_HUB_RESUME_PHASE must be cut, resume or unset")
+        let kill = environment["CARTO_HUB_RESUME_KILL"] == "1"
         let (entryID, path) = try #require(target.split(separator: "/", maxSplits: 1).map(String.init).pairs())
         let catalog = try ModelCatalog.shipped()
         let entry = try #require(catalog.entries.first { $0.id == entryID })
         let file = try #require(entry.files.first { $0.path == path })
 
         let temporary = try TemporaryDirectory()
-        let root = environment["CARTO_HUB_RESUME_DIR"].map { URL(filePath: $0, directoryHint: .isDirectory) } ?? temporary.url
+        let given = environment["CARTO_HUB_RESUME_DIR"].map { URL(filePath: $0, directoryHint: .isDirectory) }
+        if phase != .both { _ = try #require(given, "CARTO_HUB_RESUME_DIR is required with CARTO_HUB_RESUME_PHASE") }
+        let root = given ?? temporary.url
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let store = LocalModelStore(rootDirectory: root)
         let transport = HubTransport(store: store)
-        let partial = root.appending(path: "partial-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: partial) }
-        log("file \(entry.id)/\(file.path) at \(entry.commit), \(file.bytes) bytes, cut at \(Int(cut * 100)) %")
+        let partial = root.appending(path: "partial-\(entry.id)-\(file.path.replacingOccurrences(of: "/", with: "_"))")
+        log("file \(entry.id)/\(file.path) at \(entry.commit), \(file.bytes) bytes, phase \(phase.rawValue), cut at \(Int(cut * 100)) %")
 
-        // First fetch: cancel once the reported bytes pass the cut.
-        let threshold = Int64(Double(file.bytes) * cut)
-        let firstMax = Mutex<Int64>(0)
-        let started = ContinuousClock.now
-        let finished = Mutex(false)
-        let first = Task {
-            defer { finished.withLock { $0 = true } }
-            try await transport.fetch(file, of: entry, to: partial) { bytes in
-                firstMax.withLock { $0 = max($0, bytes) }
+        if phase != .resume {
+            try? FileManager.default.removeItem(at: partial)
+            // First fetch: interrupt once the reported bytes pass the cut.
+            let threshold = Int64(Double(file.bytes) * cut)
+            let firstMax = Mutex<Int64>(0)
+            let started = ContinuousClock.now
+            let finished = Mutex(false)
+            let first = Task {
+                defer { finished.withLock { $0 = true } }
+                try await transport.fetch(file, of: entry, to: partial) { bytes in
+                    firstMax.withLock { $0 = max($0, bytes) }
+                }
             }
+            while !first.isCancelled, !finished.withLock({ $0 }) {
+                try await Task.sleep(for: .milliseconds(100))
+                guard firstMax.withLock({ $0 }) >= threshold else { continue }
+                if kill {
+                    log("killing the test process after \(ContinuousClock.now - started); kept \(Self.size(partial)) (at the kill; the resume phase logs what survived)")
+                    Darwin.kill(getpid(), SIGKILL)
+                }
+                first.cancel()
+            }
+            let firstResult = await first.result
+            log("first fetch cancelled after \(ContinuousClock.now - started) at \(firstMax.withLock { $0 }) reported bytes; result: \(firstResult)")
+            log("kept \(Self.size(partial))")
+            let leftBehind = Self.files(under: FileManager.default.temporaryDirectory, prefix: "CFNetworkDownload")
+            log("URLSession temporary files: \(leftBehind.isEmpty ? "none" : leftBehind.map { "\($0.0) \($0.1) bytes" }.joined(separator: ", "))")
+            if phase == .cut { return }
         }
-        while !first.isCancelled, !finished.withLock({ $0 }) {
-            try await Task.sleep(for: .milliseconds(100))
-            if firstMax.withLock({ $0 }) >= threshold { first.cancel() }
-        }
-        let firstResult = await first.result
-        log("first fetch cancelled after \(ContinuousClock.now - started) at \(firstMax.withLock { $0 }) reported bytes; result: \(firstResult)")
-
-        let cache = transport.cacheDirectory(for: entry)
-        let leftBehind = Self.files(under: cache) + Self.files(under: FileManager.default.temporaryDirectory, prefix: "CFNetworkDownload")
-        log("on disk after the interruption: \(leftBehind.isEmpty ? "nothing" : leftBehind.map { "\($0.0) \($0.1) bytes" }.joined(separator: ", "))")
 
         // Second fetch: the first progress value it reports is where it started from.
+        let kept = Self.size(partial)
+        if phase == .resume { log("kept \(kept) (found at the start of this process)") }
+        #expect(kept > 0, "the interruption kept no bytes")
         let firstReport = Mutex<Int64?>(nil)
         let restarted = ContinuousClock.now
         try await transport.fetch(file, of: entry, to: partial) { bytes in
-            firstReport.withLock { if $0 == nil, bytes > 0 { $0 = bytes } }
+            firstReport.withLock { if $0 == nil { $0 = bytes } }
         }
-        log("second fetch finished in \(ContinuousClock.now - restarted); first reported bytes \(firstReport.withLock { $0 } ?? 0)")
+        let elapsed = ContinuousClock.now - restarted
+        let size = Self.size(partial)
+        let reported = firstReport.withLock { $0 } ?? -1
+        let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+        let rate = seconds > 0 ? Double(size - kept) / seconds / 1e6 : 0
+        log("second fetch finished in \(elapsed); second fetch first report \(reported); wrote \(size - kept) bytes (\(String(format: "%.1f", rate)) MB/s)")
+        #expect(reported >= kept, "the second fetch restarted below the kept offset")
+        #expect(size - kept == file.bytes - kept)
 
-        let size = try #require(try FileManager.default.attributesOfItem(atPath: partial.path)[.size] as? NSNumber).int64Value
         let digest = try ModelInstaller.sha256(of: partial)
         log("result \(size) bytes, sha256 \(digest), catalog \(file.sha256): \(digest == file.sha256 ? "match" : "MISMATCH")")
         #expect(size == file.bytes)
         #expect(digest == file.sha256)
+        try? FileManager.default.removeItem(at: partial)
     }
 
     private func log(_ line: String) {
         print("HUB-RESUME: \(line)")
+        fflush(stdout)
+    }
+
+    private static func size(_ url: URL) -> Int64 {
+        ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.int64Value ?? 0
     }
 
     private static func files(under directory: URL, prefix: String? = nil) -> [(String, Int64)] {
