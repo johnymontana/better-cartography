@@ -1,0 +1,1 @@
+export default function NotFound(){return <section className="reading"><p className="eyebrow">Off the map</p><h1>We couldn’t find that page.</h1><p>It may have moved, or it may not be published yet.</p><a className="button" href="/">Back to the beginning ↗</a></section>}

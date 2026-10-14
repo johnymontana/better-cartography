@@ -1,0 +1,6 @@
+.next/
+node_modules/
+src/generated/
+*.tsbuildinfo
+.env*
+!.env.example

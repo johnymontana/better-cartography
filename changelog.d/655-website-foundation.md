@@ -1,0 +1,2 @@
+- Record the approved Next.js/MDX/Vercel website architecture and selective Radix strategy.
+- Add the branded landing page, Git-reviewed MDX journal, RSS, metadata, and explicit unavailable alpha/signup states. Public deployment and provider integrations remain pending.
