@@ -18,15 +18,29 @@ public actor ModelManagement {
     /// cleared when it returns, so an install or import that arrives while `unload`
     /// runs (actor reentrancy) is refused instead of racing the deletion.
     private var removing: Set<String> = []
+    /// Entries being re-hashed by `verify`. Set before its hashing suspends the actor,
+    /// so an install, import or removal of the entry cannot swap or delete the snapshot
+    /// (or write its record) while it is read.
+    private var verifying: Set<String> = []
+    /// The file hash `verify` uses (tests substitute one they can hold).
+    private let hashFile: @Sendable (URL) throws -> String
 
     /// - Parameter unload: unloads the app's loaded provider for a reference before its
     ///   files are deleted (a no-op when nothing is loaded).
     public init(store: LocalModelStore, catalog: ModelCatalog, installer: ModelInstaller,
                 unload: @escaping @Sendable (ModelReference) async -> Void) {
+        self.init(store: store, catalog: catalog, installer: installer, unload: unload,
+                  hashFile: { try ModelInstaller.sha256(of: $0) })
+    }
+
+    init(store: LocalModelStore, catalog: ModelCatalog, installer: ModelInstaller,
+         unload: @escaping @Sendable (ModelReference) async -> Void,
+         hashFile: @escaping @Sendable (URL) throws -> String) {
         self.store = store
         self.catalog = catalog
         self.installer = installer
         self.unload = unload
+        self.hashFile = hashFile
     }
 
     /// The shipped catalog, the default store and Hugging Face downloads at pinned commits.
@@ -64,10 +78,10 @@ public actor ModelManagement {
         installer.cancel(id)
     }
 
-    /// One install, import or removal per entry at a time: they share the entry's
-    /// staging directory, blobs and snapshot.
+    /// One install, import, verification or removal per entry at a time: they share the
+    /// entry's staging directory, blobs, snapshot and record.
     private func refuseIfBusy(_ entryID: String) throws(InstallError) {
-        if removing.contains(entryID) || installer.progress(entryID: entryID) != nil {
+        if removing.contains(entryID) || verifying.contains(entryID) || installer.progress(entryID: entryID) != nil {
             throw .busy(entryID: entryID)
         }
     }
@@ -106,27 +120,25 @@ public actor ModelManagement {
     /// matches, the install record is written (repairing a missing one); otherwise any
     /// record is withdrawn so the state reads unverified, and the report names the bad
     /// files. Model files are never deleted here; reinstalling repairs them.
+    ///
+    /// The entry is held for the whole run (an install, import, removal or second
+    /// verification of it fails with `.busy`), and the hashing runs off the actor, so
+    /// `list`, `cancel` and other entries' operations answer while gigabytes are read.
+    /// A record written for a snapshot that had none says `.unknown` as its source.
     public func verify(entryID: String) async throws -> VerificationReport {
         guard let entry = catalog.entry(id: entryID) else { throw InstallError.notInCatalog(entryID) }
+        try refuseIfBusy(entry.id)
+        verifying.insert(entry.id)
+        defer { verifying.remove(entry.id) }
         let snapshot = store.snapshotDirectory(repo: entry.repo, commit: entry.commit)
         let start = ContinuousClock.now
-        var results: [VerificationReport.FileResult] = []
-        for file in entry.files {
-            let url = snapshot.appending(path: file.path).resolvingSymlinksInPath()
-            guard FileManager.default.fileExists(atPath: url.path) else {
-                results.append(.init(path: file.path, ok: false, actualSha256: nil))
-                continue
-            }
-            let actual = try ModelInstaller.sha256(of: url)
-            let size = ModelInstaller.size(of: url)
-            results.append(.init(path: file.path, ok: actual == file.sha256 && size == file.bytes, actualSha256: actual))
-        }
+        let results = try await Self.hash(entry.files, in: snapshot, with: hashFile)
         let duration = (ContinuousClock.now - start).milliseconds
         var report = VerificationReport(entryID: entry.id, commit: entry.commit, files: results, durationMs: duration)
         let existing = store.installRecord(repo: entry.repo, commit: entry.commit)
         if report.allOK {
             let record = InstallRecord(repo: entry.repo, commit: entry.commit, entryID: entry.id, files: entry.files,
-                                       source: existing?.source ?? .huggingFace,
+                                       source: existing?.source ?? .unknown,
                                        timings: .init(downloadMs: nil, verificationMs: duration))
             try store.writeInstallRecord(record)
             report.record = record
@@ -136,17 +148,54 @@ public actor ModelManagement {
         return report
     }
 
+    /// Hashes each file of the snapshot on a detached task (never on the actor's
+    /// executor); cancelling the caller cancels the hashing between chunks.
+    private static func hash(_ files: [CatalogFile], in snapshot: URL,
+                             with hashFile: @escaping @Sendable (URL) throws -> String) async throws -> [VerificationReport.FileResult] {
+        let work = Task.detached(priority: .utility) { () throws -> [VerificationReport.FileResult] in
+            var results: [VerificationReport.FileResult] = []
+            for file in files {
+                try Task.checkCancellation()
+                let url = snapshot.appending(path: file.path).resolvingSymlinksInPath()
+                guard FileManager.default.fileExists(atPath: url.path) else {
+                    results.append(.init(path: file.path, ok: false, actualSha256: nil))
+                    continue
+                }
+                let actual = try hashFile(url)
+                let size = ModelInstaller.size(of: url)
+                results.append(.init(path: file.path, ok: actual == file.sha256 && size == file.bytes, actualSha256: actual))
+            }
+            return results
+        }
+        return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+    }
+
     /// What deleting `entryID` would reclaim and whether the active profile uses it:
     /// the values a `DeleteConsent` must carry.
     public func deletionImpact(entryID: String) throws(InstallError) -> DeleteConsent {
         guard let entry = catalog.entry(id: entryID) else { throw .notInCatalog(entryID) }
-        return DeleteConsent(entryID: entry.id, commit: entry.commit, bytesReclaimed: reclaimable(entry),
-                             affectsActiveProfile: profile().references.contains { $0.reference.repo == entry.repo })
+        let superseded = supersededCommits(entry)
+        return DeleteConsent(entryID: entry.id, commit: entry.commit,
+                             bytesReclaimed: reclaimable(entry, commits: Set(superseded + [entry.commit])),
+                             affectsActiveProfile: profile().references.contains { $0.reference.repo == entry.repo },
+                             supersededCommits: superseded)
     }
 
-    /// Delete the entry's snapshot at its commit, its record and the blobs nothing else
-    /// links to. When the active profile uses it, `unload` runs first; the profile is
-    /// left as it was, so it reports the model missing rather than switching silently.
+    /// Snapshots of the entry's repository other than its pinned commit that no catalog
+    /// entry pins: left by a catalog update (the installer keeps the old commit until the
+    /// new one verifies). Removing the entry removes them too.
+    private func supersededCommits(_ entry: ModelCatalog.Entry) -> [String] {
+        let snapshots = store.repoDirectory(repo: entry.repo).appending(path: "snapshots", directoryHint: .isDirectory)
+        let pinned = Set(catalog.entries.filter { $0.repo == entry.repo }.map(\.commit))
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: snapshots.path)) ?? []
+        return names.filter { !$0.hasPrefix(".") && !pinned.contains($0) }.sorted()
+    }
+
+    /// Delete the entry's snapshot at its commit, the snapshots of its repository that
+    /// an update superseded (`DeleteConsent.supersededCommits`), their records and the
+    /// blobs nothing else links to. When the active profile uses the repository,
+    /// `unload` runs first; the profile is left as it was, so it reports the model
+    /// missing rather than switching silently.
     public func remove(entryID: String, consent: DeleteConsent) async throws {
         let impact = try deletionImpact(entryID: entryID)
         guard consent == impact else { throw InstallError.consentMismatch }
@@ -161,21 +210,26 @@ public actor ModelManagement {
         }
         let fileManager = FileManager.default
         let repoDir = store.repoDirectory(repo: entry.repo)
-        let snapshot = store.snapshotDirectory(repo: entry.repo, commit: entry.commit)
-        if fileManager.fileExists(atPath: snapshot.path) { try fileManager.removeItem(at: snapshot) }
-        try store.removeInstallRecord(repo: entry.repo, commit: entry.commit)
-        if store.resolveRef(repo: entry.repo) == entry.commit {
+        let commits = [entry.commit] + consent.supersededCommits
+        for commit in commits {
+            let snapshot = store.snapshotDirectory(repo: entry.repo, commit: commit)
+            if fileManager.fileExists(atPath: snapshot.path) { try fileManager.removeItem(at: snapshot) }
+            try store.removeInstallRecord(repo: entry.repo, commit: commit)
+        }
+        if let ref = store.resolveRef(repo: entry.repo), commits.contains(ref) {
             try? fileManager.removeItem(at: repoDir.appending(path: "refs").appending(path: "main"))
         }
         ModelInstaller.collectGarbage(repoDirectory: repoDir)
         let remaining = (try? fileManager.contentsOfDirectory(atPath: repoDir.appending(path: "snapshots").path)) ?? []
         if remaining.filter({ !$0.hasPrefix(".") }).isEmpty { try? fileManager.removeItem(at: repoDir) }
-        let staging = store.stagingDirectory(repo: entry.repo, commit: entry.commit)
-        if fileManager.fileExists(atPath: staging.path) { try? fileManager.removeItem(at: staging) }
+        for commit in commits {
+            let staging = store.stagingDirectory(repo: entry.repo, commit: commit)
+            if fileManager.fileExists(atPath: staging.path) { try? fileManager.removeItem(at: staging) }
+        }
     }
 
-    /// Bytes of blobs the entry's snapshot links to that no other snapshot uses.
-    private func reclaimable(_ entry: ModelCatalog.Entry) -> Int64 {
+    /// Bytes of blobs the snapshots at `commits` link to that no other snapshot uses.
+    private func reclaimable(_ entry: ModelCatalog.Entry, commits: Set<String>) -> Int64 {
         let fileManager = FileManager.default
         let snapshots = store.repoDirectory(repo: entry.repo).appending(path: "snapshots", directoryHint: .isDirectory)
         func targets(of snapshot: URL) -> Set<String> {
@@ -188,10 +242,11 @@ public actor ModelManagement {
             }
             return names
         }
-        let mine = targets(of: snapshots.appending(path: entry.commit, directoryHint: .isDirectory))
+        var mine = Set<String>()
         var others = Set<String>()
-        for name in (try? fileManager.contentsOfDirectory(atPath: snapshots.path)) ?? [] where name != entry.commit {
-            others.formUnion(targets(of: snapshots.appending(path: name, directoryHint: .isDirectory)))
+        for name in (try? fileManager.contentsOfDirectory(atPath: snapshots.path)) ?? [] {
+            let linked = targets(of: snapshots.appending(path: name, directoryHint: .isDirectory))
+            if commits.contains(name) { mine.formUnion(linked) } else { others.formUnion(linked) }
         }
         let blobs = store.repoDirectory(repo: entry.repo).appending(path: "blobs", directoryHint: .isDirectory)
         return mine.subtracting(others).reduce(Int64(0)) { $0 + ModelInstaller.size(of: blobs.appending(path: $1)) }
@@ -237,7 +292,11 @@ public actor ModelManagement {
     }
 
     /// One provider per role of the active profile, with its local availability (no
-    /// load, no network): what `model.provider.list` reports.
+    /// load, no network): what `model.provider.list` reports. A model the catalog pins
+    /// at this commit whose files are present but carry no install record (never
+    /// verified, or `verify` found corrupt bytes and withdrew it) reports
+    /// `.unavailable(.unverified)`, not available: callers that build a provider to
+    /// run (#502, #503) must not load it until it is reinstalled or re-verified.
     public func providers() async -> [ProviderStatus] {
         var statuses: [ProviderStatus] = []
         for (role, reference) in profile().references {
@@ -245,9 +304,20 @@ public actor ModelManagement {
             case .system: SystemModelProvider()
             case .mlx: MLXModelProvider(reference: reference, role: role, store: store)
             }
-            statuses.append(ProviderStatus(role: role, identity: provider.identity, availability: await provider.availability(),
+            var availability = await provider.availability()
+            if reference.kind == .mlx, case .installedUnverified = pinnedState(reference) {
+                availability = .unavailable(.unverified(repo: reference.repo))
+            }
+            statuses.append(ProviderStatus(role: role, identity: provider.identity, availability: availability,
                                            report: await provider.capabilityReport()))
         }
         return statuses
+    }
+
+    /// The install state of `reference` when a catalog entry pins exactly it, else nil
+    /// (a reference outside the catalog has no record to consult).
+    private func pinnedState(_ reference: ModelReference) -> InstallState? {
+        guard let entry = catalog.entry(repo: reference.repo), entry.reference == reference else { return nil }
+        return store.installState(for: entry)
     }
 }

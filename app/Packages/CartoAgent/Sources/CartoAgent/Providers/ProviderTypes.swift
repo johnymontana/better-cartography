@@ -143,6 +143,11 @@ public enum ProviderAvailability: Sendable, Equatable {
         /// Installation belongs to #42; inference never downloads.
         case assetsMissing(repo: String, expectedPath: String)
         case assetsIncomplete(repo: String, missing: [String])
+        /// The files are present at the catalog's pinned commit but carry no install
+        /// record: never verified, or a re-verification found corrupt bytes (#42).
+        /// The model-management facade's provider list (`model.provider.list`) reports
+        /// it; reinstalling repairs it.
+        case unverified(repo: String)
         case unsupportedLocale
     }
 }

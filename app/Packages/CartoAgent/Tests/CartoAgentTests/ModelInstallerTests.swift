@@ -116,7 +116,7 @@ struct ModelInstallerTests {
         let corrupt = InstallError.hashMismatch(file: "model.safetensors", expected: "a", actual: "b")
         #expect(corrupt.localizedDescription.contains("model.safetensors is corrupt"))
         #expect(corrupt.localizedDescription.contains("install again"))
-        #expect(InstallError.busy(entryID: "x").localizedDescription.contains("x is already being installed or removed"))
+        #expect(InstallError.busy(entryID: "x").localizedDescription.contains("x is already being installed, verified or removed"))
     }
 
     @Test func insufficientDiskFailsBeforeAnyFetch() async throws {

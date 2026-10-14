@@ -22,6 +22,10 @@ public struct InstallRecord: Codable, Sendable, Equatable {
         case huggingFace
         /// Copied from an offline bundle directory (#503 produces them).
         case offlineBundle(path: String)
+        /// Written by a re-verification (`model.weights.verify`) of a snapshot that had no record (the
+        /// #41 preparation, a copy made by hand, or a record withdrawn earlier): the
+        /// bytes match the catalog, but where they came from was never established.
+        case unknown
     }
 
     /// Stage durations of the install that wrote the record. `downloadMs` is nil when

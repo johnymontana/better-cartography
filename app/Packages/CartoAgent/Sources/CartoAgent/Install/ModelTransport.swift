@@ -65,23 +65,30 @@ public struct InstallConsent: Codable, Sendable, Equatable {
     #endif
 }
 
-/// The user's agreement to delete one entry's snapshot, bound to the bytes reclaimed
-/// and whether the active profile uses it.
+/// The user's agreement to delete one entry's snapshot (and any superseded snapshots of
+/// its repository), bound to the bytes reclaimed and whether the active profile uses it.
 public struct DeleteConsent: Codable, Sendable, Equatable {
     public var entryID: String
     public var commit: String
     public var bytesReclaimed: Int64
     public var affectsActiveProfile: Bool
+    /// Other snapshots of the entry's repository that the removal also deletes: commits
+    /// an earlier catalog pinned and an update superseded (the installer keeps the old
+    /// commit live until its replacement verifies, and nothing else reaches it later).
+    /// Sorted; empty when there are none. Their bytes are in `bytesReclaimed`.
+    public var supersededCommits: [String]
 
     enum CodingKeys: String, CodingKey {
-        case entryID = "entryId", commit, bytesReclaimed, affectsActiveProfile
+        case entryID = "entryId", commit, bytesReclaimed, affectsActiveProfile, supersededCommits
     }
 
-    public init(entryID: String, commit: String, bytesReclaimed: Int64, affectsActiveProfile: Bool) {
+    public init(entryID: String, commit: String, bytesReclaimed: Int64, affectsActiveProfile: Bool,
+                supersededCommits: [String] = []) {
         self.entryID = entryID
         self.commit = commit
         self.bytesReclaimed = bytesReclaimed
         self.affectsActiveProfile = affectsActiveProfile
+        self.supersededCommits = supersededCommits
     }
 }
 
@@ -97,7 +104,7 @@ public enum InstallError: Error, Sendable, Equatable {
     case cancelled
     /// A local file operation failed (staging, renaming into the store, the record).
     case io(String)
-    /// Another install, import or removal of this entry is running.
+    /// Another install, import, verification or removal of this entry is running.
     case busy(entryID: String)
 }
 
@@ -125,7 +132,7 @@ extension InstallError: LocalizedError {
         case .io(let message):
             "The model could not be written to disk: \(message)."
         case .busy(let id):
-            "\(id) is already being installed or removed. Wait for that to finish, or cancel it, then try again."
+            "\(id) is already being installed, verified or removed. Wait for that to finish, or cancel it, then try again."
         }
     }
 

@@ -13,12 +13,17 @@ struct ModelManagementTests {
         let catalog: ModelCatalog
         let management: ModelManagement
         let unloaded: Locked<[ModelReference]>
+        let transport: RoutingTransport
 
         /// - Parameter onUnload: runs inside `unload`, with the management actor, so a
         ///   test can reach the actor while `remove` is suspended.
         /// - Parameter gate: when set, every install waits in its free-space check until
         ///   the gate reads true, so a test can hold installs running deterministically.
+        /// - Parameter hashGate: when set, `verify`'s hashing of a file under the text
+        ///   model's repository counts itself in `hashEntered` and waits until the gate
+        ///   reads true, so a test can hold a verification running.
         init(available: Int64 = .max, gate: Locked<Bool>? = nil,
+             hashGate: Locked<Bool>? = nil, hashEntered: Locked<Int>? = nil,
              onUnload: (@Sendable (ModelManagement, ModelReference) async -> Void)? = nil) throws {
             text = try InstallFixture()
             vision = try InstallFixture(repo: "test-org/fake-vision-4bit", id: "fake-vision-4bit", role: .vision, seed: 5, sharing: text)
@@ -30,9 +35,18 @@ struct ModelManagementTests {
             // One transport serving both fixtures' files by path is not possible (same
             // names), so the installer's transport routes by repo.
             let transport = RoutingTransport(routes: [text.entry.repo: text.transport(), vision.entry.repo: vision.transport()])
+            self.transport = transport
             let availableBytes: @Sendable (URL) throws -> Int64 = { _ in
                 while let gate, !gate.withLock({ $0 }) { Thread.sleep(forTimeInterval: 0.005) }
                 return available
+            }
+            let heldRepo = text.repoDirectory.lastPathComponent
+            let hashFile: @Sendable (URL) throws -> String = { url in
+                if let hashGate, url.path.contains(heldRepo) {
+                    hashEntered?.withLock { $0 += 1 }
+                    while !hashGate.withLock({ $0 }) { Thread.sleep(forTimeInterval: 0.005) }
+                }
+                return try ModelInstaller.sha256(of: url)
             }
             let me = Locked<ModelManagement?>(nil)
             management = ModelManagement(store: text.store, catalog: catalog,
@@ -40,7 +54,8 @@ struct ModelManagementTests {
                                          unload: { reference in
                                              unloaded.withLock { $0.append(reference) }
                                              if let onUnload, let management = me.withLock({ $0 }) { await onUnload(management, reference) }
-                                         })
+                                         },
+                                         hashFile: hashFile)
             me.withLock { $0 = management }
         }
 
@@ -78,7 +93,11 @@ struct ModelManagementTests {
         await #expect(throws: ModelManagement.ProfileError.notVerified(repo: setup.text.entry.repo)) {
             try await setup.management.setProfile(id: "fake-pair")
         }
-        _ = try await setup.management.verify(entryID: setup.text.entry.id)
+        // Re-verifying writes a record, but nobody established where the bytes came from.
+        let reverified = try await setup.management.verify(entryID: setup.text.entry.id)
+        #expect(reverified.record?.source == .unknown)
+        // A record that exists keeps its source.
+        #expect(try await setup.management.verify(entryID: setup.vision.entry.id).record?.source == .huggingFace)
         let profile = try await setup.management.setProfile(id: "fake-pair")
         #expect(await setup.management.profile() == profile)
         #expect(try ProfileStore(url: setup.text.store.profileURL).load() == profile)
@@ -214,6 +233,136 @@ struct ModelManagementTests {
         let events = await InstallFixture.events(try await setup.management.install(entryID: setup.text.entry.id, consent: setup.text.consent))
         #expect(events.last?.installedRecord != nil, "\(events)")
         #expect(try await setup.management.verify(entryID: setup.text.entry.id).allOK)
+    }
+
+    /// Flips one byte of the blob a snapshot file links to, in place (same size).
+    static func flipByte(of url: URL, at offset: UInt64 = 100) throws {
+        let handle = try FileHandle(forUpdating: url.resolvingSymlinksInPath())
+        try handle.seek(toOffset: offset)
+        let byte = try #require(try handle.read(upToCount: 1)?.first)
+        try handle.seek(toOffset: offset)
+        try handle.write(contentsOf: Data([byte ^ 0x01]))
+        try handle.close()
+    }
+
+    static func fileNumber(_ url: URL) throws -> Int {
+        try #require((try FileManager.default.attributesOfItem(atPath: url.path)[.systemFileNumber] as? NSNumber)?.intValue)
+    }
+
+    @Test func repairingACorruptInstalledFileFetchesOnlyThatFileAndSwapsTheSnapshot() async throws {
+        let setup = try Setup()
+        try await setup.installAll()
+        let text = setup.text
+        let transport = try #require(setup.transport.routes[text.entry.repo])
+        let weights = text.snapshot.appending(path: "model.safetensors")
+        let before = try Self.fileNumber(text.snapshot)
+        let firstRecord = try #require(text.store.installRecord(repo: text.entry.repo, commit: text.entry.commit))
+        try Self.flipByte(of: weights)
+
+        let report = try await setup.management.verify(entryID: text.entry.id)
+        #expect(report.files.filter { !$0.ok }.map(\.path) == ["model.safetensors"])
+        #expect(text.store.installRecord(repo: text.entry.repo, commit: text.entry.commit) == nil, "the record is withdrawn")
+
+        // The live copy has the right size and the wrong hash, so it is not reused.
+        let calls = transport.calls.count
+        let events = await InstallFixture.events(try await setup.management.install(entryID: text.entry.id, consent: text.consent))
+        let record = try #require(events.last?.installedRecord, "\(events)")
+        #expect(Array(transport.calls.dropFirst(calls)) == ["model.safetensors"], "only the corrupt file is fetched")
+        #expect(try Self.fileNumber(text.snapshot) != before, "a new snapshot directory was swapped live")
+        #expect(text.store.installRecord(repo: text.entry.repo, commit: text.entry.commit) == record, "the record is rewritten")
+        #expect(record.source == .huggingFace)
+        #expect(record.files == firstRecord.files)
+        #expect(try Data(contentsOf: weights) == Data(contentsOf: text.source.appending(path: "model.safetensors")))
+        #expect(text.store.installState(for: text.entry) == .verified(record))
+        #expect(!text.exists(text.staging))
+        #expect(try await setup.management.verify(entryID: text.entry.id).allOK)
+    }
+
+    @Test func aCorruptActiveModelIsReportedUnverifiedByProviders() async throws {
+        let setup = try Setup()
+        try await setup.installAll()
+        try await setup.management.setProfile(id: "fake-pair")
+        let unverified = ProviderAvailability.unavailable(.unverified(repo: setup.text.entry.repo))
+        #expect(await setup.management.providers().allSatisfy { $0.availability != unverified })
+
+        try Self.flipByte(of: setup.text.snapshot.appending(path: "model.safetensors"))
+        #expect(try await !setup.management.verify(entryID: setup.text.entry.id).allOK)
+        let statuses = await setup.management.providers()
+        #expect(statuses.first { $0.role == .text }?.availability == unverified)
+        #expect(statuses.first { $0.role == .vision }?.availability != .unavailable(.unverified(repo: setup.vision.entry.repo)))
+    }
+
+    @Test func verificationHoldsTheEntryWithoutBlockingTheActor() async throws {
+        let hashGate = Locked(true)
+        let entered = Locked(0)
+        let setup = try Setup(hashGate: hashGate, hashEntered: entered)
+        try await setup.installAll()
+        let bundle = try Self.makeBundle(for: setup.text)
+        hashGate.withLock { $0 = false }
+        defer { hashGate.withLock { $0 = true } }  // never leave a hash spinning
+
+        let management = setup.management
+        let entryID = setup.text.entry.id
+        let verification = Task { try await management.verify(entryID: entryID) }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while entered.withLock({ $0 }) == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(entered.withLock { $0 } > 0, "verify never started hashing")
+
+        // The actor answers while the hash runs.
+        #expect(await setup.management.list().count == 2)
+        let refused = InstallError.busy(entryID: entryID)
+        await #expect(throws: refused) { try await setup.management.install(entryID: entryID, consent: setup.text.consent) }
+        await #expect(throws: refused) { try await setup.management.importBundle(at: bundle, consent: setup.text.consent) }
+        let impact = try await setup.management.deletionImpact(entryID: entryID)
+        await #expect(throws: refused) { try await setup.management.remove(entryID: entryID, consent: impact) }
+        await #expect(throws: refused) { try await setup.management.verify(entryID: entryID) }
+        // Another entry is independent.
+        #expect(try await setup.management.verify(entryID: setup.vision.entry.id).allOK)
+
+        hashGate.withLock { $0 = true }
+        #expect(try await verification.value.allOK)
+        #expect(setup.text.store.installState(for: setup.text.entry).isVerified)
+        // Released: the entry can be worked on again.
+        let events = await InstallFixture.events(try await setup.management.install(entryID: entryID, consent: setup.text.consent))
+        #expect(events.last?.installedRecord != nil, "\(events)")
+    }
+
+    @Test func removingAnUpdatedEntryAlsoRemovesTheSupersededSnapshot() async throws {
+        let setup = try Setup()
+        try await setup.installAll()
+        let old = setup.text
+        // An app update re-pins the text model at commit B.
+        let new = try InstallFixture(commit: InstallFixture.commitB, seed: 9, sharing: old)
+        let updated = ModelCatalog(pinnedAt: "2026-11-01", entries: [new.entry, setup.vision.entry],
+                                   profiles: [ModelProfile(id: "fake-pair", name: "Fake pair", text: new.entry.reference,
+                                                           vision: setup.vision.entry.reference)])
+        let newTransport = new.transport()
+        let management = ModelManagement(store: old.store, catalog: updated,
+                                         installer: new.installer(newTransport), unload: { _ in })
+        #expect(await InstallFixture.events(try await management.install(entryID: new.entry.id, consent: new.consent)).last?.installedRecord != nil)
+        // The installer kept the old commit; nothing pins it any more.
+        #expect(old.exists(old.snapshot))
+        #expect(newTransport.calls == ["model.safetensors"])
+
+        let impact = try await management.deletionImpact(entryID: new.entry.id)
+        #expect(impact.commit == InstallFixture.commitB)
+        #expect(impact.supersededCommits == [InstallFixture.commitA])
+        let oldWeights = try #require(old.entry.files.first { $0.path == "model.safetensors" })
+        // The new files plus the old weights (the small files are shared blobs).
+        #expect(impact.bytesReclaimed == new.entry.totalBytes + oldWeights.bytes)
+        var stale = impact
+        stale.supersededCommits = []
+        await #expect(throws: InstallError.consentMismatch) { try await management.remove(entryID: new.entry.id, consent: stale) }
+
+        try await management.remove(entryID: new.entry.id, consent: impact)
+        #expect(!old.exists(old.snapshot))
+        #expect(!new.exists(new.snapshot))
+        #expect(old.store.installRecord(repo: old.entry.repo, commit: InstallFixture.commitA) == nil)
+        #expect(!old.exists(old.repoDirectory), "nothing of the repository is left")
+        #expect(await management.list().first?.state == .missing)
+        #expect(await management.list().last?.state.isVerified == true, "the other model is untouched")
     }
 
     @Test func anInstallWithAnotherEntrysConsentIsRefused() async throws {
