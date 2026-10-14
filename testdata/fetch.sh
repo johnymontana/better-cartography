@@ -7,11 +7,32 @@
 #   testdata/fetch.sh --tetons  # also tetons-fixture-pack@1 (~85 MB from USGS: 3DEP DEM tile,
 #                             # GNIS and NHD archives) via testdata/tetons/fetch.py; see
 #                             # docs/qa/tetons-fixture/README.md
+#
+# Natural Earth is pinned (#546): the files come from one immutable natural-earth-vector
+# commit (REV below), and every requested file is checked against the committed record
+# testdata/natural-earth.sha256 on every run, whether it was already present or was just
+# downloaded. A mismatch exits 1 with the expected and actual SHA-256. The script never
+# deletes or overwrites a present file; a download lands in .<name>.geojson.part and is
+# renamed into place only after it verifies.
+#
+# To move the pin: edit REV, delete testdata/natural-earth/, refetch, regenerate
+# testdata/natural-earth.sha256, update the sha256 in evals/tasks/*.yaml deliberately and
+# re-check the goldens. The full procedure is in testdata/README.md.
+#
+# Environment overrides, for the tests (scripts/tests/test_natural_earth_fetch.py) and
+# byte-identity checks only; normal callers set none of them:
+#   NATURAL_EARTH_DIR   target directory (default testdata/natural-earth)
+#   NATURAL_EARTH_BASE  source URL, file:// accepted (default the pinned raw URL)
+#   NATURAL_EARTH_SUMS  checksum record (default testdata/natural-earth.sha256)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-NE="$HERE/natural-earth"
+# nvkelso/natural-earth-vector master head of 2022-06-02 (no upstream commit since); its
+# files here are byte-identical to tag v5.1.2. The commit is pinned, not the tag or branch.
+REV=ca96624a56bd078437bca8184e78163e5039ad19
+BASE="${NATURAL_EARTH_BASE:-https://raw.githubusercontent.com/nvkelso/natural-earth-vector/$REV/geojson}"
+NE="${NATURAL_EARTH_DIR:-$HERE/natural-earth}"
+SUMS="${NATURAL_EARTH_SUMS:-$HERE/natural-earth.sha256}"
 mkdir -p "$NE"
-BASE="https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson"
 FILES="ne_110m_admin_0_countries ne_110m_populated_places ne_110m_rivers_lake_centerlines ne_110m_lakes"
 if [ "${1:-}" = "--10m" ]; then
   FILES="$FILES ne_10m_admin_0_countries ne_10m_rivers_lake_centerlines ne_10m_populated_places"
@@ -20,10 +41,62 @@ TETONS=
 if [ "${1:-}" = "--tetons" ]; then
   TETONS=1
 fi
+
+die() {
+  echo "testdata/fetch.sh: $*" >&2
+  exit 1
+}
+
+# expected_sha256 <name>: the record's hash for <name>.geojson.
+expected_sha256() {
+  local sum
+  sum=$(awk -v f="$1.geojson" '$2 == f { print $1 }' "$SUMS")
+  [ -n "$sum" ] || die "no checksum for $1 in $SUMS"
+  echo "$sum"
+}
+
+actual_sha256() {
+  shasum -a 256 "$1" | cut -d' ' -f1
+}
+
+# verify <name> <path> <situation>: return if <path> matches the record, else report both
+# hashes and the remedy and exit 1.
+verify() {
+  local name=$1 path=$2 situation=$3 expected actual
+  expected=$(expected_sha256 "$name")
+  actual=$(actual_sha256 "$path")
+  if [ "$expected" = "$actual" ]; then
+    return 0
+  fi
+  {
+    echo "testdata/fetch.sh: $name.geojson $situation (expected $expected, actual $actual)"
+    if [ "$situation" = "present but stale" ]; then
+      echo "  delete $NE/$name.geojson and rerun"
+    else
+      echo "  upstream revision $REV no longer serves these bytes"
+    fi
+    echo "  to move the pin: edit REV and testdata/natural-earth.sha256, then update the sha256 in"
+    echo "  evals/tasks/*.yaml deliberately and re-check the goldens (testdata/README.md)"
+  } >&2
+  exit 1
+}
+
+# A partial or unverified download never stays behind.
+PART=
+trap '[ -z "$PART" ] || rm -f "$PART"' EXIT
 for f in $FILES; do
-  if [ ! -s "$NE/$f.geojson" ]; then
-    echo "fetching $f"
-    curl -fsSL "$BASE/$f.geojson" -o "$NE/$f.geojson"
+  if [ -s "$NE/$f.geojson" ]; then
+    verify "$f" "$NE/$f.geojson" "present but stale"
+    echo "verified $f"
+  else
+    expected_sha256 "$f" >/dev/null
+    PART="$NE/.$f.geojson.part"
+    rm -f "$PART"
+    curl -fsSL --retry 3 "$BASE/$f.geojson" -o "$PART"
+    verify "$f" "$PART" "downloaded with wrong bytes"
+    mv "$PART" "$NE/$f.geojson"
+    PART=
+    echo "fetched $f"
   fi
 done
 echo "fixtures in $NE"
