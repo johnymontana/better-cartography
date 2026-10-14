@@ -515,6 +515,17 @@ fn parameter_schema(p: &Parameter, defs: &mut Map<String, Value>) -> Value {
 /// refers into the embedded schema file, whose definitions are under
 /// `$defs` as `<file>.<Name>` (`project.Bbox`).
 pub fn argument_schema(row: &Capability) -> Value {
+    // Only the exact immutable production row may use this cache. A synthetic row
+    // sharing its id/version must build its own shape instead of poisoning metadata.
+    if let Some(production) =
+        super::find(row.id).filter(|production| std::ptr::eq(*production, row))
+    {
+        return production_description(production).argument_schema().clone();
+    }
+    build_argument_schema(row)
+}
+
+fn build_argument_schema(row: &Capability) -> Value {
     let mut defs = Map::new();
     let mut properties = Map::new();
     for p in row.arguments {
@@ -542,6 +553,13 @@ pub fn argument_schema(row: &Capability) -> Value {
 }
 
 fn validator(row: &'static Capability) -> Result<Arc<jsonschema::Validator>, String> {
+    // A custom test row may reuse a production id. Its validator must stay outside
+    // the production cache just like its schema/descriptor.
+    if !super::find(row.id).is_some_and(|production| std::ptr::eq(production, row)) {
+        return jsonschema::validator_for(&build_argument_schema(row))
+            .map(Arc::new)
+            .map_err(|error| format!("{}: the argument schema does not compile: {error}", row.id));
+    }
     static CACHE: OnceLock<Mutex<HashMap<&'static str, Arc<jsonschema::Validator>>>> =
         OnceLock::new();
     let cache = CACHE.get_or_init(Mutex::default);
@@ -778,12 +796,62 @@ pub fn listing(domain: Option<&str>, state: Option<&str>) -> Value {
 /// One row as `capabilities.json` holds it, with its argument schema:
 /// `{"capability": …, "argument_schema": …}` (`carto capability describe`,
 /// `Engine.describe_capability`, `capability.registry.describe`).
+struct CachedDescription {
+    value: Value,
+    text: String,
+}
+
+impl CachedDescription {
+    fn argument_schema(&self) -> &Value {
+        &self.value["argument_schema"]
+    }
+}
+
+/// Each static production row initializes independently, once, including concurrent
+/// cold readers. Definitions are owned immutable JSON; public values are deep clones.
+struct DescriptionCache {
+    rows: HashMap<&'static str, OnceLock<CachedDescription>>,
+}
+
+impl DescriptionCache {
+    fn new() -> Self {
+        Self {
+            rows: super::manifest()
+                .iter()
+                .map(|row| (row.id, OnceLock::new()))
+                .collect(),
+        }
+    }
+
+    fn get(&self, row: &'static Capability) -> &CachedDescription {
+        self.rows
+            .get(row.id)
+            .expect("every production row has a metadata cell")
+            .get_or_init(|| {
+                let argument_schema = build_argument_schema(row);
+                let value = json!({
+                    "capability": serde_json::to_value(row).expect("the production row serializes"),
+                    "argument_schema": argument_schema,
+                });
+                let text = value.to_string();
+                CachedDescription { value, text }
+            })
+    }
+}
+
+fn production_description(row: &'static Capability) -> &'static CachedDescription {
+    static CACHE: OnceLock<DescriptionCache> = OnceLock::new();
+    CACHE.get_or_init(DescriptionCache::new).get(row)
+}
+
 pub fn describe(id: &str) -> Option<Value> {
-    let row = super::find(id)?;
-    Some(json!({
-        "capability": serde_json::to_value(row).ok()?,
-        "argument_schema": argument_schema(row),
-    }))
+    Some(production_description(super::find(id)?).value.clone())
+}
+
+/// The exact same description as [`describe`], without rebuilding/serializing the
+/// immutable schema on each FFI access. Unknown ids have the same `None` behavior.
+pub fn describe_json(id: &str) -> Option<&'static str> {
+    Some(&production_description(super::find(id)?).text)
 }
 
 /// The availability `state` name of a row.
@@ -801,6 +869,130 @@ pub(crate) mod tests {
     use super::*;
     use crate::capabilities::{fake, manifest};
     use crate::invoke::InvokeRequest;
+
+    #[test]
+    fn metadata_cache_preserves_every_production_schema_descriptor_and_owned_isolation() {
+        for row in manifest() {
+            let schema = build_argument_schema(row);
+            let expected = json!({"capability": serde_json::to_value(row).unwrap(), "argument_schema": schema});
+            assert_eq!(argument_schema(row), schema, "{}", row.id);
+            assert_eq!(describe(row.id).unwrap(), expected, "{}", row.id);
+            assert_eq!(
+                describe_json(row.id).unwrap(),
+                expected.to_string(),
+                "{}",
+                row.id
+            );
+            let mut owned_schema = argument_schema(row);
+            owned_schema["properties"] = Value::Null;
+            owned_schema["$defs"] = json!({"fake": "not production"});
+            let mut owned_description = describe(row.id).unwrap();
+            owned_description["capability"]["id"] = json!("fake.row.id");
+            owned_description["argument_schema"]["$defs"] = Value::Null;
+            assert_eq!(argument_schema(row), schema, "{}", row.id);
+            assert_eq!(describe(row.id).unwrap(), expected, "{}", row.id);
+        }
+        assert!(describe("unknown.metadata.id").is_none());
+        assert!(describe_json("unknown.metadata.id").is_none());
+    }
+
+    #[test]
+    fn metadata_cache_initializes_only_one_real_schema_for_concurrent_cold_and_warm_reads() {
+        use std::sync::Barrier;
+        let cache = Arc::new(DescriptionCache::new());
+        assert!(cache.rows.values().all(|cell| cell.get().is_none()));
+        let row = crate::capabilities::find("layer.style.set").unwrap();
+        let barrier = Arc::new(Barrier::new(8));
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let cache = cache.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    let description = cache.get(row);
+                    (
+                        description as *const CachedDescription as usize,
+                        description.text.as_ptr() as usize,
+                    )
+                })
+            })
+            .collect();
+        let identities: Vec<_> = threads
+            .into_iter()
+            .map(|thread| thread.join().unwrap())
+            .collect();
+        assert!(identities.iter().all(|identity| *identity == identities[0]));
+        assert_eq!(
+            cache
+                .rows
+                .values()
+                .filter(|cell| cell.get().is_some())
+                .count(),
+            1
+        );
+        let started = std::time::Instant::now();
+        for _ in 0..10_000 {
+            let description = cache.get(row);
+            assert_eq!(
+                description as *const CachedDescription as usize,
+                identities[0].0
+            );
+            assert_eq!(description.text.as_ptr() as usize, identities[0].1);
+        }
+        eprintln!(
+            "layer.style.set metadata: 10,000 warm reads reuse one real schema/descriptor in {:?}",
+            started.elapsed()
+        );
+        assert_eq!(
+            cache.get(row).argument_schema(),
+            &build_argument_schema(row)
+        );
+        assert!(
+            !cache.get(row).argument_schema()["$defs"]
+                .as_object()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn metadata_cache_and_validators_isolate_custom_rows_with_the_same_production_id() {
+        use crate::capabilities::{Parameter, Unit, ValueType};
+        const CUSTOM_ARGUMENTS: &[Parameter] = &[Parameter {
+            name: "cache_probe",
+            value: ValueType::String,
+            unit: Unit::None,
+            required: true,
+            doc: "Test-only shape sharing a real row id/version.",
+        }];
+        for (index, id) in ["layer.tree.list", "document.revision.check"]
+            .into_iter()
+            .enumerate()
+        {
+            let production = crate::capabilities::find(id).unwrap();
+            let custom = Box::leak(Box::new(Capability {
+                arguments: CUSTOM_ARGUMENTS,
+                ..*production
+            }));
+            let expected = build_argument_schema(production);
+            // Exercise both orders. Concurrent suites may already have warmed the
+            // production row; exact pointer identity still isolates every custom shape.
+            if index == 1 {
+                assert!(validate_arguments(production, &full_example(production)).is_ok());
+            }
+            assert_eq!(argument_schema(custom), build_argument_schema(custom));
+            assert_ne!(argument_schema(custom), expected);
+            assert!(validate_arguments(custom, &json!({"cache_probe": "custom"})).is_ok());
+            assert!(validate_arguments(custom, &json!({"cache_probe": 42})).is_err());
+            assert!(validate_arguments(production, &full_example(production)).is_ok());
+            assert!(validate_arguments(production, &json!({"cache_probe": "custom"})).is_err());
+            assert_eq!(argument_schema(production), expected);
+            assert_eq!(describe(id).unwrap()["argument_schema"], expected);
+            let before = validator(production).unwrap();
+            assert!(validate_arguments(custom, &json!({"cache_probe": "again"})).is_ok());
+            assert!(Arc::ptr_eq(&before, &validator(production).unwrap()));
+        }
+    }
 
     /// An example value of a schema: the first branch of a choice, every
     /// required property, the minimum of a bounded number.
