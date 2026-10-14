@@ -13,9 +13,9 @@ amendment "Amended 2026-10-14 (#327)".
 | New rows | `layer.style.set_patch` (action, reversible edit) and `view.feature.query` (inspect). 21 rows owned by #327 are implemented; none is pending. |
 | Handlers | `capabilities/adapters/style.rs` and `adapters/label.rs` (`HANDLERS`, appended to `adapters::LISTS`). Each handler reads every declared argument and makes one `Session` call; edits run `prepare_<name>` and then record the command, so a refused edit mutates nothing. |
 | Session (`lib.rs`) | `prepare_simple_style`, `prepare_style_preset`, `prepare_raster_style`, `prepare_clear_label_overrides`, `prepare_style_patch` (all `-> Result<Option<Box<dyn Command>>, SessionError>`); `set_simple_style`, `apply_style_preset`, `set_raster_style` and `clear_label_overrides` now delegate to them. `canvas_frame_drawn()`. `features_at(layer_ids, FeatureProbe, limit) -> FeatureHits` next to `features_extent`. `SessionError::Validation(Vec<ValidationProblem>)` carries engine-side problems at their pointers (an unknown preset: `missing_target` at `/preset_id`). |
-| Style patch (`style_patch.rs`) | `StylePatchOp {op: replace\|add\|remove, path, value?}` (`deny_unknown_fields`), `apply_style_patch(current, ops)`: RFC 6901 pointers, `add` into an object member or an array index (`-` appends), `replace`/`remove` of a missing value refused at `/patch/<i>/path`; `"value": null` is a value (RFC 6902), told apart from an absent one; the patched document is validated against `schemas/style.schema.json`, then against the same schema with every object closed (`unevaluatedProperties: false`, the `$defs` a tagged branch extends left open and the branches closed instead) so a member serde would drop silently is `unknown_field` at its pointer, whether misspelt or of another kind of value (`width` on a fill, `spacing` on a rule), then as `VectorStyle` + `validate()` (`style_patch::validate_style_document`). Schema file `schemas/style-patch.schema.json` (`$defs/StylePatchOp`), the 6th file of `capabilities::files()`. |
+| Style patch (`style_patch.rs`) | `StylePatchOp {op: replace\|add\|remove, path, value?}` (`deny_unknown_fields`), `apply_style_patch(current, ops)`: RFC 6901 pointers, `add` into an object member or an array index (`-` appends), `replace`/`remove` of a missing value refused at `/patch/<i>/path`; `"value": null` is a value (RFC 6902), told apart from an absent one; the patched document is validated against `schemas/style.schema.json`, then against the same schema with every object closed (`unevaluatedProperties: false`, the `$defs` a tagged branch extends left open and the branches closed instead) so a member serde would drop silently is `unknown_field` at its pointer, whether misspelt or of another kind of value (`width` on a fill, `spacing` on a rule), then as `VectorStyle` + `validate_with_path()` (`style_patch::validate_style_document`). Schema file `schemas/style-patch.schema.json` (`$defs/StylePatchOp`), the 6th file of `capabilities::files()`. |
 | Hit-test (`carto-data/src/table.rs`, `feature_hits.rs`) | `Database::features_at(table, geometry_column, probe, source_crs, target_crs, limit)`: geometry reprojected to the map CRS as `features_extent` does, `ST_DWithin(g, ST_Point(?, ?), ?)` for a point, `ST_Intersects(g, ST_MakeEnvelope(?, ?, ?, ?))` for a rectangle, `ORDER BY rowid LIMIT ?` (limit + 1 sets `truncated`), probe and limit bound as parameters. Only rows near the probe are reprojected: the probe's rectangle, padded, is mapped into the layer's CRS by `layer_window` (as a render maps its view) and a materialized CTE selects `ST_Intersects(geom, <constant envelope>)` through the table's R-tree index (the test checks the plan says `RTREE_INDEX_SCAN`); a probe that cannot be mapped (beyond the projection's valid area) reads the whole table, as a render does. `carto_data::FeatureProbe` is re-exported as `carto_session::FeatureProbe`; `FeatureHits`/`FeatureRef` are Serialize + JsonSchema. |
-| Validation contract (`registry.rs`, `invoke.rs`) | `registry::schema_problems` is the one mapping from JSON Schema errors to problems, used by every row's argument validation and by the style patch. New: a value matching no branch of a `oneOf`/`anyOf` is reported inside the branch it was meant for. Branches for another JSON type (an `Option`'s `null`, an expression's number or string beside its `{sql}` object) are left out; of a tagged union, the branch whose `"type"` tag the value carries is kept (`/style/rules/0/symbol/layers/1/width`, a label's `/halo/width`, `/placement/offset`, a marker's `/stroke/width`, `/color/sql`). With no single branch left it is `type` at the value itself, worded as a missing or unknown tag only when every remaining branch constrains `/type` (an untagged symbol layer: `/style/rules/<r>/symbol/layers/<i>`, code `type`). Before, such a value was `format` at the union. `outcome_of_error` maps `SessionError::Validation` to its problems and `SessionError::Style` to `type` (no style) or `range` (`validate()`) at `/style`. |
+| Validation contract (`registry.rs`, `invoke.rs`) | `registry::schema_problems` is the one mapping from JSON Schema errors to problems, used by every row's argument validation and by the style patch. New: a value matching no branch of a `oneOf`/`anyOf` is reported inside the branch it was meant for. Branches for another JSON type (an `Option`'s `null`, an expression's number or string beside its `{sql}` object) are left out; of a tagged union, the branch whose `"type"` tag the value carries is kept (`/style/rules/0/symbol/layers/1/width`, a label's `/halo/width`, `/placement/offset`, a marker's `/stroke/width`, `/color/sql`). With no single branch left it is `type` at the value itself, worded as a missing or unknown tag only when every remaining branch constrains `/type` (an untagged symbol layer: `/style/rules/<r>/symbol/layers/<i>`, code `type`). Before, such a value was `format` at the union. `outcome_of_error` maps `SessionError::Validation` to its problems and `SessionError::Style` to `type` (no style) or `range` at `/style`; semantic vector validation uses `SessionError::Validation` with the actual field pointer. |
 | Change-sets (`changeset.rs`) | `STEP_ROWS`/`STEP_PREPARERS` gain, at the end, `style.simple.set`, `style.raster.set`, `style.preset.apply`, `label.layer_overrides.remove`, `layer.style.set_patch`. Paths `/style` (whole style JSON), `/raster_style` (RasterStyle JSON), `/labels` (`{"<feature_id>": LabelOverride}`); `current_value` reads the two new ones. `inverse` returns `Vec<(row, args)>`; `/labels` reverts as one `label.override.set` per recorded override. A step whose preparer reports problems (`SessionError::Validation`/`Style`) is refused at `begin` with them at `/steps/<i>/arguments<pointer>`. `agent.changeset.begin`'s summary lists the five rows. |
 | `carto-core` | `SimpleStyle` derives `Serialize` as `{"fill", "stroke", "width"}`. |
 | Swift | `ManifestFixtureTests.pinnedRefusals` gains `layer.style.set_patch patch` (the free-form `value`; inserted in sorted order, which the test compares). `UnionNormalizationTests.aStylePlacementNullOffsetIsStripped` expected `unavailable` from the then-pending `layer.style.set`; with the row implemented the blank engine answers `validation_error` `missing_target`, which the test now expects (the assertion on what reached the engine is unchanged). |
@@ -34,7 +34,7 @@ amendment "Amended 2026-10-14 (#327)".
 | Unknown field added by a patch, or one of another kind (`width` on a fill) | `validation_error` `unknown_field` at its pointer. |
 | Bad value inside an optional or SQL-able field (`halo.width: "x"`, `color: {"sqll": …}`) | `validation_error` at the leaf (`…/halo/width` `type`, `…/color/sql` `missing_required`). |
 | `"value": null` on `replace`/`add` | applied (a nullable field such as `filter` becomes null); on `remove`, `unknown_field` at `/patch/<i>/value`. |
-| Style `validate()` refuses (negative width, bad gradient, raster band) | `validation_error` `range` at `/style`. |
+| Vector style semantic validation refuses (negative width, bad gradient) | `validation_error` `range` at `/style<pointer>`; raster metadata errors keep their existing contract. |
 | Patch op problem | `validation_error` at `/patch/<i>/path` (`missing_target`, `range`, `format`, `type`) or `/patch/<i>/value`. |
 | Unknown preset | `validation_error` `missing_target` at `/preset_id` (after the layer is found and unlocked). |
 | Stale `layer_id` | `validation_error` `missing_target` at `/layer_id` (`/layer_ids/<i>` for the query). |
@@ -165,3 +165,38 @@ the app arrives with the chat surface (#45) and visual collaboration (#47).
   compares a sorted list), not appended.
 - `UnionNormalizationTests` changed one expectation (see above), beyond the one-line
   `pinnedRefusals` edit planned for app/.
+
+
+## Takeover correction — 2026-10-14
+
+The remaining blocking review finding was semantic validation at `/style` rather
+than the failing field. `VectorStyle::validate_with_path` now runs the existing
+semantic checks and carries each field's RFC 6901 pointer. `validate` and
+`from_json` still produce their previous `StyleError::Invalid` messages.
+The session maps the pointer to `range` at `/style<pointer>` for whole-style,
+simple-style and patch edits; change-set preparation prefixes it with
+`/steps/<i>/arguments`. Nested marker outlines, SQL expressions and individual
+gradient/dash entries keep their nested field/index. Rule names may repeat;
+indexes identify the field unambiguously.
+
+Regression `semantic_style_problems_keep_field_pointers_on_every_surface` checks
+19 failures across every symbol variant, whole-style and patch invoke, and both
+change-set step kinds. Each refusal leaves project JSON, revision and change
+events unchanged. `schema_and_style_problems_point_into_style` now expects the
+negative stroke width at `/style/rules/0/symbol/layers/1/width`.
+
+Task 4 (#602) still needs the constraint refusal/scope contract, including regional
+semantics for a layer-wide style. Acceptance 3 (#603) still needs #588 and the
+native round-trip. This PR references **Part of #327** so those open criteria are
+not auto-closed. Neither a mock nor these engine checks claim native/human acceptance.
+
+Takeover verification on macOS 27.0.1, main base `8cc37c1`:
+
+- `cargo fmt --all --check`, strict workspace Clippy, core schema and capability
+  manifest/schema generation checks passed.
+- `CARTO_REQUIRE_GPU=1 cargo test --workspace`: 1584 passed, 0 failed, 8 existing ignored (including doctests); exit 0.
+- The FFI diagnostic prefix was preserved after the workspace regression caught
+  it; existing whole-style/patch assertions now expect the exact width pointer.
+- Independent correctness review of this correction found no blocking issue.
+- Exact-merge local CI and native/human acceptance remain separate orchestrator
+  gates; no new native acceptance is asserted here.

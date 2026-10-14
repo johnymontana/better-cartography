@@ -485,7 +485,7 @@ fn layer_style_set_refuses_untagged_symbol_layers_at_their_pointer() {
         "{}",
         refused.to_json()
     );
-    // What only the engine checks: a range problem at /style.
+    // What only the engine checks: a range problem at the width field.
     let mut negative = before.clone();
     negative["rules"][0]["symbol"]["layers"][1]["width"] = json!(-1);
     let refused = invoke(
@@ -493,7 +493,13 @@ fn layer_style_set_refuses_untagged_symbol_layers_at_their_pointer() {
         "layer.style.set",
         json!({"layer_id": a, "style": negative}),
     );
-    assert_eq!(problems(&refused), [("/style".into(), "range".into())]);
+    assert_eq!(
+        problems(&refused),
+        [(
+            "/style/rules/0/symbol/layers/1/width".into(),
+            "range".into()
+        )]
+    );
     assert_eq!(s.revision(), revision, "nothing committed");
     // A raster layer's style is style.raster.set's.
     let dir = tempfile::tempdir().unwrap();
@@ -637,7 +643,7 @@ fn layer_style_set_patch_refuses_before_mutation() {
         ),
         (
             json!([{"op": "replace", "path": "/rules/0/symbol/layers/1/width", "value": -4}]),
-            ("/style", "range"),
+            ("/style/rules/0/symbol/layers/1/width", "range"),
         ),
     ] {
         let outcome = invoke(
@@ -942,4 +948,121 @@ fn style_and_label_step_rows_commit_and_revert() {
             .collect::<Vec<_>>(),
         [("/steps/0/arguments/style/rules/0/symbol/layers/0", "type")]
     );
+}
+
+/// Semantic failures keep the same field pointer on whole-style and
+/// patch edits, including when either is prepared as a change-set step.
+#[test]
+fn semantic_style_problems_keep_field_pointers_on_every_surface() {
+    let (mut s, _dir, id, _) = session_with_complex_styles();
+    let before = s.project_json().unwrap();
+    let revision = s.revision();
+    let original: Value = serde_json::from_str(COMPLEX_STYLE).unwrap();
+    let gradient = json!({"kind": {"type": "linear", "angle_deg": 0},
+        "stops": [{"offset": 0.8, "color": "#ffffff"}, {"offset": 0.2, "color": "#000000"}]});
+    for (layer, suffix) in [
+        (json!({"type": "fill", "color": {"sql": " "}}), "/color/sql"),
+        (
+            json!({"type": "fill", "color": "#ffffff", "gradient": gradient}),
+            "/gradient/stops/1/offset",
+        ),
+        (
+            json!({"type": "stroke", "color": "#ffffff", "width": -2}),
+            "/width",
+        ),
+        (
+            json!({"type": "stroke", "color": "#ffffff", "width": 2, "dash": [2, -1]}),
+            "/dash/1",
+        ),
+        (
+            json!({"type": "stroke", "color": "#ffffff", "width": 2, "smooth": 99}),
+            "/smooth",
+        ),
+        (
+            json!({"type": "stroke", "color": "#ffffff", "width": 2,
+            "arrows": {"start": false, "end": true, "size": 0}}),
+            "/arrows/size",
+        ),
+        (
+            json!({"type": "hatch", "color": "#ffffff", "width": 2, "spacing": 0, "angle_deg": 0}),
+            "/spacing",
+        ),
+        (json!({"type": "pattern", "asset": "../tile.png"}), "/asset"),
+        (
+            json!({"type": "pattern", "asset": "tile.png", "scale": 0}),
+            "/scale",
+        ),
+        (
+            json!({"type": "pattern", "asset": "tile.png", "opacity": 2}),
+            "/opacity",
+        ),
+        (
+            json!({"type": "marker", "shape": "circle", "size": -1, "fill": "#ffffff"}),
+            "/size",
+        ),
+        (
+            json!({"type": "marker", "shape": "circle", "size": 1, "fill": "#ffffff",
+            "stroke": {"color": "#ffffff", "width": -1}}),
+            "/stroke/width",
+        ),
+        (
+            json!({"type": "marker", "shape": "circle", "size": 1, "fill": "#ffffff",
+            "placement": {"type": "interval", "spacing": 0}}),
+            "/placement/spacing",
+        ),
+        (
+            json!({"type": "svg_marker", "asset": "../pin.svg", "size": 1}),
+            "/asset",
+        ),
+        (json!({"type": "label", "text": "x", "size": -1}), "/size"),
+        (
+            json!({"type": "label", "text": "x", "font": {"family": " "}}),
+            "/font/family",
+        ),
+        (
+            json!({"type": "label", "text": "x", "halo": {"color": "#ffffff", "width": -1}}),
+            "/halo/width",
+        ),
+        (
+            json!({"type": "label", "text": "x", "placement": {"type": "point", "offset": -1}}),
+            "/placement/offset",
+        ),
+        (
+            json!({"type": "label", "text": "x", "placement": {"type": "line", "repeat": -1}}),
+            "/placement/repeat",
+        ),
+    ] {
+        let mut style = original.clone();
+        // Duplicate rule names must not make the pointer ambiguous.
+        style["rules"][2]["name"] = style["rules"][0]["name"].clone();
+        style["rules"][2]["symbol"]["layers"][0] = layer;
+        let expected = format!("/style/rules/2/symbol/layers/0{suffix}");
+        for (operation, arguments) in [
+            ("layer.style.set", json!({"layer_id": id, "style": style})),
+            (
+                "layer.style.set_patch",
+                json!({"layer_id": id, "patch": [
+                {"op": "replace", "path": "", "value": style}]}),
+            ),
+        ] {
+            let outcome = invoke(&mut s, operation, arguments.clone());
+            assert_eq!(
+                problems(&outcome),
+                [(expected.clone(), "range".into())],
+                "{operation} {suffix}: {outcome:?}"
+            );
+            let error = s
+                .begin_change_set(spec("invalid-semantic", vec![(operation, arguments)]))
+                .unwrap_err();
+            let crate::changeset::ChangeSetError::Invalid(found) = error else {
+                panic!("{error:?}")
+            };
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert_eq!(found[0].path, format!("/steps/0/arguments{expected}"));
+            assert_eq!(found[0].code, "range");
+            assert_eq!(s.revision(), revision);
+            assert_eq!(s.project_json().unwrap(), before);
+            assert!(s.take_change_events().is_empty());
+        }
+    }
 }

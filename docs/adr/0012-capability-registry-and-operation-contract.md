@@ -1089,8 +1089,13 @@ Terrain v2 rows (`terrain.retouch.apply|remove`, `terrain.source.set`,
   tag it carries, and with no such branch (the tag missing or unknown, e.g. an untagged
   symbol layer) it is `type` at the value itself
   (`/style/rules/<r>/symbol/layers/<i>`). This mapping (`registry::schema_problems`)
-  serves every row's argument validation. `SessionError::Style` maps to `type` (JSON that
-  is no style) or `range` (`validate()`) at `/style`; the new
+  serves every row's argument validation. `VectorStyle::validate_with_path` supplies
+  the same semantic checks as `validate`
+  and preserves the failing field (including rule/symbol indexes, nested marker
+  strokes, gradient stop indexes and expression `/sql` members). Semantic refusals
+  are `range` at `/style<pointer>` for whole-style, simple-style and patch edits;
+  change-set preparation retains them under `/steps/<i>/arguments`. Legacy
+  `SessionError::Style` maps to `type` (JSON that is no style) or `range` at `/style`; the new
   `SessionError::Validation(Vec<ValidationProblem>)` carries engine-side problems at
   their pointers (an unknown preset is `missing_target` at `/preset_id`, a patch op
   problem is at `/patch/<i>/path`). Stale `layer_id` → `missing_target`; locked →

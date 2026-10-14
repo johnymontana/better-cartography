@@ -3287,7 +3287,9 @@ impl Session {
             let prepared = self.raster_source_snapshot(id)?.prepare_style(style)?;
             return self.prepare_raster_style_command(id, prepared);
         }
-        self.prepare_style(id, VectorStyle::from_json(json)?)
+        self.vector_style(id)?;
+        self.check_unlocked(Self::parse_id(id)?)?;
+        self.prepare_style(id, serde_json::from_str(json).map_err(StyleError::from)?)
     }
 
     fn raster_style_ref(&self, id: &str) -> Result<&RasterStyle, SessionError> {
@@ -3412,7 +3414,7 @@ impl Session {
         // A stale layer, then a locked one, then the style's own problems.
         let current = self.vector_style(id)?;
         self.check_unlocked(Self::parse_id(id)?)?;
-        style.validate()?;
+        style_patch::validate_style_semantics(&style).map_err(SessionError::Validation)?;
         if *current == style {
             return Ok(None);
         }
@@ -5420,7 +5422,7 @@ mod tests {
         };
         assert!(matches!(
             s.set_simple_style(&id, &negative),
-            Err(SessionError::Style(StyleError::Invalid(_)))
+            Err(SessionError::Validation(_))
         ));
         assert!(!s.can_undo());
 

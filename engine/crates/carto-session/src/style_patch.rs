@@ -324,7 +324,7 @@ fn closed_style_validator() -> Result<&'static jsonschema::Validator, String> {
 /// `/style<pointer>`: against the style schema, then (when that passes)
 /// for members the style model does not have where they are
 /// (`unknown_field`), then as [`VectorStyle`] with
-/// [`VectorStyle::validate`] (a `range` problem at `/style`).
+/// [`VectorStyle::validate`] (a `range` problem at the field's `/style` pointer).
 pub(crate) fn validate_style_document(doc: &Value) -> Result<VectorStyle, Vec<ValidationProblem>> {
     let engine = |e: String| vec![problem("/style".into(), "engine", e)];
     let mut problems = schema_problems(style_validator().map_err(engine)?, doc, "/style");
@@ -341,10 +341,15 @@ pub(crate) fn validate_style_document(doc: &Value) -> Result<VectorStyle, Vec<Va
             StyleError::from(e).to_string(),
         )]
     })?;
-    style
-        .validate()
-        .map_err(|e| vec![problem("/style".into(), "range", e.to_string())])?;
+    validate_style_semantics(&style)?;
     Ok(style)
+}
+
+/// Keep the domain validator's pointer on every style editing surface.
+pub(crate) fn validate_style_semantics(style: &VectorStyle) -> Result<(), Vec<ValidationProblem>> {
+    style
+        .validate_with_path()
+        .map_err(|e| vec![problem(format!("/style{}", e.path), "range", e.to_string())])
 }
 
 /// The style document `current` with `ops` applied in order, validated as a
@@ -354,7 +359,7 @@ pub(crate) fn validate_style_document(doc: &Value) -> Result<VectorStyle, Vec<Va
 /// later operations are not tried; problems of the patched document are at
 /// `/style<pointer>` with the registry's codes (`type`, `unknown_field`,
 /// `enum`, `range`, `format`, `missing_required`); a style
-/// [`VectorStyle::validate`] refuses is a `range` problem at `/style`.
+/// [`VectorStyle::validate`] refuses is a `range` problem at its `/style<pointer>`.
 pub fn apply_style_patch(
     current: &Value,
     ops: &[StylePatchOp],
@@ -519,7 +524,10 @@ mod tests {
             "/rules/0/symbol/layers/1/width",
             Some(json!(-2)),
         )]);
-        assert_eq!(codes(&problems), [("/style", "range")]);
+        assert_eq!(
+            codes(&problems),
+            [("/style/rules/0/symbol/layers/1/width", "range")]
+        );
         // The whole document's shape.
         let problems = refused(vec![op(Replace, "/rules", Some(json!(3)))]);
         assert_eq!(codes(&problems), [("/style/rules", "type")]);

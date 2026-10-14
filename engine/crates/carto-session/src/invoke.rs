@@ -298,10 +298,10 @@ fn path_of_id(arguments: &Value, id: &str) -> String {
 
 /// The caller's problems an engine error stands for, at their JSON
 /// pointers: a [`SessionError::Validation`]'s own, and a style the engine
-/// refused (#327), which every style surface reports at `/style`: JSON that
-/// does not parse as a style is a `type` problem, a style
-/// [`VectorStyle::validate`](carto_core::VectorStyle::validate) refuses a
-/// `range` problem. Any other error is not the caller's input.
+/// refused (#327). Semantic checks retain the field's `/style<pointer>`
+/// in `SessionError::Validation`; a legacy `StyleError` without a pointer
+/// reports at `/style` (`type` for JSON, `range` for semantic errors).
+/// Any other error is not the caller's input.
 pub(crate) fn validation_problems(e: SessionError) -> Result<Vec<ValidationProblem>, SessionError> {
     match e {
         SessionError::Validation(problems) => Ok(problems),
