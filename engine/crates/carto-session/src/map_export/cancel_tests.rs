@@ -218,8 +218,7 @@ fn cancel_before_preparation_starts_returns_cancelled_without_running_sql() {
     // exists is the window the old one-shot interrupt lost (`BEGIN
     // TRANSACTION` cleared it): carto-data's
     // `cancel_set_before_prepare_cancellable_interrupts_its_first_statement`
-    // covers it, and the two tests above cancel without waiting for any
-    // statement, so their cancels usually land there too.
+    // covers it, and the two sweeps above land cancels across that window.
     let mut session = session();
     add_layer(&mut session, "slow_lakes", endless_filter_style());
     let export = control();
