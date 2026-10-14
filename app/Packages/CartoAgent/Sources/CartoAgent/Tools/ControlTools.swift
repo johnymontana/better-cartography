@@ -45,10 +45,17 @@ public struct DiscoverCapabilitiesTool: Tool, Sendable {
     public func call(arguments: Arguments) async throws -> String {
         let (domain, state, query) = (arguments.domain, arguments.state, arguments.query)
         let tool = self
-        return await turn.withActionSlot { _ in tool.list(domain: domain, state: state, query: query) }
+        return await turn.withActionSlot { _ in tool.unslottedList(domain: domain, state: state, query: query) }
     }
 
+    /// `call`, blocking: takes the run's action slot, so no other call of the run runs an
+    /// engine operation meanwhile (#564). Must not be called from inside a slot.
     public func list(domain: String?, state: String?, query: String?) -> String {
+        turn.withActionSlotSync { _ in unslottedList(domain: domain, state: state, query: query) }
+    }
+
+    /// The body; the caller holds the action slot.
+    func unslottedList(domain: String?, state: String?, query: String?) -> String {
         let key = turn.nextKey(operationID: name)
         var args: [String: JSONValue] = [:]
         if let domain = domain?.trimmingCharacters(in: .whitespaces).lowercased(), !domain.isEmpty {
@@ -123,10 +130,17 @@ public struct InspectTool: Tool, Sendable {
     public func call(arguments: Arguments) async throws -> String {
         let toolName = arguments.tool_name
         let tool = self
-        return await turn.withActionSlot { _ in tool.inspect(toolName: toolName) }
+        return await turn.withActionSlot { _ in tool.unslottedInspect(toolName: toolName) }
     }
 
+    /// `call`, blocking: takes the run's action slot, so no other call of the run runs an
+    /// engine operation meanwhile (#564). Must not be called from inside a slot.
     public func inspect(toolName: String) -> String {
+        turn.withActionSlotSync { _ in unslottedInspect(toolName: toolName) }
+    }
+
+    /// The body; the caller holds the action slot.
+    func unslottedInspect(toolName: String) -> String {
         let key = turn.nextKey(operationID: name)
         let trimmed = toolName.trimmingCharacters(in: .whitespacesAndNewlines)
         if ControlToolName.all.contains(trimmed) {

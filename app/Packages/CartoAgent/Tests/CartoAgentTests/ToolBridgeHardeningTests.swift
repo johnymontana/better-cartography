@@ -175,4 +175,20 @@ struct ToolBridgeHardeningTests {
         #expect(list.invoke(argumentsJSON: "{}").outcome.tag == "success")
         #expect(probe.onQueue == [true])
     }
+
+    /// The public synchronous discovery and inspection entries take the slot as well, so
+    /// a caller outside `Tool.call` cannot run an engine operation beside a slotted one.
+    @Test func synchronousDiscoveryAndInspectionRunInTheSlot() throws {
+        let (engine, _, directory) = try BridgeFixtures.engineWithSquare()
+        _ = directory
+        let probe = SlotProbeInvoker(engine)
+        let bridge = try ToolBridge(invoker: probe, runID: UUID())
+        let discover = try #require(bridge.router.controlTools.compactMap { $0 as? DiscoverCapabilitiesTool }.first)
+        let inspect = try #require(bridge.router.controlTools.compactMap { $0 as? InspectTool }.first)
+        #expect(discover.list(domain: "layer", state: nil, query: nil).contains("layer_tree_list"))
+        _ = inspect.inspect(toolName: "layer_tree_list")
+        #expect(probe.entered == 2)
+        #expect(probe.onQueue == [true, true])
+        #expect(!TurnContext.isOnEngineQueue)
+    }
 }
