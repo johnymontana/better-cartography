@@ -23,7 +23,7 @@ struct RunState {
     jobs: Mutex<Vec<(Weak<JobRegistry>, String)>>,
     cancel: std::sync::mpsc::Sender<Vec<(Weak<JobRegistry>, String)>>,
     invalidated: AtomicBool,
-    native_effects: Mutex<std::collections::HashMap<String, Arc<NativeEffectState>>>,
+    native_effects: Mutex<std::collections::HashMap<[u8; 32], Arc<NativeEffectState>>>,
 }
 
 impl RunState {

@@ -204,6 +204,13 @@ pub struct Committed {
     pub operation_id: Option<String>,
 }
 
+/// Variable-sized metadata and container growth are prepared before final Stop
+/// admission. Publishing moves pointers and scalars; displaced owners drop later.
+struct PreparedCommit {
+    record: Committed,
+    layer_revisions: BTreeMap<LayerId, u64>,
+}
+
 #[derive(Debug)]
 struct Transaction {
     label: String,
@@ -290,34 +297,81 @@ impl History {
         project: &mut Project,
         publish: impl FnOnce() -> R,
     ) -> Result<R, CommandError> {
+        let record = self
+            .open
+            .as_ref()
+            .filter(|t| !t.commands.is_empty())
+            .map(|t| Self::commit_record(project, CommitKind::Apply, t));
+        let prepared = record.map(|record| self.prepare_record(record));
         let control = self.commit_control.clone();
         let mut admission = control.as_ref().map(CommitControl::admit).transpose()?;
         let published = publish();
-        if let Some(t) = self.open.take()
-            && !t.commands.is_empty()
-        {
-            self.commit(project, CommitKind::Apply, &t);
-            if let Some(admission) = &mut admission {
-                admission.published();
+        let transaction = self.open.take();
+        let mut empty = None;
+        let mut displaced_revisions = None;
+        let mut discarded = None;
+        if let Some(t) = transaction {
+            if let Some(prepared) = prepared {
+                displaced_revisions = Some(self.publish_record(project, prepared));
+                if let Some(admission) = &mut admission {
+                    admission.published();
+                }
+                self.undo.push(t);
+                discarded = Some(std::mem::take(&mut self.redo));
+            } else {
+                empty = Some(t);
             }
-            self.undo.push(t);
-            let discarded = std::mem::take(&mut self.redo);
-            drop(admission);
-            // Data commands may delete backup tables in Drop.
-            drop(discarded);
         }
+        drop(admission);
+        // Even an empty transaction can own caller-sized labels. Data redo
+        // commands may delete backup tables in Drop. Neither drops under a permit.
+        drop((empty, displaced_revisions, discarded));
         Ok(published)
     }
 
     /// Bump the project revision for one commit of `t`.
     fn commit(&mut self, project: &mut Project, kind: CommitKind, t: &Transaction) {
-        self.record(
-            project,
+        let record = Self::commit_record(project, kind, t);
+        let prepared = self.prepare_record(record);
+        drop(self.publish_record(project, prepared));
+    }
+
+    fn commit_record(project: &Project, kind: CommitKind, t: &Transaction) -> Committed {
+        Committed {
             kind,
-            t.label.clone(),
-            t.changes.clone(),
-            t.operation_id.clone(),
-        );
+            label: t.label.clone(),
+            revision: project.revision + 1,
+            changes: t.changes.clone(),
+            operation_id: t.operation_id.clone(),
+        }
+    }
+
+    fn prepare_record(&mut self, record: Committed) -> PreparedCommit {
+        let mut layer_revisions = self.layer_revisions.clone();
+        for id in record.changes.layers.keys() {
+            layer_revisions.insert(*id, record.revision);
+        }
+        self.committed.reserve(1);
+        self.undo.reserve(1);
+        self.redo.reserve(1);
+        PreparedCommit {
+            record,
+            layer_revisions,
+        }
+    }
+
+    fn publish_record(
+        &mut self,
+        project: &mut Project,
+        prepared: PreparedCommit,
+    ) -> BTreeMap<LayerId, u64> {
+        project.revision = prepared.record.revision;
+        let displaced = std::mem::replace(&mut self.layer_revisions, prepared.layer_revisions);
+        self.committed.push(prepared.record);
+        // This is the actual publication point, before observer delivery. Only
+        // two integers move under the revision clock's own tiny metadata lock.
+        self.revision_clock.publish(project.revision);
+        displaced
     }
 
     fn record(
@@ -328,21 +382,14 @@ impl History {
         changes: ChangeSet,
         operation_id: Option<String>,
     ) {
-        project.revision += 1;
-        let revision = project.revision;
-        for id in changes.layers.keys() {
-            self.layer_revisions.insert(*id, revision);
-        }
-        self.committed.push(Committed {
+        let prepared = self.prepare_record(Committed {
             kind,
             label,
-            revision,
+            revision: project.revision + 1,
             changes,
             operation_id,
         });
-        // This is the final publication point, not the later take_committed or
-        // native observer delivery. Only two integers move under the clock lock.
-        self.revision_clock.publish(revision);
+        drop(self.publish_record(project, prepared));
     }
 
     /// Revert and drop the commands of the open transaction, if any, so a
@@ -506,6 +553,7 @@ impl History {
         } else {
             let mut t = Transaction::new(cmd.label(), None);
             t.push(cmd);
+            let prepared = self.prepare_record(Self::commit_record(project, CommitKind::Apply, &t));
             let control = self.commit_control.clone();
             let admission = control.as_ref().map(CommitControl::admit).transpose();
             let mut admission = match admission {
@@ -522,14 +570,14 @@ impl History {
                     return Err(cancelled);
                 }
             };
-            self.commit(project, CommitKind::Apply, &t);
+            let displaced_revisions = self.publish_record(project, prepared);
             if let Some(admission) = &mut admission {
                 admission.published();
             }
             self.undo.push(t);
             let discarded = std::mem::take(&mut self.redo);
             drop(admission);
-            drop(discarded);
+            drop((discarded, displaced_revisions));
         }
         Ok(())
     }
@@ -599,6 +647,8 @@ impl History {
             self.commit(project, kind, &t);
             return result.map(|_| None);
         }
+        let prepared = self.prepare_record(Self::commit_record(project, kind, &t));
+        let label = t.label.clone();
         let control = self.commit_control.clone();
         let admission = if result.is_err() {
             Err(CommandError::Cancelled)
@@ -629,16 +679,17 @@ impl History {
                 return Err(CommandError::Cancelled);
             }
         };
-        self.commit(project, kind, &t);
+        let displaced_revisions = self.publish_record(project, prepared);
         if let Some(admission) = &mut admission {
             admission.published();
         }
-        let label = t.label.clone();
         if undo {
             self.redo.push(t);
         } else {
             self.undo.push(t);
         }
+        drop(admission);
+        drop(displaced_revisions);
         Ok(Some(label))
     }
 
@@ -1588,6 +1639,61 @@ mod tests {
     use crate::geo::Crs;
     use crate::project::VectorSource;
     use crate::style::VectorStyle;
+
+    #[test]
+    fn final_publication_moves_large_prepared_metadata_without_copying_or_container_growth() {
+        let mut history = History::new();
+        let mut project = Project::new("Prepared publication");
+        let mut changes = ChangeSet::default();
+        for _ in 0..4096 {
+            changes.add_layer(LayerId::new(), ChangeFacet::Style);
+        }
+        let record = Committed {
+            kind: CommitKind::Apply,
+            label: "large label".repeat(256 * 1024),
+            revision: 1,
+            changes,
+            operation_id: Some("large operation".repeat(256 * 1024)),
+        };
+        let prepared = history.prepare_record(record);
+        let label = prepared.record.label.as_ptr();
+        let operation = prepared.record.operation_id.as_ref().unwrap().as_ptr();
+        let changed_layer =
+            prepared.record.changes.layers.first_key_value().unwrap().0 as *const LayerId;
+        let revision_layer =
+            prepared.layer_revisions.first_key_value().unwrap().0 as *const LayerId;
+        let committed_buffer = history.committed.as_ptr();
+        let undo_buffer = history.undo.as_ptr();
+        let redo_buffer = history.redo.as_ptr();
+        let control = CommitControl::default();
+        let mut permit = control.admit().unwrap();
+        let displaced = history.publish_record(&mut project, prepared);
+        permit.published();
+        drop(permit);
+        drop(displaced);
+        let actual = &history.committed[0];
+        assert_eq!(actual.label.as_ptr(), label);
+        assert_eq!(actual.operation_id.as_ref().unwrap().as_ptr(), operation);
+        assert_eq!(
+            actual.changes.layers.first_key_value().unwrap().0 as *const LayerId,
+            changed_layer
+        );
+        assert_eq!(
+            history.layer_revisions.first_key_value().unwrap().0 as *const LayerId,
+            revision_layer
+        );
+        assert_eq!(history.committed.as_ptr(), committed_buffer);
+        assert_eq!(history.undo.as_ptr(), undo_buffer);
+        assert_eq!(history.redo.as_ptr(), redo_buffer);
+        assert_eq!(project.revision, 1);
+        assert_eq!(history.revision_clock.version().revision, 1);
+        assert!(
+            history
+                .layer_revisions
+                .values()
+                .all(|revision| *revision == 1)
+        );
+    }
 
     /// `p` with its revision zeroed, to compare content across commits.
     fn content(p: &Project) -> Project {

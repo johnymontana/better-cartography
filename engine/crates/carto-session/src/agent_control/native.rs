@@ -1,6 +1,7 @@
 //! Controlled native preparation and opaque final issuance proofs. No AppKit,
 //! filesystem publication or callback belongs in these admission methods.
 use super::*;
+use sha2::{Digest, Sha256};
 
 impl Session {
     pub fn prepare_native_host_request_controlled(
@@ -66,15 +67,14 @@ impl Session {
                 message: error.to_string(),
             })?,
         );
-        let key = format!(
-            "{}\n{}",
-            prepared
-                .request
-                .idempotency_key
-                .as_deref()
-                .unwrap_or_default(),
-            effect_key
-        );
+        // Hash the typed pair outside admission. HashMap publication then hashes
+        // only 32 bytes, even for caller-sized original operation keys. Typed JSON
+        // also prevents newline/None/empty-key concatenation ambiguities.
+        let ownership_key = crate::policy::canonical_json(&serde_json::json!({
+            "operation_key": prepared.request.idempotency_key,
+            "effect_key": effect_key,
+        }));
+        let key: [u8; 32] = Sha256::digest(ownership_key.as_bytes()).into();
         let candidate = Arc::new(NativeEffectState {
             request: request.clone(),
             operation_id: prepared.request.operation_id.clone(),
@@ -137,6 +137,32 @@ mod tests {
             idempotency_key: Some("run/native-close".into()),
             ..InvokeRequest::new("host.document.close", json!({}))
         }
+    }
+
+    #[test]
+    fn native_ownership_hashes_bounded_typed_keys_before_admission() {
+        let mut session = Session::new("Typed issuance ownership");
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let mut first = request(&session);
+        first.idempotency_key = Some("A\nB".into());
+        let first = session.prepare_native_effect(&control, first, "C").unwrap();
+        let mut second = request(&session);
+        second.idempotency_key = Some("A".into());
+        let second = session
+            .prepare_native_effect(&control, second, "B\nC")
+            .unwrap();
+        let mut large = request(&session);
+        large.idempotency_key = Some("large native operation key".repeat(64 * 1024));
+        let large = session
+            .prepare_native_effect(&control, large, "large")
+            .unwrap();
+        assert_eq!(control.state.native_effects.lock().unwrap().len(), 3);
+        assert_eq!(first.claim(), NativeEffectAdmission::Issued);
+        assert_eq!(second.claim(), NativeEffectAdmission::Issued);
+        assert!(control.stop());
+        assert_eq!(large.claim(), NativeEffectAdmission::Stopped);
     }
 
     #[derive(Debug)]

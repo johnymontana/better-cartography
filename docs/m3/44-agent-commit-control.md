@@ -122,8 +122,9 @@ completion remains authoritative.
 On tested foundation `2a7c778a`, after rebasing onto CI12, with immutable cache seeding,
 `CARGO_INCREMENTAL=0`, and `CARTO_REQUIRE_GPU=1` for engine checks:
 
-- Full workspace `cargo test --workspace` passes: aggregate **1,778 passed,
-  zero failures, eight existing ignored tests** (`/tmp/m3-44-workspace-tests.log`).
+- Full workspace `cargo test --workspace` passes: **1,777 top-level tests plus
+  one isolated child test**, zero failures, eight existing ignored tests
+  (`/tmp/m3-44-workspace-tests.log`). Earlier aggregate 1,778 included that child.
 - Strict workspace Clippy and formatting pass (`/tmp/m3-44-workspace-clippy.log`).
 - Core passes **172 tests** (`/tmp/m3-44-core-clock-full.log`). This includes
   authoritative Apply/Undo/Redo/external clocks before event drain and actual
@@ -168,7 +169,18 @@ control, retained because the final admission behavior is unchanged:
   stopped-run cleanup preserves later leases and independent native UI scopes.
   Four Session and one public FFI regressions are drafted for actual event rules,
   final-mint Stop, overlapping runs, and same-UUID reload/Save As. These changes
-  await checks; no new validation result is claimed yet. No events are synthesized.
+  pass in the subsequent workspace receipt: **1,783 top-level tests plus one
+  isolated child**, zero failures/eight ignored
+  (`/tmp/m3-44-trusted-jobs-workspace.log`). Strict workspace Clippy passes
+  (`/tmp/m3-44-trusted-jobs-clippy.log`). No events are synthesized.
+- Final metadata audit also prepares History labels, operation IDs, change-sets,
+  layer-revision map and vector growth before admission, returning displaced map
+  owners afterward. A core regression proves existing buffer/node identity for
+  megabyte strings and 4,096 changed layers; all **173 core tests** pass
+  (`/tmp/m3-44-prepared-core-tests.log`). Native ownership now hashes a typed pair
+  off the gate and inserts only its fixed 32-byte digest, avoiding caller-sized
+  hashing and newline ambiguity. Final workspace Clippy passes
+  (`/tmp/m3-44-prepared-clippy.log`); the full workspace repeat is still pending.
 - Regenerated bindings, Swift callback/binding tests and exact-train local CI remain
   required. Two Swift admission-abort/FIFO/late-wrong-registry tests are drafted.
 - #329 must acquire and use the actual control through its per-run host binding.

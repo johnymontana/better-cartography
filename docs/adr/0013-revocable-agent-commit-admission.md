@@ -42,6 +42,9 @@ the old run's unused leases, including after Stop.
 Preparation, Command.apply/revert, SQL, native I/O, callbacks and displaced-owner
 destruction occur outside admission. History acquires the final permit only to
 publish prepared state, revision, undo/history and committed-event metadata.
+History prepares caller-sized labels, operation identifiers, change-sets, next
+layer-revision metadata and destination vector capacity before admission. Its
+final section moves that metadata and returns the displaced map for later Drop.
 Stop before publication compensates the applied commands and restores Undo/Redo
 stacks without a commit. Failed compensation reports actual integrity effects and
 revision. Prepared database/DataLink pointer publication uses that same final
@@ -62,7 +65,9 @@ the prepared records/events into reserved containers and changes bounded state.
 Native effects prepare an opaque one-use issuance proof off MainActor, bound to
 the normalized request, document incarnation, actual revision and host subeffect
 key. MainActor claims only small run/clock locks immediately before AppKit
-issuance. The authoritative clock advances at final History publication, including
+issuance. The typed operation/subeffect ownership key is hashed off the gate;
+publication hashes only a fixed 32-byte digest, regardless of caller key size.
+The authoritative clock advances at final History publication, including
 Undo/Redo and external changes; commandless state publication advances its
 generation without inventing a project revision. Delayed observers cannot revive
 an old proof. Claim is the issuance linearization point. Actual engine New/Open/

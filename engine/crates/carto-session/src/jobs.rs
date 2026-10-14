@@ -1020,11 +1020,6 @@ impl JobRegistry {
             let hook = entry.on_cancel.clone();
             match entry.record.state {
                 JobState::Queued => {
-                    // Caller-sized strings and both event targets are copied
-                    // while Table is held, before acquiring the Stop permit.
-                    let mut running = entry.record.clone();
-                    running.state = JobState::Running;
-                    let event = table.prepare_job_event(running);
                     table.update(&id, |r| {
                         r.cancel_requested = true;
                         r.state = JobState::Cancelled;
@@ -1584,6 +1579,11 @@ impl JobHandle {
                     }
                 },
                 JobState::Queued => {
+                    // Caller-sized strings and both event targets are copied
+                    // while Table is held, before acquiring the Stop permit.
+                    let mut running = entry.record.clone();
+                    running.state = JobState::Running;
+                    let event = table.prepare_job_event(running);
                     let mut permit = match self
                         .agent_control
                         .as_ref()
