@@ -619,8 +619,19 @@ the app's resource coordinator (CartoAgent `Coordination/`), the single policy o
 - Mirrored terrain renders never pass through `admit`: `reconcile_terrain_jobs` inserts
   them without it, and the render controller's own `WaitingForCapacity`/`capacity_epoch`
   scheduling and `process_terrain_budget` ledger (engine-internal, unchanged) decide when
-  they run. The coordinator sees them as job events (`kind: terrain_render`) and cancels
-  them only through `Engine.cancel_job`.
+  they run. The coordinator only records them as live jobs (`kind: terrain_render`): no
+  rule holds, refuses or cancels one, and nothing reserves `.terrainRender` or `.kvCache`
+  yet. The reservation interface exists; its declaring call sites belong to #329 (KV cache
+  per generation) and M6 #70 (renderer, terrain and database budgets). A caller that must
+  stop a render uses `EngineJobBridge.cancel(jobID:)` (`Engine.cancel_job`).
+- A held job is never out of reach of its Cancel: the UI's cancels are not the
+  registry's, so the held runner polls its own one while it waits
+  (`JobHandle::start_unless_cancelled`, every 5 ms, without the registry lock) and a
+  `true` cancels the queued job through the registry. The probe is the new
+  `ExportListener.cancel_requested()` for SVG/raster exports (`run_registered_unless_cancelled`)
+  and the `TerrainReadControl` token for map exports (`MapExportControl.cancel`) and
+  terrain imports (`TerrainOperationControl.cancel`). `release_job` answers `false` for a
+  job cancelled while held.
 - Policy (Swift `AdmissionDecider`): critical pressure refuses every job; warning pressure
   holds an export or import while another runs; otherwise admit. The coordinator releases
   held jobs (`release_job`) when the running export or import ends (one at a time at

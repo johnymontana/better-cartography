@@ -66,9 +66,59 @@ plus declared reservations; one coordinator per process (the debug probe excepte
 bridge per `Engine`.
 
 Facts recorded for the PR text: mirrored terrain renders are inserted by
-`reconcile_terrain_jobs` without `admit`, so the admission hook never sees them; the
-coordinator observes them and cancels them through `Engine.cancelJob`. The engine's
-`process_terrain_budget` (512 MiB) is not FFI-exposed; it is profile data only.
+`reconcile_terrain_jobs` without `admit`, so the admission hook never sees them. The
+coordinator only records them as live jobs: no rule holds, refuses or cancels a terrain
+render, and nothing in the app calls `reserve` yet. The reservation kinds (`.kvCache`,
+`.preview`, `.export`, `.importData`, `.terrainRender`) and the ledger are the interface;
+their declaring call sites belong to #329 (a `.kvCache` reservation per generation) and M6
+#70 (renderer, terrain and database budgets). `EngineJobBridge.cancel(jobID:)` is a
+passthrough to `Engine.cancelJob` for those callers. The engine's `process_terrain_budget`
+(512 MiB) is not FFI-exposed; it is profile data only.
+
+## Review fixes (PR #561, attempt 1)
+
+- Cancel of a held job (finding 1): `JobHandle::start_unless_cancelled(&dyn Fn() -> bool)`
+  (carto-session) polls the runner's own cancel every `HELD_CANCEL_POLL` (5 ms), without the
+  registry lock, while admission holds the job, and cancels the queued job through the
+  registry when it reports true. SVG/raster exports poll the new
+  `ExportListener.cancel_requested()` (`run_registered_unless_cancelled`; Swift
+  `ExportProgressRelay.cancelRequested()` returns its Cancel flag); map exports
+  (`MapExportCapture::prepare`) and terrain imports (`TerrainImportSnapshot::prepare`) poll
+  their `TerrainReadControl` token, which `MapExportControl.cancel` and
+  `TerrainOperationControl.cancel` set. `JobRegistry::release` answers false for a job
+  cancelled while held. Tests: `carto-ffi` `a_held_export_is_cancelled_through_its_listener`,
+  `a_held_map_export_is_cancelled_through_its_control`; app
+  `HeldExportCancelTests.heldExportIsCancelledByTheSheetsRelay` (the sheet's relay, with a
+  Swift admission hook that holds).
+- `acquireModel` reads the provider again inside the gate; `register` installs the new
+  provider as soon as it enters the gate (finding 2). A resident model loaded from a
+  replaced provider is never leased.
+- The bridge records every Admit and Hold answer in one FIFO and consumes it on the first
+  `queued` event of each new export/import id; a stale head is dropped when a later entry
+  matches, and the FIFO is bounded at 64 (findings 3, 10).
+- The init-time `events` stream keeps the newest 256 events (`eventsBufferLimit`) (finding 4).
+- `evict` refuses up front, before revoking or cancelling anything, when a running
+  generation is as important as the request; once committed, a timeout keeps the
+  cancellation, as `ResourceRefusal` now documents (findings 5, 8).
+- `register`, `unload(reference:)` and the `.unloadModel` choice wait for cancelled
+  generations outside the gate (`retire`); acquisitions of that role are refused with
+  `.waitForGeneration` meanwhile; other roles, visible-UI work and the pressure handler are
+  not queued behind it (finding 6).
+- Terrain/render wording corrected here, in ADR 0012's #325 block and in the coordinator's
+  doc comments (finding 7). Thermal: not an input; filed as #562 (finding 9).
+- Tests: `ResourceCoordinatorRaceTests` (8): an acquisition queued behind `register` loads the
+  new provider; `register`'s held wait never re-leases the old model and leaves the gate
+  free; removal unload does not block visible UI; an eviction that cannot succeed changes
+  nothing; a committed eviction that times out keeps its cancellation; the unread events
+  stream is bounded; an admitted and a held job with identical labels; a stale hold does not
+  wedge later ones.
+
+Verification of the fixes (Apple M3 Max, 64 GB, macOS 27.0.1, Xcode 27.0): `cargo fmt --all
+--check`, `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo test
+--workspace` all suites ok (`carto-ffi` `jobs::tests` 9 passed); CLI smoke new/add/render/
+export on Natural Earth 110m (PNG looked at); `make bindings`, `make app` BUILD SUCCEEDED,
+`make app-test` TEST SUCCEEDED three consecutive runs (138 app tests, 177 CartoAgent tests);
+`scripts/check-agent-local-only.sh` ok.
 
 ## Verification (this Mac: Apple M3 Max, 64 GB, macOS 27.0.1, Xcode 27.0)
 
@@ -137,6 +187,12 @@ probe observations, not #509 measurements, and are not recorded as such.
    it at once).
 5. Close the document: no crash; a new export in another document still runs (the closed
    document's bridge is detached).
+6. Held-export cancel: run `sudo memory_pressure -l warning` in a terminal. In document A,
+   File › Export…, PNG, a large size (e.g. 20000 px wide), Export, choose a file. While it
+   writes strips, open document B, File › Export…, PNG, Export, choose another file: B shows
+   "Writing the export…"/"Rendering…" but does not progress (held). Press Cancel in B: B
+   returns to the options at once with a cancelled message and writes no file; A finishes.
+   Repeat B with a terrain map (bounded export) and with Terrain › Import while A runs.
 
 ## Deferred (not done here, by scope or because it needs hardware/people)
 
@@ -149,6 +205,13 @@ probe observations, not #509 measurements, and are not recorded as such.
 - The in-app MLX load/unload under real system pressure (step 3 above) and the manual
   canvas-responsiveness check during a terrain render while the text model loads (step 4):
   human steps, not run here.
+- Remaining #325 bullets, mapped: Task 6's retained user goal and explicit resume are
+  #329's (the runner keeps the goal and offers `.retry`/`resolve`); thermal handling is #562;
+  graceful OOM/model-unavailable handling and stored, profile-specific budgets shipped here
+  (refusals with local `RecoveryChoice`s, `ResourceProfileStore`). Acceptance: the stress run
+  with terrain processing and canvas responsiveness, the 16 GB evidence or recorded unmet
+  gate, and the benchmark report are #509's (with Tasks 3–5); "memory failure has actionable
+  local recovery and no cloud fallback" is met here for pressure, budget and load failures.
 - Rendering the events (reload notice, recovery choices) is the chat UI's (#45/#507) and
   the runner's (#329); renderer and database budgets are M6 #70's, extending this
   coordinator.
