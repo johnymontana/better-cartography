@@ -41,8 +41,9 @@ orchestrator folds into `docs/m3-status.md`: a `### #42 install evidence` sectio
   3. It clones files the store already holds at the right hash into staging, so a
      repair or update fetches only what is missing or wrong.
   4. It fetches the rest into staging.
-  5. It checks the size and streams a SHA-256 over every file. A mismatch deletes only
-     that partial file.
+  5. It checks the size and streams a SHA-256 over every file. A mismatch deletes
+     that partial file and the transport's cached copy of it (`ModelTransport.discard`),
+     so a retry fetches fresh bytes.
   6. It renames the blobs into place, then moves the snapshot live with one `rename`
      (`RENAME_SWAP` when that commit's directory already exists).
   7. It writes the record, then `refs/main`, then drops blobs that no snapshot links to.
@@ -50,8 +51,16 @@ orchestrator folds into `docs/m3-status.md`: a `### #42 install evidence` sectio
   An older verified commit is never touched and stays installed.
 - **Transports**:
   - `HubTransport` downloads from Hugging Face at the pinned commit only, through
-    `HubClient.downloadFile`. Its `HubCache` lives inside the entry's staging directory,
-    so Hugging Face's `.incomplete` file and Range requests handle resume.
+    `HubClient.downloadFile`. The client is built with the fixed host
+    `https://huggingface.co` and no bearer token, so `HF_ENDPOINT`, `HF_TOKEN` and the
+    saved token file are ignored. Its `HubCache` lives inside the entry's staging
+    directory. Resume over the network relies on Hugging Face's `.incomplete` file and
+    Range requests. **That path has not been exercised:** the resume tests use
+    `FakeTransport`, and each real-network run below was one uninterrupted download
+    per model. An interrupted real download is a #503 native check. On a size or hash
+    mismatch, `discard` removes the cache's snapshot link and blob for that file; without
+    this, `downloadFile`'s cached fast path would replay the same bad bytes on every
+    retry.
   - `DirectoryTransport` reads from offline bundles.
   - `Testing/FakeTransport` is for tests.
 - **Offline bundles** (`OfflineBundleImporter`). A bundle is `model-bundle.json` plus
@@ -62,7 +71,20 @@ orchestrator folds into `docs/m3-status.md`: a `### #42 install evidence` sectio
   `importBundle`, `verify` (re-hashes, writes or withdraws the record, never deletes
   files), `deletionImpact`/`remove` (unloads the active model first and leaves
   `profile.json` as it was), `profile`, `setProfile(id:)` (every MLX reference must be
-  verified at its pinned commit) and `providers`.
+  verified at its pinned commit) and `providers`. One install, import or removal per
+  entry runs at a time. Hub installs and bundle imports share the installer's
+  `running` table (`ModelInstaller.install(_:consent:transport:)`). `remove` reserves
+  the entry before it awaits `unload`, so an install or import that reaches the actor
+  during that await is refused with `.busy`.
+- **Error wording.** `InstallError` is a `LocalizedError`. Its `errorDescription` says
+  what went wrong and what to do, for example "Not enough disk space: free 1.2 GB
+  more …" or "model.safetensors is corrupt … install again". #503 and the #502 tool
+  results should show this text rather than write their own.
+- **Consent and source.** `InstallConsent` binds the entry, commit and size. It has no
+  source field, because the call fixes the source: `install` only downloads from
+  Hugging Face at the pinned commit (fixed host), and `importBundle` copies from the
+  bundle directory the user picks in the same step that grants consent. Every file is
+  checked against the catalog's SHA-256 whichever source it came from.
 - **Probe**. `-AgentProbePrepare YES` now installs through `ModelFetch` →
   `ModelManagement.install` with `InstallConsent.probe`. It logs `install.download`,
   `install.verify`, `install.installed` and an `install.state` line per model.
@@ -80,7 +102,9 @@ orchestrator folds into `docs/m3-status.md`: a `### #42 install evidence` sectio
 - **Guard** (`scripts/check-agent-local-only.sh`). `Catalog/` is now scanned. Only
   `Install/ModelFetch.swift` must be `#if DEBUG`. Naming `ModelInstaller`,
   `ModelManagement`, `OfflineBundleImporter` or `HubTransport` in Providers/,
-  Conversation/, Store/, Catalog/ or Testing/ is an error. ADR 0004 is amended to match.
+  Conversation/, Store/, Catalog/ or Testing/ is an error. Install/ may download, but it
+  gets a second scan for the cloud-model spellings (`PrivateCloudCompute`,
+  `privateCloudCompute`, `Anthropic`/`anthropic`). ADR 0004 is amended to match.
 
 ## Verification (this Mac: Apple M3 Max, 64 GB, macOS 27.0.1, Xcode 27.0)
 
@@ -91,6 +115,9 @@ orchestrator folds into `docs/m3-status.md`: a `### #42 install evidence` sectio
 | `scripts/model-catalog/pin.py --check` | `model catalog: matches receipts` |
 | `make bindings && make app` | `BUILD SUCCEEDED`; the catalog resource is in the app bundle |
 | `xcodebuild … test` (`make app-test`) | `TEST SUCCEEDED`. App suite: 124 tests; CartoAgent suite: 68 tests (21 new: ModelInstallerTests 9, ModelManagementTests 8 including offline bundles, ProfileStoreTests 2, ModelCatalogTests 5) |
+| Review fixes, round 1: `make app-test` | `TEST SUCCEEDED`. App suite 124 tests; CartoAgent suite 72 tests. The 4 new tests: a removal whose `unload` starts a Hub install and a bundle import of the same entry (both refused with `.busy`); a Hub install and an import of one entry never running together; a corrupt cached file discarded so the retry succeeds; the error wording |
+| Review fixes, round 1: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` | clean, clean, 1 374 passed / 0 failed (no engine change in this round) |
+| Review fixes, round 1: `python3 -m unittest scripts/tests/test_agent_local_only.py`, `scripts/check-agent-local-only.sh` | 21 tests OK (new: cloud-model spellings planted in Install/ fail); `agent local-only guard: ok` |
 | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` | clean |
 | `cargo test -p carto-session -p carto-ffi -p carto-cli -- capabilit` | ok |
 | `cargo run -p carto-session --example capabilities -- --check` | 185 operations: implemented 0, pending-adapter 156, host-only 22, unavailable 7 |
@@ -136,6 +163,8 @@ took 949 s in total, the denied relaunch 35 s.
 - Profile recommendation, the 16 GB hardware run and RAM estimates belong to
   #509/#325/#48. `recommended` stays false and `ram_estimate_bytes` is null.
 - Agent tool exposure of the five pending rows belongs to #502.
+- An interrupted real Hugging Face download that resumes (as opposed to the
+  `FakeTransport` resume test) has not been run. It belongs to #503's native checks.
 - Measured capabilities in the catalog are not recorded until #509 measures them.
 - #42's Task 3 (UI) and Task 6 (offline recipe/DMG) are #503's, per the 2026-10-13
   amendment.
@@ -153,8 +182,13 @@ took 949 s in total, the denied relaunch 35 s.
   `ModelInstaller.progress(entryID:)`, `ModelProfile.references`, and
   `LocalModelStore.writeInstallRecord`, `.removeInstallRecord`, `.stagedBytes`,
   `.snapshotDirectory` and `.stagingDirectory(repo:commit:)`.
-- A second install of an entry that is already installing fails at once with
-  `.transport("an install of … is already running")`.
+- `InstallError` also has `busy(entryID:)`. A second install, import or removal of an
+  entry that is already being installed or removed fails at once with it: as a thrown
+  error from `ModelManagement`, or as the stream's `.failed` from `ModelInstaller`.
+- `ModelInstaller.install` takes an optional `transport:`. Bundle imports pass
+  `DirectoryTransport` there instead of building a second installer.
+- `ModelTransport` has a `discard(_:of:)` requirement. A default no-op covers
+  transports with no cache of their own.
 - `licence.files` is `["README.md"]` because neither repo ships a LICENSE.
 - The `model.weights.import` arguments are `path` and `repo`.
 - In `capabilities/tests.rs`, besides the second root in `app_surface()` and one fixture
@@ -176,3 +210,8 @@ There is no UI yet (#503). The check is the probe:
    `sandbox-exec -p '(version 1)(allow default)(deny network*)'`. Expect `network.loopback`
    `networkDenied: true`, both MLX models `provider.load` ok, and `generation.text` ok.
 5. Delete `/tmp/m42`.
+6. Optional resume check, not run yet: start step 2 against a fresh `/tmp/m42r` and
+   quit the app during the 3 GB vision download. Run it again. Expect `install.installed` and
+   `install.state` `verified`. The vision model's `install.download` should take
+   clearly less time than its 531 s full download, which shows the transfer resumed. Delete
+   `/tmp/m42r`.
