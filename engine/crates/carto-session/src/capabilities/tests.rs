@@ -1278,3 +1278,59 @@ fn raster_export_bits_is_an_integer() {
         "{problems:?}"
     );
 }
+
+// #636: immutable compiled metadata is shared; document/test-owned JSON is not.
+#[test]
+fn manifest_metadata_cache_preserves_exact_json_and_owned_value_isolation() {
+    let expected = serde_json::to_value(document()).unwrap();
+    assert_eq!(to_json(), expected);
+    assert_eq!(to_json_text(), expected.to_string());
+    let mut owned = to_json();
+    owned["operations"][0]["summary"] = serde_json::json!("changed by one reader");
+    owned["units"] = serde_json::Value::Null;
+    assert_eq!(to_json(), expected);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(to_json_text()).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn manifest_metadata_cache_initializes_once_for_concurrent_cold_and_warm_readers() {
+    use std::sync::{Arc, Barrier};
+    let cache = Arc::new(ManifestCache::new());
+    assert!(cache.value.get().is_none() && cache.text.get().is_none());
+    let barrier = Arc::new(Barrier::new(8));
+    let threads: Vec<_> = (0..8)
+        .map(|_| {
+            let cache = cache.clone();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                (
+                    cache.text().as_ptr() as usize,
+                    cache.value() as *const serde_json::Value as usize,
+                )
+            })
+        })
+        .collect();
+    let identities: Vec<_> = threads
+        .into_iter()
+        .map(|thread| thread.join().unwrap())
+        .collect();
+    assert!(identities.iter().all(|identity| *identity == identities[0]));
+    assert!(cache.value.get().is_some() && cache.text.get().is_some());
+    let started = std::time::Instant::now();
+    for _ in 0..10_000 {
+        assert_eq!(cache.text().as_ptr() as usize, identities[0].0);
+        assert_eq!(
+            cache.value() as *const serde_json::Value as usize,
+            identities[0].1
+        );
+    }
+    eprintln!(
+        "manifest metadata: 10,000 warm reads reuse one JSON/text allocation in {:?}",
+        started.elapsed()
+    );
+    assert_eq!(cache.value(), &serde_json::to_value(document()).unwrap());
+}
