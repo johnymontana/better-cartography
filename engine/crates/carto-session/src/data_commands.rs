@@ -104,6 +104,17 @@ fn restore(table: &str, column: &str, backup: &str) -> String {
     )
 }
 
+/// Restore values while retaining an immutable snapshot for another
+/// compensation or redo (#595).
+fn restore_retained(table: &str, column: &str, snapshot: &str) -> String {
+    format!(
+        "UPDATE {t} SET {c} = b.v FROM {b} AS b WHERE {t}.rowid = b.__fid;\n",
+        b = quote_ident(snapshot),
+        c = quote_ident(column),
+        t = quote_ident(table),
+    )
+}
+
 /// The statement that sets `column` of every row of `table` to `expr`,
 /// which [`Database::check_column_expr`] has checked.
 fn compute(table: &str, column: &str, expr: &str) -> String {
@@ -230,6 +241,115 @@ impl Command for SetColumn {
 impl Drop for SetColumn {
     fn drop(&mut self) {
         drop_backup(&self.link, &self.backup);
+    }
+}
+
+/// A change-set's old column values, independently owned from History's
+/// SetColumn backup. Eviction or session close drops the table. Its name
+/// uses the ordinary undo prefix so package-open crash cleanup finds it.
+#[derive(Debug)]
+pub(crate) struct ColumnSnapshot {
+    link: DataLink,
+    pub(crate) name: String,
+}
+
+impl ColumnSnapshot {
+    pub(crate) fn capture(link: DataLink, table: &str, column: &str) -> Result<Self, CommandError> {
+        let name = format!(
+            "{UNDO_TABLE_PREFIX}changeset_{}",
+            uuid::Uuid::new_v4().simple()
+        );
+        link.with(|db| db.execute_batch(&back_up(table, column, &name)))?;
+        Ok(Self { link, name })
+    }
+
+    pub(crate) fn restore_command(
+        &self,
+        layer: LayerId,
+        table: String,
+        column: String,
+    ) -> Box<dyn Command> {
+        Box::new(RestoreColumnSnapshot {
+            link: self.link.clone(),
+            layer,
+            table,
+            column,
+            original: Some(self.name.clone()),
+            retained: format!(
+                "{UNDO_TABLE_PREFIX}restore_{}",
+                uuid::Uuid::new_v4().simple()
+            ),
+            backup: format!("{UNDO_TABLE_PREFIX}{}", uuid::Uuid::new_v4().simple()),
+        })
+    }
+}
+
+impl Drop for ColumnSnapshot {
+    fn drop(&mut self) {
+        drop_backup(&self.link, &self.name);
+    }
+}
+
+/// A compensating restore owns both its Undo backup and a separate copy
+/// of the original values. Redo therefore survives eviction of the
+/// change-set ledger entry and its snapshot.
+#[derive(Debug)]
+struct RestoreColumnSnapshot {
+    link: DataLink,
+    layer: LayerId,
+    table: String,
+    column: String,
+    original: Option<String>,
+    retained: String,
+    backup: String,
+}
+
+impl Command for RestoreColumnSnapshot {
+    fn changes(&self) -> ChangeSet {
+        ChangeSet::layer(self.layer, ChangeFacet::Data)
+    }
+
+    fn label(&self) -> String {
+        format!("Restore column “{}”", self.column)
+    }
+
+    fn apply(&mut self, _: &mut Project) -> Result<(), CommandError> {
+        let copy = self.original.as_ref().map_or_else(String::new, |original| {
+            format!(
+                "CREATE TABLE {} AS SELECT * FROM {};\n",
+                quote_ident(&self.retained),
+                quote_ident(original),
+            )
+        });
+        let sql = copy
+            + &back_up(&self.table, &self.column, &self.backup)
+            + &restore_retained(&self.table, &self.column, &self.retained);
+        self.link.with(|db| {
+            check_target_type(db, &self.table, &self.column)?;
+            db.alter_table(&self.table, &sql)
+        })?;
+        self.original = None;
+        Ok(())
+    }
+
+    fn revert(&mut self, _: &mut Project) -> Result<(), CommandError> {
+        self.link.with(|db| {
+            db.alter_table(
+                &self.table,
+                &restore(&self.table, &self.column, &self.backup),
+            )
+        })
+    }
+
+    fn touches_data(&self) -> bool {
+        true
+    }
+}
+
+impl Drop for RestoreColumnSnapshot {
+    fn drop(&mut self) {
+        drop_backup(&self.link, &self.backup);
+        drop_backup(&self.link, &self.retained);
     }
 }
 

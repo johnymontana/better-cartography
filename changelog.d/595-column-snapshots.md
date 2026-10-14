@@ -1,0 +1,1 @@
+- Added: agents can recompute an existing column inside a prepared change-set and compensate it from retained old values. Manual edits to that column conflict; other columns are preserved. Snapshot cleanup on eviction/close keeps History Undo/Redo valid, and Save As retains compensation (#595).

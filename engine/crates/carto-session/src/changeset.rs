@@ -58,7 +58,7 @@
 //!
 //! The step vocabulary ([`STEP_ROWS`]) is the project-only rows backed by
 //! one `Command` each. Tree moves and grouping, CRS and terrain edits, and
-//! the data edits other than `data.column.add` and `data.join.apply` (#505)
+//! the data edits other than `data.column.add`, `data.column.set` and `data.join.apply`
 //! are refused at `begin` until their adapter issues (#326/#327) add a
 //! preparer here and the row to [`STEP_ROWS`]; the invoke handlers of
 //! these rows call the same `prepare_<name>` methods. A revert may also use
@@ -75,6 +75,7 @@ use crate::capabilities::{
     self,
     registry::{self, Arguments, Registry},
 };
+use crate::data_commands::ColumnSnapshot;
 use crate::invoke::{Outcome, ValidationProblem};
 use crate::{Bbox, Session, SessionError};
 
@@ -109,6 +110,7 @@ pub const STEP_ROWS: &[&str] = &[
     "label.layer_overrides.remove",
     "layer.style.set_patch",
     "data.column.add",
+    "data.column.set",
     "data.join.apply",
 ];
 
@@ -302,6 +304,11 @@ pub struct StepRecord {
     pub before: Value,
     /// The value there after the commit (or found after a failure).
     pub after: Option<Value>,
+    /// The session-owned snapshot of old column values for a committed
+    /// `data.column.set` (#595). It is retained until ledger eviction or
+    /// session close; clients cannot choose or mutate this table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column_snapshot: Option<String>,
     /// The step changes nothing (the value is already the one asked for).
     pub noop: bool,
 }
@@ -560,6 +567,7 @@ pub(crate) const STEP_PREPARERS: &[(&str, Preparer)] = &[
     ("label.layer_overrides.remove", prepare_label_layer_clear),
     ("layer.style.set_patch", prepare_style_patch),
     ("data.column.add", prepare_column_add),
+    ("data.column.set", prepare_column_set),
     ("data.join.apply", prepare_join),
 ];
 
@@ -930,6 +938,20 @@ fn prepare_column_add(s: &Session, a: &mut Arguments) -> Result<PreparedStep, Se
     prepared(s, target, column_path(&name), command)
 }
 
+fn prepare_column_set(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let name = a.str("name")?;
+    let expression = a.str("expression")?;
+    let target = StepTarget::Layer(layer_target(s, &id)?);
+    s.check_unlocked(s.existing_layer(&id)?)?;
+    if let Some(objection) = s.check_column_expr(&id, &expression)? {
+        return Err(a.refuse("expression", "format", objection));
+    }
+    let (_, column, _) = s.editable_column(&id, &name)?;
+    let command = s.prepare_set_column(&id, &column, &expression, Session::fresh_undo_table())?;
+    prepared(s, target, column_path(&column), command)
+}
+
 fn prepare_join(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
     let id = a.layer_id("layer_id")?;
     let path = a.local_path("path")?;
@@ -1293,6 +1315,8 @@ struct Entry {
     /// Each join's resolved destination names at `begin`; all other
     /// steps use the ordinary value identified by their path.
     columns: Vec<Option<Vec<String>>>,
+    /// Independently owned old values of committed column-set steps.
+    snapshots: Vec<Option<ColumnSnapshot>>,
 }
 
 impl Entry {
@@ -1572,6 +1596,7 @@ impl Session {
                 path: prepared.path,
                 before: prepared.before,
                 after: None,
+                column_snapshot: None,
                 noop: prepared.command.is_none(),
             });
             targets.push(prepared.target);
@@ -1606,12 +1631,14 @@ impl Session {
             diagnostic: None,
             observed_revision: revision,
         };
+        let snapshots = (0..record.steps.len()).map(|_| None).collect();
         self.changesets.insert(Entry {
             record: record.clone(),
             canonical,
             generation: self.changesets.generation,
             targets,
             columns,
+            snapshots,
         });
         Ok(record)
     }
@@ -1691,6 +1718,24 @@ impl Session {
         let label = self.changesets.entries[index].record.label.clone();
         let then = self.revision();
         let terrain = steps.iter().any(|s| s.operation.starts_with("terrain."));
+        // Capture only after every step has been prepared and every
+        // precondition passed. Begin creates no database table. These
+        // snapshots belong to the ledger rather than the History commands,
+        // whose own backup is consumed by ordinary Undo.
+        let mut column_snapshots: Vec<Option<ColumnSnapshot>> = Vec::new();
+        for step in &steps {
+            let snapshot = if step.operation == "data.column.set" && !step.noop {
+                let id = step.layer_id.as_deref().ok_or(SessionError::NoDatabase)?;
+                let name = step.arguments["name"].as_str().ok_or_else(|| {
+                    SessionError::Other("a prepared column-set has no column name".into())
+                })?;
+                let (table, column, _) = self.editable_column(id, name)?;
+                Some(ColumnSnapshot::capture(self.data_link()?, &table, &column)?)
+            } else {
+                None
+            };
+            column_snapshots.push(snapshot);
+        }
         let snapshots = self.join_snapshots();
         let result = self.run_change_set(label, operation_id.to_string(), commands);
         if terrain && self.revision() != then {
@@ -1699,12 +1744,19 @@ impl Session {
         if result.is_err() && self.revision() == then {
             // A rolled-back join snapshot is referenced by no History command.
             self.drop_join_snapshots_since(&snapshots);
+            // No effects survived: no record needs the old values.
+            column_snapshots
+                .iter_mut()
+                .for_each(|snapshot| *snapshot = None);
         }
         let after = self.values_after(index);
         let now = self.revision();
-        let record = &mut self.changesets.entries[index].record;
-        for (step, value) in record.steps.iter_mut().zip(after) {
+        let entry = &mut self.changesets.entries[index];
+        entry.snapshots = column_snapshots;
+        let record = &mut entry.record;
+        for ((step, value), snapshot) in record.steps.iter_mut().zip(after).zip(&entry.snapshots) {
             step.after = value;
+            step.column_snapshot = snapshot.as_ref().map(|snapshot| snapshot.name.clone());
         }
         record.observed_revision = now;
         Ok(match result {
@@ -1822,6 +1874,23 @@ impl Session {
         // removed once.
         let mut seen: Vec<(&str, Value)> = Vec::new();
         for i in to_revert {
+            if steps[i].operation == "data.column.set" {
+                let entry = &self.changesets.entries[index];
+                let snapshot = entry.snapshots[i].as_ref().ok_or_else(|| {
+                    SessionError::Other("the column-set has no retained snapshot".into())
+                })?;
+                let id = steps[i]
+                    .layer_id
+                    .as_deref()
+                    .ok_or(SessionError::NoDatabase)?;
+                let name = steps[i].arguments["name"].as_str().ok_or_else(|| {
+                    SessionError::Other("a prepared column-set has no column name".into())
+                })?;
+                let (table, column, _) = self.editable_column(id, name)?;
+                let command = snapshot.restore_command(Self::parse_id(id)?, table, column);
+                commands.push(self.changesets.wrap(operation_id, i, command));
+                continue;
+            }
             for (operation, arguments) in inverse(&steps[i]) {
                 if seen.iter().any(|(o, a)| *o == operation && *a == arguments) {
                     continue;
@@ -3588,6 +3657,7 @@ mod tests {
             path: "/terrain".into(),
             before: before.clone(),
             after: None,
+            column_snapshot: None,
             noop: false,
         });
         assert_eq!(inverses.len(), 1);
@@ -3963,30 +4033,22 @@ mod data_step_tests {
         assert_eq!(snapshots(&s), 0);
     }
 
-    /// `data.column.remove` (a staged destructive edit) and `data.column.set`
-    /// (its old values are a whole column) are no steps; a refused
-    /// expression and a lock are the step's.
+    /// `data.column.remove` stays a staged destructive edit, never a step;
+    /// a refused expression and a lock are the step's.
     #[test]
     fn data_steps_refuse_what_their_direct_calls_refuse() {
         let (mut s, _dir, layer) = session_with_layer();
-        for (operation, arguments) in [
-            (
+        let Err(ChangeSetError::Invalid(problems)) = s.begin_change_set(spec(
+            "op-no",
+            vec![(
                 "data.column.remove",
                 json!({"layer_id": layer, "name": "name"}),
-            ),
-            (
-                "data.column.set",
-                json!({"layer_id": layer, "name": "name", "expression": "'x'"}),
-            ),
-        ] {
-            let Err(ChangeSetError::Invalid(problems)) =
-                s.begin_change_set(spec("op-no", vec![(operation, arguments)]))
-            else {
-                panic!("{operation} was accepted as a step");
-            };
-            assert_eq!(problems[0].path, "/steps/0/operation");
-            assert_eq!(problems[0].code, "enum");
-        }
+            )],
+        )) else {
+            panic!("data.column.remove was accepted as a step");
+        };
+        assert_eq!(problems[0].path, "/steps/0/operation");
+        assert_eq!(problems[0].code, "enum");
         let Err(ChangeSetError::Invalid(problems)) = s.begin_change_set(spec(
             "op-sql",
             vec![(
@@ -4215,5 +4277,303 @@ mod data_step_tests {
         assert_eq!(snapshots(&s), 1, "undo keeps it");
         s.redo().unwrap();
         assert_eq!(columns(&s, &layer), ["geom", "name", "score", "twice"]);
+    }
+}
+
+#[cfg(test)]
+mod column_snapshot_tests {
+    use super::*;
+    use crate::capabilities::conformance::session_with_layer;
+
+    fn spec(operation_id: &str, layer: &str, expression: &str) -> ChangeSetSpec {
+        ChangeSetSpec {
+            operation_id: operation_id.into(),
+            label: "Update column".into(),
+            expected_revision: None,
+            reads: Vec::new(),
+            steps: vec![ChangeStep {
+                operation: "data.column.set".into(),
+                arguments: json!({"layer_id": layer, "name": "name", "expression": expression}),
+            }],
+        }
+    }
+
+    fn values(s: &Session) -> Vec<String> {
+        s.database()
+            .unwrap()
+            .query_json("SELECT rowid AS fid, name FROM square ORDER BY rowid")
+            .unwrap()
+    }
+
+    fn table_exists(s: &Session, name: &str) -> bool {
+        s.database()
+            .unwrap()
+            .list_tables()
+            .unwrap()
+            .iter()
+            .any(|table| table.name == name)
+    }
+
+    fn snapshots(s: &Session) -> usize {
+        s.database()
+            .unwrap()
+            .list_tables()
+            .unwrap()
+            .iter()
+            .filter(|table| table.name.starts_with("__carto_undo_changeset_"))
+            .count()
+    }
+
+    fn evict(s: &mut Session, layer: &str) {
+        for i in 0..LEDGER_CAPACITY {
+            let mut pending = spec(&format!("pending-{i}"), layer, "'pending'");
+            pending.steps = vec![ChangeStep {
+                operation: "layer.opacity.set".into(),
+                arguments: json!({"layer_id": layer, "opacity": 0.5}),
+            }];
+            s.begin_change_set(pending).unwrap();
+        }
+    }
+
+    #[test]
+    fn column_set_step_restores_exact_values_through_undo_and_redo() {
+        let (mut s, _dir, layer) = session_with_layer();
+        let before = values(&s);
+        let revision = s.revision();
+        let begun = s.begin_change_set(spec("set", &layer, "NULL")).unwrap();
+        assert_eq!(s.revision(), revision);
+        assert!(begun.steps[0].column_snapshot.is_none());
+        assert_eq!(snapshots(&s), 0, "begin writes no snapshot");
+        assert_eq!(begun.steps[0].path, "/columns/name");
+        let ChangeSetOutcome::Committed(record) = s.commit_change_set("set").unwrap() else {
+            panic!("not committed");
+        };
+        assert_eq!(s.revision(), revision + 1);
+        assert_eq!(s.undo_label(), Some("Update column"));
+        let snapshot = record.steps[0].column_snapshot.as_deref().unwrap();
+        assert!(table_exists(&s, snapshot));
+        let after = values(&s);
+        assert_ne!(before, after);
+        assert!(after[0].contains("null"));
+        s.undo().unwrap();
+        assert_eq!(values(&s), before);
+        assert!(
+            table_exists(&s, snapshot),
+            "History undo does not consume the ledger snapshot"
+        );
+        s.redo().unwrap();
+        assert_eq!(values(&s), after);
+        assert!(matches!(
+            s.revert_change_set("set").unwrap(),
+            ChangeSetOutcome::Committed(_)
+        ));
+        assert_eq!(values(&s), before);
+        s.undo().unwrap();
+        assert_eq!(values(&s), after);
+        s.redo().unwrap();
+        assert_eq!(values(&s), before);
+        s.undo().unwrap();
+        assert!(matches!(
+            s.revert_change_set("set").unwrap(),
+            ChangeSetOutcome::Committed(_)
+        ));
+        assert_eq!(values(&s), before);
+        assert!(table_exists(&s, snapshot));
+    }
+
+    #[test]
+    fn a_column_snapshot_restores_distinct_rows_and_original_null_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("square.geojson");
+        std::fs::write(&path, r#"{"type":"FeatureCollection","features":[
+            {"type":"Feature","properties":{"name":"first"},"geometry":{"type":"Point","coordinates":[0,0]}},
+            {"type":"Feature","properties":{"name":null},"geometry":{"type":"Point","coordinates":[1,0]}},
+            {"type":"Feature","properties":{"name":"third — café"},"geometry":{"type":"Point","coordinates":[2,0]}}
+        ]}"#).unwrap();
+        let mut s = Session::new("Column snapshots");
+        let layer = s.import_vector(&path, None).unwrap().id;
+        let before = values(&s);
+        assert_eq!(
+            before,
+            [
+                r#"{"fid":0,"name":"first"}"#,
+                r#"{"fid":1,"name":null}"#,
+                r#"{"fid":2,"name":"third — café"}"#,
+            ]
+        );
+        s.begin_change_set(spec("set-rows", &layer, "'replacement'"))
+            .unwrap();
+        s.commit_change_set("set-rows").unwrap();
+        let after = values(&s);
+        assert_eq!(after.len(), 3);
+        assert!(after.iter().all(|row| row.contains("replacement")));
+        assert!(matches!(
+            s.revert_change_set("set-rows").unwrap(),
+            ChangeSetOutcome::Committed(_)
+        ));
+        assert_eq!(
+            values(&s),
+            before,
+            "original null and distinct values retain their row ids"
+        );
+        s.undo().unwrap();
+        assert_eq!(values(&s), after);
+        s.redo().unwrap();
+        assert_eq!(values(&s), before);
+        s.undo().unwrap();
+        assert!(matches!(
+            s.revert_change_set("set-rows").unwrap(),
+            ChangeSetOutcome::Committed(_)
+        ));
+        assert_eq!(values(&s), before);
+    }
+
+    #[test]
+    fn column_set_revert_preserves_other_columns_and_refuses_manual_edits() {
+        let (mut s, _dir, layer) = session_with_layer();
+        let before = values(&s);
+        s.begin_change_set(spec("set", &layer, "'agent'")).unwrap();
+        s.commit_change_set("set").unwrap();
+        s.add_column(&layer, "mine", None, "42").unwrap();
+        s.set_column(&layer, "name", "'user'").unwrap();
+        let manual = values(&s);
+        let revision = s.revision();
+        let ChangeSetOutcome::Conflict(record) = s.revert_change_set("set").unwrap() else {
+            panic!("manual values were replaced");
+        };
+        assert_eq!(record.conflicts[0].kind, ConflictKind::ValueChanged);
+        assert_eq!(record.conflicts[0].path.as_deref(), Some("/columns/name"));
+        assert_eq!(s.revision(), revision);
+        assert_eq!(values(&s), manual);
+        s.undo().unwrap();
+        assert!(matches!(
+            s.revert_change_set("set").unwrap(),
+            ChangeSetOutcome::Committed(_)
+        ));
+        assert_eq!(values(&s), before);
+        assert_eq!(
+            s.database()
+                .unwrap()
+                .query_json("SELECT mine FROM square")
+                .unwrap(),
+            [r#"{"mine":42}"#]
+        );
+    }
+
+    #[test]
+    fn eviction_drops_the_ledger_snapshot_without_breaking_history() {
+        for compensated in [false, true] {
+            let (mut s, _dir, layer) = session_with_layer();
+            let before = values(&s);
+            s.begin_change_set(spec("set", &layer, "'agent'")).unwrap();
+            let record = s.commit_change_set("set").unwrap().record().clone();
+            let snapshot = record.steps[0].column_snapshot.as_ref().unwrap();
+            let after = values(&s);
+            if compensated {
+                s.revert_change_set("set").unwrap();
+            }
+            evict(&mut s, &layer);
+            assert!(s.change_set("set").is_none());
+            assert!(!table_exists(&s, snapshot));
+            assert_eq!(snapshots(&s), 0);
+            s.undo().unwrap();
+            assert_eq!(&values(&s), if compensated { &after } else { &before });
+            s.redo().unwrap();
+            assert_eq!(&values(&s), if compensated { &before } else { &after });
+        }
+    }
+
+    #[test]
+    fn column_snapshot_is_dropped_on_close_and_stale_package_open() {
+        let (mut s, dir, layer) = session_with_layer();
+        s.begin_change_set(spec("set", &layer, "'agent'")).unwrap();
+        let record = s.commit_change_set("set").unwrap().record().clone();
+        let snapshot = record.steps[0].column_snapshot.as_ref().unwrap();
+        let db = s.database().unwrap().try_clone().unwrap();
+        let package = dir.path().join("copy.bcarto");
+        s.save_package(&package).unwrap();
+        drop(s);
+        assert!(
+            !db.list_tables()
+                .unwrap()
+                .iter()
+                .any(|table| &table.name == snapshot)
+        );
+        let reopened = Session::open_package(&package).unwrap();
+        assert_eq!(snapshots(&reopened), 0);
+        assert!(reopened.change_sets().is_empty());
+        assert_eq!(values(&reopened), [r#"{"fid":0,"name":"agent"}"#]);
+    }
+
+    #[test]
+    fn save_as_keeps_the_column_snapshot_and_compensation_revertible() {
+        let (mut s, dir, layer) = session_with_layer();
+        let before = values(&s);
+        s.begin_change_set(spec("set", &layer, "'agent'")).unwrap();
+        s.commit_change_set("set").unwrap();
+        s.save_package(&dir.path().join("original.bcarto")).unwrap();
+        let copy = s.fork_document_identity();
+        let package = dir.path().join("copy.bcarto");
+        s.save_package(&package).unwrap();
+        assert_eq!(s.change_set("set").unwrap().document_id, copy.to_string());
+        assert!(matches!(
+            s.revert_change_set("set").unwrap(),
+            ChangeSetOutcome::Committed(_)
+        ));
+        assert_eq!(values(&s), before);
+        s.save_package(&package).unwrap();
+        assert_eq!(values(&Session::open_package(&package).unwrap()), before);
+    }
+
+    #[test]
+    fn rolled_back_column_sets_drop_the_snapshot_and_restore_the_values() {
+        let (mut s, _dir, layer) = session_with_layer();
+        let before = values(&s);
+        let mut set = spec("failed", &layer, "'agent'");
+        set.steps.push(ChangeStep {
+            operation: "layer.opacity.set".into(),
+            arguments: json!({"layer_id": layer, "opacity": 0.5}),
+        });
+        s.begin_change_set(set).unwrap();
+        s.inject_change_set_failure("failed", 1, FailWhen::Apply);
+        let revision = s.revision();
+        let ChangeSetOutcome::Failed(record) = s.commit_change_set("failed").unwrap() else {
+            panic!("not rolled back");
+        };
+        assert!(record.steps[0].column_snapshot.is_none());
+        assert_eq!(snapshots(&s), 0);
+        assert_eq!(s.revision(), revision);
+        assert_eq!(values(&s), before);
+    }
+
+    #[test]
+    fn column_set_steps_share_sql_lock_and_canonical_target_checks() {
+        let (mut s, _dir, layer) = session_with_layer();
+        let bad_sql = spec("sql", &layer, "1; SELECT 2");
+        let Err(ChangeSetError::Invalid(problems)) = s.begin_change_set(bad_sql.clone()) else {
+            panic!("SQL escape allowed");
+        };
+        assert_eq!(problems[0].path, "/steps/0/arguments/expression");
+        assert_eq!(problems[0].code, "format");
+        let mut duplicate = spec("duplicate", &layer, "'agent'");
+        let mut alias = duplicate.steps[0].clone();
+        alias.arguments["name"] = json!(" NAME ");
+        duplicate.steps.push(alias);
+        let Err(ChangeSetError::Invalid(problems)) = s.begin_change_set(duplicate) else {
+            panic!("same column written twice");
+        };
+        assert_eq!(problems[0].code, "duplicate_target");
+        s.begin_change_set(spec("locked-after", &layer, "'agent'"))
+            .unwrap();
+        s.set_layer_locked(&layer, true).unwrap();
+        assert!(matches!(
+            s.begin_change_set(bad_sql),
+            Err(ChangeSetError::Session(SessionError::Locked(_)))
+        ));
+        assert!(matches!(
+            s.commit_change_set("locked-after"),
+            Err(SessionError::Locked(_))
+        ));
+        assert_eq!(snapshots(&s), 0);
     }
 }
