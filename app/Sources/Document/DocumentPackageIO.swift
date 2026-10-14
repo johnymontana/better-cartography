@@ -31,11 +31,20 @@ enum DocumentPackageIO {
 /// succeeded. A failed, cancelled or abandoned Save As leaves the open
 /// document's identity as it was, so a later Save never writes a forked id
 /// into the original package.
+///
+/// Every decision is made from the save operation AppKit passes, never from
+/// state another operation could have changed (#520). The writer calls
+/// `unblockUserInteraction()`, so an autosave can start, write and finish
+/// while a Save As is still writing its copy: only Save As reads or changes
+/// the Save As state, Save To forks without remembering anything, and every
+/// other operation writes the engine's own identity. At most one Save As is
+/// in flight per document (its panel is modal to the document's window), so
+/// one slot for it is enough.
 final class DocumentIdentitySaves: Sendable {
     private struct State: Sendable {
-        /// Set as a save starts: its write is of a copy.
-        var writesCopy = false
-        /// Set as that copy is written by a Save As: adopted on success.
+        /// Set as a Save As starts: whether its write is of a copy.
+        var saveAsForks = false
+        /// Set as that copy is written: adopted when the Save As succeeds.
         var adoption: PreparedPackageContents?
     }
 
@@ -54,10 +63,12 @@ final class DocumentIdentitySaves: Sendable {
     }
 
     /// Call on the main actor as `save(to:ofType:for:completionHandler:)`
-    /// starts, before AppKit calls the writer.
+    /// starts, before AppKit calls the writer. Only a Save As changes the
+    /// state: Save To always forks, and the other operations never do.
     func willSave(_ operation: NSDocument.SaveOperationType, hasSavedLocation: Bool) {
-        let copy = Self.writesCopy(operation, hasSavedLocation: hasSavedLocation)
-        state.withLock { $0 = State(writesCopy: copy) }
+        guard operation == .saveAsOperation else { return }
+        let forks = Self.writesCopy(operation, hasSavedLocation: hasSavedLocation)
+        state.withLock { $0 = State(saveAsForks: forks) }
     }
 
     /// The contents `write(to:ofType:for:originalContentsURL:)` writes, on
@@ -66,22 +77,29 @@ final class DocumentIdentitySaves: Sendable {
     func contents(for operation: NSDocument.SaveOperationType,
                   engine: Engine) throws -> PreparedPackageContents {
         let contents = try engine.preparePackageWrite()
-        let copy = state.withLock { state in
-            defer { state.writesCopy = false }
-            return state.writesCopy
-        }
-        guard copy else { return contents }
-        let forked = try contents.withNewDocumentIdentity()
-        if operation == .saveAsOperation {
+        switch operation {
+        case .saveToOperation:
+            // The open document keeps its id; nothing to adopt.
+            return try contents.withNewDocumentIdentity()
+        case .saveAsOperation:
+            // Read, not consumed: `didSave(.saveAsOperation…)` clears it.
+            guard state.withLock({ $0.saveAsForks }) else { return contents }
+            let forked = try contents.withNewDocumentIdentity()
             state.withLock { $0.adoption = forked }
+            return forked
+        default:
+            // Save and every autosave write the engine's own identity.
+            return contents
         }
-        return forked
     }
 
-    /// Call when the save finished: a Save As that succeeded makes the
-    /// engine the copy it wrote. Returns whether the identity changed.
+    /// Call on the main actor when the save finished: a Save As that
+    /// succeeded makes the engine the copy it wrote. Any other operation
+    /// leaves the state, and the engine, alone. Returns whether the
+    /// identity changed.
     @discardableResult
-    func didSave(error: Error?, engine: Engine) -> Bool {
+    func didSave(_ operation: NSDocument.SaveOperationType, error: Error?, engine: Engine) -> Bool {
+        guard operation == .saveAsOperation else { return false }
         let adoption = state.withLock { state in
             defer { state = State() }
             return state.adoption
@@ -91,8 +109,17 @@ final class DocumentIdentitySaves: Sendable {
     }
 
     /// A duplicate is a copy: give its engine (the new document's, read
-    /// from the original's contents) its own identity.
-    static func didDuplicate(_ copy: Engine) {
+    /// from the contents AppKit wrote for it) its own identity, unless the
+    /// write already gave it one. `NSDocument.duplicate()` writes through
+    /// `write(to:…)` without `save(to:…)`, so the operation it passes
+    /// decides whether `contents(for:engine:)` forked; checking the ids
+    /// makes a duplicate fork exactly once either way, its parent always
+    /// the original's id (hostless tests record `.autosaveElsewhereOperation`
+    /// on macOS 27, which keeps the id). Returns whether it forked.
+    @discardableResult
+    static func didDuplicate(_ copy: Engine, of original: Engine) -> Bool {
+        guard copy.documentId() == original.documentId() else { return false }
         _ = copy.forkDocumentIdentity()
+        return true
     }
 }

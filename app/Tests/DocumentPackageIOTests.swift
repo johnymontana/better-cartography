@@ -1287,10 +1287,175 @@ struct DocumentPackageIOTests {
         defer { duplicate.close() }
         try duplicate.read(from: first, ofType: type)
         #expect(duplicate.engine.documentId() == original)
-        DocumentIdentitySaves.didDuplicate(duplicate.engine)
+        #expect(DocumentIdentitySaves.didDuplicate(duplicate.engine, of: document.engine))
         #expect(duplicate.engine.documentId() != original)
         #expect(duplicate.engine.parentDocumentId() == original)
         #expect(document.engine.documentId() == original)
+    }
+
+    // MARK: - Per-operation identity saves (#520)
+
+    /// The writer unblocks user interaction, so an autosave can start, write
+    /// and finish inside a Save As. Each decision follows its own operation:
+    /// the autosave writes the engine's identity and adopts nothing, and the
+    /// Save As still writes its fork and adopts it only when it succeeded.
+    /// "inside": the autosave starts after the Save As captured its copy;
+    /// "across": it starts before the Save As captures; "failed": as
+    /// "inside", but the Save As fails.
+    @Test(arguments: ["inside", "across", "failed"])
+    func identityStateIsPerOperation(ordering: String) throws {
+        let engine = Engine()
+        engine.newProject(name: "Per-operation identity")
+        let original = engine.documentId()
+        let saves = DocumentIdentitySaves()
+        let autosave = NSDocument.SaveOperationType.autosaveInPlaceOperation
+        let saveAs: PreparedPackageContents
+        let autosaved: PreparedPackageContents
+        saves.willSave(.saveAsOperation, hasSavedLocation: true)
+        if ordering == "across" {
+            saves.willSave(autosave, hasSavedLocation: true)
+            autosaved = try saves.contents(for: autosave, engine: engine)
+            saveAs = try saves.contents(for: .saveAsOperation, engine: engine)
+        } else {
+            saveAs = try saves.contents(for: .saveAsOperation, engine: engine)
+            saves.willSave(autosave, hasSavedLocation: true)
+            autosaved = try saves.contents(for: autosave, engine: engine)
+        }
+        #expect(autosaved.documentId() == original, "an autosave never writes a fork")
+        #expect(autosaved.parentDocumentId() == nil)
+        #expect(saveAs.documentId() != original, "an autosave never consumes the Save As fork")
+        #expect(saveAs.parentDocumentId() == original)
+        #expect(!saves.didSave(autosave, error: nil, engine: engine), "an autosave adopts nothing")
+        #expect(engine.documentId() == original)
+        let failed = ordering == "failed"
+        let adopted = saves.didSave(.saveAsOperation,
+                                    error: failed ? CocoaError(.fileWriteUnknown) : nil,
+                                    engine: engine)
+        if failed {
+            #expect(!adopted)
+            #expect(engine.documentId() == original)
+            #expect(engine.parentDocumentId() == nil)
+        } else {
+            #expect(adopted, "an autosave never clears the Save As adoption")
+            #expect(engine.documentId() == saveAs.documentId())
+            #expect(engine.parentDocumentId() == original)
+        }
+        // Nothing is left over for a later save to adopt or fork from.
+        let later = try saves.contents(for: .saveOperation, engine: engine)
+        #expect(later.documentId() == engine.documentId())
+        #expect(!saves.didSave(.saveOperation, error: nil, engine: engine))
+        #expect(!saves.didSave(.saveAsOperation, error: nil, engine: engine))
+    }
+
+    /// The same overlap through AppKit: an edit and an autosave while a Save
+    /// As to `copy` holds its writer. A and B never share an id.
+    @Test func anAutosaveDuringASaveAsLeavesTheOriginalAndTheCopyWithDifferentIds() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = directory.appendingPathComponent("first.bcarto")
+        let copy = directory.appendingPathComponent("copy.bcarto")
+        let document = PackageProbeDocument()
+        defer { document.close() }
+        document.fileType = type
+        let original = document.engine.documentId()
+        document.markDocumentNonUndoableChange()
+        try await save(document, to: first, operation: .saveOperation)
+        #expect(try identity(of: first) == Identity(id: original, parent: nil))
+
+        document.markDocumentNonUndoableChange()
+        document.probe.holdNextCapture()
+        defer { document.probe.releaseCapture() }
+        let saveAsResult = PackageSaveCompletionProbe()
+        document.save(to: copy, ofType: type, for: .saveAsOperation) { saveAsResult.complete($0) }
+        try await waitForCapture(document)
+        let callbacks = document.saveCallbacks
+        document.markDocumentNonUndoableChange()
+        let autosaveResult = PackageSaveCompletionProbe()
+        document.autosave(withImplicitCancellability: false) { autosaveResult.complete($0) }
+        // Give AppKit the chance to run the autosave mid-write.
+        try await Task.sleep(for: .milliseconds(200))
+        // saveCallbacks - callbacks == 1: AppKit ran the autosave's save(to:)
+        // while the Save As writer was held; 0: it queued the autosave behind
+        // the Save As. Only the identity invariant is asserted, either way;
+        // hostless on macOS 27.0.1 AppKit queued it (0).
+        let autosaveRanMidWrite = document.saveCallbacks - callbacks == 1
+        print("#520 autosave during Save As: save(to:) ran mid-write: \(autosaveRanMidWrite)")
+        document.probe.releaseCapture()
+        try await waitForCompletion(saveAsResult)
+        try await waitForCompletion(autosaveResult)
+        #expect(saveAsResult.error == nil)
+        #expect(autosaveResult.error == nil)
+        #expect(document.fileURL == copy)
+        let forked = document.engine.documentId()
+        #expect(forked != original)
+        #expect(document.engine.parentDocumentId() == original)
+        #expect(try identity(of: copy) == Identity(id: forked, parent: original))
+        #expect(try identity(of: first) == Identity(id: original, parent: nil))
+
+        document.markDocumentNonUndoableChange()
+        try await save(document, to: copy, operation: .saveOperation)
+        #expect(document.engine.documentId() == forked)
+        #expect(try identity(of: copy) == Identity(id: forked, parent: original))
+        #expect(try identity(of: first) == Identity(id: original, parent: nil))
+    }
+
+    /// NSDocument.duplicate() writes its copy without save(to:). Whichever
+    /// operation AppKit passes, the duplicate forks exactly once, from the
+    /// original's id. super.duplicate() fails hostless at document-controller
+    /// registration, so the written copy and the helper on both possible
+    /// shapes are tested here; the end-to-end Duplicate is a native check.
+    @Test func duplicateWritesExactlyOneFork() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = directory.appendingPathComponent("first.bcarto")
+        let exported = directory.appendingPathComponent("exported.bcarto")
+        let document = PackageProbeDocument()
+        defer { document.close() }
+        document.fileType = type
+        let original = document.engine.documentId()
+        document.markDocumentNonUndoableChange()
+        try await save(document, to: first, operation: .saveOperation)
+
+        document.probe.failAfterWriting = true
+        do {
+            _ = try document.duplicate()
+            Issue.record("Duplicate must reach the sentinel write failure")
+        } catch {
+            document.willNotPresentError(error)
+        }
+        document.probe.failAfterWriting = false
+        let operation = try #require(document.probe.lastOperation)
+        // Hostless on macOS 27.0.1 this is .autosaveElsewhereOperation (3):
+        // the copy keeps the original's id and didDuplicate forks it.
+        print("#520 NSDocument.duplicate() wrote with save operation \(operation.rawValue)")
+        let written = try identity(ofProject: Data(try #require(document.probe.lastProject).utf8))
+        #expect((written.id == original && written.parent == nil)
+                    || (written.id != original && written.parent == original),
+                "operation \(operation.rawValue) wrote \(written)")
+        #expect(document.engine.documentId() == original)
+
+        // A copy the write already forked (Save To) is not forked again.
+        try await save(document, to: exported, operation: .saveToOperation)
+        let forkedCopy = PackageProbeDocument()
+        defer { forkedCopy.close() }
+        try forkedCopy.read(from: exported, ofType: type)
+        #expect(!DocumentIdentitySaves.didDuplicate(forkedCopy.engine, of: document.engine))
+        #expect(forkedCopy.engine.documentId() != original)
+        #expect(forkedCopy.engine.parentDocumentId() == original)
+
+        // A copy written with the original's id forks once.
+        let sameCopy = PackageProbeDocument()
+        defer { sameCopy.close() }
+        try sameCopy.read(from: first, ofType: type)
+        #expect(DocumentIdentitySaves.didDuplicate(sameCopy.engine, of: document.engine))
+        #expect(sameCopy.engine.documentId() != original)
+        #expect(sameCopy.engine.parentDocumentId() == original)
+        #expect(!DocumentIdentitySaves.didDuplicate(sameCopy.engine, of: document.engine),
+                "a second call does not fork again")
+        #expect(sameCopy.engine.parentDocumentId() == original)
+
+        #expect(document.engine.documentId() == original)
+        #expect(document.engine.parentDocumentId() == nil)
     }
 
     private struct Identity: Equatable {
@@ -1299,7 +1464,10 @@ struct DocumentPackageIOTests {
     }
 
     private func identity(of package: URL) throws -> Identity {
-        let data = try Data(contentsOf: package.appendingPathComponent("project.json"))
+        try identity(ofProject: Data(contentsOf: package.appendingPathComponent("project.json")))
+    }
+
+    private func identity(ofProject data: Data) throws -> Identity {
         let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         return Identity(id: try #require(object["document_id"] as? String),
                         parent: object["parent_document_id"] as? String)
@@ -1544,6 +1712,12 @@ private final class PackageWriteProbe: @unchecked Sendable {
     var usedBackgroundReader: Bool { lock.withLock { backgroundRead } }
     func didRead() { lock.withLock { backgroundRead = !Thread.isMainThread } }
     var lastProject: String? { lock.withLock { project } }
+    private var operation: NSDocument.SaveOperationType?
+    /// The operation AppKit passed to the latest `write(to:…)`.
+    var lastOperation: NSDocument.SaveOperationType? { lock.withLock { operation } }
+    func willWrite(_ saveOperation: NSDocument.SaveOperationType) {
+        lock.withLock { operation = saveOperation }
+    }
     func didWrite(to url: URL) throws {
         let json = try String(contentsOf: url.appendingPathComponent("project.json"), encoding: .utf8)
         let shouldFail = lock.withLock {
@@ -1588,9 +1762,17 @@ private final class PackageProbeDocument: DraftAwareDocument {
         saveCallbacks += 1
         identitySaves.willSave(saveOperation, hasSavedLocation: fileURL != nil)
         super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
-            if let self { self.identitySaves.didSave(error: error, engine: self.engine) }
+            if let self { self.identitySaves.didSave(saveOperation, error: error, engine: self.engine) }
             completionHandler(error)
         }
+    }
+    /// MapDocument's Duplicate identity, through the same shared helper.
+    override func duplicate() throws -> NSDocument {
+        let copy = try super.duplicate()
+        if let copy = copy as? PackageProbeDocument {
+            DocumentIdentitySaves.didDuplicate(copy.engine, of: engine)
+        }
+        return copy
     }
     override func presentError(_ error: Error) -> Bool {
         presentedErrors += 1
@@ -1609,6 +1791,7 @@ private final class PackageProbeDocument: DraftAwareDocument {
     nonisolated override func write(to url: URL, ofType typeName: String,
                                     for saveOperation: NSDocument.SaveOperationType,
                                     originalContentsURL original: URL?) throws {
+        probe.willWrite(saveOperation)
         let contents = try identitySaves.contents(for: saveOperation, engine: engine)
         unblockUserInteraction()
         try probe.waitAfterCapture()
