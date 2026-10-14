@@ -100,6 +100,7 @@ pub(super) const ROWS: &[Capability] = &[
         bindings: Bindings {
             session: &[
                 "Session.snapshot_terrain_import",
+                "Session.snapshot_terrain_import_job",
                 "Session.commit_terrain_import",
                 "initial_pipeline",
                 "initial_preprocessing",
@@ -107,6 +108,7 @@ pub(super) const ROWS: &[Capability] = &[
             ffi: &[
                 "Engine.begin_terrain_import",
                 "TerrainImportOperation.prepare",
+                "TerrainImportOperation.job_id",
                 "PreparedTerrainImport.summary",
                 "Engine.commit_prepared_terrain",
             ],

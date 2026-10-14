@@ -57,6 +57,15 @@ const EXCLUDED: &[(&str, &str)] = &[
         "app start-up plumbing: points PROJ/GDAL at the bundle's resources before any \
          session exists, once, from main.swift; not a user operation",
     ),
+    (
+        "Session.set_job_admission",
+        "#325's resource coordinator installs its admission hook here; no user or agent \
+         operation",
+    ),
+    (
+        "Session.jobs",
+        "the registry handle FFI job objects capture to register when they run (#497)",
+    ),
 ];
 
 fn crate_dir() -> PathBuf {

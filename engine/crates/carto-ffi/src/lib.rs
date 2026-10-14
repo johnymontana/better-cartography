@@ -33,6 +33,8 @@ mod import_tests;
 mod style;
 mod table;
 pub use raster::*;
+mod jobs;
+pub use jobs::*;
 pub use style::*;
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -531,6 +533,8 @@ pub trait ExportListener: Send + Sync {
 #[derive(uniffi::Object)]
 pub struct SvgExportJob {
     job: carto_session::SvgExportJob,
+    /// The session's job registry, captured at prepare: `run` is a job.
+    jobs: std::sync::Arc<carto_session::JobRegistry>,
 }
 
 #[uniffi::export]
@@ -543,12 +547,7 @@ impl SvgExportJob {
         path: String,
         listener: Option<std::sync::Arc<dyn ExportListener>>,
     ) -> Result<SvgExport, EngineError> {
-        let mut progress = |p: carto_session::ExportProgress| {
-            listener
-                .as_ref()
-                .is_none_or(|l| l.progress(p.done_rows, p.total_rows))
-        };
-        Ok(self.job.run(Path::new(&path), &mut progress)?.into())
+        jobs::run_svg(&self.job, &self.jobs, path, listener)
     }
 }
 
@@ -558,6 +557,8 @@ impl SvgExportJob {
 #[derive(uniffi::Object)]
 pub struct RasterExportJob {
     job: carto_session::RasterExportJob,
+    /// The session's job registry, captured at prepare: `run` is a job.
+    jobs: std::sync::Arc<carto_session::JobRegistry>,
 }
 
 #[uniffi::export]
@@ -580,12 +581,7 @@ impl RasterExportJob {
         path: String,
         listener: Option<std::sync::Arc<dyn ExportListener>>,
     ) -> Result<RasterExport, EngineError> {
-        let mut progress = |p: carto_session::ExportProgress| {
-            listener
-                .as_ref()
-                .is_none_or(|l| l.progress(p.done_rows, p.total_rows))
-        };
-        Ok(self.job.run(Path::new(&path), &mut progress)?.into())
+        jobs::run_raster(&self.job, &self.jobs, path, listener)
     }
 }
 
@@ -635,6 +631,8 @@ pub struct Engine {
     observer: Mutex<Option<carto_session::SceneObserver>>,
     /// What `set_change_observer` set; kept across sessions like `observer`.
     change_observer: Mutex<Option<std::sync::Arc<dyn ChangeObserver>>>,
+    /// What `set_job_observer` set; kept across sessions like `observer`.
+    job_observer: Mutex<Option<std::sync::Arc<dyn JobObserver>>>,
     /// Change events not yet delivered, in commit order; see
     /// [`Engine::deliver_pending`].
     outbox: Mutex<Outbox>,
@@ -656,6 +654,9 @@ impl Engine {
     fn replace_session(&self, mut session: Session) {
         if let Ok(observer) = self.observer.lock() {
             session.set_scene_observer(observer.clone());
+        }
+        if let Ok(observer) = self.job_observer.lock() {
+            session.set_job_observer(jobs::relay(observer.clone()));
         }
         if let Ok(mut s) = self.session.lock() {
             // Revert reopens the same document: its revision moves on, with
@@ -803,6 +804,7 @@ impl Engine {
             session: Mutex::new(Session::new("Untitled Map")),
             observer: Mutex::new(None),
             change_observer: Mutex::new(None),
+            job_observer: Mutex::new(None),
             outbox: Mutex::new(Outbox::default()),
         })
     }
@@ -1077,7 +1079,10 @@ impl Engine {
             &options.into(),
             carto_session::SvgSceneSnapshot::prepare,
         )?;
-        Ok(std::sync::Arc::new(SvgExportJob { job }))
+        Ok(std::sync::Arc::new(SvgExportJob {
+            job,
+            jobs: self.job_registry(),
+        }))
     }
 
     /// Build the scene of a PNG or GeoTIFF export and return the job that
@@ -1090,7 +1095,10 @@ impl Engine {
         options: RasterExportOptions,
     ) -> Result<std::sync::Arc<RasterExportJob>, EngineError> {
         let job = self.with(|s| s.prepare_raster_export(&options.into()))?;
-        Ok(std::sync::Arc::new(RasterExportJob { job }))
+        Ok(std::sync::Arc::new(RasterExportJob {
+            job,
+            jobs: self.job_registry(),
+        }))
     }
 
     /// Draw the map at `extent` into a Metal texture, normally the current

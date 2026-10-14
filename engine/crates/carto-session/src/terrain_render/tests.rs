@@ -1238,3 +1238,125 @@ fn editor_cancel_is_retained_across_quality_only_replacement_and_pan() {
         assert_eq!(controller.statuses()[0].stage, TerrainRenderStage::Idle);
     });
 }
+
+/// Canvas terrain renders are mirrored as jobs (#497): one job per request,
+/// stage changes as events, a retry a new job, and cancel routed to this
+/// controller. Statuses are injected where only a running worker would
+/// produce them; the cancel goes through the real controller.
+#[test]
+fn terrain_render_statuses_are_mirrored_as_jobs_and_cancel_routes_to_the_controller() {
+    bounded(|| {
+        let (mut session, controller, _id) = setup(scheduler());
+        let real = controller.statuses()[0].clone();
+        let status = |stage, request: &str, windows: Option<u64>| TerrainRenderStatus {
+            stage,
+            request_id: request.to_string(),
+            statistics: windows.map(|executed_windows| {
+                let control = TerrainReadControl::new(1 << 20).unwrap();
+                let mut stats = super::warp::empty_stats(&control).unwrap();
+                stats.executed_windows = executed_windows;
+                stats
+            }),
+            ..real.clone()
+        };
+        // Idle is no job; a request first seen finished is none either.
+        session.mirror_terrain_jobs(&[status(TerrainRenderStage::Idle, "a", None)]);
+        session.mirror_terrain_jobs(&[status(TerrainRenderStage::Ready, "b", None)]);
+        assert!(session.jobs().list().is_empty());
+
+        let recorder = Arc::new(RecordingJobs::default());
+        session.set_job_observer(Some(recorder.clone()));
+        session.mirror_terrain_jobs(&[status(TerrainRenderStage::Queued, "c", None)]);
+        session.mirror_terrain_jobs(&[status(TerrainRenderStage::Queued, "c", None)]);
+        session.mirror_terrain_jobs(&[status(TerrainRenderStage::Executing, "c", Some(3))]);
+        session.mirror_terrain_jobs(&[status(TerrainRenderStage::Ready, "c", Some(9))]);
+        let records = session.jobs().list();
+        assert_eq!(records.len(), 1);
+        let job = &records[0];
+        assert_eq!(job.kind, crate::JobKind::TerrainRender);
+        assert_eq!(job.operation_id, None);
+        assert_eq!(job.label, "Terrain render terrain");
+        assert_eq!(job.state, crate::JobState::Completed);
+        assert_eq!(
+            job.progress,
+            Some(crate::JobProgress {
+                stage: "ready".into(),
+                done: 9,
+                total: None
+            })
+        );
+        let states: Vec<_> = recorder
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|e| e.job.state)
+            .collect();
+        assert_eq!(
+            states,
+            [
+                crate::JobState::Queued,
+                crate::JobState::Running,
+                crate::JobState::Completed
+            ],
+            "an unchanged status emits nothing"
+        );
+        // The same request running again (a retry) is a new job.
+        session.mirror_terrain_jobs(&[status(TerrainRenderStage::Queued, "c", None)]);
+        let records = session.jobs().list();
+        assert_eq!(records.len(), 2);
+        let retried = records
+            .iter()
+            .find(|r| !r.state.is_terminal())
+            .unwrap()
+            .clone();
+        assert_ne!(retried.id, job.id);
+        // Its request replaced by another: superseded, cancelled.
+        session.mirror_terrain_jobs(&[status(TerrainRenderStage::Preparing, "d", None)]);
+        let superseded = session.jobs().record(retried.id.as_str()).unwrap();
+        assert_eq!(superseded.state, crate::JobState::Cancelled);
+
+        // Cancel through the registry reaches this controller: mirror the
+        // controller's real request as running, then cancel the job.
+        session.mirror_terrain_jobs(&[status(
+            TerrainRenderStage::Executing,
+            &real.request_id,
+            None,
+        )]);
+        let live = session
+            .jobs()
+            .list()
+            .into_iter()
+            .find(|r| {
+                !r.state.is_terminal()
+                    && r.progress.as_ref().is_some_and(|p| p.stage == "executing")
+            })
+            .unwrap();
+        assert!(session.cancel_job(live.id.as_str()).unwrap());
+        assert_eq!(
+            controller.statuses()[0].stage,
+            TerrainRenderStage::Cancelled,
+            "the controller cancelled its request"
+        );
+        // The next reconcile (job_list) sees the cancelled status under the
+        // renamed request and ends the same job.
+        let ended = session
+            .job_list()
+            .into_iter()
+            .find(|r| r.id == live.id)
+            .unwrap();
+        assert_eq!(ended.state, crate::JobState::Cancelled);
+        assert!(ended.cancel_requested);
+        assert!(!session.can_undo());
+        // Cancel of the finished job is refused.
+        assert!(!session.cancel_job(live.id.as_str()).unwrap());
+    });
+}
+
+#[derive(Default)]
+struct RecordingJobs(Mutex<Vec<crate::JobEvent>>);
+impl crate::JobObserver for RecordingJobs {
+    fn job_event(&self, event: &crate::JobEvent) {
+        self.0.lock().unwrap().push(event.clone());
+    }
+}

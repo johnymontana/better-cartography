@@ -16,6 +16,8 @@ pub use control::MapExportControl;
 pub use layout::ExportLayout;
 pub use publication::{ExportCommitState, ExportPublication};
 pub use raster::MapExportResult;
+#[cfg(test)]
+pub(crate) use raster::{record_outcome, recovery_required_result};
 pub use timing::MapExportTimings;
 
 use crate::{ExportSize, RasterExportOptions, RasterFormat, SessionError, SvgExportOptions};

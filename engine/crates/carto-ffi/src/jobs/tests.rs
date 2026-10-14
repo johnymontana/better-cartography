@@ -1,0 +1,205 @@
+use super::*;
+use crate::{ExportSize, RasterExportOptions, RasterFormat};
+use std::sync::Mutex;
+use std::sync::mpsc;
+use std::time::Duration;
+
+const SQUARE: &str = r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
+    "geometry":{"type":"Polygon","coordinates":[[[0,0],[10,0],[10,10],[0,10],[0,0]]]}}]}"#;
+
+/// Collects events and never calls back into the engine, as the observer
+/// contract asks.
+#[derive(Default)]
+struct Recorder(Mutex<Vec<JobEvent>>);
+
+impl JobObserver for Recorder {
+    fn job_changed(&self, event: JobEvent) {
+        self.0.lock().unwrap().push(event);
+    }
+}
+
+impl Recorder {
+    fn states(&self, id: &str) -> Vec<JobState> {
+        let mut out: Vec<JobState> = Vec::new();
+        for e in self.0.lock().unwrap().iter().filter(|e| e.job.id == id) {
+            if out.last() != Some(&e.job.state) {
+                out.push(e.job.state);
+            }
+        }
+        out
+    }
+}
+
+/// Holds the export at its first step until released.
+struct Gated {
+    reached: Mutex<Option<mpsc::Sender<()>>>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl ExportListener for Gated {
+    fn progress(&self, done: u32, _total: u32) -> bool {
+        if done == 1 {
+            if let Some(reached) = self.reached.lock().unwrap().take() {
+                reached.send(()).unwrap();
+            }
+            self.release
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5))
+                .expect("the test releases the export");
+        }
+        true
+    }
+}
+
+fn engine_with_square(dir: &std::path::Path) -> Arc<Engine> {
+    let path = dir.join("square.geojson");
+    std::fs::write(&path, SQUARE).unwrap();
+    let engine = Engine::new();
+    engine
+        .import_vector(path.to_string_lossy().into(), None)
+        .unwrap();
+    engine
+}
+
+fn tall_png() -> RasterExportOptions {
+    RasterExportOptions {
+        format: RasterFormat::Png,
+        size: ExportSize::Pixels {
+            width: 64,
+            height: 2048,
+            dpi: 72.,
+        },
+        bits: 8,
+        background: None,
+        world_file: false,
+        extent: None,
+    }
+}
+
+#[test]
+fn engine_job_observer_sees_export_lifecycle_and_cancel_job_acknowledges() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine_with_square(dir.path());
+    let recorder = Arc::new(Recorder::default());
+    engine.set_job_observer(Some(recorder.clone()));
+
+    // A whole export: queued → running → completed with its file.
+    let path = dir.path().join("whole.png");
+    let job = engine.prepare_raster_export(tall_png()).unwrap();
+    job.run(path.to_string_lossy().into(), None).unwrap();
+    let records = engine.job_list();
+    assert_eq!(records.len(), 1);
+    let done = &records[0];
+    assert_eq!(done.kind, JobKind::Export);
+    assert_eq!(done.operation_id.as_deref(), Some("export.raster.run"));
+    assert_eq!(done.label, "Export whole.png");
+    assert_eq!(
+        recorder.states(&done.id),
+        [JobState::Queued, JobState::Running, JobState::Completed]
+    );
+    assert_eq!(done.outputs[0].path, path.to_string_lossy());
+    assert!(done.outputs[0].published);
+    assert_eq!(engine.job_record(done.id.clone()).as_ref(), Some(done));
+
+    // Cancel while it runs, off the engine lock: acknowledged at once,
+    // cancelled once the strip in progress is torn down, no file.
+    let path = dir.path().join("cancelled.png");
+    let job = engine.prepare_raster_export(tall_png()).unwrap();
+    let (reached_tx, reached) = mpsc::channel();
+    let (release, release_rx) = mpsc::channel();
+    let listener: Arc<dyn ExportListener> = Arc::new(Gated {
+        reached: Mutex::new(Some(reached_tx)),
+        release: Mutex::new(release_rx),
+    });
+    let (done_tx, outcome) = mpsc::channel();
+    let target = path.to_string_lossy().into_owned();
+    std::thread::spawn(move || {
+        let _ = done_tx.send(job.run(target, Some(listener)));
+    });
+    reached
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the export starts");
+    let running = engine
+        .job_list()
+        .into_iter()
+        .find(|r| r.state == JobState::Running)
+        .expect("a running job");
+    assert!(engine.cancel_job(running.id.clone()).unwrap());
+    assert_eq!(
+        engine.job_record(running.id.clone()).unwrap().state,
+        JobState::Cancelling
+    );
+    release.send(()).unwrap();
+    let result = outcome
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the export ends");
+    assert!(result.is_err(), "cancelled");
+    assert!(!path.exists());
+    assert_eq!(
+        recorder.states(&running.id),
+        [
+            JobState::Queued,
+            JobState::Running,
+            JobState::Cancelling,
+            JobState::Cancelled
+        ]
+    );
+    assert!(!engine.cancel_job(running.id.clone()).unwrap());
+    assert!(engine.cancel_job("not-a-job".into()).is_err());
+    let events = recorder.0.lock().unwrap();
+    assert!(events.windows(2).all(|w| w[0].sequence < w[1].sequence));
+}
+
+#[test]
+fn job_observer_survives_session_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine_with_square(dir.path());
+    let recorder = Arc::new(Recorder::default());
+    engine.set_job_observer(Some(recorder.clone()));
+    // A capture registers a queued job; replacing the session closes it.
+    let control = crate::MapExportControl::new().unwrap();
+    let capture = engine
+        .capture_map_raster_export(tall_png(), None, control)
+        .unwrap();
+    let queued = capture.job_id();
+    assert_eq!(
+        engine.job_record(queued.clone()).unwrap().state,
+        JobState::Queued
+    );
+    engine.new_project("Second".into());
+    assert_eq!(
+        recorder.states(&queued),
+        [JobState::Queued, JobState::Cancelled]
+    );
+    assert!(
+        engine.job_list().is_empty(),
+        "a new session, a new registry"
+    );
+    // The new session reports to the same observer.
+    let path = dir.path().join("square.geojson");
+    engine
+        .import_vector(path.to_string_lossy().into(), None)
+        .unwrap();
+    let out = dir.path().join("second.png");
+    engine
+        .prepare_raster_export(tall_png())
+        .unwrap()
+        .run(out.to_string_lossy().into(), None)
+        .unwrap();
+    let records = engine.job_list();
+    let last = records.last().unwrap();
+    assert_eq!(last.state, JobState::Completed);
+    assert_eq!(
+        recorder.states(&last.id),
+        [JobState::Queued, JobState::Running, JobState::Completed]
+    );
+    engine.set_job_observer(None);
+    let before = recorder.0.lock().unwrap().len();
+    engine
+        .prepare_raster_export(tall_png())
+        .unwrap()
+        .run(out.to_string_lossy().into(), None)
+        .unwrap();
+    assert_eq!(recorder.0.lock().unwrap().len(), before);
+}

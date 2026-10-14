@@ -101,6 +101,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "Session.import_raster",
                 "prepare_raster_import",
                 "Session.import_prepared_raster",
+                "Session.import_prepared_raster_job",
             ],
             ffi: &[
                 "Engine.import_raster",

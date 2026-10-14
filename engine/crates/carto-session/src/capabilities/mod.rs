@@ -783,10 +783,15 @@ pub fn schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 2] {
+pub fn files() -> [(&'static str, String); 3] {
     [
         ("capabilities.json", to_file_contents()),
         ("capabilities.schema.json", schema_file_contents()),
+        // The job records `job.registry.*` return (#497).
+        (
+            "jobs.schema.json",
+            crate::JobRegistry::schema_file_contents(),
+        ),
     ]
 }
 

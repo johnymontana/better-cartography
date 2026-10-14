@@ -1,0 +1,245 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Jobs",
+  "description": "The records of a session's job registry (#497): what `carto job list --json` and `Session::job_list` return. `JobEvent` is one event of `carto --events export` and of the job observer.",
+  "type": "array",
+  "items": {
+    "$ref": "#/$defs/JobRecord"
+  },
+  "$defs": {
+    "JobRecord": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/JobId"
+        },
+        "kind": {
+          "$ref": "#/$defs/JobKind"
+        },
+        "operation_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The manifest row that started the job (`export.raster.run`); `None`\nfor a canvas terrain render."
+        },
+        "idempotency_key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/JobState"
+        },
+        "cancel_requested": {
+          "type": "boolean"
+        },
+        "progress": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobProgress"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JobOutput"
+          }
+        },
+        "result": {
+          "description": "The job's result value once completed (an import's `{\"layer_id\"}`)."
+        },
+        "diagnostic": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recovery_directory": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A map export whose companion rollback failed keeps its recovery\nfiles here."
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label",
+        "state",
+        "cancel_requested",
+        "outputs"
+      ],
+      "description": "One job as the registry knows it."
+    },
+    "JobId": {
+      "type": "string",
+      "description": "A job's identity: a UUID v4 string."
+    },
+    "JobKind": {
+      "type": "string",
+      "enum": [
+        "export",
+        "terrain_render",
+        "import"
+      ],
+      "description": "What a job does."
+    },
+    "JobState": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "queued",
+            "running",
+            "completed",
+            "failed",
+            "cancelled"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "cancelling",
+          "description": "Cancel was acknowledged; teardown has not finished yet."
+        },
+        {
+          "type": "string",
+          "const": "unknown_effect",
+          "description": "The job's external effect cannot be proven absent (a failed\nrollback, or the session closed while it ran)."
+        }
+      ],
+      "description": "Where a job is. Terminal: `completed`, `failed`, `cancelled`,\n`unknown_effect`. Transitions: queued → running | cancelled | failed;\nrunning → cancelling | completed | failed | cancelled | unknown_effect;\ncancelling → cancelled | completed | failed | unknown_effect."
+    },
+    "JobProgress": {
+      "type": "object",
+      "properties": {
+        "stage": {
+          "type": "string"
+        },
+        "done": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "total": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "stage",
+        "done"
+      ],
+      "description": "How far a job is: `done` of `total` units of the named stage (`total`\nis `None` when unknown). Counts only, never a percentage."
+    },
+    "JobOutput": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "published": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "published"
+      ],
+      "description": "A file a job wrote; reported on its terminal event. `published` is\nwhether it is at its destination (for an unknown effect: a target the\nfailed rollback may have left changed)."
+    },
+    "JobEvent": {
+      "type": "object",
+      "properties": {
+        "sequence": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "id": {
+          "$ref": "#/$defs/JobId"
+        },
+        "kind": {
+          "$ref": "#/$defs/JobKind"
+        },
+        "operation_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The manifest row that started the job (`export.raster.run`); `None`\nfor a canvas terrain render."
+        },
+        "idempotency_key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/JobState"
+        },
+        "cancel_requested": {
+          "type": "boolean"
+        },
+        "progress": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobProgress"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JobOutput"
+          }
+        },
+        "result": {
+          "description": "The job's result value once completed (an import's `{\"layer_id\"}`)."
+        },
+        "diagnostic": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recovery_directory": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A map export whose companion rollback failed keeps its recovery\nfiles here."
+        }
+      },
+      "required": [
+        "sequence",
+        "id",
+        "kind",
+        "label",
+        "state",
+        "cancel_requested",
+        "outputs"
+      ],
+      "description": "A change of one job: the full record after it, stamped with the\nregistry's monotonic sequence number."
+    }
+  }
+}

@@ -1,0 +1,98 @@
+# #497 Engine job registry — evidence
+
+Branch `issue-497-engine-job-registry`, PR #PRNUM. ADR 0012 "Jobs and cancellation" carries
+the amendment that matches the merged code.
+
+## What shipped
+
+- `engine/crates/carto-session/src/jobs.rs`: `JobRegistry` (one per `Session`, `Arc`-shared,
+  own mutex), `JobId`, `JobKind`, `JobState`, `JobProgress`, `JobOutput`, `JobRecord`,
+  `JobEvent`, `JobRequest`, `JobSpec`, `JobTicket`, `Started<T>`, `Admission`,
+  `JobAdmission`, `JobObserver`, `JobHandle`; `Session::{register_job, cancel_job, job_list,
+  job_record, set_job_observer, set_job_admission, jobs}`; `Drop for Session` closes the
+  registry (queued/terrain → `cancelled`, running → `unknown_effect`).
+- Exports: `RasterExportJob::run_job`, `SvgExportJob::run_job` (beside the unchanged `run`);
+  `Session::export_raster`/`export_svg` register; `Session::capture_map_export_job` with the
+  handle riding `MapExportCapture → PreparedMapExport → MapExportJob` and the outcome taken
+  from the publication; `capture_map_export` delegates, so the CLI, FFI and map_export tests
+  go through the registry unchanged.
+- Imports: `Session::snapshot_terrain_import_job` (handle rides the snapshot and the prepared
+  import, ended by `commit_terrain_import`), `Session::import_prepared_raster_job` (inline;
+  `import_prepared_raster` delegates).
+- Terrain renders: `terrain_render_status` mirrors controller statuses as jobs; `cancel_job`
+  routes terrain jobs to `cancel_terrain_render`.
+- FFI `carto-ffi/src/jobs.rs`: `JobState`, `JobKind`, `JobProgress`, `JobOutput`,
+  `JobRecord`, `JobEvent`, the `JobObserver` callback interface, `Engine.{job_list,
+  job_record, cancel_job, set_job_observer}` (observer kept across `replace_session`),
+  `MapExportCapture.job_id`, `MapExportJob.job_id`, `TerrainImportOperation.job_id`; the
+  FFI `RasterExportJob.run`/`SvgExportJob.run` register through the registry captured at
+  prepare, so the app's exports appear with no Swift change.
+- CLI `carto-cli/src/jobs.rs`: `carto job list <package> [--json]`, `carto job cancel
+  <package> <job_id>`; `carto export --idempotency-key`; `carto --events export` prints job
+  events. Both export paths (legacy and shared map export) are jobs.
+- Manifest: `job.registry.list`, `job.registry.cancel`, new `job.registry.observe` with
+  bindings and tests; job bindings cited in `export.raster.run`, `export.svg.run`,
+  `terrain.layer.import`, `data.raster.import`; `schemas/jobs.schema.json` generated.
+- Swift: `app/Tests/JobObserverTests.swift` (hostless, Swift Testing).
+
+## Verification (this Mac: Apple M3 Max, macOS 27.0.1, Xcode 27.0)
+
+From `engine/`:
+
+- `cargo fmt --all --check` — clean.
+- `cargo clippy --workspace --all-targets -- -D warnings` — clean.
+- `cargo test -p carto-session --lib jobs` — 12 passed (the ten `jobs::tests`, the
+  schema test, and `terrain_render::tests::terrain_render_statuses_are_mirrored_as_jobs_and_cancel_routes_to_the_controller`).
+- `cargo test -p carto-session --lib capabilities` — 18 passed.
+- `cargo test -p carto-ffi` — passed, including `jobs::tests::engine_job_observer_sees_export_lifecycle_and_cancel_job_acknowledges`
+  and `jobs::tests::job_observer_survives_session_replacement`, and the capability export tests.
+- `cargo test -p carto-cli` — passed, including `jobs::tests::job_commands_list_and_cancel_a_running_export`,
+  `jobs::tests::export_prints_job_events_with_events_flag` and `tests/jobs.rs`
+  (`carto --events export … --idempotency-key`, `carto job list|cancel` through the binary).
+- `cargo run -p carto-session --example capabilities -- --check` — 184 operations, all three
+  files up to date.
+- `CARTO_REQUIRE_GPU=1 cargo test --workspace` — every suite ok (Metal present on this Mac,
+  so the GPU tests ran rather than skipped).
+
+From the repository root: `make bindings`, `make app` (BUILD SUCCEEDED), `make app-test`
+(see the PR for the result line).
+
+The existing export, map_export and terrain_render tests pass unchanged through the
+registry (no existing test was edited).
+
+## Native check (human)
+
+The app does not show job events yet; nothing new is visible. Check that nothing regressed:
+
+1. `make run`; open any map with a vector layer.
+2. File › Export… (⇧⌘E), format PNG, Export; confirm the file is written and opens.
+3. Export again and press Cancel while the progress bar runs; confirm no file is left at
+   the destination.
+4. File › Import Terrain…, choose a GeoTIFF DEM (e.g. under testdata/terrain), Import; confirm the terrain layer appears
+   and its render completes.
+
+## Deferred / excluded
+
+- Persistence of job records across a crash (the consumer contract is #324's ledger:
+  a non-terminal job with no terminal event is to be recorded `unknown_effect`).
+- Cross-process `carto job list|cancel` of an app-run export: a CLI process has its own
+  session; `job list` honestly prints `no jobs` for a freshly opened package.
+- `invoke` outcomes for jobs (`job_started`/`job_progress`) are #43's; resource policy in the
+  admission hook is #325's; showing job events in the app is later UI work.
+- Vector imports (`import_vector`) are not prepared operations and are not jobs.
+- Stage `publish` is not reported separately for map exports (publication happens inside
+  the run; its outcome is the terminal event).
+
+## Contract deviations
+
+- `close_jobs` records terminal states but does not call `on_cancel`: the existing
+  `map_export_is_immutable_after_close_and_refuses_changed_linked_source` test requires an
+  export published from a closed session to still commit.
+- The FFI calls no `close_jobs` (it is `pub(crate)`); replacing the session drops the old
+  one, whose `Drop` closes its registry.
+- Manifest owner of the job rows is `#43` (the pending adapter), as #496's rows: the
+  validator rejects a pending owner different from the row owner.
+- Raster import jobs use `data.raster.import`/`data.raster_url.import`, `Kind::Action` rows.
+- Export progress is recorded before the listener runs, and a cancel acknowledged while the
+  listener runs stops that step (`listener(p) && !cancel_requested`).
+- An error after a cancel request is recorded `cancelled`, the error text as diagnostic.

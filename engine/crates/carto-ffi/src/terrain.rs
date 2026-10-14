@@ -303,9 +303,15 @@ impl TerrainSummarySpec {
 #[derive(uniffi::Object)]
 pub struct TerrainImportOperation {
     snapshot: Mutex<Option<core::TerrainImportSnapshot>>,
+    job_id: String,
 }
 #[uniffi::export]
 impl TerrainImportOperation {
+    /// The import's job in `Engine.job_list` (#497): queued until
+    /// `prepare`, ended by `Engine.commit_prepared_terrain`.
+    pub fn job_id(&self) -> String {
+        self.job_id.clone()
+    }
     /// Single-use preparation. This never holds the document engine mutex.
     pub fn prepare(&self) -> Result<Arc<PreparedTerrainImport>, EngineError> {
         let snapshot = self
@@ -373,6 +379,10 @@ impl Engine {
         let snapshot =
             self.with(|session| session.snapshot_terrain_import(spec, control.control.clone()))?;
         Ok(Arc::new(TerrainImportOperation {
+            job_id: snapshot
+                .job_id()
+                .map(ToString::to_string)
+                .unwrap_or_default(),
             snapshot: Mutex::new(Some(snapshot)),
         }))
     }
