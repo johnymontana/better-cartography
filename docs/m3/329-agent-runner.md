@@ -85,6 +85,21 @@ short authorized effect and returns the real typed outcome. #629 owns asynchrono
 AppKit completion, file authorization and immediate native revision/key validation.
 Plain `answer(text:)` is clarification, not an assertion that a picker effect ran.
 
+`resumeHostInputAsync(handler:)` uses a short serial admission, awaits the actual
+native callback outside the engine action slot, then reconciles evidence in that
+slot under the original immutable key. Its tracked task includes reconciliation:
+Stop/close quiescence waits for an already issued callback rather than publishing
+a final result first. Native output reaches the next model turn through the same
+bounded `OutcomeRepresentation` with untrusted result data and its operation key;
+no synthetic SDK call id or new user authorization is created.
+
+`AgentRunHost.revokeNativePermissions()` is a synchronous host-local hook, called
+from Stop/runner close after admission revocation. Its default is empty for hosts
+without native permissions. #629's router must revoke unconsumed permissions and
+unclaimed effect handles, including further batch actions, while preserving actual
+already-issued AppKit callback results. This hook must not wait on UI or acquire
+the engine. Picker/unsaved-work decisions are gathered before native admission.
+
 ## Validation recorded so far
 
 On the actual host/toolchain, against main `0c50f64a` plus both reviewed #625 commits:

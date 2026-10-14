@@ -213,6 +213,34 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         return raw
     }
 
+    /// Short native admission before an asynchronous external callback. Its exact
+    /// original key is prepared in durable evidence before the handler can start.
+    func admitNativeContinuation(_ pending: AgentToolCompletion) -> Outcome? {
+        guard host.documentID() == documentID else {
+            stop(reason: "The document identity changed during native admission.", kind: .documentChanged)
+            return .denied(reasonCode: "runner.document_changed", scope: documentID)
+        }
+        let refusal = state.withLock { value -> Outcome? in
+            if value.stopped { return .cancelled(jobID: nil) }
+            guard value.pending?.key == pending.key else { return .denied(reasonCode: "runner.native_continuation_stale", scope: documentID) }
+            value.pending = nil
+            value.inFlight.insert(pending.key.description)
+            value.stage = .committing
+            return nil
+        }
+        if let refusal { return refusal }
+        do {
+            if row(id: pending.operationID)?.kind != "inspect" {
+                try store.setEffect(pending.key, status: .prepared, jobID: nil,
+                                    revisionBefore: pending.expectedRevision, revisionAfter: nil, flags: [], capabilityID: pending.operationID)
+            }
+        } catch {
+            stop(reason: "Native preparation evidence could not be stored: \(error)", kind: .persistence)
+            return .failed(message: "The native effect was not admitted because its evidence could not be stored.")
+        }
+        return nil
+    }
+
     func beforeNormalization(operationID: String, key: String) -> Outcome? {
         state.withLock { value in
             if value.stopped || value.pending != nil { return .cancelled(jobID: nil) }

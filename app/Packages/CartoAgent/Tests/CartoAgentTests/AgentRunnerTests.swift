@@ -462,6 +462,81 @@ struct AgentRunnerTests {
         #expect(fixture.host.calls.count == 1)
     }
 
+    @Test func asyncNativeInputRunsOutsideTheActionSlotAndReusesTheOriginalBinding() async throws {
+        let fixture = try await Self.harness([
+            FakeTurn(steps: [.toolCall(name: "document_package_save", argumentsJSON: #"{"path":"/tmp/native-protocol.bcarto"}"#)]),
+            FakeTurn(steps: [.text("The native host completed this.")]),
+        ], outcomes: ["document.package.save": [.needsInput(field: "host_request_id", question: "Choose the native save target.")]])
+        let waiting = fixture.runner.subscribe()
+        let id = try await fixture.runner.start(goal: "Save the document", profile: Self.profile)
+        _ = try await Self.wait(waiting) { if case .question = $0.value { true } else { false } }
+        let terminal = fixture.runner.subscribe()
+        let doc = fixture.host.documentID()
+        try await fixture.runner.resumeHostInputAsync { continuation in
+            #expect(!TurnContext.isOnEngineQueue)
+            #expect(continuation.documentID == doc && continuation.runID == id)
+            #expect(continuation.pending.key == OperationKey(runID: id, index: 1))
+            #expect(continuation.pending.expectedRevision == 0)
+            return .success(revision: 0, result: .object(["native_result_marker": .string("verified_callback_value")]),
+                            summary: "Protocol native save completed")
+        }
+        let (summary, _) = try await Self.ended(terminal)
+        #expect(summary.stage == .completed)
+        #expect(summary.toolCompletions.map(\.key.index) == [1, 1])
+        #expect(summary.toolCompletions.map(\.outcome.tag) == ["needs_input", "success"])
+        #expect(fixture.host.calls.count == 1)
+        #expect(fixture.store.effects(runID: id).first?.status == .committed)
+        let transcript = try #require(fixture.store.run(id)?.transcript)
+        let prompts = transcript.compactMap { entry -> String? in
+            guard case .prompt(let prompt) = entry else { return nil }
+            return prompt.segments.compactMap { segment -> String? in
+                if case .text(let text) = segment { text.content } else { nil }
+            }.joined(separator: "\n")
+        }
+        #expect(prompts.contains { $0.contains("native_result_marker") && $0.contains("verified_callback_value")
+            && $0.contains("<untrusted") && $0.contains(OperationKey(runID: id, index: 1).description) })
+    }
+
+    @Test func stopDuringAnIssuedAsyncNativeEffectWaitsForItsActualOutcome() async throws {
+        let fixture = try await Self.harness([
+            FakeTurn(steps: [.toolCall(name: "document_package_save", argumentsJSON: #"{"path":"/tmp/native-protocol.bcarto"}"#)]),
+            FakeTurn(steps: [.text("Must never infer after Stop.")]),
+        ], outcomes: ["document.package.save": [.needsInput(field: "host_request_id", question: "Choose the native save target.")]])
+        let waiting = fixture.runner.subscribe()
+        let id = try await fixture.runner.start(goal: "Save the document", profile: Self.profile)
+        _ = try await Self.wait(waiting) { if case .question = $0.value { true } else { false } }
+        let entered = Latch()
+        let completed = Latch()
+        let terminal = fixture.runner.subscribe()
+        let resuming = Task {
+            try await fixture.runner.resumeHostInputAsync { continuation in
+                #expect(!TurnContext.isOnEngineQueue)
+                #expect(continuation.runID == id && continuation.pending.key.index == 1)
+                entered.open()
+                await completed.wait()
+                return .success(revision: 0, result: .null, summary: "Issued native callback actually completed")
+            }
+        }
+        await entered.wait()
+        #expect(fixture.store.effects(runID: id).first?.status == .prepared)
+        fixture.runner.stop()
+        #expect(fixture.host.nativeRevocations == 1)
+        #expect(await fixture.runner.stage == .cancelling)
+        #expect(await fixture.runner.lastSummary == nil)
+        #expect(fixture.store.run(id)?.state == .running)
+        #expect(fixture.provider.model.turnsPlayed == 1)
+        completed.open()
+        try await resuming.value
+        let (summary, _) = try await Self.ended(terminal)
+        #expect(summary.stage == .cancelled)
+        #expect(summary.toolCompletions.map(\.outcome.tag) == ["needs_input", "success"])
+        #expect(!summary.hasInFlightEffect)
+        #expect(fixture.store.effects(runID: id).first?.status == .committed)
+        #expect(fixture.store.run(id)?.state == .cancelled)
+        #expect(fixture.provider.model.turnsPlayed == 1)
+        #expect(fixture.host.calls.count == 1)
+    }
+
     @Test func visualCritiqueUsesTheVisionLeaseAndItsIndependentIterationBudget() async throws {
         let fixture = try await Self.harness([
             FakeTurn(steps: [.toolCall(name: "ask_user", argumentsJSON: #"{"question":"Choose a view.","options":[]}"#)]),
@@ -587,6 +662,7 @@ final class RunnerHost: AgentRunHost, Sendable {
         var revision: UInt64 = 0
         var granted: [String] = []
         var revoked: [String] = []
+        var nativeRevocations = 0
     }
     let engine = Engine()
     private let state: Mutex<State>
@@ -599,6 +675,8 @@ final class RunnerHost: AgentRunHost, Sendable {
     var calls: [Call] { state.withLock { $0.calls } }
     var granted: [String] { state.withLock { $0.granted } }
     var revoked: [String] { state.withLock { $0.revoked } }
+    var nativeRevocations: Int { state.withLock { $0.nativeRevocations } }
+    func revokeNativePermissions() { state.withLock { $0.nativeRevocations += 1 } }
     func documentID() -> String { engine.documentId() }
     func capabilitiesJSON() -> String {
         let index = state.withLock { value in value.manifestReads += 1; return value.manifestReads }

@@ -9,6 +9,13 @@ public protocol AgentRunHost: CapabilityInvoker {
     func revoke(approvalID: String)
     func invokeAuthorized(requestJSON: String) throws -> String
     func cancel(jobID: String) throws -> Bool
+    /// Synchronous, host-local revocation only; already admitted native callbacks
+    /// retain their actual result. Never wait on AppKit or acquire the engine here.
+    func revokeNativePermissions()
+}
+
+public extension AgentRunHost {
+    func revokeNativePermissions() {}
 }
 
 extension Engine: AgentRunHost {

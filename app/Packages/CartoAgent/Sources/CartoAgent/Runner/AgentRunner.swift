@@ -60,6 +60,7 @@ public actor AgentRunner {
         var profile: ModelProfile
         var epoch = UUID()
         var task: Task<Void, Never>?
+        var nativeAction: Task<Outcome, Never>?
         var questionID: UUID?
         var awaitingJobs = false
         var finishing = false
@@ -80,6 +81,7 @@ public actor AgentRunner {
     deinit {
         activePreparation.withLock { $0 }?.stop()
         activeMonitor.withLock { $0 }?.stop(reason: "The runner closed.")
+        host.revokeNativePermissions()
         jobRelay.close()
         broadcaster.finish()
     }
@@ -94,8 +96,10 @@ public actor AgentRunner {
     /// Effects already inside the engine remain in-flight until their real answer.
     public nonisolated func stop() {
         activePreparation.withLock { $0 }?.stop()
-        guard let monitor = activeMonitor.withLock({ $0 }) else { return }
-        monitor.stop(reason: "Stopped by the user.")
+        let monitor = activeMonitor.withLock({ $0 })
+        monitor?.stop(reason: "Stopped by the user.")
+        host.revokeNativePermissions()
+        guard let monitor else { return }
         Task { [weak self] in await self?.settleStopped(monitor) }
     }
 
@@ -230,6 +234,7 @@ public actor AgentRunner {
         current.monitor.stop(reason: "The user changed the goal; preparation was interrupted.")
         current.task?.cancel()
         await current.task?.value
+        _ = await current.nativeAction?.value
         guard context == nil || context?.id == current.id else { throw AgentRunnerError.busy }
         try store.setGoal(conversationID: conversationID, text: goal)
         // A stopped admission lease cannot be silently revived. Start a new run after
@@ -250,6 +255,7 @@ public actor AgentRunner {
         current.monitor.stop(reason: "Interrupted for the selected model change.")
         current.task?.cancel()
         await current.task?.value
+        _ = await current.nativeAction?.value
         guard context == nil || context?.id == current.id else { throw AgentRunnerError.busy }
         if context != nil { await finish(stage: .cancelled, message: "Interrupted for the selected model change.") }
         try store.record(ConversationEvent(conversationID: conversationID, kind: .modelSwitched,
@@ -346,15 +352,71 @@ public actor AgentRunner {
             turn.observe(outcome)
             return outcome
         }
-        guard context?.id == current.id else { return }
+        guard context?.id == current.id, context?.finishing == false else { return }
         if let question = current.questionID { try store.dismissQuestion(question) }
         current.questionID = nil
         context = current
         switch outcome {
         case .success, .unchanged:
-            launch(prompt: "The native host call \(pending.key.description) has a verified \(outcome.tag) outcome. Continue without replaying it.")
+            launch(prompt: Self.nativeResultPrompt(pending, outcome: outcome))
         default: await classifyAfterTurn()
         }
+    }
+
+    /// The native decision is gathered before this call. Admission and evidence use
+    /// the serial slot, while the actual asynchronous AppKit effect runs outside it.
+    /// Stop revokes unconsumed permissions and waits for an issued callback's answer;
+    /// it never claims that an already issued document save was rolled back.
+    public func resumeHostInputAsync(handler: @escaping @Sendable (NativeHostContinuation) async throws -> Outcome) async throws {
+        guard var current = context, stage == .waitingForInput, let pending = current.monitor.snapshot.pending,
+              case .needsInput = pending.outcome else { throw AgentRunnerError.noPendingQuestion }
+        guard !current.monitor.snapshot.stopped else { throw AgentRunnerError.explicitResumeRequired }
+        let documentID = documentID
+        let monitor = current.monitor
+        let runID = current.id
+        let turn = current.bridge.turn
+        let continuation = NativeHostContinuation(documentID: documentID, runID: runID, pending: pending)
+        setStage(.committing, runID: runID)
+        let nativeAction = Task { () -> Outcome in
+            let refusal = await turn.withActionSlot { _ in monitor.admitNativeContinuation(pending) }
+            let outcome: Outcome
+            if let refusal { outcome = refusal }
+            else {
+                do { outcome = try await handler(continuation) }
+                catch { outcome = .failed(message: String(describing: error)) }
+            }
+            // The tracked task includes reconciliation. A concurrent Stop/close
+            // cannot publish a final summary before this actual callback is recorded.
+            await turn.withActionSlot { _ in
+                monitor.resolved(operationID: pending.operationID, argumentsJSON: pending.arguments.jsonText,
+                                 expectedRevision: pending.expectedRevision, key: pending.key.description, outcome: outcome)
+                turn.observe(outcome)
+            }
+            return outcome
+        }
+        current.nativeAction = nativeAction
+        context = current
+        let outcome = await nativeAction.value
+        guard context?.id == current.id, context?.finishing == false else { return }
+        current.nativeAction = nil
+        if let question = current.questionID { try store.dismissQuestion(question) }
+        current.questionID = nil
+        context = current
+        if monitor.snapshot.stopped {
+            await finish(stage: Self.haltedStage(monitor.snapshot), message: monitor.snapshot.reason ?? "Stopped.")
+            return
+        }
+        switch outcome {
+        case .success, .unchanged:
+            launch(prompt: Self.nativeResultPrompt(pending, outcome: outcome))
+        default: await classifyAfterTurn()
+        }
+    }
+
+    private static func nativeResultPrompt(_ pending: AgentToolCompletion, outcome: Outcome) -> String {
+        let result = OutcomeRepresentation(operationID: pending.operationID,
+            toolName: CapabilityManifest.toolName(for: pending.operationID), outcome: outcome, operationKey: pending.key.description)
+        return "Verified native host result; preserve its operation key and continue without replaying the effect.\n" + result.text
     }
 
     /// Only a client delivering the user's decision calls this. Exact staged arguments,
@@ -612,6 +674,7 @@ public actor AgentRunner {
         guard var current = context else { return }
         let snapshot = current.monitor.snapshot
         if snapshot.stopped { await finish(stage: Self.haltedStage(snapshot), message: snapshot.reason ?? "Stopped."); return }
+        if current.nativeAction != nil { return }
         if let pending = snapshot.pending {
             switch pending.outcome {
             case .needsApproval:
@@ -665,8 +728,9 @@ public actor AgentRunner {
         guard var current = context, !current.finishing else { return }
         current.finishing = true
         context = current
-        let snapshot = current.monitor.snapshot
         current.monitor.stop(reason: message, kind: .closed)
+        _ = await current.nativeAction?.value
+        let snapshot = current.monitor.snapshot
         if let pending = snapshot.pending, case .needsApproval(let id, _, _) = pending.outcome {
             let host = host
             await current.bridge.turn.withActionSlot { _ in host.revoke(approvalID: id) }
@@ -700,6 +764,7 @@ public actor AgentRunner {
         // The synchronous monitor already published the one cancelling event.
         lifecycleStage = .cancelling
         await current.task?.value
+        _ = await current.nativeAction?.value
         guard context?.id == current.id else { return }
         let jobIDs = monitor.snapshot.pendingJobIDs
         let host = host
