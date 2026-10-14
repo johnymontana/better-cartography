@@ -1,6 +1,6 @@
 # #44 Revocable engine commit admission
 
-Work in progress, based on verified CI12 main `27ba40f95ebae7c96a48b34328b3604ad00afb17`.
+Foundation rebased onto verified CI13 main `25c0d7e8a14665f10e7f7b4fd5aa21913c6d556a`.
 This supplements the prepared change-set implementation in
 `44-agent-changesets.md`. It does not close #44 or #329.
 
@@ -119,6 +119,33 @@ completion remains authoritative.
 
 ## Verification completed
 
+Final foundation source `caeaec08e7dab1545f54f192aec617a2d48401ce` on that
+accepted main passed:
+
+- `cargo fmt --all --check`, strict workspace/all-target Clippy, and GPU-required
+  `cargo test --workspace`: **1,790 top-level tests plus one isolated FFI child**,
+  zero failures/eight existing ignored tests
+  (`/tmp/m3-44-accepted-main-clippy.log`,
+  `/tmp/m3-44-accepted-main-workspace.log`). A first sandboxed run could not bind
+  the localhost tile-fixture servers; the full unsandboxed run passed unchanged.
+- Actual Debug engine packaging and generated Swift verification of
+  `AgentRunControl.cancelJob`, both controlled #556 mint methods, `beginAgentRun`
+  and required `registrationAborted`
+  (`/tmp/m3-44-accepted-main-bindings.log`). No generated artifact is committed.
+- Full hostless Xcode scheme: **164 native tests and 345 CartoAgent tests pass**,
+  with one opt-in interrupted-download test skipped
+  (`/tmp/m3-44-accepted-main-xcode.log`). The original app/bundle identity is kept.
+- The full Swift package runner compiled the same actual bindings but failed ten
+  existing admission/pressure wall-clock checks while unrelated synchronous engine
+  and schema fixtures stalled suites together for roughly twelve seconds
+  (`/tmp/m3-44-accepted-main-swift.log`). Isolating the two affected admission suites
+  passes all **21 tests in 2.199 seconds**, unchanged
+  (`/tmp/m3-44-accepted-main-swift-admission.log`); the full Xcode result also passes
+  them. This package-run scheduling result is retained, without relaxing timers.
+
+Earlier foundation receipts below establish the progression and negative control;
+their older test counts are not the current accepted-main totals.
+
 On tested foundation `2a7c778a`, after rebasing onto CI12, with immutable cache seeding,
 `CARGO_INCREMENTAL=0`, and `CARTO_REQUIRE_GPU=1` for engine checks:
 
@@ -162,7 +189,7 @@ control, retained because the final admission behavior is unchanged:
 - The subsequent source correction prepares registration/start job events before
   admission, including caller-sized strings. A drafted pointer-identity regression
   verifies publication moves the existing record/event buffers; the gated aborted
-  admission regression now carries large metadata. These changes await checks.
+  admission regression now carries large metadata. Both pass in the final foundation.
 - Controlled #556 constraint/context mint wrappers now prepare the same policy
   rules off the gate and publish exact weak run ownership with the candidate
   lease/event watermark. Generic invocation/grant cannot transfer runtime leases;
@@ -189,10 +216,10 @@ control, retained because the final admission behavior is unchanged:
   and its FFI/private Swift forwarding. It selects only a captured owned registry,
   without current-session routing. The actual same-UUID reload/colliding replacement
   job-ID regression passes (`/tmp/m3-44-owned-cancel-tests.log`); terminal/unknown
-  outcomes remain actual. Final mandatory Rust gates and regenerated bindings for
-  this additive endpoint remain pending the coordinated CI13 build window.
-- Regenerated bindings, Swift callback/binding tests and exact-train local CI remain
-  required. Two Swift admission-abort/FIFO/late-wrong-registry tests are drafted.
+  outcomes remain actual. Final mandatory Rust gates, actual generated bindings
+  and the complete Xcode suite for this endpoint pass as recorded above.
+- Exact-train local CI remains required before merging. Both Swift
+  admission-abort/FIFO/late-wrong-registry regressions pass in the full Xcode suite.
 - #329 must acquire and use the actual control through its per-run host binding.
   UUID-only forwarding in the published core does not satisfy this gate.
 - #579 must deliver staged external effects and prepared imports, replacing their
