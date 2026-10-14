@@ -66,6 +66,18 @@ impl InvokeRequest {
             idempotency_key: None,
         })
     }
+
+    /// The request with `key` as its retry key (#535). The key is #324's
+    /// `OperationKey.description` of the tool call: opaque to the engine,
+    /// which never parses, trims or rejects it and passes it unchanged to
+    /// the handler (`Arguments::idempotency_key`) and through
+    /// `capability.registry.run`. A #497 job row maps it to
+    /// `JobRequest.idempotency_key`, so a retry gets the existing job back;
+    /// rows that start no job ignore it. `None` clears it.
+    pub fn with_idempotency_key(mut self, key: Option<String>) -> InvokeRequest {
+        self.idempotency_key = key;
+        self
+    }
 }
 
 /// One problem with a call's arguments.
@@ -833,6 +845,46 @@ mod tests {
         // No key: the handler sees none.
         assert_eq!(
             call(&mut s, "agent.fake_job.run", json!({})),
+            started(fake::JOB_ID)
+        );
+    }
+
+    #[test]
+    fn same_key_twice_is_the_same_job() {
+        // The fake job row echoes the key it read as its job id, standing in
+        // for #497's registry returning the existing job for a retried key.
+        let mut s = Session::new("Retries");
+        let key = "op:3f0c1b2a-0000-4000-8000-000000000002:7";
+        let keyed = |key: Option<&str>| {
+            InvokeRequest::from_json("agent.fake_job.run", "{}", None)
+                .unwrap()
+                .with_idempotency_key(key.map(str::to_string))
+        };
+        let started = |job_id: &str| Outcome::JobStarted {
+            job_id: job_id.into(),
+            kind: "agent.fake_job.run".into(),
+        };
+        let first = s.dispatch(keyed(Some(key)), Registry::with_fakes()).0;
+        let second = s.dispatch(keyed(Some(key)), Registry::with_fakes()).0;
+        assert_eq!(first, started(key));
+        assert_eq!(second, first);
+        let through_run = InvokeRequest::from_json(
+            "capability.registry.run",
+            r#"{"id": "agent.fake_job.run", "arguments": {}}"#,
+            None,
+        )
+        .unwrap()
+        .with_idempotency_key(Some(key.into()));
+        assert_eq!(s.dispatch(through_run, Registry::with_fakes()).0, first);
+        // The key is opaque: an empty one is passed as given.
+        assert_eq!(
+            s.dispatch(keyed(Some("")), Registry::with_fakes()).0,
+            started("")
+        );
+        // None leaves no key, and the handler sees none.
+        assert_eq!(keyed(None).idempotency_key, None);
+        assert_eq!(
+            s.dispatch(keyed(None), Registry::with_fakes()).0,
             started(fake::JOB_ID)
         );
     }

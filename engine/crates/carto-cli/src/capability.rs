@@ -46,6 +46,11 @@ pub enum CapabilityAction {
         /// Refuse with `stale_revision` unless the package is at this revision.
         #[arg(long)]
         expected_revision: Option<u64>,
+        /// The retry key a repeated call reuses; a job row with a live or
+        /// recorded job under it returns that job (#497). Passed to the
+        /// engine unchanged; rows that start no job ignore it.
+        #[arg(long)]
+        idempotency_key: Option<String>,
     },
 }
 
@@ -93,6 +98,7 @@ pub fn run(action: CapabilityAction, events: bool) -> Result<()> {
             id,
             args,
             expected_revision,
+            idempotency_key,
         } => {
             let text = if args == "-" {
                 let mut text = String::new();
@@ -103,7 +109,9 @@ pub fn run(action: CapabilityAction, events: bool) -> Result<()> {
             } else {
                 args
             };
-            let outcome = match InvokeRequest::from_json(&id, &text, expected_revision) {
+            let request = InvokeRequest::from_json(&id, &text, expected_revision)
+                .map(|r| r.with_idempotency_key(idempotency_key));
+            let outcome = match request {
                 Err(invalid) => invalid,
                 // Every failure, opening and saving the package included, is
                 // still one outcome line on stdout: a caller parsing it

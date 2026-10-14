@@ -30,14 +30,25 @@ impl Engine {
     /// outcome, never an error: this fails only when the engine lock is
     /// poisoned. Change events of what it commits reach the change observer
     /// after the lock is released, as every commit's do.
+    ///
+    /// `idempotency_key` is the call's retry key (#535): #324's
+    /// `OperationKey.description` of the tool call, which #502 passes on
+    /// every call and reuses when it retries after a crash or timeout. The
+    /// engine passes it opaque and unchanged to the handler and through
+    /// `capability.registry.run`; a #497 job row maps it to
+    /// `JobRequest.idempotency_key` and returns the existing job for a
+    /// repeated key, and every other row ignores it.
     pub fn invoke(
         &self,
         operation_id: String,
         arguments_json: String,
         expected_revision: Option<u64>,
+        idempotency_key: Option<String>,
     ) -> Result<String, EngineError> {
         let outcome =
-            match InvokeRequest::from_json(&operation_id, &arguments_json, expected_revision) {
+            match InvokeRequest::from_json(&operation_id, &arguments_json, expected_revision)
+                .map(|r| r.with_idempotency_key(idempotency_key))
+            {
                 Ok(request) => self.with(|s| Ok(s.invoke(request)))?,
                 Err(invalid) => invalid,
             };
@@ -86,7 +97,7 @@ mod tests {
 
         let listed = outcome(
             &engine
-                .invoke("layer.tree.list".into(), "{}".into(), Some(1))
+                .invoke("layer.tree.list".into(), "{}".into(), Some(1), None)
                 .unwrap(),
         );
         assert_eq!(listed["outcome"], "success");
@@ -94,7 +105,7 @@ mod tests {
         assert_eq!(listed["result"][0]["id"], layer.id.as_str());
         let info = outcome(
             &engine
-                .invoke("document.info.describe".into(), "{}".into(), None)
+                .invoke("document.info.describe".into(), "{}".into(), None, None)
                 .unwrap(),
         );
         assert_eq!(info["result"]["document_id"], engine.document_id());
@@ -109,7 +120,7 @@ mod tests {
         assert_eq!(events.0.lock().unwrap().len(), 2);
         let stale = outcome(
             &engine
-                .invoke("document.revision.get".into(), "{}".into(), Some(1))
+                .invoke("document.revision.get".into(), "{}".into(), Some(1), None)
                 .unwrap(),
         );
         assert_eq!(
@@ -122,6 +133,7 @@ mod tests {
                     "capability.registry.run".into(),
                     json!({"id": "document.revision.get", "arguments": {"layer_id": layer.id}})
                         .to_string(),
+                    None,
                     None,
                 )
                 .unwrap(),
@@ -144,6 +156,7 @@ mod tests {
                 .invoke(
                     "layer.opacity.set".into(),
                     json!({"layer_id": layer.id, "opacity": 0.5}).to_string(),
+                    None,
                     None,
                 )
                 .unwrap(),
@@ -177,7 +190,7 @@ mod tests {
         for text in ["{", "NaN", r#"{"layer_id": 1e400}"#] {
             let o = outcome(
                 &engine
-                    .invoke("document.revision.get".into(), text.into(), None)
+                    .invoke("document.revision.get".into(), text.into(), None, None)
                     .unwrap(),
             );
             assert_eq!(o["outcome"], "validation_error", "{text}");
@@ -190,6 +203,7 @@ mod tests {
                     "document.revision.get".into(),
                     r#"{"bogus": true}"#.into(),
                     None,
+                    None,
                 )
                 .unwrap(),
         );
@@ -201,9 +215,57 @@ mod tests {
         );
         let o = outcome(
             &engine
-                .invoke("no.such.get".into(), "{}".into(), None)
+                .invoke("no.such.get".into(), "{}".into(), None, None)
                 .unwrap(),
         );
         assert_eq!(o["errors"][0]["code"], "unknown_operation");
+    }
+
+    /// The key crosses the FFI and changes nothing for a row that starts no
+    /// job. The round trip that shows a repeated key returning the same job
+    /// lives in carto-session (`invoke::tests::same_key_twice_is_the_same_job`):
+    /// its fake job row is `cfg(test)` there and `Registry::with_fakes` is
+    /// crate-private, and production rows are not faked here. The same
+    /// `job_id` back through `Engine.invoke` waits for #497's first
+    /// implemented `kind: job` row.
+    #[test]
+    fn idempotency_key_is_accepted_at_the_ffi() {
+        let engine = Engine::new();
+        let key = Some("op:ffi:1".to_string());
+        let plain = engine
+            .invoke("document.revision.get".into(), "{}".into(), None, None)
+            .unwrap();
+        let keyed = engine
+            .invoke(
+                "document.revision.get".into(),
+                "{}".into(),
+                None,
+                key.clone(),
+            )
+            .unwrap();
+        assert_eq!(outcome(&keyed)["outcome"], "success");
+        assert_eq!(keyed, plain);
+        let run = outcome(
+            &engine
+                .invoke(
+                    "capability.registry.run".into(),
+                    json!({"id": "document.revision.get", "arguments": {}}).to_string(),
+                    None,
+                    key,
+                )
+                .unwrap(),
+        );
+        assert_eq!(run["outcome"], "success");
+        assert_eq!(run["result"], 0);
+        // An empty key is passed as given, not rejected.
+        let empty = engine
+            .invoke(
+                "document.revision.get".into(),
+                "{}".into(),
+                None,
+                Some(String::new()),
+            )
+            .unwrap();
+        assert_eq!(empty, plain);
     }
 }
