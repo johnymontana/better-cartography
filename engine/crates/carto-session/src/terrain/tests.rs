@@ -1,59 +1,8 @@
+use super::test_support::{
+    gradient_geotiff as fixture, import_spec as spec, read_control as control,
+    terrain_session as session,
+};
 use super::*;
-use gdal::{DriverManager, raster::Buffer, spatial_ref::SpatialRef};
-use std::path::Path;
-
-fn fixture(path: &Path) {
-    let mut ds = DriverManager::get_driver_by_name("GTiff")
-        .unwrap()
-        .create_with_band_type::<f32, _>(path, 16, 16, 1)
-        .unwrap();
-    ds.set_spatial_ref(&SpatialRef::from_epsg(2056).unwrap())
-        .unwrap();
-    ds.set_geo_transform(&[2_600_000., 10., 0., 1_200_000., 0., -10.])
-        .unwrap();
-    ds.rasterband(1)
-        .unwrap()
-        .write(
-            (0, 0),
-            (16, 16),
-            &mut Buffer::new((16, 16), (0..256).map(|i| i as f32 - 50.).collect()),
-        )
-        .unwrap();
-    ds.close().unwrap();
-}
-fn spec(path: &Path) -> TerrainImportSpec {
-    let mut source = TerrainSourceRequest::linked(path.to_str().unwrap());
-    source.vertical_unit = Some(VerticalUnit::Metres);
-    TerrainImportSpec {
-        sources: vec![source],
-        ownership: TerrainSourceOwnership::ManagedCopy,
-        processing: TerrainGridRequest::SourceExtent {
-            crs: Crs::Epsg { code: 2056 },
-            resolution_m: 10.,
-        },
-        preprocessing: initial_preprocessing(),
-        map_scale_denominator: INITIAL_MAP_SCALE_DENOMINATOR,
-        pipeline: None,
-        parent: None,
-        index: None,
-    }
-}
-fn control() -> TerrainReadControl {
-    TerrainReadControl::new(32 * 1024 * 1024).unwrap()
-}
-fn session() -> (tempfile::TempDir, Session, String) {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("dem.tif");
-    fixture(&path);
-    let mut s = Session::new("terrain");
-    let prepared = s
-        .snapshot_terrain_import(spec(&path), control())
-        .unwrap()
-        .prepare()
-        .unwrap();
-    let layer = s.commit_terrain_import(prepared, "Relief").unwrap();
-    (dir, s, layer.id)
-}
 #[test]
 fn prepared_import_keeps_unrelated_edit_and_one_history_step_with_managed_redo() {
     let dir = tempfile::tempdir().unwrap();

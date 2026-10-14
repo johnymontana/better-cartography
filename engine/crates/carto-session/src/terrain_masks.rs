@@ -1,6 +1,8 @@
 //! Mask dependency preparation and publication proofs. Heavy work never holds
 //! the session mutex. Global data versions detect races, not cache identities.
-use crate::{DataVersion, Session, SessionError};
+use crate::{
+    DataVersion, JobId, JobKind, JobRequest, JobSpec, JobTicket, Session, SessionError, Started,
+};
 use carto_core::{LayerId, LayerKind, VectorSource, terrain::*};
 use carto_data::{
     Database,
@@ -331,6 +333,129 @@ impl Session {
             previous: p,
             snapshot,
         })
+    }
+    /// Prepare layer `id`'s current mask dependencies without changing it,
+    /// as one inline terrain job (#328, `terrain.mask.verify`, label "Verify
+    /// terrain masks", stage `verify`, result `{"dependencies": [...]}`):
+    /// snapshot, prepare and publication proof inside this call, revalidated
+    /// up to three times if the map data moved. Cancelling the job cancels
+    /// `control` (`cancelled`, nothing changed); a retried idempotency key
+    /// returns the existing job.
+    pub fn verify_terrain_masks_job(
+        &self,
+        id: &str,
+        control: TerrainReadControl,
+        request: JobRequest,
+    ) -> Result<Started<Vec<TerrainMaskDependency>>, SessionError> {
+        Ok(
+            match self.verify_terrain_masks_registered(id, control, request)? {
+                Started::New((_, dependencies)) => Started::New(dependencies),
+                Started::Existing(record) => Started::Existing(record),
+            },
+        )
+    }
+    /// [`verify_terrain_masks_job`](Self::verify_terrain_masks_job) with
+    /// the new job's id.
+    pub(crate) fn verify_terrain_masks_registered(
+        &self,
+        id: &str,
+        control: TerrainReadControl,
+        request: JobRequest,
+    ) -> Result<Started<(JobId, Vec<TerrainMaskDependency>)>, SessionError> {
+        let cancel = control.clone();
+        let mut spec = JobSpec::import("terrain.mask.verify", request)
+            .labelled("Verify terrain masks")
+            .on_cancel(move || cancel.cancel())
+            .run_inline();
+        spec.kind = JobKind::Terrain;
+        let job = match self.register_job(spec)? {
+            JobTicket::New(job) => job,
+            JobTicket::Existing(record) => return Ok(Started::Existing(record)),
+        };
+        if let Err(e) = job.start_unless_cancelled(&|| control.check_cancelled().is_err()) {
+            return Err(cancelled_or(&control, e));
+        }
+        let job_id = job.id().clone();
+        job.progress("verify", 0, None);
+        let result = self
+            .verify_terrain_masks_now(id, &control)
+            .map_err(|e| cancelled_or(&control, e));
+        let value = result
+            .as_ref()
+            .ok()
+            .map(|d| serde_json::json!({ "dependencies": d }));
+        job.finish(result, Vec::new(), value)
+            .map(|d| Started::New((job_id, d)))
+    }
+    fn verify_terrain_masks_now(
+        &self,
+        id: &str,
+        control: &TerrainReadControl,
+    ) -> Result<Vec<TerrainMaskDependency>, SessionError> {
+        verify_terrain_masks_with(&self, id, control)
+    }
+}
+
+/// How many times [`verify_terrain_masks_with`] revalidates before it
+/// reports that the map data kept changing.
+pub const MASK_VERIFY_ATTEMPTS: usize = 3;
+
+/// Short access to a session: the FFI takes its engine lock for each call,
+/// a caller already holding the session calls through directly.
+pub trait SessionAccess {
+    fn with_session<R>(
+        &self,
+        f: impl FnOnce(&Session) -> Result<R, SessionError>,
+    ) -> Result<R, SessionError>;
+}
+
+impl SessionAccess for &Session {
+    fn with_session<R>(
+        &self,
+        f: impl FnOnce(&Session) -> Result<R, SessionError>,
+    ) -> Result<R, SessionError> {
+        f(self)
+    }
+}
+
+/// Mask verification (#328), the one loop the FFI and `terrain.mask.verify`
+/// share: snapshot under `access`, prepare off it, prove publication under
+/// it, and revalidate up to [`MASK_VERIFY_ATTEMPTS`] times when the map
+/// data moved meanwhile. Through `invoke` the session is held throughout,
+/// so nothing can move and the first proof is ready.
+pub fn verify_terrain_masks_with(
+    access: &impl SessionAccess,
+    id: &str,
+    control: &TerrainReadControl,
+) -> Result<Vec<TerrainMaskDependency>, SessionError> {
+    let snapshot = access.with_session(|s| s.snapshot_terrain_masks(id))?;
+    let mut prepared = snapshot.prepare(control)?;
+    for _ in 0..MASK_VERIFY_ATTEMPTS {
+        control.check_cancelled().map_err(error)?;
+        let ready = access.with_session(|s| {
+            Ok(
+                (s.terrain_masks_publication(&prepared)? == TerrainMaskPublication::Ready)
+                    .then(|| prepared.dependencies()),
+            )
+        })?;
+        if let Some(dependencies) = ready {
+            return Ok(dependencies);
+        }
+        let recheck = access.with_session(|s| s.snapshot_terrain_mask_revalidation(prepared))?;
+        prepared = recheck.verify(control)?;
+    }
+    Err(error(
+        "map data kept changing during mask verification; try again",
+    ))
+}
+
+/// A cancellation of `control` reported as one, whatever error the lower
+/// layer turned it into.
+fn cancelled_or(control: &TerrainReadControl, e: SessionError) -> SessionError {
+    if control.check_cancelled().is_err() {
+        SessionError::Cancelled
+    } else {
+        e
     }
 }
 

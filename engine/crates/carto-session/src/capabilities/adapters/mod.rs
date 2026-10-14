@@ -14,6 +14,7 @@ mod host;
 mod layer;
 mod meta;
 mod policy;
+mod terrain;
 
 pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     document::HANDLERS,
@@ -24,4 +25,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     host::HANDLERS,
     agent::HANDLERS,
     changeset::HANDLERS,
+    terrain::HANDLERS,
 ];

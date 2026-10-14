@@ -88,6 +88,19 @@ pub const STEP_ROWS: &[&str] = &[
     "label.override.set",
     "label.override.remove",
     "view.extent.set",
+    // Terrain v1 (#328): each writes the layer's `/terrain` value.
+    "terrain.scale.set",
+    "terrain.pipeline.set",
+    "terrain.node.set",
+    "terrain.node.set_parameter",
+    "terrain.node.set_port",
+    "terrain.node.add",
+    "terrain.node.remove",
+    "terrain.node.move",
+    "terrain.node.set_enabled",
+    "terrain.output.set",
+    "terrain.preset.apply",
+    "terrain.builtin_preset.apply",
 ];
 
 /// How many records the ledger keeps.
@@ -513,6 +526,21 @@ pub(crate) const STEP_PREPARERS: &[(&str, Preparer)] = &[
     ("label.override.set", prepare_label_set),
     ("label.override.remove", prepare_label_remove),
     ("view.extent.set", prepare_view),
+    ("terrain.scale.set", prepare_terrain_scale),
+    ("terrain.pipeline.set", prepare_terrain_pipeline),
+    ("terrain.node.set", prepare_terrain_node),
+    ("terrain.node.set_parameter", prepare_terrain_node_parameter),
+    ("terrain.node.set_port", prepare_terrain_node_port),
+    ("terrain.node.add", prepare_terrain_node_add),
+    ("terrain.node.remove", prepare_terrain_node_remove),
+    ("terrain.node.move", prepare_terrain_node_order),
+    ("terrain.node.set_enabled", prepare_terrain_node_enabled),
+    ("terrain.output.set", prepare_terrain_output),
+    ("terrain.preset.apply", prepare_terrain_preset_apply),
+    (
+        "terrain.builtin_preset.apply",
+        prepare_terrain_builtin_preset_apply,
+    ),
 ];
 
 /// The preparer of step row `id`.
@@ -658,6 +686,132 @@ fn prepare_view(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionE
     )
 }
 
+/// A terrain step (#328): the layer's `/terrain` value before, and the
+/// command of `prepare` (one of `Session::prepare_terrain_*`).
+fn terrain_step(
+    s: &Session,
+    a: &mut Arguments,
+    prepare: impl FnOnce(
+        &Session,
+        &str,
+        &mut Arguments,
+    ) -> Result<Option<Box<dyn Command>>, SessionError>,
+) -> Result<PreparedStep, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let target = StepTarget::Layer(layer_target(s, &id)?);
+    // Read-only terrain is refused as `SessionError::TerrainReadOnly`
+    // (`denied prerequisite.terrain_writable`), before any preparer runs.
+    s.terrain_writable()?;
+    let command = prepare(s, &id, a)?;
+    prepared(s, target, "/terrain", command)
+}
+
+fn prepare_terrain_scale(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    terrain_step(s, a, |s, id, a| {
+        s.prepare_terrain_scale(id, a.f64("map_scale_denominator")?)
+    })
+}
+
+fn prepare_terrain_pipeline(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    terrain_step(s, a, |s, id, a| {
+        let pipeline = a.get("pipeline")?;
+        let scale = a.opt_f64("map_scale_denominator")?;
+        s.prepare_terrain_pipeline(id, pipeline, scale)
+    })
+}
+
+fn prepare_terrain_node(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    terrain_step(s, a, |s, id, a| s.prepare_terrain_node(id, a.get("node")?))
+}
+
+fn prepare_terrain_node_parameter(
+    s: &Session,
+    a: &mut Arguments,
+) -> Result<PreparedStep, SessionError> {
+    terrain_step(s, a, |s, id, a| {
+        let node = a.get("node_id")?;
+        let key = a.str("key")?;
+        let value = a.get("value")?;
+        s.prepare_terrain_node_parameter(id, node, &key, value)
+    })
+}
+
+fn prepare_terrain_node_port(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    terrain_step(s, a, |s, id, a| {
+        let node = a.get("node_id")?;
+        let key = a.str("key")?;
+        let input = a.opt("input")?;
+        s.prepare_terrain_node_port(id, node, &key, input)
+    })
+}
+
+fn prepare_terrain_node_add(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    terrain_step(s, a, |s, id, a| {
+        let node = a.get("node")?;
+        let index: usize = a.get("index")?;
+        s.prepare_terrain_node_add(id, node, index)
+    })
+}
+
+fn prepare_terrain_node_remove(
+    s: &Session,
+    a: &mut Arguments,
+) -> Result<PreparedStep, SessionError> {
+    terrain_step(s, a, |s, id, a| {
+        let node = a.get("node_id")?;
+        let replacement = a.opt("replacement")?;
+        s.prepare_terrain_node_remove(id, node, replacement)
+    })
+}
+
+fn prepare_terrain_node_order(
+    s: &Session,
+    a: &mut Arguments,
+) -> Result<PreparedStep, SessionError> {
+    terrain_step(s, a, |s, id, a| {
+        let order: Vec<carto_core::terrain::TerrainNodeId> = a.get("order")?;
+        s.prepare_terrain_node_order(id, &order)
+    })
+}
+
+fn prepare_terrain_node_enabled(
+    s: &Session,
+    a: &mut Arguments,
+) -> Result<PreparedStep, SessionError> {
+    terrain_step(s, a, |s, id, a| {
+        let node = a.get("node_id")?;
+        let enabled = a.bool("enabled")?;
+        let bypass = a.opt("bypass")?;
+        s.prepare_terrain_node_enabled(id, node, enabled, bypass)
+    })
+}
+
+fn prepare_terrain_output(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    terrain_step(s, a, |s, id, a| {
+        s.prepare_terrain_output(id, a.get("output")?)
+    })
+}
+
+fn prepare_terrain_preset_apply(
+    s: &Session,
+    a: &mut Arguments,
+) -> Result<PreparedStep, SessionError> {
+    terrain_step(s, a, |s, id, a| {
+        let preset = s.terrain_preset(&a.str("name")?)?;
+        s.prepare_terrain_preset_apply(id, &preset)
+    })
+}
+
+fn prepare_terrain_builtin_preset_apply(
+    s: &Session,
+    a: &mut Arguments,
+) -> Result<PreparedStep, SessionError> {
+    terrain_step(s, a, |s, id, a| {
+        let preset = crate::terrain::builtin_terrain_preset(&a.str("name")?)?;
+        s.prepare_terrain_preset_apply(id, &preset)
+    })
+}
+
 /// A value as `invoke` results show it (an `f32` opacity of 0.6 is `0.6`).
 fn json<T: Serialize>(value: &T) -> Result<Value, SessionError> {
     registry::result_json(value)
@@ -696,6 +850,13 @@ pub(crate) fn current_value(
                 "/name" => Ok(json!(l.name)),
                 "/scale_range" => Ok(json!({"min_scale": l.min_scale, "max_scale": l.max_scale})),
                 "/style" => Ok(serde_json::from_str(&s.style_json(&id.to_string())?)?),
+                "/terrain" => {
+                    let document = s.terrain_document(&id.to_string())?;
+                    Ok(json!({
+                        "pipeline": json(&document.pipeline)?,
+                        "map_scale_denominator": document.map_scale_denominator,
+                    }))
+                }
                 _ => Err(SessionError::Other(format!("no layer value at {path}"))),
             }
         }
@@ -753,6 +914,21 @@ fn inverse(step: &StepRecord) -> (&'static str, Value) {
                 )
             }
         }
+        // Every terrain step reverts as one complete pipeline and scale.
+        // A null scale (an unresolved legacy document) is kept as null:
+        // `revert_change_set` applies terrain inverses through
+        // `prepare_terrain_restore`, which clears it.
+        op if op.starts_with("terrain.") => (
+            "terrain.pipeline.set",
+            json!({
+                "layer_id": layer_id,
+                "pipeline": before.get("pipeline").cloned().unwrap_or(Value::Null),
+                "map_scale_denominator": before
+                    .get("map_scale_denominator")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+            }),
+        ),
         _ => ("view.extent.set", json!({"extent": before})),
     }
 }
@@ -1151,7 +1327,13 @@ impl Session {
         }
         let label = self.changesets.entries[index].record.label.clone();
         let then = self.revision();
+        let terrain = steps.iter().any(|s| s.operation.starts_with("terrain."));
         let result = self.run_change_set(label, operation_id.to_string(), commands);
+        if terrain && self.revision() != then {
+            // As after every direct terrain edit: previews and comparisons
+            // of the edited documents end.
+            self.invalidate_terrain_edits();
+        }
         let after = self.values_after(index);
         let now = self.revision();
         let record = &mut self.changesets.entries[index].record;
@@ -1277,14 +1459,22 @@ impl Session {
         let mut commands = Vec::new();
         for i in to_revert {
             let (operation, arguments) = inverse(&steps[i]);
-            let prepared = self.prepare_step(operation, &arguments)?;
-            if let Some(command) = prepared.command {
+            let command = if steps[i].operation.starts_with("terrain.") {
+                self.prepare_terrain_inverse(&arguments)?
+            } else {
+                self.prepare_step(operation, &arguments)?.command
+            };
+            if let Some(command) = command {
                 commands.push(self.changesets.wrap(operation_id, i, command));
             }
         }
         let label = format!("Revert {}", self.changesets.entries[index].record.label);
         let then = self.revision();
+        let terrain = steps.iter().any(|s| s.operation.starts_with("terrain."));
         let result = self.run_change_set(label, format!("{operation_id}/revert"), commands);
+        if terrain && self.revision() != then {
+            self.invalidate_terrain_edits();
+        }
         let found = serde_json::to_string(&self.values_after(index)).unwrap_or_default();
         let now = self.revision();
         let record = &mut self.changesets.entries[index].record;
@@ -1374,6 +1564,18 @@ impl Session {
     }
 
     /// `operation`'s preparer on `arguments`, validated against its row.
+    /// A terrain step's [`inverse`] (`terrain.pipeline.set` arguments whose
+    /// scale may be null) as the command that restores `/terrain` exactly.
+    fn prepare_terrain_inverse(
+        &self,
+        arguments: &Value,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        let id = arguments["layer_id"].as_str().unwrap_or_default();
+        let pipeline = serde_json::from_value(arguments["pipeline"].clone())?;
+        let scale = arguments["map_scale_denominator"].as_f64();
+        self.prepare_terrain_restore(id, pipeline, scale)
+    }
+
     fn prepare_step(
         &self,
         operation: &str,
@@ -2808,5 +3010,204 @@ mod tests {
         assert_eq!(crate::policy::rule_for(cancel), crate::policy::Rule::Allow);
         let begin = find("agent.changeset.begin").unwrap();
         assert_eq!(crate::policy::rule_for(begin), crate::policy::Rule::Allow);
+    }
+
+    /// A terrain step (#328) writes the layer's `/terrain` value: an
+    /// unrelated manual edit of the same layer is kept, the commit is one
+    /// undo step that ends terrain previews, a manual edit of the pipeline
+    /// is `value_changed`, and a revert restores `/terrain` exactly.
+    #[test]
+    fn terrain_steps_commit_revert_and_preserve_newer_manual_edits() {
+        use crate::terrain::{TerrainSettings, test_support::terrain_session};
+        let (_dir, mut s, layer) = terrain_session();
+        let terrain = |s: &Session| {
+            current_value(
+                s,
+                StepTarget::Layer(s.existing_layer(&layer).unwrap()),
+                "/terrain",
+            )
+            .unwrap()
+        };
+        let before = terrain(&s);
+        let node = s.terrain_document(&layer).unwrap().pipeline.nodes[0]
+            .id
+            .0
+            .to_string();
+        let steps = vec![(
+            "terrain.node.set_parameter",
+            json!({"layer_id": layer, "node_id": node, "key": "azimuth_deg",
+                   "value": {"kind": "number", "value": 300.0}}),
+        )];
+        let record = s
+            .begin_change_set(spec("op-light", "Light from the west", steps))
+            .unwrap();
+        assert_eq!(record.steps[0].path, "/terrain");
+        assert_eq!(record.steps[0].before, before);
+        // The user fades the same layer meanwhile: kept.
+        s.set_layer_opacity(&layer, 0.5).unwrap();
+        let token = s.begin_terrain_edit(&layer).unwrap();
+        let revision = s.revision();
+        let ChangeSetOutcome::Committed(record) = s.commit_change_set("op-light").unwrap() else {
+            panic!("not committed");
+        };
+        assert_eq!(s.revision(), revision + 1, "one commit");
+        assert_eq!(opacity(&s, &layer), 0.5, "the manual edit is kept");
+        let after = terrain(&s);
+        assert_eq!(
+            after["pipeline"]["nodes"][0]["operation"]["azimuth_deg"],
+            json!(300.0)
+        );
+        assert_eq!(record.steps[0].after.as_ref(), Some(&after));
+        assert!(
+            s.terrain_preview(token).is_err(),
+            "the commit ended the terrain preview"
+        );
+        // A second change-set whose value the user changes first: conflict.
+        let steps = vec![(
+            "terrain.scale.set",
+            json!({"layer_id": layer, "map_scale_denominator": 100000.0}),
+        )];
+        s.begin_change_set(spec("op-scale", "Generalize", steps))
+            .unwrap();
+        s.set_terrain_settings(
+            &layer,
+            TerrainSettings {
+                map_scale_denominator: 50_000.,
+            },
+        )
+        .unwrap();
+        let revision = s.revision();
+        let ChangeSetOutcome::Conflict(conflict) = s.commit_change_set("op-scale").unwrap() else {
+            panic!("not a conflict");
+        };
+        assert_eq!(conflict.conflicts[0].kind, ConflictKind::ValueChanged);
+        assert_eq!(conflict.conflicts[0].path.as_deref(), Some("/terrain"));
+        assert_eq!(s.revision(), revision, "nothing applied");
+        // Undo the manual scale edit, then revert the first change-set.
+        s.undo().unwrap();
+        assert_eq!(terrain(&s), after);
+        let ChangeSetOutcome::Committed(reverted) = s.revert_change_set("op-light").unwrap() else {
+            panic!("not reverted");
+        };
+        assert_eq!(reverted.state, ChangeSetState::Reverted);
+        assert_eq!(terrain(&s), before, "the revert restores /terrain");
+        assert_eq!(opacity(&s, &layer), 0.5);
+        // Every terrain step row prepares and inverts through
+        // terrain.pipeline.set.
+        for row in STEP_ROWS.iter().filter(|r| r.starts_with("terrain.")) {
+            assert!(preparer(row).is_some(), "{row}");
+            let (operation, args) = inverse(&StepRecord {
+                operation: (*row).into(),
+                arguments: json!({"layer_id": layer}),
+                ..record.steps[0].clone()
+            });
+            assert_eq!(operation, "terrain.pipeline.set", "{row}");
+            assert_eq!(args["pipeline"], before["pipeline"]);
+            assert_eq!(
+                args["map_scale_denominator"], before["map_scale_denominator"],
+                "{row}"
+            );
+        }
+    }
+
+    /// A terrain step never meets a null scale: the only documents without
+    /// one are unresolved legacy imports, which no terrain step may change
+    /// (`validate_storage`), so `begin` refuses the step and records
+    /// nothing. The inverse still carries a null scale verbatim, and
+    /// `revert_change_set` restores it exactly (`prepare_terrain_restore`).
+    #[test]
+    fn terrain_steps_refuse_an_unresolved_legacy_document_and_invert_a_null_scale() {
+        let document = carto_core::terrain::TerrainDocument::from_legacy(
+            carto_core::RasterSource::File {
+                path: "missing-relative-dem.tif".into(),
+            },
+            carto_core::terrain::LegacyTerrainPipeline::classic(),
+        );
+        assert_eq!(document.map_scale_denominator, None);
+        let mut project = carto_core::Project::new("Legacy");
+        project.layers.push(carto_core::Layer::new(
+            "Relief",
+            carto_core::LayerKind::Terrain { document },
+        ));
+        let mut s = Session::new("legacy");
+        s.load_project_json(&serde_json::to_string(&project).unwrap())
+            .unwrap();
+        let layer = s.list_layers()[0].id.clone();
+        let before = current_value(
+            &s,
+            StepTarget::Layer(s.existing_layer(&layer).unwrap()),
+            "/terrain",
+        )
+        .unwrap();
+        assert_eq!(before["map_scale_denominator"], Value::Null);
+        let revision = s.revision();
+        for (row, args) in [
+            (
+                "terrain.scale.set",
+                json!({"layer_id": layer, "map_scale_denominator": 50000.0}),
+            ),
+            (
+                "terrain.pipeline.set",
+                json!({"layer_id": layer, "pipeline": before["pipeline"],
+                       "map_scale_denominator": 50000.0}),
+            ),
+            (
+                "terrain.builtin_preset.apply",
+                json!({"layer_id": layer, "name": "swiss-generalization-v1-100000"}),
+            ),
+        ] {
+            let refused = s.begin_change_set(spec("op-legacy", "Scale", vec![(row, args)]));
+            assert!(
+                matches!(refused, Err(ChangeSetError::Session(SessionError::Other(ref m))) if m.contains("unresolved legacy")),
+                "{row}: {refused:?}"
+            );
+            assert!(s.change_set("op-legacy").is_none(), "{row}");
+        }
+        assert_eq!(s.revision(), revision);
+        let (operation, args) = inverse(&StepRecord {
+            operation: "terrain.scale.set".into(),
+            arguments: json!({"layer_id": layer}),
+            layer_id: Some(layer.clone()),
+            layer_revision: None,
+            path: "/terrain".into(),
+            before: before.clone(),
+            after: None,
+            noop: false,
+        });
+        assert_eq!(operation, "terrain.pipeline.set");
+        assert_eq!(args["map_scale_denominator"], Value::Null);
+        assert_eq!(args["pipeline"], before["pipeline"]);
+    }
+
+    /// Read-only terrain refuses a terrain step as `TerrainReadOnly`, so
+    /// `agent.changeset.begin` reports `denied prerequisite.terrain_writable`
+    /// (not a lock), and nothing is recorded.
+    #[test]
+    fn terrain_steps_on_read_only_terrain_are_denied_terrain_writable() {
+        use crate::terrain::test_support::terrain_session;
+        let (_dir, mut s, layer) = terrain_session();
+        s.set_terrain_edit_permission(false);
+        let steps = vec![(
+            "terrain.scale.set",
+            json!({"layer_id": layer, "map_scale_denominator": 50000.0}),
+        )];
+        assert!(matches!(
+            s.begin_change_set(spec("op-ro", "Scale", steps)),
+            Err(ChangeSetError::Session(SessionError::TerrainReadOnly))
+        ));
+        let outcome = s.invoke(InvokeRequest::new(
+            "agent.changeset.begin",
+            json!({"operation_id": "op-ro", "label": "Scale", "steps": [
+                {"operation": "terrain.scale.set",
+                 "arguments": {"layer_id": layer, "map_scale_denominator": 50000.0}}]}),
+        ));
+        assert_eq!(
+            outcome,
+            Outcome::Denied {
+                reason_code: "prerequisite.terrain_writable".into(),
+                scope: "agent.changeset.begin".into(),
+            }
+        );
+        assert!(s.change_set("op-ro").is_none());
     }
 }

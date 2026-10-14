@@ -698,6 +698,69 @@ impl crate::Session {
             store: self.terrain_assets.clone(),
         })
     }
+    /// Hash and reopen layer `id`'s exact recorded local inputs, as one
+    /// inline terrain job (#328, `terrain.source.verify`, label "Verify
+    /// terrain sources", stage `verify`, result `{"ready", "diagnostics"}`):
+    /// [`snapshot_terrain_sources`](Self::snapshot_terrain_sources), its
+    /// `verify` and [`finish_terrain_source_verification`](Self::finish_terrain_source_verification)
+    /// in this one call, as `Engine.verify_terrain_sources` sequences them.
+    /// Nothing in the document or history changes. Cancelling the job
+    /// cancels `control`; a retried idempotency key returns the existing job.
+    pub fn verify_terrain_sources_job(
+        &mut self,
+        id: &str,
+        control: TerrainReadControl,
+        request: crate::JobRequest,
+    ) -> Result<crate::Started<TerrainSourceVerification>, SessionError> {
+        Ok(
+            match self.verify_terrain_sources_registered(id, control, request)? {
+                crate::Started::New((_, verification)) => crate::Started::New(verification),
+                crate::Started::Existing(record) => crate::Started::Existing(record),
+            },
+        )
+    }
+    /// [`verify_terrain_sources_job`](Self::verify_terrain_sources_job)
+    /// with the new job's id.
+    pub(crate) fn verify_terrain_sources_registered(
+        &mut self,
+        id: &str,
+        control: TerrainReadControl,
+        request: crate::JobRequest,
+    ) -> Result<crate::Started<(crate::JobId, TerrainSourceVerification)>, SessionError> {
+        let cancel = control.clone();
+        let mut spec = crate::JobSpec::import("terrain.source.verify", request)
+            .labelled("Verify terrain sources")
+            .on_cancel(move || cancel.cancel())
+            .run_inline();
+        spec.kind = crate::JobKind::Terrain;
+        let job = match self.register_job(spec)? {
+            crate::JobTicket::New(job) => job,
+            crate::JobTicket::Existing(record) => return Ok(crate::Started::Existing(record)),
+        };
+        let cancelled = |e: SessionError| {
+            if control.check_cancelled().is_err() {
+                SessionError::Cancelled
+            } else {
+                e
+            }
+        };
+        if let Err(e) = job.start_unless_cancelled(&|| control.check_cancelled().is_err()) {
+            return Err(cancelled(e));
+        }
+        let job_id = job.id().clone();
+        job.progress("verify", 0, None);
+        let result = self
+            .snapshot_terrain_sources(id)
+            .and_then(|check| check.verify(&control))
+            .and_then(|result| self.finish_terrain_source_verification(result))
+            .map_err(cancelled);
+        let value = result
+            .as_ref()
+            .ok()
+            .map(|v| serde_json::json!({ "ready": v.ready, "diagnostics": v.diagnostics }));
+        job.finish(result, Vec::new(), value)
+            .map(|v| crate::Started::New((job_id, v)))
+    }
     /// No Command, source revision, dirty state or history is changed. A known
     /// bad input must retire its current Final image even without a pan/draw.
     /// Success retires old preparation too: the next request reopens the exact

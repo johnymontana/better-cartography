@@ -457,10 +457,8 @@ fn read_pipeline(path: &std::path::Path) -> Result<carto_core::terrain::TerrainP
 }
 
 fn run_classic(a: RunArgs) -> Result<()> {
-    use carto_core::terrain::{
-        FootprintCubicV1, ProcessingGrid, TerrainPreprocessing, TerrainResampling, TerrainValues,
-    };
-    use carto_session::terrain::{TerrainPrepareRequest, prepare_elevation_sources};
+    use carto_core::terrain::ProcessingGrid;
+    use carto_session::terrain_execution::{TerrainRunRequest, run_terrain_pipeline};
     // Fail malformed graphs/parameters before source inspection or network I/O.
     let pipeline = a.pipeline.as_deref().map(read_pipeline).transpose()?;
     if !a.map_scale.is_finite() || a.map_scale <= 0.0 {
@@ -482,82 +480,25 @@ fn run_classic(a: RunArgs) -> Result<()> {
         carto_session::terrain_execution::physical_memory_bytes()?,
     )?;
     let control = budget.control();
-    let request = TerrainPrepareRequest {
-        sources: vec![source],
-        grid: ProcessingGrid {
-            crs: Crs::parse_auth_string(&a.processing_crs),
-            origin: [a.origin_x, a.origin_y],
-            resolution_m: a.resolution,
-            width: a.width,
-            height: a.height,
-        },
-        preprocessing: TerrainPreprocessing {
-            resampling: TerrainResampling::FootprintCubicV1(FootprintCubicV1 {
-                max_axis_samples: 256,
-                max_contributors: 65536,
-                max_stencil_residual_px: 0.01,
-            }),
-            void_fill: None,
-        },
-    };
-    let started = std::time::Instant::now();
-    let prepared = prepare_elevation_sources(&request, &TerrainResolver::default(), &control)?;
-    let preparation_ns = started.elapsed().as_nanos();
-    let mut checksum = 0.0f64;
-    let mut cells = 0u64;
-    let mut tiles = 0u64;
-    let mut source_ns = 0u64;
-    let mut gpu_ns = 0u64;
-    let mut fallbacks = Vec::new();
-    let sink = |result: carto_session::terrain_execution::TerrainExecution| {
-        tiles += 1;
-        source_ns += result.stats.source_ns;
-        for node in result.stats.nodes {
-            gpu_ns += node.gpu_ns;
-            if let Some(reason) = node.fallback
-                && !fallbacks.contains(&reason)
-            {
-                fallbacks.push(reason);
-            }
-        }
-        if let TerrainValues::Color(values) = &result.tile.values {
-            for (value, valid) in values.iter().zip(&result.tile.valid) {
-                if *valid {
-                    cells += 1;
-                    checksum += value[0] as f64;
-                }
-            }
-        }
-        Ok(())
-    };
-    if let Some(pipeline) = pipeline {
-        carto_session::terrain_execution::execute_prepared_pipeline_with_options(
-            &prepared,
+    let report = run_terrain_pipeline(
+        TerrainRunRequest {
+            source,
             pipeline,
-            a.tile_size,
-            a.backend.backend(),
-            carto_session::terrain_execution::TerrainExecutionOptions {
-                map_scale_denominator: a.map_scale,
-                quality: carto_core::terrain::TerrainQuality::Final,
+            map_scale_denominator: a.map_scale,
+            grid: ProcessingGrid {
+                crs: Crs::parse_auth_string(&a.processing_crs),
+                origin: [a.origin_x, a.origin_y],
+                resolution_m: a.resolution,
+                width: a.width,
+                height: a.height,
             },
-            &control,
-            sink,
-        )?;
-    } else {
-        carto_session::terrain_execution::execute_prepared_classic(
-            &prepared,
-            a.tile_size,
-            a.backend.backend(),
-            &control,
-            sink,
-        )?;
-    }
-    println!(
-        "{}",
-        serde_json::to_string_pretty(
-            &serde_json::json!({"map_scale_denominator":a.map_scale,"quality":"final","tiles":tiles,"valid_cells":cells,"checksum":checksum,"preparation_ns":preparation_ns,"source_read_warp_ns":source_ns,"gpu_ns":gpu_ns,"peak_terrain_bytes":control.peak_bytes(),"budget_bytes":budget.limit(),"fallbacks":fallbacks,"kernel_identity":carto_session::terrain_execution::compiled_kernel_identity()})
-        )?
-    );
+            tile_size: a.tile_size,
+            backend: a.backend.backend(),
+        },
+        &budget,
+        &control,
+    )?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
 }
 

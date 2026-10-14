@@ -8,11 +8,11 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Inspect,
-        summary: "Inspect an elevation source (local GeoTIFF/VRT, HTTPS COG or PNG tile template): metadata, sampled heights, assumptions.",
+        summary: "Inspect a local elevation source (GeoTIFF/VRT): metadata, sampled heights, assumptions; never contacts the network: a remote source, or a VRT with an https:// or /vsicurl/ child, is validation_error enum, use terrain.source_url.describe.",
         arguments: &[arg(
             "source",
             ValueType::Object {
-                doc: "location, band, vertical_unit, horizontal_crs, encoding, tile selection, attribution",
+                doc: "TerrainSourceRequest: location {type: linked_file, path}, band, vertical_unit, horizontal_crs, provenance, expected_revision, tile_selection",
             },
             Unit::None,
             "The source to inspect.",
@@ -20,13 +20,17 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "TerrainSourceInfo: grid, CRS, units, statistics, warnings.",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::FileRead],
         cancellable: false,
         undoable: false,
         owner: "#328",
-        tests: &[],
+        tests: &[
+            "terrain_source_describe_matches_session",
+            "terrain_sources_refuse_remote_locations_on_local_rows",
+            "terrain_local_rows_refuse_a_vrt_with_a_remote_child_without_network",
+        ],
         bindings: Bindings {
             session: &[],
             ffi: &["Engine.inspect_terrain_source"],
@@ -39,15 +43,17 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Job,
-        summary: "Prepare elevation sources without mutation, then add one terrain layer (managed copy or linked file); HTTPS sources contact the network.",
+        summary: "Prepare local elevation sources without mutation, then add one terrain layer (managed copy or linked file); never contacts the network: a remote source, or a VRT with an https:// or /vsicurl/ child, is validation_error enum at /sources, use terrain.layer_url.import.",
         arguments: &[
             arg(
                 "sources",
-                ValueType::Object {
-                    doc: "An array of terrain sources as terrain.source.describe takes",
+                ValueType::Array {
+                    of: &ValueType::Object {
+                        doc: "TerrainSourceRequest as terrain.source.describe takes it; location linked_file or managed",
+                    },
                 },
                 Unit::None,
-                "The sources.",
+                "The local sources, mosaicked in order.",
             ),
             arg(
                 "copy_into_map",
@@ -81,8 +87,10 @@ pub(super) const ROWS: &[Capability] = &[
             ),
             arg("name", ValueType::String, Unit::None, "Layer name."),
         ],
-        result: OBJECT_SUMMARY,
-        availability: pending("#328"),
+        result: ValueType::Object {
+            doc: "job_id, layer (the new row of layer.tree.list) and warnings; a replayed idempotency key returns the job record.",
+        },
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -96,6 +104,9 @@ pub(super) const ROWS: &[Capability] = &[
             "prepared_import_keeps_unrelated_edit_and_one_history_step_with_managed_redo",
             "cancellation_close_replacement_and_foreign_session_never_publish_prepared_layers",
             "native_typed_import_equals_session_contract_and_survives_save_as_without_original",
+            "terrain_layer_import_matches_session",
+            "terrain_jobs_cancel_stale_missing_asset_and_invalid_units_commit_nothing",
+            "terrain_sources_refuse_remote_locations_on_local_rows",
         ],
         bindings: Bindings {
             session: &[
@@ -126,13 +137,16 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "TerrainSummary.",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::TerrainLayer],
         cancellable: false,
         undoable: false,
         owner: "#328",
-        tests: &["native_gesture_presets_and_invalid_pipeline_use_one_shared_history"],
+        tests: &[
+            "native_gesture_presets_and_invalid_pipeline_use_one_shared_history",
+            "terrain_layer_get_matches_session",
+        ],
         bindings: Bindings {
             session: &[
                 "Session.terrain_summary",
@@ -156,13 +170,13 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "Diagnostics.",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::TerrainLayer],
         cancellable: false,
         undoable: false,
         owner: "#328",
-        tests: &[],
+        tests: &["terrain_layer_check_matches_session"],
         bindings: Bindings {
             session: &["Session.validate_terrain_document"],
             ffi: &[],
@@ -180,17 +194,21 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "Nothing; success or an error.",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::StagedDestructiveEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
             Prerequisite::TerrainLayer,
+            Prerequisite::TerrainWritable,
             Prerequisite::Unlocked,
         ],
         cancellable: false,
         undoable: true,
         owner: "#328",
-        tests: &["stale_edits_ancestor_locks_and_invalid_removal_do_not_change_pending_gesture"],
+        tests: &[
+            "stale_edits_ancestor_locks_and_invalid_removal_do_not_change_pending_gesture",
+            "terrain_layer_remove_is_staged_and_one_undo_step",
+        ],
         bindings: Bindings {
             session: &["Session.remove_terrain_layer"],
             ffi: &[],
@@ -214,7 +232,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Boolean,
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -225,7 +243,11 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: true,
         owner: "#328",
-        tests: &["accepted_pipeline_and_scale_commands_retire_effective_images_without_draw"],
+        tests: &[
+            "accepted_pipeline_and_scale_commands_retire_effective_images_without_draw",
+            "terrain_scale_set_matches_session",
+            "terrain_steps_commit_revert_and_preserve_newer_manual_edits",
+        ],
         bindings: Bindings {
             session: &[
                 "Session.set_terrain_settings",
@@ -257,7 +279,7 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Json {
             schema: "terrain.schema.json#/$defs/TerrainPipeline",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::TerrainLayer],
         cancellable: false,
@@ -266,6 +288,7 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "native_gesture_presets_and_invalid_pipeline_use_one_shared_history",
             "accepted_pipeline_and_scale_commands_retire_effective_images_without_draw",
+            "terrain_pipeline_get_matches_session",
         ],
         bindings: Bindings {
             session: &["Session.terrain_document"],
@@ -290,9 +313,15 @@ pub(super) const ROWS: &[Capability] = &[
                 Unit::None,
                 "The pipeline.",
             ),
+            opt(
+                "map_scale_denominator",
+                ValueType::Number,
+                Unit::ScaleDenominator,
+                "The map scale to set with it; unchanged when omitted.",
+            ),
         ],
         result: ValueType::Boolean,
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -306,11 +335,13 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "native_gesture_presets_and_invalid_pipeline_use_one_shared_history",
             "accepted_pipeline_and_scale_commands_retire_effective_images_without_draw",
+            "terrain_pipeline_set_matches_session",
         ],
         bindings: Bindings {
             session: &[
                 "Session.set_terrain_pipeline",
                 "Session.set_terrain_editor_pipeline",
+                "Session.terrain_settings",
             ],
             ffi: &["Engine.set_terrain_pipeline"],
             cli: &["terrain project pipeline"],
@@ -343,13 +374,16 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Array {
             of: &ValueType::String,
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::TerrainLayer],
         cancellable: false,
         undoable: false,
         owner: "#328",
-        tests: &["native_gesture_presets_and_invalid_pipeline_use_one_shared_history"],
+        tests: &[
+            "native_gesture_presets_and_invalid_pipeline_use_one_shared_history",
+            "terrain_pipeline_check_matches_session",
+        ],
         bindings: Bindings {
             session: &["terrain_editor_diagnostics"],
             ffi: &[
@@ -365,29 +399,88 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Job,
-        summary: "CLI tooling: stream a typed terrain graph from a prepared DEM to an output raster, without document edits.",
+        summary: "Stream a typed terrain graph over a local DEM on an explicit grid and report tiles, a checksum and timings, without document edits or a raster output; a URL, or a VRT with a remote child, is validation_error at /dem.",
         arguments: &[
-            arg("dem", ValueType::Path, Unit::None, "The prepared DEM."),
-            arg(
+            arg("dem", ValueType::Path, Unit::None, "The local DEM file."),
+            opt(
                 "pipeline",
                 ValueType::Json {
                     schema: "terrain.schema.json#/$defs/TerrainPipeline",
                 },
                 Unit::None,
-                "The graph.",
+                "The typed graph with a Color output; the legacy classic graph when omitted.",
             ),
-            arg("output", ValueType::Path, Unit::None, "The output raster."),
+            opt(
+                "map_scale",
+                ValueType::Number,
+                Unit::ScaleDenominator,
+                "The cartographic scale, independent of cell size, zoom and DPI (25000 by default).",
+            ),
+            arg(
+                "vertical_unit",
+                ValueType::Enum {
+                    values: &["metres", "international_feet", "us_survey_feet"],
+                },
+                Unit::None,
+                "The DEM's height unit.",
+            ),
+            arg(
+                "processing_crs",
+                ValueType::Crs,
+                Unit::None,
+                "The processing grid's CRS.",
+            ),
+            arg(
+                "origin_x",
+                ValueType::Number,
+                Unit::MapUnits,
+                "The grid's top-left x, in the processing CRS.",
+            ),
+            arg(
+                "origin_y",
+                ValueType::Number,
+                Unit::MapUnits,
+                "The grid's top-left y, in the processing CRS.",
+            ),
+            arg(
+                "resolution",
+                ValueType::Number,
+                Unit::Metres,
+                "The processing cell size.",
+            ),
+            arg("width", ValueType::Integer, Unit::None, "Grid columns."),
+            arg("height", ValueType::Integer, Unit::None, "Grid rows."),
+            opt(
+                "tile_size",
+                ValueType::Integer,
+                Unit::None,
+                "Execution tile size, 1 to 1024 (512 by default).",
+            ),
+            opt(
+                "backend",
+                ValueType::Enum {
+                    values: &["cpu", "auto", "metal"],
+                },
+                Unit::None,
+                "Where to execute (auto by default; metal requires a Metal device).",
+            ),
+            opt(
+                "budget_bytes",
+                ValueType::Integer,
+                Unit::Bytes,
+                "The terrain memory budget (256 MiB by default).",
+            ),
         ],
         result: ValueType::Object {
-            doc: "Nothing; success or an error.",
+            doc: "tiles, valid_cells, checksum, preparation_ns, source_read_warp_ns, gpu_ns, peak_terrain_bytes, budget_bytes, fallbacks, kernel_identity.",
         },
-        availability: pending("#328"),
-        effect: Effect::FileOverwrite,
-        prerequisites: &[Prerequisite::FileRead, Prerequisite::FileWrite],
-        cancellable: false,
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::FileRead],
+        cancellable: true,
         undoable: false,
         owner: "#328",
-        tests: &[],
+        tests: &["terrain_pipeline_run_streams_a_local_dem_without_document_edits"],
         bindings: Bindings {
             session: &[
                 "compile_prepared",
@@ -396,6 +489,8 @@ pub(super) const ROWS: &[Capability] = &[
                 "execute_prepared_pipeline_with_options",
                 "execute_prepared_pipeline_with_masks",
                 "execute_prepared_pipeline_with_masks_and_options",
+                "run_terrain_pipeline",
+                "Session.run_terrain_pipeline_job",
             ],
             ffi: &[],
             cli: &["terrain run"],
@@ -407,20 +502,53 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Job,
-        summary: "CLI tooling: stream a procedural 100M-cell classic workload and report stage timings.",
-        arguments: &[],
+        summary: "Stream a procedural classic workload (100M cells by default) and report stage timings.",
+        arguments: &[
+            opt(
+                "width",
+                ValueType::Integer,
+                Unit::None,
+                "Procedural grid columns (10000 by default).",
+            ),
+            opt(
+                "height",
+                ValueType::Integer,
+                Unit::None,
+                "Procedural grid rows (10000 by default).",
+            ),
+            opt(
+                "tile_size",
+                ValueType::Integer,
+                Unit::None,
+                "Execution tile size, 1 to 1024 (512 by default).",
+            ),
+            opt(
+                "backend",
+                ValueType::Enum {
+                    values: &["cpu", "auto", "metal"],
+                },
+                Unit::None,
+                "Where to execute (auto by default).",
+            ),
+            opt(
+                "budget_bytes",
+                ValueType::Integer,
+                Unit::Bytes,
+                "The terrain memory budget (256 MiB by default).",
+            ),
+        ],
         result: ValueType::Object {
-            doc: "Stage timings.",
+            doc: "BenchmarkReport: stage timings, backend, peak memory.",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[],
         cancellable: false,
         undoable: false,
         owner: "#328",
-        tests: &[],
+        tests: &["terrain_benchmark_run_reports_a_small_procedural_workload"],
         bindings: Bindings {
-            session: &[],
+            session: &["Session.terrain_benchmark_job"],
             ffi: &[],
             cli: &["terrain benchmark"],
             native: &[],
@@ -436,13 +564,13 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "Kernel identity and checks.",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[],
         cancellable: false,
         undoable: false,
         owner: "#328",
-        tests: &[],
+        tests: &["terrain_kernel_describe_matches_session"],
         bindings: Bindings {
             session: &[],
             ffi: &["terrain_executor_kernel_info"],
@@ -463,9 +591,9 @@ pub(super) const ROWS: &[Capability] = &[
             "An operation key to build a default node for.",
         )],
         result: ValueType::Object {
-            doc: "An array of TerrainCatalogEntry.",
+            doc: "catalog (an array of TerrainCatalogEntry) and default_node (a TerrainNode for key, or null).",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[],
         cancellable: false,
@@ -473,6 +601,7 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#328",
         tests: &[
             "editor_catalog_and_typed_parameter_helpers_match_session_without_second_defaults",
+            "terrain_catalog_list_matches_session",
         ],
         bindings: Bindings {
             session: &["terrain_operation_catalog", "default_terrain_node"],
@@ -494,7 +623,7 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "An array of TerrainEditorNodeSummary.",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::TerrainLayer],
         cancellable: false,
@@ -503,9 +632,14 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "node_order_wires_enable_validation_and_preset_application_share_commands",
             "tint_preset_node_edits_undo_and_save_as_preserve_exact_metres_and_assets",
+            "terrain_node_list_matches_session",
         ],
         bindings: Bindings {
-            session: &["Session.terrain_document", "terrain_operation_key"],
+            session: &[
+                "Session.terrain_document",
+                "terrain_operation_key",
+                "Session.terrain_editor_node_summaries",
+            ],
             ffi: &["Engine.terrain_editor_node_summaries"],
             cli: &[],
             native: &["TerrainEditorController", "TerrainEditorNodeRow"],
@@ -535,21 +669,22 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Object {
-            doc: "key, parameters, ports and effective details.",
+            doc: "key, parameters (TerrainParameter), ports (TerrainNodePort) and effective_details (strings).",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::TerrainLayer],
         cancellable: false,
         undoable: false,
         owner: "#328",
-        tests: &[],
+        tests: &["terrain_node_describe_matches_session"],
         bindings: Bindings {
             session: &[
                 "terrain_operation_key",
                 "terrain_node_parameters",
                 "terrain_node_ports",
                 "Session.terrain_node_effective_details",
+                "Session.terrain_settings",
             ],
             ffi: &[
                 "Engine.terrain_operation_key",
@@ -579,7 +714,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Boolean,
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -590,7 +725,10 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: true,
         owner: "#328",
-        tests: &["tint_preset_node_edits_undo_and_save_as_preserve_exact_metres_and_assets"],
+        tests: &[
+            "tint_preset_node_edits_undo_and_save_as_preserve_exact_metres_and_assets",
+            "terrain_node_set_matches_session",
+        ],
         bindings: Bindings {
             session: &["Session.set_terrain_node"],
             ffi: &["Engine.set_terrain_node"],
@@ -620,7 +758,7 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Json {
             schema: "terrain.schema.json#/$defs/TerrainNode",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -633,6 +771,8 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#328",
         tests: &[
             "editor_catalog_and_typed_parameter_helpers_match_session_without_second_defaults",
+            "terrain_node_set_parameter_matches_session",
+            "terrain_steps_commit_revert_and_preserve_newer_manual_edits",
         ],
         bindings: Bindings {
             session: &["update_terrain_node_parameter"],
@@ -663,7 +803,7 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Json {
             schema: "terrain.schema.json#/$defs/TerrainNode",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -674,7 +814,7 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: true,
         owner: "#328",
-        tests: &[],
+        tests: &["terrain_node_set_port_matches_session"],
         bindings: Bindings {
             session: &["update_terrain_node_port"],
             ffi: &["Engine.update_terrain_node_port"],
@@ -708,7 +848,7 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Json {
             schema: "terrain.schema.json#/$defs/TerrainPipeline",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -719,7 +859,7 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: true,
         owner: "#328",
-        tests: &[],
+        tests: &["terrain_node_add_matches_session"],
         bindings: Bindings {
             session: &["insert_terrain_pipeline_node"],
             ffi: &["Engine.insert_terrain_pipeline_node"],
@@ -748,7 +888,7 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Json {
             schema: "terrain.schema.json#/$defs/TerrainPipeline",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -759,7 +899,7 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: true,
         owner: "#328",
-        tests: &[],
+        tests: &["terrain_node_remove_matches_session"],
         bindings: Bindings {
             session: &["remove_terrain_pipeline_node"],
             ffi: &["Engine.remove_terrain_pipeline_node"],
@@ -785,7 +925,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Boolean,
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -796,7 +936,10 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: true,
         owner: "#328",
-        tests: &["node_order_wires_enable_validation_and_preset_application_share_commands"],
+        tests: &[
+            "node_order_wires_enable_validation_and_preset_application_share_commands",
+            "terrain_node_move_matches_session",
+        ],
         bindings: Bindings {
             session: &["Session.reorder_terrain_nodes", "reorder_terrain_pipeline"],
             ffi: &[
@@ -832,7 +975,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Boolean,
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -843,7 +986,10 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: true,
         owner: "#328",
-        tests: &["node_order_wires_enable_validation_and_preset_application_share_commands"],
+        tests: &[
+            "node_order_wires_enable_validation_and_preset_application_share_commands",
+            "terrain_node_set_enabled_matches_session",
+        ],
         bindings: Bindings {
             session: &["Session.set_terrain_node_enabled"],
             ffi: &["Engine.set_terrain_node_enabled"],
@@ -871,7 +1017,7 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Json {
             schema: "terrain.schema.json#/$defs/TerrainPipeline",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -882,7 +1028,7 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: true,
         owner: "#328",
-        tests: &[],
+        tests: &["terrain_output_set_matches_session"],
         bindings: Bindings {
             session: &["set_terrain_pipeline_output"],
             ffi: &["Engine.set_terrain_pipeline_output"],
@@ -911,7 +1057,7 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Json {
             schema: "terrain.schema.json#/$defs/TerrainPipeline",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -922,7 +1068,7 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: true,
         owner: "#328",
-        tests: &[],
+        tests: &["terrain_tone_add_matches_session"],
         bindings: Bindings {
             session: &["compose_terrain_tone"],
             ffi: &["Engine.compose_terrain_tone"],
@@ -958,7 +1104,7 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Json {
             schema: "terrain.schema.json#/$defs/TerrainPipeline",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -969,7 +1115,7 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: true,
         owner: "#328",
-        tests: &[],
+        tests: &["terrain_lake_flattening_add_matches_session"],
         bindings: Bindings {
             session: &["compose_terrain_lake_flattening"],
             ffi: &["Engine.compose_terrain_lake_flattening"],
@@ -1011,7 +1157,7 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Json {
             schema: "terrain.schema.json#/$defs/TerrainPipeline",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -1022,7 +1168,7 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: true,
         owner: "#328",
-        tests: &[],
+        tests: &["terrain_tint_add_matches_session"],
         bindings: Bindings {
             session: &["compose_terrain_tint"],
             ffi: &["Engine.compose_terrain_tint"],
@@ -1054,7 +1200,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Boolean,
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -1069,6 +1215,7 @@ pub(super) const ROWS: &[Capability] = &[
             "editor_many_candidate_previews_commit_once_and_invalid_candidate_keeps_last_valid",
             "locked_changed_or_read_only_gestures_no_longer_select_preview",
             "editor_graph_compositions_removal_and_order_preserve_explicit_connections",
+            "terrain_editor_preview_matches_session",
         ],
         bindings: Bindings {
             session: &[
@@ -1097,7 +1244,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Action,
-        summary: "Show the original (baseline) terrain instead of the edited one, for comparison; presentation only.",
+        summary: "Show the original terrain instead of the edited one, for comparison; presentation only. The original is the terrain as it was when compare was first used on this layer in this session (edits made before that call are part of it).",
         arguments: &[
             LAYER,
             arg(
@@ -1108,7 +1255,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Boolean,
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::SettingsChange,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::TerrainLayer],
         cancellable: false,
@@ -1116,6 +1263,7 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#328",
         tests: &[
             "editor_compare_preserves_current_draft_and_reset_is_one_reversible_settings_edit",
+            "terrain_compare_toggle_and_baseline_revert_restore_the_original",
         ],
         bindings: Bindings {
             session: &[
@@ -1139,10 +1287,10 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Action,
-        summary: "Reset a terrain layer to the baseline captured when the editor opened.",
+        summary: "Reset a terrain layer to its original: the terrain as it was when terrain.compare.toggle was first used on this layer in this session; without one, missing_target at /layer_id.",
         arguments: &[LAYER],
         result: ValueType::Boolean,
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -1155,6 +1303,7 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#328",
         tests: &[
             "editor_compare_preserves_current_draft_and_reset_is_one_reversible_settings_edit",
+            "terrain_compare_toggle_and_baseline_revert_restore_the_original",
         ],
         bindings: Bindings {
             session: &["Session.reset_terrain_to_baseline"],
@@ -1173,7 +1322,7 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "An array of TerrainPreset.",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::OpenDocument],
         cancellable: false,
@@ -1183,6 +1332,7 @@ pub(super) const ROWS: &[Capability] = &[
             "builtin_generalization_presets_have_lossless_typed_ffi_parameters",
             "editor_preset_rename_duplicate_are_revision_checked_single_commands",
             "node_order_wires_enable_validation_and_preset_application_share_commands",
+            "terrain_preset_list_matches_session",
         ],
         bindings: Bindings {
             session: &["Session.list_terrain_presets"],
@@ -1202,9 +1352,13 @@ pub(super) const ROWS: &[Capability] = &[
             arg("name", ValueType::PresetId, Unit::None, "The preset name."),
         ],
         result: ValueType::Boolean,
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
-        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::TerrainLayer],
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::TerrainLayer,
+            Prerequisite::TerrainWritable,
+        ],
         cancellable: false,
         undoable: true,
         owner: "#328",
@@ -1212,6 +1366,7 @@ pub(super) const ROWS: &[Capability] = &[
             "tint_preset_node_edits_undo_and_save_as_preserve_exact_metres_and_assets",
             "native_gesture_presets_and_invalid_pipeline_use_one_shared_history",
             "editor_preset_rename_duplicate_are_revision_checked_single_commands",
+            "terrain_preset_save_matches_session",
         ],
         bindings: Bindings {
             session: &[
@@ -1243,13 +1398,17 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Boolean,
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
-        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::TerrainLayer],
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::TerrainLayer,
+            Prerequisite::TerrainWritable,
+        ],
         cancellable: false,
         undoable: true,
         owner: "#328",
-        tests: &[],
+        tests: &["terrain_preset_set_matches_session"],
         bindings: Bindings {
             session: &["Session.replace_terrain_preset"],
             ffi: &["Engine.replace_terrain_preset"],
@@ -1274,15 +1433,16 @@ pub(super) const ROWS: &[Capability] = &[
             arg("new_name", ValueType::String, Unit::None, "The new name."),
         ],
         result: ValueType::Boolean,
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
-        prerequisites: &[Prerequisite::OpenDocument],
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::TerrainWritable],
         cancellable: false,
         undoable: true,
         owner: "#328",
         tests: &[
             "editor_preset_rename_duplicate_are_revision_checked_single_commands",
             "editor_cli_parameter_and_revision_checked_presets_match_exact_session_state",
+            "terrain_preset_rename_matches_session",
         ],
         bindings: Bindings {
             session: &["Session.rename_terrain_preset"],
@@ -1313,15 +1473,16 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Boolean,
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
-        prerequisites: &[Prerequisite::OpenDocument],
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::TerrainWritable],
         cancellable: false,
         undoable: true,
         owner: "#328",
         tests: &[
             "editor_preset_rename_duplicate_are_revision_checked_single_commands",
             "editor_cli_parameter_and_revision_checked_presets_match_exact_session_state",
+            "terrain_preset_add_copy_matches_session",
         ],
         bindings: Bindings {
             session: &["Session.duplicate_terrain_preset"],
@@ -1345,13 +1506,16 @@ pub(super) const ROWS: &[Capability] = &[
             "The preset.",
         )],
         result: ValueType::Boolean,
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
-        prerequisites: &[Prerequisite::OpenDocument],
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::TerrainWritable],
         cancellable: false,
         undoable: true,
         owner: "#328",
-        tests: &["preset_revision_conflict_and_foreign_asset_reject_before_history_changes"],
+        tests: &[
+            "preset_revision_conflict_and_foreign_asset_reject_before_history_changes",
+            "terrain_preset_import_matches_session",
+        ],
         bindings: Bindings {
             session: &["Session.put_terrain_preset"],
             ffi: &["Engine.put_terrain_preset"],
@@ -1367,13 +1531,16 @@ pub(super) const ROWS: &[Capability] = &[
         summary: "Remove a project terrain preset.",
         arguments: &[arg("name", ValueType::PresetId, Unit::None, "The preset.")],
         result: ValueType::Boolean,
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::StagedDestructiveEdit,
-        prerequisites: &[Prerequisite::OpenDocument],
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::TerrainWritable],
         cancellable: false,
         undoable: true,
         owner: "#328",
-        tests: &["node_order_wires_enable_validation_and_preset_application_share_commands"],
+        tests: &[
+            "node_order_wires_enable_validation_and_preset_application_share_commands",
+            "terrain_preset_remove_is_staged_and_one_undo_step",
+        ],
         bindings: Bindings {
             session: &["Session.remove_terrain_preset"],
             ffi: &["Engine.remove_terrain_preset"],
@@ -1392,7 +1559,7 @@ pub(super) const ROWS: &[Capability] = &[
             arg("name", ValueType::PresetId, Unit::None, "The preset."),
         ],
         result: ValueType::Boolean,
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -1407,6 +1574,7 @@ pub(super) const ROWS: &[Capability] = &[
             "degree_preset_branches_remap_elevation_ids_and_undo_exactly",
             "tone_preset_remaps_all_edges_and_bypass_without_changing_source",
             "native_gesture_presets_and_invalid_pipeline_use_one_shared_history",
+            "terrain_preset_apply_matches_session",
         ],
         bindings: Bindings {
             session: &[
@@ -1428,13 +1596,16 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "An array of TerrainPreset.",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[],
         cancellable: false,
         undoable: false,
         owner: "#328",
-        tests: &["builtin_generalization_presets_have_lossless_typed_ffi_parameters"],
+        tests: &[
+            "builtin_generalization_presets_have_lossless_typed_ffi_parameters",
+            "terrain_builtin_preset_list_matches_session",
+        ],
         bindings: Bindings {
             session: &["builtin_terrain_presets", "builtin_generalization_presets"],
             ffi: &["Engine.builtin_terrain_presets"],
@@ -1458,7 +1629,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Boolean,
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -1469,7 +1640,10 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: true,
         owner: "#328",
-        tests: &["builtin_generalization_presets_remap_once_undo_and_preserve_source_assets"],
+        tests: &[
+            "builtin_generalization_presets_remap_once_undo_and_preserve_source_assets",
+            "terrain_builtin_preset_apply_matches_session",
+        ],
         bindings: Bindings {
             session: &["Session.apply_builtin_terrain_preset"],
             ffi: &["Engine.apply_builtin_terrain_preset"],
@@ -1487,13 +1661,16 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "An array of TerrainMaskMetadata.",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::TerrainLayer],
         cancellable: false,
         undoable: false,
         owner: "#328",
-        tests: &["mask_preset_remaps_every_typed_edge_and_preserves_explicit_vector_identity"],
+        tests: &[
+            "mask_preset_remaps_every_typed_edge_and_preserves_explicit_vector_identity",
+            "terrain_mask_list_matches_session",
+        ],
         bindings: Bindings {
             session: &["Session.terrain_mask_metadata"],
             ffi: &["Engine.terrain_mask_metadata"],
@@ -1506,12 +1683,12 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Job,
-        summary: "Prepare a terrain layer's current mask dependencies (vector geometry in the grid) without changing it.",
+        summary: "Prepare a terrain layer's current mask dependencies (vector geometry in the grid) without changing it; a layer reading a remote source is denied prerequisite.network (local inputs only).",
         arguments: &[LAYER],
         result: ValueType::Object {
-            doc: "An array of TerrainMaskDependency.",
+            doc: "job_id and dependencies (an array of TerrainMaskDependency); a replayed idempotency key returns the job record.",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::TerrainLayer],
         cancellable: true,
@@ -1520,12 +1697,15 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "unrelated_data_changes_revalidate_without_discarding_prepared_masks",
             "mask_preset_remaps_every_typed_edge_and_preserves_explicit_vector_identity",
+            "terrain_mask_verify_runs_one_inline_job_and_changes_nothing",
         ],
         bindings: Bindings {
             session: &[
                 "Session.snapshot_terrain_masks",
                 "Session.terrain_masks_publication",
                 "Session.snapshot_terrain_mask_revalidation",
+                "Session.verify_terrain_masks_job",
+                "verify_terrain_masks_with",
             ],
             ffi: &["Engine.verify_terrain_masks"],
             cli: &["terrain project masks"],
@@ -1537,12 +1717,12 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Job,
-        summary: "Hash and reopen the exact recorded local inputs of a terrain layer, without saving.",
+        summary: "Hash and reopen the exact recorded local inputs of a terrain layer, without saving; a layer reading a remote source is denied prerequisite.network (local inputs only).",
         arguments: &[LAYER],
         result: ValueType::Object {
-            doc: "TerrainSourceVerification: per-source revision checks.",
+            doc: "job_id, ready and diagnostics (TerrainSourceVerification); a replayed idempotency key returns the job record.",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -1552,11 +1732,15 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: true,
         undoable: false,
         owner: "#328",
-        tests: &["linked_source_verification_is_explicit_and_never_changes_model_or_history"],
+        tests: &[
+            "linked_source_verification_is_explicit_and_never_changes_model_or_history",
+            "terrain_source_verify_runs_one_inline_job_and_changes_nothing",
+        ],
         bindings: Bindings {
             session: &[
                 "Session.snapshot_terrain_sources",
                 "Session.finish_terrain_source_verification",
+                "Session.verify_terrain_sources_job",
             ],
             ffi: &["Engine.verify_terrain_sources"],
             cli: &["terrain project show"],
@@ -1573,13 +1757,16 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "An array of TerrainRenderStatus.",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::OpenDocument],
         cancellable: false,
         undoable: false,
         owner: "#328",
-        tests: &[],
+        tests: &[
+            "terrain_render_status_get_matches_session",
+            "terrain_render_cancel_retry_and_status_through_invoke",
+        ],
         bindings: Bindings {
             session: &["Session.terrain_render_status"],
             ffi: &["Engine.terrain_render_status"],
@@ -1603,7 +1790,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Boolean,
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::SettingsChange,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::TerrainLayer],
         cancellable: false,
@@ -1613,6 +1800,7 @@ pub(super) const ROWS: &[Capability] = &[
             "editor_cancel_is_retained_across_quality_only_replacement_and_pan",
             "editor_cancel_survives_redraw_and_retry_rejects_old_channel_identity",
             "editor_cancel_retires_worker_and_late_delivery_without_touching_other_document",
+            "terrain_render_cancel_retry_and_status_through_invoke",
         ],
         bindings: Bindings {
             session: &["Session.cancel_terrain_render"],
@@ -1632,13 +1820,16 @@ pub(super) const ROWS: &[Capability] = &[
             arg("request_id", ValueType::String, Unit::None, "The request."),
         ],
         result: ValueType::Boolean,
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::SettingsChange,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::TerrainLayer],
         cancellable: false,
         undoable: false,
         owner: "#328",
-        tests: &["editor_cancel_survives_redraw_and_retry_rejects_old_channel_identity"],
+        tests: &[
+            "editor_cancel_survives_redraw_and_retry_rejects_old_channel_identity",
+            "terrain_render_cancel_retry_and_status_through_invoke",
+        ],
         bindings: Bindings {
             session: &["Session.retry_terrain_render"],
             ffi: &["Engine.retry_terrain_render"],
@@ -1651,20 +1842,25 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Action,
-        summary: "Cancel an in-flight terrain import, contour, class or verification operation and read its peak memory.",
-        arguments: &[],
+        summary: "Cancel a job through the job registry by id. The terrain job rows run inline under the caller's lock, so a terrain job started through invoke has ended before another invoke can run: cancel it from outside invoke (Engine.cancel_job, job.registry.cancel, #502/#329).",
+        arguments: &[arg(
+            "job_id",
+            ValueType::String,
+            Unit::None,
+            "The job, as the job row's result or job.registry.list reports it.",
+        )],
         result: ValueType::Object {
-            doc: "is_cancelled and peak_bytes (bytes).",
+            doc: "job_id and acknowledged (false once the job had ended).",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::SettingsChange,
         prerequisites: &[],
         cancellable: false,
         undoable: false,
         owner: "#328",
-        tests: &[],
+        tests: &["terrain_operation_cancel_routes_to_the_job_registry"],
         bindings: Bindings {
-            session: &[],
+            session: &["Session.cancel_job"],
             ffi: &[
                 "TerrainOperationControl.cancel",
                 "TerrainOperationControl.is_cancelled",
@@ -1679,7 +1875,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Job,
-        summary: "Generate contour lines from a terrain layer as a new (or replaced) vector layer.",
+        summary: "Generate contour lines from a terrain layer as a new (or replaced) vector layer; a source layer reading a remote source is denied prerequisite.network (local inputs only).",
         arguments: &[
             arg(
                 "source_layer_id",
@@ -1732,7 +1928,7 @@ pub(super) const ROWS: &[Capability] = &[
             opt(
                 "aoi",
                 ValueType::Object {
-                    doc: "an extent or polygon in the terrain grid",
+                    doc: "GridWindow {x, y, width, height} in processing-grid samples",
                 },
                 Unit::None,
                 "Area of interest; the whole grid by default.",
@@ -1751,8 +1947,10 @@ pub(super) const ROWS: &[Capability] = &[
             ),
             arg("name", ValueType::String, Unit::None, "Layer name."),
         ],
-        result: OBJECT_SUMMARY,
-        availability: pending("#328"),
+        result: ValueType::Object {
+            doc: "job_id, layer (the new or replaced row of layer.tree.list) and feature_count; a replayed idempotency key returns the job record.",
+        },
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -1765,9 +1963,15 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "contour_command_is_one_step_and_regeneration_preserves_current_style_and_label_ids",
             "native_adapter_matches_shared_generation_and_rejects_canceled_late_commit",
+            "terrain_contours_run_matches_session",
+            "terrain_jobs_cancel_stale_missing_asset_and_invalid_units_commit_nothing",
         ],
         bindings: Bindings {
-            session: &["Session.snapshot_contours", "Session.commit_contours"],
+            session: &[
+                "Session.snapshot_contours",
+                "Session.commit_contours",
+                "Session.snapshot_contours_job",
+            ],
             ffi: &[
                 "Engine.begin_contours",
                 "ContourOperation.prepare",
@@ -1788,13 +1992,13 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "ContourSourceInfo.",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::TerrainLayer],
         cancellable: false,
         undoable: false,
         owner: "#328",
-        tests: &[],
+        tests: &["terrain_contour_source_describe_matches_session"],
         bindings: Bindings {
             session: &["Session.contour_source_info"],
             ffi: &["Engine.contour_source_info"],
@@ -1807,7 +2011,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Job,
-        summary: "Generate slope or aspect class polygons with exact cell boundaries as a new (or replaced) vector layer.",
+        summary: "Generate slope or aspect class polygons with exact cell boundaries as a new (or replaced) vector layer; a source layer reading a remote source is denied prerequisite.network (local inputs only).",
         arguments: &[
             arg(
                 "source_layer_id",
@@ -1834,7 +2038,7 @@ pub(super) const ROWS: &[Capability] = &[
             opt(
                 "aoi",
                 ValueType::Object {
-                    doc: "an extent or polygon in the terrain grid",
+                    doc: "GridWindow {x, y, width, height} in processing-grid samples",
                 },
                 Unit::None,
                 "Area of interest; the whole grid by default.",
@@ -1853,8 +2057,10 @@ pub(super) const ROWS: &[Capability] = &[
             ),
             arg("name", ValueType::String, Unit::None, "Layer name."),
         ],
-        result: OBJECT_SUMMARY,
-        availability: pending("#328"),
+        result: ValueType::Object {
+            doc: "job_id, layer (the new or replaced row of layer.tree.list) and feature_count; a replayed idempotency key returns the job record.",
+        },
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -1868,9 +2074,14 @@ pub(super) const ROWS: &[Capability] = &[
             "classes_reject_closed_canceled_locked_stale_and_cross_product_publication",
             "classes_share_one_step_publication_and_keep_style_labels_and_retained_assets",
             "native_classes_match_shared_descriptor_and_reject_duplicate_or_canceled_publication",
+            "terrain_classes_run_matches_session",
         ],
         bindings: Bindings {
-            session: &["Session.snapshot_classes", "Session.commit_classes"],
+            session: &[
+                "Session.snapshot_classes",
+                "Session.commit_classes",
+                "Session.snapshot_classes_job",
+            ],
             ffi: &[
                 "Engine.begin_classes",
                 "ClassOperation.prepare",
@@ -1891,18 +2102,221 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "ClassSourceInfo.",
         },
-        availability: pending("#328"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::TerrainLayer],
         cancellable: false,
         undoable: false,
         owner: "#328",
-        tests: &["classes_share_one_step_publication_and_keep_style_labels_and_retained_assets"],
+        tests: &[
+            "classes_share_one_step_publication_and_keep_style_labels_and_retained_assets",
+            "terrain_class_source_describe_matches_session",
+        ],
         bindings: Bindings {
             session: &["Session.class_source_info"],
             ffi: &["Engine.class_source_info"],
             cli: &[],
             native: &["TerrainClassSheet"],
+        },
+    },
+    Capability {
+        id: "terrain.source_url.describe",
+        version: 1,
+        domain: Domain::Terrain,
+        kind: Kind::Inspect,
+        summary: "Inspect a remote elevation source (HTTPS COG or Terrarium/Mapbox Terrain-RGB tile template): metadata, sampled heights, assumptions; contacts the network.",
+        arguments: &[
+            arg(
+                "url",
+                ValueType::Url,
+                Unit::None,
+                "An https:// COG, or a {z}/{x}/{y} PNG tile template with encoding and tile_selection.",
+            ),
+            opt(
+                "band",
+                ValueType::Integer,
+                Unit::None,
+                "One-based band (1 by default; packed RGB tiles are band 1).",
+            ),
+            opt(
+                "vertical_unit",
+                ValueType::Enum {
+                    values: &["metres", "international_feet", "us_survey_feet"],
+                },
+                Unit::None,
+                "An explicit height unit assumption, recorded in the provenance.",
+            ),
+            opt(
+                "horizontal_crs",
+                ValueType::Crs,
+                Unit::None,
+                "An explicit horizontal CRS assumption, e.g. EPSG:2056.",
+            ),
+            opt(
+                "encoding",
+                ValueType::Enum {
+                    values: &["terrarium", "mapbox_terrain_rgb"],
+                },
+                Unit::None,
+                "Decode a PNG tile template's RGB into elevation.",
+            ),
+            opt(
+                "tile_selection",
+                ValueType::Object {
+                    doc: "TerrainTileSelection {zoom, min_x, min_y, max_x, max_y}, inclusive",
+                },
+                Unit::None,
+                "The explicit tile coverage of a template; required with encoding.",
+            ),
+            opt(
+                "tile_size",
+                ValueType::Integer,
+                Unit::None,
+                "The template's PNG tile size (256 by default).",
+            ),
+            opt(
+                "attribution",
+                ValueType::String,
+                Unit::None,
+                "Source attribution kept in the provenance.",
+            ),
+        ],
+        result: ValueType::Object {
+            doc: "TerrainSourceInfo: grid, CRS, units, statistics, warnings.",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::Network, Prerequisite::FileRead],
+        cancellable: false,
+        undoable: false,
+        owner: "#328",
+        tests: &["terrain_url_rows_need_download_approval_and_validate_their_template"],
+        bindings: Bindings {
+            session: &[],
+            ffi: &["Engine.inspect_terrain_source"],
+            cli: &["terrain info"],
+            native: &["TerrainImportSheet"],
+        },
+    },
+    Capability {
+        id: "terrain.layer_url.import",
+        version: 1,
+        domain: Domain::Terrain,
+        kind: Kind::Job,
+        summary: "Prepare a remote elevation source (HTTPS COG or tile template) and add one terrain layer as a remote link; contacts the network. copy_into_map must be false (a managed copy needs a local numeric TIFF).",
+        arguments: &[
+            arg(
+                "url",
+                ValueType::Url,
+                Unit::None,
+                "An https:// COG, or a {z}/{x}/{y} PNG tile template with encoding and tile_selection.",
+            ),
+            opt(
+                "band",
+                ValueType::Integer,
+                Unit::None,
+                "One-based band (1 by default; packed RGB tiles are band 1).",
+            ),
+            opt(
+                "vertical_unit",
+                ValueType::Enum {
+                    values: &["metres", "international_feet", "us_survey_feet"],
+                },
+                Unit::None,
+                "An explicit height unit assumption, recorded in the provenance.",
+            ),
+            opt(
+                "horizontal_crs",
+                ValueType::Crs,
+                Unit::None,
+                "An explicit horizontal CRS assumption, e.g. EPSG:2056.",
+            ),
+            opt(
+                "encoding",
+                ValueType::Enum {
+                    values: &["terrarium", "mapbox_terrain_rgb"],
+                },
+                Unit::None,
+                "Decode a PNG tile template's RGB into elevation.",
+            ),
+            opt(
+                "tile_selection",
+                ValueType::Object {
+                    doc: "TerrainTileSelection {zoom, min_x, min_y, max_x, max_y}, inclusive",
+                },
+                Unit::None,
+                "The explicit tile coverage of a template; required with encoding.",
+            ),
+            opt(
+                "tile_size",
+                ValueType::Integer,
+                Unit::None,
+                "The template's PNG tile size (256 by default).",
+            ),
+            opt(
+                "attribution",
+                ValueType::String,
+                Unit::None,
+                "Source attribution kept in the provenance.",
+            ),
+            arg(
+                "copy_into_map",
+                ValueType::Boolean,
+                Unit::None,
+                "Must be false: remote sources stay remote links (true is validation_error range, refused before any download).",
+            ),
+            arg(
+                "processing_crs",
+                ValueType::Crs,
+                Unit::None,
+                "The processing grid's CRS.",
+            ),
+            arg(
+                "resolution",
+                ValueType::Number,
+                Unit::Metres,
+                "Processing resolution.",
+            ),
+            arg(
+                "map_scale_denominator",
+                ValueType::Number,
+                Unit::ScaleDenominator,
+                "The map scale generalization is designed for.",
+            ),
+            opt(
+                "parent_id",
+                ValueType::LayerId,
+                Unit::None,
+                "Group to add the layer to.",
+            ),
+            arg("name", ValueType::String, Unit::None, "Layer name."),
+        ],
+        result: ValueType::Object {
+            doc: "job_id, layer (the new row of layer.tree.list) and warnings; a replayed idempotency key returns the job record.",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Download,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::TerrainWritable,
+            Prerequisite::Network,
+        ],
+        cancellable: true,
+        undoable: true,
+        owner: "#328",
+        tests: &["terrain_url_rows_need_download_approval_and_validate_their_template"],
+        bindings: Bindings {
+            session: &[
+                "Session.snapshot_terrain_import_job",
+                "Session.commit_terrain_import",
+            ],
+            ffi: &[
+                "Engine.begin_terrain_import",
+                "TerrainImportOperation.prepare",
+                "Engine.commit_prepared_terrain",
+            ],
+            cli: &["terrain project add"],
+            native: &["MapDocument.importTerrain", "TerrainImportSheet"],
         },
     },
     Capability {

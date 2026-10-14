@@ -229,3 +229,214 @@ pub fn execute_prepared_pipeline_with_masks_and_options(
     }
     Ok(())
 }
+
+/// One streamed run of a typed terrain graph (or the legacy classic graph)
+/// over a prepared DEM, without document edits: `carto terrain run` and
+/// `terrain.pipeline.run` (#328).
+#[derive(Debug, Clone)]
+pub struct TerrainRunRequest {
+    /// The DEM, with its explicit vertical unit.
+    pub source: carto_data::terrain::TerrainSourceRequest,
+    /// `None` keeps the legacy classic default graph.
+    pub pipeline: Option<TerrainPipeline>,
+    /// The stored cartographic scale, independent of cell size, zoom and DPI.
+    pub map_scale_denominator: f64,
+    pub grid: ProcessingGrid,
+    pub tile_size: u32,
+    pub backend: Backend,
+}
+
+/// Run `request` under `budget` (whose control is `control`) and report
+/// tiles, valid cells, a checksum, stage timings and peak memory, as JSON
+/// (the fields `carto terrain run` prints). Malformed graphs and scales
+/// fail before any source is inspected.
+pub fn run_terrain_pipeline(
+    request: TerrainRunRequest,
+    budget: &TerrainMemoryBudget,
+    control: &TerrainReadControl,
+) -> Result<serde_json::Value, crate::SessionError> {
+    run_terrain_pipeline_with(
+        request,
+        budget,
+        control,
+        &carto_data::terrain::TerrainResolver::default(),
+    )
+}
+
+/// [`run_terrain_pipeline`] resolving remote inputs through `resolver`.
+fn run_terrain_pipeline_with(
+    request: TerrainRunRequest,
+    budget: &TerrainMemoryBudget,
+    control: &TerrainReadControl,
+    resolver: &carto_data::terrain::TerrainResolver,
+) -> Result<serde_json::Value, crate::SessionError> {
+    use carto_data::terrain::{TerrainPrepareRequest, prepare_elevation_sources};
+    if let Some(pipeline) = &request.pipeline {
+        pipeline.validate().map_err(|errors| {
+            crate::SessionError::Other(format!("invalid terrain pipeline: {errors:?}"))
+        })?;
+    }
+    if !request.map_scale_denominator.is_finite() || request.map_scale_denominator <= 0.0 {
+        return Err(crate::SessionError::Other(
+            "map scale must be positive and finite".into(),
+        ));
+    }
+    let prepare = TerrainPrepareRequest {
+        sources: vec![request.source],
+        grid: request.grid,
+        preprocessing: TerrainPreprocessing {
+            resampling: TerrainResampling::FootprintCubicV1(FootprintCubicV1 {
+                max_axis_samples: 256,
+                max_contributors: 65536,
+                max_stencil_residual_px: 0.01,
+            }),
+            void_fill: None,
+        },
+    };
+    let started = std::time::Instant::now();
+    let prepared = prepare_elevation_sources(&prepare, resolver, control)?;
+    let preparation_ns = started.elapsed().as_nanos();
+    let mut checksum = 0.0f64;
+    let mut cells = 0u64;
+    let mut tiles = 0u64;
+    let mut source_ns = 0u64;
+    let mut gpu_ns = 0u64;
+    let mut fallbacks = Vec::new();
+    let sink = |result: TerrainExecution| {
+        tiles += 1;
+        source_ns += result.stats.source_ns;
+        for node in result.stats.nodes {
+            gpu_ns += node.gpu_ns;
+            if let Some(reason) = node.fallback
+                && !fallbacks.contains(&reason)
+            {
+                fallbacks.push(reason);
+            }
+        }
+        if let TerrainValues::Color(values) = &result.tile.values {
+            for (value, valid) in values.iter().zip(&result.tile.valid) {
+                if *valid {
+                    cells += 1;
+                    checksum += value[0] as f64;
+                }
+            }
+        }
+        Ok(())
+    };
+    if let Some(pipeline) = request.pipeline {
+        execute_prepared_pipeline_with_options(
+            &prepared,
+            pipeline,
+            request.tile_size,
+            request.backend,
+            TerrainExecutionOptions {
+                map_scale_denominator: request.map_scale_denominator,
+                quality: TerrainQuality::Final,
+            },
+            control,
+            sink,
+        )?;
+    } else {
+        execute_prepared_classic(&prepared, request.tile_size, request.backend, control, sink)?;
+    }
+    Ok(serde_json::json!({
+        "map_scale_denominator": request.map_scale_denominator,
+        "quality": "final",
+        "tiles": tiles,
+        "valid_cells": cells,
+        "checksum": checksum,
+        "preparation_ns": preparation_ns,
+        "source_read_warp_ns": source_ns,
+        "gpu_ns": gpu_ns,
+        "peak_terrain_bytes": control.peak_bytes(),
+        "budget_bytes": budget.limit(),
+        "fallbacks": fallbacks,
+        "kernel_identity": compiled_kernel_identity(),
+    }))
+}
+
+/// A cancellation of `control` reported as one, whatever error the lower
+/// layer turned it into.
+fn cancelled_or(control: &TerrainReadControl, e: crate::SessionError) -> crate::SessionError {
+    if control.check_cancelled().is_err() {
+        crate::SessionError::Cancelled
+    } else {
+        e
+    }
+}
+
+impl crate::Session {
+    /// [`run_terrain_pipeline`] as one inline terrain job (#328,
+    /// `terrain.pipeline.run`, label "Run terrain pipeline", stage `run`,
+    /// result the report) under a budget of `budget_bytes`. Cancelling the
+    /// job cancels the run; nothing in the document changes either way. A
+    /// retried idempotency key returns the existing job. It reads local
+    /// inputs only: a URL, including a VRT's remote child, is refused.
+    pub fn run_terrain_pipeline_job(
+        &self,
+        run: TerrainRunRequest,
+        budget_bytes: u64,
+        request: crate::JobRequest,
+    ) -> Result<crate::Started<serde_json::Value>, crate::SessionError> {
+        let budget = TerrainMemoryBudget::new(budget_bytes, physical_memory_bytes()?)?;
+        let control = budget.control();
+        let cancel = control.clone();
+        let mut spec = crate::JobSpec::import("terrain.pipeline.run", request)
+            .labelled("Run terrain pipeline")
+            .on_cancel(move || cancel.cancel())
+            .run_inline();
+        spec.kind = crate::JobKind::Terrain;
+        let job = match self.register_job(spec)? {
+            crate::JobTicket::New(job) => job,
+            crate::JobTicket::Existing(record) => return Ok(crate::Started::Existing(record)),
+        };
+        if let Err(e) = job.start_unless_cancelled(&|| control.check_cancelled().is_err()) {
+            return Err(cancelled_or(&control, e));
+        }
+        job.progress("run", 0, None);
+        // Local inputs only (#328): a linked VRT's remote child is refused
+        // before any network access.
+        let resolver = carto_data::terrain::TerrainResolver {
+            package_dir: None,
+            url_resolver: Some(crate::terrain::local_only_url_resolver()),
+        };
+        let result = run_terrain_pipeline_with(run, &budget, &control, &resolver)
+            .map_err(|e| cancelled_or(&control, e));
+        let value = result.as_ref().ok().cloned();
+        job.finish(result, Vec::new(), value)
+            .map(crate::Started::New)
+    }
+
+    /// The procedural classic benchmark ([`benchmark`]) as one inline
+    /// terrain job (#328, `terrain.benchmark.run`, label "Terrain
+    /// benchmark", stage `run`, result the report). The benchmark has no
+    /// cancellation point; the job ends when it does.
+    pub fn terrain_benchmark_job(
+        &self,
+        (width, height): (u64, u64),
+        tile_size: u32,
+        backend: Backend,
+        budget_bytes: u64,
+        request: crate::JobRequest,
+    ) -> Result<crate::Started<BenchmarkReport>, crate::SessionError> {
+        let mut spec = crate::JobSpec::import("terrain.benchmark.run", request)
+            .labelled("Terrain benchmark")
+            .run_inline();
+        spec.kind = crate::JobKind::Terrain;
+        let job = match self.register_job(spec)? {
+            crate::JobTicket::New(job) => job,
+            crate::JobTicket::Existing(record) => return Ok(crate::Started::Existing(record)),
+        };
+        job.start()?;
+        job.progress("run", 0, None);
+        let result = physical_memory_bytes()
+            .and_then(|ram| benchmark(width, height, tile_size, backend, budget_bytes, ram))
+            .map_err(crate::SessionError::from);
+        let value = result
+            .as_ref()
+            .ok()
+            .and_then(|report| serde_json::to_value(report).ok());
+        job.finish(result, Vec::new(), value)
+            .map(crate::Started::New)
+    }
+}

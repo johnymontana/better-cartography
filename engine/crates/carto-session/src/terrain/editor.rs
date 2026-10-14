@@ -52,7 +52,7 @@ pub fn terrain_editor_diagnostics(document: &TerrainDocument) -> Vec<String> {
     }
     errors
 }
-fn validate_editor(document: &TerrainDocument) -> Result<(), SessionError> {
+pub(super) fn validate_editor(document: &TerrainDocument) -> Result<(), SessionError> {
     let errors = terrain_editor_diagnostics(document);
     if errors.is_empty() {
         Ok(())
@@ -203,6 +203,33 @@ impl Session {
         self.terrain_authoring.generation = self.terrain_authoring.generation.wrapping_add(1);
         self.terrain_model_changed();
         true
+    }
+    /// The original `terrain.compare.toggle` captured for layer `id` (the
+    /// agent's counterpart of the editor's open-time baseline), when it still
+    /// belongs to the layer's sources and grid; `None` otherwise.
+    pub(crate) fn terrain_comparison_baseline(&self, id: &str) -> Option<TerrainEditorBaseline> {
+        let layer = self.existing_layer(id).ok()?;
+        let document = self.terrain_document(id).ok()?;
+        self.terrain_authoring
+            .editor_baselines
+            .get(&layer)
+            .filter(|b| b.matches(self, layer, &document))
+            .cloned()
+    }
+    /// The comparison original of layer `id`: the stored one while it still
+    /// matches, else the document now, captured and stored.
+    pub(crate) fn capture_terrain_comparison_baseline(
+        &mut self,
+        id: &str,
+    ) -> Result<TerrainEditorBaseline, SessionError> {
+        if let Some(baseline) = self.terrain_comparison_baseline(id) {
+            return Ok(baseline);
+        }
+        let baseline = self.capture_terrain_editor_baseline(id)?;
+        self.terrain_authoring
+            .editor_baselines
+            .insert(baseline.layer, baseline.clone());
+        Ok(baseline)
     }
     pub fn terrain_comparing_original(&self, id: &str) -> Result<bool, SessionError> {
         let layer = self.existing_layer(id)?;
@@ -644,5 +671,63 @@ impl Session {
             _=>{}
         }
         Ok(details)
+    }
+}
+
+/// One node as the terrain editor lists it (`terrain.node.list`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TerrainEditorNodeSummary {
+    pub id: String,
+    /// The operation key of the catalog (`classic`, `tint_v1`, …).
+    pub key: String,
+    pub title: String,
+    pub algorithm_id: String,
+    pub output_type: TerrainValueType,
+    pub enabled: bool,
+    /// Why a legacy node cannot be edited, if it cannot.
+    pub diagnostic: Option<String>,
+}
+
+impl Session {
+    /// The nodes of layer `id` in authoring order, as the editor lists them.
+    /// Read-only rows stay available for a legacy operation with no editable
+    /// typed adapter; its original parameters remain in the document.
+    pub fn terrain_editor_node_summaries(
+        &self,
+        id: &str,
+    ) -> Result<Vec<TerrainEditorNodeSummary>, SessionError> {
+        let document = self.terrain_document(id)?;
+        let catalog = terrain_operation_catalog()?;
+        document
+            .pipeline
+            .nodes
+            .iter()
+            .map(|node| {
+                let key = terrain_operation_key(node)?;
+                let title = catalog
+                    .iter()
+                    .find(|entry| entry.key == key)
+                    .map_or_else(|| "Unresolved legacy operation".into(), |e| e.title.clone());
+                let diagnostic = matches!(
+                    node.operation,
+                    TerrainOperation::LegacyUnresolved { .. }
+                        | TerrainOperation::LegacyUnresolvedPipeline { .. }
+                )
+                .then(|| {
+                    "Legacy parameters are preserved. Resolve the terrain source and choose a \
+                     versioned replacement explicitly before editing this graph."
+                        .into()
+                });
+                Ok(TerrainEditorNodeSummary {
+                    id: node.id.0.to_string(),
+                    key,
+                    title,
+                    algorithm_id: node.operation.algorithm_id().into(),
+                    output_type: node.operation.output_type(),
+                    enabled: node.enabled,
+                    diagnostic,
+                })
+            })
+            .collect()
     }
 }
