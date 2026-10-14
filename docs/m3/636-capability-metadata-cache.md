@@ -51,6 +51,6 @@ claim that native/engine effects already issued can be rolled back.
 
 Focused session metadata regressions: **5 passed**, zero failures. Required
 `cargo fmt --all --check` and workspace clippy with `-D warnings` pass.
-GPU-required full workspace tests pass: **1703 passed**, zero failures, **8 ignored**
-(**1711 total**), including the public FFI regression. Exact-merge local CI and the
+GPU-required full workspace tests pass: **1711 passed**, zero failures, **8 ignored**
+(**1719 total**), including the public FFI regression. Exact-merge local CI and the
 integrated Swift/Xcode responsiveness checks remain required before merging.
