@@ -36,6 +36,14 @@ final class DocumentState {
     private(set) var hiddenByScale: [String: String] = [:]
     /// The layers selected in the sidebar.
     var selectedLayerIDs: Set<String> = []
+    /// The layer whose attribute-table rows `selectedFeatureIDs` are; `nil`
+    /// when no row is selected. Mirrored from the attribute table and pushed
+    /// to the engine as host context (#323).
+    var selectedFeatureLayerID: String?
+    /// The selected attribute-table rows, as feature ids (`rowid`s).
+    var selectedFeatureIDs: Set<Int64> = []
+    /// The label the Labels tool holds, if any.
+    var selectedLabel: SelectedLabel?
 
     /// The one selected layer, which the inspectors edit; `nil` when none or
     /// several are selected.
@@ -71,6 +79,13 @@ final class DocumentState {
         if !selectedLayerIDs.isSubset(of: ids) {
             selectedLayerIDs.formIntersection(ids)
         }
+        if let layer = selectedFeatureLayerID, !ids.contains(layer) {
+            selectedFeatureLayerID = nil
+            selectedFeatureIDs = []
+        }
+        if let label = selectedLabel, !ids.contains(label.layerID) {
+            selectedLabel = nil
+        }
         extent = engine.viewExtent()
         crs = engine.crs()
         refreshScale(from: engine)
@@ -104,4 +119,10 @@ final class DocumentState {
         }
         return false
     }
+}
+
+/// A label selected with the Labels tool: its layer and feature.
+struct SelectedLabel: Equatable, Sendable {
+    let layerID: String
+    let featureID: Int64
 }

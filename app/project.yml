@@ -111,6 +111,7 @@ targets:
       - path: Sources/Export/ExportOutcome.swift
       - path: Sources/Export/ExportRunner.swift
       - path: Sources/Document/DocumentState.swift
+      - path: Sources/Document/HostContextSync.swift
       - path: Sources/Inspectors/ExpressionField.swift
       - path: Sources/Document/ConversationHistoryModel.swift
     dependencies:

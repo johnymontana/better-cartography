@@ -43,8 +43,18 @@ struct AttributeTableView: View {
         .onChange(of: document.state.refreshGeneration) { _, _ in model.reload() }
         .onChange(of: model.sortOrder) { _, _ in model.reload() }
         .onChange(of: model.filterText) { _, _ in model.validateFilter() }
-        .onDisappear { model.cancel() }
-        .onAppear { if model.layerID != nil { model.reload() } }
+        // The engine's host context follows the table's selection (#323).
+        .onChange(of: model.selection, initial: true) { _, _ in mirrorSelection() }
+        .onChange(of: model.layerID) { _, _ in mirrorSelection() }
+        .onDisappear {
+            model.cancel()
+            document.state.selectedFeatureLayerID = nil
+            document.state.selectedFeatureIDs = []
+        }
+        .onAppear {
+            if model.layerID != nil { model.reload() }
+            mirrorSelection()
+        }
         .sheet(item: $calculator) { request in
             FieldCalculatorSheet(document: document, layerID: request.layerID, column: request.column)
         }
@@ -97,6 +107,15 @@ struct AttributeTableView: View {
         }
         .controlSize(.small)
         .padding(.horizontal, 10).padding(.vertical, 6)
+    }
+
+    /// Copies the selected rows into the document state, which pushes them
+    /// to the engine as host context.
+    private func mirrorSelection() {
+        let selection = model.layerID == nil ? [] : model.selection
+        let layer = selection.isEmpty ? nil : model.layerID
+        if document.state.selectedFeatureLayerID != layer { document.state.selectedFeatureLayerID = layer }
+        if document.state.selectedFeatureIDs != selection { document.state.selectedFeatureIDs = selection }
     }
 
     private func chooseJoinFile(layerID: String) {
