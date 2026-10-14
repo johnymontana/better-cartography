@@ -199,6 +199,14 @@ Factory Stop, latest-user-event, and actual-commit/nil-transcript regressions ar
 drafted. This source is **not yet compiled** against final #44/#579 bindings;
 CI13 holds heavy builds. Required focused/full checks remain pending.
 
+Headless clients can read `AgentRunSummary.completion: CompletionKind?`, preserving
+the actual SDK finish declaration (`done`, `blocked`, `refused`) without treating
+it as verified map success. Actual failed outcomes still end the run as failed,
+even when the declaration says done. `AgentRunEvent.Value.generationStarted`
+forwards only the provider/SDK stream's actual `.started` event, including visual
+critique; loading/provider selection/request construction do not invent it.
+Three declaration/failed-evidence regressions are drafted, awaiting checks.
+
 The #44 engine cancellation/revision commit guard, edit-storm/late-commit integration
 regressions, actual renderer interruption, and native/headless client wiring must be
 completed before #329 closes. Swift admission and job cancellation are insufficient

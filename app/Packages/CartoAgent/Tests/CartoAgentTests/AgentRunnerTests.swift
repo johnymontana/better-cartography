@@ -200,6 +200,24 @@ struct AgentRunnerTests {
         #expect(!summary.message.contains("Done successfully"))
     }
 
+    @Test(arguments: [CompletionKind.done, .blocked, .refused])
+    func typedSDKFinishDispositionDoesNotOverrideActualFailedEvidence(disposition: CompletionKind) async throws {
+        let fixture = try await Self.harness([
+            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: JSONValue.object([
+                "summary": .string("A model declaration."), "outcome": .string(disposition.rawValue)
+            ]).jsonText)]),
+        ], outcomes: ["layer.tree.list": [.failed(message: "Actual read failed")]])
+        let stream = fixture.runner.subscribe()
+        _ = try await fixture.runner.start(goal: "List layers", profile: Self.profile)
+        let (summary, events) = try await Self.ended(stream)
+        #expect(summary.stage == .failed)
+        #expect(summary.completion == disposition)
+        #expect(summary.toolCompletions.map(\.outcome.tag) == ["failed"])
+        #expect(summary.toolCalls == 2)
+        #expect(events.contains { if case .generationStarted = $0.value { true } else { false } })
+    }
+
     @Test func theCallBudgetCountsActualSDKToolProposalsAndStopsBeforeTheNextInvoke() async throws {
         let fixture = try await Self.harness([
             FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),

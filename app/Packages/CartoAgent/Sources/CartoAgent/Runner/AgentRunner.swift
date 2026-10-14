@@ -347,6 +347,7 @@ public actor AgentRunner {
             current.monitor.track(generation)
             for await event in generation.events {
                 guard context?.id == current.id else { generation.cancel(); break }
+                if case .started = event { send(.generationStarted, runID: current.id) }
                 if case .partialText(let text) = event { send(.modelText(text), runID: current.id) }
                 if case .progress(let progress) = event { send(.generation(progress), runID: current.id) }
             }
@@ -718,7 +719,8 @@ public actor AgentRunner {
                 case .failed(let error):
                     context?.transcript = generation.partialTranscript ?? current.transcript
                     if error != .generationFailed("runner.turn_boundary") { generationError = error }
-                case .started, .toolCalled: break
+                case .started: send(.generationStarted, runID: runID)
+                case .toolCalled: break
                 }
             }
             _ = try? await generation.result()
@@ -811,7 +813,8 @@ public actor AgentRunner {
         let finalSnapshot = current.monitor.snapshot
         let summary = AgentRunSummary(goal: current.goal, stage: stage, toolCompletions: finalSnapshot.completions,
                                       message: message, finalRevision: revision, hasInFlightEffect: !finalSnapshot.inFlight.isEmpty,
-                                      jobs: finalSnapshot.jobs, toolCalls: finalSnapshot.calls)
+                                      jobs: finalSnapshot.jobs, toolCalls: finalSnapshot.calls,
+                                      completion: current.bridge.controls.completion?.outcome)
         let storedState: RunState = stage == .completed ? .completed : stage == .cancelled ? .cancelled : stage == .interrupted ? .interrupted : .failed
         do { try store.endRun(current.id, state: storedState, finalRevision: revision, transcript: current.transcript) }
         catch {
@@ -819,7 +822,8 @@ public actor AgentRunner {
             send(.ended(AgentRunSummary(goal: current.goal, stage: .failed, toolCompletions: finalSnapshot.completions,
                                         message: "\(message) Conversation persistence failed: \(error)", finalRevision: revision,
                                         hasInFlightEffect: !finalSnapshot.inFlight.isEmpty, jobs: finalSnapshot.jobs,
-                                        toolCalls: finalSnapshot.calls)), runID: current.id)
+                                        toolCalls: finalSnapshot.calls,
+                                        completion: current.bridge.controls.completion?.outcome)), runID: current.id)
             context = nil; activeMonitor.withLock { $0 = nil }; return
         }
         jobRelay.retireIfQuiescent(current.monitor)
