@@ -88,7 +88,7 @@ final class MapDocument: DraftAwareDocument {
         identitySaves.willSave(saveOperation, hasSavedLocation: fileURL != nil)
         super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
             MainActor.assumeIsolated {
-                if let self, self.identitySaves.didSave(error: error, engine: self.engine) {
+                if let self, self.identitySaves.didSave(saveOperation, error: error, engine: self.engine) {
                     self.state.refresh(from: self.engine)
                 }
             }
@@ -101,7 +101,7 @@ final class MapDocument: DraftAwareDocument {
     override func duplicate() throws -> NSDocument {
         let copy = try super.duplicate()
         if let copy = copy as? MapDocument {
-            DocumentIdentitySaves.didDuplicate(copy.engine)
+            DocumentIdentitySaves.didDuplicate(copy.engine, of: engine)
             copy.state.refresh(from: copy.engine)
         }
         return copy
