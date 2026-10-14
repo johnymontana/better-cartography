@@ -457,6 +457,13 @@
         "after": {
           "description": "The value there after the commit (or found after a failure)."
         },
+        "column_snapshot": {
+          "description": "The session-owned snapshot of old column values for a committed\n`data.column.set` (#595). It is retained until ledger eviction or\nsession close; clients cannot choose or mutate this table.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "noop": {
           "description": "The step changes nothing (the value is already the one asked for).",
           "type": "boolean"

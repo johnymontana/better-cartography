@@ -339,6 +339,8 @@ pub(super) const ROWS: &[Capability] = &[
             "a_column_named_rowid_is_refused",
             "set_and_drop_column_undo_to_the_old_values",
             "data_column_set_matches_session_and_undoes",
+            "column_set_step_restores_exact_values_through_undo_and_redo",
+            "column_set_revert_preserves_other_columns_and_refuses_manual_edits",
             "sql_escapes_are_refused_by_the_shared_guard",
             "data_edits_refuse_locked_layers",
         ],

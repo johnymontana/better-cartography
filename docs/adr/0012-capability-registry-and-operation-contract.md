@@ -1251,3 +1251,27 @@ arrives. Older event ids remain refused even with changed request arguments or k
 Reusing the active event after document/revision/replacement changes is refused too.
 The trusted host remains responsible for attesting a fresh real user event; a new
 integer or retry key supplied by a model is never evidence of a user's act.
+
+**Amended 2026-10-14 (#595).** The owner approved a snapshot-backed `data.column.set`
+change-set step. This supersedes its exclusion in the #505 amendment. Column removal
+remains a staged destructive edit and is never admitted as a step.
+
+- `STEP_ROWS`/`STEP_PREPARERS` add `data.column.set`; its shared session preparer and SQL
+  guard preserve direct-call validation and lock order. The value path is the canonical
+  `/columns/<name>`, with the existing `{name, data_type, digest}` value. Begin creates no
+  table. Commit checks every precondition and re-prepares every step before capturing old
+  values into independently owned `ColumnSnapshot` tables.
+- `StepRecord` adds optional `column_snapshot` (omitted when absent): the engine-generated
+  name of the retained old-value table for a committed column-set step. No argument lets
+  the caller choose or mutate that table. Each ledger entry owns its snapshots; whole
+  rollback drops them, eviction or session close drops them, and the existing undo-table
+  prefix makes package-open crash cleanup remove saved leftovers. An integrity error keeps
+  the snapshot and after-value evidence until eviction/close.
+- Compensation retains the existing manual-edit conflict checks. `RestoreColumnSnapshot`
+  restores exact old values by feature id as a normal data `Command`. It copies the original
+  snapshot into its own retained source on first apply and has a separate Undo backup, so
+  its Undo/Redo survive eviction of the ledger snapshot. All other rows keep the existing
+  value-based inverse preparers. Each compensation remains one tagged History transaction.
+- Save As carries applied records to the new document identity; snapshots follow the
+  commands' shared `DataLink`. Reopen preserves saved column values, starts a fresh ledger
+  and removes stale snapshots. No destructive-edit policy or inference path changes.

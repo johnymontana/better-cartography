@@ -40,7 +40,7 @@
       "version": 1,
       "domain": "agent",
       "kind": "action",
-      "summary": "Prepare a change-set: steps of layer.opacity.set, layer.blend.set, layer.visibility.set, layer.name.set, layer.scale_range.set, layer.style.set, label.override.set, label.override.remove, view.extent.set, style.simple.set, style.raster.set, style.preset.apply, label.layer_overrides.remove and layer.style.set_patch, data.column.add and data.join.apply, each with exactly that row's arguments, checked as the direct call checks them and recorded with the values they replace. Nothing is applied and nothing is undoable until agent.changeset.commit; the same operation_id and steps again return the same record. Terrain steps (#328), each writing the layer's /terrain value: terrain.scale.set, terrain.pipeline.set, terrain.node.set, terrain.node.set_parameter, terrain.node.set_port, terrain.node.add, terrain.node.remove, terrain.node.move, terrain.node.set_enabled, terrain.output.set, terrain.preset.apply and terrain.builtin_preset.apply.",
+      "summary": "Prepare a change-set: steps of layer.opacity.set, layer.blend.set, layer.visibility.set, layer.name.set, layer.scale_range.set, layer.style.set, label.override.set, label.override.remove, view.extent.set, style.simple.set, style.raster.set, style.preset.apply, label.layer_overrides.remove and layer.style.set_patch, data.column.add, data.column.set and data.join.apply, each with exactly that row's arguments, checked as the direct call checks them and recorded with the values they replace. Nothing is applied and nothing is undoable until agent.changeset.commit; the same operation_id and steps again return the same record. Terrain steps (#328), each writing the layer's /terrain value: terrain.scale.set, terrain.pipeline.set, terrain.node.set, terrain.node.set_parameter, terrain.node.set_port, terrain.node.add, terrain.node.remove, terrain.node.move, terrain.node.set_enabled, terrain.output.set, terrain.preset.apply and terrain.builtin_preset.apply.",
       "arguments": [
         {
           "name": "operation_id",
@@ -1732,6 +1732,8 @@
         "a_column_named_rowid_is_refused",
         "set_and_drop_column_undo_to_the_old_values",
         "data_column_set_matches_session_and_undoes",
+        "column_set_step_restores_exact_values_through_undo_and_redo",
+        "column_set_revert_preserves_other_columns_and_refuses_manual_edits",
         "sql_escapes_are_refused_by_the_shared_guard",
         "data_edits_refuse_locked_layers"
       ],
