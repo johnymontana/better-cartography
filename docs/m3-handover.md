@@ -29,7 +29,7 @@ trains / concurrency / app-job skip / nextest / quiet-wait / retry (#526, #542, 
 
 | PR | Issue | State | What is needed |
 |---|---|---|---|
-| #601 | #328 Terrain v1 adapters | approved; in the final CI train with #600 and #594 | merge if the train passed (check the last PR comment); otherwise rerun `scripts/local-ci.sh 594 600 601` |
+| #601 | #328 Terrain v1 adapters | approved; train with #600 and #594 fails on #619 | resolve #619, rerun `scripts/local-ci.sh 594 600 601`, merge |
 | #600 | #503 Models window + bundle | approved; same train | same |
 | #594 | #545 eval layer references | approved; same train; its body has no `Closes` line | merge, then close #545 by hand with the merge sha |
 | #598 | #327 style/label adapters | one must-fix open: problems from `VectorStyle::validate` are reported at `/style`, not at the field's JSON pointer (ADR 0012 validation contract). Head 4e81777 is the reviewed state; a fix pass was stopped before pushing | fix, re-review (reading review, correctness lens), local CI, merge |
@@ -45,10 +45,11 @@ Task 4 and Acceptance 3 unticked (#602, #603); #597 closes #505 although Task 3 
 partly met (#605). Either rewrite the references to `Part of #N` (procedure below) or
 reopen the issue after the merge with the items unticked and the `blocked` label.
 
-The first run of the #594/#600/#601 train failed only in the Swift test
-`ManifestFixtureTests.theFallbackListIsPinned`; the same merged tree passes it in
-isolation, so a concurrent-job file race on `schemas/capabilities.json` is suspected
-(#619). The rerun used `CARTO_LOCAL_CI_SERIAL=1`; see the PR comments for its outcome.
+The #594/#600/#601 train fails, concurrent and serial, only in the Swift test
+`ManifestFixtureTests.theFallbackListIsPinned` under `xcodebuild test`, while the same
+merged tree passes it under `swift test` (#619 has the details). The three PRs are
+approved but unmerged; the next step is to find which manifest file the Xcode-hosted
+test reads, fix the lookup (or the pin), and rerun the train.
 Round-7 follow-ups filed by the reviewers: #606–#617.
 
 ## Issues held open on purpose (label `blocked`)
@@ -135,7 +136,7 @@ headless runner, #510 critical suites, #48 corpus. Follow-ups with no blocker: #
 - Killing a queued `local-ci.sh` leaves its cargo children building in the shared CI
   worktree; wait for them before starting another run.
 - Never edit `scripts/local-ci.sh` in the main checkout while a run is active.
-- The concurrent engine/app jobs share one worktree; a test that reads a generated
-  schema file while another step rewrites it can fail spuriously (#619). Use
-  `CARTO_LOCAL_CI_SERIAL=1` when a Swift manifest test fails with no code reason.
+- A Swift test can pass under `swift test` and fail under `xcodebuild test` on the same
+  tree (#619, the manifest fixture test); compare what each host loads before blaming
+  the code.
 - Hosted CI is still unavailable (Actions budget); local CI is the only gate.
