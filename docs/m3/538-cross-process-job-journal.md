@@ -151,7 +151,7 @@ From `engine/`:
 ## For docs/m3-status.md at merge
 
 ```markdown
-### 2026-10-14 — #538 cross-process job journal (PR #<n>)
+### 2026-10-14 — #538 cross-process job journal (PR #558)
 
 - Per-document append-only JSONL job journal outside the package
   (`~/Library/Application Support/Better Cartography/Jobs/<document_id>/`, override
