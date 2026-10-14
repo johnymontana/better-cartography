@@ -72,9 +72,85 @@ public enum ArgumentNormalizer {
             return false
         }
 
+        /// A union's choices as schemas the walker reads: each one resolved, with the
+        /// properties and `required` written beside a `$ref` (a tagged branch
+        /// `{"properties": {"type": {"const": "label"}}, "$ref": "…LabelSymbol"}`) merged
+        /// over the target's, and a choice that is itself a union (`T | null` around a
+        /// tagged union) replaced by its choices.
+        func flatten(_ choices: [JSONValue], depth: Int) -> [JSONValue] {
+            guard depth < 32 else { return [] }
+            return choices.flatMap { choice -> [JSONValue] in
+                var merged = resolve(choice, depth: depth)
+                if case .object(let sibling) = choice, sibling["$ref"] != nil, case .object(var target) = merged {
+                    if let extra = sibling["properties"]?.objectValue {
+                        var properties = target["properties"]?.objectValue ?? [:]
+                        properties.merge(extra) { _, sibling in sibling }
+                        target["properties"] = .object(properties)
+                    }
+                    if let extra = sibling["required"]?.arrayValue {
+                        let existing = target["required"]?.arrayValue ?? []
+                        target["required"] = .array(existing + extra.filter { !existing.contains($0) })
+                    }
+                    if target["type"] == nil, let type = sibling["type"] { target["type"] = type }
+                    merged = .object(target)
+                }
+                if merged["properties"] == nil, let inner = (merged["oneOf"] ?? merged["anyOf"])?.arrayValue {
+                    return flatten(inner, depth: depth + 1)
+                }
+                return [merged]
+            }
+        }
+
+        /// The `oneOf`/`anyOf` branch a value belongs to, resolved: for an object, the
+        /// branch whose constant tag (`properties[k].const`) equals the value's `k`, else
+        /// the only object branch; for an array, the only array branch. Nil when no branch
+        /// is certain: the value then passes unchanged and the engine validates it.
+        func branch(of value: JSONValue, among choices: [JSONValue], depth: Int) -> JSONValue? {
+            let resolved = flatten(choices, depth: depth + 1).filter { choice in
+                !(choice["type"] == .string("null") || choice["const"] == .null)
+            }
+            func isType(_ choice: JSONValue, _ type: String) -> Bool {
+                switch choice["type"] {
+                case .string(let t)?: return t == type
+                case .array(let types)?: return types.contains(.string(type))
+                default: return type == "object" && choice["properties"] != nil
+                }
+            }
+            switch value {
+            case .object(let object):
+                let tagged = resolved.filter { choice in
+                    guard let properties = choice["properties"]?.objectValue else { return false }
+                    return properties.contains { key, property in
+                        guard let tag = property["const"], tag != .null else { return false }
+                        return object[key] == tag
+                    }
+                }
+                if tagged.count == 1 { return tagged[0] }
+                guard tagged.isEmpty else { return nil }
+                let objects = resolved.filter { isType($0, "object") }
+                // A value naming a tag no branch has is not this union's: pass it on.
+                let hasTags = objects.contains { choice in
+                    choice["properties"]?.objectValue?.contains { key, property in
+                        property["const"] != nil && object[key] != nil
+                    } ?? false
+                }
+                return objects.count == 1 && !hasTags ? objects[0] : nil
+            case .array:
+                let arrays = resolved.filter { isType($0, "array") }
+                return arrays.count == 1 ? arrays[0] : nil
+            default:
+                return nil
+            }
+        }
+
         func walk(_ value: JSONValue, schema: JSONValue, depth: Int) -> JSONValue {
             guard depth < 32 else { return value }
             let s = resolve(schema, depth: depth)
+            if s["properties"] == nil, let choices = (s["oneOf"] ?? s["anyOf"])?.arrayValue {
+                // A union: the rules apply inside the branch the value belongs to (#564).
+                guard let branch = branch(of: value, among: choices, depth: depth) else { return value }
+                return walk(value, schema: branch, depth: depth + 1)
+            }
             switch value {
             case .object(var object):
                 guard let properties = s["properties"]?.objectValue else { return value }
