@@ -9,6 +9,23 @@ use tetons_map::{GOLDEN, HEIGHT, LAYERS, SKIP, WIDTH};
 
 #[test]
 fn tetons_relief_map_matches_its_golden() {
+    if !tetons_map::dem_path().is_file() {
+        eprintln!("{SKIP}");
+        return;
+    }
+    let gpu = carto_terrain::executor::TerrainExecutor::new(
+        carto_terrain::executor::Backend::RequireMetal,
+        0,
+    );
+    if !gpu.metal_available() {
+        assert!(
+            std::env::var_os("CARTO_REQUIRE_GPU").is_none_or(|value| value != "1"),
+            "Metal required for Tetons golden: {:?}",
+            gpu.metal_unavailable_reason()
+        );
+        eprintln!("skipped Tetons Metal golden: no usable Metal device; CPU parity remains #513");
+        return;
+    }
     let Some(session) = tetons_map::build().unwrap() else {
         eprintln!("{SKIP}");
         return;

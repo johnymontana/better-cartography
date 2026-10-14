@@ -24,4 +24,5 @@ tempfile = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+carto-terrain = { workspace = true }
 carto-testkit = { workspace = true }

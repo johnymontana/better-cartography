@@ -1,0 +1,368 @@
+{
+  "pack": "tetons-fixture-pack@1",
+  "carto_commit": "ebd5ecaf1a2b2c14f9123517ad049e7dbba31fd2",
+  "carto_tree": "f78d0533f1086d2ec3ca53bfa7a5a89bd69f1646",
+  "recipe_commit": "d8cd9315ae972b2a6b499bbd7b3d141266232a05",
+  "recipe_worktree_clean": false,
+  "carto_binary_sha256": "43c7cc59a56291357f245992de66d2b7cee9d65cd7432db4b45053c7eb34d62b",
+  "machine": {
+    "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+    "processor": "arm",
+    "chip_name": "Apple M3 Max",
+    "metal_device_name": "Apple M3 Max"
+  },
+  "gdal": "GDAL 3.13.1 \"Iowa City\", released 2026/06/01",
+  "observed_grid": {
+    "crs": {
+      "kind": "epsg",
+      "code": 26912
+    },
+    "origin": [
+      499980.0,
+      4866450.0
+    ],
+    "resolution_m": 30.0,
+    "width": 1350,
+    "height": 1856
+  },
+  "layers": [
+    "\u25cf Relief [terrain] 8a940e78-9864-4869-8819-4be372758e5a",
+    "\u25cf Lakes [vector] 57d9b8c7-a7f6-4169-bc30-514a62c69698",
+    "\u25cf Rivers [vector] 6d2cae3d-0b47-4da5-82d8-464bd7abaa94",
+    "\u25cf Towns [vector] acf1c6ca-a942-4f87-8adb-fc36e98e8e30"
+  ],
+  "outputs": {
+    "tetons-relief.png": {
+      "bytes": 442286,
+      "sha256": "f5f9f12afa4f53600bac6ead0fe3b5245e0ebb3d06e43d3026ada95c75c88d51"
+    },
+    "tetons-relief.svg": {
+      "bytes": 412684,
+      "sha256": "ba1e6d80c55b665b970738e92f1e7c746d4d9d37221c6f662a427887380831cb"
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "carto",
+        "new",
+        "$OUT/tetons.bcarto",
+        "--name",
+        "Tetons relief",
+        "--crs",
+        "EPSG:26912"
+      ],
+      "exit": 0,
+      "seconds": 0.308
+    },
+    {
+      "argv": [
+        "carto",
+        "terrain",
+        "project",
+        "$OUT/tetons.bcarto",
+        "add",
+        "--spec",
+        "$OUT/terrain-import.json",
+        "--name",
+        "Relief"
+      ],
+      "exit": 0,
+      "seconds": 0.472
+    },
+    {
+      "argv": [
+        "carto",
+        "terrain",
+        "project",
+        "$OUT/tetons.bcarto",
+        "preset-builtin",
+        "8a940e78-9864-4869-8819-4be372758e5a",
+        "swiss-generalization-v1-100000"
+      ],
+      "exit": 0,
+      "seconds": 0.359
+    },
+    {
+      "argv": [
+        "carto",
+        "terrain",
+        "project",
+        "$OUT/tetons.bcarto",
+        "validate",
+        "8a940e78-9864-4869-8819-4be372758e5a"
+      ],
+      "exit": 0,
+      "seconds": 0.291
+    },
+    {
+      "argv": [
+        "carto",
+        "add",
+        "$OUT/tetons.bcarto",
+        "$REPO/testdata/tetons/lakes.geojson",
+        "--name",
+        "Lakes"
+      ],
+      "exit": 0,
+      "seconds": 0.5
+    },
+    {
+      "argv": [
+        "carto",
+        "add",
+        "$OUT/tetons.bcarto",
+        "$REPO/testdata/tetons/rivers.geojson",
+        "--name",
+        "Rivers"
+      ],
+      "exit": 0,
+      "seconds": 0.509
+    },
+    {
+      "argv": [
+        "carto",
+        "style",
+        "set",
+        "$OUT/tetons.bcarto",
+        "6d2cae3d-0b47-4da5-82d8-464bd7abaa94",
+        "--json",
+        "$REPO/docs/qa/tetons-fixture/rivers-style.json"
+      ],
+      "exit": 0,
+      "seconds": 0.464
+    },
+    {
+      "argv": [
+        "carto",
+        "add",
+        "$OUT/tetons.bcarto",
+        "$REPO/testdata/tetons/towns.geojson",
+        "--name",
+        "Towns"
+      ],
+      "exit": 0,
+      "seconds": 0.519
+    },
+    {
+      "argv": [
+        "carto",
+        "label",
+        "set",
+        "$OUT/tetons.bcarto",
+        "acf1c6ca-a942-4f87-8adb-fc36e98e8e30",
+        "0",
+        "--position=-110.603,43.9055"
+      ],
+      "exit": 0,
+      "seconds": 0.454
+    },
+    {
+      "argv": [
+        "carto",
+        "layer",
+        "move",
+        "$OUT/tetons.bcarto",
+        "8a940e78-9864-4869-8819-4be372758e5a",
+        "--index",
+        "0"
+      ],
+      "exit": 0,
+      "seconds": 0.345
+    },
+    {
+      "argv": [
+        "carto",
+        "layer",
+        "move",
+        "$OUT/tetons.bcarto",
+        "57d9b8c7-a7f6-4169-bc30-514a62c69698",
+        "--index",
+        "1"
+      ],
+      "exit": 0,
+      "seconds": 0.346
+    },
+    {
+      "argv": [
+        "carto",
+        "layer",
+        "move",
+        "$OUT/tetons.bcarto",
+        "6d2cae3d-0b47-4da5-82d8-464bd7abaa94",
+        "--index",
+        "2"
+      ],
+      "exit": 0,
+      "seconds": 0.344
+    },
+    {
+      "argv": [
+        "carto",
+        "layer",
+        "move",
+        "$OUT/tetons.bcarto",
+        "acf1c6ca-a942-4f87-8adb-fc36e98e8e30",
+        "--index",
+        "3"
+      ],
+      "exit": 0,
+      "seconds": 0.345
+    },
+    {
+      "argv": [
+        "carto",
+        "layers",
+        "$OUT/tetons.bcarto"
+      ],
+      "exit": 0,
+      "seconds": 0.342
+    },
+    {
+      "argv": [
+        "carto",
+        "export",
+        "$OUT/tetons.bcarto",
+        "-o",
+        "$OUT/tetons-relief.png",
+        "--extent",
+        "all",
+        "--width",
+        "800",
+        "--height",
+        "1000",
+        "--timings"
+      ],
+      "exit": 0,
+      "seconds": 34.821
+    },
+    {
+      "argv": [
+        "carto",
+        "export",
+        "$OUT/tetons.bcarto",
+        "-o",
+        "$OUT/tetons-relief.svg",
+        "--extent",
+        "all",
+        "--width",
+        "800",
+        "--height",
+        "1000",
+        "--illustrator",
+        "--timings"
+      ],
+      "exit": 0,
+      "seconds": 32.421
+    },
+    {
+      "argv": [
+        "carto",
+        "terrain",
+        "project",
+        "$OUT/tetons.bcarto",
+        "show",
+        "8a940e78-9864-4869-8819-4be372758e5a"
+      ],
+      "exit": 0,
+      "seconds": 0.339
+    }
+  ],
+  "png_export_warnings": [
+    "warning: layer \u201cRivers\u201d: 2 of 11 labels found no room and are not shown"
+  ],
+  "png_export_timings": [
+    {
+      "capture_attempts": 1,
+      "prepare_attempts": 1,
+      "run_attempts": 1,
+      "committed_runs": 1,
+      "failed_or_cancelled_runs": 0,
+      "capture_ns": 1115083,
+      "prepare_ns": 240461125,
+      "terrain_prepare_ns": 130500458,
+      "scene_build_ns": 100983750,
+      "snapshot_finish_ns": 57666,
+      "worker_open_ns": 119177333,
+      "run_ns": 34146801791,
+      "terrain_render_ns": 33881369500,
+      "composition_ns": 12505334,
+      "encoder_write_ns": 118810209,
+      "encoder_finish_ns": 156375,
+      "jpeg_stream_inclusive_ns": 0,
+      "svg_stream_inclusive_ns": 0,
+      "sidecars_ns": 250,
+      "publication_ns": 7545750,
+      "warp": {
+        "source_ns": 20047694701,
+        "crop_ns": 59379,
+        "node_wall_ns": 2496015419,
+        "cpu_ns": 0,
+        "upload_ns": 248742665,
+        "gpu_ns": 104536974,
+        "readback_ns": 323738129,
+        "warp_ns": 33880201958,
+        "saturated": false
+      },
+      "completed_warps": 16,
+      "completed_strips": 4,
+      "cpu_nodes": 0,
+      "metal_nodes": 990,
+      "cached_nodes": 918,
+      "fallback_reason_observations": 0,
+      "saturated": false,
+      "ledger_limit_bytes": 536870912,
+      "ledger_live_bytes": 33240,
+      "ledger_high_water_bytes": 154533572
+    }
+  ],
+  "svg_export_warnings": [
+    "warning: layer \u201cRivers\u201d: 5 of 12 labels found no room and are not shown",
+    "warning: layer \u201cTowns\u201d: 1 of 10 labels found no room and are not shown"
+  ],
+  "svg_export_timings": [
+    {
+      "capture_attempts": 1,
+      "prepare_attempts": 1,
+      "run_attempts": 1,
+      "committed_runs": 1,
+      "failed_or_cancelled_runs": 0,
+      "capture_ns": 899083,
+      "prepare_ns": 229057459,
+      "terrain_prepare_ns": 129172333,
+      "scene_build_ns": 91053417,
+      "snapshot_finish_ns": 52375,
+      "worker_open_ns": 84352042,
+      "run_ns": 31785488667,
+      "terrain_render_ns": 31645594211,
+      "composition_ns": 0,
+      "encoder_write_ns": 0,
+      "encoder_finish_ns": 0,
+      "jpeg_stream_inclusive_ns": 0,
+      "svg_stream_inclusive_ns": 31691607500,
+      "sidecars_ns": 0,
+      "publication_ns": 6079666,
+      "warp": {
+        "source_ns": 20769913832,
+        "crop_ns": 56665,
+        "node_wall_ns": 2496199412,
+        "cpu_ns": 0,
+        "upload_ns": 248926941,
+        "gpu_ns": 102745929,
+        "readback_ns": 325310927,
+        "warp_ns": 31644808583,
+        "saturated": false
+      },
+      "completed_warps": 9,
+      "completed_strips": 0,
+      "cpu_nodes": 0,
+      "metal_nodes": 990,
+      "cached_nodes": 984,
+      "fallback_reason_observations": 0,
+      "saturated": false,
+      "ledger_limit_bytes": 536870912,
+      "ledger_live_bytes": 33240,
+      "ledger_high_water_bytes": 288471176
+    }
+  ]
+}
