@@ -64,8 +64,9 @@ provenance:
 ```
 
 **inputs** pin each file by SHA-256. The Natural Earth files come from
-`testdata/fetch.sh`, which reads an unpinned upstream: when the file changes, validation
-fails with input_checksum on purpose, and the task is updated deliberately.
+`testdata/fetch.sh`, pinned to one upstream commit and checked against
+`testdata/natural-earth.sha256`; a task's sha256 equals that record's line, and moving the pin
+(testdata/README.md) updates the tasks deliberately, else validation fails with input_checksum.
 
 ### Turns
 
