@@ -138,7 +138,10 @@ public final class ModelInstaller: Sendable {
                 let report: @Sendable (Int64) -> Void = { [self] done in
                     let done = min(max(done, 0), file.bytes)
                     let emit = lastReported.withLock { last -> Bool in
-                        guard done == file.bytes || last < 0 || done - last >= Self.progressStride else { return false }
+                        // A drop is the transport restarting the file from zero (a server
+                        // that ignores Range): report it at once, or progress would freeze
+                        // until the restart passed the old offset.
+                        guard done == file.bytes || last < 0 || done < last || done - last >= Self.progressStride else { return false }
                         last = done
                         return true
                     }

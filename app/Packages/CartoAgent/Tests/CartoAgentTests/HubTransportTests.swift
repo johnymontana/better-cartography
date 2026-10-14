@@ -132,6 +132,27 @@ import Testing
         #expect(fixture.store.installState(for: fixture.entry).isVerified)
     }
 
+    /// The installer's progress coalescing passes the transport's reset to 0 through, so
+    /// the UI does not freeze until the restart passes the old offset (#570 review).
+    @Test func theInstallerReportsARestartFromZeroAtOnce() async throws {
+        let cut: Int64 = 1 << 20
+        let fixture = try fixture(.cutAfter(cut))
+        defer { FakeHubProtocol.unregister(commit: fixture.entry.commit) }
+        let weights = try weightsFile(fixture)
+        _ = await InstallFixture.events(fixture.installer(transport(fixture.store)).install(fixture.entry, consent: fixture.consent))
+
+        FakeHubProtocol.register(commit: fixture.entry.commit, root: fixture.source, behaviour: .ignoresRange)
+        let events = await InstallFixture.events(fixture.installer(transport(fixture.store)).install(fixture.entry, consent: fixture.consent))
+        #expect(events.last?.installedRecord != nil, "\(events)")
+        let reported = events.compactMap { event -> Int64? in
+            if case .downloading(let file, let done, _, _, _) = event, file == Self.weights { done } else { nil }
+        }
+        // The resume offset, then the restart (well inside one 4 MiB stride), then the end.
+        // (The installer reports the finished size once more after the fetch returns.)
+        #expect(Array(reported.prefix(3)) == [cut, 0, weights.bytes], "\(reported)")
+        #expect(reported.dropFirst(2).allSatisfy { $0 == weights.bytes }, "\(reported)")
+    }
+
     /// 416 (the server has fewer bytes than are staged): the transport writes nothing
     /// and the installer's size check reports the mismatch and deletes the partial.
     @Test func rangeNotSatisfiableEndsInASizeMismatchThatDeletesThePartial() async throws {
@@ -183,11 +204,14 @@ import Testing
         #expect(InstallFixture.size(partial) == cut, "nothing appended")
     }
 
-    /// A 200 whose length differs from the catalog's size fails before the body is written.
+    /// A 200 whose length differs from the catalog's size fails before the body is written
+    /// and before a staged partial is truncated.
     @Test func aFullResponseOfTheWrongLengthFailsBeforeWriting() async throws {
         let fixture = try fixture(.honoursRange)
         defer { FakeHubProtocol.unregister(commit: fixture.entry.commit) }
-        try Data(repeating: 1, count: 12).write(to: fixture.source.appending(path: "config.json"))
+        let config = fixture.source.appending(path: "config.json")
+        let original = try Data(contentsOf: config)
+        try Data(repeating: 1, count: 12).write(to: config)
         let events = await InstallFixture.events(fixture.installer(transport(fixture.store)).install(fixture.entry, consent: fixture.consent))
         guard case .transport(let message) = try #require(events.last?.failure, "\(events)") else {
             Issue.record("expected a transport failure, got \(String(describing: events.last))")
@@ -195,6 +219,119 @@ import Testing
         }
         #expect(message.contains("12"), "\(message)")
         #expect(InstallFixture.size(fixture.staging.appending(path: "config.json.partial")) == 0)
+
+        // At a non-zero offset too: a server that ignores Range and sends a body of the
+        // wrong size must not truncate the staged bytes before failing.
+        let cut: Int64 = 1 << 20
+        try original.write(to: config)
+        FakeHubProtocol.register(commit: fixture.entry.commit, root: fixture.source, behaviour: .cutAfter(cut))
+        _ = await InstallFixture.events(fixture.installer(transport(fixture.store)).install(fixture.entry, consent: fixture.consent))
+        let partial = fixture.staging.appending(path: Self.weights + ".partial")
+        #expect(InstallFixture.size(partial) == cut)
+        let handle = try FileHandle(forWritingTo: fixture.source.appending(path: Self.weights))
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(repeating: 7, count: 10))
+        try handle.close()
+        FakeHubProtocol.register(commit: fixture.entry.commit, root: fixture.source, behaviour: .ignoresRange)
+        let resized = await InstallFixture.events(fixture.installer(transport(fixture.store)).install(fixture.entry, consent: fixture.consent))
+        guard case .transport(let resizedMessage) = try #require(resized.last?.failure, "\(resized)") else {
+            Issue.record("expected a transport failure, got \(String(describing: resized.last))")
+            return
+        }
+        #expect(resizedMessage.contains("not the catalog's"), "\(resizedMessage)")
+        #expect(InstallFixture.size(partial) == cut, "the staged bytes survive")
+        #expect(requests(fixture, path: Self.weights).last?.value(forHTTPHeaderField: "Range") == "bytes=\(cut)-")
+    }
+
+    /// Hugging Face sends LFS and Xet files through a 302 to its CDN: the redirected
+    /// request keeps the Range and the identity encoding and carries no Authorization.
+    @Test func aRedirectToTheCDNKeepsTheRangeAndDropsAuthorization() async throws {
+        let cut: Int64 = 1 << 20
+        let fixture = try fixture(.cutAfter(cut))
+        defer { FakeHubProtocol.unregister(commit: fixture.entry.commit) }
+        let weights = try weightsFile(fixture)
+        _ = await InstallFixture.events(fixture.installer(transport(fixture.store)).install(fixture.entry, consent: fixture.consent))
+        let partial = fixture.staging.appending(path: Self.weights + ".partial")
+        #expect(InstallFixture.size(partial) == cut)
+
+        FakeHubProtocol.register(commit: fixture.entry.commit, root: fixture.source, behaviour: .redirectsToCDN(scheme: "https"))
+        let before = FakeHubProtocol.requests(commit: fixture.entry.commit).count
+        let servedBefore = FakeHubProtocol.bytesServed(commit: fixture.entry.commit)
+        let events = await InstallFixture.events(fixture.installer(transport(fixture.store)).install(fixture.entry, consent: fixture.consent))
+        #expect(events.last?.installedRecord != nil, "\(events)")
+
+        let sent = Array(FakeHubProtocol.requests(commit: fixture.entry.commit).dropFirst(before))
+            .filter { FakeHubProtocol.parse($0.url!)?.path == Self.weights }
+        #expect(sent.map { $0.url?.host() } == ["huggingface.co", FakeHubProtocol.cdnHost], "\(sent)")
+        for request in sent {
+            #expect(request.value(forHTTPHeaderField: "Range") == "bytes=\(cut)-")
+            #expect(request.value(forHTTPHeaderField: "Accept-Encoding") == "identity")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+        }
+        let readme = try #require(fixture.entry.files.first { $0.path == "README.md" })
+        #expect(FakeHubProtocol.bytesServed(commit: fixture.entry.commit) - servedBefore == weights.bytes - cut + readme.bytes)
+    }
+
+    /// A redirect off HTTPS is refused, and the 302 fails the fetch with its URL.
+    @Test func aRedirectToPlainHTTPIsRefused() async throws {
+        let fixture = try fixture(.redirectsToCDN(scheme: "http"))
+        defer { FakeHubProtocol.unregister(commit: fixture.entry.commit) }
+        let events = await InstallFixture.events(fixture.installer(transport(fixture.store)).install(fixture.entry, consent: fixture.consent))
+        let url = "https://huggingface.co/\(fixture.entry.repo)/resolve/\(fixture.entry.commit)/config.json"
+        guard case .transport(let message) = try #require(events.last?.failure, "\(events)") else {
+            Issue.record("expected a transport failure, got \(String(describing: events.last))")
+            return
+        }
+        #expect(message.hasPrefix("HTTP 302 for \(url)"), "\(message)")
+        #expect(message.contains("http://\(FakeHubProtocol.cdnHost)/"), "\(message)")
+        #expect(InstallFixture.size(fixture.staging.appending(path: "config.json.partial")) == 0)
+        #expect(FakeHubProtocol.requests(commit: fixture.entry.commit).allSatisfy { $0.url?.host() == "huggingface.co" })
+    }
+
+    /// The task can complete (cancelled) on the delegate queue before `start` stores the
+    /// continuation: `start` must resume with that result, not wait forever (#570 review).
+    @Test(.timeLimit(.minutes(1))) func aCompletionBeforeStartResumesTheFetch() async throws {
+        let partial = FileManager.default.temporaryDirectory.appending(path: "hub-early-\(UUID().uuidString).partial")
+        FileManager.default.createFile(atPath: partial.path, contents: nil)
+        defer { try? FileManager.default.removeItem(at: partial) }
+        let output = try FileHandle(forWritingTo: partial)
+        defer { try? output.close() }
+        let session = URLSession(configuration: FakeHubProtocol.configuration())
+        let request = URLRequest(url: URL(string: "https://huggingface.co/org/name/resolve/\(Self.uniqueCommit())/x")!)
+        let download = HubDownload(output: output, offset: 0, expected: 1, request: request, progress: { _ in })
+        let task = session.dataTask(with: request)
+        task.delegate = download
+        task.cancel()
+        download.urlSession(session, task: task, didCompleteWithError: URLError(.cancelled))
+        await #expect(throws: CancellationError.self) {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                download.start(task, continuation: continuation)
+            }
+        }
+    }
+
+    /// Cancelling right after the fetch starts, before the first request is served, ends
+    /// it with CancellationError every time (the race the test above pins down).
+    @Test(.timeLimit(.minutes(1))) func cancellingBeforeTheFirstRequestIsServedNeverHangs() async throws {
+        let fixture = try fixture(.stallAfter(0))
+        defer { FakeHubProtocol.unregister(commit: fixture.entry.commit) }
+        let weights = try weightsFile(fixture)
+        let partial = fixture.staging.appending(path: Self.weights + ".partial")
+        try FileManager.default.createDirectory(at: fixture.staging, withIntermediateDirectories: true)
+        let transport = transport(fixture.store)
+        let entry = fixture.entry
+        for attempt in 0 ..< 50 {
+            let fetch = Task { try await transport.fetch(weights, of: entry, to: partial) { _ in } }
+            // Vary where the cancel lands: before the fetch runs, during its setup, or
+            // once the request is in flight.
+            for _ in 0 ..< attempt % 6 { await Task.yield() }
+            fetch.cancel()
+            await #expect(throws: CancellationError.self) { try await fetch.value }
+        }
+        let handle = fixture.installer(transport).install(fixture.entry, consent: fixture.consent)
+        handle.cancel()
+        let events = await InstallFixture.events(handle)
+        #expect(events.last.map { if case .cancelled = $0 { true } else { false } } == true, "\(events)")
     }
 
     @Test func cancellingMidFileKeepsThePartialForAResume() async throws {

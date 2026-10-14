@@ -22,7 +22,14 @@ final class FakeHubProtocol: URLProtocol, @unchecked Sendable {
         /// Like `honoursRange`, but after this many body bytes the response stalls until
         /// the client cancels it (a slow link, for cancellation tests).
         case stallAfter(Int64)
+        /// `huggingface.co` answers 302 to `<scheme>://<cdnHost>/<same path>` (as LFS and
+        /// Xet files go to the CDN), with an `Authorization` header on the new request
+        /// that the client must drop; the CDN host then behaves as `honoursRange`.
+        case redirectsToCDN(scheme: String)
     }
+
+    /// The host `redirectsToCDN` sends the client to.
+    static let cdnHost = "cdn.fake-hub.test"
 
     private struct Route {
         var root: URL
@@ -94,12 +101,25 @@ final class FakeHubProtocol: URLProtocol, @unchecked Sendable {
         }
         let total = Int64(data.count)
         let range = request.value(forHTTPHeaderField: "Range").flatMap(Self.rangeStart)
+        if case .redirectsToCDN(let scheme) = route.behaviour, url.host() != Self.cdnHost {
+            var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            components?.scheme = scheme
+            components?.host = Self.cdnHost
+            guard let location = components?.url,
+                  let response = HTTPURLResponse(url: url, statusCode: 302, httpVersion: "HTTP/1.1",
+                                                 headerFields: ["Location": location.absoluteString, "Content-Length": "0"]) else { return }
+            var next = URLRequest(url: location)
+            next.setValue("Bearer leaked", forHTTPHeaderField: "Authorization")
+            client.urlProtocol(self, wasRedirectedTo: next, redirectResponse: response)
+            client.urlProtocolDidFinishLoading(self)
+            return
+        }
         switch route.behaviour {
         case .status(let status):
             respond(client, url: url, status: status, headers: [:], body: Data())
         case .ignoresRange:
             respond(client, url: url, status: 200, headers: ["Content-Length": "\(total)"], body: data, commit: commit)
-        case .honoursRange, .cutAfter, .stallAfter:
+        case .honoursRange, .cutAfter, .stallAfter, .redirectsToCDN:
             var status = 200
             var headers = ["Content-Length": "\(total)"]
             var body = data

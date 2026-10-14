@@ -136,6 +136,10 @@ final class HubDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         /// that leaves the partial for the installer's size check.
         var outcome: Result<Void, HubTransportFailure>?
         var url: URL?
+        /// The task's result when it ended before `start` stored the continuation: a
+        /// cancel that lands between task creation and `start` can complete the task
+        /// (`URLError.cancelled`) on the delegate queue first. `start` resumes with it.
+        var completed: Result<Void, any Error>?
     }
 
     private let output: FileHandle
@@ -151,8 +155,16 @@ final class HubDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     }
 
     func start(_ task: URLSessionDataTask, continuation: CheckedContinuation<Void, any Error>) {
-        state.withLock { $0.continuation = continuation }
-        task.resume()
+        let completed = state.withLock { state -> Result<Void, any Error>? in
+            if let completed = state.completed { return completed }
+            state.continuation = continuation
+            return nil
+        }
+        if let completed {
+            continuation.resume(with: completed)
+        } else {
+            task.resume()
+        }
     }
 
     private func report(_ bytes: Int64) {
@@ -161,7 +173,8 @@ final class HubDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     }
 
     private func fail(_ message: String) -> URLSession.ResponseDisposition {
-        state.withLock { $0.outcome = .failure(HubTransportFailure(message: message)) }
+        // The first reason wins: a refused redirect may still deliver its 302.
+        state.withLock { if $0.outcome == nil { $0.outcome = .failure(HubTransportFailure(message: message)) } }
         return .cancel
     }
 
@@ -170,7 +183,13 @@ final class HubDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         guard request.url?.scheme == "https" else {
+            // Fail the fetch here rather than rely on the 302 reaching `didReceive`: a
+            // refused redirect must never end as an empty success.
+            let from = response.url?.absoluteString ?? state.withLock { $0.url?.absoluteString } ?? "the Hugging Face file"
+            let to = request.url?.absoluteString ?? "an unknown URL"
+            _ = fail("HTTP \(response.statusCode) for \(from): refused the redirect to \(to), which is not HTTPS")
             completionHandler(nil)
+            task.cancel()
             return
         }
         var redirected = request
@@ -206,6 +225,11 @@ final class HubDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
             }
             return .allow
         case 200:
+            // Check the length before touching the staged bytes: a wrong-sized body must
+            // not wipe a partial that may hold gigabytes.
+            if http.expectedContentLength >= 0, http.expectedContentLength != expected {
+                return fail("the server sends \(http.expectedContentLength) bytes, not the catalog's \(expected), for \(target)")
+            }
             if offset > 0 {
                 // The server ignored Range: start the partial again from byte zero.
                 do {
@@ -215,9 +239,6 @@ final class HubDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
                 }
                 state.withLock { $0.offset = 0 }
                 report(0)
-            }
-            if http.expectedContentLength >= 0, http.expectedContentLength != expected {
-                return fail("the server sends \(http.expectedContentLength) bytes, not the catalog's \(expected), for \(target)")
             }
             return .allow
         case 416:
@@ -247,26 +268,34 @@ final class HubDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-        let (continuation, outcome, url) = state.withLock { state in
+        try? output.synchronize()
+        let (continuation, result) = state.withLock { state -> (CheckedContinuation<Void, any Error>?, Result<Void, any Error>) in
             // Drop the caller's progress closure before the fetch returns
             // (`withoutActuallyEscaping`).
             state.progress = nil
-            defer { state.continuation = nil }
-            return (state.continuation, state.outcome, state.url)
+            let result = Self.result(outcome: state.outcome, error: error, url: state.url)
+            guard let continuation = state.continuation else {
+                // `start` has yet to run: it resumes with this.
+                state.completed = result
+                return (nil, result)
+            }
+            state.continuation = nil
+            return (continuation, result)
         }
-        try? output.synchronize()
+        continuation?.resume(with: result)
+    }
+
+    private static func result(outcome: Result<Void, HubTransportFailure>?, error: (any Error)?, url: URL?) -> Result<Void, any Error> {
         switch (outcome, error) {
-        case (.success?, _):
-            continuation?.resume()
+        case (.success?, _), (nil, nil):
+            return .success(())
         case (.failure(let failure)?, _):
-            continuation?.resume(throwing: failure)
-        case (nil, nil):
-            continuation?.resume()
+            return .failure(failure)
         case (nil, let error as URLError) where error.code == .cancelled:
-            continuation?.resume(throwing: CancellationError())
+            return .failure(CancellationError())
         case (nil, let error?):
             let target = url?.absoluteString ?? "the Hugging Face file"
-            continuation?.resume(throwing: HubTransportFailure(message: "\(error.localizedDescription) (\(target))"))
+            return .failure(HubTransportFailure(message: "\(error.localizedDescription) (\(target))"))
         }
     }
 

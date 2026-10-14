@@ -28,14 +28,16 @@ engine, the FFI, the CLI, the manifest or the UI.
       `InstallError.transport` before any byte is appended.
     - 200 with bytes already staged means the server ignored `Range`. The partial is
       truncated to zero, progress reports 0, and the whole body is written. A 200 whose
-      `Content-Length` differs from the catalog's `bytes` fails before writing.
+      `Content-Length` differs from the catalog's `bytes` fails before writing and
+      before the staged partial is truncated, at any offset (review round 1).
     - 416: nothing is written and `fetch` returns. The installer's size check then
       reports `sizeMismatch` and deletes the partial, so the next install starts the file
       afresh.
     - Any other status fails with `InstallError.transport("HTTP <status> for <final url>")`.
       Network errors also name the final URL, after the CDN redirect.
-  - Redirects keep `Range` and `Accept-Encoding` explicitly. A redirect that is not HTTPS
-    is refused.
+  - Redirects keep `Range` and `Accept-Encoding` explicitly and drop `Authorization`. A
+    redirect that is not HTTPS is refused and fails the fetch with
+    `HTTP 302 for <url>: refused the redirect to <target>, which is not HTTPS`.
   - Progress reports the partial's total bytes on disk (offset plus appended bytes).
   - A task cancel cancels the data task and throws `CancellationError`. The partial stays
     in place.
@@ -47,7 +49,9 @@ engine, the FFI, the CLI, the manifest or the UI.
   - `discard` now only removes the legacy `.hub` directory left by builds before #541, so
     that directory no longer counts toward `stagedBytes`. The `.hub` reuse of completed
     files is gone. A completed file is now a full-size partial, which the installer skips.
-- The installer is unchanged. `ModelInstaller.run` already used `size(partial)` as the
+- The installer changes in one line (review round 1): its progress coalescing also emits
+  when the reported bytes drop, so the transport's reset to 0 reaches the UI at once.
+  Otherwise `ModelInstaller.run` is unchanged: it already used `size(partial)` as the
   resume offset and checks size and SHA-256 against the catalog before `goLive`. A process
   kill therefore resumes the same way a cancel does, because the bytes are already on disk.
 - `Tests/CartoAgentTests/FakeHubProtocol.swift` (new) is a `URLProtocol`. It serves
@@ -158,6 +162,39 @@ What only this run settles:
 If the second fetch is slower than round 3's 75 MB/s, check the per-chunk
 `FileHandle.write` in `HubDownload` first.
 
+## Review round 1 (PR #570), 2026-10-14
+
+- Cancel before the continuation is stored (must fix): a cancel that lands after the
+  fetch's `checkCancellation()` and before `HubDownload.start` could complete the data
+  task (`URLError.cancelled`) on the delegate queue while no continuation was stored, and
+  the fetch then waited forever. `didCompleteWithError` now stores the result when there
+  is no continuation (`State.completed`), and `start` resumes with it under the same lock
+  instead of resuming the task. `aCompletionBeforeStartResumesTheFetch` drives that order
+  directly; against the old `start` it exceeds its 60 s time limit, with the fix it
+  passes. `cancellingBeforeTheFirstRequestIsServedNeverHangs` cancels 50 fetches at
+  varying points against `stallAfter(0)`, then an install, and expects CancellationError
+  and `.cancelled` every time.
+- A 200 of the wrong length now fails before the partial is truncated.
+  `aFullResponseOfTheWrongLengthFailsBeforeWriting` adds a 1 MiB cut followed by an
+  `ignoresRange` server with a resized file; the partial stays 1 MiB.
+- Redirect coverage: `FakeHubProtocol.Behaviour.redirectsToCDN(scheme:)` answers 302 to
+  `<scheme>://cdn.fake-hub.test/<same path>` and adds an `Authorization` header to the
+  new request. `aRedirectToTheCDNKeepsTheRangeAndDropsAuthorization` checks that the
+  CDN request carries `Range: bytes=1048576-`, `Accept-Encoding: identity` and no
+  `Authorization`, and is served only the remainder. `aRedirectToPlainHTTPIsRefused`
+  checks the failure. Writing this test showed that a refused redirect through
+  `URLProtocol` completes as an empty success without ever reaching `didReceive`, so the
+  redirect delegate now records the failure and cancels the task itself. It no longer
+  relies on the 302 being delivered.
+- Progress across a restart: `theInstallerReportsARestartFromZeroAtOnce` checks that the
+  installer's `.downloading` events for the weights are the cut, then 0, then the full size.
+- Changelog: the fragment now says that resume was verified against a test server that
+  honours Range and that the measured Hugging Face run is pending.
+
+Verification for this round: `HubTransportTests` and `ModelInstallerTests` (25 tests in 2
+suites) passed, and passed again with `-test-iterations 5`. `make app` reported BUILD
+SUCCEEDED, and `make app-test` results are in the PR comment.
+
 ## Native check (person or GUI agent)
 
 No UI changed (#503 owns the UI). This check needs no clicks, but it does need network
@@ -207,6 +244,6 @@ staging `.partial` as bytes arrive. A cancelled or killed Hugging Face download 
 resumes from the interrupted offset. A 200 restarts the partial, a 416 ends in the
 installer's `sizeMismatch`, and a mismatching `Content-Range` fails before writing. The
 catalog SHA-256 still gates `goLive`. Deterministic coverage is `HubTransportTests`
-(9 tests, using `FakeHubProtocol`). The measured Hugging Face cancel run and two-process
+(14 tests, using `FakeHubProtocol`). The measured Hugging Face cancel run and two-process
 kill run wait for the owner's permission (docs/m3/541-hub-resume.md). #42's
 resumable-download task stays unticked until then.
