@@ -116,8 +116,8 @@ struct ResourceCoordinatorTests {
         #expect(refusal?.choices.contains(.unloadModel(.text)) == true)
         #expect(!handle.isFinished && text.unloads == 0 && vision.loads == 0)
 
-        // The lease is released but the generation still runs at userRequest: it is waited
-        // for (the scheduling bound), not cancelled, and the request is refused again.
+        // The lease is released but the generation still runs at userRequest: it cannot be
+        // cancelled for an equal-priority request, so the request is refused again at once.
         await coordinator.release(lease)
         let again = await #expect(throws: ResourceRefusal.self) {
             try await coordinator.acquireModel(role: .vision, priority: .userRequest)

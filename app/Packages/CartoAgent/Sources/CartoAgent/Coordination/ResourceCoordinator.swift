@@ -4,9 +4,11 @@ import Foundation
 import Synchronization
 
 /// The shared resource coordinator (#325): the single policy owner for local model
-/// loading, declared memory reservations (weights, KV cache, previews, exports, imports,
-/// terrain renders) and engine job admission. M6 #70 extends this actor (renderer and
-/// database budgets); it does not add a second policy owner.
+/// loading, declared memory reservations and engine job admission. Weights are reserved
+/// on load; KV cache, previews, exports, imports and terrain renders have reservation
+/// kinds whose declaring call sites are #329 (KV cache per generation) and M6 #70
+/// (renderer, terrain and database budgets): nothing declares them yet. M6 #70
+/// extends this actor; it does not add a second policy owner.
 ///
 /// Fixed architecture it sits in (docs/m3-readiness-review.md §3): the capability
 /// registry and `invoke` are Rust-owned and Swift tools are derived at runtime (#502);
@@ -35,8 +37,12 @@ import Synchronization
 /// One coordinator per process; one `EngineJobBridge` per `Engine`, and its job events
 /// carry the bridge's id.
 public actor ResourceCoordinator {
-    /// One subscriber's stream, made at init; others call `subscribe()`.
+    /// One subscriber's stream, made at init; others call `subscribe()`. It keeps only
+    /// the newest `eventsBufferLimit` unread events, so a process that never reads it
+    /// (the app's coordinator, whose consumers all `subscribe()`) does not grow without
+    /// bound.
     public nonisolated let events: AsyncStream<CoordinatorEvent>
+    public static let eventsBufferLimit = 256
     private nonisolated let broadcaster = Broadcaster<CoordinatorEvent>()
     nonisolated let admission: AdmissionBox
     private nonisolated let pressureSource: any MemoryPressureSource
@@ -48,6 +54,11 @@ public actor ResourceCoordinator {
 
     private struct Resident {
         let provider: any AgentModelProvider
+        /// The `providerTokens` value of the registration it was loaded from: a
+        /// different current token means its provider was replaced since.
+        let token: UUID
+        /// This load, so a retirement unloads only the load it retired.
+        let loadID = UUID()
         let identity: ModelIdentity
         let weights: Reservation
     }
@@ -78,6 +89,11 @@ public actor ResourceCoordinator {
     }
 
     private var providers: [ModelRole: any AgentModelProvider] = [:]
+    /// One token per `register` call, so a replaced provider is recognised.
+    private var providerTokens: [ModelRole: UUID] = [:]
+    /// Roles whose leases were revoked and generations cancelled, waiting (outside the
+    /// gate) for those generations to end before unloading.
+    private var retiring: [ModelRole: EvictionReason] = [:]
     private var resident: [ModelRole: Resident] = [:]
     private var leases: [UUID: ModelLease] = [:]
     private var generations: [GenerationHandle.ID: Tracked] = [:]
@@ -99,7 +115,7 @@ public actor ResourceCoordinator {
         self.admission = AdmissionBox(AdmissionSnapshot(pressure: level, declaredBytes: 0,
                                                         budgetBytes: profile.declaredBudgetBytes,
                                                         runningExportOrImportCount: 0))
-        self.events = broadcaster.stream()
+        self.events = broadcaster.stream(bufferingPolicy: .bufferingNewest(Self.eventsBufferLimit))
         let watch = Task { [weak self] in
             for await level in levels {
                 guard let self else { return }
@@ -141,19 +157,21 @@ public actor ResourceCoordinator {
         downgradeProfiles = ids
     }
 
-    /// The active model profile's provider for `role`. A different provider already
-    /// registered for the role is unloaded first (its generations cancelled and ended),
-    /// with `.modelEvicted(role, reason: .profileChanged)`.
+    /// The active model profile's provider for `role`. It is the role's provider at once:
+    /// every later acquisition (also one already queued) loads it, never the one it
+    /// replaces. The replaced model, if loaded, is retired: its leases end, its
+    /// generations are cancelled and, once they ended, it unloads with
+    /// `.modelEvicted(role, reason: .profileChanged)`. That wait does not hold the
+    /// coordinator, so a generation that does not end delays only this role.
     public func register(_ provider: any AgentModelProvider, role: ModelRole) async {
         await enterGate()
-        defer { leaveGate() }
-        if resident[role] != nil {
-            revokeLeases(of: role)
-            let ids = cancelGenerations(of: role, reason: .profileChanged)
-            _ = await wait(for: .generations(ids), timeout: nil)
-            if !hasGenerations(role) { await unloadResident(role, reason: .profileChanged) }
-        }
         providers[role] = provider
+        providerTokens[role] = UUID()
+        guard resident[role] != nil else {
+            leaveGate()
+            return
+        }
+        await retire(role, reason: .profileChanged)
     }
 
     // MARK: - Models
@@ -162,18 +180,30 @@ public actor ResourceCoordinator {
     /// needed. Room is made only from models whose leases are all less important than
     /// `priority`: their generations are cancelled, waited for (at most the profile's
     /// `schedulingResponse`), then the model is unloaded. Otherwise, and under pressure,
-    /// the request is refused with local choices; nothing changed.
+    /// the request is refused with local choices, and nothing changed (the one exception
+    /// is documented on `ResourceRefusal`). The provider is the one registered when the
+    /// acquisition gets its turn, never one a `register` replaced meanwhile.
     public func acquireModel(role: ModelRole, priority: WorkPriority,
                              progress: @Sendable @escaping (LoadProgress) -> Void = { _ in }) async throws(ResourceRefusal) -> ModelLease {
         try refuseUnderPressure(priority: priority, needsLoad: resident[role] == nil)
-        guard let provider = providers[role] else {
+        guard providers[role] != nil else {
             throw ResourceRefusal(reason: .providerUnavailable(.modelNotReady), choices: [.retry] + profileChoices())
         }
         await enterGate()
         defer { leaveGate() }
+        // Read again inside the gate: a `register` may have replaced it while this waited.
+        guard let provider = providers[role], let token = providerTokens[role] else {
+            throw ResourceRefusal(reason: .providerUnavailable(.modelNotReady), choices: [.retry] + profileChoices())
+        }
+        if retiring[role] != nil { throw busyRetiring(role, priority: priority) }
+        if let loaded = resident[role], loaded.token != token {
+            // A replaced provider still resident (its retirement's wait was cancelled).
+            if hasGenerations(role) { throw busyRetiring(role, priority: priority) }
+            await unloadResident(role, reason: .profileChanged)
+        }
         if resident[role] == nil {
             try refuseUnderPressure(priority: priority, needsLoad: true)
-            try await load(role, provider: provider, priority: priority, progress: progress)
+            try await load(role, provider: provider, token: token, priority: priority, progress: progress)
         }
         guard let loaded = resident[role] else {
             throw ResourceRefusal(reason: .providerUnavailable(.modelNotReady), choices: [.retry])
@@ -216,16 +246,16 @@ public actor ResourceCoordinator {
 
     /// The model manager's unload target (#42's `live(unload:)`): before a model's files are removed, its
     /// tracked generations are cancelled and ended, then the provider unloads.
+    /// It returns once they ended and the model unloaded; that wait does not hold the
+    /// coordinator, so other roles and visible-UI work go on meanwhile.
     public func unload(reference: ModelReference) async {
-        await enterGate()
-        defer { leaveGate() }
-        for role in residentRoles {
-            guard let loaded = resident[role], Self.same(loaded.identity.reference, reference) else { continue }
-            revokeLeases(of: role)
-            let ids = cancelGenerations(of: role, reason: .removed)
-            _ = await wait(for: .generations(ids), timeout: nil)
-            // Invariant: never unload under a running generation.
-            if !hasGenerations(role) { await unloadResident(role, reason: .removed) }
+        for role in [ModelRole.text, .vision] {
+            await enterGate()
+            if let loaded = resident[role], Self.same(loaded.identity.reference, reference) {
+                await retire(role, reason: .removed)
+            } else {
+                leaveGate()
+            }
         }
     }
 
@@ -301,12 +331,11 @@ public actor ResourceCoordinator {
             await cancelBackgroundWork()
         case .unloadModel(let role):
             await enterGate()
-            defer { leaveGate() }
-            guard resident[role] != nil else { return }
-            revokeLeases(of: role)
-            let ids = cancelGenerations(of: role, reason: .released)
-            _ = await wait(for: .generations(ids), timeout: nil)
-            if !hasGenerations(role) { await unloadResident(role, reason: .released) }
+            guard resident[role] != nil else {
+                leaveGate()
+                return
+            }
+            await retire(role, reason: .released)
         case .waitForJob(let jobID):
             _ = await wait(for: .job(jobID), timeout: nil)
         case .waitForGeneration(let id):
@@ -454,7 +483,7 @@ public actor ResourceCoordinator {
 
     // MARK: - Loading and eviction (inside the gate)
 
-    private func load(_ role: ModelRole, provider: any AgentModelProvider, priority: WorkPriority,
+    private func load(_ role: ModelRole, provider: any AgentModelProvider, token: UUID, priority: WorkPriority,
                       progress: @Sendable @escaping (LoadProgress) -> Void) async throws(ResourceRefusal) {
         let identity = provider.identity
         let weights = Self.weights(of: identity)
@@ -491,15 +520,19 @@ public actor ResourceCoordinator {
                                       grantedAt: clock.now)
         reservations.append(reservation)
         emit(.reservationGranted(reservation))
-        resident[role] = Resident(provider: provider, identity: loadedIdentity, weights: reservation)
+        resident[role] = Resident(provider: provider, token: token, identity: loadedIdentity, weights: reservation)
         refreshAdmission()
         emit(.modelLoaded(role, loadedIdentity, in: elapsed))
     }
 
     /// Unload `victim` for a request at `priority`, or refuse with the choices that would
-    /// free it. Its leases must all be less important than the request; its generations
-    /// that are less important are cancelled, the others (whose leases were released)
-    /// are waited for, and none may still run when it unloads.
+    /// free it. Its leases and its running generations (also those whose lease was
+    /// released) must all be less important than the request; otherwise it is refused
+    /// before anything changes. Then the eviction is committed: the victim's leases are
+    /// revoked and its generations cancelled (`.generationCancelled`), and it unloads once
+    /// they ended. If they do not end within `schedulingResponse`, the request is refused
+    /// (`.busy`, with `.waitForGeneration` choices) though that cancellation stands; the
+    /// model stays resident with no lease (see `ResourceRefusal`).
     private func evict(_ victim: ModelRole, priority: WorkPriority, reason: EvictionReason) async throws(ResourceRefusal) {
         let running = generations.values.filter { $0.role == victim }
         let blocking = leases.values.filter { $0.role == victim && $0.priority.outranksOrEquals(priority) }
@@ -507,8 +540,13 @@ public actor ResourceCoordinator {
             throw ResourceRefusal(reason: .busy(holder: holder, role: victim),
                                   choices: running.map { .waitForGeneration($0.handle.id) } + [.unloadModel(victim), .retry])
         }
+        let important = running.filter { $0.priority.outranksOrEquals(priority) }
+        if let holder = important.map(\.priority).min() {
+            throw ResourceRefusal(reason: .busy(holder: holder, role: victim),
+                                  choices: important.map { .waitForGeneration($0.handle.id) } + [.unloadModel(victim), .retry])
+        }
         revokeLeases(of: victim)
-        for tracked in running where !tracked.priority.outranksOrEquals(priority) {
+        for tracked in running {
             tracked.handle.cancel()
             emit(.generationCancelled(tracked.handle.id, reason: reason))
         }
@@ -519,6 +557,40 @@ public actor ResourceCoordinator {
                                   choices: remaining.map { .waitForGeneration($0.handle.id) } + [.unloadModel(victim), .retry])
         }
         await unloadResident(victim, reason: reason)
+    }
+
+    /// Called inside the gate; returns with the gate left. Revokes `role`'s leases,
+    /// cancels its generations and waits for them to end *outside* the gate, so a
+    /// generation that does not end (an MLX call that cannot be interrupted, a provider
+    /// bug) never blocks other roles, visible-UI acquisitions or the pressure handler.
+    /// Meanwhile acquisitions of `role` are refused (`.busy`, `.waitForGeneration`). It
+    /// unloads the load it retired once none of its generations runs (invariant 1); if the
+    /// wait is cancelled first, the model stays resident.
+    private func retire(_ role: ModelRole, reason: EvictionReason) async {
+        let loadID = resident[role]?.loadID
+        revokeLeases(of: role)
+        // A second retirement of the same role joins the first: its generations were
+        // cancelled already, and only the first clears `retiring`.
+        let owner = retiring[role] == nil
+        let ids = owner ? cancelGenerations(of: role, reason: reason)
+            : Set(generations.values.filter { $0.role == role }.map(\.handle.id))
+        if !ids.isEmpty {
+            if owner { retiring[role] = reason }
+            leaveGate()
+            _ = await wait(for: .generations(ids), timeout: nil)
+            await enterGate()
+            if owner { retiring.removeValue(forKey: role) }
+        }
+        if let loadID, resident[role]?.loadID == loadID, !hasGenerations(role) {
+            await unloadResident(role, reason: reason)
+        }
+        leaveGate()
+    }
+
+    private func busyRetiring(_ role: ModelRole, priority: WorkPriority) -> ResourceRefusal {
+        let remaining = generations.values.filter { $0.role == role }
+        return ResourceRefusal(reason: .busy(holder: remaining.map(\.priority).min() ?? priority, role: role),
+                               choices: remaining.map { .waitForGeneration($0.handle.id) } + [.retry])
     }
 
     private func unloadResident(_ role: ModelRole, reason: EvictionReason) async {

@@ -43,8 +43,11 @@ public struct AdmissionSnapshot: Sendable, Equatable {
 ///
 /// Mirrored terrain renders never reach the hook: the session inserts them in
 /// `reconcile_terrain_jobs` without `admit`, and the render controller's own
-/// `WaitingForCapacity` scheduling decides when they run. The coordinator sees them as
-/// job events and cancels them only through `Engine.cancelJob`.
+/// `WaitingForCapacity` scheduling decides when they run. The coordinator only records
+/// them as live jobs: no rule here holds, refuses or cancels a terrain render, and
+/// nothing reserves `.terrainRender` yet. A caller that must stop one uses
+/// `EngineJobBridge.cancel(jobID:)` (`Engine.cancelJob`). Declaring terrain and render
+/// reservations at their call sites is M6 #70's (renderer and database budgets).
 public enum AdmissionDecider {
     public static let criticalReason = "memory pressure critical: retry when it eases or cancel running work"
 
@@ -108,9 +111,15 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
     private struct State {
         weak var control: (any JobControl)?
         var attached = true
-        /// Requests answered `.hold`, waiting for their `queued` event (FIFO: admission
-        /// and the registration's first event happen under one registry lock, in order).
-        var pendingHolds: [JobAdmissionRequest] = []
+        /// Every request answered `.admit` or `.hold` (both register), waiting for its
+        /// job's first event, in admission order: admission and insertion happen under one
+        /// registry lock and events are delivered in sequence order, and terrain renders
+        /// never pass through `admit`, so the first `queued` event of each new export or
+        /// import id is the head's. Matching (kind, label, operation, key) only guards
+        /// against a stale head: an entry whose event never came (the bridge attached
+        /// mid-registration, a session replaced between admission and delivery) is
+        /// dropped when a later entry matches, so it never wedges later holds.
+        var pendingAdmissions: [(request: JobAdmissionRequest, held: Bool)] = []
         /// Live jobs this bridge has seen; terminal ones leave.
         var live: Set<String> = []
         /// Running (or cancelling) exports and imports.
@@ -118,6 +127,7 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
         var observers: [any JobObserver] = []
     }
 
+    static let pendingAdmissionLimit = 64
     public let id = ID(rawValue: UUID())
     private let state: Mutex<State>
     private let admission: AdmissionBox
@@ -186,9 +196,13 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
         guard attached else { return .admit }
         let decision = AdmissionDecider.decide(request, live: live, snapshot: snapshot)
         switch decision {
-        case .hold: state.withLock { $0.pendingHolds.append(request) }
+        case .hold, .admit:
+            state.withLock { state in
+                state.pendingAdmissions.append((request, decision == .hold))
+                // Bounded: an entry older than this many registrations is stale.
+                if state.pendingAdmissions.count > Self.pendingAdmissionLimit { state.pendingAdmissions.removeFirst() }
+            }
         case .refuse(let reason): inbox.yield(.refused(request.kind, reason))
-        case .admit: break
         }
         return decision
     }
@@ -199,9 +213,10 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
             guard state.attached else { return (false, false, []) }
             var held = false
             if !state.live.contains(job.id) {
-                if job.state == .queued, let first = state.pendingHolds.first, Self.matches(first, job) {
-                    state.pendingHolds.removeFirst()
-                    held = true
+                if job.kind != .terrainRender, job.state == .queued,
+                   let index = state.pendingAdmissions.firstIndex(where: { Self.matches($0.request, job) }) {
+                    held = state.pendingAdmissions[index].held
+                    state.pendingAdmissions.removeSubrange(...index)
                 }
                 if !job.state.isTerminal { state.live.insert(job.id) }
             } else if job.state.isTerminal {

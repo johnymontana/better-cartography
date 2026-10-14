@@ -30,8 +30,8 @@ public protocol MemoryPressureSource: Sendable {
 final class Broadcaster<Value: Sendable>: Sendable {
     private let continuations = Mutex([UUID: AsyncStream<Value>.Continuation]())
 
-    func stream() -> AsyncStream<Value> {
-        let (stream, continuation) = AsyncStream.makeStream(of: Value.self, bufferingPolicy: .unbounded)
+    func stream(bufferingPolicy: AsyncStream<Value>.Continuation.BufferingPolicy = .unbounded) -> AsyncStream<Value> {
+        let (stream, continuation) = AsyncStream.makeStream(of: Value.self, bufferingPolicy: bufferingPolicy)
         let key = UUID()
         continuation.onTermination = { [weak self] _ in
             _ = self?.continuations.withLock { $0.removeValue(forKey: key) }

@@ -50,6 +50,7 @@ final class ScriptedProvider: AgentModelProvider {
         var unloadsWhileGenerating = 0
         var loadGate: Latch?
         var loadFailure: ProviderError?
+        var ignoresCancellation = false
         var generations: [GenerationHandle.ID: Latch] = [:]
     }
 
@@ -75,6 +76,10 @@ final class ScriptedProvider: AgentModelProvider {
     }
 
     func failLoads(_ error: ProviderError?) { state.withLock { $0.loadFailure = error } }
+
+    /// Later generations ignore cancellation (an MLX call that cannot be interrupted):
+    /// they end only through `finish(_:)`.
+    func ignoreCancellation() { state.withLock { $0.ignoresCancellation = true } }
 
     /// Let a generation complete.
     func finish(_ handle: GenerationHandle) {
@@ -111,9 +116,14 @@ final class ScriptedProvider: AgentModelProvider {
 
     func generate(_ request: GenerationRequest) -> GenerationHandle {
         let latch = Latch()
+        let stubborn = state.withLock { $0.ignoresCancellation }
         let handle = GenerationHandle.start { [state] _ in
             state.withLock { $0.active += 1 }
             defer { state.withLock { $0.active -= 1 } }
+            if stubborn {
+                await latch.wait()
+                return GenerationResult(transcript: Transcript(entries: []), text: "done", total: .zero)
+            }
             await withTaskCancellationHandler {
                 await latch.wait()
             } onCancel: {

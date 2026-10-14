@@ -67,7 +67,12 @@ public enum RecoveryChoice: Sendable, Equatable {
 }
 
 /// Why the coordinator did not grant something, with the local choices that would let
-/// it. Nothing changed because of the refusal.
+/// it. Nothing changed because of the refusal, with one exception: an acquisition that
+/// had to make room revokes the leases and cancels the generations of the model it
+/// evicts (all less important than the request, each reported with
+/// `.generationCancelled`) before waiting for them; if they do not end within the
+/// profile's `schedulingResponse` it is refused with `.busy`, that cancellation stands
+/// and the model stays resident with no lease.
 public struct ResourceRefusal: Error, Sendable, Equatable {
     public enum Reason: Sendable, Equatable {
         case pressure(MemoryPressureLevel)
