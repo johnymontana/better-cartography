@@ -27,7 +27,14 @@ cargo run -p carto-cli -- eval validate --json           # [{"file": …, "probl
 cargo run -p carto-cli -- eval fixture                   # every recipe → evals/fixtures/<id>.bcarto
 cargo run -p carto-cli -- eval fixture empty --out /tmp  # → /tmp/empty.bcarto
 cargo run -p carto-cli -- eval fixture --check           # regenerate in a temp dir, compare hashes
+cargo run -p carto-cli -- eval check                     # validate, generate, resolve $layer: references
 ```
+
+carto eval check validates each task, generates its fixture into a temporary directory (once per
+recipe) and resolves its layer references against the package (see References below):
+`ok <file> (<n> reference(s) resolved)` per task, or `<file>:<pointer> <code> <message>`
+per problem and exit 1; `--json` prints `[{"file": …, "problems": […], "resolved": <task
+with real layer ids, or null>}]`.
 
 The repository root is found above the first path (or the current directory); pass
 `--root <dir>` to name it. `validate` prints one line per problem,
@@ -116,6 +123,61 @@ settings row) and
 `capability.registry.run` (staged as the row it dispatches: name that row) are each
 refused with approval_scope, naming the row.
 
+### References
+
+A fixture's layer ids are new each time it is generated, so a task names a layer its
+recipe imports by the import step's name: the string `$layer:<name>`, verbatim and
+case-sensitive. `$layer:Countries` is the layer the countries recipe's step
+`{op: import, path: …, name: Countries}` made; an unnamed import step cannot be
+referenced, and two import steps of one recipe never share a name (ambiguous_reference
+at `/steps/<i>/name`).
+
+```yaml
+fixture: countries
+preconditions:
+  - assert: engine
+    operation_id: document.revision.get
+    arguments: {layer_id: "$layer:Countries"}
+    pointer: ""
+    expect: {exists: {exists: true}}
+turns:
+  - turn: host_context
+    context:
+      selected_layer_ids: ["$layer:Countries"]
+      selected_feature_ids: [["$layer:Countries", 0]]   # rowid 0: the file's first feature
+      view_extent: {min_x: -20037508.34, min_y: -20037508.34, max_x: 20037508.34, max_y: 20037508.34}
+      canvas_size: [1200, 800]
+  - turn: approval
+    scope: layer.lock.set
+    answer: approve
+    arguments_subset: {layer_id: "$layer:Countries", locked: true}
+expected:
+  assertions:
+    - assert: engine
+      operation_id: layer.tree.list
+      pointer: /0/id
+      expect: {equals: {value: "$layer:Countries"}}
+```
+
+A reference may stand wherever a layer id does: `/turns/<i>/context/selected_layer_ids/<j>`,
+the first element of a selected_feature_ids or selected_label_ids pair, any string under
+a manual turn's arguments or an approval's arguments_subset, and any string under a
+precondition's or assertion's arguments and expect. Anywhere else (a title, a prompt,
+an input path) it is a layer_ref problem. The feature or label id beside a reference is
+the imported table's DuckDB rowid: 0-based, in the input file's feature order, never
+negative. Rowids are stable for a fresh import of the same file; a later invoke step that
+rewrites the table could renumber them, which resolution reports rather than guesses.
+
+`carto eval validate` checks each reference's form and place (layer_ref; a reference stands
+for a placeholder UUID while arguments are checked against the manifest) and that it names
+exactly one import step of the task's recipe (unresolved_reference, ambiguous_reference).
+`carto eval check` and the runner then resolve the references against the generated
+package with `carto_session::eval::resolve_task`: each name must be exactly one layer of
+the package and each referenced rowid a row of it, else unresolved_reference or
+ambiguous_reference at the reference's pointer. The runner (#331) calls
+generate_fixture, then resolve_task on the package, and runs the resolved task; it
+never parses `$layer:` itself. The schema version stays 1: a reference is a string.
+
 ### Assertions
 
 Three kinds, used in preconditions and in expected assertions:
@@ -159,11 +221,15 @@ does not exist yet; the assertion is added when its operation ships.
 
 schema_version, schema, unknown_operation, not_inspection, operation_unavailable,
 invalid_arguments, pointer, fixture_missing, fixture_hash, input_missing,
-input_checksum, reference_missing, threshold, approval_scope, budget. Each problem carries
+input_checksum, reference_missing, threshold, approval_scope, budget, layer_ref,
+unresolved_reference, ambiguous_reference. Each problem carries
 a JSON pointer into the document (for example /expected/assertions/0/operation_id).
 schema also covers a host_context turn without an extent or canvas size, or with a
 degenerate extent or an empty canvas; approval_scope covers every scope no call can stage
-for approval (unknown, not implemented, or allowed by the policy).
+for approval (unknown, not implemented, or allowed by the policy). layer_ref covers a reference
+without a name, one where no layer id stands and a negative feature id beside one;
+unresolved_reference and ambiguous_reference say a name matches no import step (or no
+layer of the package, or a rowid no row) or several.
 
 ## Fixtures
 

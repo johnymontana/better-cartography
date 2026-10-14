@@ -1,4 +1,4 @@
-//! `carto eval validate|fixture` through the real binary (#498).
+//! `carto eval validate|fixture|check` through the real binary (#498, #545).
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -23,10 +23,12 @@ fn text(output: &Output) -> String {
     )
 }
 
-/// The committed recipes regenerate to their recorded hashes.
+/// The committed `empty` recipe regenerates to its recorded hash (every
+/// recipe, `countries` included, needs testdata/fetch.sh; see
+/// `eval_check_resolves_the_countries_task`).
 #[test]
 fn eval_fixture_check_matches_the_recorded_hashes() {
-    let out = carto(&["eval", "fixture", "--check"]);
+    let out = carto(&["eval", "fixture", "--check", "empty"]);
     assert!(out.status.success(), "{}", text(&out));
     assert!(
         text(&out).contains("ok empty project_sha256 "),
@@ -79,6 +81,94 @@ fn eval_validate_accepts_the_committed_tasks() {
         printed.contains("ok evals/fixtures/empty.fixture.yaml"),
         "{printed}"
     );
+}
+
+const COUNTRIES: &str = "testdata/natural-earth/ne_110m_admin_0_countries.geojson";
+
+/// The countries fixture regenerates to its hash, and `eval check` resolves
+/// `$layer:Countries` in task 002 to the generated layer's id everywhere
+/// (skips without the fetched Natural Earth file).
+#[test]
+fn eval_check_resolves_the_countries_task() {
+    if !repo().join(COUNTRIES).is_file() {
+        eprintln!("skipped: testdata/natural-earth is not fetched (testdata/fetch.sh)");
+        return;
+    }
+    let out = carto(&["eval", "fixture", "--check", "countries"]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("ok countries project_sha256 "));
+    let out = carto(&["eval", "validate"]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("ok evals/tasks/002-select-imported-layer.yaml"));
+
+    let task_file = "../evals/tasks/002-select-imported-layer.yaml";
+    let out = carto(&["eval", "check", task_file]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out)
+            .contains("ok evals/tasks/002-select-imported-layer.yaml (5 reference(s) resolved)"),
+        "{}",
+        text(&out)
+    );
+    let out = carto(&["eval", "check", task_file, "--json"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report[0]["problems"], serde_json::json!([]));
+    let resolved = &report[0]["resolved"];
+    let id = resolved["turns"][0]["context"]["selected_layer_ids"][0]
+        .as_str()
+        .unwrap();
+    let is_uuid = id.len() == 36
+        && id.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
+        && id != "00000000-0000-4000-8000-000000000000";
+    assert!(is_uuid, "{id}");
+    assert_eq!(
+        resolved["expected"]["assertions"][0]["expect"]["equals"]["value"],
+        id
+    );
+    assert_eq!(
+        resolved["turns"][0]["context"]["selected_feature_ids"][0],
+        serde_json::json!([id, 0])
+    );
+    assert_eq!(resolved["turns"][2]["arguments_subset"]["layer_id"], id);
+    assert!(!resolved.to_string().contains("$layer:"));
+
+    // A name the recipe does not import: exit 1, at the reference.
+    let task = std::fs::read_to_string(repo().join("evals/tasks/002-select-imported-layer.yaml"))
+        .unwrap()
+        .replacen(
+            r#"selected_layer_ids: ["$layer:Countries"]"#,
+            r#"selected_layer_ids: ["$layer:Rivers"]"#,
+            1,
+        );
+    assert!(task.contains("$layer:Rivers"));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("002-select-imported-layer.yaml");
+    std::fs::write(&path, task).unwrap();
+    let root = repo();
+    let out = carto(&[
+        "eval",
+        "check",
+        path.to_str().unwrap(),
+        "--root",
+        root.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let printed = text(&out);
+    assert!(
+        printed.contains(
+            "002-select-imported-layer.yaml:/turns/0/context/selected_layer_ids/0 \
+             unresolved_reference"
+        ),
+        "{printed}"
+    );
+    assert!(printed.contains("\"Countries\""), "{printed}");
 }
 
 /// A task in a temporary directory, checked against the repository root.

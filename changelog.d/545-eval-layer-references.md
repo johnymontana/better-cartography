@@ -1,0 +1,1 @@
+- Added: eval tasks name the layers their fixture imports as `$layer:<name>` (the recipe import step's name, with table rowids for features), validated by `carto eval validate` and resolved against a generated package by `carto_session::eval::resolve_task` and the new `carto eval check`, with a `countries` fixture and task `002-select-imported-layer` (#545)

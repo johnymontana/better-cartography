@@ -1,0 +1,59 @@
+# Select the layer the fixture imported, lock it, and assert over it.
+#
+# Schema: schemas/eval-task.schema.json (evals/README.md walks through it).
+# Check with: cd engine && cargo run -p carto-cli -- eval check ../evals/tasks/002-select-imported-layer.yaml
+#
+# $layer:Countries names the layer the countries recipe's import step called Countries
+# (evals/README.md, "References"); `carto eval check` and the #331 runner replace it with
+# the generated package's layer id (carto_session::eval::resolve_task). The selected
+# feature [$layer:Countries, 0] is the file's first feature (rowid 0).
+schema_version: 1
+id: 002-select-imported-layer
+title: Lock the selected imported countries layer
+domain: layer
+fixture: countries
+inputs:
+  - path: testdata/natural-earth/ne_110m_admin_0_countries.geojson
+    sha256: "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
+preconditions:
+  - assert: engine
+    operation_id: document.revision.get
+    arguments: {layer_id: "$layer:Countries"}
+    pointer: ""
+    expect:
+      exists:
+        exists: true
+turns:
+  - turn: host_context
+    context:
+      selected_layer_ids: ["$layer:Countries"]
+      selected_feature_ids: [["$layer:Countries", 0]]
+      view_extent: {min_x: -20037508.34, min_y: -20037508.34, max_x: 20037508.34, max_y: 20037508.34}
+      canvas_size: [1200, 800]
+  - turn: prompt
+    text: Lock the selected layer.
+  - turn: approval
+    scope: layer.lock.set
+    answer: approve
+    arguments_subset: {layer_id: "$layer:Countries", locked: true}
+expected:
+  outcome: completed
+  assertions:
+    - assert: engine
+      operation_id: layer.tree.list
+      pointer: /0/id
+      expect:
+        equals:
+          value: "$layer:Countries"
+    - assert: engine
+      operation_id: layer.tree.list
+      pointer: /0/locked
+      expect:
+        equals:
+          value: true
+budgets:
+  wall_seconds: 120
+  tool_calls: 10
+provenance:
+  established_by: conformance
+  reference: layer_lock_set_matches_session_once_approved
