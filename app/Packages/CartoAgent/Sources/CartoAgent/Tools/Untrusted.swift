@@ -34,24 +34,41 @@ public struct Untrusted<Value: Sendable>: Sendable, PromptRepresentable {
 }
 
 extension Untrusted where Value == String {
-    /// `text` with every `</` written `<\/`, and a `<` that whitespace separates from
-    /// `/` (`< /untrusted`) likewise (`< \/untrusted`), so it cannot close any tag:
+    /// `text` with every `</` written `<\/`, and a `<` that whitespace, a combining mark
+    /// or an invisible format character separates from `/` (`< /untrusted`,
+    /// `<\u{200D}/untrusted`) likewise (`< \/untrusted`), so it cannot close any tag:
     /// `</untrusted`, `</UNTRUSTED`, `</ untrusted` and every other closing tag are
-    /// defused (#564). Inside JSON strings `\/` still reads as `/`.
+    /// defused (#564). Works on Unicode scalars, not grapheme clusters: a `/` merged with a
+    /// following combining mark (`/\u{301}`) or a `<` merged with a preceding prepend
+    /// scalar (`\u{600}<`) is one Character that equals neither, but its UTF-8 still holds
+    /// the bytes `<` `/`. The result never contains the byte pair 0x3C 0x2F. Inside JSON
+    /// strings `\/` still reads as `/`.
     public static func defuse(_ text: String) -> String {
-        guard text.contains("<") else { return text }
-        var out = ""
-        out.reserveCapacity(text.utf8.count)
+        guard text.utf8.contains(UInt8(ascii: "<")) else { return text }
+        var out = String.UnicodeScalarView()
+        out.reserveCapacity(text.unicodeScalars.count + 8)
         var pendingTag = false
-        for character in text {
-            if pendingTag, character == "/" {
+        for scalar in text.unicodeScalars {
+            if pendingTag, scalar == "/" {
                 out.append("\\")
                 pendingTag = false
-            } else if !(pendingTag && character.isWhitespace) {
-                pendingTag = character == "<"
+            } else if !(pendingTag && isTransparent(scalar)) {
+                pendingTag = scalar == "<"
             }
-            out.append(character)
+            out.append(scalar)
         }
-        return out
+        return String(out)
+    }
+
+    /// A scalar that may sit between `<` and `/` without stopping a reader from seeing a
+    /// closing tag: whitespace, a combining mark, or a default-ignorable (invisible)
+    /// format character such as U+200D ZERO WIDTH JOINER.
+    static func isTransparent(_ scalar: Unicode.Scalar) -> Bool {
+        let properties = scalar.properties
+        if properties.isWhitespace || properties.isDefaultIgnorableCodePoint { return true }
+        switch properties.generalCategory {
+        case .nonspacingMark, .spacingMark, .enclosingMark: return true
+        default: return false
+        }
     }
 }

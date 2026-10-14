@@ -37,7 +37,9 @@ public struct OutcomeRepresentation: PromptRepresentable, Sendable, Equatable {
 
     /// The lines in order; `text` joins them.
     public var lines: [String] {
-        var lines = ["outcome: \(outcome.tag)", "operation: \(operationID)"]
+        // Even the engine- and manifest-sourced tag and id go through `oneLine`, so the
+        // one-line, no-`</` invariant does not rest on where a value came from.
+        var lines = ["outcome: \(Self.oneLine(outcome.tag))", "operation: \(Self.oneLine(operationID))"]
         func add(_ key: String, _ value: String?) {
             guard let value else { return }
             lines.append("\(key): \(Self.oneLine(value))")
