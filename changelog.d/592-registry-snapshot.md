@@ -1,0 +1,1 @@
+- Host admission reconciliation can read an authoritative own-registry snapshot without the engine lock or journal IO, matching granted requests by registry and job UUID rather than ambiguous labels (#592).
