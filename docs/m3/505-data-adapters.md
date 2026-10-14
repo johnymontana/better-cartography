@@ -31,14 +31,22 @@ subcommand changed. Swift derives the tools from `schemas/capabilities.json` (#5
   label `Import <file or name>` and result `{"layer_id"}`. The handlers pass
   `Arguments::idempotency_key()`. When a key is retried, the handler returns
   `{"layer_id", "job_id", "existing": true}` at the current revision. A failed recorded job
-  ends in `failed` and names its state.
+  ends in `failed` and names its state. Review fix 1 added `Session::add_tile_layer_job`
+  (`tile_layers.rs`) and `add_vector_tile_layer_job` (`vector_tiles.rs`) on the same
+  helper, so `tile.xyz.add` and `tile.mvt.add` are inline import jobs too (label
+  `Add <name>`, no server contacted), and `Session::existing_job(&JobRequest)` (`jobs.rs`,
+  the registry's own job of that key, then a journaled one), which the raster, raster URL
+  and PMTiles rows ask before they read the source's metadata: a retry reads nothing
+  again, so a server that has gone or a file that has moved still answers with the
+  recorded layer.
 - `lib.rs`: `add_column`, `set_column` and `drop_column` are split into
   `pub(crate) prepare_add_column`, `prepare_set_column(…, backup)` and
   `prepare_drop_column(…, backup)`, all with the #44 `Option<Box<dyn Command>>` signature.
   The public calls are prepare followed by `execute_data`. `fresh_undo_table` names a
   backup table for a preparer that only holds `&self`.
 - `joins.rs`: `join_table` is now `join_command` (the checks) plus the snapshot import
-  plus execute. `prepare_join_table(&self, …)` returns the same command, holding
+  plus execute. `prepare_join_table(&self, …)` returns the same command (unboxed,
+  `JoinColumns`, so that the step reads the joined names), holding
   `JoinColumns.source` and a snapshot name that no other join uses. The command imports
   the file the first time it runs, refuses duplicate keys, and drops the snapshot if the
   join fails (`data_commands.rs`).
@@ -47,14 +55,19 @@ subcommand changed. Swift derives the tools from `schemas/capabilities.json` (#5
   any row outside `STEP_ROWS`, checked explicitly. `inverse` now returns a list, with one
   `data.column.remove` per column a step added, and a revert removes each column once.
   `current_value` reads `/columns/<name>`, which is `null` or
-  `{"name", "data_type", "digest"}`. The digest is the MD5 of the values in feature-id order,
-  read through the guarded `query_json`. `/columns` is the list of every non-geometry
-  column. The `agent.changeset.begin` summary lists both rows. The pin test also checks
+  `{"name", "data_type", "digest"}`. The digest is `bit_xor(hash(rowid, value))` over the
+  column (a fixed-size aggregate, not the column's values as one string), read through the
+  guarded `query_json`. A join step's path is `/columns/{a,b}`, the columns it adds (a
+  column name has no brace or comma), and its value the list of theirs: `[]` before, so an
+  edit of another column of the layer never blocks the join's revert. The
+  `agent.changeset.begin` summary lists both rows. The pin test also checks
   that every `REVERT_PREPARERS` id is an undoable row that `begin` refuses.
-- `capabilities/registry.rs`: `Arguments::local_path`. A `path` argument that is a URL or
-  a GDAL network path (`/vsicurl/…`, also wrapped in `/vsizip/`) is refused with
-  `validation_error format` at that argument. This keeps every network read behind the
-  rows that carry the `network` prerequisite (`policy.download`).
+- `capabilities/registry.rs`: `Arguments::local_path`. A `path` argument that is a URL, a
+  GDAL network path (`/vsicurl/…`, also wrapped in `/vsizip/`) or a GDAL/OGR connection
+  string (any value opening with `<identifier>:` of two or more characters: `PG:…`,
+  `MySQL:…`, `OCI:…`, `WFS:…`) is refused with `validation_error format` at that argument.
+  This keeps every network read behind the rows that carry the `network` prerequisite
+  (`policy.download`). `tile.pmtiles.describe` reads `path_or_url` through it too.
 - `carto-data`: `ColumnInfo`, `TablePage`, `TableRow`, `JoinSummary`, `RasterInfo`,
   `VectorInfo` and `VectorLayerInfo` derive `Serialize`, and so does
   `carto_session::LayerSchema`. A CRS is written as its authority string. `CellValue`
@@ -66,7 +79,7 @@ subcommand changed. Swift derives the tools from `schemas/capabilities.json` (#5
 |-----|--------|--------|
 | `data.file.import`, `data.vector.import`, `data.raster.import` | the new `LayerSummary` (`layer.tree.list` row), or the retry object | runs as asked |
 | `data.raster_url.import`, `tile.pmtiles.import` | the same | `needs_approval policy.download` |
-| `tile.xyz.add`, `tile.mvt.add` | `LayerSummary`; no job, the key is ignored, no tile fetched | `policy.download` |
+| `tile.xyz.add`, `tile.mvt.add` | the new `LayerSummary`, or the retry object (an inline import job; no tile fetched) | `needs_approval policy.download` |
 | `data.file.describe` | `{"kind": "raster"\|"vector"\|"unknown", "raster", "vector"}` | inspect |
 | `data.layer.describe` | `LayerSchema` (`crs` from the geometry column type) | inspect |
 | `data.raster_layer.describe` | `RasterInfo` | inspect |
@@ -79,7 +92,7 @@ subcommand changed. Swift derives the tools from `schemas/capabilities.json` (#5
 | `data.database.import` | `{"table", "rows", "geometry_column"}`, at the unchanged revision | `policy.file_overwrite` |
 | `data.database.query` | one JSON object per row; SQL refused at `/query` | inspect |
 | `asset.file.import` | the asset name, at the unchanged revision | `policy.file_overwrite` |
-| `asset.file.list`, `tile.pmtiles.describe` | `[AssetInfo]`, `PmtilesInfo` | inspect |
+| `asset.file.list`, `tile.pmtiles.describe` | `[AssetInfo]`, `PmtilesInfo` (a local archive; a remote one is `validation_error format` at `/path_or_url`, pointing at `tile.pmtiles.import`) | inspect |
 
 "Derived SQL layers" in the issue title is served by computed columns
 (`data.column.add`/`set`) and joins. The manifest has no derived-layer row, so none was
@@ -87,7 +100,17 @@ added. The M4 catalog (`data.catalog.query`) stays `unavailable`.
 
 ## Verification (headless, this branch rebased on `d9a1b6f`)
 
-From `engine/`:
+After review fix 1, from `engine/`: `cargo fmt --all --check` and `cargo clippy --workspace
+--all-targets -- -D warnings` clean; `cargo test --workspace --no-fail-fast` 69 suites,
+1587 passed, 0 failed, 8 ignored; both schema `--check`s up to date. CLI (package
+`/tmp/f505r1.bcarto`): `tile.xyz.add` with `--idempotency-key x1` and its approval is
+`success` revision 3; the same call in a second process is `success` revision 3 with
+`{"layer_id": <same>, "job_id", "existing": true}` (found through the job journal), and
+`layer.tree.list` shows one `Base`. `tile.pmtiles.describe` of an `https://` archive and
+`data.vector.import` of `PG:host=…` are `validation_error format`. Render and SVG export
+of the 110m countries in EPSG:8857 are unchanged (1600×1000, inspected).
+
+The first round, from `engine/`:
 
 - `cargo fmt --all --check`: clean.
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
@@ -147,7 +170,15 @@ New tests, all in `carto-session`:
   `tile_mvt_add_matches_session_without_fetching`,
   `tile_pmtiles_import_matches_session_and_retries_by_key` and
   `tile_pmtiles_describe_matches_tiles_info`. The PMTiles tests use `pmtiles.rs`'s
-  `archive(dir)` builder.
+  `archive(dir)` builder. Review fix 1 changed the XYZ and MVT tests to assert one layer
+  and `existing: true` on a retried key, and added
+  `tile_pmtiles_describe_refuses_remote_archives_without_fetching` (a loopback URL and a
+  `/vsicurl/` path are `validation_error format` at `/path_or_url`; the server counts zero
+  requests) and `tile_pmtiles_import_retry_reads_nothing_again` (the retry succeeds after
+  the local archive is deleted, while a new key fails; a remote retry makes no request).
+  `data_raster_import_matches_session_and_retries_by_key` now retries after the file was
+  moved, and the raster URL test retries after its server was dropped. With the
+  `existing_job` check disabled, the PMTiles and raster tests fail.
 - `changeset::data_step_tests`:
   - `column_add_and_join_steps_commit_revert_and_undo`: `begin` imports nothing, commit is
     one undo step and one event, undo and redo work, revert removes each column once, and
@@ -156,7 +187,12 @@ New tests, all in `carto-session`:
     `value_changed`, and after the user undoes the edit the revert goes through.
   - `data_steps_refuse_what_their_direct_calls_refuse`: `data.column.remove` and
     `data.column.set` are refused at `/steps/0/operation` (`enum`), a smuggled statement is
-    refused at `/steps/0/arguments/expression` (`format`), and a locked layer is refused.
+    refused at `/steps/0/arguments/expression` (`format`), and a locked layer is refused
+    (`Locked`, also when its expression is bad: the lock is checked first, as invoke does).
+  - `a_join_revert_ignores_edits_of_other_columns`: the join step's path is
+    `/columns/{x_score,x_rank}`; an edit of a joined value is `value_changed`, while an
+    added column and an edit of another column do not block the revert, which removes only
+    the joined columns.
 - `import_job_tests::import_jobs_return_the_recorded_job_for_a_retried_key` (`lib.rs`):
   the record's kind, operation id, label, stage and result; a failed import is recorded
   failed and is not rerun under its key; the plain calls record no job.
@@ -201,7 +237,11 @@ tests above.
   CLI, app and fixture import a journaled job. It broke four tests in `jobs/tests.rs` and
   `job_journal/tests.rs` (files PR #587 owned), and the agent context filled up with
   finished imports. Only the `*_job` methods, which the invoke rows use, register a job.
-  `import_raster` keeps the job it already had.
+  `import_raster` stays the exception: it keeps the job it already had (since #497), so
+  whether a plain import is journaled depends on the file type. **Owner acknowledgement
+  needed before merge** (review findings 4 and 8): accept this deviation on #505/#50, or
+  keep the contract and make the `jobs/` and `job_journal/` tests and the agent-context
+  job listing filter on `operation_id` instead.
 - `data.column.set` and `data.column.remove` are not change-set step rows.
   `data.column.remove` is a staged destructive edit, which the pin test refuses as a step.
   For `data.column.set`, the value before the edit is a whole column, which the
@@ -211,9 +251,17 @@ tests above.
   `validation_error format`. Without it, a URL given as a path would reach the network
   through GDAL or DuckDB without `policy.download`. No new validation code was added
   (`format` already exists).
-- `tile.pmtiles.describe` still accepts an `http(s)://` archive as an inspection with no
-  `network` prerequisite. That is the row as #321 declared it, and this PR did not change
-  it.
+- `tile.pmtiles.describe` reads a local archive only (review fix 1). As #321 declared it,
+  the inspect row with no `network` prerequisite would have let any agent call, one
+  prompted by injected content included, GET an arbitrary URL without approval, with data
+  packed into the URL. The row keeps its id, argument name and version; its argument doc
+  now says a remote archive is read by `tile.pmtiles.import`, which asks first. The CLI's
+  `carto tiles info` and `Engine.tiles_info` still read URLs: they are the user's own
+  calls.
+- The join step's path is `/columns/{a,b}` rather than the contract's `/columns` (review
+  fix 1), and `prepare_join_table` returns the unboxed `JoinColumns` rather than
+  `Option<Box<dyn Command>>`: the step needs the joined names so that its value is those
+  columns alone. The value shape (a list of `{name, data_type, digest}`) is unchanged.
 - `table.page.query` gives an unknown sort column `enum` at `/sort` and a malformed sort
   `format`.
 - `#555`: the open CTE-visibility questions in `check_reads` are unchanged. Every SQL

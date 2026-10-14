@@ -1129,8 +1129,15 @@ reported by `data.layer.describe`).
   `add_prepared_pmtiles` do not register a job (unlike the contract's "delegate with
   `JobRequest::default()`"): delegating made every CLI, app and fixture import a
   journaled job, changed the job lists four `jobs/` and `job_journal/` tests assert and
-  filled the agent context with finished imports. `import_raster` keeps the job it had.
-  `tile.xyz.add` and `tile.mvt.add` start no job and ignore the key.
+  filled the agent context with finished imports. `import_raster` stays the exception: it
+  keeps the job it had since #497, so whether a plain import is journaled depends on the
+  file type. This deviation awaits the owner's acceptance on #505/#50 before merge.
+  `tile.xyz.add` and `tile.mvt.add` are inline import jobs as well
+  (`Session::add_tile_layer_job`, `add_vector_tile_layer_job`; they contact no server),
+  so their retried key adds no second layer, as #505's Task 1 requires and despite "rows
+  that start no job ignore it" above. The raster, raster URL and PMTiles rows ask
+  `Session::existing_job` before they read the source's metadata: a retry reads nothing
+  again and answers with the recorded layer when the server or file has gone.
 - `table.page.query` is the bounded read handed off from #43: `limit` 1 to
   `MAX_PAGE_ROWS` (1000), 20 by default, `offset` 0 by default; a limit outside the range
   is `validation_error` `range` at `/limit`, a `sort` that is not `COL`, `COL:asc` or
@@ -1143,19 +1150,29 @@ reported by `data.layer.describe`).
   (`data.database.query`), in the guard's words; `data.column.check` and
   `table.filter.check` return it as their string result. No rule was added to
   `policy.rs`. #555 holds the open CTE-visibility questions in `check_reads`.
-- A `path` argument names a local file (`Arguments::local_path`): a URL or a GDAL network
-  path (`/vsicurl/`, also inside `/vsizip/`) is `validation_error` `format` at the
-  argument, so that network reads stay behind the rows with the `network` prerequisite
-  (`policy.download`).
+- A `path` argument names a local file (`Arguments::local_path`): a URL, a GDAL network
+  path (`/vsicurl/`, also inside `/vsizip/`) or a GDAL/OGR connection string (a value
+  opening with an identifier of two or more characters and `:`, such as `PG:`, `MySQL:`,
+  `OCI:`, `WFS:`) is `validation_error` `format` at the argument, so that network reads
+  stay behind the rows with the `network` prerequisite (`policy.download`).
+  `tile.pmtiles.describe` reads its `path_or_url` the same way: the inspect row, as #321
+  declared it, would otherwise let any agent call GET a URL it chose without approval. A
+  remote archive is read by `tile.pmtiles.import`, which asks first; the user's own
+  `carto tiles info` and `Engine.tiles_info` still read URLs.
 - `data.database.import` and `asset.file.import` change files, not the document: their
   `success` is reported at the unchanged revision instead of `unchanged`.
 - Change-sets: `STEP_ROWS` and `STEP_PREPARERS` gain `data.column.add` (path
-  `/columns/<name>`) and `data.join.apply` (path `/columns`), preparers
-  `Session::prepare_add_column` and `prepare_join_table` (beside `prepare_set_column` and
-  `prepare_drop_column`, the same `Option<Box<dyn Command>>` signature). A column's value
-  is `null` or `{"name", "data_type", "digest"}`, the digest the MD5 of its values in
-  feature-id order read through the guarded `query_json`; `/columns` is the list of every
-  non-geometry column's. A join step imports nothing at `begin`: its command snapshots the
+  `/columns/<name>`) and `data.join.apply` (path `/columns/{a,b}`, the columns it adds),
+  preparers `Session::prepare_add_column` (beside `prepare_set_column` and
+  `prepare_drop_column`, the same `Option<Box<dyn Command>>` signature) and
+  `prepare_join_table`, which returns the unboxed `JoinColumns` so that the step reads the
+  joined names. A column's value is `null` or `{"name", "data_type", "digest"}`, the
+  digest `bit_xor(hash(rowid, value))` over the column (one pass, fixed-size state) read
+  through the guarded `query_json`; a join's value is the list of its own columns' (`[]`
+  before), so an edit of another column of the layer never blocks its revert. A column
+  name has no brace or comma (`check_column_name`), so the path is unambiguous. A
+  `data.column.add` step checks the lock before the expression, as the invoke adapter
+  does. A join step imports nothing at `begin`: its command snapshots the
   file when it first runs. `changeset::REVERT_PREPARERS` holds `data.column.remove`, which
   a revert uses and `begin` refuses (an explicit `STEP_ROWS` check, and a staged
   destructive edit is never a step); `inverse` returns a list of steps, one
