@@ -16,6 +16,7 @@ use carto_session::{
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 
 mod capability;
+mod eval;
 mod jobs;
 mod terrain;
 
@@ -251,6 +252,12 @@ enum Command {
         svg: SvgArgs,
         #[command(flatten)]
         raster: RasterArgs,
+    },
+    /// Check eval tasks and fixture recipes, and generate fixture packages
+    /// (#498); `carto eval run` is the headless runner's (#331).
+    Eval {
+        #[command(subcommand)]
+        action: eval::EvalAction,
     },
     /// List and describe the operations of the capability manifest, or run
     /// one on a package by id with JSON arguments (`carto capability invoke
@@ -2071,6 +2078,7 @@ fn main() -> Result<()> {
                 ),
             }
         }
+        Command::Eval { action } => eval::run(action)?,
         Command::Capability { action } => capability::run(action, events)?,
         Command::Job { action } => jobs::run(action)?,
     }
