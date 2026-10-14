@@ -1,0 +1,193 @@
+{
+  "entries": [
+    {
+      "context_tokens": 262144,
+      "files": [
+        {
+          "bytes": 969,
+          "path": "README.md",
+          "sha256": "7b17ce562d7ea121c86d2ffdf660eed3726ac5b52cacfa9f1de11a65969f5657"
+        },
+        {
+          "bytes": 707,
+          "path": "added_tokens.json",
+          "sha256": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680"
+        },
+        {
+          "bytes": 4040,
+          "path": "chat_template.jinja",
+          "sha256": "40c21f34cf67d8c760ef72f8ad3ae5afad514299d4b06e91dd9a8d705af7b541"
+        },
+        {
+          "bytes": 938,
+          "path": "config.json",
+          "sha256": "574349e5a343236546fda55e4744a76e181f534182d7dc60ff1bad7e7a502849"
+        },
+        {
+          "bytes": 238,
+          "path": "generation_config.json",
+          "sha256": "835fffe355c9438e7a25be099b3fccaa98350b83451f9fd2d99512e74f1ade48"
+        },
+        {
+          "bytes": 2263022417,
+          "path": "model.safetensors",
+          "sha256": "2a73c6c248601ab904e035548abd8e6abb65ea27dcb5f342fb0a8910eb44173f"
+        },
+        {
+          "bytes": 63964,
+          "path": "model.safetensors.index.json",
+          "sha256": "388d811b8b7c2608dd04cce1bcb04a8bf715d19b42790894e6d3427ff429a777"
+        },
+        {
+          "bytes": 613,
+          "path": "special_tokens_map.json",
+          "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd"
+        },
+        {
+          "bytes": 11422654,
+          "path": "tokenizer.json",
+          "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+        },
+        {
+          "bytes": 5440,
+          "path": "tokenizer_config.json",
+          "sha256": "4397cc477eb6d79715ccd2000accd6b3531928f30029665832fa1b255f24d2b9"
+        },
+        {
+          "bytes": 2776833,
+          "path": "vocab.json",
+          "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+        }
+      ],
+      "id": "qwen3-4b-instruct-2507-4bit",
+      "licence": {
+        "files": [
+          "README.md"
+        ],
+        "spdx": "Apache-2.0"
+      },
+      "notes": "Text and tool calling; non-thinking Instruct-2507. #499 shipped pair; licence declared in the model card (upstream LICENSE: https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/blob/main/LICENSE).",
+      "quantization": "4bit-g64",
+      "ram_estimate_bytes": null,
+      "reference": {
+        "kind": "mlx",
+        "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+        "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+      },
+      "role": "text",
+      "total_bytes": 2277298813
+    },
+    {
+      "context_tokens": 262144,
+      "files": [
+        {
+          "bytes": 572,
+          "path": "README.md",
+          "sha256": "d0761303276b99006238f4a2c88f153109025c796b5e929145985b05700d1042"
+        },
+        {
+          "bytes": 707,
+          "path": "added_tokens.json",
+          "sha256": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680"
+        },
+        {
+          "bytes": 5292,
+          "path": "chat_template.jinja",
+          "sha256": "3636d0f0bd6bef02654cdffdc447b79cb2cef8ab02cc75267345946291a489e4"
+        },
+        {
+          "bytes": 5502,
+          "path": "chat_template.json",
+          "sha256": "6f8a6a55027e3da5160105556cda5dd69f6423f1c32645f6730d32de7773d0c4"
+        },
+        {
+          "bytes": 7137,
+          "path": "config.json",
+          "sha256": "07406d087dfb8a8849427a4da81bc9edd1dd942e518493629b5a983169b47820"
+        },
+        {
+          "bytes": 269,
+          "path": "generation_config.json",
+          "sha256": "8469742d1fce0de951c8909b26a2c0c0d8490837ce476efb114da9e0cefc4d44"
+        },
+        {
+          "bytes": 3093767283,
+          "path": "model.safetensors",
+          "sha256": "90eeb02604181dbcccd0a30a1f550a4a8928ca7dcbee4aee1449239306cfdfca"
+        },
+        {
+          "bytes": 64742,
+          "path": "model.safetensors.index.json",
+          "sha256": "58a7841d7bff2548dd91577d216274a83cf1b500bc6a534b809d6c1b1707cf2b"
+        },
+        {
+          "bytes": 782,
+          "path": "preprocessor_config.json",
+          "sha256": "93585062a80db5e8ca038efc7726a3e6411d9db948472d81d63c6303993be8c5"
+        },
+        {
+          "bytes": 613,
+          "path": "special_tokens_map.json",
+          "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd"
+        },
+        {
+          "bytes": 11422654,
+          "path": "tokenizer.json",
+          "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+        },
+        {
+          "bytes": 5445,
+          "path": "tokenizer_config.json",
+          "sha256": "81ec7bb9530159b326c0bef1d0b6c33d392090524014ea3f0123a3c1eb9c2af5"
+        },
+        {
+          "bytes": 817,
+          "path": "video_preprocessor_config.json",
+          "sha256": "59c5c9eb52182eb14c06ffb10ca9effd29adce5f238a95de23ca14a38dbd2cb1"
+        },
+        {
+          "bytes": 2776833,
+          "path": "vocab.json",
+          "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+        }
+      ],
+      "id": "qwen3-vl-4b-instruct-4bit",
+      "licence": {
+        "files": [
+          "README.md"
+        ],
+        "spdx": "Apache-2.0"
+      },
+      "notes": "Vision. #499 shipped pair; licence declared in the model card (upstream LICENSE: https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct/blob/main/LICENSE). Ships a stale model.safetensors.index.json naming two shards; the snapshot has one model.safetensors (LocalModelStore.missingFiles accepts this).",
+      "quantization": "4bit-g64",
+      "ram_estimate_bytes": null,
+      "reference": {
+        "kind": "mlx",
+        "repo": "mlx-community/Qwen3-VL-4B-Instruct-4bit",
+        "revision": "2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b"
+      },
+      "role": "vision",
+      "total_bytes": 3108058648
+    }
+  ],
+  "pinned_at": "2026-10-13",
+  "profiles": [
+    {
+      "evidence": null,
+      "id": "qwen3-4b-pair",
+      "name": "Qwen3 4B text + Qwen3-VL 4B vision",
+      "recommended": false,
+      "text": {
+        "kind": "mlx",
+        "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+        "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+      },
+      "vision": {
+        "kind": "mlx",
+        "repo": "mlx-community/Qwen3-VL-4B-Instruct-4bit",
+        "revision": "2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b"
+      }
+    }
+  ],
+  "schema_version": 1
+}

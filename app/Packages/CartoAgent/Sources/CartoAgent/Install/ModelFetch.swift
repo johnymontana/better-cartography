@@ -1,29 +1,54 @@
 // Better Cartography — proprietary, see app/LICENSE.
-// Debug builds only: no download code ships in a release build (#41 review).
+// Debug builds only: the probe's `-AgentProbePrepare YES` is the one caller, and its
+// launch argument stands for the user's consent (`InstallConsent.probe`).
 #if DEBUG
 import Foundation
-import HuggingFace
 
-/// Explicit test preparation: download snapshots into a store, in the Hugging Face
-/// cache layout the store reads. Only the probe's `-AgentProbePrepare YES` path calls
-/// it; inference never does. #42 replaces it with a verified, consented install
-/// (pinned commits and hashes, progress UI, disk checks).
+/// Explicit test preparation for the debug probe: install catalog entries through
+/// `ModelManagement` (pinned commit, per-file SHA-256, atomic install), exactly the path
+/// the app's install flow takes. An entry already verified is not fetched again.
+/// Inference never calls this.
 public enum ModelFetch {
-    /// The files an MLX model needs (mlx-swift-lm's own download patterns).
-    static let patterns = ["*.safetensors", "*.json", "*.jinja"]
+    /// The outcome for one reference.
+    public struct Prepared: Sendable {
+        public var reference: ModelReference
+        public var entryID: String?
+        /// The terminal install event, or nil when the entry was already verified.
+        public var terminal: InstallEvent?
+        public var record: InstallRecord?
+        public var bytes: Int64
+        public var files: Int
+        public var totalMs: Double
+    }
 
-    public static func prepare(_ references: [ModelReference], into store: any ModelStore,
-                               progress: @Sendable @escaping (String, Progress) -> Void) async throws -> [InstalledModel] {
-        let hub = HubClient(cache: HubCache(cacheDirectory: store.rootDirectory))
-        let downloader = HubDownloader(hub: hub)
-        var installed: [InstalledModel] = []
+    public static func prepare(_ references: [ModelReference], management: ModelManagement) async -> [Prepared] {
+        var prepared: [Prepared] = []
         for reference in references where reference.kind == .mlx {
-            let repo = reference.repo
-            _ = try await downloader.download(id: repo, revision: reference.revision, matching: patterns,
-                                              useLatest: false, progressHandler: { progress(repo, $0) })
-            installed.append(try store.installedSnapshot(for: reference))
+            let start = ContinuousClock.now
+            guard let entry = management.catalog.entry(repo: reference.repo) else {
+                prepared.append(Prepared(reference: reference, entryID: nil, terminal: .failed(.notInCatalog(reference.repo)),
+                                         record: nil, bytes: 0, files: 0, totalMs: 0))
+                continue
+            }
+            if case .verified(let record) = management.store.installState(for: entry) {
+                prepared.append(Prepared(reference: entry.reference, entryID: entry.id, terminal: nil, record: record,
+                                         bytes: entry.totalBytes, files: entry.files.count, totalMs: 0))
+                continue
+            }
+            var terminal: InstallEvent = .failed(.transport("no terminal event"))
+            do {
+                let handle = try await management.install(entryID: entry.id, consent: .probe(entry))
+                for await event in handle.events where event.isTerminal { terminal = event }
+            } catch {
+                terminal = .failed(error)
+            }
+            var record: InstallRecord?
+            if case .installed(let installed) = terminal { record = installed }
+            prepared.append(Prepared(reference: entry.reference, entryID: entry.id, terminal: terminal, record: record,
+                                     bytes: entry.totalBytes, files: entry.files.count,
+                                     totalMs: (ContinuousClock.now - start).milliseconds))
         }
-        return installed
+        return prepared
     }
 }
 #endif

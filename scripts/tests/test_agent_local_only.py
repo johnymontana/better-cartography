@@ -1,4 +1,4 @@
-"""The agent local-only guard (#41) fails on each planted violation and passes a clean tree."""
+"""The agent local-only guard (#41, #42) fails on each planted violation and passes a clean tree."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -14,21 +14,27 @@ class AgentLocalOnlyGuardTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        for name in ("Providers", "Conversation", "Store", "Probe", "Testing", "Install"):
+        for name in ("Providers", "Conversation", "Store", "Catalog", "Probe", "Testing", "Install"):
             (self.root / SOURCES / name).mkdir(parents=True)
         (self.root / "app/Sources/Document").mkdir(parents=True)
         self.write(SOURCES / "Providers/Provider.swift", "import FoundationModels\nimport MLXFoundationModels\n")
-        self.write(SOURCES / "Install/HubDownloader.swift",
-                   "#if DEBUG\nimport HuggingFace\nstruct HubDownloader { let hub: HubClient }\n// downloadSnapshot URLSession\n#endif\n")
-        self.write(SOURCES / "Install/ModelFetch.swift", "#if DEBUG\nimport HuggingFace\nenum ModelFetch {}\n#endif\n")
-        self.write(SOURCES / "Probe/ProviderProbe.swift", "#if DEBUG\nlet x = ModelFetch.self\n#endif\n")
+        # The release installer (#42): Install/ may download outside #if DEBUG.
+        self.write(SOURCES / "Install/HubTransport.swift",
+                   "import HuggingFace\nstruct HubTransport { let hub: HubClient }\n// downloadFile URLSession\n")
+        self.write(SOURCES / "Install/ModelInstaller.swift", "final class ModelInstaller {}\nactor ModelManagement {}\n")
+        self.write(SOURCES / "Install/ModelFetch.swift", "#if DEBUG\nenum ModelFetch { let m: ModelManagement }\n#endif\n")
+        self.write(SOURCES / "Probe/ProviderProbe.swift",
+                   "#if DEBUG\nlet x = ModelFetch.self\nlet m = try ModelManagement.live(unload: { _ in })\n#endif\n")
+        self.write(SOURCES / "Catalog/ModelCatalog.swift", "struct ModelCatalog { static func shipped() {} }\n")
+        self.write(SOURCES / "Testing/FakeTransport.swift", "final class FakeTransport: ModelTransport {}\n")
         self.write(SOURCES / "Providers/Tokenizer.swift",
                    "import Tokenizers\nlet t = try await AutoTokenizer.from(modelFolder: directory)\n")
         self.write(AGENT / "Package.swift",
                    '// MLXHuggingFace is deliberately not a dependency.\n'
                    '.package(url: "https://github.com/ml-explore/mlx-swift-lm", exact: "3.32.3")\n')
         self.write(Path("app/project.yml"), "packages:\n  CartoAgent:\n    path: Packages/CartoAgent\n")
-        self.write(Path("app/Sources/Document/MapDocument.swift"), "import CartoAgent\n")
+        self.write(Path("app/Sources/Document/MapDocument.swift"),
+                   "import CartoAgent\nlet management = try ModelManagement.live(unload: { _ in })\n")
 
     def write(self, relative, text):
         path = self.root / relative
@@ -113,9 +119,47 @@ class AgentLocalOnlyGuardTests(unittest.TestCase):
         self.write(Path("app/Sources/Document/Prepare.swift"), "_ = ModelFetch.self\n")
         self.assert_fails("app/Sources/Document/Prepare.swift")
 
-    def test_install_code_outside_debug_fails(self):
-        self.write(SOURCES / "Install/Release.swift", "import HuggingFace\nstruct Fetcher {}\n")
-        self.assert_fails("Install/Release.swift")
+    def test_model_fetch_outside_debug_fails(self):
+        self.write(SOURCES / "Install/ModelFetch.swift", "enum ModelFetch {}\n")
+        self.assert_fails("Install/ModelFetch.swift")
+
+    def test_release_install_code_outside_debug_passes(self):
+        self.write(SOURCES / "Install/OfflineBundleImporter.swift", "struct OfflineBundleImporter {}\n")
+        result = self.run_guard()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_cloud_model_spellings_in_install_fail(self):
+        planted = {
+            "Install/A.swift": "let model = PrivateCloudComputeLanguageModel()\n",
+            "Install/B.swift": "let useCase = SystemLanguageModel.UseCase.privateCloudComputeGeneral\n",
+            "Install/C.swift": "import AnthropicLanguageModel\n",
+            "Install/D.swift": "// falls back to anthropic\n",
+        }
+        for name, text in planted.items():
+            with self.subTest(name=name):
+                self.write(SOURCES / name, text)
+                self.assert_fails(name)
+                (self.root / SOURCES / name).unlink()
+        self.assertEqual(self.run_guard().returncode, 0)
+
+    def test_installer_types_outside_install_probe_and_app_fail(self):
+        planted = {
+            "Providers/A.swift": "let i = ModelInstaller(store: s, transport: t)\n",
+            "Conversation/B.swift": "let m: ModelManagement? = nil\n",
+            "Store/C.swift": "_ = OfflineBundleImporter.self\n",
+            "Catalog/D.swift": "let t = HubTransport(store: s)\n",
+            "Testing/E.swift": "// drives ModelInstaller\n",
+        }
+        for name, text in planted.items():
+            with self.subTest(name=name):
+                self.write(SOURCES / name, text)
+                self.assert_fails(name)
+                (self.root / SOURCES / name).unlink()
+        self.assertEqual(self.run_guard().returncode, 0)
+
+    def test_download_spelling_in_the_catalog_fails(self):
+        self.write(SOURCES / "Catalog/Fetch.swift", "let session = URLSession.shared\n")
+        self.assert_fails("Catalog/Fetch.swift")
 
     def test_mlx_huggingface_product_in_package_swift_fails(self):
         self.write(AGENT / "Package.swift",

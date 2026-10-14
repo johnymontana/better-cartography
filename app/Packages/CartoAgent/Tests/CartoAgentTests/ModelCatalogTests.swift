@@ -1,0 +1,77 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import Foundation
+import Testing
+@testable import CartoAgent
+
+struct ModelCatalogTests {
+    static let text = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+    static let vision = "mlx-community/Qwen3-VL-4B-Instruct-4bit"
+
+    /// The repository checkout, from this file's path.
+    static var repositoryRoot: URL {
+        URL(filePath: #filePath).deletingLastPathComponent() // CartoAgentTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // CartoAgent
+            .deletingLastPathComponent() // Packages
+            .deletingLastPathComponent() // app
+            .deletingLastPathComponent()
+    }
+
+    @Test func theShippedCatalogDecodesAndValidates() throws {
+        let catalog = try ModelCatalog.shipped()
+        #expect(catalog.validate() == [])
+        #expect(catalog.schemaVersion == 1)
+    }
+
+    /// Exactly #499's shipped pair, pinned at the commits docs/m3-status.md records.
+    @Test func theCatalogHoldsExactlyTheShippedPairAtTheRecordedCommits() throws {
+        let catalog = try ModelCatalog.shipped()
+        #expect(catalog.entries.map(\.repo) == [Self.text, Self.vision])
+        #expect(catalog.entries.map(\.role) == [.text, .vision])
+        let status = try String(contentsOf: Self.repositoryRoot.appending(path: "docs/m3-status.md"), encoding: .utf8)
+        for entry in catalog.entries {
+            let rows = status.split(separator: "\n").filter { $0.contains("`\(entry.repo)`") && $0.contains("|") }
+            #expect(!rows.isEmpty, "\(entry.repo) is not in docs/m3-status.md")
+            #expect(rows.allSatisfy { $0.contains("`\(entry.commit)`") }, "\(entry.repo): docs/m3-status.md records another commit")
+            #expect(entry.licence.spdx == "Apache-2.0")
+            // The weights, the configs, the tokenizer and the chat template are pinned.
+            let paths = Set(entry.files.map(\.path))
+            #expect(paths.isSuperset(of: ["config.json", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja", "model.safetensors"]))
+        }
+    }
+
+    @Test func noProfileIsRecommendedBeforeQualification() throws {
+        let catalog = try ModelCatalog.shipped()
+        let profile = try #require(catalog.profile(id: ModelProfile.defaultID))
+        #expect(profile.text.repo == Self.text)
+        #expect(profile.vision?.repo == Self.vision)
+        #expect(catalog.profiles.allSatisfy { !$0.recommended && $0.evidence == nil })
+    }
+
+    @Test func validationNamesEachProblem() throws {
+        var catalog = try ModelCatalog.shipped()
+        catalog.entries[0].reference.revision = "main"
+        catalog.entries[0].files[0].sha256 = "ABC"
+        catalog.entries[1].id = catalog.entries[0].id
+        catalog.entries[1].totalBytes += 1
+        catalog.profiles.append(ModelProfile(id: "bad", name: "Bad", text: ModelReference(kind: .mlx, repo: "x/y"), vision: nil,
+                                             recommended: true))
+        let problems = catalog.validate().joined(separator: "\n")
+        #expect(problems.contains("revision is not a 40-hex commit"))
+        #expect(problems.contains("sha256 is not 64 lowercase hex"))
+        #expect(problems.contains("duplicate entry id"))
+        #expect(problems.contains("total_bytes is not the sum"))
+        #expect(problems.contains("x/y is not a catalog entry"))
+        #expect(problems.contains("recommended without evidence"))
+        #expect(problems.contains("is not pinned to the entry's commit"))
+    }
+
+    @Test func theResourceRoundTripsThroughTheSnakeCaseCoding() throws {
+        let catalog = try ModelCatalog.shipped()
+        let data = try ModelCatalog.encoder().encode(catalog)
+        let text = try #require(String(data: data, encoding: .utf8))
+        #expect(text.contains("\"total_bytes\""))
+        #expect(text.contains("\"pinned_at\""))
+        #expect(try ModelCatalog.decoder().decode(ModelCatalog.self, from: data) == catalog)
+    }
+}

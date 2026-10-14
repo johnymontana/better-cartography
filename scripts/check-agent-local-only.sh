@@ -3,14 +3,19 @@
 # Cloud Compute, no Anthropic or other cloud package, and no download in the inference
 # path. Fail when any of these appear:
 #   - in the agent package's inference directories (Providers, Conversation, Store,
-#     Probe, Testing) or anywhere in the app's own sources: Private Cloud Compute under
+#     Catalog, Probe, Testing) or anywhere in the app's own sources: Private Cloud Compute under
 #     any spelling (PrivateCloudCompute…, privateCloudCompute…), Anthropic/anthropic,
 #     the Hugging Face download APIs (HubClient, HubDownloader, HubApi, downloadSnapshot,
 #     snapshot(from:, from(pretrained:, #hubDownloader), networking (URLSession,
 #     URLRequest, NWConnection), or `import HuggingFace|Hub|Network|MLXHuggingFace`;
+#   - Private Cloud Compute or Anthropic (any spelling above) in Install/: the release
+#     installer may download weights, never name a cloud model;
 #   - `ModelFetch` (the explicit test-prep download) outside Install/ and Probe/;
-#   - a Swift file in Install/ that is not wrapped in `#if DEBUG` (no download code in a
-#     release build);
+#   - Install/ModelFetch.swift not wrapped in `#if DEBUG` (the probe's preparation is not
+#     in a release build; the rest of Install/ is the consent-gated release installer, #42);
+#   - the installer types (ModelInstaller, ModelManagement, OfflineBundleImporter,
+#     HubTransport) named in Providers/, Conversation/, Store/, Catalog/ or Testing/: only
+#     Install/, Probe/ and the app's own sources may drive an installation;
 #   - a package URL containing "anthropic", or an MLXHuggingFace product (its macros
 #     download), in the agent's Package.swift or app/project.yml (comments excepted).
 # Install/ is the only agent directory allowed to import HuggingFace and download (#42).
@@ -26,6 +31,7 @@ SCANNED=(
   "$AGENT/Sources/CartoAgent/Providers"
   "$AGENT/Sources/CartoAgent/Conversation"
   "$AGENT/Sources/CartoAgent/Store"
+  "$AGENT/Sources/CartoAgent/Catalog"
   "$AGENT/Sources/CartoAgent/Probe"
   "$AGENT/Sources/CartoAgent/Testing"
   "app/Sources"
@@ -42,6 +48,15 @@ for dir in "${SCANNED[@]}"; do
     status=1
   fi
 done
+# Install/ ships in release (#42) and may download, but never names a cloud model.
+INSTALL="$AGENT/Sources/CartoAgent/Install"
+if [[ -d "$ROOT/$INSTALL" ]]; then
+  if hits="$(grep -rnE --include='*.swift' 'PrivateCloudCompute|privateCloudCompute|[Aa]nthropic' "$ROOT/$INSTALL")"; then
+    echo "error: cloud-model reference in the release installer ($INSTALL):" >&2
+    echo "${hits//$ROOT\//}" >&2
+    status=1
+  fi
+fi
 # The test-prep download is reachable from the probe alone.
 for dir in "${SCANNED[@]}"; do
   [[ -d "$ROOT/$dir" && "$dir" != "$AGENT/Sources/CartoAgent/Probe" ]] || continue
@@ -52,15 +67,23 @@ for dir in "${SCANNED[@]}"; do
   fi
 done
 
-# Download code compiles into debug builds only.
-if [[ -d "$ROOT/$AGENT/Sources/CartoAgent/Install" ]]; then
-  while IFS= read -r file; do
-    if ! grep -qE '^#if DEBUG([[:space:]]|$)' "$file"; then
-      echo "error: ${file#$ROOT/} is not wrapped in #if DEBUG; Install/ must not ship in a release build" >&2
-      status=1
-    fi
-  done < <(find "$ROOT/$AGENT/Sources/CartoAgent/Install" -name '*.swift')
+# The probe's preparation compiles into debug builds only.
+fetch="$ROOT/$AGENT/Sources/CartoAgent/Install/ModelFetch.swift"
+if [[ -f "$fetch" ]] && ! grep -qE '^#if DEBUG([[:space:]]|$)' "$fetch"; then
+  echo "error: ${fetch#$ROOT/} is not wrapped in #if DEBUG; the probe's model preparation must not ship in a release build" >&2
+  status=1
 fi
+
+# Installing is reachable from Install/, the probe and the app only; the inference path
+# reads the store and never names the installer.
+for dir in Providers Conversation Store Catalog Testing; do
+  [[ -d "$ROOT/$AGENT/Sources/CartoAgent/$dir" ]] || continue
+  if hits="$(grep -rnE --include='*.swift' 'ModelInstaller|ModelManagement|OfflineBundleImporter|HubTransport' "$ROOT/$AGENT/Sources/CartoAgent/$dir")"; then
+    echo "error: installer type named outside Install/, Probe/ and app/Sources ($AGENT/Sources/CartoAgent/$dir):" >&2
+    echo "${hits//$ROOT\//}" >&2
+    status=1
+  fi
+done
 
 if [[ $found_any -eq 0 ]]; then
   echo "error: none of the scanned directories exist under $ROOT" >&2
@@ -72,7 +95,7 @@ if [[ -d "$ROOT/$AGENT/Sources/CartoAgent" ]]; then
   while IFS= read -r dir; do
     name="$(basename "$dir")"
     case "$name" in
-      Install|Providers|Conversation|Store|Probe|Testing) ;;
+      Install|Providers|Conversation|Store|Catalog|Probe|Testing) ;;
       *)
         echo "error: $AGENT/Sources/CartoAgent/$name is not covered by this guard; add it to SCANNED (or justify it like Install/)" >&2
         status=1 ;;

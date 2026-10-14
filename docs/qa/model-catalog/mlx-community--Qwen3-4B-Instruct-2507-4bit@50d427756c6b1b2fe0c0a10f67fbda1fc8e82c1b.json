@@ -1,0 +1,174 @@
+{
+  "commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+  "config": {
+    "max_position_embeddings": 262144,
+    "quantization": {
+      "bits": 4,
+      "group_size": 64
+    }
+  },
+  "files": [
+    {
+      "bytes": 969,
+      "checked": "git blob id equal to tree oid (raw at commit); sha256 computed",
+      "path": "README.md",
+      "sha256": "7b17ce562d7ea121c86d2ffdf660eed3726ac5b52cacfa9f1de11a65969f5657"
+    },
+    {
+      "bytes": 707,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "added_tokens.json",
+      "sha256": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680"
+    },
+    {
+      "bytes": 4040,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "chat_template.jinja",
+      "sha256": "40c21f34cf67d8c760ef72f8ad3ae5afad514299d4b06e91dd9a8d705af7b541"
+    },
+    {
+      "bytes": 938,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "config.json",
+      "sha256": "574349e5a343236546fda55e4744a76e181f534182d7dc60ff1bad7e7a502849"
+    },
+    {
+      "bytes": 238,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "generation_config.json",
+      "sha256": "835fffe355c9438e7a25be099b3fccaa98350b83451f9fd2d99512e74f1ade48"
+    },
+    {
+      "bytes": 2263022417,
+      "checked": "lfs.oid; local blob hashed and equal",
+      "path": "model.safetensors",
+      "sha256": "2a73c6c248601ab904e035548abd8e6abb65ea27dcb5f342fb0a8910eb44173f"
+    },
+    {
+      "bytes": 63964,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "model.safetensors.index.json",
+      "sha256": "388d811b8b7c2608dd04cce1bcb04a8bf715d19b42790894e6d3427ff429a777"
+    },
+    {
+      "bytes": 613,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "special_tokens_map.json",
+      "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd"
+    },
+    {
+      "bytes": 11422654,
+      "checked": "lfs.oid; local blob hashed and equal",
+      "path": "tokenizer.json",
+      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+    },
+    {
+      "bytes": 5440,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "tokenizer_config.json",
+      "sha256": "4397cc477eb6d79715ccd2000accd6b3531928f30029665832fa1b255f24d2b9"
+    },
+    {
+      "bytes": 2776833,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "vocab.json",
+      "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+    }
+  ],
+  "pinned_at": "2026-10-13",
+  "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+  "schema_version": 1,
+  "tree": [
+    {
+      "oid": "52373fe24473b1aa44333d318f578ae6bf04b49b",
+      "path": ".gitattributes",
+      "size": 1570,
+      "type": "file"
+    },
+    {
+      "oid": "371d88e9e3f85edb72629352f2c2addbe9c79ef4",
+      "path": "README.md",
+      "size": 969,
+      "type": "file"
+    },
+    {
+      "oid": "b54f9135e44c1e81047e8d05cb027af8bc039eed",
+      "path": "added_tokens.json",
+      "size": 707,
+      "type": "file"
+    },
+    {
+      "oid": "a18870ad4ba26ac6c43758fc506c1bb6ff206bb4",
+      "path": "chat_template.jinja",
+      "size": 4040,
+      "type": "file"
+    },
+    {
+      "oid": "ce8b8eccd1cdf6d8a30767f58e8ff858dd15eab5",
+      "path": "config.json",
+      "size": 938,
+      "type": "file"
+    },
+    {
+      "oid": "432531a002c181a19de338313d2375e9d7494d7e",
+      "path": "generation_config.json",
+      "size": 238,
+      "type": "file"
+    },
+    {
+      "oid": "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7",
+      "path": "merges.txt",
+      "size": 1671853,
+      "type": "file"
+    },
+    {
+      "lfs": {
+        "oid": "2a73c6c248601ab904e035548abd8e6abb65ea27dcb5f342fb0a8910eb44173f",
+        "pointerSize": 135,
+        "size": 2263022417
+      },
+      "oid": "dd214eb9a62926b4a65539d04eac461017fe86ba",
+      "path": "model.safetensors",
+      "size": 2263022417,
+      "type": "file",
+      "xetHash": "4ae82815c30780b930535c80899215a15651b182544ed87eda312d596abd6983"
+    },
+    {
+      "oid": "4741a210f9920c2949ca73bbb2a7ce9583e7fd83",
+      "path": "model.safetensors.index.json",
+      "size": 63964,
+      "type": "file"
+    },
+    {
+      "oid": "ac23c0aaa2434523c494330aeb79c58395378103",
+      "path": "special_tokens_map.json",
+      "size": 613,
+      "type": "file"
+    },
+    {
+      "lfs": {
+        "oid": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "pointerSize": 133,
+        "size": 11422654
+      },
+      "oid": "cd71f61a15a522601badb3dc960d800d9cb3766c",
+      "path": "tokenizer.json",
+      "size": 11422654,
+      "type": "file",
+      "xetHash": "6aec39639a0a2d1ca966356b8c2b8426a484f80ff80731f44fa8482040713bdf"
+    },
+    {
+      "oid": "474bbcd82077828bdec32b8dbc1826cdff2a792a",
+      "path": "tokenizer_config.json",
+      "size": 5440,
+      "type": "file"
+    },
+    {
+      "oid": "4783fe10ac3adce15ac8f358ef5462739852c569",
+      "path": "vocab.json",
+      "size": 2776833,
+      "type": "file"
+    }
+  ],
+  "tree_url": "https://huggingface.co/api/models/mlx-community/Qwen3-4B-Instruct-2507-4bit/tree/50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b?recursive=1"
+}
