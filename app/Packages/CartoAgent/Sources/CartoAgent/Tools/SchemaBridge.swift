@@ -247,7 +247,15 @@ public enum SchemaBridge {
             if s["allOf"] != nil || s["not"] != nil || s["if"] != nil {
                 throw Unsupported(reason: "\(name): allOf/not/if")
             }
-            if let ref = s["$ref"]?.stringValue { return try reference(ref, name: name) }
+            if let ref = s["$ref"]?.stringValue {
+                // Schemars writes an internally tagged enum's discriminator beside
+                // its struct reference. It belongs to this use of the struct, not to
+                // the shared definition (a nested MarkerSymbol.stroke is untagged).
+                if s["properties"] != nil || s["required"] != nil {
+                    return try convert(.object(mergingObjectReference(s, name: name)), name: name)
+                }
+                return try reference(ref, name: name)
+            }
             if let choices = (s["anyOf"] ?? s["oneOf"])?.arrayValue {
                 if s["properties"] != nil { throw Unsupported(reason: "\(name): properties beside oneOf/anyOf") }
                 return try union(choices, name: name, description: s["description"]?.stringValue)
@@ -390,6 +398,76 @@ public enum SchemaBridge {
             inProgress.insert(depName)
             defer { inProgress.remove(depName) }
             return try convert(target, name: "\(name)__\(depName)")
+        }
+
+        /// Resolve an object reference with sibling fields without installing the
+        /// result under the shared definition's name. Follow aliases too: required
+        /// lists accumulate at every level. Only additive or identical properties
+        /// can be flattened without discarding the reference's intersection semantics.
+        /// Unsupported composition remains in the result for `convert` to refuse,
+        /// rather than dropping constraints while resolving the reference.
+        func mergingObjectReference(_ sibling: [String: JSONValue], name: String,
+                                    visited: Set<String> = []) throws -> [String: JSONValue] {
+            guard let ref = sibling["$ref"]?.stringValue, ref.hasPrefix("#/$defs/") else {
+                throw Unsupported(reason: "\(name): reference \(sibling["$ref"]?.stringValue ?? "without a name")")
+            }
+            guard visited.count < 48, !visited.contains(ref) else {
+                throw Unsupported(reason: "\(name): recursive object reference with sibling fields")
+            }
+            let key = String(ref.dropFirst("#/$defs/".count))
+            guard case .object(var target)? = defs[key] else {
+                throw Unsupported(reason: "\(name): undefined or non-object reference \(ref)")
+            }
+            if target["$ref"] != nil {
+                target = try mergingObjectReference(target, name: name, visited: visited.union([ref]))
+            }
+            // Object siblings on a union or scalar need an intersection the SDK
+            // cannot express. Preserve that limitation as a JSON-text fallback.
+            guard target["properties"] != nil || target["type"] == .string("object") else {
+                throw Unsupported(reason: "\(name): object fields beside a non-object reference")
+            }
+            if let type = sibling["type"], let targetType = target["type"], type != targetType {
+                throw Unsupported(reason: "\(name): incompatible types beside a reference")
+            }
+            let targetKeys = Set(target["properties"]?.objectValue?.keys.map { $0 } ?? [])
+            let siblingKeys = Set(sibling["properties"]?.objectValue?.keys.map { $0 } ?? [])
+            let targetIsClosed = target["additionalProperties"] == .bool(false)
+            if sibling["additionalProperties"] == .bool(false), !targetKeys.isSubset(of: siblingKeys) {
+                throw Unsupported(reason: "\(name): referenced fields forbidden by a closed sibling object")
+            }
+            for (key, value) in sibling where key != "$ref" {
+                switch key {
+                case "properties":
+                    guard let extra = value.objectValue else {
+                        throw Unsupported(reason: "\(name): properties that are not an object")
+                    }
+                    var properties = target[key]?.objectValue ?? [:]
+                    if targetIsClosed, !siblingKeys.isSubset(of: targetKeys) {
+                        throw Unsupported(reason: "\(name): sibling fields forbidden by a closed referenced object")
+                    }
+                    for (property, schema) in extra {
+                        if let existing = properties[property], existing != schema {
+                            throw Unsupported(reason: "\(name): unequal overlapping property \(property) beside a reference")
+                        }
+                        properties[property] = schema
+                    }
+                    target[key] = .object(properties)
+                case "required":
+                    guard let extra = value.arrayValue else {
+                        throw Unsupported(reason: "\(name): required that is not an array")
+                    }
+                    let existing = target[key]?.arrayValue ?? []
+                    target[key] = .array(existing + extra.filter { !existing.contains($0) })
+                default:
+                    target[key] = value
+                }
+            }
+            let required = Set(target["required"]?.arrayValue?.compactMap(\.stringValue) ?? [])
+            let propertyKeys = Set(target["properties"]?.objectValue?.keys.map { $0 } ?? [])
+            guard required.isSubset(of: propertyKeys) else {
+                throw Unsupported(reason: "\(name): required sibling fields without property schemas")
+            }
+            return target
         }
 
         /// Whether converting `schema` yields a schema with its own name.
