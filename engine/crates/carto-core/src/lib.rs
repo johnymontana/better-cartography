@@ -9,6 +9,7 @@ pub mod assets;
 pub mod command;
 pub mod derived_terrain;
 pub mod display_list;
+pub mod eval;
 pub mod geo;
 pub mod library;
 pub mod package;
