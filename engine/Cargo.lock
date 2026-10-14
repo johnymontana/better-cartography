@@ -623,6 +623,7 @@ dependencies = [
 name = "carto-ffi"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "carto-core",
  "carto-data",
  "carto-render",

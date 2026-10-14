@@ -18,6 +18,37 @@ use super::{Handle, MetalTarget};
 
 pub type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 
+/// Allocated before rendering, so every exit after a possible submission can
+/// wait for the same queue without needing another fallible GPU allocation.
+pub struct CompletionFence {
+    commands: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
+    committed: bool,
+    finished: bool,
+}
+impl CompletionFence {
+    pub fn wait(&mut self) -> Result<(), crate::RenderError> {
+        if !self.committed {
+            self.commands.commit();
+            self.committed = true;
+        }
+        self.commands.waitUntilCompleted();
+        self.finished = true;
+        if self.commands.status() == objc2_metal::MTLCommandBufferStatus::Error {
+            return Err(crate::RenderError::Gpu(
+                "The GPU could not complete the preview; retry after releasing resources".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+impl Drop for CompletionFence {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = self.wait();
+        }
+    }
+}
+
 /// Set to `1` to make GPU tests fail, rather than skip, without a GPU.
 pub const REQUIRE_GPU: &str = "CARTO_REQUIRE_GPU";
 
@@ -71,6 +102,107 @@ impl Offscreen {
         self.device
             .newTextureWithDescriptor(&desc)
             .expect("Metal texture allocation")
+    }
+
+    pub fn completion_fence(&self) -> Result<CompletionFence, crate::RenderError> {
+        let commands = self.queue.commandBuffer().ok_or_else(|| {
+            crate::RenderError::Gpu(
+                "Cannot prepare preview GPU completion; release resources and retry".into(),
+            )
+        })?;
+        Ok(CompletionFence {
+            commands,
+            committed: false,
+            finished: false,
+        })
+    }
+
+    /// Fallible production target allocation. Tests/benchmarks retain texture()
+    /// above; agent previews report allocation refusal instead of panicking.
+    pub fn try_texture(&self, width: u32, height: u32) -> Result<Texture, crate::RenderError> {
+        if width == 0 || height == 0 {
+            return Err(crate::RenderError::Surface(width, height));
+        }
+        // SAFETY: finite bounded dimensions are validated by the preview caller.
+        let desc = unsafe {
+            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+                MTLPixelFormat::BGRA8Unorm,
+                width as usize,
+                height as usize,
+                false,
+            )
+        };
+        desc.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
+        desc.setStorageMode(MTLStorageMode::Private);
+        self.device.newTextureWithDescriptor(&desc).ok_or_else(|| {
+            crate::RenderError::Gpu(
+                "Cannot allocate the preview texture; release resources or reduce dimensions"
+                    .into(),
+            )
+        })
+    }
+
+    /// Fallible readback, retaining texture/buffer owners until actual GPU
+    /// completion. Cancellation may discard the result, never those owners early.
+    pub fn try_read_png(&self, texture: &Texture) -> Result<Vec<u8>, crate::RenderError> {
+        let (w, h) = (texture.width(), texture.height());
+        let len = w
+            .checked_mul(h)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .ok_or(crate::RenderError::Surface(w as u32, h as u32))?;
+        let failure = || {
+            crate::RenderError::Gpu(
+                "Cannot allocate or submit preview readback; release resources and retry".into(),
+            )
+        };
+        let buffer = self
+            .device
+            .newBufferWithLength_options(len, MTLResourceOptions::StorageModeShared)
+            .ok_or_else(failure)?;
+        let commands = self.queue.commandBuffer().ok_or_else(failure)?;
+        let blit = commands.blitCommandEncoder().ok_or_else(failure)?;
+        // SAFETY: the complete texture is copied into a buffer of exactly len
+        // bytes. Both owners remain alive through the command completion wait.
+        unsafe {
+            blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage(
+            texture, 0, 0, MTLOrigin {x:0,y:0,z:0}, MTLSize {width:w,height:h,depth:1}, &buffer, 0, w*4, len);
+        }
+        blit.endEncoding();
+        commands.commit();
+        commands.waitUntilCompleted();
+        if commands.status() == objc2_metal::MTLCommandBufferStatus::Error {
+            return Err(crate::RenderError::Gpu(
+                "The GPU could not complete preview readback; retry after releasing resources"
+                    .into(),
+            ));
+        }
+        let contents: NonNull<u8> = buffer.contents().cast();
+        let mut rgba = Vec::new();
+        rgba.try_reserve_exact(len)
+            .map_err(|error| crate::RenderError::Build(error.to_string()))?;
+        // SAFETY: GPU work completed, and the retained shared buffer holds len bytes.
+        rgba.extend_from_slice(unsafe { std::slice::from_raw_parts(contents.as_ptr(), len) });
+        for pixel in rgba.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+        let info = skia_safe::ImageInfo::new(
+            (w as i32, h as i32),
+            skia_safe::ColorType::RGBA8888,
+            skia_safe::AlphaType::Unpremul,
+            None,
+        );
+        let image =
+            skia_safe::images::raster_from_data(&info, skia_safe::Data::new_copy(&rgba), w * 4)
+                .ok_or(crate::RenderError::Encode)?;
+        let png = image
+            .encode(None, skia_safe::EncodedImageFormat::PNG, 100)
+            .ok_or(crate::RenderError::Encode)?;
+        let mut encoded = Vec::new();
+        encoded
+            .try_reserve_exact(png.as_bytes().len())
+            .map_err(|error| crate::RenderError::Build(error.to_string()))?;
+        encoded.extend_from_slice(png.as_bytes());
+        Ok(encoded)
     }
 
     /// The target describing `texture` on this device and queue. The pointers

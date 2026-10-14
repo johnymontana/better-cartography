@@ -1,11 +1,11 @@
 use super::{
     MapExportFormat, MapExportJob,
     publication::StagedExport,
-    raster::{ExportStrips, ExportWork, MapExportResult, TILE},
+    raster::{ExportStrips, MapExportResult, TILE},
     timing::Phase,
 };
 use crate::{ExportProgress, SessionError};
-use carto_core::display_list::{Group, ImageItem, Item, Path as ClipPath};
+use carto_core::display_list::{Group, Item};
 use carto_render::{
     RenderError, SvgImages,
     svg::{SvgStream, write_svg_stream_header},
@@ -58,7 +58,6 @@ impl MapExportJob {
             .max(1);
         let mut done_rows = 0;
         let mut warnings = scene.warnings.clone();
-        let mut work = ExportWork::new(&measurement);
         let mut body = tempfile::tempfile().map_err(io)?;
         let mut image_sink = |image: carto_render::LinkedImage| -> Result<(), RenderError> {
             control.check_cancelled().map_err(failure)?;
@@ -66,69 +65,17 @@ impl MapExportJob {
             let output = staged.companion(target).map_err(failure)?;
             std::fs::write(output, image.png).map_err(failure)
         };
-        let mut fragments = |group: &Group,
-                             emit: &mut dyn FnMut(&Item) -> Result<(), RenderError>|
-         -> Result<(), RenderError> {
-            let Some((_, terrain)) = worker
-                .terrain
-                .iter_mut()
-                .find(|(id, _)| group.id.as_deref() == Some(&id.to_string()))
-            else {
-                return Ok(());
-            };
-            for y in (0..layout.height).step_by(TILE as usize) {
-                for x in (0..layout.width).step_by(TILE as usize) {
-                    control.check_cancelled().map_err(failure)?;
-                    let width = TILE.min(layout.width - x);
-                    let height = TILE.min(layout.height - y);
-                    let left = x.saturating_sub(1);
-                    let top = y.saturating_sub(1);
-                    let right = (x + width + 1).min(layout.width);
-                    let bottom = (y + height + 1).min(layout.height);
-                    let grid = layout
-                        .grid(left, top, right - left, bottom - top)
-                        .map_err(failure)?;
-                    let rendered = work
-                        .render(terrain, &mut worker.executor, grid)
-                        .map_err(failure)?;
-                    for reason in rendered.stats.fallback_reasons.as_slice() {
-                        if !warnings.contains(reason) && warnings.len() < 128 {
-                            warnings.push(reason.clone());
-                        }
-                    }
-                    let dest = layout
-                        .grid(x, y, width, height)
-                        .map_err(failure)?
-                        .dest
-                        .map(|v| v as f32);
-                    let mut clip = ClipPath::new();
-                    clip.move_to([dest[0], dest[1]])
-                        .line_to([dest[0] + dest[2], dest[1]])
-                        .line_to([dest[0] + dest[2], dest[1] + dest[3]])
-                        .line_to([dest[0], dest[1] + dest[3]])
-                        .close();
-                    emit(&Item::Group(Group {
-                        clip: Some(clip),
-                        items: vec![Item::Image(ImageItem {
-                            width: grid.width,
-                            height: grid.height,
-                            rgba: rendered.pixels,
-                            dest: grid.dest.map(|v| v as f32),
-                        })],
-                        ..Group::default()
-                    }))?;
-                }
-                done_rows += 1;
-                if !progress(ExportProgress {
-                    done_rows,
+        let mut fragments =
+            |group: &Group, emit: &mut dyn FnMut(&Item) -> Result<(), RenderError>| {
+                worker.emit_svg_terrain(
+                    group,
+                    emit,
+                    &mut progress,
+                    &mut done_rows,
                     total_rows,
-                }) {
-                    control.cancel();
-                }
-                control.check_cancelled().map_err(failure)?;
-            }
-            Ok(())
-        };
+                    &mut warnings,
+                )
+            };
         let mut check = || control.check_cancelled().map_err(failure);
         let stream_span = measurement.phase(Phase::SvgStream);
         let header = write_svg_stream_header(

@@ -109,6 +109,30 @@ const EXCLUDED: &[(&str, &str)] = &[
         "#44 final actual native mutation guard for issued incarnation/revision; ADR0013",
     ),
     (
+        "Session.prepare_invocation_for_document",
+        "immutable native target binding for prepared invocation; same operations, no grant",
+    ),
+    (
+        "Session.prepare_invocation",
+        "native prepared dispatcher; same policy and operation, immutable work off-lock",
+    ),
+    (
+        "Session.finish_preview_preparation",
+        "native exact-source finish of captured inspect work; no new model operation",
+    ),
+    (
+        "Session.finish_preview_invocation",
+        "native current-source/cancellation check and result transport; no authority grant",
+    ),
+    (
+        "Session.invoke_transport",
+        "host invocation transport retains native output through serialization; same operation and wire",
+    ),
+    (
+        "Session.invoke_transport_for_document",
+        "immutable native target binding plus retained output; no new model operation or grant",
+    ),
+    (
         "install_process_native_resources",
         "#639 host-only process startup installs shared native resource admission before engines or canvases; never model callable",
     ),

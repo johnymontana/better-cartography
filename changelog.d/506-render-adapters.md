@@ -1,0 +1,1 @@
+- Add bounded read-only PNG/SVG preview adapters and actual render warnings through shared map/terrain IR, with closed SVG options and native resource ownership. External export adapters remain tracked under #506.

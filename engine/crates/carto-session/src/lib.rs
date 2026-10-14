@@ -10952,13 +10952,18 @@ mod agent_control;
 mod asset_import;
 #[cfg(test)]
 mod external_export_tests;
+mod inspection;
 mod invoke;
+pub use inspection::{
+    CompletedPreviewInvocation, PreparedInvocation, PreparedPreviewInvocation, PreviewInvocation,
+    RenderingPreviewInvocation,
+};
 mod native_host;
 pub use agent_control::{
     AgentDocumentControl, AgentNativeEffectProof, AgentRunControl, NativeEffectAdmission,
     NativeSaveEffectPreparation,
 };
-pub use invoke::{InvokeRequest, Outcome, ValidationProblem};
+pub use invoke::{InvokeRequest, InvokeTransport, Outcome, ValidationProblem};
 pub use native_host::NativeHostPreparation;
 
 mod feature_hits;

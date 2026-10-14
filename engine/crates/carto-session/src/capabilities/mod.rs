@@ -30,6 +30,9 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 mod adapters;
+pub(crate) use adapters::{
+    RenderInput, complete_render_output, prepare_registry_target, prepare_render_input,
+};
 mod asset;
 mod changeset;
 #[cfg(test)]
@@ -887,7 +890,7 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 6] {
+pub fn files() -> [(&'static str, String); 7] {
     [
         ("capabilities.json", to_file_contents()),
         ("capabilities.schema.json", schema_file_contents()),
@@ -897,6 +900,10 @@ pub fn files() -> [(&'static str, String); 6] {
             crate::JobRegistry::schema_file_contents(),
         ),
         ("context.schema.json", context_schema_file_contents()),
+        (
+            "render-preview.schema.json",
+            crate::map_export::preview_schema_file_contents(),
+        ),
         ("changeset.schema.json", changeset_schema_file_contents()),
         // `layer.style.set_patch`'s operations (#327).
         (

@@ -5,8 +5,10 @@ mod control;
 mod layout;
 mod publication;
 mod raster;
+mod render_preview;
 mod svg;
 mod timing;
+pub(crate) use capture::MapPreviewSource;
 pub use capture::{MapExportCapture, MapExportJob, PreparedMapExport};
 pub use context::{
     MapExportAllLayersBounds, MapExportBoundsCapture, MapExportBoundsVerification,
@@ -19,6 +21,8 @@ pub use publication::{ExportCommitState, ExportPublication};
 pub use raster::MapExportResult;
 #[cfg(test)]
 pub(crate) use raster::{record_outcome, recovery_required_result};
+pub use render_preview::{MAX_PREVIEW_SIDE, MapPreview};
+pub(crate) use render_preview::{PreviewSvgOptions, preview_schema_file_contents};
 pub use timing::MapExportTimings;
 
 use crate::{ExportSize, RasterExportOptions, RasterFormat, SessionError, SvgExportOptions};

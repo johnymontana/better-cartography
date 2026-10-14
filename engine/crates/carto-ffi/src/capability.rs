@@ -5,7 +5,7 @@
 
 use carto_session::capabilities::{self, registry};
 use carto_session::policy::ScopeGrant;
-use carto_session::{InvokeRequest, Outcome};
+use carto_session::{InvokeRequest, InvokeTransport, Outcome, PreparedInvocation};
 
 use crate::{Engine, EngineError};
 
@@ -54,7 +54,7 @@ impl Engine {
                 .map(|r| r.with_idempotency_key(idempotency_key))
             {
                 Ok(request) => self.invoke_agent_call(None, request)?,
-                Err(invalid) => invalid,
+                Err(invalid) => invalid.into(),
             };
         Ok(outcome.to_json())
     }
@@ -74,7 +74,7 @@ impl Engine {
                 .map(|r| r.with_idempotency_key(idempotency_key))
             {
                 Ok(request) => self.invoke_agent_call(Some(&document_id), request)?,
-                Err(invalid) => invalid,
+                Err(invalid) => invalid.into(),
             };
         Ok(outcome.to_json())
     }
@@ -91,12 +91,12 @@ impl Engine {
                 .map(|r| r.with_idempotency_key(idempotency_key))
             {
                 Ok(request) => self.with(|s| {
-                    let outcome = s.invoke(request);
+                    let outcome = s.prepare_invocation(request);
                     Ok(outcome)
                 })?,
-                Err(invalid) => invalid,
+                Err(invalid) => PreparedInvocation::Complete(invalid.into()),
             };
-        Ok(Outcome::to_json(&outcome))
+        Ok(self.complete_prepared_invocation(outcome)?.to_json())
     }
 }
 
@@ -114,12 +114,12 @@ impl Engine {
     pub fn invoke_request(&self, request_json: String) -> Result<String, EngineError> {
         let outcome = match InvokeRequest::from_request_json(&request_json) {
             Ok(request) => self.with(|s| {
-                let outcome = s.invoke(request);
+                let outcome = s.prepare_invocation(request);
                 Ok(outcome)
             })?,
-            Err(invalid) => invalid,
+            Err(invalid) => PreparedInvocation::Complete(invalid.into()),
         };
-        Ok(Outcome::to_json(&outcome))
+        Ok(self.complete_prepared_invocation(outcome)?.to_json())
     }
 
     /// Authorized replay through the same atomic agent attribution boundary.
@@ -127,7 +127,7 @@ impl Engine {
     pub fn invoke_agent_request(&self, request_json: String) -> Result<String, EngineError> {
         let outcome = match InvokeRequest::from_request_json(&request_json) {
             Ok(request) => self.invoke_agent_call(None, request)?,
-            Err(invalid) => invalid,
+            Err(invalid) => invalid.into(),
         };
         Ok(outcome.to_json())
     }
@@ -139,7 +139,7 @@ impl Engine {
     ) -> Result<String, EngineError> {
         let outcome = match InvokeRequest::from_request_json(&request_json) {
             Ok(request) => self.invoke_agent_call(Some(&document_id), request)?,
-            Err(invalid) => invalid,
+            Err(invalid) => invalid.into(),
         };
         Ok(outcome.to_json())
     }
@@ -736,13 +736,13 @@ impl Engine {
         &self,
         document_id: Option<&str>,
         request: InvokeRequest,
-    ) -> Result<Outcome, EngineError> {
-        self.with(|s| {
+    ) -> Result<InvokeTransport, EngineError> {
+        let prepared = self.with(|s| {
             let previous = s.change_origin();
             s.set_change_origin(carto_session::ChangeOrigin::Agent);
             let result = match document_id {
-                Some(target) => s.invoke_for_document(target, request),
-                None => s.invoke(request),
+                Some(target) => s.prepare_invocation_for_document(target, request),
+                None => s.prepare_invocation(request),
             };
             // Event origins are stamped at drain time. Queue before restoring
             // the previous caller; the enclosing with drains nothing again.
@@ -750,7 +750,8 @@ impl Engine {
             self.queue_events(s);
             s.set_change_origin(previous);
             Ok(result)
-        })
+        })?;
+        self.complete_prepared_invocation(prepared)
     }
 }
 

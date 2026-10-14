@@ -46,16 +46,20 @@ fn describe(_: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError
 /// dispatch. Either one stale is `stale_revision`. The outer request's
 /// `idempotency_key` is the inner call's, so a job started through `run`
 /// keeps the caller's retry key (#497, #324).
-fn run(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
-    let id = args.str("id")?;
+pub(crate) fn prepare_registry_target(args: &mut Arguments) -> Result<InvokeRequest, Outcome> {
+    let id = args
+        .str("id")
+        .map_err(|error| registry::decode_outcome(args, error))?;
     let arguments = args.json("arguments").unwrap_or_else(|| json!({}));
-    let expected_revision = args.opt_u64("expected_revision")?;
+    let expected_revision = args
+        .opt_u64("expected_revision")
+        .map_err(|error| registry::decode_outcome(args, error))?;
     if id == "capability.registry.run" {
-        return Ok(Reply::Outcome(Outcome::problem(
+        return Err(Outcome::problem(
             "/id",
             "not_dispatchable",
             "capability.registry.run dispatches other operations, not itself",
-        )));
+        ));
     }
     let request = InvokeRequest {
         expected_revision,
@@ -63,7 +67,16 @@ fn run(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
         approval_id: args.approval_id().map(str::to_string),
         ..InvokeRequest::new(id, arguments)
     };
-    Ok(Reply::Outcome(s.dispatch(request, args.registry).0))
+    Ok(request)
+}
+fn run(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let request = match prepare_registry_target(args) {
+        Ok(request) => request,
+        Err(outcome) => return Ok(Reply::Outcome(outcome)),
+    };
+    Ok(Reply::Transport(
+        s.dispatch_transport(request, args.registry).0,
+    ))
 }
 
 fn engine(_: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {

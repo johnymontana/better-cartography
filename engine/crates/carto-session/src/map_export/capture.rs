@@ -38,6 +38,28 @@ pub struct MapExportCapture {
     pub(super) job: Option<JobHandle>,
 }
 
+/// The same exact source proof used by file exports, retained through a
+/// preview's worker and final outcome publication. Its extra model copy owns
+/// an additional metadata grant rather than borrowing the capture's lifetime.
+pub(crate) struct MapPreviewSource {
+    proof: Project,
+    instance: u64,
+    alive: TerrainReadGuard,
+    data: Option<DataVersion>,
+    _metadata: TerrainMemoryReservation,
+}
+impl MapPreviewSource {
+    pub(crate) fn register(
+        &self,
+        control: &TerrainReadControl,
+    ) -> Result<crate::terrain::TerrainReadLease, SessionError> {
+        self.alive.register(control)
+    }
+    pub(crate) fn check(&self, session: &Session) -> Result<(), SessionError> {
+        session.check_map_export_source(&self.proof, self.instance, &self.alive, self.data)
+    }
+}
+
 pub struct PreparedMapExport {
     capture: MapExportCapture,
     terrain: Vec<(LayerId, PreparedTerrainRenderCandidate)>,
@@ -135,7 +157,7 @@ impl Session {
         }
     }
 
-    fn capture_map_export_unrecorded(
+    pub(super) fn capture_map_export_unrecorded(
         &self,
         options: MapExportOptions,
         cancellation: &MapExportControl,
@@ -255,6 +277,23 @@ impl Session {
         }
     }
 
+    fn check_map_export_source(
+        &self,
+        proof: &Project,
+        instance: u64,
+        alive: &TerrainReadGuard,
+        captured_data: Option<DataVersion>,
+    ) -> Result<(), SessionError> {
+        alive.check()?;
+        if self.terrain_instance() != instance
+            || self.project != *proof
+            || data(self) != captured_data
+        {
+            return Err(changed());
+        }
+        Ok(())
+    }
+
     fn publish_map_export(
         &self,
         candidate: PreparedMapExport,
@@ -269,13 +308,12 @@ impl Session {
         {
             return Err(SessionError::Cancelled);
         }
-        candidate.capture.alive.check()?;
-        if self.terrain_instance() != candidate.capture.instance
-            || self.project != candidate.capture.proof
-            || data(self) != candidate.capture.data
-        {
-            return Err(changed());
-        }
+        self.check_map_export_source(
+            &candidate.capture.proof,
+            candidate.capture.instance,
+            &candidate.capture.alive,
+            candidate.capture.data,
+        )?;
         // Read-transaction validation already ran off-lock after the last SQL;
         // the connection is private and performs no further queries here.
         let mut terrain = Vec::new();
@@ -303,6 +341,17 @@ impl Session {
 }
 
 impl MapExportCapture {
+    pub(crate) fn preview_source(&self) -> Result<MapPreviewSource, SessionError> {
+        let metadata = self.control.reserve_bytes(model_bytes(&self.proof)?)?;
+        Ok(MapPreviewSource {
+            proof: self.proof.clone(),
+            instance: self.instance,
+            alive: self.alive.clone(),
+            data: self.data,
+            _metadata: metadata,
+        })
+    }
+
     /// The export's job.
     pub fn job_id(&self) -> Option<&JobId> {
         self.job.as_ref().map(JobHandle::id)

@@ -6,7 +6,7 @@ use super::{
 use crate::{ExportProgress, RasterFormat, SessionError, terrain_render::TerrainRenderWorker};
 use carto_core::{
     LayerId,
-    display_list::{DisplayList, Group, ImageItem, Item},
+    display_list::{DisplayList, Group, ImageItem, Item, Path as ClipPath},
 };
 use carto_render::{
     PngWriter, RenderError, SampleDepth, Strip, has_alpha,
@@ -252,6 +252,81 @@ impl ExportStrips {
             _metadata: job._metadata,
             _scene: job._scene_memory,
         })
+    }
+
+    /// Emit bounded terrain IR through the same SVG writer for a file or an
+    /// in-memory preview. Grid, gutter, clipping and work admission are shared.
+    pub(super) fn emit_svg_terrain(
+        &mut self,
+        group: &Group,
+        emit: &mut dyn FnMut(&Item) -> Result<(), RenderError>,
+        progress: &mut dyn FnMut(ExportProgress) -> bool,
+        done_rows: &mut u32,
+        total_rows: u32,
+        warnings: &mut Vec<String>,
+    ) -> Result<(), RenderError> {
+        let Some((_, terrain)) = self
+            .terrain
+            .iter_mut()
+            .find(|(id, _)| group.id.as_deref() == Some(&id.to_string()))
+        else {
+            return Ok(());
+        };
+        for y in (0..self.layout.height).step_by(TILE as usize) {
+            for x in (0..self.layout.width).step_by(TILE as usize) {
+                self.control.check_cancelled().map_err(error)?;
+                let width = TILE.min(self.layout.width - x);
+                let height = TILE.min(self.layout.height - y);
+                let left = x.saturating_sub(1);
+                let top = y.saturating_sub(1);
+                let right = (x + width + 1).min(self.layout.width);
+                let bottom = (y + height + 1).min(self.layout.height);
+                let grid = self
+                    .layout
+                    .grid(left, top, right - left, bottom - top)
+                    .map_err(error)?;
+                let rendered = self
+                    .work
+                    .render(terrain, &mut self.executor, grid)
+                    .map_err(error)?;
+                for reason in rendered.stats.fallback_reasons.as_slice() {
+                    if !warnings.contains(reason) && warnings.len() < 128 {
+                        warnings.push(reason.clone());
+                    }
+                }
+                let dest = self
+                    .layout
+                    .grid(x, y, width, height)
+                    .map_err(error)?
+                    .dest
+                    .map(|v| v as f32);
+                let mut clip = ClipPath::new();
+                clip.move_to([dest[0], dest[1]])
+                    .line_to([dest[0] + dest[2], dest[1]])
+                    .line_to([dest[0] + dest[2], dest[1] + dest[3]])
+                    .line_to([dest[0], dest[1] + dest[3]])
+                    .close();
+                emit(&Item::Group(Group {
+                    clip: Some(clip),
+                    items: vec![Item::Image(ImageItem {
+                        width: grid.width,
+                        height: grid.height,
+                        rgba: rendered.pixels,
+                        dest: grid.dest.map(|v| v as f32),
+                    })],
+                    ..Group::default()
+                }))?;
+            }
+            *done_rows += 1;
+            if !progress(ExportProgress {
+                done_rows: *done_rows,
+                total_rows,
+            }) {
+                self.control.cancel();
+            }
+            self.control.check_cancelled().map_err(error)?;
+        }
+        Ok(())
     }
 
     pub fn hydrate(&mut self, x: u32, y: u32, width: u32, height: u32) -> Result<(), SessionError> {
