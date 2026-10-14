@@ -18,6 +18,15 @@ private final class ChatPresentationBackend: AgentChatBackend {
 
 @MainActor
 struct AgentChatModelTests {
+    @Test func stopBeforePreparationReturnsShowsStoppedAndCannotBecomeAStartFailure() async {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend)
+        model.composer = "Start a run"; model.send(); model.stop()
+        #expect(model.stage == .cancelling)
+        for _ in 0..<100 where model.busy { await Task.yield() }
+        #expect(!model.busy && model.stage == .cancelled)
+        #expect(model.unavailable == nil && model.activity == "Stopped before inference")
+    }
+
     @Test func cumulativeStreamingAndSeparateTurnsNeverBecomeVerifiedEffects() {
         let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
         func send(_ value: AgentRunEvent.Value) { model.consume(.init(runID: run, documentID: backend.documentID, revision: 4, value: value)) }

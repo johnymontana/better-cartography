@@ -140,8 +140,14 @@ final class AgentChatModel {
                 else { _ = try await prepared.start(goal: goal, profile: profile, history: history) }
             } catch {
                 guard session == sessionID else { return }
-                busy = false; stage = .failed; activity = "Run could not start"; unavailable = Self.errorText(error)
-                append(.init(kind: .status, text: unavailable ?? "Run could not start"))
+                busy = false
+                if stopping || error is CancellationError {
+                    stopping = false; stage = .cancelled; activity = "Stopped before inference"; unavailable = nil
+                    append(.init(kind: .status, text: "Stopped before inference."))
+                } else {
+                    stage = .failed; activity = "Run could not start"; unavailable = Self.errorText(error)
+                    append(.init(kind: .status, text: unavailable ?? "Run could not start"))
+                }
             }
         }
     }
