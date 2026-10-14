@@ -510,4 +510,51 @@ mod tests {
                 .is_err()
         );
     }
+
+    #[test]
+    fn revoke_approval_cancels_both_trusted_ffi_lease_kinds() {
+        let engine = Engine::new();
+        let document = engine.document_id();
+        let mut user = json!({"operation_id": "agent.constraint.add", "arguments": {"record": {
+            "kind": "preserve_manual_labels", "text": "keep my labels", "scope": {"document_id": document, "layer_ids": []},
+            "provenance": {"source": "user_explicit", "event_id": 7}, "lifetime": {"kind": "document"}, "active": true,
+        }}});
+        let lease: Value = serde_json::from_str(
+            &engine
+                .authorize_user_constraint_request(user.to_string(), 7)
+                .unwrap(),
+        )
+        .unwrap();
+        let id = lease["approval_id"].as_str().unwrap().to_string();
+        assert!(engine.revoke_approval(id.clone()));
+        assert!(!engine.revoke_approval(id.clone()));
+        user["approval_id"] = json!(id);
+        assert_eq!(
+            outcome(&engine.invoke_request(user.to_string()).unwrap())["reason_code"],
+            "policy.approval_unknown"
+        );
+        let scope: Value = serde_json::from_str(&engine.grant_host_context_scope()).unwrap();
+        let mut context = json!({"operation_id": "host.context.set", "arguments": {"context": {
+            "document_id": document, "revision": 0, "selected_layer_ids": [], "selected_feature_ids": [], "selected_label_ids": [],
+            "view_extent": {"min_x": 0, "min_y": 0, "max_x": 1, "max_y": 1}, "canvas_size": [800, 600],
+        }}});
+        let lease: Value = serde_json::from_str(
+            &engine
+                .authorize_host_context_request(
+                    scope["scope_id"].as_str().unwrap().into(),
+                    context.to_string(),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        let id = lease["approval_id"].as_str().unwrap().to_string();
+        assert!(engine.revoke_approval(id.clone()));
+        assert!(!engine.revoke_approval(id.clone()));
+        assert!(!engine.revoke_approval("unknown".into()));
+        context["approval_id"] = json!(id);
+        assert_eq!(
+            outcome(&engine.invoke_request(context.to_string()).unwrap())["reason_code"],
+            "policy.approval_unknown"
+        );
+    }
 }

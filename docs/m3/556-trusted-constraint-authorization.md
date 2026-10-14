@@ -47,6 +47,23 @@ document, revision expiry, ordinary model context calls while the runner scope e
 forged scope IDs, wrong-row scope use, revocation and scope invalidation on identity change.
 An FFI regression exercises the same public request/receipt protocol.
 
-Verification is pending the orchestrator's benchmark hold; no successful build/test
-result is claimed yet. This evidence file replaces modifying #322's historical evidence
-in accordance with the repository's per-issue evidence convention.
+Verification on macOS 27.0.1, base `3dfa909e`:
+
+- Formatting and strict workspace Clippy passed. Core schemas and capability/schema
+  checks are up to date, including non-tool exclusions for all four new host APIs.
+- Policy suite: 19 passed. `CARTO_REQUIRE_GPU=1 cargo test --workspace`: 1628
+  passed, zero failures, eight existing ignored including doctests.
+- FFI tests grant, invoke/replay and revoke both trusted lease kinds; unknown and
+  repeated revocations return false.
+- Exact-merge local CI (bindings/app included) remains the orchestrator's merge gate.
+  No native UI or real-model acceptance is inferred from these engine/FFI results.
+
+This evidence file replaces modifying #322's historical evidence in accordance
+with the repository's per-issue evidence convention.
+
+Replay tracking is bounded: a monotonic host user-event watermark retains at most
+32 request digests for the active event, replacing them when a newer actual event
+arrives. Older event ids remain refused even with changed request arguments or keys.
+Reusing the active event after document/revision/replacement changes is refused too.
+The trusted host remains responsible for attesting a fresh real user event; a new
+integer or retry key supplied by a model is never evidence of a user's act.

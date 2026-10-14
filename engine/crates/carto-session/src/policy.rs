@@ -437,7 +437,7 @@ pub struct Approvals {
     granted: Vec<PendingApproval>,
     scopes: Vec<ScopeGrant>,
     trusted: Vec<TrustedRequestGrant>,
-    used_user_requests: HashSet<String>,
+    user_event_window: Option<UserEventWindow>,
     host_context_scope: Option<HostContextScope>,
     trusted_epoch: u64,
 }
@@ -469,6 +469,18 @@ struct TrustedRequestGrant {
     idempotency_key: Option<String>,
     host_context_scope_id: Option<String>,
     epoch: u64,
+}
+
+/// Only the latest host-attested user event retains request proofs. Older
+/// event ids stay refused by the watermark, so eviction cannot reauthorize
+/// an old event by changing a request or its retry key.
+#[derive(Debug)]
+struct UserEventWindow {
+    event_id: i64,
+    document_id: String,
+    revision: u64,
+    epoch: u64,
+    proofs: HashSet<String>,
 }
 
 impl Approvals {
@@ -812,16 +824,61 @@ impl Session {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
-        if self.approvals.used_user_requests.contains(&proof) {
-            return Err(Outcome::problem(
-                "/user_event_id",
-                "format",
-                "this user event already authorized that exact request; restored facts cannot mint it again",
-            ));
+        let document_id = self.document_id().to_string();
+        let revision = self.revision();
+        let epoch = self.approvals.trusted_epoch;
+        if let Some(window) = &self.approvals.user_event_window {
+            if user_event_id < window.event_id
+                || (user_event_id == window.event_id
+                    && (window.document_id != document_id
+                        || window.revision != revision
+                        || window.epoch != epoch))
+            {
+                return Err(Outcome::problem(
+                    "/user_event_id",
+                    "range",
+                    "this event is older than the latest authorization or its document state; a fresh actual user event is required",
+                ));
+            }
+            if user_event_id == window.event_id {
+                if window.proofs.contains(&proof) {
+                    return Err(Outcome::problem(
+                        "/user_event_id",
+                        "format",
+                        "this user event already authorized that exact request; restored facts cannot mint it again",
+                    ));
+                }
+                if window.proofs.len() >= MAX_PENDING {
+                    return Err(Outcome::problem(
+                        "/user_event_id",
+                        "range",
+                        "this event already authorized the maximum number of constraint requests",
+                    ));
+                }
+            }
         }
         let authorization =
             self.mint_trusted_request(row, request, &values, Some(user_event_id), None)?;
-        self.approvals.used_user_requests.insert(proof);
+        let window = self
+            .approvals
+            .user_event_window
+            .get_or_insert_with(|| UserEventWindow {
+                event_id: user_event_id,
+                document_id: document_id.clone(),
+                revision,
+                epoch,
+                proofs: HashSet::new(),
+            });
+        if user_event_id > window.event_id {
+            *window = UserEventWindow {
+                event_id: user_event_id,
+                document_id,
+                revision,
+                epoch,
+                proofs: HashSet::new(),
+            };
+        }
+        window.proofs.insert(proof);
         Ok(authorization)
     }
 

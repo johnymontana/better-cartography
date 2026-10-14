@@ -1244,3 +1244,10 @@ and `host.context.set` remain settings changes behind the ordinary gate.
   like `grant_approval`; request/outcome, manifest effect and schema versions do not
   change. Production runner call sites and fresh user-event attestation are #329/#331.
   Reopen/compaction may restore constraint facts, never leases or scope tokens.
+
+Replay tracking is bounded: a monotonic host user-event watermark retains at most
+32 request digests for the active event, replacing them when a newer actual event
+arrives. Older event ids remain refused even with changed request arguments or keys.
+Reusing the active event after document/revision/replacement changes is refused too.
+The trusted host remains responsible for attesting a fresh real user event; a new
+integer or retry key supplied by a model is never evidence of a user's act.

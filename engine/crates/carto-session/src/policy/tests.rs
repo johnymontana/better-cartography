@@ -974,3 +974,55 @@ fn runner_scope_mints_exact_context_leases_without_ambient_tool_privilege() {
         Outcome::NeedsApproval { .. }
     ));
 }
+
+#[test]
+fn user_event_replay_tracking_is_bounded_without_reviving_older_events() {
+    let mut s = Session::new("bounded trusted events");
+    for event in 1..=100 {
+        let request = constraint_request(&s, event, "user_explicit");
+        let lease = s
+            .authorize_user_constraint_request(&request, event)
+            .unwrap();
+        assert!(s.revoke_approval(&lease.approval_id));
+        let window = s.approvals.user_event_window.as_ref().unwrap();
+        assert_eq!(window.event_id, event);
+        assert_eq!(
+            window.proofs.len(),
+            1,
+            "older proofs are discarded, watermark retained"
+        );
+    }
+    let mut old = constraint_request(&s, 1, "user_explicit");
+    old.idempotency_key = Some("different retry key".into());
+    assert!(
+        s.authorize_user_constraint_request(&old, 1).is_err(),
+        "varying a key cannot revive an old event"
+    );
+    for i in 0..MAX_PENDING {
+        let mut request = constraint_request(&s, 101, "user_explicit");
+        request.idempotency_key = Some(format!("bounded-{i}"));
+        let lease = s.authorize_user_constraint_request(&request, 101).unwrap();
+        assert!(s.revoke_approval(&lease.approval_id));
+    }
+    let mut overflow = constraint_request(&s, 101, "user_explicit");
+    overflow.idempotency_key = Some("another request".into());
+    assert!(s.authorize_user_constraint_request(&overflow, 101).is_err());
+    assert_eq!(
+        s.approvals.user_event_window.as_ref().unwrap().proofs.len(),
+        MAX_PENDING
+    );
+    let next = constraint_request(&s, 102, "user_explicit");
+    s.authorize_user_constraint_request(&next, 102).unwrap();
+    assert_eq!(
+        s.approvals.user_event_window.as_ref().unwrap().proofs.len(),
+        1
+    );
+    let old_project = s.project_json().unwrap();
+    s.load_project_json(&old_project).unwrap();
+    let mut replay = constraint_request(&s, 102, "user_explicit");
+    replay.idempotency_key = Some("changed after reload".into());
+    assert!(
+        s.authorize_user_constraint_request(&replay, 102).is_err(),
+        "reload cannot revive the active event"
+    );
+}
