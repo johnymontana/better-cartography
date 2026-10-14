@@ -27,7 +27,7 @@ struct AgentRunnerTests {
         let host = RunnerHost(outcomes: outcomes, manifestGate: manifestGate)
         let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), host.documentID())
         let conversation = try store.createConversation(title: "Protocol runner")
-        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource())
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let provider = Fixtures.textProvider(script)
         await coordinator.register(provider, role: .text)
         let runner = AgentRunner(documentID: host.documentID(), host: host, coordinator: coordinator,
@@ -411,7 +411,7 @@ struct AgentRunnerTests {
         let engine = Engine()
         let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), engine.documentId())
         let conversation = try store.createConversation(title: "Native exact context")
-        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource())
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         await coordinator.register(Fixtures.textProvider([
             FakeTurn(steps: [.toolCall(name: "ask_user", argumentsJSON: #"{"question":"Which layer?","options":[]}"#)]),
             FakeTurn(steps: [.text("Paused.")]),

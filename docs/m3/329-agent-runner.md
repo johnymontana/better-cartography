@@ -73,7 +73,10 @@ cannot cause a late commit. Consuming chat/command-bar/headless adapters remain
 `NativeCapabilityRequest` (document/revision/key/exact JSON) only to a native closure.
 For #556, the closure calls the real `authorizeHostContextRequest` or
 `authorizeUserConstraintRequest` host-only API, returning its exact receipt JSON;
-the runner consumes that approval id directly. Opaque scope ids and proof state
+the runner consumes that approval id directly. The core retains no ambient or
+cached host-context scope. Reopening/reverting even the same UUID invalidates the
+old engine session's scopes/leases; native clients must refresh their private scope
+or stop after replacement, preserving the original prepared revision/key. Opaque scope ids and proof state
 never enter model tools, prompts or stored events. The host remains responsible for
 proving an actual fresh user constraint event. A single event cannot be silently
 reminted after its revision changed; multi-constraint batching is #508.
@@ -146,6 +149,13 @@ On the actual host/toolchain, against main `0c50f64a` plus both reviewed #625 co
 - No new native chat/command-bar UI is added here. GUI checks of consuming clients
   are required when #45/#507/#331/#629 wire the shared runtime. The package tests are
   not evidence of a GUI click-through or real local-model/hardware qualification.
+
+After rebasing onto verified CI11 main 3485c85, actual release engine bindings were
+repackaged. All **29 runner regressions pass** (17.573 seconds), including async
+native admission outside the action slot, exact bound callback/result prompting,
+and Stop during an issued callback with committed evidence and no resumed inference.
+The native effects here are protocol fakes; #629 owns actual AppKit integration.
+The final full current-main Xcode scheme is in progress.
 
 ## Acceptance still required
 
