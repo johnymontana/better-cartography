@@ -24,7 +24,8 @@
 #   below CARTO_LOCAL_CI_QUIET_LOAD, default 1.5 x cores, for up to CARTO_LOCAL_CI_QUIET_WAIT
 #   seconds, default 900) and are retried once if they fail (#542); the receipt names retries.
 # - `cargo test --workspace` becomes `cargo nextest run --workspace` plus the doctests
-#   when cargo-nextest is installed (tests from every binary run in parallel).
+#   when cargo-nextest is installed (tests from every binary run in parallel, one retry;
+#   tests that pass on retry are listed as flaky in the receipt).
 #   CARTO_LOCAL_CI_NEXTEST=0 keeps cargo test.
 # CARTO_LOCAL_CI_DRY_RUN=1 prints the plan and the generated job scripts and runs nothing.
 #
@@ -125,6 +126,8 @@ fi
 [ $status = 0 ] || { echo "LOCAL CI FAILED (see the step named above)"; exit 1; }
 retried=""
 [ -f "$RUNNER_TEMP/retried" ] && retried="; $(sed 's/^LOCAL CI retried: //' "$RUNNER_TEMP/retried" | paste -sd, -) retried once after waiting for a quiet machine (#542)"
+flaky=$(grep -h "^ *FLAKY " "$RUNNER_TEMP"/engine.log 2>/dev/null | sed -E 's/^ *FLAKY +\[[^]]*\] *\([^)]*\) *//' | paste -sd, -)
+[ -n "$flaky" ] && retried="$retried; flaky tests passed on retry: $flaky"
 python3 "$CACHE_TOOL" publish "$WT"
 if [ ${#heads[@]} -eq 1 ]; then
   echo "LOCAL CI PASSED $merge base $base head ${heads[0]}"

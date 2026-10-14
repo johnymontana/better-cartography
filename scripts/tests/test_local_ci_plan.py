@@ -100,7 +100,7 @@ class GeneratedSteps(unittest.TestCase):
     def test_nextest_replaces_only_the_workspace_test_step(self):
         _, scripts = self.scripts(nextest=True)
         engine = scripts["engine"]
-        self.assertIn("cargo nextest run --workspace && cargo test --doc --workspace", engine)
+        self.assertIn("cargo nextest run --workspace --retries 1 && cargo test --doc --workspace", engine)
         self.assertNotIn("\ncargo test --workspace\n", engine)
         self.assertIn("engine: Test (nextest)", engine)
         self.assertIn("scripts/bench-scene-ab.sh", engine)
