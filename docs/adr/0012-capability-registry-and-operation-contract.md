@@ -472,7 +472,12 @@ Until then the ad hoc controls stay cited as they are (`MapExportControl.cancel`
   a queued render (waiting for capacity) records `cancelled` at once, a running one
   `cancelling` until the reconcile `cancel_job` runs after the acknowledgement. With no controller (terrain authoring closed) the statuses are
   empty and every live terrain job ends `cancelled`. Cancel routes to
-  `cancel_terrain_render`.
+  `cancel_terrain_render`. A render seen queued and then `ready` (it ran between two
+  reconciles) is recorded `running` and then `completed`, never `queued → completed`.
+- Transitions: queued → running | cancelled | failed; running → cancelling | completed |
+  failed | cancelled | unknown_effect; cancelling → cancelled | completed | failed |
+  unknown_effect (`JobState::can_become`). The registry refuses any other change of
+  state; a handle finished without `start` passes through `running` first.
 - Session close (`Drop for Session`, which is also how the FFI's `replace_session`
   closes the old session): queued and terrain jobs `cancelled`, running ones
   `unknown_effect`; the work is not stopped (an export published from a closed session

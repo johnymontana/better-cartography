@@ -1418,6 +1418,20 @@ fn terrain_render_statuses_are_mirrored_as_jobs_and_cancel_routes_to_the_control
             "a queued render never passes through cancelling"
         );
         assert!(session.job_list().iter().all(|r| r.state.is_terminal()));
+        // Every job the controller's statuses produced moved only along
+        // the state machine's transitions.
+        let mut last = std::collections::HashMap::new();
+        for event in recorder.0.lock().unwrap().iter() {
+            if let Some(before) = last.insert(event.job.id.clone(), event.job.state) {
+                assert!(
+                    before == event.job.state || before.can_become(event.job.state),
+                    "job {} went {} -> {}",
+                    event.job.id,
+                    before.as_str(),
+                    event.job.state.as_str()
+                );
+            }
+        }
     });
 }
 

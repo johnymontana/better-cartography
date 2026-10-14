@@ -935,6 +935,138 @@ fn a_superseded_terrain_render_is_never_recorded_completed() {
     assert_eq!(renamed.progress.unwrap().stage, "cancelled");
 }
 
+/// Every change of state `recorder` saw for each job is a transition of
+/// the state machine ([`JobState::can_become`]).
+fn assert_legal_transitions(recorder: &Recorder) {
+    let mut last: HashMap<JobId, JobState> = HashMap::new();
+    for event in recorder.events() {
+        if let Some(before) = last.insert(event.job.id.clone(), event.job.state)
+            && before != event.job.state
+        {
+            assert!(
+                before.can_become(event.job.state),
+                "job {} went {} -> {}",
+                event.job.id,
+                before.as_str(),
+                event.job.state.as_str()
+            );
+        }
+    }
+}
+
+#[test]
+fn the_state_machine_rejects_queued_to_completed() {
+    use JobState::*;
+    assert!(!Queued.can_become(Completed));
+    assert!(!Queued.can_become(Cancelling));
+    assert!(!Queued.can_become(UnknownEffect));
+    assert!(Queued.can_become(Running));
+    assert!(Queued.can_become(Cancelled));
+    assert!(Queued.can_become(Failed));
+    assert!(Running.can_become(Completed));
+    assert!(Cancelling.can_become(Completed));
+    assert!(!Cancelling.can_become(Running));
+    for terminal in [Completed, Failed, Cancelled, UnknownEffect] {
+        for next in [Queued, Running, Cancelling, Completed, Failed, Cancelled] {
+            assert!(!terminal.can_become(next));
+        }
+    }
+
+    // The registry refuses the change itself: the record stays queued and
+    // no event is emitted.
+    let registry = JobRegistry::new();
+    let recorder = Arc::new(Recorder::default());
+    registry.set_observer(Some(recorder.clone()));
+    let handle = new_handle(
+        registry
+            .register(JobSpec::export("map.export", JobRequest::default()))
+            .unwrap(),
+    );
+    let id = handle.id().clone();
+    let changed = registry
+        .shared
+        .lock()
+        .update(&id, |r| r.state = JobState::Completed);
+    assert!(!changed, "queued -> completed is refused");
+    assert_eq!(registry.record(id.as_str()).unwrap().state, Queued);
+    assert_eq!(recorder.states(&id), [Queued]);
+
+    // A handle finished without `start` passes through running.
+    handle.finish(Ok(()), Vec::new(), None).unwrap();
+    assert_eq!(recorder.states(&id), [Queued, Running, Completed]);
+    assert_legal_transitions(&recorder);
+}
+
+#[test]
+fn a_terrain_render_mirrored_from_queued_to_ready_passes_through_running() {
+    let session = Session::new("terrain");
+    let recorder = observed(&session);
+    let layer = LayerId::new();
+    // Queued, then finished before the next reconcile: the mirror never
+    // saw it executing.
+    session.mirror_terrain_jobs(&[terrain_status(layer, "a", TerrainRenderStage::Queued)]);
+    let a = terrain_jobs(&session)[0].clone();
+    assert_eq!(a.state, JobState::Queued);
+    session.mirror_terrain_jobs(&[terrain_status(layer, "a", TerrainRenderStage::Ready)]);
+    let ended = session.jobs().record(a.id.as_str()).unwrap();
+    assert_eq!(ended.state, JobState::Completed);
+    assert_eq!(ended.progress.unwrap().stage, "ready");
+    assert_eq!(
+        recorder.states(&a.id),
+        [JobState::Queued, JobState::Running, JobState::Completed]
+    );
+
+    // Waiting for capacity, then failed: queued -> failed is legal and
+    // direct.
+    session.mirror_terrain_jobs(&[terrain_status(
+        layer,
+        "b",
+        TerrainRenderStage::WaitingForCapacity,
+    )]);
+    let b = terrain_jobs(&session)
+        .into_iter()
+        .find(|r| !r.state.is_terminal())
+        .unwrap();
+    session.mirror_terrain_jobs(&[terrain_status(layer, "b", TerrainRenderStage::Failed)]);
+    assert_eq!(recorder.states(&b.id), [JobState::Queued, JobState::Failed]);
+
+    // A full run: queued, preparing, executing, waiting again, ready.
+    for stage in [
+        TerrainRenderStage::Queued,
+        TerrainRenderStage::Preparing,
+        TerrainRenderStage::Executing,
+        TerrainRenderStage::WaitingForCapacity,
+        TerrainRenderStage::Ready,
+    ] {
+        session.mirror_terrain_jobs(&[terrain_status(layer, "c", stage)]);
+    }
+    let c = terrain_jobs(&session)
+        .into_iter()
+        .find(|r| r.progress.as_ref().is_some_and(|p| p.stage == "ready") && r.id != a.id)
+        .unwrap();
+    assert_eq!(
+        recorder.states(&c.id),
+        [JobState::Queued, JobState::Running, JobState::Completed]
+    );
+    // A queued render the controller renamed as cancelled: queued ->
+    // cancelled.
+    session.mirror_terrain_jobs(&[terrain_status(layer, "d", TerrainRenderStage::Queued)]);
+    let d = terrain_jobs(&session)
+        .into_iter()
+        .find(|r| !r.state.is_terminal())
+        .unwrap();
+    session.mirror_terrain_jobs(&[terrain_status(
+        layer,
+        "d-cancelled",
+        TerrainRenderStage::Cancelled,
+    )]);
+    assert_eq!(
+        recorder.states(&d.id),
+        [JobState::Queued, JobState::Cancelled]
+    );
+    assert_legal_transitions(&recorder);
+}
+
 #[test]
 fn closed_terrain_renderer_ends_live_terrain_jobs_on_the_next_list() {
     // `Session::new` has no terrain renderer, as after

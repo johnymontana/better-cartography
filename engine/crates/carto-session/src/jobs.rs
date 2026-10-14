@@ -107,6 +107,23 @@ impl JobState {
         )
     }
 
+    /// Whether `self → next` is a transition of the state machine above.
+    /// The registry refuses any other change of state: in particular
+    /// `queued → completed` (a job completes only after it ran) and any
+    /// change out of a terminal state.
+    pub fn can_become(self, next: JobState) -> bool {
+        use JobState::*;
+        match self {
+            Queued => matches!(next, Running | Cancelled | Failed),
+            Running => matches!(
+                next,
+                Cancelling | Completed | Failed | Cancelled | UnknownEffect
+            ),
+            Cancelling => matches!(next, Cancelled | Completed | Failed | UnknownEffect),
+            Completed | Failed | Cancelled | UnknownEffect => false,
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             JobState::Queued => "queued",
@@ -408,7 +425,9 @@ impl Table {
     }
 
     /// Change a live job's record and emit it; `false` (and nothing
-    /// changes) when the job is unknown or already terminal.
+    /// changes) when the job is unknown or already terminal, or when the
+    /// change of state is no transition of the state machine
+    /// ([`JobState::can_become`]).
     fn update(&mut self, id: &JobId, change: impl FnOnce(&mut JobRecord)) -> bool {
         let Some(entry) = self.jobs.get_mut(id) else {
             return false;
@@ -420,6 +439,10 @@ impl Table {
         change(&mut entry.record);
         if entry.record == before {
             return true;
+        }
+        if entry.record.state != before.state && !before.state.can_become(entry.record.state) {
+            entry.record = before;
+            return false;
         }
         if entry.record.state.is_terminal() {
             entry.on_cancel = None;
@@ -442,6 +465,28 @@ impl Table {
         }
         self.emit(id);
         true
+    }
+
+    /// [`update`](Self::update), but a queued job whose change would end
+    /// it in a state only a running job reaches (`completed`,
+    /// `unknown_effect`) passes through `running` first, with its own
+    /// event: a mirrored terrain render that went from queued to ready
+    /// between two reconciles, or a handle finished without `start`.
+    fn advance(&mut self, id: &JobId, change: impl FnOnce(&mut JobRecord)) -> bool {
+        let Some(entry) = self.jobs.get(id) else {
+            return false;
+        };
+        let from = entry.record.state;
+        let mut next = entry.record.clone();
+        change(&mut next);
+        if from != next.state
+            && !from.can_become(next.state)
+            && from.can_become(JobState::Running)
+            && JobState::Running.can_become(next.state)
+        {
+            self.update(id, |r| r.state = JobState::Running);
+        }
+        self.update(id, move |r| *r = next)
     }
 
     /// Terminal records of both rings, in the order they ended.
@@ -809,7 +854,7 @@ impl JobRegistry {
                 });
                 match renamed {
                     Some(status) => {
-                        table.update(id, |r| mirror(r, status));
+                        table.advance(id, |r| mirror(r, status));
                         table
                             .terrain
                             .insert((status.layer, status.request_id.clone()), id.clone());
@@ -857,7 +902,7 @@ impl JobRegistry {
                 match live {
                     Some(id) => {
                         let id = id.clone();
-                        table.update(&id, |r| mirror(r, status));
+                        table.advance(&id, |r| mirror(r, status));
                     }
                     None if is_terminal_stage(status.stage) => {}
                     None => {
@@ -1153,7 +1198,7 @@ impl JobHandle {
     }
 
     fn end(&self, change: impl FnOnce(&mut JobRecord)) {
-        self.shared.lock().update(&self.id, change);
+        self.shared.lock().advance(&self.id, change);
         self.shared.deliver();
     }
 }
