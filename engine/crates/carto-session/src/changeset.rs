@@ -1346,6 +1346,14 @@ pub(crate) struct ChangeSetLedger {
     failures: Vec<(String, usize, FailWhen)>,
 }
 
+/// Capacity and the retained retry key are prepared before commit admission.
+/// The Session is still exclusively borrowed between preparation/publication,
+/// so this victim cannot change while Stop races the final gate.
+struct PreparedLedgerInsert {
+    entry: Entry,
+    eviction: Option<(usize, String, ChangeSetState)>,
+}
+
 impl ChangeSetLedger {
     /// The document was replaced in place (`Session::continue_revision`).
     pub(crate) fn document_replaced(&mut self) {
@@ -1372,8 +1380,8 @@ impl ChangeSetLedger {
             .position(|e| e.record.operation_id == operation_id)
     }
 
-    fn insert(&mut self, entry: Entry) -> Option<Entry> {
-        let displaced = if self.entries.len() >= LEDGER_CAPACITY {
+    fn prepare_insert(&mut self, entry: Entry) -> PreparedLedgerInsert {
+        let eviction = if self.entries.len() >= LEDGER_CAPACITY {
             // The oldest settled record, else the oldest applied one, else
             // the oldest of any state.
             let victim = self
@@ -1382,14 +1390,32 @@ impl ChangeSetLedger {
                 .position(|e| e.record.state.is_settled())
                 .or_else(|| self.entries.iter().position(|e| e.record.state.applied()))
                 .unwrap_or(0);
-            let gone = self.entries.remove(victim);
-            self.evicted
-                .insert(gone.record.operation_id.clone(), gone.record.state);
-            Some(gone)
+            let gone = &self.entries[victim];
+            let key = gone.record.operation_id.clone();
+            let state = gone.record.state;
+            // This map deliberately retains every evicted key: a retry must
+            // never become a fresh edit. Its growth/rehash is outside admission.
+            self.evicted.reserve(1);
+            Some((victim, key, state))
         } else {
+            self.entries.reserve(1);
             None
         };
-        self.entries.push(entry);
+        PreparedLedgerInsert { entry, eviction }
+    }
+
+    /// Only bounded moves/hash work: at most 64 entries, and an already
+    /// validated key of at most 128 Unicode characters. No allocation, cloned
+    /// payload or displaced snapshot destruction is needed under the permit.
+    fn insert_prepared(&mut self, prepared: PreparedLedgerInsert) -> Option<Entry> {
+        let displaced = prepared.eviction.map(|(victim, key, state)| {
+            let gone = self.entries.remove(victim);
+            debug_assert_eq!(gone.record.operation_id, key);
+            let replaced = self.evicted.insert(key, state);
+            debug_assert!(replaced.is_none());
+            gone
+        });
+        self.entries.push(prepared.entry);
         displaced
     }
 
@@ -1467,8 +1493,11 @@ impl Session {
             )]));
         }
         let mut problems = Vec::new();
-        let op_chars = spec.operation_id.trim().chars().count();
-        if op_chars == 0 || op_chars > MAX_OPERATION_ID_CHARS {
+        // The retained key is the exact id, including surrounding whitespace.
+        // Counting only its trimmed form would allow unbounded hash work in the
+        // final publication despite the declared 128-character limit.
+        let op_chars = spec.operation_id.chars().count();
+        if spec.operation_id.trim().is_empty() || op_chars > MAX_OPERATION_ID_CHARS {
             problems.push(problem(
                 "/operation_id".into(),
                 "range",
@@ -1644,7 +1673,9 @@ impl Session {
             columns,
             snapshots,
         };
-        let displaced = self.publish_agent_state(|session| session.changesets.insert(entry))?;
+        let prepared = self.changesets.prepare_insert(entry);
+        let displaced =
+            self.publish_agent_state(|session| session.changesets.insert_prepared(prepared))?;
         // Eviction may delete retained DuckDB column snapshots.
         drop(displaced);
         Ok(record)
@@ -3351,6 +3382,136 @@ mod tests {
             "a prepared one outlives settled ones"
         );
         assert!(s.change_set("n0").is_none());
+    }
+
+    fn ledger_entry(operation_id: String, state: ChangeSetState) -> Entry {
+        Entry {
+            record: ChangeSetRecord {
+                operation_id,
+                label: "Prepared ledger entry".into(),
+                document_id: "document".into(),
+                prepared_revision: 0,
+                state,
+                committed_revision: None,
+                reverted_revision: None,
+                reads: Vec::new(),
+                steps: Vec::new(),
+                conflicts: Vec::new(),
+                diagnostic: None,
+                observed_revision: 0,
+            },
+            canonical: "{}".into(),
+            generation: 0,
+            targets: Vec::new(),
+            columns: Vec::new(),
+            snapshots: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn ledger_publication_moves_prepared_keys_without_growing_containers() {
+        let mut ledger = ChangeSetLedger::default();
+        // Cross several retry-map capacity boundaries, using the largest UTF-8
+        // keys the public begin validator permits. A prepared record must still
+        // outlive all the settled victims.
+        for index in 0..LEDGER_CAPACITY * 5 {
+            let operation_id = format!("{index:04}{}", "🗺".repeat(124));
+            assert_eq!(operation_id.chars().count(), MAX_OPERATION_ID_CHARS);
+            let state = if index == 0 {
+                ChangeSetState::Prepared
+            } else {
+                ChangeSetState::Cancelled
+            };
+            let prepared = ledger.prepare_insert(ledger_entry(operation_id, state));
+            let entries = (ledger.entries.as_ptr(), ledger.entries.capacity());
+            let evicted_capacity = ledger.evicted.capacity();
+            let eviction_key = prepared.eviction.as_ref().map(|(_, key, _)| key.as_ptr());
+            let displaced = ledger.insert_prepared(prepared);
+            assert_eq!(
+                entries,
+                (ledger.entries.as_ptr(), ledger.entries.capacity())
+            );
+            assert_eq!(evicted_capacity, ledger.evicted.capacity());
+            if let Some(displaced) = displaced {
+                let (key, state) = ledger
+                    .evicted
+                    .get_key_value(&displaced.record.operation_id)
+                    .unwrap();
+                assert_eq!(Some(key.as_ptr()), eviction_key, "move the prepared key");
+                assert_eq!(*state, ChangeSetState::Cancelled);
+            }
+        }
+        assert_eq!(ledger.entries.len(), LEDGER_CAPACITY);
+        assert_eq!(ledger.evicted.len(), LEDGER_CAPACITY * 4);
+        assert_eq!(ledger.entries[0].record.state, ChangeSetState::Prepared);
+    }
+
+    #[test]
+    fn retained_operation_id_limit_includes_surrounding_whitespace() {
+        let mut session = Session::new("Bounded retry keys");
+        let operation_id = format!("{}id{}", " ".repeat(64), " ".repeat(64));
+        let Err(ChangeSetError::Invalid(problems)) = session.begin_change_set(spec(
+            &operation_id,
+            "Zoom",
+            vec![(
+                "view.extent.set",
+                json!({"extent": {"min_x": 0.0, "min_y": 0.0, "max_x": 2.0, "max_y": 2.0}}),
+            )],
+        )) else {
+            panic!("the exact retained key exceeds the declared length limit");
+        };
+        assert!(
+            problems
+                .iter()
+                .any(|problem| { problem.path == "/operation_id" && problem.code == "range" })
+        );
+        assert!(session.change_sets().is_empty());
+    }
+
+    #[test]
+    fn stop_after_ledger_insert_preparation_keeps_records_and_retry_keys() {
+        let mut session = Session::new("Prepared ledger race");
+        for index in 0..LEDGER_CAPACITY {
+            let prepared = session.changesets.prepare_insert(ledger_entry(
+                format!("old-{index}"),
+                ChangeSetState::Cancelled,
+            ));
+            assert!(session.changesets.insert_prepared(prepared).is_none());
+        }
+        let before = session.change_sets();
+        let revision = session.revision();
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        session.active_agent_control = Some(control.clone());
+        let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let (prepared, ready) = std::sync::mpsc::channel();
+        let worker_gate = gate.clone();
+        let worker = std::thread::spawn(move || {
+            let entry = session.changesets.prepare_insert(ledger_entry(
+                "stopped-new-entry".into(),
+                ChangeSetState::Prepared,
+            ));
+            prepared.send(()).unwrap();
+            worker_gate.wait();
+            let result =
+                session.publish_agent_state(|session| session.changesets.insert_prepared(entry));
+            (session, result)
+        });
+        ready
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap();
+        assert!(control.stop(), "Stop does not wait for Session preparation");
+        gate.wait();
+        let (mut session, result) = worker.join().unwrap();
+        assert!(matches!(
+            result,
+            Err(SessionError::Command(CommandError::Cancelled))
+        ));
+        assert_eq!(session.change_sets(), before);
+        assert!(session.changesets.evicted.is_empty());
+        assert_eq!(session.revision(), revision);
+        assert!(session.take_change_events().is_empty());
     }
 
     #[test]

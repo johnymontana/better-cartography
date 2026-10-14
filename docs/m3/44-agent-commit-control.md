@@ -218,6 +218,17 @@ control, retained because the final admission behavior is unchanged:
   job-ID regression passes (`/tmp/m3-44-owned-cancel-tests.log`); terminal/unknown
   outcomes remain actual. Final mandatory Rust gates, actual generated bindings
   and the complete Xcode suite for this endpoint pass as recorded above.
+- Independent review found one remaining change-set publication allocation:
+  inserting a prepared ledger record could grow the entries/retry-key map and
+  clone an evicted ID under admission. The correction prepares capacity and that
+  retained key before admission, moves the prepared key/entry at publication,
+  and returns the displaced snapshot for later destruction. The exact retained
+  ID now has the declared 128-character bound, including whitespace; previously
+  only its trimmed form was counted. Three new regressions cover container/key
+  ownership across retry-map growth, public padded-ID refusal, and gated Stop
+  after preparation preserving records, retry keys, revision and events.
+  Reading review and formatting pass. These new tests await the current #579
+  exclusive build window; the preceding totals are for `caeaec08`, not this delta.
 - Exact-train local CI remains required before merging. Both Swift
   admission-abort/FIFO/late-wrong-registry regressions pass in the full Xcode suite.
 - #329 must acquire and use the actual control through its per-run host binding.
