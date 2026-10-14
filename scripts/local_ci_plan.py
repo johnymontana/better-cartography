@@ -29,6 +29,25 @@ def app_job_needed(paths):
     return any(APP_PATHS.match(p.strip()) for p in paths if p.strip())
 
 
+# Shell functions prepended to every generated job script. wait_for_quiet blocks
+# until the one-minute load average drops below CARTO_LOCAL_CI_QUIET_LOAD (default
+# 1.5 x logical cores) or CARTO_LOCAL_CI_QUIET_WAIT seconds (default 900) pass.
+QUIET_FUNCTIONS = r'''
+load_now() { sysctl -n vm.loadavg | awk '{print $2}'; }
+wait_for_quiet() {
+  local name=$1 cores limit waited=0 max=${CARTO_LOCAL_CI_QUIET_WAIT:-900}
+  cores=$(sysctl -n hw.logicalcpu)
+  limit=${CARTO_LOCAL_CI_QUIET_LOAD:-$(awk -v c="$cores" 'BEGIN{printf "%.0f", c*1.5}')}
+  while awk -v l="$(load_now)" -v m="$limit" 'BEGIN{exit !(l > m)}'; do
+    if [ "$waited" -ge "$max" ]; then echo "LOCAL CI: load $(load_now) still above $limit after ${max}s; running $name anyway"; return 0; fi
+    [ "$waited" -eq 0 ] && echo "LOCAL CI: load $(load_now) above $limit; waiting for a quiet machine before $name"
+    sleep 15; waited=$((waited+15))
+  done
+  [ "$waited" -gt 0 ] && echo "LOCAL CI: waited ${waited}s for load $(load_now) before $name"
+  return 0
+}
+'''
+
 # Ruby ships with macOS and parses YAML; Python's stdlib does not.
 GENERATOR = r'''
 require "yaml"
@@ -38,6 +57,7 @@ out_dir, nextest = ARGV[1], ARGV[2] == "nextest"
 env = (wf["env"] || {}).map { |k, v| "export #{k}=#{v.to_s.inspect}" }
 wf["jobs"].each do |jn, job|
   out = ["set -euo pipefail", "ROOT=$(pwd)"] + env
+  out << "QUIET_FUNCTIONS"
   (job["env"] || {}).each { |k, v| out << "export #{k}=#{v.to_s.inspect}" }
   job["steps"].each do |s|
     next unless s["run"]
@@ -52,18 +72,30 @@ wf["jobs"].each do |jn, job|
       run = "cargo nextest run --workspace && cargo test --doc --workspace"
       name += " (nextest)"
     end
+    # Timing-sensitive steps fail under load from other work on this Mac (#542):
+    # wait for a quiet machine first and retry them once.
+    timed = s["name"].to_s =~ /budget|regression gate/i
     out << "echo \"::group::#{name}\""
     out << "start=$SECONDS"
     senv = (s["env"] || {}).map { |k, v| "#{k}=#{v.to_s.inspect}" }.join(" ")
     wd = s["working-directory"] ? "cd \"$ROOT/#{s["working-directory"]}\"" : "cd \"$ROOT\""
-    out << "( #{wd}; #{senv.empty? ? "" : "export #{senv};"}"
+    body = ["( #{wd}; #{senv.empty? ? "" : "export #{senv};"}", run, ")"]
     # Never fetch shallow here: the base is local already, and a --depth fetch writes the
     # shared .git/shallow, which other worktrees see mid-run (#246).
-    out << run
-    out << ") || { echo \"LOCAL CI FAILED at step: #{name}\"; exit 1; }"
+    if timed
+      out << "wait_for_quiet \"#{name}\""
+      out << "if ! { #{body.join("\n")}; }; then"
+      out << "  echo \"LOCAL CI: #{name} failed once; waiting for a quiet machine and retrying\""
+      out << "  wait_for_quiet \"#{name}\""
+      out << "  { #{body.join("\n")}; } || { echo \"LOCAL CI FAILED at step: #{name} (after retry)\"; exit 1; }"
+      out << "  echo \"LOCAL CI retried: #{name}\" >> \"$RUNNER_TEMP/retried\""
+      out << "fi"
+    else
+      out << body.join("\n") + " || { echo \"LOCAL CI FAILED at step: #{name}\"; exit 1; }"
+    end
     out << "echo \"::endgroup:: #{name} ok ($((SECONDS-start))s)\""
   end
-  File.write(File.join(out_dir, "steps-#{jn}.sh"), out.join("\n") + "\n")
+  File.write(File.join(out_dir, "steps-#{jn}.sh"), out.join("\n").sub("QUIET_FUNCTIONS", ENV["CARTO_QUIET_FUNCTIONS"].to_s) + "\n")
 end
 puts wf["jobs"].keys.join(" ")
 '''
@@ -72,9 +104,11 @@ puts wf["jobs"].keys.join(" ")
 def generate_steps(ci_yml, out_dir, nextest=False):
     """Write one bash script per CI job into out_dir; return the job ids in order."""
     Path(out_dir).mkdir(parents=True, exist_ok=True)
+    import os
     result = subprocess.run(
         ["ruby", "-e", GENERATOR, str(ci_yml), str(out_dir), "nextest" if nextest else "plain"],
-        check=True, capture_output=True, text=True)
+        check=True, capture_output=True, text=True,
+        env={**os.environ, "CARTO_QUIET_FUNCTIONS": QUIET_FUNCTIONS})
     return result.stdout.split()
 
 

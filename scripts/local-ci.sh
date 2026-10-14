@@ -20,6 +20,9 @@
 # - The app job is skipped when no path that can change what it builds or tests changed
 #   (scripts/local_ci_plan.py APP_PATHS). CARTO_LOCAL_CI_FULL=1 runs it regardless. The
 #   engine job always runs: its capability tests scan app/Sources.
+# - Benchmark budgets and the scene regression gate wait for a quiet machine (1-minute load
+#   below CARTO_LOCAL_CI_QUIET_LOAD, default 1.5 x cores, for up to CARTO_LOCAL_CI_QUIET_WAIT
+#   seconds, default 900) and are retried once if they fail (#542); the receipt names retries.
 # - `cargo test --workspace` becomes `cargo nextest run --workspace` plus the doctests
 #   when cargo-nextest is installed (tests from every binary run in parallel).
 #   CARTO_LOCAL_CI_NEXTEST=0 keeps cargo test.
@@ -120,10 +123,12 @@ else
   for pid in "${pids[@]}"; do wait "$pid" || status=1; done
 fi
 [ $status = 0 ] || { echo "LOCAL CI FAILED (see the step named above)"; exit 1; }
+retried=""
+[ -f "$RUNNER_TEMP/retried" ] && retried="; $(sed 's/^LOCAL CI retried: //' "$RUNNER_TEMP/retried" | paste -sd, -) retried once after waiting for a quiet machine (#542)"
 python3 "$CACHE_TOOL" publish "$WT"
 if [ ${#heads[@]} -eq 1 ]; then
   echo "LOCAL CI PASSED $merge base $base head ${heads[0]}"
 else
   echo "LOCAL CI PASSED $merge base $base heads $(IFS=,; echo "${heads[*]}")"
 fi
-echo "LOCAL CI tree $tree; prs ${prs[*]}; app job: $app_job; tests: $test_runner; jobs: $mode"
+echo "LOCAL CI tree $tree; prs ${prs[*]}; app job: $app_job; tests: $test_runner; jobs: $mode$retried"
