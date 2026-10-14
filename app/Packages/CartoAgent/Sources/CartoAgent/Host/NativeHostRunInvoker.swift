@@ -10,6 +10,8 @@ public protocol NativeHostRunInvoker: Sendable {
     var isStopped: Bool { get }
     /// Immediate commit revocation; never acquire Engine.session here.
     func stop()
+    /// Actual cancellation on this run's owned registry, including after Stop.
+    func cancel(jobID: String) throws -> Bool
     func invoke(operationID: String, argumentsJSON: String,
                 expectedRevision: UInt64?, idempotencyKey: String?) throws -> String
     func invokeAuthorized(requestJSON: String) throws -> String
@@ -46,6 +48,7 @@ private final class EngineNativeHostRunInvoker: NativeHostRunInvoker, Sendable {
     }
     var documentID: String { control.documentId() }
     var isStopped: Bool { control.isStopped() }
+    func cancel(jobID: String) throws -> Bool { try control.cancelJob(jobId: jobID) }
     func stop() {
         guard control.stop() else { return }
         let engine = engine, control = control

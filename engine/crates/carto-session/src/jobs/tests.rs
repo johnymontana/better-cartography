@@ -51,6 +51,64 @@ fn observed(session: &Session) -> Arc<Recorder> {
 }
 
 #[test]
+fn run_owned_cancel_cannot_borrow_same_uuid_replacement_registry_with_a_colliding_job_id() {
+    let mut original = Session::new("Original owned work");
+    let project = original.project_json().unwrap();
+    let control = original
+        .begin_agent_run(&original.document_id().to_string())
+        .unwrap();
+    let registry = original.jobs();
+    let handle = new_handle(
+        registry
+            .register_for_agent(
+                JobSpec::import("data.raster.import", JobRequest::default()),
+                &control,
+            )
+            .unwrap(),
+    );
+    let id = handle.id().clone();
+    let mut replacement = Session::new("Replacement");
+    replacement.load_project_json(&project).unwrap();
+    assert_eq!(replacement.document_id(), original.document_id());
+    let new_registry = replacement.jobs();
+    assert!(!Arc::ptr_eq(&registry, &new_registry));
+    // A deterministic collision fixture proves routing uses registry ownership,
+    // rather than relying on UUID job IDs being unlikely to collide.
+    let mut record = registry.record(id.as_str()).unwrap();
+    record.label = "Replacement's independent job".into();
+    new_registry.shared.lock().insert(record, (None, false));
+    original.load_project_json(&project).unwrap();
+    assert!(
+        control.is_stopped(),
+        "actual same-UUID reload invalidates the old control"
+    );
+    // Stop's worker may already have cancelled the old queued job. Either way,
+    // the explicit cleanup reports its real terminal state and never the new one.
+    control.cancel_job(id.as_str()).unwrap();
+    assert_eq!(
+        registry.record(id.as_str()).unwrap().state,
+        JobState::Cancelled
+    );
+    assert!(!control.cancel_job(id.as_str()).unwrap());
+    assert_eq!(
+        new_registry.record(id.as_str()).unwrap().state,
+        JobState::Queued
+    );
+    assert!(matches!(
+        control.cancel_job("unowned"),
+        Err(SessionError::JobNotFound(_))
+    ));
+    assert!(
+        new_registry.cancel(id.as_str()).unwrap(),
+        "ordinary manual cancellation is unchanged"
+    );
+    assert_eq!(
+        new_registry.record(id.as_str()).unwrap().state,
+        JobState::Cancelled
+    );
+}
+
+#[test]
 fn prepared_registration_moves_large_metadata_and_events_without_copying_at_publication() {
     let observer = Arc::new(Recorder::default());
     let mut table = Table {

@@ -187,6 +187,24 @@ impl AgentRunControl {
     pub fn document_id(&self) -> &str {
         &self.document_id
     }
+    /// Cancellation cleanup may outlive replacement/Stop, but selects only a
+    /// registry/identity this exact run actually published. No Session lookup or
+    /// fallback to a newer document's current registry is permitted.
+    pub fn cancel_job(&self, job_id: &str) -> Result<bool, SessionError> {
+        let registry = {
+            let jobs = self
+                .state
+                .jobs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            jobs.iter()
+                .find(|(_, id)| id == job_id)
+                .and_then(|(registry, _)| registry.upgrade())
+        };
+        let registry = registry.ok_or_else(|| SessionError::JobNotFound(job_id.into()))?;
+        // Actual journal/observer/cancellation callbacks run after metadata unlock.
+        registry.cancel(job_id)
+    }
     pub(crate) fn commit(&self) -> CommitControl {
         self.state.commit.clone()
     }

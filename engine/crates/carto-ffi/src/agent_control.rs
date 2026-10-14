@@ -60,6 +60,9 @@ impl AgentRunControl {
     pub fn document_id(&self) -> String {
         self.control.document_id().into()
     }
+    pub fn cancel_job(&self, job_id: String) -> Result<bool, EngineError> {
+        self.control.cancel_job(&job_id).map_err(Into::into)
+    }
 }
 
 #[uniffi::export]

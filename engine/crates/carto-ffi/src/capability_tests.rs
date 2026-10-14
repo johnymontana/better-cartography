@@ -115,6 +115,10 @@ fn ffi_exports() -> BTreeSet<String> {
 /// reason; every other export needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "AgentRunControl.cancel_job",
+        "#44 host cleanup selects only this run's captured registry/job identity; no model-selected owner; ADR0013",
+    ),
+    (
         "Engine.authorize_agent_user_constraint_request",
         "#44/#556 exact fresh host user-event lease, run/Stop bound; never model callable; ADR0013",
     ),

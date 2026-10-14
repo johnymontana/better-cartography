@@ -180,7 +180,17 @@ control, retained because the final admission behavior is unchanged:
   (`/tmp/m3-44-prepared-core-tests.log`). Native ownership now hashes a typed pair
   off the gate and inserts only its fixed 32-byte digest, avoiding caller-sized
   hashing and newline ambiguity. Final workspace Clippy passes
-  (`/tmp/m3-44-prepared-clippy.log`); the full workspace repeat is still pending.
+  (`/tmp/m3-44-prepared-clippy.log`). Final workspace repeat at `b483885` passes
+  **1,785 top-level tests plus one isolated child**, zero failures/eight ignored
+  (`/tmp/m3-44-final-workspace.log`). Actual Debug bindings package successfully
+  from that source (`/tmp/m3-44-bindings.log`), with both controlled trusted mint
+  methods and required `registrationAborted` callback verified in generated Swift.
+- A subsequent scoped-cancellation correction adds `AgentRunControl.cancel_job`
+  and its FFI/private Swift forwarding. It selects only a captured owned registry,
+  without current-session routing. The actual same-UUID reload/colliding replacement
+  job-ID regression passes (`/tmp/m3-44-owned-cancel-tests.log`); terminal/unknown
+  outcomes remain actual. Final mandatory Rust gates and regenerated bindings for
+  this additive endpoint remain pending the coordinated CI13 build window.
 - Regenerated bindings, Swift callback/binding tests and exact-train local CI remain
   required. Two Swift admission-abort/FIFO/late-wrong-registry tests are drafted.
 - #329 must acquire and use the actual control through its per-run host binding.

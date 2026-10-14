@@ -58,6 +58,10 @@ registration-aborted host callback releases the exact provisional resource
 reservation after the locks are released, without inventing a terminal job.
 Cancellation delivery uses a worker prepared before inference, while actual job
 completion remains authoritative.
+Explicit run cleanup uses `AgentRunControl.cancel_job` to select only a captured
+owned registry/job identity, without `Engine.session` or a current-registry
+fallback. An old control cannot cancel a colliding identity in a replacement
+registry. Terminal cancellation keeps the ordinary registry's actual return state.
 Caller-sized job strings and observer/journal event copies are prepared while the
 registry table is serialized, before acquiring admission. The final section moves
 the prepared records/events into reserved containers and changes bounded state.
