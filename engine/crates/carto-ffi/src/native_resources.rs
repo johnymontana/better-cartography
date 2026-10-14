@@ -294,6 +294,9 @@ mod tests {
                 core::JobRequest::default(),
             ))
             .unwrap();
+        let core::JobTicket::New(job) = job else {
+            panic!("fresh registry must create a new job");
+        };
         job.start().unwrap();
         assert!(
             engine
@@ -329,6 +332,9 @@ mod tests {
                     core::JobRequest::default(),
                 ))
                 .unwrap();
+            let core::JobTicket::New(job) = job else {
+                panic!("fresh registry must create a new job");
+            };
             job.start().unwrap();
             engine
                 .grant_scope_json(
