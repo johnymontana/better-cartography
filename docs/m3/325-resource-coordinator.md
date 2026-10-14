@@ -324,3 +324,85 @@ probe observations, not #509 measurements, and are not recorded as such.
   debug probe). Both are #329's (registering the active model profile's providers) and
   #503's (which local profiles to offer); until then refusals in the app offer the other
   local choices only.
+
+## Review follow-up (#565)
+
+Follow-up to the review of PR #561. Swift only (CartoAgent `Coordination/`); no engine,
+FFI, CLI, JSON, operation-id or job-event change. The same rules are the ADR 0012
+"Amended 2026-10-14 (#565)" block and the "Contract additions (#565)" comment on #325:
+
+
+- Held count: `AdmissionSnapshot.heldExportOrImportCount` (additive, init default 0) is
+  the process-wide number of exports and imports the hook held and the coordinator has
+  not released, including one whose `queued` event has not reached the coordinator yet.
+  `AdmissionBox.admit` counts a held export or import in the same critical section as an
+  admitted one, so two engines' hooks cannot interleave a hold and an admit. At warning
+  pressure `AdmissionDecider` holds a new export or import while
+  `runningExportOrImportCount + runningTerrainRenderCount + heldExportOrImportCount`
+  (each maxed with `live`) is above 0: a new job never passes a held one (FIFO across
+  engines, oldest released first). Critical still refuses; an inline job is still never
+  held.
+- Release rule: at warning the coordinator releases the oldest held job only when its
+  own view (no heavy job in flight in any bridge it has heard from) and the bridges'
+  `AdmissionBox.current` (`runningExportOrImportCount == 0 &&
+  runningTerrainRenderCount == 0`) agree. The box already counts a job admitted on
+  another engine whose `queued` event has not reached the actor; the actor still counts
+  a job whose end it has not handled. A released job counts in flight from its release.
+  All held jobs are released at normal, none at critical (unchanged).
+- Seed: `SystemMemoryPressureSource` starts at the kernel's current level, read in init
+  through an injectable reader (`init(queue:kernelPressure:)`, default
+  `readKernelPressure()` = `sysctlbyname("kern.memorystatus_vm_pressure_level")`): 1 →
+  normal, 2 → warning, 4 → critical, unknown or unreadable → normal. A coordinator
+  created over it starts at that level (`snapshot().pressure`, the admission snapshot)
+  without a `pressureChanged` event; `levels` still streams changes only.
+- Render-hold rule (provisional): At warning pressure a running terrain render holds new
+  exports and imports until that render ends; the coordinator never holds, refuses,
+  pre-empts or cancels a render. The delay bound is one render's duration; nothing
+  bounds a continuous stream of renders, which can starve a held export (its Cancel
+  still works). Provisional until the owner rules on the #325 terrain-render hook, which
+  may replace this rule.
+- Contract break already on main (PR #561, `4a7f6ce`): the foreign UniFFI trait
+  `ExportListener` (`carto-ffi/src/lib.rs`, `#[uniffi::export(with_foreign)]`) gained the
+  required `fn cancel_requested(&self) -> bool` (Swift `func cancelRequested() -> Bool`).
+  Every Swift conformer must implement it, returning its own Cancel flag; it is polled
+  about every 5 ms on the export thread only while the admission hook holds the job,
+  before any `progress`, and must not call the engine. Conformers on main:
+  `ExportProgressRelay` (`app/Sources/Export/ExportRunner.swift`) and `CancellingListener`
+  (`app/Tests/JobObserverTests.swift`); a branch adding a conformer (export UI, #329's
+  runner listeners) adds the method.
+
+Tests (Swift Testing, new files so #562 can add thermal beside the existing suites):
+
+- `ResourceCoordinatorWarningRaceTests`: `aHeldEventArrivingBeforeTheAdmittedOnesIsNotReleased`
+  (two bridges; B's held event reaches the actor before A's admitted export reported: B is
+  not released until A ends), `aJobArrivingBeforeTheActorHandlesAnEndIsHeldBehindTheQueue`
+  (one bridge; C registers after A ended on the engine and before the actor handled it: C
+  is held behind B, B is released alone, then C; the held count is 2, 1, 0),
+  `theDeciderHoldsBehindAHeldJobAtWarningOnly` (decider table).
+- `MemoryPressureSeedTests`: `kernelPressureLevelsMapToDispatchLevels` (1/2/4 and 0, 3, 8,
+  -1, nil), `aSystemSourceStartsAtTheKernelLevel`, `theKernelReaderAnswers`,
+  `aCoordinatorCreatedUnderWarningPressureReportsIt` (snapshot and admission snapshot at
+  warning, no `pressureChanged`, a background reservation refused `.pressure(.warning)`,
+  the first export admitted and the second held),
+  `aCoordinatorCreatedUnderCriticalPressureRefusesJobs`.
+- The existing suites are unchanged and stay green, in particular
+  `aStaleHoldDoesNotWedgeLaterOnes`, `anAdmittedAndAHeldJobWithIdenticalLabelsAreTold` and
+  `aReleasedJobCountsAsRunningUntilItStarts`.
+
+Known limit, recorded and not fixed: with the box check, a stale admitted pending entry
+(the bridge attached mid-registration, or the session replaced between admission and
+delivery, so the job's `queued` event never arrives) now also blocks releases at warning,
+since the box still counts it in flight, until a later matching registration drops it (or
+the bridge detaches, or pressure returns to normal). A job held behind it keeps its Cancel
+(`ExportListener.cancel_requested` / the terrain control token).
+
+Native step 9 (owed, needs an idle Mac and sudo):
+
+9. Launch under existing warning pressure: start `sudo memory_pressure -l warning` before
+   launching the app; open two documents; File › Export… PNG in each: the second shows
+   Writing/Rendering without progress until the first finishes; the coordinator probe log
+   shows no `pressureChanged` before the first job.
+
+Headless only here: an unprivileged `sysctl kern.memorystatus_vm_pressure_level` on the
+idle development Mac read `1` (normal). The readings 2 and 4 under real warning and
+critical pressure were not observed and are owed with steps 6-9.
