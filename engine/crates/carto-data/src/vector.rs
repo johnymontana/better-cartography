@@ -92,14 +92,23 @@ pub(crate) fn quiet_spatial_ref(definition: &str) -> Option<SpatialRef> {
     srs
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct VectorLayerInfo {
     pub name: String,
     pub feature_count: u64,
+    /// Serialized as its authority string (`EPSG:4326`), or `null`.
+    #[serde(serialize_with = "auth_string")]
     pub crs: Option<Crs>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+fn auth_string<S: serde::Serializer>(crs: &Option<Crs>, s: S) -> Result<S::Ok, S::Error> {
+    match crs {
+        Some(crs) => s.serialize_str(&crs.to_auth_string()),
+        None => s.serialize_none(),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct VectorInfo {
     pub driver: String,
     pub layers: Vec<VectorLayerInfo>,

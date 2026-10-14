@@ -54,7 +54,7 @@ pub struct SortSpec {
 }
 
 /// One page of a table, from [`Database::query_table`].
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct TablePage {
     /// The table's columns in order, the geometry column left out: one
     /// [`TableRow::cells`] entry each.
@@ -65,7 +65,7 @@ pub struct TablePage {
 }
 
 /// One row of a [`TablePage`].
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct TableRow {
     /// The engine's feature id, the row's `rowid`.
     pub feature_id: i64,
@@ -88,6 +88,21 @@ pub enum CellValue {
     /// structs, blobs, and the integers too wide for an `i64` (`UBIGINT`,
     /// `HUGEINT`), exactly.
     Other(String),
+}
+
+/// A cell as the agent reads it (#505): the plain JSON scalar, `null`, a
+/// boolean, an integer, a number or a string; [`CellValue::Other`] is its
+/// text.
+impl serde::Serialize for CellValue {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            CellValue::Null => s.serialize_unit(),
+            CellValue::Boolean(b) => s.serialize_bool(*b),
+            CellValue::Integer(i) => s.serialize_i64(*i),
+            CellValue::Real(r) => s.serialize_f64(*r),
+            CellValue::Text(t) | CellValue::Other(t) => s.serialize_str(t),
+        }
+    }
 }
 
 /// How a column is read into a [`CellValue`].

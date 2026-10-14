@@ -51,7 +51,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: OBJECT_SUMMARY,
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::Download,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::Network],
         cancellable: false,
@@ -60,6 +60,7 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "tile_source_records_forward_validation_attribution_and_undo",
             "basemap_inserts_below_data_undoes_and_reopens_without_changing_extent",
+            "tile_xyz_add_matches_session_without_fetching",
         ],
         bindings: Bindings {
             session: &["Session.add_tile_layer"],
@@ -108,13 +109,16 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: OBJECT_SUMMARY,
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::Download,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::Network],
         cancellable: false,
         undoable: true,
         owner: "#505",
-        tests: &["vector_tiles_add_render_cache_describe_undo_and_reopen"],
+        tests: &[
+            "vector_tiles_add_render_cache_describe_undo_and_reopen",
+            "tile_mvt_add_matches_session_without_fetching",
+        ],
         bindings: Bindings {
             session: &["Session.add_vector_tile_layer"],
             ffi: &["Engine.add_vector_tile_layer"],
@@ -168,7 +172,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: OBJECT_SUMMARY,
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::Download,
         prerequisites: &[Prerequisite::OpenDocument],
         cancellable: false,
@@ -177,12 +181,14 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "pmtiles_raster_dispatch_and_vector_order_preserve_the_view",
             "pmtiles_metadata_validation_group_undo_render_and_offline_reopen",
+            "tile_pmtiles_import_matches_session_and_retries_by_key",
         ],
         bindings: Bindings {
             session: &[
                 "Session.add_pmtiles",
                 "prepare_pmtiles",
                 "Session.add_prepared_pmtiles",
+                "Session.add_prepared_pmtiles_job",
             ],
             ffi: &[
                 "Engine.add_pmtiles",
@@ -208,13 +214,13 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "PmtilesInfo: tile type, zooms, bounds, vector layers.",
         },
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[],
         cancellable: false,
         undoable: false,
         owner: "#505",
-        tests: &[],
+        tests: &["tile_pmtiles_describe_matches_tiles_info"],
         bindings: Bindings {
             session: &["tiles_info"],
             ffi: &["Engine.tiles_info"],

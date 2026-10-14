@@ -314,7 +314,7 @@ pub struct LayerSummary {
 
 /// What [`Session::describe_layer`] tells about a vector layer's table:
 /// the columns style SQL can use, and what the layer reads.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LayerSchema {
     pub table: String,
     pub geometry_column: String,
@@ -1990,13 +1990,104 @@ impl Session {
         if is_raster_file(path) {
             self.import_raster(path, name)
         } else {
-            self.import_vector(path, name)
+            self.add_vector(path, name)
         }
+    }
+
+    /// [`import_file`](Self::import_file) as an inline import job (#497,
+    /// #505) of `data.file.import`, as
+    /// [`import_prepared_raster_job`](Self::import_prepared_raster_job) is:
+    /// a retried idempotency key returns the recorded job and adds no
+    /// second layer. The `data.file.import` row runs it; the plain call
+    /// records no job (but a raster's goes through
+    /// [`import_raster`](Self::import_raster), which does), as before #505.
+    pub fn import_file_job(
+        &mut self,
+        path: &Path,
+        name: Option<&str>,
+        request: JobRequest,
+    ) -> Result<Started<LayerSummary>, SessionError> {
+        let label = import_label(path, name);
+        self.run_inline_import(
+            "data.file.import",
+            label,
+            request,
+            |s| {
+                if is_raster_file(path) {
+                    s.add_prepared_raster(prepare_raster_import(path)?, name)
+                } else {
+                    s.add_vector(path, name)
+                }
+            },
+            |layer| layer.id.clone(),
+        )
     }
 
     /// Import a vector file into the project database and add a layer for
     /// it. The first layer added also sets the view to its extent.
     pub fn import_vector(
+        &mut self,
+        path: &Path,
+        name: Option<&str>,
+    ) -> Result<LayerSummary, SessionError> {
+        self.add_vector(path, name)
+    }
+
+    /// [`import_vector`](Self::import_vector) as an inline import job
+    /// (#497, #505) of `data.vector.import`: registered, run and recorded,
+    /// its result `{"layer_id": …}`. A retried idempotency key returns the
+    /// recorded job and imports nothing: no second table, no second layer.
+    /// The `data.vector.import` row runs it; the plain call records no job,
+    /// so the CLI's, the app's and fixtures' imports leave the job registry,
+    /// its journal and the agent's context as they were.
+    pub fn import_vector_job(
+        &mut self,
+        path: &Path,
+        name: Option<&str>,
+        request: JobRequest,
+    ) -> Result<Started<LayerSummary>, SessionError> {
+        let label = import_label(path, name);
+        self.run_inline_import(
+            "data.vector.import",
+            label,
+            request,
+            |s| s.add_vector(path, name),
+            |layer| layer.id.clone(),
+        )
+    }
+
+    /// Register `operation` as an inline import job labelled `label` and
+    /// run it: `run` adds the layer, `layer_id` names it in the job's
+    /// result (`{"layer_id": …}`). A key the registry knows returns the
+    /// recorded job and `run` never runs. The job is inline (it runs under
+    /// `&mut self`, the app's engine lock): an admission hold is refused
+    /// (`JobRefused`) rather than block every engine call.
+    pub(crate) fn run_inline_import<T>(
+        &mut self,
+        operation: &'static str,
+        label: String,
+        request: JobRequest,
+        run: impl FnOnce(&mut Session) -> Result<T, SessionError>,
+        layer_id: fn(&T) -> String,
+    ) -> Result<Started<T>, SessionError> {
+        let spec = JobSpec::import(operation, request)
+            .labelled(label)
+            .run_inline();
+        let handle = match self.register_job(spec)? {
+            JobTicket::New(handle) => handle,
+            JobTicket::Existing(record) => return Ok(Started::Existing(record)),
+        };
+        handle.start()?;
+        handle.progress("commit", 0, None);
+        let result = run(self);
+        let value = result
+            .as_ref()
+            .ok()
+            .map(|done| serde_json::json!({ "layer_id": layer_id(done) }));
+        handle.finish(result, Vec::new(), value).map(Started::New)
+    }
+
+    fn add_vector(
         &mut self,
         path: &Path,
         name: Option<&str>,
@@ -2124,25 +2215,14 @@ impl Session {
         } else {
             "data.raster.import"
         };
-        let label = format!(
-            "Import {}",
-            name.map_or_else(|| jobs::file_label(&prepared.path), str::to_string)
-        );
-        let spec = JobSpec::import(operation, request)
-            .labelled(label)
-            .run_inline();
-        let handle = match self.register_job(spec)? {
-            JobTicket::New(handle) => handle,
-            JobTicket::Existing(record) => return Ok(Started::Existing(record)),
-        };
-        handle.start()?;
-        handle.progress("commit", 0, None);
-        let result = self.add_prepared_raster(prepared, name);
-        let value = result
-            .as_ref()
-            .ok()
-            .map(|layer| serde_json::json!({ "layer_id": layer.id }));
-        handle.finish(result, Vec::new(), value).map(Started::New)
+        let label = import_label(&prepared.path, name);
+        self.run_inline_import(
+            operation,
+            label,
+            request,
+            |s| s.add_prepared_raster(prepared, name),
+            |layer| layer.id.clone(),
+        )
     }
 
     fn add_prepared_raster(
@@ -3117,6 +3197,22 @@ impl Session {
         data_type: Option<&str>,
         expr: &str,
     ) -> Result<(), SessionError> {
+        match self.prepare_add_column(id, name, data_type, expr)? {
+            Some(command) => self.execute_data(command),
+            None => Ok(()),
+        }
+    }
+
+    /// [`add_column`](Self::add_column)'s checks and command, run by the
+    /// public call, the `data.column.add` adapter and its change-set step
+    /// (#505); always `Some`.
+    pub(crate) fn prepare_add_column(
+        &self,
+        id: &str,
+        name: &str,
+        data_type: Option<&str>,
+        expr: &str,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         self.require_mutable_vector_data(id)?;
         let (table, _, _) = self.layer_table(id)?;
         let table = table.to_string();
@@ -3156,7 +3252,7 @@ impl Session {
             data_type,
             expr: expr.to_string(),
         };
-        self.execute_data(Box::new(command))
+        Ok(Some(Box::new(command)))
     }
 
     /// Recompute an existing column of a vector layer's table from `expr`,
@@ -3165,6 +3261,22 @@ impl Session {
     /// column's type; geometry and nested target columns are refused to
     /// preserve feature IDs.
     pub fn set_column(&mut self, id: &str, name: &str, expr: &str) -> Result<(), SessionError> {
+        let backup = self.backup_table_name()?;
+        match self.prepare_set_column(id, name, expr, backup)? {
+            Some(command) => self.execute_data(command),
+            None => Ok(()),
+        }
+    }
+
+    /// [`set_column`](Self::set_column)'s checks and command, its old
+    /// values kept in the new table `backup` (#505); always `Some`.
+    pub(crate) fn prepare_set_column(
+        &self,
+        id: &str,
+        name: &str,
+        expr: &str,
+        backup: String,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let (table, column, data_type) = self.editable_column(id, name)?;
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
         column_check(db.check_column_expr(&table, expr, None))?
@@ -3178,15 +3290,32 @@ impl Session {
             table,
             column,
             expr: expr.to_string(),
-            backup: self.next_undo_table()?,
+            backup,
         };
-        self.execute_data(Box::new(command))
+        Ok(Some(Box::new(command)))
     }
 
     /// Drop a column of a vector layer's table, as one undo step: undo adds
     /// it back, last, with every value. Geometry and nested columns are
     /// refused because restoring those values could change feature IDs.
     pub fn drop_column(&mut self, id: &str, name: &str) -> Result<(), SessionError> {
+        let backup = self.backup_table_name()?;
+        match self.prepare_drop_column(id, name, backup)? {
+            Some(command) => self.execute_data(command),
+            None => Ok(()),
+        }
+    }
+
+    /// [`drop_column`](Self::drop_column)'s checks and command, its values
+    /// kept in the new table `backup` (#505); always `Some`. A change-set
+    /// revert (`data.column.remove` in `changeset::REVERT_PREPARERS`) names
+    /// its backup with [`fresh_undo_table`](Self::fresh_undo_table).
+    pub(crate) fn prepare_drop_column(
+        &self,
+        id: &str,
+        name: &str,
+        backup: String,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let (table, column, data_type) = self.editable_column(id, name)?;
         let command = DropColumn {
             link: self.data_link()?,
@@ -3194,9 +3323,17 @@ impl Session {
             table,
             column,
             data_type,
-            backup: self.next_undo_table()?,
+            backup,
         };
-        self.execute_data(Box::new(command))
+        Ok(Some(Box::new(command)))
+    }
+
+    /// A backup table name no other can have, for a preparer that holds
+    /// only `&self` (a change-set revert, #505): `__carto_undo_` and a
+    /// random UUID, which [`next_undo_table`](Self::next_undo_table)'s
+    /// counter never makes.
+    pub(crate) fn fresh_undo_table() -> String {
+        format!("{UNDO_TABLE_PREFIX}{}", uuid::Uuid::new_v4().simple())
     }
 
     /// The table, column name (as the table spells it) and type of a
@@ -3232,6 +3369,16 @@ impl Session {
 
     /// A name for a new backup table, `__carto_undo_<n>`, that no table of
     /// the database has.
+    /// The backup table of a column the public `set_column`/`drop_column`
+    /// are about to change, before their checks run: without a database
+    /// nothing is allocated (the checks refuse the call, the layer first).
+    fn backup_table_name(&mut self) -> Result<String, SessionError> {
+        if self.db.is_none() {
+            return Ok(String::new());
+        }
+        self.next_undo_table()
+    }
+
     fn next_undo_table(&mut self) -> Result<String, SessionError> {
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
         let tables = db.list_tables()?;
@@ -3967,6 +4114,15 @@ impl Session {
 
 /// The first line of a DuckDB error message, without the excerpt of the
 /// query that may follow it.
+/// The label of an import job of `path`: `Import <name>`, the file name
+/// when no layer name is given.
+pub(crate) fn import_label(path: &Path, name: Option<&str>) -> String {
+    format!(
+        "Import {}",
+        name.map_or_else(|| jobs::file_label(path), str::to_string)
+    )
+}
+
 fn first_line(message: &str) -> String {
     message
         .lines()
@@ -10358,3 +10514,78 @@ pub use host_context::{
     LayerCard, Lifetime, LifetimeKind, LockCard, Omitted, ProjectCard, RECENT_CHANGES, RefKind,
     ReferenceQuery, ReferenceResolution, ReferenceTarget, SelectionCard, StaleRef, ViewCard,
 };
+
+/// The inline import jobs of #505 (`import_vector_job`, `import_file_job`;
+/// `add_prepared_pmtiles_job` in `pmtiles.rs`'s tests).
+#[cfg(test)]
+mod import_job_tests {
+    use super::*;
+
+    fn key(k: &str) -> JobRequest {
+        JobRequest {
+            idempotency_key: Some(k.into()),
+            label: None,
+        }
+    }
+
+    #[test]
+    fn import_jobs_return_the_recorded_job_for_a_retried_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("points.geojson");
+        std::fs::write(
+            &file,
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"n":1},
+            "geometry":{"type":"Point","coordinates":[1,1]}}]}"#,
+        )
+        .unwrap();
+        let mut s = Session::new("Jobs");
+        let Started::New(layer) = s.import_vector_job(&file, None, key("v")).unwrap() else {
+            panic!("not new");
+        };
+        let revision = s.revision();
+        let Started::Existing(record) = s.import_vector_job(&file, None, key("v")).unwrap() else {
+            panic!("imported twice");
+        };
+        assert_eq!(record.kind, JobKind::Import);
+        assert_eq!(record.operation_id.as_deref(), Some("data.vector.import"));
+        assert_eq!(record.label, "Import points.geojson");
+        assert_eq!(record.state, JobState::Completed);
+        assert_eq!(
+            record.result,
+            Some(serde_json::json!({"layer_id": layer.id}))
+        );
+        assert_eq!(
+            record.progress.as_ref().map(|p| p.stage.as_str()),
+            Some("commit")
+        );
+        assert_eq!(s.revision(), revision, "the retry committed nothing");
+        assert_eq!(s.list_layers().len(), 1);
+        // Another key is another job; the file route records its own row id.
+        let Started::New(routed) = s.import_file_job(&file, Some("Routed"), key("f")).unwrap()
+        else {
+            panic!("not new");
+        };
+        assert_eq!(routed.kind, "vector");
+        let Started::Existing(record) = s.import_file_job(&file, None, key("f")).unwrap() else {
+            panic!("imported twice");
+        };
+        assert_eq!(record.operation_id.as_deref(), Some("data.file.import"));
+        assert_eq!(record.label, "Import Routed");
+        assert_eq!(s.list_layers().len(), 2);
+        // A failed import is recorded failed; its key does not run it again.
+        let missing = dir.path().join("missing.geojson");
+        assert!(s.import_vector_job(&missing, None, key("m")).is_err());
+        let Started::Existing(record) = s.import_vector_job(&missing, None, key("m")).unwrap()
+        else {
+            panic!("ran twice");
+        };
+        assert_eq!(record.state, JobState::Failed);
+        assert!(record.diagnostic.is_some());
+        // The plain calls record no job, as before #505.
+        let jobs = s.job_list().len();
+        s.import_vector(&file, None).unwrap();
+        s.import_file(&file, None).unwrap();
+        assert_eq!(s.list_layers().len(), 4);
+        assert_eq!(s.job_list().len(), jobs);
+    }
+}

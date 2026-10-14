@@ -8,6 +8,7 @@ use super::registry::Handler;
 
 mod agent;
 mod changeset;
+mod data;
 mod document;
 mod eval;
 mod host;
@@ -17,6 +18,7 @@ mod meta;
 mod policy;
 mod style;
 mod terrain;
+mod tile;
 
 pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     document::HANDLERS,
@@ -30,4 +32,6 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     terrain::HANDLERS,
     style::HANDLERS,
     label::HANDLERS,
+    data::HANDLERS,
+    tile::HANDLERS,
 ];

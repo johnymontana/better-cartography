@@ -9,7 +9,7 @@ use crate::{
 /// Immutable source tables retained by join commands for deterministic redo.
 pub const JOIN_SNAPSHOT_PREFIX: &str = "__carto_join_";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct JoinSummary {
     /// Layer rows with a matching file key (not the number of pairs).
     pub matched: i64,

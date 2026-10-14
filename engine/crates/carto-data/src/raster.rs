@@ -46,7 +46,7 @@ const HTTP_DEFAULTS: &[(&str, &str)] = &[
     ),
 ];
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct RasterInfo {
     pub driver: String,
     pub width: usize,

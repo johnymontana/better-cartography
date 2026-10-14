@@ -1,4 +1,7 @@
 //! Header-driven PMTiles imports share vector styling and raster rendering.
+use std::path::Path;
+
+use crate::jobs::{JobRequest, Started};
 use crate::{
     Layer, LayerSummary, RasterSource, RasterStyle, Session, SessionError, TileUrl, VectorTileSpec,
 };
@@ -52,6 +55,36 @@ impl Session {
     /// A whole archive group is inserted as one command, so undo removes it
     /// together and failed validation cannot leave a partially added group.
     pub fn add_prepared_pmtiles(
+        &mut self,
+        prepared: PreparedPmtiles,
+        spec: PmtilesSpec,
+    ) -> Result<LayerSummary, SessionError> {
+        self.insert_prepared_pmtiles(prepared, spec)
+    }
+
+    /// [`add_prepared_pmtiles`](Self::add_prepared_pmtiles) as an inline
+    /// import job (#497, #505) of `tile.pmtiles.import`, its result
+    /// `{"layer_id": …}` (the group's id for `all_layers`). A retried
+    /// idempotency key returns the recorded job and adds nothing. The
+    /// `tile.pmtiles.import` row runs it; the plain call records no job.
+    pub fn add_prepared_pmtiles_job(
+        &mut self,
+        prepared: PreparedPmtiles,
+        spec: PmtilesSpec,
+        request: JobRequest,
+    ) -> Result<Started<LayerSummary>, SessionError> {
+        let name = (!spec.name.trim().is_empty()).then(|| spec.name.clone());
+        let label = crate::import_label(Path::new(&prepared.path_or_url), name.as_deref());
+        self.run_inline_import(
+            "tile.pmtiles.import",
+            label,
+            request,
+            |s| s.insert_prepared_pmtiles(prepared, spec),
+            |layer| layer.id.clone(),
+        )
+    }
+
+    fn insert_prepared_pmtiles(
         &mut self,
         prepared: PreparedPmtiles,
         spec: PmtilesSpec,
@@ -166,7 +199,7 @@ impl Session {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use carto_core::{LayerKind, VectorSource};
     use carto_data::{
@@ -175,7 +208,7 @@ mod tests {
     };
     use serde_json::json;
 
-    fn archive(dir: &std::path::Path) -> String {
+    pub(crate) fn archive(dir: &std::path::Path) -> String {
         let path = dir.join("small-map.pmtiles");
         let tiles: Vec<_> = (0..=3)
             .flat_map(|z| {

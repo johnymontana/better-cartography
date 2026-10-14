@@ -19,7 +19,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: OBJECT_SUMMARY,
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::FileRead],
         cancellable: false,
@@ -28,9 +28,16 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "import_file_routes_a_raster",
             "import_file_routes_by_file_kind",
+            "data_file_import_matches_session_and_retries_by_key",
+            "import_jobs_return_the_recorded_job_for_a_retried_key",
+            "path_arguments_refuse_remote_locations",
         ],
         bindings: Bindings {
-            session: &["Session.import_file", "is_raster_file"],
+            session: &[
+                "Session.import_file",
+                "is_raster_file",
+                "Session.import_file_job",
+            ],
             ffi: &["Engine.import_file"],
             cli: &["add"],
             native: &["MapDocument", "LayerDropDelegate"],
@@ -52,7 +59,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: OBJECT_SUMMARY,
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::FileRead],
         cancellable: false,
@@ -61,9 +68,13 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "natural_earth_imports_get_presets",
             "mixed_geometry_imports_draw_every_kind",
+            "data_vector_import_matches_session_and_retries_by_key",
+            "natural_earth_layers_describe_and_page_through_invoke_as_directly",
+            "import_jobs_return_the_recorded_job_for_a_retried_key",
+            "path_arguments_refuse_remote_locations",
         ],
         bindings: Bindings {
-            session: &["Session.import_vector"],
+            session: &["Session.import_vector", "Session.import_vector_job"],
             ffi: &["Engine.import_vector"],
             cli: &["add"],
             native: &[],
@@ -85,7 +96,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: OBJECT_SUMMARY,
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::FileRead],
         cancellable: false,
@@ -95,6 +106,8 @@ pub(super) const ROWS: &[Capability] = &[
             "import_raster_adds_a_layer_as_one_undo_step",
             "prepared_raster_import_uses_the_current_map_crs",
             "remote_raster_import_reads_extensionless_urls_and_round_trips",
+            "data_raster_import_matches_session_and_retries_by_key",
+            "path_arguments_refuse_remote_locations",
         ],
         bindings: Bindings {
             session: &[
@@ -123,7 +136,7 @@ pub(super) const ROWS: &[Capability] = &[
             opt("name", ValueType::String, Unit::None, "Layer name."),
         ],
         result: OBJECT_SUMMARY,
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::Download,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::Network],
         cancellable: false,
@@ -133,6 +146,7 @@ pub(super) const ROWS: &[Capability] = &[
             "import_raster_adds_a_layer_as_one_undo_step",
             "prepared_raster_import_uses_the_current_map_crs",
             "remote_raster_import_reads_extensionless_urls_and_round_trips",
+            "data_raster_url_import_is_a_staged_download_read_over_loopback",
         ],
         bindings: Bindings {
             session: &[
@@ -160,13 +174,16 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "Driver, size, bands, CRS and extent; or the vector layers.",
         },
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::FileRead],
         cancellable: false,
         undoable: false,
         owner: "#505",
-        tests: &[],
+        tests: &[
+            "data_file_describe_matches_session",
+            "path_arguments_refuse_remote_locations",
+        ],
         bindings: Bindings {
             session: &["raster_info", "file_kind"],
             ffi: &["Engine.raster_info", "file_kind"],
@@ -182,9 +199,9 @@ pub(super) const ROWS: &[Capability] = &[
         summary: "A vector layer's table: columns with DuckDB types, geometry column, type, CRS and row count.",
         arguments: &[LAYER],
         result: ValueType::Object {
-            doc: "LayerSchema: columns [{name, type}], geometry_column, geometry_type, crs, row_count.",
+            doc: "LayerSchema: table, columns [{name, data_type}], geometry_column, geometry_type, crs (from the geometry column type), row_count, json_properties.",
         },
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::VectorLayer],
         cancellable: false,
@@ -193,6 +210,8 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "describe_layer_lists_the_table_schema",
             "describe_and_check_through_the_engine",
+            "data_layer_describe_matches_session",
+            "natural_earth_layers_describe_and_page_through_invoke_as_directly",
         ],
         bindings: Bindings {
             session: &["Session.describe_layer"],
@@ -215,7 +234,7 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "RasterInfo: size, bands with types and statistics, CRS.",
         },
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -228,6 +247,7 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "import_file_routes_a_raster",
             "remote_raster_metadata_and_style_validation_release_engine_lock",
+            "data_raster_layer_describe_matches_session",
         ],
         bindings: Bindings {
             session: &["Session.layer_raster_info"],
@@ -261,7 +281,7 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "Nothing; success or an error.",
         },
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -274,6 +294,10 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "an_added_column_feeds_the_style_and_undoes",
             "set_and_drop_column_undo_to_the_old_values",
+            "data_column_add_matches_session_and_undoes",
+            "sql_escapes_are_refused_by_the_shared_guard",
+            "data_edits_refuse_locked_layers",
+            "column_add_and_join_steps_commit_revert_and_undo",
         ],
         bindings: Bindings {
             session: &["Session.add_column"],
@@ -301,7 +325,7 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "Nothing; success or an error.",
         },
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -314,6 +338,9 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "a_column_named_rowid_is_refused",
             "set_and_drop_column_undo_to_the_old_values",
+            "data_column_set_matches_session_and_undoes",
+            "sql_escapes_are_refused_by_the_shared_guard",
+            "data_edits_refuse_locked_layers",
         ],
         bindings: Bindings {
             session: &["Session.set_column"],
@@ -335,7 +362,7 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "Nothing; success or an error.",
         },
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::StagedDestructiveEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -348,6 +375,8 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "set_and_drop_column_undo_to_the_old_values",
             "a_column_named_rowid_is_refused",
+            "data_column_remove_is_staged_and_matches_session",
+            "data_edits_refuse_locked_layers",
         ],
         bindings: Bindings {
             session: &["Session.drop_column"],
@@ -367,13 +396,17 @@ pub(super) const ROWS: &[Capability] = &[
             arg("expression", ValueType::Sql, Unit::None, "The expression."),
         ],
         result: ValueType::String,
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::VectorLayer],
         cancellable: false,
         undoable: false,
         owner: "#505",
-        tests: &["an_added_column_feeds_the_style_and_undoes"],
+        tests: &[
+            "an_added_column_feeds_the_style_and_undoes",
+            "data_column_check_matches_session",
+            "sql_escapes_are_refused_by_the_shared_guard",
+        ],
         bindings: Bindings {
             session: &["Session.check_column_expr"],
             ffi: &["Engine.check_column_expr"],
@@ -389,15 +422,19 @@ pub(super) const ROWS: &[Capability] = &[
         summary: "The columns of a CSV, Parquet or OGR table file, before joining it; nothing is imported.",
         arguments: &[arg("path", ValueType::Path, Unit::None, "The table file.")],
         result: ValueType::Object {
-            doc: "An array of {name, type}.",
+            doc: "An array of {name, data_type}.",
         },
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::FileRead],
         cancellable: false,
         undoable: false,
         owner: "#505",
-        tests: &["join_file_columns_summary_and_undo_cross_the_ffi"],
+        tests: &[
+            "join_file_columns_summary_and_undo_cross_the_ffi",
+            "data_join_file_describe_matches_session",
+            "path_arguments_refuse_remote_locations",
+        ],
         bindings: Bindings {
             session: &["Session.table_columns"],
             ffi: &["Engine.table_columns"],
@@ -442,9 +479,9 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Object {
-            doc: "JoinSummary: columns added, rows matched and unmatched.",
+            doc: "JoinSummary: matched, unmatched_layer_rows, unmatched_other_rows, unconvertible_keys.",
         },
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[
             Prerequisite::OpenDocument,
@@ -459,6 +496,10 @@ pub(super) const ROWS: &[Capability] = &[
             "joined_columns_feed_rendered_styles",
             "join_file_columns_summary_and_undo_cross_the_ffi",
             "join_reports_failed_casts_keeps_ids_and_undoes_one_step",
+            "data_join_apply_matches_session_and_undoes",
+            "data_edits_refuse_locked_layers",
+            "column_add_and_join_steps_commit_revert_and_undo",
+            "path_arguments_refuse_remote_locations",
         ],
         bindings: Bindings {
             session: &["Session.join_table"],
@@ -489,15 +530,18 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Object {
-            doc: "Nothing; success or an error.",
+            doc: "The table written: {table, rows, geometry_column}.",
         },
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::FileOverwrite,
         prerequisites: &[Prerequisite::FileRead, Prerequisite::FileWrite],
         cancellable: false,
         undoable: false,
         owner: "#505",
-        tests: &[],
+        tests: &[
+            "data_database_import_and_query_match_carto_import_and_sql",
+            "path_arguments_refuse_remote_locations",
+        ],
         bindings: Bindings {
             session: &[],
             ffi: &[],
@@ -523,13 +567,16 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "One JSON object per row.",
         },
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::FileRead],
         cancellable: false,
         undoable: false,
         owner: "#505",
-        tests: &[],
+        tests: &[
+            "data_database_import_and_query_match_carto_import_and_sql",
+            "path_arguments_refuse_remote_locations",
+        ],
         bindings: Bindings {
             session: &[],
             ffi: &[],
@@ -587,13 +634,18 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "TablePage: columns, rows [{feature_id, cells}], total.",
         },
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::VectorLayer],
         cancellable: false,
         undoable: false,
         owner: "#505",
-        tests: &["table_pages_carry_typed_cells_and_zoom_undoes"],
+        tests: &[
+            "table_pages_carry_typed_cells_and_zoom_undoes",
+            "table_page_query_matches_session_and_bounds_pages",
+            "sql_escapes_are_refused_by_the_shared_guard",
+            "natural_earth_layers_describe_and_page_through_invoke_as_directly",
+        ],
         bindings: Bindings {
             session: &["Session.query_table"],
             ffi: &["Engine.query_table"],
@@ -612,13 +664,17 @@ pub(super) const ROWS: &[Capability] = &[
             arg("filter", ValueType::Sql, Unit::None, "The condition."),
         ],
         result: ValueType::String,
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::VectorLayer],
         cancellable: false,
         undoable: false,
         owner: "#505",
-        tests: &["attribute_table_reads_checks_and_zooms"],
+        tests: &[
+            "attribute_table_reads_checks_and_zooms",
+            "table_filter_check_matches_session",
+            "sql_escapes_are_refused_by_the_shared_guard",
+        ],
         bindings: Bindings {
             session: &["Session.check_table_filter"],
             ffi: &["Engine.check_table_filter"],
