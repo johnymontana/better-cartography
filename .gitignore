@@ -102,3 +102,7 @@ __pycache__/
 # ---------------------------------------------------------------- Agent worktrees (Claude Code)
 .claude/worktrees/
 .claude/cache/
+
+# ---------------------------------------------------------------- Offline model bundles (#503)
+# Weights are never committed; scripts/package-preview.py --model-bundle writes them under dist/.
+deps/preview/model-bundles/

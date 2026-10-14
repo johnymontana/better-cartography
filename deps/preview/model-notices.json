@@ -1,0 +1,20 @@
+{
+  "qwen3-4b-instruct-2507-4bit": {
+    "LICENSE": {
+      "source": "https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/raw/cdbee75f17c01a7cc42f958dc650907174af0554/LICENSE",
+      "sha256": "832dd9e00a68dd83b3c3fb9f5588dad7dcf337a0db50f7d9483f310cd292e92e"
+    },
+    "NOTICE": {
+      "sha256": "3be860f581c1c4374d30abc50256cfa8c3e8446b46d72e681d0ccb2322282536"
+    }
+  },
+  "qwen3-vl-4b-instruct-4bit": {
+    "LICENSE": {
+      "source": "https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/raw/cdbee75f17c01a7cc42f958dc650907174af0554/LICENSE",
+      "sha256": "832dd9e00a68dd83b3c3fb9f5588dad7dcf337a0db50f7d9483f310cd292e92e"
+    },
+    "NOTICE": {
+      "sha256": "df61e97cc35bea621a316d9564331c16e1e55107e20b39253e61d6f4882947ce"
+    }
+  }
+}

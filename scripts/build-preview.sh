@@ -42,3 +42,5 @@ manifest['rustc'] = subprocess.check_output(['rustc', '--version'], text=True).s
 (root / 'app/build/PreviewBuild.json').write_text(json.dumps(manifest, indent=2) + '\n')
 PY
 echo "Release app built from $BUILD_COMMIT; package with scripts/package-preview.py."
+echo "Offline model bundle (#503, Apache-2.0 catalog entries only; needs their verified weights in the"
+echo "app's model store): scripts/package-preview.py --model-bundle [--models-source DIR]"
