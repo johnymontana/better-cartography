@@ -46,3 +46,16 @@ tests**, against the candidate checkout and actual generated bindings. This
 checkout predates #588/#603/#613 integration; a fresh integrated merge-tree
 receipt remains required before merging. Actual 16 GB hardware is
 unavailable and remains an unmet qualification gate under #509.
+
+## Current-main integration gate
+
+Rebased head `aa6c8bdfa0897d6d0a4c19b7bc40245776a96a48` is on verified main
+`3485c85e99f126e2657312883f503b86a9429230`. Required format and strict Clippy
+passed; GPU-required workspace aggregate was **1,724 passed, zero failed, eight
+retained ignored**. Fresh debug engine bindings packaged successfully. The full
+current-main Xcode scheme passed **156 native tests +322 CartoAgent tests** in
+153.467 seconds while other build lanes were active. Independent peer reading
+review found no must-fix. Exact merge local CI remains the final merge gate.
+
+Native terrain/resource acceptance is retained under #639; this branch does not
+claim its production reservation hook or missing 16 GB qualification.
