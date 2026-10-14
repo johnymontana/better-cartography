@@ -477,7 +477,8 @@ fn tool_names_are_unique() {
 #[test]
 fn pending_rows_are_reported_by_owner() {
     const ADAPTER_OWNERS: &[&str] = &[
-        "#41", "#42", "#43", "#323", "#324", "#326", "#327", "#328", "#496", "#497", "#505", "#506",
+        "#41", "#42", "#43", "#323", "#324", "#326", "#327", "#328", "#496", "#497", "#502",
+        "#505", "#506",
     ];
     let counts = counts_by_state();
     assert_eq!(
@@ -628,7 +629,7 @@ fn session_methods_have_rows() {
     }
 }
 
-/// What app/Sources declares: type names, `Type.function` members (a
+/// What app/Sources and the CartoAgent package's sources declare: type names, `Type.function` members (a
 /// function belongs to the innermost type or extension it is nested in),
 /// the `#selector(Type.member` targets, the file names and, per file, the
 /// file's top-level types.
@@ -680,7 +681,14 @@ struct SwiftDeclarations {
 /// `//` comments, so that each `func` is attributed to the innermost type
 /// or extension around it.
 fn swift_declarations(text: &str) -> SwiftDeclarations {
-    const TYPE_KEYWORDS: &[&str] = &["class ", "struct ", "enum ", "protocol ", "extension "];
+    const TYPE_KEYWORDS: &[&str] = &[
+        "class ",
+        "struct ",
+        "enum ",
+        "protocol ",
+        "extension ",
+        "actor ",
+    ];
     let mut out = SwiftDeclarations::default();
     // (type name, brace depth inside its body)
     let mut stack: Vec<(String, usize)> = Vec::new();
@@ -763,19 +771,27 @@ private extension Outer {
     func third() {}
 }
 enum Loose { case a }
+@MainActor public actor Act {
+    func run() {}
+}
 func topLevel() {}
 "#;
     let d = swift_declarations(text);
-    assert_eq!(d.types, ["Outer", "Inner", "Outer", "Loose"]);
-    assert_eq!(d.top_types, ["Outer", "Loose"]);
+    assert_eq!(d.types, ["Outer", "Inner", "Outer", "Loose", "Act"]);
+    assert_eq!(d.top_types, ["Outer", "Loose", "Act"]);
     assert_eq!(
         d.members,
-        ["Outer.first", "Inner.nested", "Outer.second", "Outer.third"]
+        [
+            "Outer.first",
+            "Inner.nested",
+            "Outer.second",
+            "Outer.third",
+            "Act.run"
+        ]
     );
 }
 
 fn app_surface() -> AppSurface {
-    let sources = repo_dir().join("app/Sources");
     let mut surface = AppSurface {
         types: BTreeSet::new(),
         members: BTreeSet::new(),
@@ -783,7 +799,18 @@ fn app_surface() -> AppSurface {
         files: BTreeSet::new(),
         top_types: BTreeMap::new(),
     };
-    let mut stack = vec![sources.clone()];
+    // The package's types (CartoAgent.ModelManagement) are keyed "CartoAgent/...".
+    for (root, prefix) in [
+        ("app/Sources", ""),
+        ("app/Packages/CartoAgent/Sources", "CartoAgent/"),
+    ] {
+        surface_of(&repo_dir().join(root), prefix, &mut surface);
+    }
+    surface
+}
+
+fn surface_of(sources: &Path, prefix: &str, surface: &mut AppSurface) {
+    let mut stack = vec![sources.to_path_buf()];
     while let Some(d) = stack.pop() {
         for entry in
             std::fs::read_dir(&d).unwrap_or_else(|e| panic!("cannot read {}: {e}", d.display()))
@@ -805,15 +832,16 @@ fn app_surface() -> AppSurface {
             surface.types.extend(declarations.types);
             surface.members.extend(declarations.members);
             let relative = path
-                .strip_prefix(&sources)
-                .expect("under app/Sources")
+                .strip_prefix(sources)
+                .expect("under the sources root")
                 .to_string_lossy()
                 .replace('\\', "/");
-            surface.top_types.insert(relative, declarations.top_types);
+            surface
+                .top_types
+                .insert(format!("{prefix}{relative}"), declarations.top_types);
             surface.selectors.extend(menu_selectors(&text));
         }
     }
-    surface
 }
 
 #[test]

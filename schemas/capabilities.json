@@ -4329,27 +4329,29 @@
       "version": 1,
       "domain": "model",
       "kind": "inspect",
-      "summary": "The local model catalog: pinned repos, commits, sizes, licences and install state.",
+      "summary": "The local model catalog: pinned repos, commits, per-file SHA-256, sizes, licences and install state. Swift-hosted; #502 routes Model-domain tools to CartoAgent.ModelManagement.",
       "arguments": [],
       "result": {
         "type": "object",
-        "shape": "Catalog entries."
+        "shape": "One ModelManagement.CatalogStatus per entry: the ModelCatalog.Entry and its InstallState (missing, installing with bytes, installed_unverified, verified with the InstallRecord)."
       },
       "availability": {
         "state": "pending-adapter",
-        "owner": "#42"
+        "owner": "#502"
       },
       "effect": "inspect",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
-      "owner": "#42",
+      "owner": "#502",
       "tests": [],
       "bindings": {
         "session": [],
         "ffi": [],
         "cli": [],
-        "native": []
+        "native": [
+          "ModelManagement.list"
+        ]
       }
     },
     {
@@ -4357,53 +4359,44 @@
       "version": 1,
       "domain": "model",
       "kind": "inspect",
-      "summary": "Reserved for #42: the model the agent uses for each role (text, vision) and the capability-aware profile chosen for it.",
+      "summary": "The selected model profile: one record pairing the text and vision models, each pinned to a catalog commit or the system model. Swift-hosted; #502 routes Model-domain tools to CartoAgent.ModelManagement.",
       "arguments": [],
       "result": {
         "type": "object",
-        "shape": "Per role: the model reference (kind, repo, pinned revision) and the profile name."
+        "shape": "A ModelProfile: id, name, text and vision references (kind, repo, revision), recommended and evidence."
       },
       "availability": {
         "state": "pending-adapter",
-        "owner": "#42"
+        "owner": "#502"
       },
       "effect": "inspect",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
-      "owner": "#42",
+      "owner": "#502",
       "tests": [],
       "bindings": {
         "session": [],
         "ffi": [],
         "cli": [],
-        "native": []
+        "native": [
+          "ModelManagement.profile"
+        ]
       }
     },
     {
       "id": "model.profile.set",
-      "version": 1,
+      "version": 2,
       "domain": "model",
       "kind": "action",
-      "summary": "Reserved for #42: choose the installed model the agent uses for a role; an app setting, not a document edit.",
+      "summary": "Select a catalog profile (a text/vision pairing); every model it names must be installed and verified. An app setting, not a document edit. Swift-hosted; #502 routes Model-domain tools to CartoAgent.ModelManagement.",
       "arguments": [
         {
-          "name": "role",
-          "type": "enum",
-          "values": [
-            "text",
-            "vision"
-          ],
-          "unit": "none",
-          "required": true,
-          "doc": "The role to set."
-        },
-        {
-          "name": "repo",
+          "name": "profile_id",
           "type": "string",
           "unit": "none",
           "required": true,
-          "doc": "An installed catalog repo, or apple.system.default for the system model."
+          "doc": "A catalog profile id, such as qwen3-4b-pair."
         }
       ],
       "result": {
@@ -4412,19 +4405,21 @@
       },
       "availability": {
         "state": "pending-adapter",
-        "owner": "#42"
+        "owner": "#502"
       },
       "effect": "settings_change",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
-      "owner": "#42",
+      "owner": "#502",
       "tests": [],
       "bindings": {
         "session": [],
         "ffi": [],
         "cli": [],
-        "native": []
+        "native": [
+          "ModelManagement.setProfile"
+        ]
       }
     },
     {
@@ -4432,27 +4427,29 @@
       "version": 1,
       "domain": "model",
       "kind": "inspect",
-      "summary": "Reserved for #41: the local providers (the system model, MLX text and vision) with their availability, unavailable reason and declared and measured capabilities.",
+      "summary": "The local providers of the selected profile (the system model, MLX text and vision) with their availability, unavailable reason and declared and measured capabilities. Swift-hosted; #502 routes Model-domain tools to CartoAgent.ModelManagement.",
       "arguments": [],
       "result": {
         "type": "object",
-        "shape": "One entry per provider: identity, role, availability and CapabilityReport, as #41's CartoAgent package defines them."
+        "shape": "One ModelManagement.ProviderStatus per role: role, ModelIdentity, ProviderAvailability and CapabilityReport, as #41's CartoAgent package defines them."
       },
       "availability": {
         "state": "pending-adapter",
-        "owner": "#41"
+        "owner": "#502"
       },
       "effect": "inspect",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
-      "owner": "#41",
+      "owner": "#502",
       "tests": [],
       "bindings": {
         "session": [],
         "ffi": [],
         "cli": [],
-        "native": []
+        "native": [
+          "ModelManagement.providers"
+        ]
       }
     },
     {
@@ -4460,7 +4457,7 @@
       "version": 1,
       "domain": "model",
       "kind": "job",
-      "summary": "Download and verify a catalog model's weights into the local store, after the user agrees.",
+      "summary": "Download a catalog model from Hugging Face at its pinned commit, verify every file's SHA-256 and install it atomically, after the user agrees to its size and source. A Swift-side install job (InstallHandle events), not a #497 engine job.",
       "arguments": [
         {
           "name": "repo",
@@ -4472,11 +4469,10 @@
       ],
       "result": {
         "type": "object",
-        "shape": "The installed snapshot."
+        "shape": "The InstallRecord written after the snapshot went live (repo, commit, entry_id, verified files, source, stage timings)."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#42"
+        "state": "host-only"
       },
       "effect": "download",
       "prerequisites": [
@@ -4491,7 +4487,95 @@
         "session": [],
         "ffi": [],
         "cli": [],
-        "native": []
+        "native": [
+          "ModelManagement.install",
+          "ModelInstaller.install"
+        ]
+      }
+    },
+    {
+      "id": "model.weights.cancel",
+      "version": 1,
+      "domain": "model",
+      "kind": "action",
+      "summary": "Cancel a running model install; staged bytes are kept for a resume and nothing installed changes.",
+      "arguments": [
+        {
+          "name": "install_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The InstallHandle id of the running install."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Nothing; the install's own events end with cancelled (partial bytes kept)."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "settings_change",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#42",
+      "tests": [],
+      "bindings": {
+        "session": [],
+        "ffi": [],
+        "cli": [],
+        "native": [
+          "ModelManagement.cancel"
+        ]
+      }
+    },
+    {
+      "id": "model.weights.import",
+      "version": 1,
+      "domain": "model",
+      "kind": "job",
+      "summary": "Install a catalog model from an offline bundle directory the user chose; the bundle's manifest must equal the catalog and every copied file is hashed. A Swift-side install job, not a #497 engine job.",
+      "arguments": [
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "The bundle directory (model-bundle.json at its root)."
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The catalog repo to install from it."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "The InstallRecord, with source offline_bundle."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "file_read",
+        "user_consent"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#42",
+      "tests": [],
+      "bindings": {
+        "session": [],
+        "ffi": [],
+        "cli": [],
+        "native": [
+          "ModelManagement.importBundle",
+          "OfflineBundleImporter"
+        ]
       }
     },
     {
@@ -4499,7 +4583,7 @@
       "version": 1,
       "domain": "model",
       "kind": "action",
-      "summary": "Delete an installed model's weights from the local store, after the user agrees.",
+      "summary": "Delete an installed model's snapshot and record, after the user agrees to the bytes reclaimed and whether the active profile uses it; an active model is unloaded first and the profile is left in place.",
       "arguments": [
         {
           "name": "repo",
@@ -4511,11 +4595,10 @@
       ],
       "result": {
         "type": "object",
-        "shape": "Nothing; success or an error."
+        "shape": "Nothing; success or an error. The DeleteConsent it needs comes from ModelManagement.deletionImpact."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#42"
+        "state": "host-only"
       },
       "effect": "file_overwrite",
       "prerequisites": [
@@ -4529,7 +4612,9 @@
         "session": [],
         "ffi": [],
         "cli": [],
-        "native": []
+        "native": [
+          "ModelManagement.remove"
+        ]
       }
     },
     {
@@ -4537,7 +4622,7 @@
       "version": 1,
       "domain": "model",
       "kind": "job",
-      "summary": "Verify an installed model's files against the catalog hashes.",
+      "summary": "Re-hash an installed model's files against the catalog; writes or withdraws its install record and never deletes files. Swift-hosted; #502 routes Model-domain tools to CartoAgent.ModelManagement.",
       "arguments": [
         {
           "name": "repo",
@@ -4549,23 +4634,25 @@
       ],
       "result": {
         "type": "object",
-        "shape": "Per-file results."
+        "shape": "A ModelManagement.VerificationReport: entry_id, commit, per-file path, ok and actual SHA-256, duration, and the record when every file verified."
       },
       "availability": {
         "state": "pending-adapter",
-        "owner": "#42"
+        "owner": "#502"
       },
       "effect": "inspect",
       "prerequisites": [],
       "cancellable": true,
       "undoable": false,
-      "owner": "#42",
+      "owner": "#502",
       "tests": [],
       "bindings": {
         "session": [],
         "ffi": [],
         "cli": [],
-        "native": []
+        "native": [
+          "ModelManagement.verify"
+        ]
       }
     },
     {
