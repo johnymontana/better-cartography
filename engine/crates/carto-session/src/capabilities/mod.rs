@@ -800,9 +800,44 @@ pub fn document() -> ManifestDocument {
     }
 }
 
-/// The manifest as JSON.
+/// Immutable process-wide metadata, independent of documents, providers and policy.
+/// Keep owned return values separate: callers may filter/change their JSON without
+/// changing another document's view of the compiled manifest.
+struct ManifestCache {
+    value: OnceLock<serde_json::Value>,
+    text: OnceLock<String>,
+}
+
+impl ManifestCache {
+    const fn new() -> Self {
+        Self {
+            value: OnceLock::new(),
+            text: OnceLock::new(),
+        }
+    }
+
+    fn value(&self) -> &serde_json::Value {
+        self.value
+            .get_or_init(|| serde_json::to_value(document()).expect("the manifest serializes"))
+    }
+
+    fn text(&self) -> &str {
+        self.text
+            .get_or_init(|| serde_json::to_string(self.value()).expect("the manifest serializes"))
+    }
+}
+
+static MANIFEST_CACHE: ManifestCache = ManifestCache::new();
+
+/// The manifest as owned JSON; mutation cannot affect the cached production value.
 pub fn to_json() -> serde_json::Value {
-    serde_json::to_value(document()).expect("the manifest serializes")
+    MANIFEST_CACHE.value().clone()
+}
+
+/// The compiled immutable manifest's JSON text, built once and reused across FFI
+/// and CLI readers. A new engine binary gets a new cache; no disk/runtime state is cached.
+pub fn to_json_text() -> &'static str {
+    MANIFEST_CACHE.text()
 }
 
 /// `schemas/capabilities.json`: pretty JSON and a final newline, as

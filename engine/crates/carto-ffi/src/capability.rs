@@ -14,14 +14,14 @@ impl Engine {
     /// `schemas/capabilities.json`: every operation with its availability,
     /// effect, arguments and bindings.
     pub fn capabilities_json(&self) -> String {
-        capabilities::to_json().to_string()
+        capabilities::to_json_text().to_owned()
     }
 
     /// One row and its arguments' JSON Schema, as
     /// `{"capability": …, "argument_schema": …}`; fails for an unknown id.
     pub fn describe_capability(&self, id: String) -> Result<String, EngineError> {
-        registry::describe(&id)
-            .map(|d| d.to_string())
+        registry::describe_json(&id)
+            .map(str::to_owned)
             .ok_or_else(|| EngineError::Failed(format!("no operation has the id {id:?}")))
     }
 
@@ -181,6 +181,57 @@ mod tests {
 
     fn outcome(text: &str) -> Value {
         serde_json::from_str(text).unwrap_or_else(|e| panic!("{text}: {e}"))
+    }
+
+    #[test]
+    fn metadata_cache_ffi_reads_are_exact_owned_and_independent_across_documents() {
+        let manifest = carto_session::capabilities::to_json_text().to_string();
+        let description = carto_session::capabilities::registry::describe_json("layer.style.set")
+            .unwrap()
+            .to_string();
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let manifest = manifest.clone();
+                let description = description.clone();
+                std::thread::spawn(move || {
+                    let engine = Engine::new();
+                    for _ in 0..100 {
+                        assert_eq!(engine.capabilities_json(), manifest);
+                        assert_eq!(
+                            engine
+                                .describe_capability("layer.style.set".into())
+                                .unwrap(),
+                            description
+                        );
+                    }
+                    let mut owned = outcome(
+                        &engine
+                            .describe_capability("layer.style.set".into())
+                            .unwrap(),
+                    );
+                    owned["argument_schema"]["$defs"] = Value::Null;
+                    owned["capability"]["id"] = json!("custom.reader.id");
+                    assert_eq!(
+                        engine
+                            .describe_capability("layer.style.set".into())
+                            .unwrap(),
+                        description
+                    );
+                    assert_eq!(engine.capabilities_json(), manifest);
+                    assert!(
+                        engine
+                            .describe_capability("unknown.metadata.id".into())
+                            .is_err()
+                    );
+                    engine.document_id()
+                })
+            })
+            .collect();
+        let documents: std::collections::BTreeSet<_> = threads
+            .into_iter()
+            .map(|thread| thread.join().unwrap())
+            .collect();
+        assert_eq!(documents.len(), 8);
     }
 
     #[test]
