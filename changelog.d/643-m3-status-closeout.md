@@ -1,1 +1,1 @@
-- Record M3 rounds10–11 exact local CI/merge-tree receipts, accepted native evidence, owner rulings and retained qualification gates (#643).
+- Record M3 rounds 10–11 exact local CI/merge-tree receipts, accepted native evidence, owner rulings and retained qualification gates (#643).

@@ -645,19 +645,19 @@ click-through matrices and owner #50 acceptance remain open.
 
 This entry supersedes the prior in-flight rows for the merged issues. Main
 `3485c85e99f126e2657312883f503b86a9429230` is clean; its tree
-`f78d0533f1086d2ec3ca53bfa7a5a89bd69f1646` exactly equals the tested round11
+`f78d0533f1086d2ec3ca53bfa7a5a89bd69f1646` exactly equals the tested round 11
 train. [Full heads, bases and ordered merge receipts](m3/643-rounds-10-11-receipts.json)
 retain both rounds.
 
 | Round | PRs in merge order | Tested merge / base / final tree | Tests passed |
 |---|---|---|---|
-|10| #625, #626, #627, #631 | `cf0dbb96` / `0c50f64a` / `5861442a7eaf61007cb2c072b7eb36af6bbe7375` |1705 engine,156 native,290 Agent|
-|11| #632, #634, #635, #638, #640 | `ebd5ecaf` / `d8cd9315` / `f78d0533f1086d2ec3ca53bfa7a5a89bd69f1646` |1721 engine,156 native,312 Agent|
+| 10 | #625, #626, #627, #631 | `cf0dbb96` / `0c50f64a` / `5861442a7eaf61007cb2c072b7eb36af6bbe7375` |1,705 engine, 156 native, 290 Agent|
+| 11 | #632, #634, #635, #638, #640 | `ebd5ecaf` / `d8cd9315` / `f78d0533f1086d2ec3ca53bfa7a5a89bd69f1646` |1,721 engine, 156 native, 312 Agent|
 
 Both trains passed GPU-required engine tests (six retained skips plus doctests),
 formatting, strict Clippy, schema/manifest and infrastructure checks, benchmark
 budgets, app build/tests and CLI renders/exports. Their exclusive original-main
-scene gates passed: round10 −0.4%, −0.3%, −0.1%, +0.9%; round11 +0.1%, +0.4%,
+scene gates passed: round 10 −0.4%, −0.3%, −0.1%, +0.9%; round 11 +0.1%, +0.4%,
 +0.4%, −0.4%, each below the +10% limit. Immutable build snapshots were published
 only after both jobs passed. Each train merged in the recorded order and its
 final main tree was verified against the receipt.
@@ -676,7 +676,7 @@ final main tree was verified against the receipt.
   all seven variants, SQL/gradient/outline fields, manual overrides and assets.
   #327 still retains its other style/label follow-ups.
 - #628 shared engine adapters are merged and closed. Current manifest has
-  **212 operations:157 implemented,26 pending-adapter,22 host-only,7 unavailable**.
+  **212 operations: 157 implemented, 26 pending-adapter, 22 host-only, 7 unavailable**.
   This is dispatch coverage; native host integration remains #629/#326.
 - #562 thermal policy and stale-notification protection are merged and closed.
   #325 stays open for actual production terrain/preview reservations under #639.
@@ -692,9 +692,9 @@ downloads, and the Tetons AOI/CRS/scale baseline with public-domain USGS GNIS/NH
 substitution. Those approvals persist. Natural Earth was not used for Tetons
 vectors. Baseline approval does not attest cartographic or real-agent acceptance.
 
-**Actual16GB Apple Silicon qualification remains UNMET:** the owner confirmed
+**Actual 16 GB Apple Silicon qualification remains UNMET:** the owner confirmed
 no such machine is available and directed all other implementation, testing and
-merging to continue. A policy profile on this64GiB M3 Max is not a16GB measurement.
+merging to continue. A policy profile on this 64 GiB M3 Max is not a 16 GB measurement.
 #509, #511 three real ≥95% corpus runs, #510 integrity suites, #46/#47 human
 review and owner #50 acceptance remain open.
 
