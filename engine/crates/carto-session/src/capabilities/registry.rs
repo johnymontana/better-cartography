@@ -286,6 +286,8 @@ fn schema_file(file: &str) -> Option<Value> {
         "preset.schema.json" => schema::preset(),
         "terrain.schema.json" => schema::terrain(),
         "terrain-preset.schema.json" => schema::terrain_preset(),
+        "eval-task.schema.json" => schema::eval_task(),
+        "eval-fixture.schema.json" => schema::eval_fixture(),
         "capabilities.schema.json" => {
             return serde_json::from_str(&super::schema_file_contents()).ok();
         }

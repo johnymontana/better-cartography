@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FixtureRecipe",
+  "description": "How to generate a fixture package: `evals/fixtures/<id>.fixture.yaml`.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "description": "1: `EVAL_TASK_SCHEMA_VERSION` of this build.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "id": {
+      "description": "What tasks name in `fixture`.",
+      "type": "string"
+    },
+    "package": {
+      "description": "The generated package, relative to `evals/`: `fixtures/<id>.bcarto`.",
+      "type": "string"
+    },
+    "steps": {
+      "description": "Run in order on a new session; the first is `new`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RecipeStep"
+      }
+    },
+    "project_sha256": {
+      "description": "The recorded hash of the generated package's `project.json` without\nits identity fields (lower-case hex SHA-256); `carto eval fixture\n--check` fails when a regeneration differs.",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "package",
+    "steps",
+    "project_sha256"
+  ],
+  "$defs": {
+    "RecipeStep": {
+      "description": "One step of a fixture recipe.",
+      "oneOf": [
+        {
+          "description": "Start the project: its name, and its map CRS (`EPSG:3857` when left\nout).",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "crs": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "op": {
+              "type": "string",
+              "const": "new"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "name"
+          ]
+        },
+        {
+          "description": "Import a file, relative to the repository root.",
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "op": {
+              "type": "string",
+              "const": "import"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "path"
+          ]
+        },
+        {
+          "description": "Run an `implemented` manifest operation.",
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "type": "string"
+            },
+            "arguments": {
+              "default": null
+            },
+            "op": {
+              "type": "string",
+              "const": "invoke"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "operation_id"
+          ]
+        }
+      ]
+    }
+  }
+}

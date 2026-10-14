@@ -35,6 +35,7 @@ mod asset;
 pub(crate) mod conformance;
 mod data;
 mod document;
+mod eval;
 mod export;
 #[cfg(test)]
 pub(crate) mod fake;
@@ -470,6 +471,7 @@ pub fn manifest() -> &'static [Capability] {
             asset::ROWS,
             data::ROWS,
             document::ROWS,
+            eval::ROWS,
             export::ROWS,
             host::ROWS,
             label::ROWS,

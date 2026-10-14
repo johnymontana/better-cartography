@@ -11,6 +11,8 @@ the same definitions the engine uses:
 | `preset.schema.json` | a style preset file, `engine/crates/carto-core/assets/presets/*.json` |
 | `capabilities.json` | the capability manifest (#321, [ADR 0012](../docs/adr/0012-capability-registry-and-operation-contract.md)): every app operation with its stable id, arguments, units, availability, effect class and bindings |
 | `capabilities.schema.json` | the shape of `capabilities.json` |
+| `eval-task.schema.json` | an agent eval task, `evals/tasks/*.yaml` (#498; walk-through in [`evals/README.md`](../evals/README.md)) |
+| `eval-fixture.schema.json` | an eval fixture recipe, `evals/fixtures/*.fixture.yaml`, which `carto eval fixture` turns into a package (#498) |
 
 Do not edit them by hand. After changing a type they are derived from, run
 

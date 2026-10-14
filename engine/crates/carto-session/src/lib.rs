@@ -9844,3 +9844,5 @@ impl Drop for Session {
         self.close_jobs();
     }
 }
+
+pub mod eval;

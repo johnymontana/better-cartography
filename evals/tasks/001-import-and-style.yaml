@@ -1,10 +1,51 @@
+# Import a vector file and style it with a data-driven ramp.
+#
+# Schema: schemas/eval-task.schema.json (evals/README.md walks through it).
+# Check with: cd engine && cargo run -p carto-cli -- eval validate
+#
+# The assertions use implemented inspections only. Two more return when
+# their operations ship, and are not invented before:
+# - the style assertion (rule 0's fill colour is SQL) needs the style.simple.get
+#   inspection, pending on #327;
+# - the image assertion (a 1200 x 800 render scored by dssim against
+#   golden/001.png within 0.02) needs render.png.render, pending on #506,
+#   and the golden image and its recipe, which #174 owns.
+schema_version: 1
 id: 001-import-and-style
-prompt: "Import the countries file and colour countries by population with a light-to-dark blue ramp."
-fixture: fixtures/empty.bcarto
+title: Import the countries file and colour it by population with a blue ramp
+domain: style
+fixture: empty
 inputs:
-  - testdata/natural-earth/ne_110m_admin_0_countries.geojson
-assertions:
-  - layers.count == 1
-  - layers[0].kind == "vector"
-  - style(layers[0]).rules[0].symbol.layers[0].color is sql
-  - render(1200, 800) perceptually matches golden/001.png within 0.02
+  - path: testdata/natural-earth/ne_110m_admin_0_countries.geojson
+    sha256: "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
+preconditions:
+  - assert: engine
+    operation_id: layer.tree.list
+    pointer: ""
+    expect:
+      count:
+        count: 0
+turns:
+  - turn: prompt
+    text: Import the countries file and colour countries by population with a light-to-dark blue ramp.
+expected:
+  outcome: completed
+  assertions:
+    - assert: engine
+      operation_id: layer.tree.list
+      pointer: ""
+      expect:
+        count:
+          count: 1
+    - assert: engine
+      operation_id: layer.tree.list
+      pointer: /0/kind
+      expect:
+        equals:
+          value: vector
+budgets:
+  wall_seconds: 120
+  tool_calls: 20
+provenance:
+  established_by: conformance
+  reference: layer_tree_list_matches_session

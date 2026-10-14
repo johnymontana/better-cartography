@@ -42,16 +42,28 @@ pub fn terrain_preset() -> Schema {
     root::<crate::terrain::TerrainPreset>()
 }
 
+/// An agent eval task, `evals/tasks/*.yaml` (#498).
+pub fn eval_task() -> Schema {
+    root::<crate::eval::EvalTask>()
+}
+
+/// An eval fixture recipe, `evals/fixtures/*.fixture.yaml` (#498).
+pub fn eval_fixture() -> Schema {
+    root::<crate::eval::FixtureRecipe>()
+}
+
 /// Generates one schema.
 pub type Generate = fn() -> Schema;
 
 /// Each schema file under `schemas/` and what generates it.
-pub const FILES: [(&str, Generate); 5] = [
+pub const FILES: [(&str, Generate); 7] = [
     ("project.schema.json", project),
     ("style.schema.json", style),
     ("preset.schema.json", preset),
     ("terrain.schema.json", terrain),
     ("terrain-preset.schema.json", terrain_preset),
+    ("eval-task.schema.json", eval_task),
+    ("eval-fixture.schema.json", eval_fixture),
 ];
 
 /// A schema as it is written to its file: pretty-printed, with a final

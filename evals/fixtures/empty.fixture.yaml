@@ -1,0 +1,15 @@
+# The empty project most tasks start from: no layers, Web Mercator.
+#
+# The package evals/fixtures/empty.bcarto is generated, never committed:
+#   cd engine && cargo run -p carto-cli -- eval fixture empty
+# project_sha256 is what that prints: the SHA-256 of the package's
+# project.json without its identity fields (evals/README.md). CI checks it
+# with: cargo run -p carto-cli -- eval fixture --check
+schema_version: 1
+id: empty
+package: fixtures/empty.bcarto
+steps:
+  - op: new
+    name: Empty
+    crs: "EPSG:3857"
+project_sha256: "eb549630c4dbd92b186c03573ae934999fb2ddde7bae44733c1eb6ee7b0b46a4"

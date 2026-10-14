@@ -66,6 +66,9 @@ testdata/downloads/
 *.duckdb.wal
 *.duckdb.tmp/
 **/*.bcarto/cache/
+# Eval fixture packages: generated from evals/fixtures/*.fixture.yaml by
+# carto eval fixture (#498); the recipe and its recorded hash are committed.
+evals/fixtures/*.bcarto/
 
 # ---------------------------------------------------------------- Models and ML artifacts (ml/)
 models/

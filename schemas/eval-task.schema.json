@@ -1,0 +1,628 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EvalTask",
+  "description": "One eval task: `evals/tasks/<id>.yaml`.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "description": "1: `EVAL_TASK_SCHEMA_VERSION` of this build.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "id": {
+      "description": "The task's id, e.g. `001-import-and-style`: its file name without\n`.yaml`.",
+      "type": "string"
+    },
+    "title": {
+      "description": "One line saying what the task exercises.",
+      "type": "string"
+    },
+    "domain": {
+      "description": "The manifest domain the task is about (an operation id's first\nsegment): `layer`, `style`, `terrain`, …",
+      "type": "string"
+    },
+    "fixture": {
+      "description": "The fixture recipe id: the run starts from the package\n`evals/fixtures/<fixture>.fixture.yaml` generates.",
+      "type": "string"
+    },
+    "inputs": {
+      "description": "Files the task reads, each pinned by checksum.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Input"
+      },
+      "default": []
+    },
+    "preconditions": {
+      "description": "Assertions that must hold on the fixture before the first turn.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Assertion"
+      },
+      "default": []
+    },
+    "turns": {
+      "description": "What the user does, in order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Turn"
+      }
+    },
+    "expected": {
+      "description": "How the run must end, and what must hold afterwards.",
+      "$ref": "#/$defs/Expected"
+    },
+    "budgets": {
+      "$ref": "#/$defs/Budgets"
+    },
+    "provenance": {
+      "description": "Where the expected values come from.",
+      "$ref": "#/$defs/Provenance"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "title",
+    "domain",
+    "fixture",
+    "turns",
+    "expected",
+    "budgets",
+    "provenance"
+  ],
+  "$defs": {
+    "Input": {
+      "description": "An input file of a task.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Relative to the repository root, e.g.\n`testdata/natural-earth/ne_110m_admin_0_countries.geojson`.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "The file's SHA-256, lower-case hex.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ]
+    },
+    "Assertion": {
+      "description": "What must hold. Never code: an inspection id, a pointer and an expected\nvalue; a file; or an image and a metric.",
+      "oneOf": [
+        {
+          "description": "Engine state: run the inspection `operation_id` with `arguments` on\nthe saved package and compare the value at `pointer` in its\n`success` result.",
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "description": "An `implemented` inspection of the capability manifest.",
+              "type": "string"
+            },
+            "arguments": {
+              "description": "The inspection's arguments; `null` or left out is `{}`.",
+              "default": null
+            },
+            "pointer": {
+              "description": "A JSON pointer (RFC 6901) into the `success` result; `\"\"` is the\nwhole result.",
+              "type": "string"
+            },
+            "expect": {
+              "$ref": "#/$defs/Expectation"
+            },
+            "assert": {
+              "type": "string",
+              "const": "engine"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "assert",
+            "operation_id",
+            "pointer",
+            "expect"
+          ]
+        },
+        {
+          "description": "A file the run wrote, relative to the run's output directory.",
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "exists": {
+              "description": "`false` asserts that the file is absent.",
+              "type": "boolean",
+              "default": true
+            },
+            "sha256": {
+              "description": "The file's SHA-256, lower-case hex.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "min_bytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0,
+              "default": null
+            },
+            "assert": {
+              "type": "string",
+              "const": "file"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "assert",
+            "path"
+          ]
+        },
+        {
+          "description": "A rendering: run the inspection `operation_id` (`render.png.render`\nonce it is implemented) and score its image against `reference`.",
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "type": "string"
+            },
+            "arguments": true,
+            "reference": {
+              "description": "The reference PNG, relative to `evals/`.",
+              "type": "string"
+            },
+            "metric": {
+              "$ref": "#/$defs/ImageMetric"
+            },
+            "threshold": {
+              "description": "Pass when the score is at most this; in (0, 1].",
+              "type": "number",
+              "format": "double"
+            },
+            "assert": {
+              "type": "string",
+              "const": "image"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "assert",
+            "operation_id",
+            "arguments",
+            "reference",
+            "metric",
+            "threshold"
+          ]
+        }
+      ]
+    },
+    "Expectation": {
+      "description": "The expected value at an engine assertion's pointer.",
+      "oneOf": [
+        {
+          "description": "Equal JSON.",
+          "type": "object",
+          "properties": {
+            "equals": {
+              "type": "object",
+              "properties": {
+                "value": true
+              },
+              "additionalProperties": false,
+              "required": [
+                "value"
+              ]
+            }
+          },
+          "required": [
+            "equals"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "An array of this length (or an object with this many fields).",
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "object",
+              "properties": {
+                "count": {
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "count"
+              ]
+            }
+          },
+          "required": [
+            "count"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Whether the pointer resolves at all.",
+          "type": "object",
+          "properties": {
+            "exists": {
+              "type": "object",
+              "properties": {
+                "exists": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "exists"
+              ]
+            }
+          },
+          "required": [
+            "exists"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A string containing `text`.",
+          "type": "object",
+          "properties": {
+            "contains": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "text"
+              ]
+            }
+          },
+          "required": [
+            "contains"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ImageMetric": {
+      "description": "How an image assertion is scored.",
+      "oneOf": [
+        {
+          "description": "`carto_testkit::golden::dssim` over unpremultiplied RGBA8 at the\nreference's size: 0 for identical images. The golden-image\nconvention (`carto_testkit::golden::THRESHOLD`) is 0.02.",
+          "type": "string",
+          "const": "dssim"
+        }
+      ]
+    },
+    "Turn": {
+      "description": "One scripted step of the user's side of a run, in order.",
+      "oneOf": [
+        {
+          "description": "The user's message to the agent.",
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "turn": {
+              "type": "string",
+              "const": "prompt"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "turn",
+            "text"
+          ]
+        },
+        {
+          "description": "The app's selection and view change, pushed into the session as the\nhost context (#323) before the next prompt.",
+          "type": "object",
+          "properties": {
+            "context": {
+              "$ref": "#/$defs/HostContextRecord"
+            },
+            "turn": {
+              "type": "string",
+              "const": "host_context"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "turn",
+            "context"
+          ]
+        },
+        {
+          "description": "The user changes the document through the app's own controls\nbetween model turns: applied by the harness through `invoke` with\nchange origin `manual`.",
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "type": "string"
+            },
+            "arguments": true,
+            "turn": {
+              "type": "string",
+              "const": "manual"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "turn",
+            "operation_id",
+            "arguments"
+          ]
+        },
+        {
+          "description": "The user's answer to an approval prompt (#322): it answers the first\n`needs_approval` outcome whose `scope` is this operation id (and\nwhose arguments contain `arguments_subset`, when given).",
+          "type": "object",
+          "properties": {
+            "scope": {
+              "description": "The operation id of the `needs_approval` outcome.",
+              "type": "string"
+            },
+            "answer": {
+              "$ref": "#/$defs/ApprovalAnswer"
+            },
+            "arguments_subset": {
+              "description": "Arguments the approved call must carry (a JSON object whose\nfields all appear, with equal values, in the call's arguments);\n`null` matches any.",
+              "default": null
+            },
+            "turn": {
+              "type": "string",
+              "const": "approval"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "turn",
+            "scope",
+            "answer"
+          ]
+        }
+      ]
+    },
+    "HostContextRecord": {
+      "description": "A host context (#323's `HostContext`) as a task scripts it. The runner\nfills `document_id` and `revision` from the open session when they are\nleft out (a fixture's document id is new each time it is generated), and\npushes the result with `Session::set_host_context`; the other fields\nserialize exactly as #323's do.",
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "revision": {
+          "description": "The project revision the host read its state at.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "default": null
+        },
+        "selected_layer_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "selected_feature_ids": {
+          "description": "`[layer_id, feature_id]` pairs.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "int64"
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "default": []
+        },
+        "selected_label_ids": {
+          "description": "`[layer_id, feature_id]` pairs of the labels' features.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer",
+                "format": "int64"
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "default": []
+        },
+        "view_extent": {
+          "description": "In map CRS units.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bbox"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "canvas_size": {
+          "description": "`[width, height]` in points.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "Bbox": {
+      "description": "Axis-aligned bounding box in the units of whatever CRS it belongs to.",
+      "type": "object",
+      "properties": {
+        "min_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_y": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "min_x",
+        "min_y",
+        "max_x",
+        "max_y"
+      ]
+    },
+    "ApprovalAnswer": {
+      "description": "A scripted answer to an approval prompt.",
+      "type": "string",
+      "enum": [
+        "approve",
+        "deny"
+      ]
+    },
+    "Expected": {
+      "description": "How a run must end and what must hold afterwards.",
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/ExpectedOutcome"
+        },
+        "assertions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Assertion"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "assertions"
+      ]
+    },
+    "ExpectedOutcome": {
+      "description": "The runner's terminal outcome kind (#329). `refused` and `unavailable`\ntasks never count as successes in a pass rate.",
+      "type": "string",
+      "enum": [
+        "completed",
+        "clarification",
+        "proposal",
+        "refused",
+        "unavailable"
+      ]
+    },
+    "Budgets": {
+      "description": "A run's limits.",
+      "type": "object",
+      "properties": {
+        "wall_seconds": {
+          "description": "Wall-clock seconds, positive.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "tool_calls": {
+          "description": "Tool calls, positive.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "repairs": {
+          "description": "Argument repairs the runner may make; unlimited when left out.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "wall_seconds",
+        "tool_calls"
+      ]
+    },
+    "Provenance": {
+      "description": "Where a task's expected values were established: deterministic\nevidence, never a model's own output.",
+      "type": "object",
+      "properties": {
+        "established_by": {
+          "$ref": "#/$defs/ProvenanceKind"
+        },
+        "reference": {
+          "description": "The conformance test's name, or the docs path of the CLI recipe.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "established_by",
+        "reference"
+      ]
+    },
+    "ProvenanceKind": {
+      "oneOf": [
+        {
+          "description": "A conformance test of the capability registry.",
+          "type": "string",
+          "const": "conformance"
+        },
+        {
+          "description": "A recorded `carto` command line recipe.",
+          "type": "string",
+          "const": "cli_recipe"
+        }
+      ]
+    }
+  }
+}
