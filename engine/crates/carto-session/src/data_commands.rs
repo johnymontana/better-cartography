@@ -61,6 +61,13 @@ impl DataLink {
         db.as_ref().map(Database::id)
     }
 
+    /// Acquire before a final commit permit. The caller moves only already
+    /// prepared connections through this slot, returning displaced owners for
+    /// destruction after the permit. Acquisition never waits under cancellation.
+    pub(crate) fn publication_slot(&self) -> std::sync::MutexGuard<'_, Option<Database>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Link `db`, a connection of the commands' own.
     pub(crate) fn set(&self, db: Database) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(db);

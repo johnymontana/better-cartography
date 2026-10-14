@@ -81,6 +81,14 @@ const EXCLUDED: &[(&str, &str)] = &[
         "native adapter schema/policy preparation only; not an agent tool or host consent grant",
     ),
     (
+        "Session.snapshot_vector_import",
+        "owned preparation split for the existing import operation; not a separate model action",
+    ),
+    (
+        "Session.commit_vector_import",
+        "final publication split for the existing import operation; same policy and undo contract",
+    ),
+    (
         "default_job_journal_directory",
         "where this Mac keeps job journals; the CLI's default root, the app passes its own",
     ),

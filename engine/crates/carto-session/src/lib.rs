@@ -33,6 +33,9 @@ use carto_render::{
 };
 use serde::{Deserialize, Serialize};
 
+mod vector_import;
+pub use vector_import::{PreparedVectorImport, VectorImportSnapshot};
+
 pub mod capabilities;
 mod data_commands;
 mod database_files;
@@ -2140,82 +2143,8 @@ impl Session {
         path: &Path,
         name: Option<&str>,
     ) -> Result<LayerSummary, SessionError> {
-        let stem = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "layer".into());
-        let display_name = name.map(str::to_string).unwrap_or_else(|| stem.clone());
-        let table = sanitize_table_name(&stem);
-
-        if self.db.is_none() {
-            self.db = Some(Database::open_in_memory()?);
-        }
-        let target_crs = self.project.crs.to_auth_string();
-        // A replacement can succeed before a later import step fails.
-        // Invalidate before running it so concurrent exports also notice.
-        self.invalidate_data();
-        let db = self.db.as_ref().expect("database was just created");
-        let summary = db.import_vector(path, &table)?;
-        let crs = summary
-            .crs
-            .as_deref()
-            .map(Crs::parse_auth_string)
-            .or_else(|| carto_data::vector_crs(path))
-            .unwrap_or(Crs::WGS84);
-        let geometry_column = summary.geometry_column.clone().ok_or_else(|| {
-            SessionError::Other(format!("{} has no geometry column", path.display()))
-        })?;
-        // The style library's preset for the layer's geometry and name
-        // (its display name and file name both count), fitted to its
-        // columns: for every kind of geometry in the table, not only the
-        // first feature's, so that a table of points and polygons draws both.
-        let columns = db.describe(&table)?;
-        let columns: Vec<&str> = columns.iter().map(|c| c.name.as_str()).collect();
-        let geometry_types = db.geometry_types(&table, &geometry_column)?;
-        let geometry_types: Vec<&str> = geometry_types.iter().map(String::as_str).collect();
-        let style = library::default_style_for(
-            &format!("{display_name} {stem}"),
-            &geometry_types,
-            &geometry_column,
-            &columns,
-        );
-        let extent =
-            db.extent_transformed(&table, &geometry_column, &crs.to_auth_string(), &target_crs)?;
-
-        let layer = Layer::vector(
-            display_name,
-            VectorSource::Table {
-                table,
-                geometry_column,
-                crs,
-                derived: None,
-            },
-            style,
-        );
-        let id = layer.id;
-        // The first layer also frames the view on its data.
-        let view = extent
-            .filter(|ext| self.project.layers.is_empty() && ext.is_valid())
-            .map(|ext| View {
-                extent: ext.padded(0.05),
-                ..self.project.view.clone()
-            });
-        #[cfg(test)]
-        let injected = self.import_failure.take();
-        let label = format!("Import “{}”", layer.name);
-        self.history.transaction(&mut self.project, label, |h, p| {
-            h.execute(p, Box::new(AddLayer { layer, index: None }))?;
-            if let Some(view) = view {
-                h.execute(p, Box::new(SetView::new(view)))?;
-            }
-            #[cfg(test)]
-            if let Some(cmd) = injected {
-                h.execute(p, cmd)?;
-            }
-            Ok::<_, SessionError>(())
-        })?;
-        tracing::info!(table = %id, rows = summary.rows, "imported vector layer");
-        self.layer_summary(id)
+        let prepared = self.snapshot_vector_import(path, name)?.prepare()?;
+        self.commit_vector_import(prepared)
     }
 
     /// Add a raster layer for the GDAL raster at `path` (a local file, or an
