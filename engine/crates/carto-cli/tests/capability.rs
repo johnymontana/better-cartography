@@ -543,7 +543,9 @@ fn invoke_applies_the_host_context_file() {
         ],
         None,
     )));
-    assert!(card[0]["result"]["chars"].as_u64().unwrap() <= 5400);
+    assert!(
+        card[0]["result"]["chars"].as_u64().unwrap() <= carto_session::DEFAULT_CARD_CHARS as u64
+    );
 
     // Another document's context is the one failed line.
     let mut other = context.clone();

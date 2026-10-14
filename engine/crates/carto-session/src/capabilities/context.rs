@@ -90,7 +90,7 @@ pub(super) const ROWS: &[Capability] = &[
             "max_chars",
             ValueType::Integer,
             Unit::Bytes,
-            "The card's budget in characters, 200 to 65536; 5400 (about 1500 tokens) when not given.",
+            "The card's budget in characters, 200 to 65536; 2175 (about 1500 tokens of the MLX text model) when not given.",
         )],
         result: ValueType::Json {
             schema: "context.schema.json#/$defs/ProjectCard",

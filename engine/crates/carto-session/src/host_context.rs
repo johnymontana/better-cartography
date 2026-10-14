@@ -41,20 +41,28 @@ use serde_json::{Value, json};
 
 use crate::{CellValue, ChangeEvent, Session, SessionError, TableQuery};
 
-/// The project card's default budget in characters (about 1500 tokens at
-/// [`CHARS_PER_TOKEN`]).
-pub const DEFAULT_CARD_CHARS: usize = 5400;
+/// The project card's target in tokens (#323).
+pub const CARD_TOKENS: usize = 1500;
+/// The project card's default budget in characters: [`CARD_TOKENS`] at
+/// [`CHARS_PER_TOKEN`].
+pub const DEFAULT_CARD_CHARS: usize = 2175;
 /// The smallest and largest budgets `agent.context.get` accepts.
 pub const MIN_CARD_CHARS: usize = 200;
 pub const MAX_CARD_CHARS: usize = 65536;
 /// Characters per token of the project card's text, measured with the
-/// Qwen3-4B-Instruct-2507 tokenizer (the MLX text profile) on the
-/// twelve-layer fixture of `ProjectCardTokenBudgetTests`; see
+/// Qwen3-4B-Instruct-2507 tokenizer (the MLX text profile) in
+/// `ProjectCardTokenBudgetTests`: 1.81 to 1.86 over the whole twelve-layer
+/// card, 1.62 over a sixty-layer card cut to the default budget, and 1.52
+/// over layer lines alone, whose UUIDs cost about 31 tokens each. It is set
+/// below all of them, so that the estimate never undercounts and a card cut
+/// to the default budget stays within [`CARD_TOKENS`]; see
 /// `docs/m3/323-host-context-constraints.md`. The system model's tokenizer
 /// is not public: its count is approximated at this ratio, never measured.
-pub const CHARS_PER_TOKEN: f64 = 2.9;
+pub const CHARS_PER_TOKEN: f64 = 1.45;
 /// Change events kept for `document.changes.observe` and the card.
 pub const RECENT_CHANGES: usize = 64;
+/// The newest change events the project card shows; the rest are paged.
+pub const CARD_CHANGES: usize = 8;
 /// Items per page of `agent.context.list`, by default and at most.
 pub const DEFAULT_PAGE_SIZE: u32 = 50;
 pub const MAX_PAGE_SIZE: u32 = 200;
@@ -636,13 +644,25 @@ fn same_name(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
+/// A bbox for the card: whole units once any side is 100 or more (map
+/// metres), else three decimals (degrees). Digits cost a token each.
 fn bbox_text(b: &Bbox) -> String {
+    let large = [b.min_x, b.min_y, b.max_x, b.max_y]
+        .iter()
+        .any(|v| v.abs() >= 100.0);
+    let n = |v: f64| {
+        if large {
+            format!("{}", v.round())
+        } else {
+            short(v)
+        }
+    };
     format!(
         "[{}, {}, {}, {}]",
-        short(b.min_x),
-        short(b.min_y),
-        short(b.max_x),
-        short(b.max_y)
+        n(b.min_x),
+        n(b.min_y),
+        n(b.max_x),
+        n(b.max_y)
     )
 }
 
@@ -917,12 +937,9 @@ impl Session {
             if l.holder_id == l.id {
                 locks.push(format!("- {} ({}) locked", l.name, l.id));
             } else {
-                locks.push(format!(
-                    "- {} ({}) locked by group {}",
-                    l.name,
-                    l.id,
-                    named(&l.holder_id)
-                ));
+                // The holder is listed above (or under layers) with its id.
+                let holder = names.get(l.holder_id.as_str()).copied().unwrap_or("?");
+                locks.push(format!("- {} ({}) locked by group {holder}", l.name, l.id));
             }
         }
         req.push(locks.join("\n"));
@@ -1040,7 +1057,16 @@ impl Session {
                     .ok()
                     .and_then(|v| v.as_str().map(str::to_string))
                     .unwrap_or_default();
-                let layers: Vec<String> = e.layers.iter().map(|l| l.id.to_string()).collect();
+                // By name: the ids are under layers (an id only for a
+                // layer that is gone).
+                let layers: Vec<String> = e
+                    .layers
+                    .iter()
+                    .map(|l| {
+                        let id = l.id.to_string();
+                        names.get(id.as_str()).map_or(id, |n| (*n).to_string())
+                    })
+                    .collect();
                 format!(
                     "- r{} {origin} {kind} \"{}\"{}",
                     e.revision,
@@ -1048,7 +1074,7 @@ impl Session {
                     if layers.is_empty() {
                         String::new()
                     } else {
-                        format!(" layers {}", layers.join(", "))
+                        format!(": {}", layers.join(", "))
                     }
                 )
             })
@@ -1065,8 +1091,17 @@ impl Session {
             let header = format!("## {title} ({total})");
             // Room for "\n" and the section's block.
             let avail = max_chars.saturating_sub(len(&parts) + 1);
+            // The card shows the newest changes only; the rest are paged.
+            let cap = if newest_last {
+                CARD_CHANGES
+            } else {
+                usize::MAX
+            };
             let more = |shown: usize| {
-                let (page, size) = if shown == 0 {
+                let (page, size) = if newest_last {
+                    // The older ones: the first page, oldest first.
+                    (1, total - shown)
+                } else if shown == 0 {
                     (1, DEFAULT_PAGE_SIZE as usize)
                 } else {
                     (2, shown)
@@ -1081,7 +1116,7 @@ impl Session {
                     + more_line.map_or(0, |m| m.chars().count() + 1)
             };
             let all: Vec<&String> = lines.iter().collect();
-            if block_len(&all, None) <= avail {
+            if total <= cap && block_len(&all, None) <= avail {
                 let mut block = vec![header];
                 block.extend(lines);
                 parts.push(block.join("\n"));
@@ -1095,7 +1130,7 @@ impl Session {
                 lines.iter().collect()
             };
             let mut shown: Vec<&String> = Vec::new();
-            for line in ordered {
+            for line in ordered.into_iter().take(cap) {
                 shown.push(line);
                 if block_len(&shown, Some(&more(shown.len()).0)) > avail {
                     shown.pop();

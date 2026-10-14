@@ -120,9 +120,9 @@ mod tests {
         assert_eq!(snapshot["selection"]["layers"][0]["id"], json!(layer));
         assert_eq!(snapshot["host_is_stale"], true);
         assert_eq!(snapshot["recent_changes"].as_array().unwrap().len(), 2);
-        let card: Value = serde_json::from_str(&engine.project_card_json(5400)).unwrap();
+        let card: Value = serde_json::from_str(&engine.project_card_json(2175)).unwrap();
         assert!(card["text"].as_str().unwrap().contains(&layer));
-        assert!(card["chars"].as_u64().unwrap() <= 5400);
+        assert!(card["chars"].as_u64().unwrap() <= 2175);
         // The context is not document state: no revision moved.
         assert_eq!(engine.revision(), 2);
     }

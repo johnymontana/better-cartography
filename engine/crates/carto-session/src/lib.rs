@@ -9856,9 +9856,9 @@ impl Drop for Session {
 pub mod eval;
 mod host_context;
 pub use host_context::{
-    CHARS_PER_TOKEN, ConstraintKind, ConstraintPatch, ConstraintProvenance, ConstraintRecord,
-    ConstraintScope, ConstraintSource, ContextPage, ContextPageQuery, ContextSection,
-    ContextSnapshot, ConversationRef, DEFAULT_CARD_CHARS, HostContext, JobCard, LayerCard,
-    Lifetime, LifetimeKind, LockCard, Omitted, ProjectCard, RECENT_CHANGES, RefKind,
+    CARD_TOKENS, CHARS_PER_TOKEN, ConstraintKind, ConstraintPatch, ConstraintProvenance,
+    ConstraintRecord, ConstraintScope, ConstraintSource, ContextPage, ContextPageQuery,
+    ContextSection, ContextSnapshot, ConversationRef, DEFAULT_CARD_CHARS, HostContext, JobCard,
+    LayerCard, Lifetime, LifetimeKind, LockCard, Omitted, ProjectCard, RECENT_CHANGES, RefKind,
     ReferenceQuery, ReferenceResolution, ReferenceTarget, SelectionCard, StaleRef, ViewCard,
 };

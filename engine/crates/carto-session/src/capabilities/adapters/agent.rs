@@ -186,7 +186,7 @@ fn set(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     if let Some(p) = s.constraint_problem(&next) {
         return Ok(problem_at("/patch", p));
     }
-    if s.constraints().iter().any(|c| *c == next) {
+    if s.constraints().contains(&next) {
         return Ok(Reply::value(result_json(&next)?, "Constraint unchanged"));
     }
     let stored = s.set_constraint(&id, patch)?;
@@ -596,11 +596,16 @@ mod tests {
             some.text
                 .contains(&format!("... {} more: {}", 31 - layers.shown, layers.next))
         );
-        // The default budget holds the whole tree.
+        // The default budget (1500 tokens) pages part of a 31-layer tree; a
+        // large budget holds all of it.
         let full = s.project_card(crate::DEFAULT_CARD_CHARS);
         required(&full.text);
-        assert!(full.omitted.is_empty(), "{:?}", full.omitted);
+        assert!(!full.over_budget);
         assert!(full.chars <= crate::DEFAULT_CARD_CHARS);
+        assert!(full.estimated_tokens <= crate::CARD_TOKENS);
+        let all = s.project_card(16_000);
+        assert!(all.omitted.is_empty(), "{:?}", all.omitted);
+        assert!(all.text.contains(&format!("Layer 29 ({})", ids[29])));
         assert_eq!(
             full.estimated_tokens,
             (full.chars as f64 / crate::CHARS_PER_TOKEN).ceil() as usize
