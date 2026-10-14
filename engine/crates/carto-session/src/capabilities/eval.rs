@@ -9,7 +9,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Agent,
         kind: Kind::Inspect,
-        summary: "Check an eval task (evals/tasks/*.yaml as JSON) against this manifest and the file system: its schema version, fixture recipe, input checksums, operation ids (assertions use implemented inspections only), arguments, pointers, image references, approval scopes and budgets (carto eval validate). It reads no document state, so it runs the same on any open package.",
+        summary: "Check an eval task (evals/tasks/*.yaml as JSON) against this manifest and the file system: its schema version, fixture recipe, input checksums, operation ids (assertions use implemented inspections only), arguments, pointers, image references, approval scopes, budgets and the form and place of its layer references ($layer:<name>), and, given its fixture recipe, that each reference names exactly one of the recipe's import steps (carto eval validate; carto eval check also resolves them against a generated package). It reads no document state, so it runs the same on any open package.",
         arguments: &[
             arg(
                 "task",
@@ -24,6 +24,14 @@ pub(super) const ROWS: &[Capability] = &[
                 ValueType::Path,
                 Unit::None,
                 "The repository root the task's paths resolve against; the current directory when left out.",
+            ),
+            opt(
+                "recipe",
+                ValueType::Json {
+                    schema: "eval-fixture.schema.json",
+                },
+                Unit::None,
+                "The task's fixture recipe; when given, the problems also say which layer references name no import step of it (unresolved_reference) or several (ambiguous_reference).",
             ),
         ],
         result: ValueType::Object {
@@ -40,11 +48,23 @@ pub(super) const ROWS: &[Capability] = &[
             "unknown_pending_and_action_ids_are_actionable",
             "wrong_schema_version_is_refused",
             "missing_fixture_inputs_and_checksums_are_reported",
+            "eval_task_check_reads_the_optional_recipe",
+            "layer_references_are_found_at_their_pointers",
+            "references_validate_against_the_recipe",
+            "resolve_task_substitutes_ids_and_checks_rowids",
+            "eval_check_resolves_the_countries_task",
         ],
         bindings: Bindings {
-            session: &["validate_task", "parse_task"],
+            session: &[
+                "validate_task",
+                "parse_task",
+                "validate_task_references",
+                "resolve_task",
+                "task_references",
+                "layer_ref",
+            ],
             ffi: &[],
-            cli: &["eval validate"],
+            cli: &["eval validate", "eval check"],
             native: &[],
         },
     },
@@ -90,6 +110,7 @@ pub(super) const ROWS: &[Capability] = &[
             "generate_fixture_is_reproducible_and_opens",
             "fixture_recipes_are_validated",
             "project_hash_ignores_identity_and_fresh_ids_only",
+            "empty_recipe_hash_and_receipt_are_pinned",
         ],
         bindings: Bindings {
             session: &[

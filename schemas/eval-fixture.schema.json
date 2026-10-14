@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "FixtureRecipe",
-  "description": "How to generate a fixture package: `evals/fixtures/<id>.fixture.yaml`.",
+  "description": "How to generate a fixture package: `evals/fixtures/<id>.fixture.yaml`.\nTasks name the layers it imports by the `import` steps' names\n(`$layer:<name>`), never by id: each generation draws new ids.",
   "type": "object",
   "properties": {
     "schema_version": {
@@ -68,7 +68,7 @@
           ]
         },
         {
-          "description": "Import a file, relative to the repository root.",
+          "description": "Import a file, relative to the repository root. A named import is\nwhat a task's layer reference `$layer:<name>` names; two import steps\nof one recipe never share a name.",
           "type": "object",
           "properties": {
             "path": {
