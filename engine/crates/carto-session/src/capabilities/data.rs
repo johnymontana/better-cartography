@@ -545,7 +545,11 @@ pub(super) const ROWS: &[Capability] = &[
             "path_arguments_refuse_remote_locations",
         ],
         bindings: Bindings {
-            session: &["import_into_database", "default_table_name"],
+            session: &[
+                "import_into_database",
+                "default_table_name",
+                "Session.import_into_database_job",
+            ],
             ffi: &[],
             cli: &["import"],
             native: &[],

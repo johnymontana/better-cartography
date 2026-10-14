@@ -209,3 +209,189 @@ impl Session {
         self.layer_summary(id)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::changeset::{ChangeSetOutcome, ChangeSetSpec, ChangeStep};
+    use carto_core::command::{Command, CommandError};
+    use serde_json::json;
+    const ROWS: &str = r#"{"type":"FeatureCollection","features":[
+        {"type":"Feature","properties":{"name":"first"},"geometry":{"type":"Point","coordinates":[0,0]}},
+        {"type":"Feature","properties":{"name":null},"geometry":{"type":"Point","coordinates":[1,0]}},
+        {"type":"Feature","properties":{"name":"third — café"},"geometry":{"type":"Point","coordinates":[2,0]}}
+    ]}"#;
+    fn rows(session: &Session) -> Vec<String> {
+        session
+            .database()
+            .unwrap()
+            .query_json("SELECT rowid AS fid,name FROM first ORDER BY rowid")
+            .unwrap()
+    }
+    fn fixture() -> (Session, tempfile::TempDir, PathBuf, String) {
+        let directory = tempfile::tempdir().unwrap();
+        let first = directory.path().join("first.geojson");
+        std::fs::write(&first, ROWS).unwrap();
+        let second = directory.path().join("second.geojson");
+        std::fs::write(&second, ROWS).unwrap();
+        let mut session = Session::new("Private data publication");
+        let layer = session.import_vector(&first, None).unwrap().id;
+        (session, directory, second, layer)
+    }
+    #[derive(Debug)]
+    struct StopDuringApply(crate::AgentRunControl);
+    impl Command for StopDuringApply {
+        fn label(&self) -> String {
+            "Stop interposer".into()
+        }
+        fn apply(&mut self, _: &mut carto_core::Project) -> Result<(), CommandError> {
+            self.0.stop();
+            Ok(())
+        }
+        fn revert(&mut self, _: &mut carto_core::Project) -> Result<(), CommandError> {
+            Ok(())
+        }
+    }
+    #[test]
+    fn preparation_and_stop_leave_live_data_model_and_events_untouched() {
+        let (mut session, _directory, path, _layer) = fixture();
+        let before = session.project_json().unwrap();
+        let data = rows(&session);
+        let database = session.database().unwrap().id();
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let prepared = session
+            .snapshot_vector_import(&path, None)
+            .unwrap()
+            .prepare()
+            .unwrap();
+        let private = prepared.database.id();
+        assert_ne!(private, database);
+        assert_eq!(rows(&session), data);
+        assert_eq!(session.project_json().unwrap(), before);
+        session.take_change_events();
+        session.active_agent_control = Some(control.clone());
+        session.history.set_commit_control(Some(control.commit()));
+        session.import_failure = Some(Box::new(StopDuringApply(control)));
+        assert!(session.commit_vector_import(prepared).is_err());
+        session.history.set_commit_control(None);
+        session.active_agent_control = None;
+        assert_eq!(session.project_json().unwrap(), before);
+        assert_eq!(session.database().unwrap().id(), database);
+        assert_eq!(rows(&session), data);
+        assert!(session.take_change_events().is_empty());
+        assert!(!session.history.is_open());
+
+        assert!(
+            !session
+                .database()
+                .unwrap()
+                .list_tables()
+                .unwrap()
+                .iter()
+                .any(|t| t.name == "second")
+        );
+    }
+    #[test]
+    fn failed_import_never_replaces_a_live_table_with_same_source_stem() {
+        let (mut session, directory, _path, _layer) = fixture();
+        let before = rows(&session);
+        let database = session.database().unwrap().id();
+        let path = directory.path().join("first.geojson");
+        std::fs::write(&path, ROWS.replace("first", "replacement")).unwrap();
+        let prepared = session
+            .snapshot_vector_import(&path, None)
+            .unwrap()
+            .prepare()
+            .unwrap();
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        session.history.set_commit_control(Some(control.commit()));
+        session.import_failure = Some(Box::new(StopDuringApply(control)));
+        assert!(session.commit_vector_import(prepared).is_err());
+        session.history.set_commit_control(None);
+        assert_eq!(rows(&session), before);
+        assert_eq!(session.database().unwrap().id(), database);
+    }
+    #[test]
+    fn database_swap_preserves_old_undo_redo_and_retained_column_snapshots() {
+        let (mut session, _directory, path, layer) = fixture();
+        let before = rows(&session);
+        assert_eq!(
+            before,
+            [
+                r#"{"fid":0,"name":"first"}"#,
+                r#"{"fid":1,"name":null}"#,
+                r#"{"fid":2,"name":"third — café"}"#
+            ]
+        );
+        session
+            .begin_change_set(ChangeSetSpec {
+                operation_id: "columns-before-import".into(),
+                label: "Remember old values".into(),
+                expected_revision: Some(session.revision()),
+                reads: Vec::new(),
+                steps: vec![ChangeStep {
+                    operation: "data.column.set".into(),
+                    arguments: json!({"layer_id":layer,"name":"name","expression":"'replacement'"}),
+                }],
+            })
+            .unwrap();
+        session.commit_change_set("columns-before-import").unwrap();
+        let after = rows(&session);
+        let old_database = session.database().unwrap().id();
+        session.import_vector(&path, None).unwrap();
+        assert_ne!(session.database().unwrap().id(), old_database);
+        assert_eq!(rows(&session), after);
+        session.undo().unwrap(); // Imported layer is removed, candidate DB remains.
+        session.undo().unwrap();
+        assert_eq!(rows(&session), before);
+        session.redo().unwrap();
+        assert_eq!(rows(&session), after);
+        session.redo().unwrap();
+        assert_eq!(rows(&session), after);
+        assert!(matches!(
+            session.revert_change_set("columns-before-import").unwrap(),
+            ChangeSetOutcome::Committed(_)
+        ));
+        assert_eq!(rows(&session), before);
+        session.undo().unwrap();
+        assert_eq!(rows(&session), after);
+        session.redo().unwrap();
+        assert_eq!(rows(&session), before);
+    }
+    #[test]
+    fn publishing_after_undo_releases_data_slot_before_discarded_redo_cleanup() {
+        let (mut session, _directory, path, layer) = fixture();
+        let before = rows(&session);
+        session.set_column(&layer, "name", "'changed'").unwrap();
+        session.undo().unwrap();
+        assert!(session.can_redo());
+        session.import_vector(&path, None).unwrap();
+        assert!(!session.can_redo());
+        assert_eq!(rows(&session), before);
+    }
+    #[test]
+    fn prepared_import_refuses_later_data_edits_or_session_replacement() {
+        let (mut session, _directory, path, layer) = fixture();
+        let prepared = session
+            .snapshot_vector_import(&path, None)
+            .unwrap()
+            .prepare()
+            .unwrap();
+        session.set_column(&layer, "name", "'manual'").unwrap();
+        let manual = rows(&session);
+        assert!(session.commit_vector_import(prepared).is_err());
+        assert_eq!(rows(&session), manual);
+        let prepared = session
+            .snapshot_vector_import(&path, None)
+            .unwrap()
+            .prepare()
+            .unwrap();
+        let json = session.project_json().unwrap();
+        session.load_project_json(&json).unwrap();
+        assert!(session.commit_vector_import(prepared).is_err());
+    }
+}

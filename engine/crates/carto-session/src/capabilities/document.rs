@@ -123,6 +123,7 @@ pub(super) const ROWS: &[Capability] = &[
         bindings: Bindings {
             session: &[
                 "Session.save_package",
+                "Session.save_package_job",
                 "Session.snapshot_package_write",
                 "Session.complete_package_write",
                 "Session.record_package_write",

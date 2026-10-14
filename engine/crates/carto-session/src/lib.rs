@@ -54,6 +54,7 @@ pub use terrain_assets::{
     TerrainSourceVerification,
 };
 mod package_io;
+mod publication;
 pub use package_io::{
     PackageContents, PackageWriteSnapshot, PreparedPackageRead, PreparedPackageWrite,
 };
@@ -1505,34 +1506,16 @@ impl Session {
     /// are not part of the project model, and one no style uses is
     /// harmless.
     pub fn import_asset(&mut self, path: &Path) -> Result<String, SessionError> {
-        let file_name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| SessionError::Other(format!("{} names no file", path.display())))?;
-        let bytes = std::fs::read(path)
-            .map_err(|e| SessionError::Other(format!("reading {}: {e}", path.display())))?;
-        self.add_asset(file_name, bytes)
+        self.import_asset_job(path, JobRequest::default())?
+            .into_new()
     }
 
     /// [`import_asset`](Self::import_asset) of `bytes` named `file_name`
     /// (de-duplicated likewise), for callers that hold the file's contents
     /// (the app's document reading, a drop).
     pub fn add_asset(&mut self, file_name: &str, bytes: Vec<u8>) -> Result<String, SessionError> {
-        let mut assets = self.assets.clone();
-        let name = assets
-            .add(file_name, bytes)
-            .map_err(|e| SessionError::Other(e.to_string()))?;
-        if let (Some(dir), Some(asset)) = (&self.package_dir, assets.get(&name)) {
-            let dir = dir.join(package::ASSETS_DIR);
-            std::fs::create_dir_all(&dir)
-                .and_then(|()| std::fs::write(dir.join(&name), &asset.bytes))
-                .map_err(|error| SessionError::Write {
-                    path: dir.join(&name),
-                    error,
-                })?;
-        }
-        self.assets = assets;
-        Ok(name)
+        self.add_asset_job(file_name, bytes, JobRequest::default())?
+            .into_new()
     }
 
     /// Replace every asset with `files` (name and bytes), as when the app
@@ -10444,6 +10427,7 @@ pub use revision::{
     ChangeEvent, ChangeFacet, ChangeKind, ChangeOrigin, ChangedLayer, DocumentInfo, LayerRevision,
 };
 mod agent_control;
+mod asset_import;
 mod invoke;
 mod native_host;
 pub use agent_control::{AgentNativeEffectProof, AgentRunControl, NativeEffectAdmission};

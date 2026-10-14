@@ -376,35 +376,13 @@ impl PackageContents {
         destination: &Path,
         original: Option<&Path>,
     ) -> Result<Manifest, SessionError> {
-        let absolute = std::path::absolute(destination).map_err(|e| io(destination, e))?;
-        let parent = absolute
-            .parent()
-            .ok_or_else(|| fail("package has no parent directory"))?;
-        fs::create_dir_all(parent).map_err(|e| io(parent, e))?;
-        let staging = tempfile::Builder::new()
-            .prefix(".carto-save-")
-            .tempdir_in(parent)
-            .map_err(|e| io(parent, e))?;
-        let candidate = staging.path().join("candidate.bcarto");
-        let manifest = self.write_contents(&candidate, original)?;
-        if absolute.exists() {
-            if fs::symlink_metadata(&absolute)
-                .map_err(|e| io(&absolute, e))?
-                .file_type()
-                .is_symlink()
-            {
-                return Err(fail("cannot atomically replace a symbolic-link package"));
-            }
-            exchange(&candidate, &absolute)?;
-        } else {
-            fs::rename(&candidate, &absolute).map_err(|e| io(&absolute, e))?;
-        }
-        // Exchange/rename has now published the complete package. An error in
-        // the following durability sync cannot honestly promise rollback.
-        File::open(parent).and_then(|f| f.sync_all()).map_err(|e| {
-            fail(format!(
-                "Package was written, but syncing its parent directory failed: {e}"
-            ))
+        let mut stage = crate::publication::PublicationStage::new(destination)?;
+        let manifest = self.write_contents(stage.candidate(), original)?;
+        stage.mark_issued();
+        stage.publish().map_err(|failure| {
+            if failure.published {
+                fail(format!("Package publication completed but durability is uncertain: {}; retained recovery at {:?}. Inspect the destination before retrying",failure.error,failure.recovery_directory))
+            } else { failure.error }
         })?;
         Ok(manifest)
     }
@@ -667,15 +645,36 @@ pub(crate) fn save_package(
     session: &mut Session,
     directory: &Path,
 ) -> Result<Manifest, SessionError> {
-    let prepared = session.snapshot_package_write()?.prepare()?;
-    let contents = session.complete_package_write(prepared)?;
-    let absolute = std::path::absolute(directory).map_err(|e| io(directory, e))?;
-    let original = contents
-        .original_package_dir()
-        .or_else(|| directory.exists().then_some(directory));
-    let manifest = contents.write_atomic(&absolute, original)?;
-    session.record_package_write(&contents, absolute);
-    Ok(manifest)
+    session
+        .save_package_job(directory, crate::JobRequest::default())?
+        .into_new()
+}
+
+impl Session {
+    /// Owned, keyed package checkpoint. The complete candidate precedes final
+    /// issue admission, and the actual result is journaled separately from
+    /// project History: document Undo never removes a published package.
+    pub fn save_package_job(
+        &mut self,
+        directory: &Path,
+        request: crate::JobRequest,
+    ) -> Result<crate::Started<Manifest>, SessionError> {
+        let saved=self.run_inline_staged(crate::JobSpec::export("document.package.save",request),
+            |session| {
+                let contents=session.complete_package_write(session.snapshot_package_write()?.prepare()?)?;
+                let stage=crate::publication::PublicationStage::new(directory)?;
+                let original=contents.original_package_dir().or_else(||directory.exists().then_some(directory));
+                let manifest=contents.write_contents(stage.candidate(),original)?;
+                let absolute=stage.destination().to_path_buf();
+                Ok((stage,(manifest,contents,absolute)))
+            },
+            |(manifest,contents,absolute)|serde_json::json!({"manifest":manifest,"document_id":contents.project.document_id,"written_revision":contents.project.revision,"path":absolute,"rollback_scope":"document-only"}),
+            |session,(_,contents,absolute)|{session.record_package_write(contents,absolute.clone());})?;
+        Ok(match saved {
+            crate::Started::New((manifest, _, _)) => crate::Started::New(manifest),
+            crate::Started::Existing(record) => crate::Started::Existing(record),
+        })
+    }
 }
 
 #[cfg(test)]

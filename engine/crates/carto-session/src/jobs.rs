@@ -890,6 +890,7 @@ impl JobRegistry {
                 id,
                 finished: false,
                 agent_control: owner.map(|(_, control)| control.commit()),
+                external_issued: false,
             })
         };
         self.shared.deliver();
@@ -1484,6 +1485,7 @@ pub struct JobHandle {
     id: JobId,
     finished: bool,
     agent_control: Option<carto_core::command::CommitControl>,
+    external_issued: bool,
 }
 
 impl std::fmt::Debug for JobHandle {
@@ -1662,6 +1664,30 @@ impl JobHandle {
         go_on
     }
 
+    /// Bounded in-memory issuance mark. The owner sets this under its commit
+    /// permit, then records the evidence outside that permit before any I/O.
+    pub(crate) fn mark_external_issued(&mut self) {
+        self.external_issued = true;
+    }
+
+    /// Journal/observer work is deliberately outside cancellation admission.
+    pub(crate) fn record_external_issued(
+        &self,
+        outputs: Vec<JobOutput>,
+        recovery_directory: Option<PathBuf>,
+    ) {
+        self.shared.lock().advance(&self.id, |record| {
+            record.progress = Some(JobProgress {
+                stage: "external-effect-issued".into(),
+                done: 0,
+                total: None,
+            });
+            record.outputs = outputs;
+            record.recovery_directory = recovery_directory;
+        });
+        self.shared.deliver();
+    }
+
     /// End the job with `result`, which is returned. `Ok` → completed with
     /// `outputs` and `value`; a cancellation error (`Err(Cancelled)` or a
     /// cancelled terrain read) → cancelled, with no diagnostic; any other
@@ -1695,6 +1721,7 @@ impl JobHandle {
             r.diagnostic = diagnostic;
             r.outputs = outputs;
             r.result = value;
+            r.recovery_directory = None;
         });
         result
     }
@@ -1727,7 +1754,10 @@ impl Drop for JobHandle {
             return;
         }
         self.end(|r| {
-            if r.cancel_requested {
+            if self.external_issued {
+                r.state = JobState::UnknownEffect;
+                r.diagnostic = Some("issued external effect ended without a verified completion; inspect outputs/recovery before retrying with a new key".into());
+            } else if r.cancel_requested {
                 r.state = JobState::Cancelled;
             } else {
                 r.state = JobState::Failed;

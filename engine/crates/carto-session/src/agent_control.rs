@@ -508,6 +508,10 @@ const SAFE_ACTIONS: &[&str] = &[
     "agent.constraint.remove",
     "agent.constraint.set",
     "capability.registry.run",
+    "asset.file.import",
+    "data.database.import",
+    "data.file.import",
+    "data.vector.import",
     "data.column.add",
     "data.column.remove",
     "data.column.set",
@@ -958,17 +962,14 @@ mod tests {
     }
 
     #[test]
-    fn unaudited_external_rows_are_refused_before_policy_staging_or_any_file_effect() {
+    fn remaining_unaudited_external_rows_are_refused_before_policy_staging_or_any_file_effect() {
         let mut session = Session::new("External");
         let control = session
             .begin_agent_run(&session.document_id().to_string())
             .unwrap();
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("must-not-exist");
-        let request = InvokeRequest::new(
-            "data.database.import",
-            json!({"path":missing,"database":missing}),
-        );
+        let request = InvokeRequest::new("document.package.save", json!({"path":missing}));
         assert!(
             matches!(session.invoke_agent_controlled(&control,request),Outcome::Unavailable {ref owner,..} if owner.as_deref()==Some("#579"))
         );

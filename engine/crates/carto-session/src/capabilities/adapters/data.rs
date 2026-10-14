@@ -65,6 +65,17 @@ fn existing(s: &Session, record: &JobRecord) -> Outcome {
                 record.id.as_str()
             ),
         },
+        (JobState::Completed, None) => Outcome::Success {
+            revision: s.revision(),
+            result: json!({"value":record.result,"job_id":record.id.as_str(),"existing":true,"rollback_scope":"document-only"}),
+            summary: format!(
+                "Job {} already completed; the external effect was not repeated",
+                record.id.as_str()
+            ),
+        },
+        (JobState::Cancelled, _) => Outcome::Cancelled {
+            job_id: Some(record.id.as_str().into()),
+        },
         (state, _) => Outcome::Failed {
             message: format!(
                 "job {} with this idempotency key is already {}{}",
@@ -281,15 +292,23 @@ fn database_import(s: &mut Session, args: &mut Arguments) -> Result<Reply, Sessi
     let path = args.local_path("path")?;
     let database = args.local_path("database")?;
     let table = args.opt_str("table")?;
-    let imported =
-        crate::import_into_database(Path::new(&path), Path::new(&database), table.as_deref())?;
-    let result = json!({
-        "table": imported.table,
-        "rows": imported.rows,
-        "geometry_column": imported.geometry_column,
-    });
-    let summary = format!("Imported {} row(s) into {}", imported.rows, imported.table);
-    Ok(done(s, result, summary))
+    let imported = s.import_into_database_job(
+        Path::new(&path),
+        Path::new(&database),
+        table.as_deref(),
+        job_request(args),
+    )?;
+    match imported {
+        Started::Existing(record) => Ok(Reply::Outcome(existing(s, &record))),
+        Started::New(imported) => {
+            let result = json!({"table":imported.table,"rows":imported.rows,"geometry_column":imported.geometry_column,"rollback_scope":"document-only"});
+            let summary = format!(
+                "Imported {} row(s) into {}; document Undo does not undo this file",
+                imported.rows, imported.table
+            );
+            Ok(done(s, result, summary))
+        }
+    }
 }
 
 /// `carto sql`: one guarded `SELECT` (`Database::query_json`), its rows as
@@ -398,9 +417,14 @@ fn filter_check(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionE
 
 fn asset_import(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let path = args.local_path("path")?;
-    let name = s.import_asset(Path::new(&path))?;
-    let summary = format!("Added asset “{name}”");
-    Ok(done(s, json!(name), summary))
+    match s.import_asset_job(Path::new(&path), job_request(args))? {
+        Started::New(name) => Ok(done(
+            s,
+            json!(name),
+            format!("Added asset “{name}”; document Undo does not remove an issued asset file"),
+        )),
+        Started::Existing(record) => Ok(Reply::Outcome(existing(s, &record))),
+    }
 }
 
 fn asset_list(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
@@ -1284,7 +1308,7 @@ pub(super) mod tests {
         assert_eq!(revision, 0, "a file, not the document");
         assert_eq!(
             result,
-            json!({"table": "places", "rows": 3, "geometry_column": "geom"})
+            json!({"table": "places", "rows": 3, "geometry_column": "geom", "rollback_scope":"document-only"})
         );
         let query = "SELECT key, name FROM places ORDER BY key";
         let direct: Vec<Value> = {
