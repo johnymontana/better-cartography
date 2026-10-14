@@ -7,8 +7,13 @@
 use super::registry::Handler;
 
 mod document;
+mod eval;
 mod layer;
 mod meta;
 
-pub(super) const LISTS: &[&[(&str, Handler)]] =
-    &[document::HANDLERS, layer::HANDLERS, meta::HANDLERS];
+pub(super) const LISTS: &[&[(&str, Handler)]] = &[
+    document::HANDLERS,
+    eval::HANDLERS,
+    layer::HANDLERS,
+    meta::HANDLERS,
+];
