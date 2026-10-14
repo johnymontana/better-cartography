@@ -1,0 +1,1785 @@
+//! Shared document context (#323, ADR 0012 "Host context"): what the user
+//! is looking at, what they told the agent to respect, and what changed,
+//! as engine state every caller reads the same way.
+//!
+//! - **Host context** ([`HostContext`]) is pushed into the session by its
+//!   host: the app on every selection, view or revision change
+//!   (`HostContextSync`), `carto capability invoke --host-context`, and
+//!   #331's runner from a task's `host_context` turn. The engine never
+//!   infers a selection; it only keeps the last one pushed and marks the
+//!   parts of it whose layer a later commit removed ([`StaleRef`]).
+//! - **The context snapshot** ([`ContextSnapshot`]) and the compact
+//!   **project card** ([`ProjectCard`]) are built on demand from engine
+//!   state plus that record, so they are never stale themselves; a host
+//!   context read at another revision is reported (`host_is_stale`), not
+//!   refused. [`Session::context_page`] pages what the card leaves out.
+//! - **Reference resolution** ([`Session::resolve_reference`]) turns "this
+//!   layer", "these rivers", "only this valley" or "the previous variant"
+//!   into one [`ReferenceTarget`] scoped to `(document_id, revision)`, or one
+//!   focused question; it never guesses.
+//! - **User constraints** ([`ConstraintRecord`]) are structured records
+//!   with scope, provenance and lifetime. Only the user states them: the
+//!   provenance source has no agent value. They are session state, not
+//!   document state: nothing here is written to `project.json`, and the
+//!   agent runtime restores them on reopen from its conversation store
+//!   (#324, `docs/m3/323-host-context-constraints.md`).
+//!
+//! None of this commits, bumps the revision, records undo or emits change
+//! events. The recent-changes ring is fed by
+//! [`Session::take_change_events`]: each drained event is copied into it
+//! (at most [`RECENT_CHANGES`]) and stale selections and constraint scopes
+//! are marked then. The FFI drains after every call, the CLI when it saves
+//! a package and tests explicitly, so a session that has not drained (a
+//! package the CLI just opened) has an empty ring.
+
+use std::collections::{BTreeMap, VecDeque};
+
+use carto_core::{Bbox, LayerId, Project};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{CellValue, ChangeEvent, Session, SessionError, TableQuery};
+
+/// The project card's default budget in characters (about 1500 tokens at
+/// [`CHARS_PER_TOKEN`]).
+pub const DEFAULT_CARD_CHARS: usize = 5400;
+/// The smallest and largest budgets `agent.context.get` accepts.
+pub const MIN_CARD_CHARS: usize = 200;
+pub const MAX_CARD_CHARS: usize = 65536;
+/// Characters per token of the project card's text, measured with the
+/// Qwen3-4B-Instruct-2507 tokenizer (the MLX text profile) on the
+/// twelve-layer fixture of `ProjectCardTokenBudgetTests`; see
+/// `docs/m3/323-host-context-constraints.md`. The system model's tokenizer
+/// is not public: its count is approximated at this ratio, never measured.
+pub const CHARS_PER_TOKEN: f64 = 2.9;
+/// Change events kept for `document.changes.observe` and the card.
+pub const RECENT_CHANGES: usize = 64;
+/// Items per page of `agent.context.list`, by default and at most.
+pub const DEFAULT_PAGE_SIZE: u32 = 50;
+pub const MAX_PAGE_SIZE: u32 = 200;
+/// Stale selection entries kept, newest last.
+const MAX_STALE: usize = 16;
+
+/// What the host shows the user, pushed by the app, the CLI or #331.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HostContext {
+    /// Must equal the session's document id.
+    pub document_id: String,
+    /// The project revision the host read its state at.
+    pub revision: u64,
+    pub selected_layer_ids: Vec<String>,
+    /// `[layer_id, feature_id]` pairs: attribute-table rows.
+    pub selected_feature_ids: Vec<(String, i64)>,
+    /// `[layer_id, feature_id]` pairs: the label the Labels tool holds.
+    pub selected_label_ids: Vec<(String, i64)>,
+    /// The visible extent, in map CRS units.
+    pub view_extent: Bbox,
+    /// `[width, height]` of the canvas, in points.
+    #[schemars(with = "[u32; 2]")]
+    pub canvas_size: (u32, u32),
+}
+
+/// What a reference names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RefKind {
+    Layer,
+    Feature,
+    Label,
+    Region,
+    Variant,
+}
+
+/// A selected layer, feature or label whose layer a commit removed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct StaleRef {
+    pub kind: RefKind,
+    pub layer_id: String,
+    pub feature_id: Option<i64>,
+    /// The layer's name when it was last seen.
+    pub last_name: Option<String>,
+    /// The revision at which the removal was observed.
+    pub removed_at_revision: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ViewCard {
+    pub extent: Bbox,
+    /// From the host context; `None` before any push.
+    pub canvas_size: Option<(u32, u32)>,
+    /// 1 : N at `canvas_size`; `None` without a canvas size.
+    pub scale_denominator: Option<f64>,
+    pub rotation_deg: f64,
+}
+
+/// One layer of the tree, as the context reports it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct LayerCard {
+    pub id: String,
+    pub parent_id: Option<String>,
+    pub name: String,
+    pub kind: String,
+    pub depth: u32,
+    pub visible: bool,
+    /// Locked itself; a layer in a locked group is listed under `locks`.
+    pub locked: bool,
+    pub opacity: f32,
+    /// The revision of the last commit that touched it.
+    pub revision: u64,
+    /// The id of the layer whose scale range hides it at the host's canvas
+    /// size (itself or a group it is in).
+    pub hidden_by: Option<String>,
+    /// In the host's selection.
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SelectionCard {
+    pub layers: Vec<LayerCard>,
+    pub features: Vec<(String, i64)>,
+    pub labels: Vec<(String, i64)>,
+    pub stale: Vec<StaleRef>,
+}
+
+/// A layer the engine refuses to edit, and the layer whose lock holds it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct LockCard {
+    pub id: String,
+    pub name: String,
+    pub holder_id: String,
+}
+
+/// A running or finished job (#497); empty until the job registry lands.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct JobCard {
+    pub job_id: String,
+    pub kind: String,
+    pub operation_id: Option<String>,
+    pub state: String,
+    pub stage: Option<String>,
+    pub done: Option<u64>,
+    pub total: Option<u64>,
+}
+
+/// Everything the agent may ground on, from engine state plus the host
+/// context.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ContextSnapshot {
+    pub document_id: String,
+    pub parent_document_id: Option<String>,
+    pub revision: u64,
+    pub name: String,
+    pub crs: String,
+    pub schema_version: u32,
+    pub view: ViewCard,
+    pub host: Option<HostContext>,
+    /// The host context was read at another revision than the project's.
+    pub host_is_stale: bool,
+    pub selection: SelectionCard,
+    /// Drawing order, as `layer.tree.list`.
+    pub layers: Vec<LayerCard>,
+    pub locks: Vec<LockCard>,
+    /// The warnings of the last scene drawn.
+    pub warnings: Vec<String>,
+    pub jobs: Vec<JobCard>,
+    pub constraints: Vec<ConstraintRecord>,
+    /// Newest last, at most [`RECENT_CHANGES`].
+    pub recent_changes: Vec<ChangeEvent>,
+}
+
+/// A section the card shortened, and the call that pages the rest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Omitted {
+    pub section: String,
+    pub shown: usize,
+    pub total: usize,
+    /// E.g. `agent.context.list section=layers page=2 page_size=7`.
+    pub next: String,
+}
+
+/// The compact project card: deterministic text within a character budget.
+/// Selection, locks, constraints, warnings and jobs are never shortened;
+/// layers, then recent changes, are, each recorded in `omitted`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ProjectCard {
+    pub document_id: String,
+    pub revision: u64,
+    pub text: String,
+    /// Characters (Unicode scalar values) of `text`.
+    pub chars: usize,
+    /// `ceil(chars / chars_per_token)`: an estimate, not a tokenizer count.
+    pub estimated_tokens: usize,
+    pub chars_per_token: f64,
+    /// The sections that are never shortened exceed the budget alone.
+    pub over_budget: bool,
+    pub omitted: Vec<Omitted>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextSection {
+    Layers,
+    Features,
+    Labels,
+    Warnings,
+    Changes,
+    Constraints,
+    Jobs,
+    Locks,
+}
+
+impl ContextSection {
+    pub const NAMES: &[&str] = &[
+        "layers",
+        "features",
+        "labels",
+        "warnings",
+        "changes",
+        "constraints",
+        "jobs",
+        "locks",
+    ];
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ContextPageQuery {
+    pub section: ContextSection,
+    /// Required for `features` and `labels`.
+    pub layer_id: Option<String>,
+    /// From 1.
+    pub page: u32,
+    /// 1 to [`MAX_PAGE_SIZE`].
+    pub page_size: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ContextPage {
+    pub section: ContextSection,
+    pub page: u32,
+    pub page_size: u32,
+    pub total: u64,
+    pub revision: u64,
+    pub items: Vec<Value>,
+}
+
+/// What a constraint asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ConstraintKind {
+    /// Keep the labels the user placed by hand (label overrides).
+    PreserveManualLabels,
+    /// `value: {"unit": "metres"}`.
+    Units,
+    /// `value: ["#rrggbb", …]`.
+    MaintainPalette,
+    /// `value` (or `scope.region`): the bbox to stay within, map CRS units.
+    RestrictRegion,
+    FreeText,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ConstraintScope {
+    pub document_id: String,
+    /// Empty: the whole document.
+    #[serde(default)]
+    pub layer_ids: Vec<String>,
+    #[serde(default)]
+    pub region: Option<Bbox>,
+    /// Ids of `layer_ids` a commit removed, moved here by the engine.
+    #[serde(default)]
+    pub stale_layer_ids: Vec<String>,
+}
+
+/// Who stated a constraint: `user_explicit` (the user said it in their
+/// own message) or `user_confirmed` (the agent proposed it and the user
+/// confirmed it). There is no agent value: a model's guess is never a
+/// durable user preference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ConstraintSource {
+    UserExplicit,
+    UserConfirmed,
+}
+
+/// Where a constraint came from (named apart from #322's
+/// `policy::Provenance` of untrusted content).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ConstraintProvenance {
+    pub source: ConstraintSource,
+    /// The conversation event (#324) that stated or confirmed it.
+    #[serde(default)]
+    pub event_id: Option<i64>,
+    /// The project revision when it was stated; 0 on add is the current one.
+    #[serde(default)]
+    pub stated_at_revision: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LifetimeKind {
+    /// Until the conversation ends (the runtime removes it).
+    Conversation,
+    /// While the document is open.
+    Document,
+    UntilRevoked,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Lifetime {
+    pub kind: LifetimeKind,
+    /// No longer in force after this project revision.
+    #[serde(default)]
+    pub expires_at_revision: Option<u64>,
+}
+
+/// An explicit user constraint.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ConstraintRecord {
+    /// A UUID; empty on add, and the engine assigns one.
+    #[serde(default)]
+    pub id: String,
+    pub kind: ConstraintKind,
+    /// The user's wording.
+    pub text: String,
+    #[serde(default)]
+    pub value: Option<Value>,
+    pub scope: ConstraintScope,
+    pub provenance: ConstraintProvenance,
+    pub lifetime: Lifetime,
+    pub active: bool,
+}
+
+impl ConstraintRecord {
+    /// Active and not expired at `revision`.
+    pub fn is_live(&self, revision: u64) -> bool {
+        self.active
+            && self
+                .lifetime
+                .expires_at_revision
+                .is_none_or(|r| revision <= r)
+    }
+
+    /// The region of a `restrict_region` constraint.
+    pub fn region(&self) -> Option<Bbox> {
+        self.scope.region.or_else(|| {
+            self.value
+                .as_ref()
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+        })
+    }
+}
+
+/// Fields of a constraint to change; `None` keeps the field.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConstraintPatch {
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub value: Option<Value>,
+    #[serde(default)]
+    pub scope: Option<ConstraintScope>,
+    #[serde(default)]
+    pub lifetime: Option<Lifetime>,
+    #[serde(default)]
+    pub active: Option<bool>,
+}
+
+/// Something the conversation named earlier (a proposal variant, a layer
+/// the agent made), supplied by the runtime from its history (#324, #330).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ConversationRef {
+    pub label: String,
+    pub kind: RefKind,
+    pub document_id: String,
+    pub revision: u64,
+    #[serde(default)]
+    pub layer_id: Option<String>,
+    #[serde(default)]
+    pub target: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ReferenceQuery {
+    /// The user's words: "this layer", "these rivers", "only this valley".
+    pub phrase: String,
+    pub kind: RefKind,
+    /// A name the phrase carries ("Rivers").
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The project revision the query was built at; stale is refused.
+    #[serde(default)]
+    pub expected_revision: Option<u64>,
+    /// The resolved layer's revision the query expects; stale is refused.
+    #[serde(default)]
+    pub expected_layer_revision: Option<u64>,
+    #[serde(default)]
+    pub conversation_refs: Vec<ConversationRef>,
+}
+
+/// One object, scoped to the document and revision it was resolved at.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ReferenceTarget {
+    pub kind: RefKind,
+    pub document_id: String,
+    pub revision: u64,
+    pub layer_id: Option<String>,
+    pub layer_revision: Option<u64>,
+    pub feature_ids: Vec<i64>,
+    pub region: Option<Bbox>,
+    /// The layer's name.
+    pub name: Option<String>,
+    /// A conversation reference's or constraint's label.
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "resolution", rename_all = "snake_case")]
+pub enum ReferenceResolution {
+    Resolved {
+        target: ReferenceTarget,
+    },
+    Ambiguous {
+        candidates: Vec<ReferenceTarget>,
+        field: String,
+        question: String,
+    },
+    Stale {
+        removed: StaleRef,
+        question: String,
+    },
+    Unresolved {
+        field: String,
+        question: String,
+    },
+}
+
+/// The definitions of `schemas/context.schema.json`.
+#[derive(JsonSchema)]
+#[allow(dead_code)]
+pub(crate) struct ContextSchemas {
+    host_context: HostContext,
+    snapshot: ContextSnapshot,
+    card: ProjectCard,
+    page_query: ContextPageQuery,
+    page: ContextPage,
+    constraint: ConstraintRecord,
+    patch: ConstraintPatch,
+    reference_query: ReferenceQuery,
+    target: ReferenceTarget,
+    resolution: ReferenceResolution,
+    conversation_ref: ConversationRef,
+    stale_ref: StaleRef,
+}
+
+/// A problem with a constraint record: a JSON pointer into the record, an
+/// `invoke` validation code and a message.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RecordProblem {
+    pub path: &'static str,
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl From<RecordProblem> for SessionError {
+    fn from(p: RecordProblem) -> Self {
+        SessionError::Other(p.message)
+    }
+}
+
+/// The session's context state.
+#[derive(Debug, Default)]
+pub(crate) struct ContextState {
+    host: Option<HostContext>,
+    constraints: Vec<ConstraintRecord>,
+    recent: VecDeque<ChangeEvent>,
+    stale: Vec<StaleRef>,
+    /// The last name seen of every layer a selection or constraint names.
+    names: BTreeMap<String, String>,
+}
+
+fn layer_exists(project: &Project, id: &str) -> bool {
+    id.parse::<LayerId>()
+        .ok()
+        .and_then(|id| project.layer(id))
+        .is_some()
+}
+
+fn layer_name(project: &Project, id: &str) -> Option<String> {
+    id.parse::<LayerId>()
+        .ok()
+        .and_then(|id| project.layer(id))
+        .map(|l| l.name.clone())
+}
+
+impl ContextState {
+    /// Copies drained events into the ring and marks what they removed.
+    pub(crate) fn observe(&mut self, events: &[ChangeEvent], project: &Project) {
+        let Some(last) = events.last() else {
+            return;
+        };
+        self.recent.extend(events.iter().cloned());
+        while self.recent.len() > RECENT_CHANGES {
+            self.recent.pop_front();
+        }
+        self.mark_removed(project, last.revision);
+    }
+
+    fn remember_names(&mut self, project: &Project) {
+        let mut ids: Vec<String> = Vec::new();
+        if let Some(h) = &self.host {
+            ids.extend(h.selected_layer_ids.iter().cloned());
+            ids.extend(h.selected_feature_ids.iter().map(|(l, _)| l.clone()));
+            ids.extend(h.selected_label_ids.iter().map(|(l, _)| l.clone()));
+        }
+        for c in &self.constraints {
+            ids.extend(c.scope.layer_ids.iter().cloned());
+        }
+        for id in ids {
+            if let Some(name) = layer_name(project, &id) {
+                self.names.insert(id, name);
+            }
+        }
+    }
+
+    fn push_stale(&mut self, r: StaleRef) {
+        self.stale.retain(|s| {
+            !(s.kind == r.kind && s.layer_id == r.layer_id && s.feature_id == r.feature_id)
+        });
+        self.stale.push(r);
+        if self.stale.len() > MAX_STALE {
+            self.stale.remove(0);
+        }
+    }
+
+    /// Moves selected ids whose layer is gone to the stale list and
+    /// constraint scopes' ones to `stale_layer_ids` (and back when an undo
+    /// restores the layer).
+    fn mark_removed(&mut self, project: &Project, revision: u64) {
+        let mut removed: Vec<StaleRef> = Vec::new();
+        let names = &self.names;
+        let stale_of = |kind: RefKind, layer_id: &str, feature_id: Option<i64>| StaleRef {
+            kind,
+            layer_id: layer_id.to_string(),
+            feature_id,
+            last_name: names.get(layer_id).cloned(),
+            removed_at_revision: revision,
+        };
+        if let Some(h) = &mut self.host {
+            h.selected_layer_ids.retain(|id| {
+                let keep = layer_exists(project, id);
+                if !keep {
+                    removed.push(stale_of(RefKind::Layer, id, None));
+                }
+                keep
+            });
+            for (kind, list) in [
+                (RefKind::Feature, &mut h.selected_feature_ids),
+                (RefKind::Label, &mut h.selected_label_ids),
+            ] {
+                list.retain(|(layer, feature)| {
+                    let keep = layer_exists(project, layer);
+                    if !keep {
+                        removed.push(stale_of(kind, layer, Some(*feature)));
+                    }
+                    keep
+                });
+            }
+        }
+        for r in removed {
+            self.push_stale(r);
+        }
+        // An undo that restores a layer makes its stale entries moot.
+        self.stale.retain(|s| !layer_exists(project, &s.layer_id));
+        for c in &mut self.constraints {
+            let (gone, kept): (Vec<String>, Vec<String>) = c
+                .scope
+                .layer_ids
+                .drain(..)
+                .partition(|id| !layer_exists(project, id));
+            c.scope.layer_ids = kept;
+            c.scope.stale_layer_ids.extend(gone);
+            let (back, still): (Vec<String>, Vec<String>) = c
+                .scope
+                .stale_layer_ids
+                .drain(..)
+                .partition(|id| layer_exists(project, id));
+            c.scope.stale_layer_ids = still;
+            c.scope.layer_ids.extend(back);
+        }
+        self.remember_names(project);
+    }
+}
+
+/// Words that point at what the user has selected or is looking at.
+fn is_deictic(phrase: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "this",
+        "these",
+        "that",
+        "those",
+        "selected",
+        "selection",
+        "current",
+        "highlighted",
+        "here",
+    ];
+    phrase
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| WORDS.contains(&w))
+}
+
+fn same_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+fn bbox_text(b: &Bbox) -> String {
+    format!(
+        "[{}, {}, {}, {}]",
+        short(b.min_x),
+        short(b.min_y),
+        short(b.max_x),
+        short(b.max_y)
+    )
+}
+
+/// A number with at most three decimals, without trailing zeros.
+fn short(x: f64) -> String {
+    let s = format!("{x:.3}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".into() } else { s.into() }
+}
+
+fn union(a: Option<Bbox>, b: Bbox) -> Bbox {
+    match a {
+        None => b,
+        Some(a) => Bbox::new(
+            a.min_x.min(b.min_x),
+            a.min_y.min(b.min_y),
+            a.max_x.max(b.max_x),
+            a.max_y.max(b.max_y),
+        ),
+    }
+}
+
+fn cell_json(cell: &CellValue) -> Value {
+    match cell {
+        CellValue::Null => Value::Null,
+        CellValue::Boolean(b) => json!(b),
+        CellValue::Integer(i) => json!(i),
+        CellValue::Real(r) => json!(r),
+        CellValue::Text(s) | CellValue::Other(s) => json!(s),
+    }
+}
+
+fn names_list(candidates: &[ReferenceTarget]) -> String {
+    let items: Vec<String> = candidates
+        .iter()
+        .map(|c| {
+            let name = c.name.as_deref().unwrap_or("unnamed");
+            let id = c.layer_id.as_deref().unwrap_or("?");
+            if c.feature_ids.is_empty() {
+                format!("{name} ({id})")
+            } else {
+                format!("{name} ({id}) features {:?}", c.feature_ids)
+            }
+        })
+        .collect();
+    match items.len() {
+        0 => String::new(),
+        1 => items[0].clone(),
+        n => format!("{} or {}", items[..n - 1].join(", "), items[n - 1]),
+    }
+}
+
+impl Session {
+    /// Store what the host shows the user. Refused when it is for another
+    /// document. Selected ids whose layer no longer exists are kept as
+    /// stale references, and a new selection of a kind supersedes that
+    /// kind's stale ones. Commits nothing.
+    pub fn set_host_context(&mut self, context: HostContext) -> Result<(), SessionError> {
+        let document = self.document_id().to_string();
+        if context.document_id != document {
+            return Err(SessionError::Other(format!(
+                "host context is for document {}; this session is document {document}",
+                context.document_id
+            )));
+        }
+        let state = &mut self.context;
+        if !context.selected_layer_ids.is_empty() {
+            state.stale.retain(|s| s.kind != RefKind::Layer);
+        }
+        if !context.selected_feature_ids.is_empty() {
+            state.stale.retain(|s| s.kind != RefKind::Feature);
+        }
+        if !context.selected_label_ids.is_empty() {
+            state.stale.retain(|s| s.kind != RefKind::Label);
+        }
+        state.host = Some(context);
+        let revision = self.project.revision;
+        self.context.mark_removed(&self.project, revision);
+        Ok(())
+    }
+
+    /// The host context last pushed, stale ids removed.
+    pub fn host_context(&self) -> Option<&HostContext> {
+        self.context.host.as_ref()
+    }
+
+    /// Forget the host context and its stale references.
+    pub fn clear_host_context(&mut self) {
+        self.context.host = None;
+        self.context.stale.clear();
+    }
+
+    /// Selected layers, features and labels whose layer was removed.
+    pub(crate) fn stale_selection(&self) -> &[StaleRef] {
+        &self.context.stale
+    }
+
+    fn layer_cards(&self) -> Vec<LayerCard> {
+        let host = self.context.host.as_ref();
+        let hidden: BTreeMap<String, String> = match host {
+            Some(h) => self
+                .layers_hidden_by_scale(h.canvas_size.0.max(1), h.canvas_size.1.max(1))
+                .into_iter()
+                .map(|l| (l.id, l.hidden_by))
+                .collect(),
+            None => BTreeMap::new(),
+        };
+        self.list_layers()
+            .into_iter()
+            .map(|l| LayerCard {
+                revision: self.layer_revision(&l.id).unwrap_or(self.project.revision),
+                hidden_by: hidden.get(&l.id).cloned(),
+                selected: host.is_some_and(|h| h.selected_layer_ids.contains(&l.id)),
+                id: l.id,
+                parent_id: l.parent_id,
+                name: l.name,
+                kind: l.kind,
+                depth: l.depth,
+                visible: l.visible,
+                locked: l.locked,
+                opacity: l.opacity,
+            })
+            .collect()
+    }
+
+    fn lock_cards(&self) -> Vec<LockCard> {
+        self.list_layers()
+            .into_iter()
+            .filter_map(|l| {
+                let id: LayerId = l.id.parse().ok()?;
+                let holder = self.project.lock_holder(id)?;
+                Some(LockCard {
+                    id: l.id,
+                    name: l.name,
+                    holder_id: holder.id.to_string(),
+                })
+            })
+            .collect()
+    }
+
+    /// Everything the agent may ground on: engine state plus the host
+    /// context. Built on demand, so never stale itself.
+    pub fn context_snapshot(&self) -> ContextSnapshot {
+        let info = self.document_info();
+        let host = self.context.host.clone();
+        let layers = self.layer_cards();
+        let view = ViewCard {
+            extent: self.view_extent(),
+            canvas_size: host.as_ref().map(|h| h.canvas_size),
+            scale_denominator: host.as_ref().map(|h| {
+                self.view_scale_denominator(h.canvas_size.0.max(1), h.canvas_size.1.max(1))
+            }),
+            rotation_deg: self.project.view.rotation_deg,
+        };
+        let selection = SelectionCard {
+            layers: layers.iter().filter(|l| l.selected).cloned().collect(),
+            features: host
+                .as_ref()
+                .map(|h| h.selected_feature_ids.clone())
+                .unwrap_or_default(),
+            labels: host
+                .as_ref()
+                .map(|h| h.selected_label_ids.clone())
+                .unwrap_or_default(),
+            stale: self.stale_selection().to_vec(),
+        };
+        ContextSnapshot {
+            document_id: info.document_id.to_string(),
+            parent_document_id: info.parent_document_id.map(|p| p.to_string()),
+            revision: info.revision,
+            name: info.name,
+            crs: info.crs,
+            schema_version: info.schema_version,
+            view,
+            host_is_stale: host.as_ref().is_some_and(|h| h.revision != info.revision),
+            host,
+            selection,
+            layers,
+            locks: self.lock_cards(),
+            warnings: self.last_render_warnings(),
+            jobs: Vec::new(),
+            constraints: self.context.constraints.clone(),
+            recent_changes: self.context.recent.iter().cloned().collect(),
+        }
+    }
+
+    /// The compact project card within `max_chars` characters; see
+    /// [`ProjectCard`]. Deterministic for one state.
+    pub fn project_card(&self, max_chars: usize) -> ProjectCard {
+        let snap = self.context_snapshot();
+        let names: BTreeMap<&str, &str> = snap
+            .layers
+            .iter()
+            .map(|l| (l.id.as_str(), l.name.as_str()))
+            .collect();
+        let named = |id: &str| match names.get(id) {
+            Some(name) => format!("{name} ({id})"),
+            None => format!("({id})"),
+        };
+        let mut req: Vec<String> = Vec::new();
+        req.push(format!(
+            "# Document {} ({}) revision {} crs {}",
+            snap.name, snap.document_id, snap.revision, snap.crs
+        ));
+        let mut view = format!("## View\nextent {}", bbox_text(&snap.view.extent));
+        if let Some((w, h)) = snap.view.canvas_size {
+            view.push_str(&format!("; canvas {w}x{h} pt"));
+        }
+        if let Some(scale) = snap.view.scale_denominator {
+            view.push_str(&format!("; scale 1:{}", scale.round()));
+        }
+        if snap.view.rotation_deg != 0.0 {
+            view.push_str(&format!("; rotation {} deg", short(snap.view.rotation_deg)));
+        }
+        req.push(view);
+        let mut sel = vec!["## Selection".to_string()];
+        match &snap.host {
+            None => sel.push("no host context".into()),
+            Some(h) => {
+                if snap.host_is_stale {
+                    sel.push(format!(
+                        "host context read at revision {} (now {})",
+                        h.revision, snap.revision
+                    ));
+                }
+                let layers: Vec<String> = h.selected_layer_ids.iter().map(|id| named(id)).collect();
+                sel.push(format!(
+                    "layers: {}",
+                    if layers.is_empty() {
+                        "none".into()
+                    } else {
+                        layers.join(", ")
+                    }
+                ));
+                let pairs = |list: &[(String, i64)]| {
+                    let mut by_layer: BTreeMap<&str, Vec<i64>> = BTreeMap::new();
+                    for (l, f) in list {
+                        by_layer.entry(l.as_str()).or_default().push(*f);
+                    }
+                    if by_layer.is_empty() {
+                        return "none".to_string();
+                    }
+                    by_layer
+                        .iter()
+                        .map(|(l, ids)| format!("{} {:?}", named(l), ids))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                };
+                sel.push(format!("features: {}", pairs(&h.selected_feature_ids)));
+                sel.push(format!("labels: {}", pairs(&h.selected_label_ids)));
+            }
+        }
+        for s in &snap.selection.stale {
+            let kind = match s.kind {
+                RefKind::Feature => "feature",
+                RefKind::Label => "label",
+                _ => "layer",
+            };
+            sel.push(format!(
+                "stale {kind}: {} ({}){} removed at revision {}",
+                s.last_name.as_deref().unwrap_or("unnamed"),
+                s.layer_id,
+                s.feature_id
+                    .map(|f| format!(" feature {f}"))
+                    .unwrap_or_default(),
+                s.removed_at_revision
+            ));
+        }
+        req.push(sel.join("\n"));
+        let mut locks = vec![format!("## Locks ({})", snap.locks.len())];
+        for l in &snap.locks {
+            if l.holder_id == l.id {
+                locks.push(format!("- {} ({}) locked", l.name, l.id));
+            } else {
+                locks.push(format!(
+                    "- {} ({}) locked by group {}",
+                    l.name,
+                    l.id,
+                    named(&l.holder_id)
+                ));
+            }
+        }
+        req.push(locks.join("\n"));
+        let live: Vec<&ConstraintRecord> = snap
+            .constraints
+            .iter()
+            .filter(|c| c.is_live(snap.revision))
+            .collect();
+        let mut cons = vec![format!("## Constraints ({})", live.len())];
+        for c in &live {
+            let kind = serde_json::to_value(c.kind)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_default();
+            let mut line = format!("- [{kind}] \"{}\" ({})", c.text, c.id);
+            if let Some(v) = &c.value {
+                line.push_str(&format!(" value {v}"));
+            }
+            if !c.scope.layer_ids.is_empty() {
+                let layers: Vec<String> = c.scope.layer_ids.iter().map(|id| named(id)).collect();
+                line.push_str(&format!(" layers {}", layers.join(", ")));
+            }
+            if let Some(r) = &c.scope.region {
+                line.push_str(&format!(" region {}", bbox_text(r)));
+            }
+            if !c.scope.stale_layer_ids.is_empty() {
+                line.push_str(&format!(" removed layers {:?}", c.scope.stale_layer_ids));
+            }
+            cons.push(line);
+        }
+        let inactive = snap.constraints.len() - live.len();
+        if inactive > 0 {
+            cons.push(format!(
+                "{inactive} inactive: agent.constraint.list active_only=false"
+            ));
+        }
+        req.push(cons.join("\n"));
+        let mut warn = vec![format!("## Warnings ({})", snap.warnings.len())];
+        warn.extend(snap.warnings.iter().map(|w| format!("- {w}")));
+        req.push(warn.join("\n"));
+        let mut jobs = vec![format!("## Jobs ({})", snap.jobs.len())];
+        jobs.extend(snap.jobs.iter().map(|j| {
+            format!(
+                "- {} {} {}{}",
+                j.job_id,
+                j.kind,
+                j.state,
+                match (j.done, j.total) {
+                    (Some(d), Some(t)) => format!(" {d}/{t}"),
+                    (Some(d), None) => format!(" {d}"),
+                    _ => String::new(),
+                }
+            )
+        }));
+        req.push(jobs.join("\n"));
+
+        let len = |parts: &[String]| -> usize {
+            parts.iter().map(|p| p.chars().count()).sum::<usize>() + parts.len().saturating_sub(1)
+        };
+        let required = len(&req);
+        let over_budget = required > max_chars;
+        let mut omitted = Vec::new();
+        let mut parts = req;
+
+        // Layers, then recent changes, within what is left. Each section
+        // reserves room for its "more" line.
+        let layer_lines: Vec<String> = snap
+            .layers
+            .iter()
+            .map(|l| {
+                let mut flags: Vec<String> = Vec::new();
+                if !l.visible {
+                    flags.push("hidden".into());
+                }
+                if l.locked {
+                    flags.push("locked".into());
+                }
+                if (l.opacity - 1.0).abs() > f32::EPSILON {
+                    flags.push(format!("opacity {}", short(f64::from(l.opacity))));
+                }
+                if let Some(by) = &l.hidden_by {
+                    flags.push(if by == &l.id {
+                        "out of scale range".into()
+                    } else {
+                        format!("out of scale range by {by}")
+                    });
+                }
+                if l.selected {
+                    flags.push("selected".into());
+                }
+                format!(
+                    "{}- {} ({}) {} r{}{}",
+                    "  ".repeat(l.depth as usize),
+                    l.name,
+                    l.id,
+                    l.kind,
+                    l.revision,
+                    if flags.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", {}", flags.join(", "))
+                    }
+                )
+            })
+            .collect();
+        let change_lines: Vec<String> = snap
+            .recent_changes
+            .iter()
+            .map(|e| {
+                let origin = serde_json::to_value(e.origin)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .unwrap_or_default();
+                let kind = serde_json::to_value(e.kind)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .unwrap_or_default();
+                let layers: Vec<String> = e.layers.iter().map(|l| l.id.to_string()).collect();
+                format!(
+                    "- r{} {origin} {kind} \"{}\"{}",
+                    e.revision,
+                    e.label,
+                    if layers.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" layers {}", layers.join(", "))
+                    }
+                )
+            })
+            .collect();
+        let sections: [(&str, &str, Vec<String>, bool); 2] = [
+            ("layers", "Layers", layer_lines, false),
+            ("changes", "Recent changes", change_lines, true),
+        ];
+        for (section, title, lines, newest_last) in sections {
+            let total = lines.len();
+            if total == 0 && section == "changes" {
+                continue;
+            }
+            let header = format!("## {title} ({total})");
+            // Room for "\n" and the section's block.
+            let avail = max_chars.saturating_sub(len(&parts) + 1);
+            let more = |shown: usize| {
+                let (page, size) = if shown == 0 {
+                    (1, DEFAULT_PAGE_SIZE as usize)
+                } else {
+                    (2, shown)
+                };
+                let next =
+                    format!("agent.context.list section={section} page={page} page_size={size}");
+                (format!("... {} more: {next}", total - shown), next)
+            };
+            let block_len = |shown: &[&String], more_line: Option<&str>| {
+                header.chars().count()
+                    + shown.iter().map(|l| l.chars().count() + 1).sum::<usize>()
+                    + more_line.map_or(0, |m| m.chars().count() + 1)
+            };
+            let all: Vec<&String> = lines.iter().collect();
+            if block_len(&all, None) <= avail {
+                let mut block = vec![header];
+                block.extend(lines);
+                parts.push(block.join("\n"));
+                continue;
+            }
+            // Changes keep the newest, layers the bottom of the drawing
+            // order first, as the tree lists them.
+            let ordered: Vec<&String> = if newest_last {
+                lines.iter().rev().collect()
+            } else {
+                lines.iter().collect()
+            };
+            let mut shown: Vec<&String> = Vec::new();
+            for line in ordered {
+                shown.push(line);
+                if block_len(&shown, Some(&more(shown.len()).0)) > avail {
+                    shown.pop();
+                    break;
+                }
+            }
+            let (more_line, next) = more(shown.len());
+            omitted.push(Omitted {
+                section: section.into(),
+                shown: shown.len(),
+                total,
+                next,
+            });
+            if block_len(&shown, Some(&more_line)) > avail {
+                // Not even the header and its "more" line fit.
+                continue;
+            }
+            if newest_last {
+                shown.reverse();
+            }
+            let mut block = vec![header];
+            if newest_last {
+                block.push(more_line);
+                block.extend(shown.into_iter().cloned());
+            } else {
+                block.extend(shown.into_iter().cloned());
+                block.push(more_line);
+            }
+            parts.push(block.join("\n"));
+        }
+        let text = parts.join("\n");
+        let chars = text.chars().count();
+        ProjectCard {
+            document_id: snap.document_id,
+            revision: snap.revision,
+            chars,
+            estimated_tokens: (chars as f64 / CHARS_PER_TOKEN).ceil() as usize,
+            chars_per_token: CHARS_PER_TOKEN,
+            over_budget,
+            omitted,
+            text,
+        }
+    }
+
+    /// One page of a context section, in a fixed order: layers in drawing
+    /// order, features by feature id, labels in drawing order, changes
+    /// oldest first, constraints as added.
+    pub fn context_page(&self, query: ContextPageQuery) -> Result<ContextPage, SessionError> {
+        if query.page == 0 || query.page_size == 0 || query.page_size > MAX_PAGE_SIZE {
+            return Err(SessionError::Other(format!(
+                "page must be at least 1 and page_size 1 to {MAX_PAGE_SIZE}"
+            )));
+        }
+        let offset = u64::from(query.page - 1) * u64::from(query.page_size);
+        let size = query.page_size as usize;
+        let layer = || {
+            query.layer_id.clone().ok_or_else(|| {
+                SessionError::Other("layer_id is required for features and labels".into())
+            })
+        };
+        let page_of = |all: Vec<Value>| {
+            let total = all.len() as u64;
+            let items = all
+                .into_iter()
+                .skip(usize::try_from(offset).unwrap_or(usize::MAX))
+                .take(size)
+                .collect();
+            (total, items)
+        };
+        let to_values = |v: Vec<Value>| v;
+        let (total, items) = match query.section {
+            ContextSection::Layers => page_of(
+                self.layer_cards()
+                    .iter()
+                    .map(crate::capabilities::registry::result_json)
+                    .collect::<Result<_, _>>()?,
+            ),
+            ContextSection::Locks => page_of(
+                self.lock_cards()
+                    .iter()
+                    .map(serde_json::to_value)
+                    .collect::<Result<_, _>>()?,
+            ),
+            ContextSection::Warnings => page_of(
+                self.last_render_warnings()
+                    .into_iter()
+                    .map(Value::String)
+                    .collect(),
+            ),
+            ContextSection::Changes => page_of(
+                self.context
+                    .recent
+                    .iter()
+                    .map(serde_json::to_value)
+                    .collect::<Result<_, _>>()?,
+            ),
+            ContextSection::Constraints => page_of(
+                self.context
+                    .constraints
+                    .iter()
+                    .map(serde_json::to_value)
+                    .collect::<Result<_, _>>()?,
+            ),
+            ContextSection::Jobs => page_of(to_values(Vec::new())),
+            ContextSection::Labels => {
+                let id = layer()?;
+                self.existing_layer_id(&id)?;
+                page_of(
+                    self.placed_labels()
+                        .into_iter()
+                        .filter(|l| l.layer_id == id)
+                        .map(|l| crate::capabilities::registry::result_json(&l))
+                        .collect::<Result<_, _>>()?,
+                )
+            }
+            ContextSection::Features => {
+                let id = layer()?;
+                let page = self.query_table(
+                    &id,
+                    &TableQuery {
+                        offset,
+                        limit: query.page_size,
+                        sort: None,
+                        filter: None,
+                    },
+                )?;
+                // Attribute values are imported data: wrapped as untrusted
+                // content (#322's shape) so the model reads them as data.
+                let items = page
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        let content: serde_json::Map<String, Value> = page
+                            .columns
+                            .iter()
+                            .zip(&row.cells)
+                            .map(|(c, v)| (c.name.clone(), cell_json(v)))
+                            .collect();
+                        json!({
+                            "feature_id": row.feature_id,
+                            "untrusted": true,
+                            "provenance": {"provenance": "imported_data", "source": format!("layer {id}")},
+                            "content": content,
+                        })
+                    })
+                    .collect();
+                (u64::try_from(page.total).unwrap_or(0), items)
+            }
+        };
+        Ok(ContextPage {
+            section: query.section,
+            page: query.page,
+            page_size: query.page_size,
+            total,
+            revision: self.project.revision,
+            items,
+        })
+    }
+
+    fn existing_layer_id(&self, id: &str) -> Result<(), SessionError> {
+        self.layer_revision(id).map(|_| ())
+    }
+
+    /// The delivered change events kept in the ring with a revision above
+    /// `since_revision`, oldest first. Does not drain: the FFI's change
+    /// observer still receives each event once.
+    pub fn recent_changes(&self, since_revision: Option<u64>) -> Vec<ChangeEvent> {
+        self.context
+            .recent
+            .iter()
+            .filter(|e| since_revision.is_none_or(|r| e.revision > r))
+            .cloned()
+            .collect()
+    }
+
+    fn layer_target(&self, kind: RefKind, id: &str, feature_ids: Vec<i64>) -> ReferenceTarget {
+        ReferenceTarget {
+            kind,
+            document_id: self.document_id().to_string(),
+            revision: self.project.revision,
+            layer_id: Some(id.to_string()),
+            layer_revision: self.layer_revision(id).ok(),
+            feature_ids,
+            region: None,
+            name: layer_name(&self.project, id),
+            label: None,
+        }
+    }
+
+    fn stale_question(&self, removed: &StaleRef, phrase: &str) -> String {
+        let what = match removed.kind {
+            RefKind::Feature => "features of the layer",
+            RefKind::Label => "label of the layer",
+            _ => "layer",
+        };
+        format!(
+            "The {what} \"{}\" ({}) you selected was removed at revision {}; the document is now at revision {}. Which layer do you mean by \"{phrase}\"?",
+            removed.last_name.as_deref().unwrap_or("unnamed"),
+            removed.layer_id,
+            removed.removed_at_revision,
+            self.project.revision
+        )
+    }
+
+    /// Resolve the user's words to one object of this document at this
+    /// revision, or to one focused question: duplicate names are
+    /// `Ambiguous`, a removed selection `Stale`, nothing `Unresolved`. A
+    /// stale `expected_revision` or `expected_layer_revision` is
+    /// [`SessionError::StaleRevision`].
+    pub fn resolve_reference(
+        &self,
+        query: &ReferenceQuery,
+    ) -> Result<ReferenceResolution, SessionError> {
+        self.check_revision(query.expected_revision)?;
+        let phrase = query.phrase.trim();
+        let deictic = is_deictic(phrase);
+        let host = self.context.host.as_ref();
+        let name_matches = |id: &str| {
+            query.name.as_deref().is_none_or(|n| {
+                layer_name(&self.project, id).is_some_and(|actual| same_name(&actual, n))
+            })
+        };
+        let stale_of = |kinds: &[RefKind]| {
+            self.context
+                .stale
+                .iter()
+                .rev()
+                .find(|s| {
+                    kinds.contains(&s.kind)
+                        && query
+                            .name
+                            .as_deref()
+                            .is_none_or(|n| s.last_name.as_deref().is_some_and(|l| same_name(l, n)))
+                })
+                .cloned()
+        };
+        let resolution = match query.kind {
+            RefKind::Layer => {
+                let selected: Vec<String> = host
+                    .map(|h| h.selected_layer_ids.clone())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|id| layer_exists(&self.project, id))
+                    .collect();
+                let by_name = |n: &str| -> Vec<String> {
+                    self.list_layers()
+                        .into_iter()
+                        .filter(|l| same_name(&l.name, n))
+                        .map(|l| l.id)
+                        .collect()
+                };
+                let candidates: Vec<String> =
+                    if (deictic || query.name.is_none()) && !selected.is_empty() {
+                        let filtered: Vec<String> = selected
+                            .iter()
+                            .filter(|id| name_matches(id))
+                            .cloned()
+                            .collect();
+                        match (&query.name, filtered.is_empty()) {
+                            (Some(n), true) => by_name(n),
+                            _ => filtered,
+                        }
+                    } else if let Some(n) = &query.name {
+                        by_name(n)
+                    } else {
+                        Vec::new()
+                    };
+                let targets: Vec<ReferenceTarget> = candidates
+                    .iter()
+                    .map(|id| self.layer_target(RefKind::Layer, id, Vec::new()))
+                    .collect();
+                match targets.len() {
+                    1 => ReferenceResolution::Resolved {
+                        target: targets.into_iter().next().expect("one target"),
+                    },
+                    0 => match stale_of(&[RefKind::Layer]) {
+                        Some(removed) if deictic || query.name.is_some() => {
+                            ReferenceResolution::Stale {
+                                question: self.stale_question(&removed, phrase),
+                                removed,
+                            }
+                        }
+                        _ => ReferenceResolution::Unresolved {
+                            field: "layer_id".into(),
+                            question: match &query.name {
+                                Some(n) => format!(
+                                    "No layer is named \"{n}\". Which layer do you mean by \"{phrase}\"? layer.tree.list lists them."
+                                ),
+                                None => format!(
+                                    "Which layer do you mean by \"{phrase}\"? Nothing is selected: select it in the sidebar or name it."
+                                ),
+                            },
+                        },
+                    },
+                    _ => ReferenceResolution::Ambiguous {
+                        question: format!(
+                            "Several layers match \"{phrase}\": {}. Which one do you mean?",
+                            names_list(&targets)
+                        ),
+                        candidates: targets,
+                        field: "layer_id".into(),
+                    },
+                }
+            }
+            RefKind::Feature | RefKind::Label => {
+                let pairs: Vec<(String, i64)> = host
+                    .map(|h| {
+                        if query.kind == RefKind::Feature {
+                            h.selected_feature_ids.clone()
+                        } else {
+                            h.selected_label_ids.clone()
+                        }
+                    })
+                    .unwrap_or_default();
+                let mut by_layer: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+                for (l, f) in pairs {
+                    if layer_exists(&self.project, &l) && name_matches(&l) {
+                        by_layer.entry(l).or_default().push(f);
+                    }
+                }
+                let targets: Vec<ReferenceTarget> = by_layer
+                    .into_iter()
+                    .map(|(l, mut ids)| {
+                        ids.sort_unstable();
+                        ids.dedup();
+                        self.layer_target(query.kind, &l, ids)
+                    })
+                    .collect();
+                let noun = if query.kind == RefKind::Feature {
+                    "features"
+                } else {
+                    "label"
+                };
+                match targets.len() {
+                    1 => ReferenceResolution::Resolved {
+                        target: targets.into_iter().next().expect("one target"),
+                    },
+                    0 => match stale_of(&[query.kind]) {
+                        Some(removed) => ReferenceResolution::Stale {
+                            question: self.stale_question(&removed, phrase),
+                            removed,
+                        },
+                        None => ReferenceResolution::Unresolved {
+                            field: "feature_ids".into(),
+                            question: if query.kind == RefKind::Feature {
+                                format!(
+                                    "Which features do you mean by \"{phrase}\"? None are selected: select their rows in the attribute table."
+                                )
+                            } else {
+                                format!(
+                                    "Which label do you mean by \"{phrase}\"? None is selected: click it with the Labels tool."
+                                )
+                            },
+                        },
+                    },
+                    _ => ReferenceResolution::Ambiguous {
+                        question: format!(
+                            "Selected {noun} are in several layers: {}. Which layer's do you mean by \"{phrase}\"?",
+                            names_list(&targets)
+                        ),
+                        candidates: targets,
+                        field: "feature_ids".into(),
+                    },
+                }
+            }
+            RefKind::Region => self.resolve_region(phrase)?,
+            RefKind::Variant => {
+                let document = self.document_id().to_string();
+                let variants: Vec<&ConversationRef> = query
+                    .conversation_refs
+                    .iter()
+                    .filter(|r| r.kind == RefKind::Variant)
+                    .filter(|r| query.name.as_deref().is_none_or(|n| same_name(&r.label, n)))
+                    .collect();
+                let here: Vec<&&ConversationRef> = variants
+                    .iter()
+                    .filter(|r| r.document_id == document)
+                    .collect();
+                // The newest: the highest revision, the last given on a tie.
+                let newest = here
+                    .iter()
+                    .enumerate()
+                    .max_by_key(|(i, r)| (r.revision, *i))
+                    .map(|(_, r)| **r);
+                match newest {
+                    Some(r) => ReferenceResolution::Resolved {
+                        target: ReferenceTarget {
+                            kind: RefKind::Variant,
+                            document_id: document,
+                            revision: r.revision,
+                            layer_id: r.layer_id.clone(),
+                            layer_revision: r
+                                .layer_id
+                                .as_deref()
+                                .and_then(|id| self.layer_revision(id).ok()),
+                            feature_ids: Vec::new(),
+                            region: r
+                                .target
+                                .as_ref()
+                                .and_then(|t| serde_json::from_value(t.clone()).ok()),
+                            name: r
+                                .layer_id
+                                .as_deref()
+                                .and_then(|id| layer_name(&self.project, id)),
+                            label: Some(r.label.clone()),
+                        },
+                    },
+                    None => ReferenceResolution::Unresolved {
+                        field: "variant".into(),
+                        question: if variants.is_empty() {
+                            format!(
+                                "Which variant do you mean by \"{phrase}\"? None was proposed in this conversation."
+                            )
+                        } else {
+                            format!(
+                                "Which variant do you mean by \"{phrase}\"? The variants proposed earlier belong to another document."
+                            )
+                        },
+                    },
+                }
+            }
+        };
+        if let ReferenceResolution::Resolved { target } = &resolution
+            && let Some(id) = &target.layer_id
+            && query.expected_layer_revision.is_some()
+        {
+            self.check_layer_revision(id, query.expected_layer_revision)?;
+        }
+        Ok(resolution)
+    }
+
+    /// The selected features' extent, else the active `restrict_region`
+    /// constraint's region, else a question: never the whole view.
+    fn resolve_region(&self, phrase: &str) -> Result<ReferenceResolution, SessionError> {
+        let document = self.document_id().to_string();
+        let revision = self.project.revision;
+        let pairs = self
+            .context
+            .host
+            .as_ref()
+            .map(|h| h.selected_feature_ids.clone())
+            .unwrap_or_default();
+        let mut by_layer: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+        for (l, f) in pairs {
+            if layer_exists(&self.project, &l) {
+                by_layer.entry(l).or_default().push(f);
+            }
+        }
+        let mut extent = None;
+        for (layer, ids) in &by_layer {
+            if let Some(b) = self.features_extent(layer, ids)? {
+                extent = Some(union(extent, b));
+            }
+        }
+        if let Some(region) = extent {
+            let single = by_layer.len() == 1;
+            let (layer, ids) = by_layer.into_iter().next().expect("a selected layer");
+            return Ok(ReferenceResolution::Resolved {
+                target: ReferenceTarget {
+                    kind: RefKind::Region,
+                    document_id: document,
+                    revision,
+                    layer_revision: if single {
+                        self.layer_revision(&layer).ok()
+                    } else {
+                        None
+                    },
+                    name: if single {
+                        layer_name(&self.project, &layer)
+                    } else {
+                        None
+                    },
+                    layer_id: single.then_some(layer),
+                    feature_ids: if single { ids } else { Vec::new() },
+                    region: Some(region),
+                    label: Some("the selected features".into()),
+                },
+            });
+        }
+        let constraint = self
+            .context
+            .constraints
+            .iter()
+            .rev()
+            .find(|c| c.kind == ConstraintKind::RestrictRegion && c.is_live(revision));
+        if let Some(c) = constraint
+            && let Some(region) = c.region()
+        {
+            return Ok(ReferenceResolution::Resolved {
+                target: ReferenceTarget {
+                    kind: RefKind::Region,
+                    document_id: document,
+                    revision,
+                    layer_id: None,
+                    layer_revision: None,
+                    feature_ids: Vec::new(),
+                    region: Some(region),
+                    name: None,
+                    label: Some(c.text.clone()),
+                },
+            });
+        }
+        Ok(ReferenceResolution::Unresolved {
+            field: "region".into(),
+            question: format!(
+                "Which area do you mean by \"{phrase}\"? Select its features in the attribute table, or tell me the region to restrict to."
+            ),
+        })
+    }
+
+    /// The constraints, as added (inactive ones included).
+    pub fn constraints(&self) -> &[ConstraintRecord] {
+        &self.context.constraints
+    }
+
+    /// Why `record` cannot be stored, as a pointer into it.
+    pub(crate) fn constraint_problem(&self, record: &ConstraintRecord) -> Option<RecordProblem> {
+        let document = self.document_id().to_string();
+        if record.scope.document_id != document {
+            return Some(RecordProblem {
+                path: "/scope/document_id",
+                code: "missing_target",
+                message: format!(
+                    "the constraint is for document {}; this is document {document}",
+                    record.scope.document_id
+                ),
+            });
+        }
+        if record.text.trim().is_empty() {
+            return Some(RecordProblem {
+                path: "/text",
+                code: "range",
+                message: "a constraint keeps the user's wording; text is empty".into(),
+            });
+        }
+        for id in &record.scope.layer_ids {
+            if !layer_exists(&self.project, id) {
+                return Some(RecordProblem {
+                    path: "/scope/layer_ids",
+                    code: "missing_target",
+                    message: format!("no layer has the id {id}"),
+                });
+            }
+        }
+        let value_problem = |message: &str| {
+            Some(RecordProblem {
+                path: "/value",
+                code: "type",
+                message: message.into(),
+            })
+        };
+        match record.kind {
+            ConstraintKind::RestrictRegion if record.region().is_none() => {
+                value_problem("restrict_region needs a region: value or scope.region as a bbox")
+            }
+            ConstraintKind::Units
+                if !record
+                    .value
+                    .as_ref()
+                    .is_some_and(|v| v.get("unit").is_some_and(Value::is_string)) =>
+            {
+                value_problem("units needs value {\"unit\": \"metres\"}")
+            }
+            ConstraintKind::MaintainPalette
+                if !record.value.as_ref().is_some_and(|v| {
+                    v.as_array().is_some_and(|a| {
+                        !a.is_empty()
+                            && a.iter().all(|c| {
+                                c.as_str()
+                                    .is_some_and(|s| carto_core::Color::from_hex(s).is_ok())
+                            })
+                    })
+                }) =>
+            {
+                value_problem("maintain_palette needs value [\"#rrggbb\", …]")
+            }
+            _ => None,
+        }
+    }
+
+    /// Store a user constraint: an empty id gets a new UUID, a zero
+    /// `stated_at_revision` the current revision. Commits nothing.
+    pub fn add_constraint(
+        &mut self,
+        mut record: ConstraintRecord,
+    ) -> Result<ConstraintRecord, SessionError> {
+        if let Some(p) = self.constraint_problem(&record) {
+            return Err(p.into());
+        }
+        if record.id.is_empty() {
+            record.id = uuid::Uuid::new_v4().to_string();
+        } else if self.context.constraints.iter().any(|c| c.id == record.id) {
+            return Err(SessionError::Other(format!(
+                "a constraint with the id {} exists; agent.constraint.set changes it",
+                record.id
+            )));
+        }
+        if record.provenance.stated_at_revision == 0 {
+            record.provenance.stated_at_revision = self.project.revision;
+        }
+        if record.kind == ConstraintKind::RestrictRegion && record.scope.region.is_none() {
+            record.scope.region = record.region();
+        }
+        self.context.constraints.push(record.clone());
+        self.context.remember_names(&self.project);
+        Ok(record)
+    }
+
+    /// Constraint `id` with `patch` applied, unchecked; `None` when no
+    /// constraint has the id.
+    pub(crate) fn patched_constraint(
+        &self,
+        id: &str,
+        patch: &ConstraintPatch,
+    ) -> Option<ConstraintRecord> {
+        let mut record = self
+            .context
+            .constraints
+            .iter()
+            .find(|c| c.id == id)?
+            .clone();
+        if let Some(text) = &patch.text {
+            record.text = text.clone();
+        }
+        if let Some(value) = &patch.value {
+            record.value = Some(value.clone());
+        }
+        if let Some(scope) = &patch.scope {
+            record.scope = scope.clone();
+        }
+        if let Some(lifetime) = &patch.lifetime {
+            record.lifetime = lifetime.clone();
+        }
+        if let Some(active) = patch.active {
+            record.active = active;
+        }
+        Some(record)
+    }
+
+    /// Change a constraint's fields; the result is checked as on add.
+    pub fn set_constraint(
+        &mut self,
+        id: &str,
+        patch: ConstraintPatch,
+    ) -> Result<ConstraintRecord, SessionError> {
+        let (Some(i), Some(record)) = (
+            self.context.constraints.iter().position(|c| c.id == id),
+            self.patched_constraint(id, &patch),
+        ) else {
+            return Err(SessionError::Other(format!(
+                "no constraint has the id {id}"
+            )));
+        };
+        if let Some(p) = self.constraint_problem(&record) {
+            return Err(p.into());
+        }
+        self.context.constraints[i] = record.clone();
+        self.context.remember_names(&self.project);
+        Ok(record)
+    }
+
+    /// Remove a constraint; `false` when no constraint has the id.
+    pub fn remove_constraint(&mut self, id: &str) -> Result<bool, SessionError> {
+        let before = self.context.constraints.len();
+        self.context.constraints.retain(|c| c.id != id);
+        Ok(self.context.constraints.len() != before)
+    }
+
+    /// Replace every constraint (the runtime restoring them on reopen):
+    /// records of another document are dropped, empty ids assigned, and
+    /// scope layers that no longer exist marked stale.
+    pub fn replace_constraints(&mut self, records: Vec<ConstraintRecord>) {
+        let document = self.document_id().to_string();
+        self.context.constraints = records
+            .into_iter()
+            .filter(|r| r.scope.document_id == document)
+            .map(|mut r| {
+                if r.id.is_empty() {
+                    r.id = uuid::Uuid::new_v4().to_string();
+                }
+                r
+            })
+            .collect();
+        let revision = self.project.revision;
+        self.context.mark_removed(&self.project, revision);
+    }
+}

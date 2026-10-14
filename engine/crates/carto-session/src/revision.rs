@@ -12,12 +12,13 @@
 pub use carto_core::command::ChangeFacet;
 use carto_core::command::{ChangeSet, CommitKind};
 use carto_core::{DocumentId, Layer, LayerId};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{Session, SessionError};
 
 /// Who made a change: declared by the caller, never inferred.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ChangeOrigin {
     /// The user, through the app's own controls.
@@ -30,7 +31,7 @@ pub enum ChangeOrigin {
 }
 
 /// How a commit came about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ChangeKind {
     Apply,
@@ -49,7 +50,7 @@ impl From<CommitKind> for ChangeKind {
 }
 
 /// A layer a commit touched, with its new revision (the commit's).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ChangedLayer {
     pub id: LayerId,
     pub revision: u64,
@@ -57,7 +58,7 @@ pub struct ChangedLayer {
 }
 
 /// One committed change (an apply, an undo or a redo) and what it touched.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ChangeEvent {
     /// The project revision the commit produced.
     pub revision: u64,
@@ -184,11 +185,15 @@ impl Session {
     /// order, stamped with the origin declared now.
     pub fn take_change_events(&mut self) -> Vec<ChangeEvent> {
         let origin = self.change_origin;
-        self.history
+        let events: Vec<ChangeEvent> = self
+            .history
             .take_committed()
             .into_iter()
             .map(|c| ChangeEvent::new(c.revision, origin, c.kind.into(), c.label, c.changes))
-            .collect()
+            .collect();
+        // #323: the recent-changes ring and stale-selection marking.
+        self.context.observe(&events, &self.project);
+        events
     }
 
     /// Whether a history transaction is open; never true between two calls

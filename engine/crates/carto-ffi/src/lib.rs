@@ -13,6 +13,7 @@ pub use map_export::*;
 mod terrain_runtime;
 pub use terrain_runtime::*;
 mod classes;
+mod context;
 mod contours;
 mod raster;
 mod terrain;

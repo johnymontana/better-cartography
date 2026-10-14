@@ -428,3 +428,147 @@ fn approval_runs_exactly_the_staged_call_and_saves() {
     assert_eq!(unknown.status.code(), Some(1));
     assert_eq!(lines(&unknown)[0]["outcome"], "validation_error");
 }
+
+/// `--host-context` pushes a selection before the operation (#323): the
+/// script step #331 uses, and the "duplicate Rivers" fixture on the CLI.
+#[test]
+fn invoke_applies_the_host_context_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("Context.bcarto");
+    let package = package.to_str().unwrap();
+    ok(&carto(&["new", package, "--name", "Context"], None));
+    let line = r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
+        "geometry":{"type":"LineString","coordinates":[[0,0],[1,1]]}}]}"#;
+    for sub in ["a", "b"] {
+        std::fs::create_dir(dir.path().join(sub)).unwrap();
+        let rivers = dir.path().join(sub).join("Rivers.geojson");
+        std::fs::write(&rivers, line).unwrap();
+        ok(&carto(&["add", package, rivers.to_str().unwrap()], None));
+    }
+    let tree = lines(ok(&carto(
+        &["capability", "invoke", package, "layer.tree.list"],
+        None,
+    )));
+    let layers = tree[0]["result"].as_array().unwrap();
+    let ids: Vec<String> = layers
+        .iter()
+        .map(|l| l["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert!(layers.iter().all(|l| l["name"] == "Rivers"), "{layers:?}");
+    let info = lines(ok(&carto(
+        &["capability", "invoke", package, "document.info.describe"],
+        None,
+    )));
+    let document = info[0]["result"]["document_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let revision = info[0]["result"]["revision"].as_u64().unwrap();
+    let query = r#"{"phrase":"these rivers","kind":"layer","name":"Rivers"}"#;
+
+    // Both are Rivers: one question naming both.
+    let asked = carto(
+        &[
+            "capability",
+            "invoke",
+            package,
+            "agent.reference.query",
+            "--args",
+            query,
+        ],
+        None,
+    );
+    assert!(!asked.status.success());
+    let asked = lines(&asked);
+    assert_eq!(asked[0]["outcome"], "needs_input");
+    assert_eq!(asked[0]["field"], "layer_id");
+    for id in &ids {
+        assert!(asked[0]["question"].as_str().unwrap().contains(id.as_str()));
+    }
+
+    let context = serde_json::json!({
+        "document_id": document,
+        "revision": revision,
+        "selected_layer_ids": [ids[1]],
+        "selected_feature_ids": [],
+        "selected_label_ids": [],
+        "view_extent": {"min_x": 0.0, "min_y": 0.0, "max_x": 1.0, "max_y": 1.0},
+        "canvas_size": [800, 600],
+    });
+    let file = dir.path().join("hc.json");
+    std::fs::write(&file, context.to_string()).unwrap();
+    let file = file.to_str().unwrap();
+    let selection = lines(ok(&carto(
+        &[
+            "capability",
+            "invoke",
+            package,
+            "host.selection.get",
+            "--host-context",
+            file,
+        ],
+        None,
+    )));
+    assert_eq!(
+        selection[0]["result"]["selected_layer_ids"],
+        serde_json::json!([ids[1]])
+    );
+    for args in [query, r#"{"phrase":"this layer","kind":"layer"}"#] {
+        let resolved = lines(ok(&carto(
+            &[
+                "capability",
+                "invoke",
+                package,
+                "agent.reference.query",
+                "--args",
+                args,
+                "--host-context",
+                file,
+            ],
+            None,
+        )));
+        assert_eq!(resolved[0]["outcome"], "success");
+        assert_eq!(resolved[0]["result"]["layer_id"], ids[1].as_str());
+    }
+    // The card fits its default budget.
+    let card = lines(ok(&carto(
+        &[
+            "capability",
+            "invoke",
+            package,
+            "agent.context.get",
+            "--host-context",
+            file,
+        ],
+        None,
+    )));
+    assert!(card[0]["result"]["chars"].as_u64().unwrap() <= 5400);
+
+    // Another document's context is the one failed line.
+    let mut other = context.clone();
+    other["document_id"] = serde_json::json!("00000000-0000-4000-8000-000000000000");
+    let other_file = dir.path().join("other.json");
+    std::fs::write(&other_file, other.to_string()).unwrap();
+    let refused = carto(
+        &[
+            "capability",
+            "invoke",
+            package,
+            "host.selection.get",
+            "--host-context",
+            other_file.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert!(!refused.status.success());
+    let refused = lines(&refused);
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0]["outcome"], "failed");
+    assert!(
+        refused[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("host context is for document")
+    );
+}
