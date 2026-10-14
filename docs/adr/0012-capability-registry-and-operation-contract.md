@@ -944,3 +944,92 @@ transaction held across a turn. `carto_session::changeset` holds the types (sche
   the other rows through `carto capability invoke`.
 - NSUndoManager mirroring of agent commits and reverts, and the native blue → red → green
   check, are #504's.
+
+**Amended 2026-10-14 (#328).** Every Terrain v1 operation is `implemented`; the six
+Terrain v2 rows (`terrain.retouch.apply|remove`, `terrain.source.set`,
+`terrain.source_link.set`, `terrain.source_conflict.list`, `terrain.offline.run`) stay
+`unavailable` until "M3.5 #317/#318/#477" with no handler.
+
+- Handlers: `capabilities/adapters/terrain.rs` (`HANDLERS`, appended last to
+  `adapters::LISTS`). No Swift and no new FFI export; Swift derives the tools from the
+  manifest. A read-only document (`set_terrain_edit_permission(false)`) is `denied`
+  `prerequisite.terrain_writable` before any work, a layer of another kind `denied`
+  `prerequisite.terrain_layer`, a missing layer or node `validation_error`
+  `missing_target` at its argument; `invoke.rs` is unchanged. The preset rows that write
+  (`terrain.preset.save|set|rename|add_copy|import|remove`) and `terrain.layer.remove`
+  gained the `terrain_writable` prerequisite their direct calls already enforced.
+- Preparers (`carto-session/src/terrain/prepare.rs`), all `pub(crate) fn prepare_<name>(&self,
+  …) -> Result<Option<Box<dyn Command>>, SessionError>`: `prepare_terrain_replacement`
+  (the checks of the former `apply_terrain_edit`: writable, unlocked, document still the
+  one read, storage valid, managed files present, `None` when equal),
+  `prepare_terrain_edit`, `prepare_terrain_scale|pipeline|node|node_parameter|node_port|
+  node_add|node_remove|node_order|node_enabled|output|preset_apply|tone|lake_flattening|
+  tint`. The direct calls (`apply_terrain_edit`, `set_terrain_pipeline`, `set_terrain_node`,
+  `reorder_terrain_nodes`, `set_terrain_node_enabled`, `set_terrain_settings`,
+  `apply_terrain_preset` and every `edit_terrain` caller) are prepare →
+  `execute_terrain_command` (history, then `invalidate_terrain_edits`), behaviour unchanged.
+  The graph edits (`set_parameter`, `set_port`, `add`, `remove`, `output`, `tone`,
+  `lake_flattening`, `tint`) apply the editor's fixed-grid preflight, as `carto terrain
+  project` does through `set_terrain_editor_pipeline`; `pipeline.set`, `node.set`,
+  `node.move`, `node.set_enabled`, `scale.set` and the presets validate storage only, as
+  their direct calls.
+- Change-sets: `STEP_ROWS`/`STEP_PREPARERS` gain, appended in this order,
+  `terrain.scale.set`, `terrain.pipeline.set`, `terrain.node.set`,
+  `terrain.node.set_parameter`, `terrain.node.set_port`, `terrain.node.add`,
+  `terrain.node.remove`, `terrain.node.move`, `terrain.node.set_enabled`,
+  `terrain.output.set`, `terrain.preset.apply`, `terrain.builtin_preset.apply`. Target
+  `StepTarget::Layer`, path `/terrain`, value `{"pipeline", "map_scale_denominator"}`;
+  the inverse of every terrain step is one `terrain.pipeline.set` with the value before
+  (an unresolved legacy scale is left as it is). A commit or revert that includes a
+  terrain step ends terrain previews and comparisons, as a direct terrain edit does.
+  `terrain.pipeline.set` gained the optional `map_scale_denominator` for that inverse.
+- Jobs: `JobKind::Terrain` (`"terrain"`) is appended (FFI `JobKind::Terrain`,
+  `schemas/jobs.schema.json`); Swift has no exhaustive switch on it. Every `kind: job`
+  row runs inline in its handler, under the caller's engine lock (`JobSpec::run_inline`,
+  so the admission hook can admit or refuse it, never hold it), with the call's
+  idempotency key; a replayed key returns the existing `JobRecord` as the result
+  ("Job <id> already <state>"); a stale `expected_revision` ends the call before any job
+  is registered. Entry points (each beside the existing call, which is unchanged and
+  delegates or stays as it was): `snapshot_contours_job` and `snapshot_classes_job`
+  (`JobKind::Import`, labels "Generate contours"/"Generate classes", stages `prepare`
+  and `commit`, result `{"layer_id"}`), `verify_terrain_masks_job` and
+  `verify_terrain_sources_job` (`JobKind::Terrain`, "Verify terrain masks"/"Verify
+  terrain sources", stage `verify`), `run_terrain_pipeline_job` ("Run terrain
+  pipeline") and `terrain_benchmark_job` ("Terrain benchmark"), both `JobKind::Terrain`,
+  stage `run`. Terrain imports keep "Import terrain" under `terrain.layer.import` or
+  `terrain.layer_url.import`. A cancel through the registry (`Engine.cancel_job`,
+  `job.registry.cancel`, `terrain.operation.cancel`) runs the job's `on_cancel`, which
+  cancels its `TerrainReadControl`; the call ends `cancelled` (`job_id` null), the record
+  `cancelled`, and nothing is committed (a cancelled read reported as another error is
+  recorded as the cancellation it is). Inline jobs finish before the handler returns, so
+  their outcome is `success`, never `job_started`/`job_progress`.
+- `terrain.operation.cancel` takes `job_id` and returns `{"job_id", "acknowledged"}`
+  (`Session::cancel_job`; an unknown id is `missing_target` at `/job_id`). It cannot reach
+  an inline job of the same session (that job holds the engine lock); the app and the
+  runner cancel those through `Engine.cancel_job`, which takes no engine lock.
+- Network rows (new, `version: 1`): `terrain.source_url.describe` (inspect; `url` plus
+  `band`, `vertical_unit`, `horizontal_crs`, `encoding`, `tile_selection`, `tile_size`,
+  `attribution`; prerequisites `network`, `file_read`) and `terrain.layer_url.import`
+  (job, effect `download`, the same source arguments plus those of
+  `terrain.layer.import` other than `sources`). The policy stages both
+  (`policy.download`). `terrain.source.describe` and `terrain.layer.import` take local
+  sources only (`linked_file`; import also `managed`): any other location is
+  `validation_error` `enum` at `/source` or `/sources`, naming the Network row.
+- `terrain.pipeline.run` takes the CLI's arguments (`dem`, optional `pipeline`,
+  `map_scale`, `vertical_unit`, `processing_crs`, `origin_x`/`origin_y` in map units,
+  `resolution` in metres, `width`, `height`, `tile_size`, `backend`, `budget_bytes`); it
+  writes no file (neither does `carto terrain run`), so the `output` argument is gone and
+  its effect is `inspect` (prerequisite `file_read`, cancellable). Its body moved from the
+  CLI to `carto_session::terrain_execution::run_terrain_pipeline`, which `carto terrain
+  run` now calls. `terrain.benchmark.run` takes the CLI's optional `width`, `height`,
+  `tile_size`, `backend`, `budget_bytes`. Both run under the engine lock for their whole
+  duration.
+- `terrain.compare.toggle` captures the layer's original once (kept per layer across
+  edits, unlike the presentation comparison, and dropped when authoring closes or no
+  longer matching the layer's sources and grid) and shows or hides it;
+  `terrain.baseline.revert` resets the pipeline and scale to that original as one undo
+  step (`failed` when none was captured). This is the engine's approximation of the
+  native editor's open-time baseline, which Swift keeps for its own window.
+- `terrain.node.list` is `Session::terrain_editor_node_summaries` (moved from the FFI,
+  which now maps it), `terrain.catalog.list` returns `{"catalog", "default_node"}` and
+  `terrain.node.describe` `{"key", "parameters", "ports", "effective_details"}`.

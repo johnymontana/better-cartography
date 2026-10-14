@@ -40,7 +40,7 @@
       "version": 1,
       "domain": "agent",
       "kind": "action",
-      "summary": "Prepare a change-set: steps of layer.opacity.set, layer.blend.set, layer.visibility.set, layer.name.set, layer.scale_range.set, layer.style.set, label.override.set, label.override.remove and view.extent.set, each with exactly that row's arguments, checked as the direct call checks them and recorded with the values they replace. Nothing is applied and nothing is undoable until agent.changeset.commit; the same operation_id and steps again return the same record.",
+      "summary": "Prepare a change-set: steps of layer.opacity.set, layer.blend.set, layer.visibility.set, layer.name.set, layer.scale_range.set, layer.style.set, label.override.set, label.override.remove and view.extent.set, each with exactly that row's arguments, checked as the direct call checks them and recorded with the values they replace. Nothing is applied and nothing is undoable until agent.changeset.commit; the same operation_id and steps again return the same record. Terrain steps (#328), each writing the layer's /terrain value: terrain.scale.set, terrain.pipeline.set, terrain.node.set, terrain.node.set_parameter, terrain.node.set_port, terrain.node.add, terrain.node.remove, terrain.node.move, terrain.node.set_enabled, terrain.output.set, terrain.preset.apply and terrain.builtin_preset.apply.",
       "arguments": [
         {
           "name": "operation_id",
@@ -7096,7 +7096,7 @@
       "version": 1,
       "domain": "terrain",
       "kind": "action",
-      "summary": "Reset a terrain layer to the baseline captured when the editor opened.",
+      "summary": "Reset a terrain layer to the baseline captured when the editor opened (for the agent: the original terrain.compare.toggle captured).",
       "arguments": [
         {
           "name": "layer_id",
@@ -7110,8 +7110,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -7124,7 +7123,8 @@
       "undoable": true,
       "owner": "#328",
       "tests": [
-        "editor_compare_preserves_current_draft_and_reset_is_one_reversible_settings_edit"
+        "editor_compare_preserves_current_draft_and_reset_is_one_reversible_settings_edit",
+        "terrain_compare_toggle_and_baseline_revert_restore_the_original"
       ],
       "bindings": {
         "session": [
@@ -7144,24 +7144,68 @@
       "version": 1,
       "domain": "terrain",
       "kind": "job",
-      "summary": "CLI tooling: stream a procedural 100M-cell classic workload and report stage timings.",
-      "arguments": [],
+      "summary": "Stream a procedural classic workload (100M cells by default) and report stage timings.",
+      "arguments": [
+        {
+          "name": "width",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Procedural grid columns (10000 by default)."
+        },
+        {
+          "name": "height",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Procedural grid rows (10000 by default)."
+        },
+        {
+          "name": "tile_size",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Execution tile size, 1 to 1024 (512 by default)."
+        },
+        {
+          "name": "backend",
+          "type": "enum",
+          "values": [
+            "cpu",
+            "auto",
+            "metal"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Where to execute (auto by default)."
+        },
+        {
+          "name": "budget_bytes",
+          "type": "integer",
+          "unit": "bytes",
+          "required": false,
+          "doc": "The terrain memory budget (256 MiB by default)."
+        }
+      ],
       "result": {
         "type": "object",
-        "shape": "Stage timings."
+        "shape": "BenchmarkReport: stage timings, backend, peak memory."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
       "owner": "#328",
-      "tests": [],
+      "tests": [
+        "terrain_benchmark_run_reports_a_small_procedural_workload"
+      ],
       "bindings": {
-        "session": [],
+        "session": [
+          "Session.terrain_benchmark_job"
+        ],
         "ffi": [],
         "cli": [
           "terrain benchmark"
@@ -7195,8 +7239,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -7209,7 +7252,8 @@
       "undoable": true,
       "owner": "#328",
       "tests": [
-        "builtin_generalization_presets_remap_once_undo_and_preserve_source_assets"
+        "builtin_generalization_presets_remap_once_undo_and_preserve_source_assets",
+        "terrain_builtin_preset_apply_matches_session"
       ],
       "bindings": {
         "session": [
@@ -7238,8 +7282,7 @@
         "shape": "An array of TerrainPreset."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
@@ -7247,7 +7290,8 @@
       "undoable": false,
       "owner": "#328",
       "tests": [
-        "builtin_generalization_presets_have_lossless_typed_ffi_parameters"
+        "builtin_generalization_presets_have_lossless_typed_ffi_parameters",
+        "terrain_builtin_preset_list_matches_session"
       ],
       "bindings": {
         "session": [
@@ -7282,11 +7326,10 @@
       ],
       "result": {
         "type": "object",
-        "shape": "An array of TerrainCatalogEntry."
+        "shape": "catalog (an array of TerrainCatalogEntry) and default_node (a TerrainNode for key, or null)."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
@@ -7294,7 +7337,8 @@
       "undoable": false,
       "owner": "#328",
       "tests": [
-        "editor_catalog_and_typed_parameter_helpers_match_session_without_second_defaults"
+        "editor_catalog_and_typed_parameter_helpers_match_session_without_second_defaults",
+        "terrain_catalog_list_matches_session"
       ],
       "bindings": {
         "session": [
@@ -7334,8 +7378,7 @@
         "shape": "ClassSourceInfo."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -7346,7 +7389,8 @@
       "undoable": false,
       "owner": "#328",
       "tests": [
-        "classes_share_one_step_publication_and_keep_style_labels_and_retained_assets"
+        "classes_share_one_step_publication_and_keep_style_labels_and_retained_assets",
+        "terrain_class_source_describe_matches_session"
       ],
       "bindings": {
         "session": [
@@ -7399,7 +7443,7 @@
         {
           "name": "aoi",
           "type": "object",
-          "shape": "an extent or polygon in the terrain grid",
+          "shape": "GridWindow {x, y, width, height} in processing-grid samples",
           "unit": "none",
           "required": false,
           "doc": "Area of interest; the whole grid by default."
@@ -7428,11 +7472,10 @@
       ],
       "result": {
         "type": "object",
-        "shape": "The new layer's row of layer.tree.list: id, parent_id, name, kind, visibility, opacity, blend, lock and scale range."
+        "shape": "job_id, layer (the new or replaced row of layer.tree.list) and feature_count; a replayed idempotency key returns the job record."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -7446,12 +7489,14 @@
       "tests": [
         "classes_reject_closed_canceled_locked_stale_and_cross_product_publication",
         "classes_share_one_step_publication_and_keep_style_labels_and_retained_assets",
-        "native_classes_match_shared_descriptor_and_reject_duplicate_or_canceled_publication"
+        "native_classes_match_shared_descriptor_and_reject_duplicate_or_canceled_publication",
+        "terrain_classes_run_matches_session"
       ],
       "bindings": {
         "session": [
           "Session.snapshot_classes",
-          "Session.commit_classes"
+          "Session.commit_classes",
+          "Session.snapshot_classes_job"
         ],
         "ffi": [
           "Engine.begin_classes",
@@ -7494,8 +7539,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "settings_change",
       "prerequisites": [
@@ -7506,7 +7550,8 @@
       "undoable": false,
       "owner": "#328",
       "tests": [
-        "editor_compare_preserves_current_draft_and_reset_is_one_reversible_settings_edit"
+        "editor_compare_preserves_current_draft_and_reset_is_one_reversible_settings_edit",
+        "terrain_compare_toggle_and_baseline_revert_restore_the_original"
       ],
       "bindings": {
         "session": [
@@ -7548,8 +7593,7 @@
         "shape": "ContourSourceInfo."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -7559,7 +7603,9 @@
       "cancellable": false,
       "undoable": false,
       "owner": "#328",
-      "tests": [],
+      "tests": [
+        "terrain_contour_source_describe_matches_session"
+      ],
       "bindings": {
         "session": [
           "Session.contour_source_info"
@@ -7639,7 +7685,7 @@
         {
           "name": "aoi",
           "type": "object",
-          "shape": "an extent or polygon in the terrain grid",
+          "shape": "GridWindow {x, y, width, height} in processing-grid samples",
           "unit": "none",
           "required": false,
           "doc": "Area of interest; the whole grid by default."
@@ -7668,11 +7714,10 @@
       ],
       "result": {
         "type": "object",
-        "shape": "The new layer's row of layer.tree.list: id, parent_id, name, kind, visibility, opacity, blend, lock and scale range."
+        "shape": "job_id, layer (the new or replaced row of layer.tree.list) and feature_count; a replayed idempotency key returns the job record."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -7685,12 +7730,15 @@
       "owner": "#328",
       "tests": [
         "contour_command_is_one_step_and_regeneration_preserves_current_style_and_label_ids",
-        "native_adapter_matches_shared_generation_and_rejects_canceled_late_commit"
+        "native_adapter_matches_shared_generation_and_rejects_canceled_late_commit",
+        "terrain_contours_run_matches_session",
+        "terrain_jobs_cancel_stale_missing_asset_and_invalid_units_commit_nothing"
       ],
       "bindings": {
         "session": [
           "Session.snapshot_contours",
-          "Session.commit_contours"
+          "Session.commit_contours",
+          "Session.snapshot_contours_job"
         ],
         "ffi": [
           "Engine.begin_contours",
@@ -7741,8 +7789,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -7757,7 +7804,8 @@
       "tests": [
         "editor_many_candidate_previews_commit_once_and_invalid_candidate_keeps_last_valid",
         "locked_changed_or_read_only_gestures_no_longer_select_preview",
-        "editor_graph_compositions_removal_and_order_preserve_explicit_connections"
+        "editor_graph_compositions_removal_and_order_preserve_explicit_connections",
+        "terrain_editor_preview_matches_session"
       ],
       "bindings": {
         "session": [
@@ -7795,15 +7843,16 @@
         "shape": "Kernel identity and checks."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
       "owner": "#328",
-      "tests": [],
+      "tests": [
+        "terrain_kernel_describe_matches_session"
+      ],
       "bindings": {
         "session": [],
         "ffi": [
@@ -7864,8 +7913,7 @@
         "schema": "terrain.schema.json#/$defs/TerrainPipeline"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -7877,7 +7925,9 @@
       "cancellable": false,
       "undoable": true,
       "owner": "#328",
-      "tests": [],
+      "tests": [
+        "terrain_lake_flattening_add_matches_session"
+      ],
       "bindings": {
         "session": [
           "compose_terrain_lake_flattening"
@@ -7913,8 +7963,7 @@
         "shape": "Diagnostics."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -7924,7 +7973,9 @@
       "cancellable": false,
       "undoable": false,
       "owner": "#328",
-      "tests": [],
+      "tests": [
+        "terrain_layer_check_matches_session"
+      ],
       "bindings": {
         "session": [
           "Session.validate_terrain_document"
@@ -7958,8 +8009,7 @@
         "shape": "TerrainSummary."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -7970,7 +8020,8 @@
       "undoable": false,
       "owner": "#328",
       "tests": [
-        "native_gesture_presets_and_invalid_pipeline_use_one_shared_history"
+        "native_gesture_presets_and_invalid_pipeline_use_one_shared_history",
+        "terrain_layer_get_matches_session"
       ],
       "bindings": {
         "session": [
@@ -7996,15 +8047,18 @@
       "version": 1,
       "domain": "terrain",
       "kind": "job",
-      "summary": "Prepare elevation sources without mutation, then add one terrain layer (managed copy or linked file); HTTPS sources contact the network.",
+      "summary": "Prepare local elevation sources without mutation, then add one terrain layer (managed copy or linked file); remote sources are terrain.layer_url.import.",
       "arguments": [
         {
           "name": "sources",
-          "type": "object",
-          "shape": "An array of terrain sources as terrain.source.describe takes",
+          "type": "array",
+          "of": {
+            "type": "object",
+            "shape": "TerrainSourceRequest as terrain.source.describe takes it; location linked_file or managed"
+          },
           "unit": "none",
           "required": true,
-          "doc": "The sources."
+          "doc": "The local sources, mosaicked in order."
         },
         {
           "name": "copy_into_map",
@@ -8051,11 +8105,10 @@
       ],
       "result": {
         "type": "object",
-        "shape": "The new layer's row of layer.tree.list: id, parent_id, name, kind, visibility, opacity, blend, lock and scale range."
+        "shape": "job_id, layer (the new row of layer.tree.list) and warnings; a replayed idempotency key returns the job record."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -8069,7 +8122,10 @@
       "tests": [
         "prepared_import_keeps_unrelated_edit_and_one_history_step_with_managed_redo",
         "cancellation_close_replacement_and_foreign_session_never_publish_prepared_layers",
-        "native_typed_import_equals_session_contract_and_survives_save_as_without_original"
+        "native_typed_import_equals_session_contract_and_survives_save_as_without_original",
+        "terrain_layer_import_matches_session",
+        "terrain_jobs_cancel_stale_missing_asset_and_invalid_units_commit_nothing",
+        "terrain_sources_refuse_remote_locations_on_local_rows"
       ],
       "bindings": {
         "session": [
@@ -8115,20 +8171,21 @@
         "shape": "Nothing; success or an error."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "staged_destructive_edit",
       "prerequisites": [
         "open_document",
         "terrain_layer",
+        "terrain_writable",
         "unlocked"
       ],
       "cancellable": false,
       "undoable": true,
       "owner": "#328",
       "tests": [
-        "stale_edits_ancestor_locks_and_invalid_removal_do_not_change_pending_gesture"
+        "stale_edits_ancestor_locks_and_invalid_removal_do_not_change_pending_gesture",
+        "terrain_layer_remove_is_staged_and_one_undo_step"
       ],
       "bindings": {
         "session": [
@@ -8139,6 +8196,160 @@
           "terrain project remove"
         ],
         "native": []
+      }
+    },
+    {
+      "id": "terrain.layer_url.import",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "job",
+      "summary": "Prepare a remote elevation source (HTTPS COG or tile template) and add one terrain layer, as a managed copy or a remote link; contacts the network.",
+      "arguments": [
+        {
+          "name": "url",
+          "type": "url",
+          "unit": "none",
+          "required": true,
+          "doc": "An https:// COG, or a {z}/{x}/{y} PNG tile template with encoding and tile_selection."
+        },
+        {
+          "name": "band",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "One-based band (1 by default; packed RGB tiles are band 1)."
+        },
+        {
+          "name": "vertical_unit",
+          "type": "enum",
+          "values": [
+            "metres",
+            "international_feet",
+            "us_survey_feet"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "An explicit height unit assumption, recorded in the provenance."
+        },
+        {
+          "name": "horizontal_crs",
+          "type": "crs",
+          "unit": "none",
+          "required": false,
+          "doc": "An explicit horizontal CRS assumption, e.g. EPSG:2056."
+        },
+        {
+          "name": "encoding",
+          "type": "enum",
+          "values": [
+            "terrarium",
+            "mapbox_terrain_rgb"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Decode a PNG tile template's RGB into elevation."
+        },
+        {
+          "name": "tile_selection",
+          "type": "object",
+          "shape": "TerrainTileSelection {zoom, min_x, min_y, max_x, max_y}, inclusive",
+          "unit": "none",
+          "required": false,
+          "doc": "The explicit tile coverage of a template; required with encoding."
+        },
+        {
+          "name": "tile_size",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "The template's PNG tile size (256 by default)."
+        },
+        {
+          "name": "attribution",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Source attribution kept in the provenance."
+        },
+        {
+          "name": "copy_into_map",
+          "type": "boolean",
+          "unit": "none",
+          "required": true,
+          "doc": "Managed copy inside the package rather than a remote link."
+        },
+        {
+          "name": "processing_crs",
+          "type": "crs",
+          "unit": "none",
+          "required": true,
+          "doc": "The processing grid's CRS."
+        },
+        {
+          "name": "resolution",
+          "type": "number",
+          "unit": "metres",
+          "required": true,
+          "doc": "Processing resolution."
+        },
+        {
+          "name": "map_scale_denominator",
+          "type": "number",
+          "unit": "scale_denominator",
+          "required": true,
+          "doc": "The map scale generalization is designed for."
+        },
+        {
+          "name": "parent_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": false,
+          "doc": "Group to add the layer to."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Layer name."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "job_id, layer (the new row of layer.tree.list) and warnings; a replayed idempotency key returns the job record."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "download",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable",
+        "network"
+      ],
+      "cancellable": true,
+      "undoable": true,
+      "owner": "#328",
+      "tests": [
+        "terrain_url_rows_need_download_approval_and_validate_their_template"
+      ],
+      "bindings": {
+        "session": [
+          "Session.snapshot_terrain_import_job",
+          "Session.commit_terrain_import"
+        ],
+        "ffi": [
+          "Engine.begin_terrain_import",
+          "TerrainImportOperation.prepare",
+          "Engine.commit_prepared_terrain"
+        ],
+        "cli": [
+          "terrain project add"
+        ],
+        "native": [
+          "MapDocument.importTerrain",
+          "TerrainImportSheet"
+        ]
       }
     },
     {
@@ -8161,8 +8372,7 @@
         "shape": "An array of TerrainMaskMetadata."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -8173,7 +8383,8 @@
       "undoable": false,
       "owner": "#328",
       "tests": [
-        "mask_preset_remaps_every_typed_edge_and_preserves_explicit_vector_identity"
+        "mask_preset_remaps_every_typed_edge_and_preserves_explicit_vector_identity",
+        "terrain_mask_list_matches_session"
       ],
       "bindings": {
         "session": [
@@ -8205,11 +8416,10 @@
       ],
       "result": {
         "type": "object",
-        "shape": "An array of TerrainMaskDependency."
+        "shape": "job_id and dependencies (an array of TerrainMaskDependency); a replayed idempotency key returns the job record."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -8221,13 +8431,15 @@
       "owner": "#328",
       "tests": [
         "unrelated_data_changes_revalidate_without_discarding_prepared_masks",
-        "mask_preset_remaps_every_typed_edge_and_preserves_explicit_vector_identity"
+        "mask_preset_remaps_every_typed_edge_and_preserves_explicit_vector_identity",
+        "terrain_mask_verify_runs_one_inline_job_and_changes_nothing"
       ],
       "bindings": {
         "session": [
           "Session.snapshot_terrain_masks",
           "Session.terrain_masks_publication",
-          "Session.snapshot_terrain_mask_revalidation"
+          "Session.snapshot_terrain_mask_revalidation",
+          "Session.verify_terrain_masks_job"
         ],
         "ffi": [
           "Engine.verify_terrain_masks"
@@ -8273,8 +8485,7 @@
         "schema": "terrain.schema.json#/$defs/TerrainPipeline"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -8286,7 +8497,9 @@
       "cancellable": false,
       "undoable": true,
       "owner": "#328",
-      "tests": [],
+      "tests": [
+        "terrain_node_add_matches_session"
+      ],
       "bindings": {
         "session": [
           "insert_terrain_pipeline_node"
@@ -8335,11 +8548,10 @@
       ],
       "result": {
         "type": "object",
-        "shape": "key, parameters, ports and effective details."
+        "shape": "key, parameters (TerrainParameter), ports (TerrainNodePort) and effective_details (strings)."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -8349,13 +8561,16 @@
       "cancellable": false,
       "undoable": false,
       "owner": "#328",
-      "tests": [],
+      "tests": [
+        "terrain_node_describe_matches_session"
+      ],
       "bindings": {
         "session": [
           "terrain_operation_key",
           "terrain_node_parameters",
           "terrain_node_ports",
-          "Session.terrain_node_effective_details"
+          "Session.terrain_node_effective_details",
+          "Session.terrain_settings"
         ],
         "ffi": [
           "Engine.terrain_operation_key",
@@ -8390,8 +8605,7 @@
         "shape": "An array of TerrainEditorNodeSummary."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -8403,12 +8617,14 @@
       "owner": "#328",
       "tests": [
         "node_order_wires_enable_validation_and_preset_application_share_commands",
-        "tint_preset_node_edits_undo_and_save_as_preserve_exact_metres_and_assets"
+        "tint_preset_node_edits_undo_and_save_as_preserve_exact_metres_and_assets",
+        "terrain_node_list_matches_session"
       ],
       "bindings": {
         "session": [
           "Session.terrain_document",
-          "terrain_operation_key"
+          "terrain_operation_key",
+          "Session.terrain_editor_node_summaries"
         ],
         "ffi": [
           "Engine.terrain_editor_node_summaries"
@@ -8449,8 +8665,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -8463,7 +8678,8 @@
       "undoable": true,
       "owner": "#328",
       "tests": [
-        "node_order_wires_enable_validation_and_preset_application_share_commands"
+        "node_order_wires_enable_validation_and_preset_application_share_commands",
+        "terrain_node_move_matches_session"
       ],
       "bindings": {
         "session": [
@@ -8517,8 +8733,7 @@
         "schema": "terrain.schema.json#/$defs/TerrainPipeline"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -8530,7 +8745,9 @@
       "cancellable": false,
       "undoable": true,
       "owner": "#328",
-      "tests": [],
+      "tests": [
+        "terrain_node_remove_matches_session"
+      ],
       "bindings": {
         "session": [
           "remove_terrain_pipeline_node"
@@ -8573,8 +8790,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -8587,7 +8803,8 @@
       "undoable": true,
       "owner": "#328",
       "tests": [
-        "tint_preset_node_edits_undo_and_save_as_preserve_exact_metres_and_assets"
+        "tint_preset_node_edits_undo_and_save_as_preserve_exact_metres_and_assets",
+        "terrain_node_set_matches_session"
       ],
       "bindings": {
         "session": [
@@ -8643,8 +8860,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -8657,7 +8873,8 @@
       "undoable": true,
       "owner": "#328",
       "tests": [
-        "node_order_wires_enable_validation_and_preset_application_share_commands"
+        "node_order_wires_enable_validation_and_preset_application_share_commands",
+        "terrain_node_set_enabled_matches_session"
       ],
       "bindings": {
         "session": [
@@ -8714,8 +8931,7 @@
         "schema": "terrain.schema.json#/$defs/TerrainNode"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -8728,7 +8944,9 @@
       "undoable": true,
       "owner": "#328",
       "tests": [
-        "editor_catalog_and_typed_parameter_helpers_match_session_without_second_defaults"
+        "editor_catalog_and_typed_parameter_helpers_match_session_without_second_defaults",
+        "terrain_node_set_parameter_matches_session",
+        "terrain_steps_commit_revert_and_preserve_newer_manual_edits"
       ],
       "bindings": {
         "session": [
@@ -8788,8 +9006,7 @@
         "schema": "terrain.schema.json#/$defs/TerrainNode"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -8801,7 +9018,9 @@
       "cancellable": false,
       "undoable": true,
       "owner": "#328",
-      "tests": [],
+      "tests": [
+        "terrain_node_set_port_matches_session"
+      ],
       "bindings": {
         "session": [
           "update_terrain_node_port"
@@ -8856,24 +9075,35 @@
       "version": 1,
       "domain": "terrain",
       "kind": "action",
-      "summary": "Cancel an in-flight terrain import, contour, class or verification operation and read its peak memory.",
-      "arguments": [],
+      "summary": "Cancel an in-flight terrain import, contour, class or verification job through the job registry.",
+      "arguments": [
+        {
+          "name": "job_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The job, as the job row's result or job.registry.list reports it."
+        }
+      ],
       "result": {
         "type": "object",
-        "shape": "is_cancelled and peak_bytes (bytes)."
+        "shape": "job_id and acknowledged (false once the job had ended)."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "settings_change",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
       "owner": "#328",
-      "tests": [],
+      "tests": [
+        "terrain_operation_cancel_routes_to_the_job_registry"
+      ],
       "bindings": {
-        "session": [],
+        "session": [
+          "Session.cancel_job"
+        ],
         "ffi": [
           "TerrainOperationControl.cancel",
           "TerrainOperationControl.is_cancelled",
@@ -8915,8 +9145,7 @@
         "schema": "terrain.schema.json#/$defs/TerrainPipeline"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -8928,7 +9157,9 @@
       "cancellable": false,
       "undoable": true,
       "owner": "#328",
-      "tests": [],
+      "tests": [
+        "terrain_output_set_matches_session"
+      ],
       "bindings": {
         "session": [
           "set_terrain_pipeline_output"
@@ -8981,8 +9212,7 @@
         }
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -8993,7 +9223,8 @@
       "undoable": false,
       "owner": "#328",
       "tests": [
-        "native_gesture_presets_and_invalid_pipeline_use_one_shared_history"
+        "native_gesture_presets_and_invalid_pipeline_use_one_shared_history",
+        "terrain_pipeline_check_matches_session"
       ],
       "bindings": {
         "session": [
@@ -9032,8 +9263,7 @@
         "schema": "terrain.schema.json#/$defs/TerrainPipeline"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -9045,7 +9275,8 @@
       "owner": "#328",
       "tests": [
         "native_gesture_presets_and_invalid_pipeline_use_one_shared_history",
-        "accepted_pipeline_and_scale_commands_retire_effective_images_without_draw"
+        "accepted_pipeline_and_scale_commands_retire_effective_images_without_draw",
+        "terrain_pipeline_get_matches_session"
       ],
       "bindings": {
         "session": [
@@ -9066,48 +9297,128 @@
       "version": 1,
       "domain": "terrain",
       "kind": "job",
-      "summary": "CLI tooling: stream a typed terrain graph from a prepared DEM to an output raster, without document edits.",
+      "summary": "Stream a typed terrain graph over a local DEM on an explicit grid and report tiles, a checksum and timings, without document edits.",
       "arguments": [
         {
           "name": "dem",
           "type": "path",
           "unit": "none",
           "required": true,
-          "doc": "The prepared DEM."
+          "doc": "The local DEM file."
         },
         {
           "name": "pipeline",
           "type": "json",
           "schema": "terrain.schema.json#/$defs/TerrainPipeline",
           "unit": "none",
-          "required": true,
-          "doc": "The graph."
+          "required": false,
+          "doc": "The typed graph with a Color output; the legacy classic graph when omitted."
         },
         {
-          "name": "output",
-          "type": "path",
+          "name": "map_scale",
+          "type": "number",
+          "unit": "scale_denominator",
+          "required": false,
+          "doc": "The cartographic scale, independent of cell size, zoom and DPI (25000 by default)."
+        },
+        {
+          "name": "vertical_unit",
+          "type": "enum",
+          "values": [
+            "metres",
+            "international_feet",
+            "us_survey_feet"
+          ],
           "unit": "none",
           "required": true,
-          "doc": "The output raster."
+          "doc": "The DEM's height unit."
+        },
+        {
+          "name": "processing_crs",
+          "type": "crs",
+          "unit": "none",
+          "required": true,
+          "doc": "The processing grid's CRS."
+        },
+        {
+          "name": "origin_x",
+          "type": "number",
+          "unit": "map_units",
+          "required": true,
+          "doc": "The grid's top-left x, in the processing CRS."
+        },
+        {
+          "name": "origin_y",
+          "type": "number",
+          "unit": "map_units",
+          "required": true,
+          "doc": "The grid's top-left y, in the processing CRS."
+        },
+        {
+          "name": "resolution",
+          "type": "number",
+          "unit": "metres",
+          "required": true,
+          "doc": "The processing cell size."
+        },
+        {
+          "name": "width",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "Grid columns."
+        },
+        {
+          "name": "height",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "Grid rows."
+        },
+        {
+          "name": "tile_size",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Execution tile size, 1 to 1024 (512 by default)."
+        },
+        {
+          "name": "backend",
+          "type": "enum",
+          "values": [
+            "cpu",
+            "auto",
+            "metal"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Where to execute (auto by default; metal requires a Metal device)."
+        },
+        {
+          "name": "budget_bytes",
+          "type": "integer",
+          "unit": "bytes",
+          "required": false,
+          "doc": "The terrain memory budget (256 MiB by default)."
         }
       ],
       "result": {
         "type": "object",
-        "shape": "Nothing; success or an error."
+        "shape": "tiles, valid_cells, checksum, preparation_ns, source_read_warp_ns, gpu_ns, peak_terrain_bytes, budget_bytes, fallbacks, kernel_identity."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
-      "effect": "file_overwrite",
+      "effect": "inspect",
       "prerequisites": [
-        "file_read",
-        "file_write"
+        "file_read"
       ],
-      "cancellable": false,
+      "cancellable": true,
       "undoable": false,
       "owner": "#328",
-      "tests": [],
+      "tests": [
+        "terrain_pipeline_run_streams_a_local_dem_without_document_edits"
+      ],
       "bindings": {
         "session": [
           "compile_prepared",
@@ -9115,7 +9426,9 @@
           "execute_prepared_pipeline",
           "execute_prepared_pipeline_with_options",
           "execute_prepared_pipeline_with_masks",
-          "execute_prepared_pipeline_with_masks_and_options"
+          "execute_prepared_pipeline_with_masks_and_options",
+          "run_terrain_pipeline",
+          "Session.run_terrain_pipeline_job"
         ],
         "ffi": [],
         "cli": [
@@ -9145,14 +9458,20 @@
           "unit": "none",
           "required": true,
           "doc": "The pipeline."
+        },
+        {
+          "name": "map_scale_denominator",
+          "type": "number",
+          "unit": "scale_denominator",
+          "required": false,
+          "doc": "The map scale to set with it; unchanged when omitted."
         }
       ],
       "result": {
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -9166,12 +9485,14 @@
       "owner": "#328",
       "tests": [
         "native_gesture_presets_and_invalid_pipeline_use_one_shared_history",
-        "accepted_pipeline_and_scale_commands_retire_effective_images_without_draw"
+        "accepted_pipeline_and_scale_commands_retire_effective_images_without_draw",
+        "terrain_pipeline_set_matches_session"
       ],
       "bindings": {
         "session": [
           "Session.set_terrain_pipeline",
-          "Session.set_terrain_editor_pipeline"
+          "Session.set_terrain_editor_pipeline",
+          "Session.terrain_settings"
         ],
         "ffi": [
           "Engine.set_terrain_pipeline"
@@ -9215,19 +9536,20 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
-        "open_document"
+        "open_document",
+        "terrain_writable"
       ],
       "cancellable": false,
       "undoable": true,
       "owner": "#328",
       "tests": [
         "editor_preset_rename_duplicate_are_revision_checked_single_commands",
-        "editor_cli_parameter_and_revision_checked_presets_match_exact_session_state"
+        "editor_cli_parameter_and_revision_checked_presets_match_exact_session_state",
+        "terrain_preset_add_copy_matches_session"
       ],
       "bindings": {
         "session": [
@@ -9268,8 +9590,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -9284,7 +9605,8 @@
       "tests": [
         "degree_preset_branches_remap_elevation_ids_and_undo_exactly",
         "tone_preset_remaps_all_edges_and_bypass_without_changing_source",
-        "native_gesture_presets_and_invalid_pipeline_use_one_shared_history"
+        "native_gesture_presets_and_invalid_pipeline_use_one_shared_history",
+        "terrain_preset_apply_matches_session"
       ],
       "bindings": {
         "session": [
@@ -9322,18 +9644,19 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
-        "open_document"
+        "open_document",
+        "terrain_writable"
       ],
       "cancellable": false,
       "undoable": true,
       "owner": "#328",
       "tests": [
-        "preset_revision_conflict_and_foreign_asset_reject_before_history_changes"
+        "preset_revision_conflict_and_foreign_asset_reject_before_history_changes",
+        "terrain_preset_import_matches_session"
       ],
       "bindings": {
         "session": [
@@ -9360,8 +9683,7 @@
         "shape": "An array of TerrainPreset."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -9373,7 +9695,8 @@
       "tests": [
         "builtin_generalization_presets_have_lossless_typed_ffi_parameters",
         "editor_preset_rename_duplicate_are_revision_checked_single_commands",
-        "node_order_wires_enable_validation_and_preset_application_share_commands"
+        "node_order_wires_enable_validation_and_preset_application_share_commands",
+        "terrain_preset_list_matches_session"
       ],
       "bindings": {
         "session": [
@@ -9410,18 +9733,19 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "staged_destructive_edit",
       "prerequisites": [
-        "open_document"
+        "open_document",
+        "terrain_writable"
       ],
       "cancellable": false,
       "undoable": true,
       "owner": "#328",
       "tests": [
-        "node_order_wires_enable_validation_and_preset_application_share_commands"
+        "node_order_wires_enable_validation_and_preset_application_share_commands",
+        "terrain_preset_remove_is_staged_and_one_undo_step"
       ],
       "bindings": {
         "session": [
@@ -9469,19 +9793,20 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
-        "open_document"
+        "open_document",
+        "terrain_writable"
       ],
       "cancellable": false,
       "undoable": true,
       "owner": "#328",
       "tests": [
         "editor_preset_rename_duplicate_are_revision_checked_single_commands",
-        "editor_cli_parameter_and_revision_checked_presets_match_exact_session_state"
+        "editor_cli_parameter_and_revision_checked_presets_match_exact_session_state",
+        "terrain_preset_rename_matches_session"
       ],
       "bindings": {
         "session": [
@@ -9522,13 +9847,13 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
         "open_document",
-        "terrain_layer"
+        "terrain_layer",
+        "terrain_writable"
       ],
       "cancellable": false,
       "undoable": true,
@@ -9536,7 +9861,8 @@
       "tests": [
         "tint_preset_node_edits_undo_and_save_as_preserve_exact_metres_and_assets",
         "native_gesture_presets_and_invalid_pipeline_use_one_shared_history",
-        "editor_preset_rename_duplicate_are_revision_checked_single_commands"
+        "editor_preset_rename_duplicate_are_revision_checked_single_commands",
+        "terrain_preset_save_matches_session"
       ],
       "bindings": {
         "session": [
@@ -9586,18 +9912,20 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
         "open_document",
-        "terrain_layer"
+        "terrain_layer",
+        "terrain_writable"
       ],
       "cancellable": false,
       "undoable": true,
       "owner": "#328",
-      "tests": [],
+      "tests": [
+        "terrain_preset_set_matches_session"
+      ],
       "bindings": {
         "session": [
           "Session.replace_terrain_preset"
@@ -9635,8 +9963,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "settings_change",
       "prerequisites": [
@@ -9649,7 +9976,8 @@
       "tests": [
         "editor_cancel_is_retained_across_quality_only_replacement_and_pan",
         "editor_cancel_survives_redraw_and_retry_rejects_old_channel_identity",
-        "editor_cancel_retires_worker_and_late_delivery_without_touching_other_document"
+        "editor_cancel_retires_worker_and_late_delivery_without_touching_other_document",
+        "terrain_render_cancel_retry_and_status_through_invoke"
       ],
       "bindings": {
         "session": [
@@ -9690,8 +10018,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "settings_change",
       "prerequisites": [
@@ -9702,7 +10029,8 @@
       "undoable": false,
       "owner": "#328",
       "tests": [
-        "editor_cancel_survives_redraw_and_retry_rejects_old_channel_identity"
+        "editor_cancel_survives_redraw_and_retry_rejects_old_channel_identity",
+        "terrain_render_cancel_retry_and_status_through_invoke"
       ],
       "bindings": {
         "session": [
@@ -9729,8 +10057,7 @@
         "shape": "An array of TerrainRenderStatus."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -9739,7 +10066,10 @@
       "cancellable": false,
       "undoable": false,
       "owner": "#328",
-      "tests": [],
+      "tests": [
+        "terrain_render_status_get_matches_session",
+        "terrain_render_cancel_retry_and_status_through_invoke"
+      ],
       "bindings": {
         "session": [
           "Session.terrain_render_status"
@@ -9850,8 +10180,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -9864,7 +10193,9 @@
       "undoable": true,
       "owner": "#328",
       "tests": [
-        "accepted_pipeline_and_scale_commands_retire_effective_images_without_draw"
+        "accepted_pipeline_and_scale_commands_retire_effective_images_without_draw",
+        "terrain_scale_set_matches_session",
+        "terrain_steps_commit_revert_and_preserve_newer_manual_edits"
       ],
       "bindings": {
         "session": [
@@ -9896,12 +10227,12 @@
       "version": 1,
       "domain": "terrain",
       "kind": "inspect",
-      "summary": "Inspect an elevation source (local GeoTIFF/VRT, HTTPS COG or PNG tile template): metadata, sampled heights, assumptions.",
+      "summary": "Inspect a local elevation source (GeoTIFF/VRT): metadata, sampled heights, assumptions; remote sources are terrain.source_url.describe.",
       "arguments": [
         {
           "name": "source",
           "type": "object",
-          "shape": "location, band, vertical_unit, horizontal_crs, encoding, tile selection, attribution",
+          "shape": "TerrainSourceRequest: location {type: linked_file, path}, band, vertical_unit, horizontal_crs, provenance, expected_revision, tile_selection",
           "unit": "none",
           "required": true,
           "doc": "The source to inspect."
@@ -9912,8 +10243,7 @@
         "shape": "TerrainSourceInfo: grid, CRS, units, statistics, warnings."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -9922,7 +10252,10 @@
       "cancellable": false,
       "undoable": false,
       "owner": "#328",
-      "tests": [],
+      "tests": [
+        "terrain_source_describe_matches_session",
+        "terrain_sources_refuse_remote_locations_on_local_rows"
+      ],
       "bindings": {
         "session": [],
         "ffi": [
@@ -9988,11 +10321,10 @@
       ],
       "result": {
         "type": "object",
-        "shape": "TerrainSourceVerification: per-source revision checks."
+        "shape": "job_id, ready and diagnostics (TerrainSourceVerification); a replayed idempotency key returns the job record."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -10004,12 +10336,14 @@
       "undoable": false,
       "owner": "#328",
       "tests": [
-        "linked_source_verification_is_explicit_and_never_changes_model_or_history"
+        "linked_source_verification_is_explicit_and_never_changes_model_or_history",
+        "terrain_source_verify_runs_one_inline_job_and_changes_nothing"
       ],
       "bindings": {
         "session": [
           "Session.snapshot_terrain_sources",
-          "Session.finish_terrain_source_verification"
+          "Session.finish_terrain_source_verification",
+          "Session.verify_terrain_sources_job"
         ],
         "ffi": [
           "Engine.verify_terrain_sources"
@@ -10094,6 +10428,111 @@
       }
     },
     {
+      "id": "terrain.source_url.describe",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Inspect a remote elevation source (HTTPS COG or Terrarium/Mapbox Terrain-RGB tile template): metadata, sampled heights, assumptions; contacts the network.",
+      "arguments": [
+        {
+          "name": "url",
+          "type": "url",
+          "unit": "none",
+          "required": true,
+          "doc": "An https:// COG, or a {z}/{x}/{y} PNG tile template with encoding and tile_selection."
+        },
+        {
+          "name": "band",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "One-based band (1 by default; packed RGB tiles are band 1)."
+        },
+        {
+          "name": "vertical_unit",
+          "type": "enum",
+          "values": [
+            "metres",
+            "international_feet",
+            "us_survey_feet"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "An explicit height unit assumption, recorded in the provenance."
+        },
+        {
+          "name": "horizontal_crs",
+          "type": "crs",
+          "unit": "none",
+          "required": false,
+          "doc": "An explicit horizontal CRS assumption, e.g. EPSG:2056."
+        },
+        {
+          "name": "encoding",
+          "type": "enum",
+          "values": [
+            "terrarium",
+            "mapbox_terrain_rgb"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Decode a PNG tile template's RGB into elevation."
+        },
+        {
+          "name": "tile_selection",
+          "type": "object",
+          "shape": "TerrainTileSelection {zoom, min_x, min_y, max_x, max_y}, inclusive",
+          "unit": "none",
+          "required": false,
+          "doc": "The explicit tile coverage of a template; required with encoding."
+        },
+        {
+          "name": "tile_size",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "The template's PNG tile size (256 by default)."
+        },
+        {
+          "name": "attribution",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Source attribution kept in the provenance."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "TerrainSourceInfo: grid, CRS, units, statistics, warnings."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "network",
+        "file_read"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#328",
+      "tests": [
+        "terrain_url_rows_need_download_approval_and_validate_their_template"
+      ],
+      "bindings": {
+        "session": [],
+        "ffi": [
+          "Engine.inspect_terrain_source"
+        ],
+        "cli": [
+          "terrain info"
+        ],
+        "native": [
+          "TerrainImportSheet"
+        ]
+      }
+    },
+    {
       "id": "terrain.tint.add",
       "version": 1,
       "domain": "terrain",
@@ -10136,8 +10575,7 @@
         "schema": "terrain.schema.json#/$defs/TerrainPipeline"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -10149,7 +10587,9 @@
       "cancellable": false,
       "undoable": true,
       "owner": "#328",
-      "tests": [],
+      "tests": [
+        "terrain_tint_add_matches_session"
+      ],
       "bindings": {
         "session": [
           "compose_terrain_tint"
@@ -10200,8 +10640,7 @@
         "schema": "terrain.schema.json#/$defs/TerrainPipeline"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#328"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -10213,7 +10652,9 @@
       "cancellable": false,
       "undoable": true,
       "owner": "#328",
-      "tests": [],
+      "tests": [
+        "terrain_tone_add_matches_session"
+      ],
       "bindings": {
         "session": [
           "compose_terrain_tone"

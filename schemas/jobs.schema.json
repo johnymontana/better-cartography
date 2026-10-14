@@ -86,11 +86,20 @@
       "description": "A job's identity: a UUID v4 string."
     },
     "JobKind": {
-      "type": "string",
-      "enum": [
-        "export",
-        "terrain_render",
-        "import"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "export",
+            "terrain_render",
+            "import"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "terrain",
+          "description": "Terrain work that is neither an import nor a canvas render: mask and\nsource verification, pipeline runs and benchmarks (#328)."
+        }
       ],
       "description": "What a job does."
     },

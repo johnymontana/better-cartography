@@ -685,6 +685,7 @@ const INSPECTED_BY: &[(&str, &str)] = &[
     ("terrain.contours.run", "layer.tree.list"),
     ("terrain.editor.preview", "terrain.pipeline.get"),
     ("terrain.lake_flattening.add", "terrain.node.list"),
+    ("terrain.layer_url.import", "layer.tree.list"),
     ("terrain.output.set", "terrain.pipeline.get"),
     ("terrain.scale.set", "terrain.layer.get"),
     ("terrain.tint.add", "terrain.node.list"),
