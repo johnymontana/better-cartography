@@ -1,0 +1,1 @@
+- Fit scripted terrain capability exports to all imported layers, allowing the pinned Tetons workflow to render while retaining the existing sampling footprint limit (#644).
