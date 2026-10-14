@@ -38,18 +38,27 @@ subcommand changed. Swift derives the tools from `schemas/capabilities.json` (#5
   the registry's own job of that key, then a journaled one), which the raster, raster URL
   and PMTiles rows ask before they read the source's metadata: a retry reads nothing
   again, so a server that has gone or a file that has moved still answers with the
-  recorded layer.
+  recorded layer. Review fix 2: the plain `import_vector`, `import_file` and
+  `add_prepared_pmtiles` delegate to their `*_job` methods with `JobRequest::default()`,
+  as the contract says, so every import is one unkeyed journaled job whatever the file
+  type (see Deviations for what that changes).
 - `lib.rs`: `add_column`, `set_column` and `drop_column` are split into
   `pub(crate) prepare_add_column`, `prepare_set_column(…, backup)` and
   `prepare_drop_column(…, backup)`, all with the #44 `Option<Box<dyn Command>>` signature.
   The public calls are prepare followed by `execute_data`. `fresh_undo_table` names a
   backup table for a preparer that only holds `&self`.
 - `joins.rs`: `join_table` is now `join_command` (the checks) plus the snapshot import
-  plus execute. `prepare_join_table(&self, …)` returns the same command (unboxed,
-  `JoinColumns`, so that the step reads the joined names), holding
-  `JoinColumns.source` and a snapshot name that no other join uses. The command imports
-  the file the first time it runs, refuses duplicate keys, and drops the snapshot if the
-  join fails (`data_commands.rs`).
+  plus execute. `prepare_join_table(&self, …) -> Result<Option<Box<dyn Command>>, _>`
+  (review fix 2: the #44 signature) returns the same command boxed, holding
+  `JoinColumns.source` and a snapshot name that no other join uses, after checking the
+  file's keys in place (`carto_data::Database::check_join_file_keys`, the duplicate and
+  after-conversion check of `join_summary` over the file's reader, creating no table).
+  `join_targets` gives the `(file column, layer column)` names out of band. The command
+  imports the file the first time it runs and drops the snapshot if the join fails
+  (`data_commands.rs`).
+- `database_files.rs` (new, review fix 2): `import_into_database`, `query_database` and
+  `default_table_name`, which `data.database.import`/`query` and `carto import`/`sql` both
+  call. A query of a missing database file is refused and makes no file.
 - `changeset.rs`: `data.column.add` and `data.join.apply` are appended to `STEP_ROWS` and
   `STEP_PREPARERS`. The new `REVERT_PREPARERS` holds `data.column.remove`. `begin` refuses
   any row outside `STEP_ROWS`, checked explicitly. `inverse` now returns a list, with one
@@ -59,8 +68,12 @@ subcommand changed. Swift derives the tools from `schemas/capabilities.json` (#5
   column (a fixed-size aggregate, not the column's values as one string), read through the
   guarded `query_json`. A join step's path is `/columns/{a,b}`, the columns it adds (a
   column name has no brace or comma), and its value the list of theirs: `[]` before, so an
-  edit of another column of the layer never blocks the join's revert. The
-  `agent.changeset.begin` summary lists both rows. The pin test also checks
+  edit of another column of the layer never blocks the join's revert. Review fix 2: the
+  join step pins the file columns it resolved at `begin` into its `columns` argument, so
+  the commit joins exactly those; a re-prepared step whose path differs from its record
+  ends the change-set as a `value_changed` conflict; and a commit rolled back after a
+  join imported its snapshot drops the snapshot (`join_snapshots`,
+  `drop_join_snapshots_since`). The `agent.changeset.begin` summary lists both rows. The pin test also checks
   that every `REVERT_PREPARERS` id is an undoable row that `begin` refuses.
 - `capabilities/registry.rs`: `Arguments::local_path`. A `path` argument that is a URL, a
   GDAL network path (`/vsicurl/…`, also wrapped in `/vsizip/`) or a GDAL/OGR connection
@@ -98,7 +111,19 @@ subcommand changed. Swift derives the tools from `schemas/capabilities.json` (#5
 (`data.column.add`/`set`) and joins. The manifest has no derived-layer row, so none was
 added. The M4 catalog (`data.catalog.query`) stays `unavailable`.
 
-## Verification (headless, this branch rebased on `d9a1b6f`)
+## Verification (headless, this branch on `d9a1b6f`, still current `main`)
+
+After review fix 2, from `engine/`, on the final commit: `cargo fmt --all --check` and
+`cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo test --workspace
+--no-fail-fast` 69 suites, **1592 passed, 0 failed, 8 ignored**; `cargo run -p
+carto-session --example capabilities -- --check` and `cargo run -p carto-core --example
+schemas -- --check` up to date (only the two `data.database.*` session bindings changed in
+`schemas/capabilities.json`). `make bindings`, `make app` (`BUILD SUCCEEDED`) and `make
+app-test` ran because tests under `carto-ffi` and `app/Tests` changed: `BUILD SUCCEEDED`, and
+`TEST SUCCEEDED` with 138 tests in 22 suites plus 282 tests in 44 suites passing.
+`app/Tests/JobObserverTests.swift` now reads only the export jobs, because the fixture's
+import is a job too.
+The fix 2 CLI smoke is in the CLI section below.
 
 After review fix 1, from `engine/`: `cargo fmt --all --check` and `cargo clippy --workspace
 --all-targets -- -D warnings` clean; `cargo test --workspace --no-fail-fast` 69 suites,
@@ -193,9 +218,34 @@ New tests, all in `carto-session`:
     `/columns/{x_score,x_rank}`; an edit of a joined value is `value_changed`, while an
     added column and an edit of another column do not block the revert, which removes only
     the joined columns.
+  - Review fix 2: `a_join_step_commits_the_columns_it_was_begun_with` (stats.csv gains
+    `rank` between begin and commit: the step's arguments hold `columns: ["score"]`, the
+    commit adds only `score`, and the revert leaves the layer as it was; a pinned column
+    the file lost fails the commit with nothing applied),
+    `a_step_whose_path_moved_since_begin_is_a_conflict`,
+    `a_join_step_with_duplicate_file_keys_is_refused_at_begin` (duplicate keys and keys
+    that collide after conversion: `begin` refuses with `join_table`'s own message and
+    imports nothing) and `a_rolled_back_join_step_leaves_no_snapshot` (a three-step set
+    whose third step fails after the join applied leaves no `__carto_join_*` table; a
+    committed one keeps its snapshot through undo and redo). With the pinning or the
+    snapshot drop disabled, the first and last fail.
+- `database_files::tests::a_query_makes_no_file_and_the_table_is_the_stem`.
 - `import_job_tests::import_jobs_return_the_recorded_job_for_a_retried_key` (`lib.rs`):
   the record's kind, operation id, label, stage and result; a failed import is recorded
-  failed and is not rerun under its key; the plain calls record no job.
+  failed and is not rerun under its key; the plain calls record one unkeyed completed job
+  each under the row id (review fix 2).
+- Tests that assert export-only job lists now leave out the fixture's own import by
+  `operation_id` (review fix 2): `jobs/tests.rs`, `job_journal/tests.rs`,
+  `capabilities::adapters::agent::tests::context_reports_running_jobs` (the card says
+  "1 finished"), `carto-ffi/src/jobs/tests.rs` (the admission hook is asked twice, import
+  and export) and `carto-cli` `jobs.rs` / `tests/jobs.rs` (the fixture's import is made in
+  a fresh session or journals under another root).
+
+**What the cancel coverage is.** These rows are not cancellable (`cancellable: false`;
+inline import jobs run to the end under the engine lock). The only cancel evidence is
+that `cancel_job` on a finished inline import job is `false` and changes nothing. That
+is the correct answer for these rows, not a state-equivalence check of a cancelled
+import: no test cancels an import mid-run, because none can be.
 
 ### CLI smoke (`target/debug/carto`, package `/tmp/c505smoke.bcarto`, EPSG:8857)
 
@@ -226,44 +276,72 @@ New tests, all in `carto-session`:
   `render --out /tmp/c505render.png` (1600×1000, inspected: a world map in Equal Earth)
   and `export -o /tmp/c505render.svg` (1600×1000).
 
+Review fix 2 (package `/tmp/f505r2.bcarto`, EPSG:8857, `CARTO_JOB_JOURNAL_DIR` a scratch
+directory), from `engine/` with `target/debug/carto`:
+
+- `new`, `add` of the 110m countries, `render` (1600×1000, inspected: the Equal Earth world
+  map) and `export -o …svg` (1600×1000) as before. `job list` then shows
+  `import completed Import ne_110m_admin_0_countries.geojson commit 0/?` and the SVG
+  export: the plain `add` is a journaled import job now.
+- `changeset apply --dry-run` of a `data.join.apply` step on a CSV `code,score` with
+  `columns` omitted records path `/columns/{score}` and arguments `columns: ["score"]`.
+  Without `--dry-run` it is `committed`.
+- The same step on a CSV with the key `France` twice is refused at once (`failed`, "the
+  file key “code” has duplicate values after conversion to the layer key type; make the
+  file key unique before joining", the direct call's message). Nothing was prepared.
+- `carto sql --db <missing>.duckdb "SELECT 1"` fails with "no database file at …" and
+  makes no file. `carto import <countries> --db x.duckdb` imports 177 rows into
+  `ne_110m_admin_0_countries`. `carto sql` and `data.database.query` on it both return
+  `{"n":177}`.
+- `data.vector.import --idempotency-key r2k1`, run twice in two processes, gives one
+  layer. The second call returns `success` revision 3 with
+  `{"layer_id": <same>, "job_id", "existing": true}`.
+
 The change-set ledger lives in session memory. A revert in a second CLI process therefore
 finds no record, which is the #44 design. Revert is covered in-process by the change-set
 tests above.
 
 ## Deviations from the shared contract
 
-- The plain `import_vector`, `import_file` and `add_prepared_pmtiles` do not delegate
-  through `JobRequest::default()`, so they record no job, as before. Delegating made every
-  CLI, app and fixture import a journaled job. It broke four tests in `jobs/tests.rs` and
-  `job_journal/tests.rs` (files PR #587 owned), and the agent context filled up with
-  finished imports. Only the `*_job` methods, which the invoke rows use, register a job.
-  `import_raster` stays the exception: it keeps the job it already had (since #497), so
-  whether a plain import is journaled depends on the file type. **Owner acknowledgement
-  needed before merge** (review findings 4 and 8): accept this deviation on #505/#50, or
-  keep the contract and make the `jobs/` and `job_journal/` tests and the agent-context
-  job listing filter on `operation_id` instead.
-- `data.column.set` and `data.column.remove` are not change-set step rows.
-  `data.column.remove` is a staged destructive edit, which the pin test refuses as a step.
-  For `data.column.set`, the value before the edit is a whole column, which the
-  value-based revert cannot carry; its History undo restores the values exactly. The
-  follow-up issue for a snapshot-based revert of set steps is #595.
-- `Arguments::local_path` is a new argument check: a remote `path` gets
-  `validation_error format`. Without it, a URL given as a path would reach the network
-  through GDAL or DuckDB without `policy.download`. No new validation code was added
-  (`format` already exists).
-- `tile.pmtiles.describe` reads a local archive only (review fix 1). As #321 declared it,
-  the inspect row with no `network` prerequisite would have let any agent call, one
-  prompted by injected content included, GET an arbitrary URL without approval, with data
-  packed into the URL. The row keeps its id, argument name and version; its argument doc
-  now says a remote archive is read by `tile.pmtiles.import`, which asks first. The CLI's
-  `carto tiles info` and `Engine.tiles_info` still read URLs: they are the user's own
-  calls.
-- The join step's path is `/columns/{a,b}` rather than the contract's `/columns` (review
-  fix 1), and `prepare_join_table` returns the unboxed `JoinColumns` rather than
-  `Option<Box<dyn Command>>`: the step needs the joined names so that its value is those
-  columns alone. The value shape (a list of `{name, data_type, digest}`) is unchanged.
-- `table.page.query` gives an unknown sort column `enum` at `/sort` and a malformed sort
-  `format`.
+Everything below is in the ADR 0012 #505 block too.
+
+- **Plain imports are jobs (conformed in review fix 2).** `import_vector`, `import_file`
+  and `add_prepared_pmtiles` delegate with `JobRequest::default()`. This is no longer a
+  deviation, but it changes what users see: `carto job list` and `Engine.job_list` list
+  finished imports; a #325 admission hook is asked for every import and an inline hold is
+  refused (the app installs no hook today); the agent card counts finished imports
+  ("N finished") and lists them only under `agent.context.list section=jobs`; and
+  unkeyed import records share the 64-record terminal ring with keyed exports, so enough
+  imports evict a keyed record (#604).
+- **`prepare_join_table` has the #44 signature (conformed in review fix 2).** It returns
+  `Result<Option<Box<dyn Command>>, SessionError>`; the joined names come out of band from
+  `Session::join_targets`.
+- **The join step path is `/columns/{a,b}`, not `/columns`.** With `/columns` the step's
+  value would have to be every column of the layer, so a user's edit of any other column
+  would block the join's revert (review fix 1). The path stays below `/columns`, and the
+  value shape (a list of `{name, data_type, digest}`) is the contract's. This is the one
+  contract difference left for the owner to confirm.
+- **`tile.pmtiles.describe` is local-only.** This changes the behaviour of the row #321
+  declared (`path_or_url` → `PmtilesInfo`, an inspection with no network prerequisite). An
+  `http(s)` URL or a GDAL network path is refused with `validation_error format` at
+  `/path_or_url`, and the row's argument doc says so. Remote PMTiles inspection is now only
+  reachable through `tile.pmtiles.import`, which asks first. The user's own
+  `carto tiles info` and `Engine.tiles_info` still read URLs.
+- **`tile.xyz.add` and `tile.mvt.add` are inline import jobs** (`add_tile_layer_job`,
+  `add_vector_tile_layer_job`; the contract lists only the three import `*_job` methods),
+  so that a retried key adds no second layer, as Task 1 requires. They contact no server.
+- **`data.column.set` and `data.column.remove` are not change-set steps.** The remove is
+  a staged destructive edit. The set's prior value is a whole column, which the
+  value-based revert cannot carry (its History undo restores it). See #595.
+- **`Arguments::local_path` is a new argument check.** A remote `path` gets
+  `validation_error format` (an existing code).
+- **`table.page.query` sort errors:** an unknown sort column or the geometry is `enum` at
+  `/sort`, and a malformed sort is `format`.
+- **Task 3 warnings and estimates:** imports return no warnings or estimates, because the
+  engine has none today (an assumed source CRS is silent). Object ids are returned, and
+  join diagnostics are preserved in `JoinSummary`. The diagnostics channel is #605.
+- **`carto sql` on a missing database file** is now refused instead of making an empty
+  file, because the CLI and the row share `query_database`.
 - `#555`: the open CTE-visibility questions in `check_reads` are unchanged. Every SQL
   argument here goes through that guard as it is.
 
@@ -277,3 +355,6 @@ this issue needs the GUI, a model, Metal or the network.
 ## Deferred
 
 - A snapshot-based change-set revert for `data.column.set` (#595, owner decision).
+- Keyed job records evicted by unkeyed import jobs (#604).
+- A row cap for `data.database.query` and import warnings for the agent (#605).
+- Owner confirmation of the `/columns/{a,b}` join step path (see Deviations).

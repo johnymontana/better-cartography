@@ -1126,12 +1126,15 @@ reported by `data.layer.describe`).
   `Started::Existing` and adds nothing; the row reports it as `success` with
   `{"layer_id", "job_id", "existing": true}` at the current revision (a failed recorded
   job is `failed` naming its state). The plain `import_vector`, `import_file` and
-  `add_prepared_pmtiles` do not register a job (unlike the contract's "delegate with
-  `JobRequest::default()`"): delegating made every CLI, app and fixture import a
-  journaled job, changed the job lists four `jobs/` and `job_journal/` tests assert and
-  filled the agent context with finished imports. `import_raster` stays the exception: it
-  keeps the job it had since #497, so whether a plain import is journaled depends on the
-  file type. This deviation awaits the owner's acceptance on #505/#50 before merge.
+  `add_prepared_pmtiles` delegate with `JobRequest::default()`, as the contract says, so
+  every import (CLI, app, fixture) is one unkeyed, journaled `JobKind::Import` job
+  whatever the file type, as `import_raster` has been since #497. Consequences: `carto
+  job list` and `Engine.job_list` show finished imports; a #325 admission hook is asked
+  for each import, and an inline import it would hold is refused (the app installs no
+  hook today); the agent card counts finished imports and lists them only under
+  `agent.context.list section=jobs`; the tests that assert export-only job lists filter
+  on `operation_id`. Unkeyed import records share the 64-record terminal ring with keyed
+  exports, so enough imports evict a keyed record (#604).
   `tile.xyz.add` and `tile.mvt.add` are inline import jobs as well
   (`Session::add_tile_layer_job`, `add_vector_tile_layer_job`; they contact no server),
   so their retried key adds no second layer, as #505's Task 1 requires and despite "rows
@@ -1155,18 +1158,36 @@ reported by `data.layer.describe`).
   opening with an identifier of two or more characters and `:`, such as `PG:`, `MySQL:`,
   `OCI:`, `WFS:`) is `validation_error` `format` at the argument, so that network reads
   stay behind the rows with the `network` prerequisite (`policy.download`).
-  `tile.pmtiles.describe` reads its `path_or_url` the same way: the inspect row, as #321
-  declared it, would otherwise let any agent call GET a URL it chose without approval. A
-  remote archive is read by `tile.pmtiles.import`, which asks first; the user's own
-  `carto tiles info` and `Engine.tiles_info` still read URLs.
+  `tile.pmtiles.describe` reads its `path_or_url` the same way, a behaviour change to the
+  row #321 declared: as declared, the inspect row would let any agent call GET a URL it
+  chose without approval. A remote archive is refused (`validation_error` `format` at
+  `/path_or_url`), and remote PMTiles inspection is only reachable through
+  `tile.pmtiles.import`, which asks first; the user's own `carto tiles info` and
+  `Engine.tiles_info` still read URLs.
+- `data.database.import`/`query` and `carto import`/`sql` share
+  `carto_session::{import_into_database, query_database, default_table_name}`; a query
+  of a database file that does not exist is refused and makes no file (`carto sql` made
+  an empty one before). The query result is not capped yet (#605). Imports return no
+  warnings or estimates: the engine has none today (an assumed CRS is silent, #605).
 - `data.database.import` and `asset.file.import` change files, not the document: their
   `success` is reported at the unchanged revision instead of `unchanged`.
 - Change-sets: `STEP_ROWS` and `STEP_PREPARERS` gain `data.column.add` (path
   `/columns/<name>`) and `data.join.apply` (path `/columns/{a,b}`, the columns it adds),
   preparers `Session::prepare_add_column` (beside `prepare_set_column` and
-  `prepare_drop_column`, the same `Option<Box<dyn Command>>` signature) and
-  `prepare_join_table`, which returns the unboxed `JoinColumns` so that the step reads the
-  joined names. A column's value is `null` or `{"name", "data_type", "digest"}`, the
+  `prepare_drop_column`) and `prepare_join_table`, all with the #44 `Option<Box<dyn
+  Command>>` signature. The join step reads the joined names out of band, from
+  `Session::join_targets` (the same checks on the same arguments), and pins the file
+  columns it resolved into the step's `columns` argument, so the commit (which prepares
+  the step again) joins exactly the columns the user approved, not a column the file
+  gained meanwhile; a step whose path would differ at commit is a `value_changed`
+  conflict. `prepare_join_table` checks the file's keys where the file is
+  (`Database::check_join_file_keys`), so duplicate keys are refused at `begin` as
+  `join_table` refuses them. A commit rolled back after a join imported its snapshot
+  drops that snapshot. The join path `/columns/{a,b}` is narrower than the contract's
+  `/columns` (review fix 1 of PR #597): with `/columns` the step's value would be every
+  column of the layer, and any edit of another column would block its revert. The path
+  stays below `/columns`, and the value shape (a list of `{name, data_type, digest}`) is
+  the contract's. A column's value is `null` or `{"name", "data_type", "digest"}`, the
   digest `bit_xor(hash(rowid, value))` over the column (one pass, fixed-size state) read
   through the guarded `query_json`; a join's value is the list of its own columns' (`[]`
   before), so an edit of another column of the layer never blocks its revert. A column
