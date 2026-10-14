@@ -155,7 +155,10 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: false,
         owner: "#323",
-        tests: &["context_list_pages_layers_and_features_deterministically"],
+        tests: &[
+            "context_list_pages_layers_and_features_deterministically",
+            "context_reports_running_jobs",
+        ],
         bindings: Bindings {
             session: &["Session.context_page", "Session.context_snapshot"],
             ffi: &["Engine.context_snapshot_json"],

@@ -509,7 +509,7 @@
       ]
     },
     "JobCard": {
-      "description": "A running or finished job (#497); empty until the job registry lands.",
+      "description": "A job of the session's registry (#497): its id, kind (`export`,\n`terrain_render`, `import`), the row that started it, its state and\nprogress in counts.",
       "type": "object",
       "properties": {
         "job_id": {

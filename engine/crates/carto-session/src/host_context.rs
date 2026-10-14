@@ -159,7 +159,9 @@ pub struct LockCard {
     pub holder_id: String,
 }
 
-/// A running or finished job (#497); empty until the job registry lands.
+/// A job of the session's registry (#497): its id, kind (`export`,
+/// `terrain_render`, `import`), the row that started it, its state and
+/// progress in counts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct JobCard {
     pub job_id: String,
@@ -169,6 +171,16 @@ pub struct JobCard {
     pub stage: Option<String>,
     pub done: Option<u64>,
     pub total: Option<u64>,
+}
+
+impl JobCard {
+    /// In a terminal state: completed, failed, cancelled or unknown effect.
+    pub fn finished(&self) -> bool {
+        matches!(
+            self.state.as_str(),
+            "completed" | "failed" | "cancelled" | "unknown_effect"
+        )
+    }
 }
 
 /// Everything the agent may ground on, from engine state plus the host
@@ -788,6 +800,27 @@ impl Session {
             .collect()
     }
 
+    /// The session's jobs (#497), as `job.registry.list` reports them.
+    fn job_cards(&self) -> Vec<JobCard> {
+        let name = |v: Result<Value, serde_json::Error>| {
+            v.ok()
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_default()
+        };
+        self.job_list()
+            .into_iter()
+            .map(|j| JobCard {
+                job_id: j.id.to_string(),
+                kind: name(serde_json::to_value(j.kind)),
+                operation_id: j.operation_id,
+                state: name(serde_json::to_value(j.state)),
+                stage: j.progress.as_ref().map(|p| p.stage.clone()),
+                done: j.progress.as_ref().map(|p| p.done),
+                total: j.progress.as_ref().and_then(|p| p.total),
+            })
+            .collect()
+    }
+
     fn lock_cards(&self) -> Vec<LockCard> {
         self.list_layers()
             .into_iter()
@@ -843,7 +876,7 @@ impl Session {
             layers,
             locks: self.lock_cards(),
             warnings: self.last_render_warnings(),
-            jobs: Vec::new(),
+            jobs: self.job_cards(),
             constraints: self.context.constraints.clone(),
             recent_changes: self.context.recent.iter().cloned().collect(),
         }
@@ -980,13 +1013,19 @@ impl Session {
         let mut warn = vec![format!("## Warnings ({})", snap.warnings.len())];
         warn.extend(snap.warnings.iter().map(|w| format!("- {w}")));
         req.push(warn.join("\n"));
-        let mut jobs = vec![format!("## Jobs ({})", snap.jobs.len())];
-        jobs.extend(snap.jobs.iter().map(|j| {
+        // Live jobs one by one; finished ones are counted and paged.
+        let live_jobs: Vec<&JobCard> = snap.jobs.iter().filter(|j| !j.finished()).collect();
+        let mut jobs = vec![format!("## Jobs ({} running)", live_jobs.len())];
+        jobs.extend(live_jobs.iter().map(|j| {
             format!(
-                "- {} {} {}{}",
+                "- {} {} {}{}{}",
                 j.job_id,
-                j.kind,
+                j.operation_id.as_deref().unwrap_or(&j.kind),
                 j.state,
+                j.stage
+                    .as_deref()
+                    .map(|s| format!(" {s}"))
+                    .unwrap_or_default(),
                 match (j.done, j.total) {
                     (Some(d), Some(t)) => format!(" {d}/{t}"),
                     (Some(d), None) => format!(" {d}"),
@@ -994,6 +1033,12 @@ impl Session {
                 }
             )
         }));
+        let finished = snap.jobs.len() - live_jobs.len();
+        if finished > 0 {
+            jobs.push(format!(
+                "{finished} finished: agent.context.list section=jobs"
+            ));
+        }
         req.push(jobs.join("\n"));
 
         let len = |parts: &[String]| -> usize {
@@ -1200,7 +1245,6 @@ impl Session {
                 .collect();
             (total, items)
         };
-        let to_values = |v: Vec<Value>| v;
         let (total, items) = match query.section {
             ContextSection::Layers => page_of(
                 self.layer_cards()
@@ -1234,7 +1278,12 @@ impl Session {
                     .map(serde_json::to_value)
                     .collect::<Result<_, _>>()?,
             ),
-            ContextSection::Jobs => page_of(to_values(Vec::new())),
+            ContextSection::Jobs => page_of(
+                self.job_cards()
+                    .iter()
+                    .map(serde_json::to_value)
+                    .collect::<Result<_, _>>()?,
+            ),
             ContextSection::Labels => {
                 let id = layer()?;
                 self.existing_layer_id(&id)?;

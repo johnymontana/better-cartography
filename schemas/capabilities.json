@@ -327,7 +327,8 @@
       "undoable": false,
       "owner": "#323",
       "tests": [
-        "context_list_pages_layers_and_features_deterministically"
+        "context_list_pages_layers_and_features_deterministically",
+        "context_reports_running_jobs"
       ],
       "bindings": {
         "session": [

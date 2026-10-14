@@ -604,7 +604,13 @@ mod tests {
         assert!(full.chars <= crate::DEFAULT_CARD_CHARS);
         assert!(full.estimated_tokens <= crate::CARD_TOKENS);
         let all = s.project_card(16_000);
-        assert!(all.omitted.is_empty(), "{:?}", all.omitted);
+        assert!(
+            all.omitted.iter().all(|o| o.section == "changes"),
+            "{:?}",
+            all.omitted
+        );
+        // The card shows the newest changes only and pages the older ones.
+        assert_eq!(all.omitted[0].shown, crate::host_context::CARD_CHANGES);
         assert!(all.text.contains(&format!("Layer 29 ({})", ids[29])));
         assert_eq!(
             full.estimated_tokens,
@@ -623,6 +629,47 @@ mod tests {
         assert!(at("## Constraints") < at("## Warnings"));
         assert!(at("## Warnings") < at("## Jobs"));
         assert!(at("## Jobs") < at("## Layers"));
+    }
+
+    #[test]
+    fn context_reports_running_jobs() {
+        let (mut s, _dir, _) = session(&["Rivers"]);
+        let crate::JobTicket::New(handle) = s
+            .register_job(crate::JobSpec::import(
+                "data.vector.import",
+                crate::JobRequest::default(),
+            ))
+            .unwrap()
+        else {
+            panic!("no new job");
+        };
+        handle.start().unwrap();
+        assert!(handle.progress("rows", 3, Some(10)));
+        let snapshot = s.context_snapshot();
+        assert_eq!(snapshot.jobs.len(), 1);
+        let job = &snapshot.jobs[0];
+        assert_eq!(job.job_id, handle.id().to_string());
+        assert_eq!(
+            (job.kind.as_str(), job.state.as_str()),
+            ("import", "running")
+        );
+        assert_eq!((job.done, job.total), (Some(3), Some(10)));
+        let card = s.project_card(crate::DEFAULT_CARD_CHARS);
+        assert!(card.text.contains("## Jobs (1 running)"), "{}", card.text);
+        assert!(
+            card.text.contains(&format!(
+                "- {} data.vector.import running rows 3/10",
+                job.job_id
+            )),
+            "{}",
+            card.text
+        );
+        let page = resolved(s.invoke(InvokeRequest::new(
+            "agent.context.list",
+            json!({"section": "jobs"}),
+        )));
+        assert_eq!(page["total"], 1);
+        assert_eq!(page["items"][0]["state"], "running");
     }
 
     #[test]
