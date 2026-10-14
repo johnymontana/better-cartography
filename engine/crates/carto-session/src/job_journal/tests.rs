@@ -5,6 +5,7 @@
 //! (`recv_timeout`).
 
 use super::*;
+use crate::jobs::JobProgress;
 use crate::{
     ExportSize, JobRequest, JobSpec, JobTicket, RasterExportOptions, RasterFormat, Session, Started,
 };
@@ -65,13 +66,18 @@ struct Held {
 }
 
 fn hold_export(a: &Session, path: PathBuf) -> Held {
+    hold_export_with(a, path, JobRequest::default())
+}
+
+/// [`hold_export`] of a job registered with `request`.
+fn hold_export_with(a: &Session, path: PathBuf, request: JobRequest) -> Held {
     let job = a.prepare_raster_export(&tall()).unwrap();
     let jobs = a.jobs();
     let (reached, at_strip) = mpsc::channel();
     let (release, released) = mpsc::channel::<()>();
     let (done, finished) = mpsc::channel();
     std::thread::spawn(move || {
-        let result = job.run_registered(&jobs, JobRequest::default(), &path, &mut |p| {
+        let result = job.run_registered(&jobs, request, &path, &mut |p| {
             if p.done_rows == 1 {
                 reached.send(()).unwrap();
                 released.recv_timeout(WAIT).expect("released");
@@ -457,6 +463,308 @@ fn old_journals_of_gone_processes_are_pruned() {
     }
     assert_eq!(left.len(), 71 - 6 - 1, "{left:?}");
     drop(held);
+}
+
+#[test]
+fn a_reader_never_sees_a_journal_before_its_writer_holds_the_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Jobs");
+    let document = DocumentId::new();
+    let journal_dir = root.join(document.to_string());
+    let writer_journal = JobJournal::open(&root, document);
+
+    // The window #563 closes: a file that exists before its writer locks it
+    // reads as the file of a gone writer.
+    std::fs::create_dir_all(&journal_dir).unwrap();
+    let unlocked = journal_dir.join("window.probe");
+    let created = OpenOptions::new()
+        .append(true)
+        .create_new(true)
+        .open(&unlocked)
+        .unwrap();
+    assert!(writer_gone(&File::open(&unlocked).unwrap()));
+    drop(created);
+    std::fs::remove_file(&unlocked).unwrap();
+
+    // Staged by hand: created, locked and headed, but not yet a journal.
+    let (mut writer, tmp) = writer_journal.stage().unwrap();
+    assert_eq!(tmp.extension().unwrap(), "tmp");
+    let second = File::open(&tmp).unwrap();
+    assert!(
+        !writer_gone(&second),
+        "the staged file is locked before anyone can list it"
+    );
+    assert!(
+        journal_files(&journal_dir).is_empty(),
+        "a .tmp is never listed"
+    );
+    let mut cache = ReadCache::default();
+    assert!(read_directory(&journal_dir, document, None, &mut cache).is_empty());
+    // Another "process" opening the journal (which prunes) neither reads
+    // nor removes it.
+    let reader = JobJournal::open(&root, document);
+    assert!(reader.read_others().is_empty());
+    assert!(tmp.exists(), "a live writer's staged file is not pruned");
+
+    let name = JobJournal::publish(&tmp).unwrap();
+    assert!(!tmp.exists());
+    let path = journal_dir.join(&name);
+    assert_eq!(journal_files(&journal_dir), vec![path.clone()]);
+    assert!(
+        !writer_gone(&File::open(&path).unwrap()),
+        "visible already locked"
+    );
+    let files = read_directory(&journal_dir, document, None, &mut cache);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].header.pid, std::process::id());
+    assert!(files[0].live.is_empty() && files[0].terminal.is_empty());
+
+    write_line(
+        &mut writer,
+        &JobEvent {
+            sequence: 1,
+            job: record(X, JobState::Running, None),
+        },
+    )
+    .unwrap();
+    let files = read_directory(&journal_dir, document, None, &mut cache);
+    assert_eq!(files[0].live.len(), 1);
+    assert_eq!(files[0].live[0].state, JobState::Running);
+    assert_eq!(reader.read_others()[0].state, JobState::Running);
+
+    drop(writer);
+    let others = reader.read_others();
+    assert_eq!(others.len(), 1);
+    assert_eq!(others[0].state, JobState::UnknownEffect);
+    drop(second);
+}
+
+#[test]
+fn prune_removes_staged_files_of_gone_writers_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Jobs");
+    let document = DocumentId::new();
+    let journal_dir = root.join(document.to_string());
+    std::fs::create_dir_all(&journal_dir).unwrap();
+    let header = header_line(document, 1, 1) + "\n";
+    let staged = journal_dir.join("0000000000001-1-aaaaaaaa.tmp");
+    std::fs::write(&staged, &header).unwrap();
+    let held = File::open(&staged).unwrap();
+    lock(&held, libc::LOCK_EX).unwrap();
+    let orphan = journal_dir.join("0000000000002-1-bbbbbbbb.tmp");
+    std::fs::write(&orphan, &header).unwrap();
+    // A recent journal of a gone writer, within the 64 newest, stays.
+    let recent = journal_dir.join(format!("{:013}-1-cccccccc.jsonl", 3));
+    std::fs::write(&recent, &header).unwrap();
+
+    let _journal = JobJournal::open(&root, document);
+    assert!(staged.exists(), "a staged file whose writer holds it stays");
+    assert!(
+        !orphan.exists(),
+        "a staged file of a gone writer is removed"
+    );
+    assert!(recent.exists());
+    drop(held);
+}
+
+#[test]
+fn a_journal_file_is_parsed_once_and_then_only_its_new_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Jobs");
+    let mut s = Session::new("reader");
+    let document = s.document_id();
+    let journal_dir = root.join(document.to_string());
+    std::fs::create_dir_all(&journal_dir).unwrap();
+    const LINES: u64 = 10_000;
+    let progress = |done: u64| {
+        let mut r = record(X, JobState::Running, Some("k"));
+        r.progress = Some(JobProgress {
+            stage: "strips".into(),
+            done,
+            total: Some(LINES + 1),
+        });
+        r
+    };
+    let mut text = header_line(document, 4_000_004, 1_700_000_000) + "\n";
+    text += &(event_line(1, record(X, JobState::Queued, Some("k"))) + "\n");
+    for done in 0..LINES {
+        text += &(event_line(done + 2, progress(done)) + "\n");
+    }
+    let path = journal_dir.join("1700000000000-4000004-cafecafe.jsonl");
+    std::fs::write(&path, &text).unwrap();
+    // The writer, alive: it holds the lock.
+    let mut writer = OpenOptions::new().append(true).open(&path).unwrap();
+    lock(&writer, libc::LOCK_EX).unwrap();
+    s.set_job_journal_directory(Some(root.clone()));
+    let journal = s.jobs().journal().unwrap();
+
+    let started = std::time::Instant::now();
+    let first = s.job_list();
+    let cold = started.elapsed();
+    let started = std::time::Instant::now();
+    let second = s.job_list();
+    let warm = started.elapsed();
+    println!(
+        "job list cost on a journal of {} lines ({} bytes): first {cold:?}, cached {warm:?}",
+        LINES + 2,
+        text.len()
+    );
+    assert_eq!(journal.parses(), 1, "the second list parsed nothing");
+    assert_eq!(first, second);
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(first[0].state, JobState::Running);
+    assert_eq!(first[0].progress.as_ref().unwrap().done, LINES - 1);
+    // Record and key lookups reuse the same parse.
+    assert_eq!(s.job_record(X).unwrap().state, JobState::Running);
+    assert!(matches!(
+        s.jobs().register(JobSpec::export("export.raster.run", keyed("k"))),
+        Ok(JobTicket::Existing(r)) if r.state == JobState::Running
+    ));
+    assert_eq!(journal.parses(), 1);
+
+    write_line(
+        &mut writer,
+        &JobEvent {
+            sequence: LINES + 2,
+            job: progress(LINES),
+        },
+    )
+    .unwrap();
+    let third = s.job_list();
+    assert_eq!(third[0].progress.as_ref().unwrap().done, LINES);
+    assert_eq!(journal.parses(), 2, "only the appended line was parsed");
+
+    drop(writer);
+    let fourth = s.job_list();
+    assert_eq!(fourth.len(), 1);
+    assert_eq!(
+        fourth[0].state,
+        JobState::UnknownEffect,
+        "liveness is rechecked on every call"
+    );
+    assert_eq!(fourth[0].progress.as_ref().unwrap().done, LINES);
+    assert_eq!(journal.parses(), 2, "an unchanged file is not parsed again");
+}
+
+#[test]
+fn host_context_cards_list_other_processes_live_jobs_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Jobs");
+    let (a, b) = two_sessions(dir.path(), &root);
+    let document = b.document_id();
+    // A gone process's history: a finished job and one it never ended.
+    std::fs::create_dir_all(root.join(document.to_string())).unwrap();
+    let lines = [
+        header_line(document, 4_000_005, 1_700_000_000),
+        event_line(1, record(X, JobState::Running, None)),
+        event_line(2, record(Y, JobState::Completed, None)),
+    ];
+    std::fs::write(
+        root.join(document.to_string())
+            .join("1700000000000-4000005-feedface.jsonl"),
+        lines.join("\n") + "\n",
+    )
+    .unwrap();
+    let held = hold_export(&a, dir.path().join("tall.png"));
+
+    let list = b.job_list();
+    let state = |id: &str| list.iter().find(|r| r.id.as_str() == id).map(|r| r.state);
+    assert_eq!(state(X), Some(JobState::UnknownEffect));
+    assert_eq!(state(Y), Some(JobState::Completed));
+    assert_eq!(state(&held.id), Some(JobState::Running));
+    let cards = b.context_snapshot().jobs;
+    let ids: Vec<&str> = cards.iter().map(|c| c.job_id.as_str()).collect();
+    assert_eq!(ids, vec![held.id.as_str()], "{cards:?}");
+    assert_eq!(cards[0].state, "running");
+
+    held.release.send(()).unwrap();
+    assert!(held.finished.recv_timeout(WAIT).expect("the export ends"));
+    assert!(
+        b.context_snapshot().jobs.is_empty(),
+        "another process's finished job leaves the cards"
+    );
+    assert_eq!(a.context_snapshot().jobs.len(), 1, "a session's own stays");
+}
+
+#[test]
+fn save_as_during_a_running_job_keeps_it_live_under_the_original_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Jobs");
+    let (mut a, b) = two_sessions(dir.path(), &root);
+    let original = a.document_id();
+    let out = dir.path().join("tall.png");
+    let held = hold_export_with(&a, out.clone(), keyed("op:saveas:1"));
+    let old_files = journal_files(&root.join(original.to_string()));
+    assert_eq!(old_files.len(), 1, "{old_files:?}");
+    assert_eq!(b.job_record(&held.id).unwrap().state, JobState::Running);
+
+    let copy = a.fork_document_identity();
+    assert_ne!(copy, original);
+    let seen = b.job_list();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].state, JobState::Running, "still live, not lost");
+    match b
+        .jobs()
+        .register(JobSpec::export("export.raster.run", keyed("op:saveas:1")))
+    {
+        Ok(JobTicket::Existing(r)) => {
+            assert_eq!(r.id.as_str(), held.id);
+            assert_eq!(r.state, JobState::Running);
+        }
+        _ => panic!("a keyed retry against the original returns the running job"),
+    }
+    assert_eq!(a.job_list().len(), 1, "the app's own list has it");
+
+    held.release.send(()).unwrap();
+    assert!(held.finished.recv_timeout(WAIT).expect("the export ends"));
+    let seen = b.job_list();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].state, JobState::Completed);
+    assert_eq!(seen[0].outputs[0].path, out);
+    let recorded = JobJournal::read_all(&root, original);
+    assert_eq!(recorded.len(), 1, "{recorded:?}");
+    assert_eq!(recorded[0].id.as_str(), held.id);
+    assert_eq!(recorded[0].state, JobState::Completed);
+    assert!(
+        JobJournal::read_all(&root, copy).is_empty(),
+        "a job's events go to one journal only"
+    );
+    assert!(
+        writer_gone(&File::open(&old_files[0]).unwrap()),
+        "the old journal is released once its last job ended"
+    );
+
+    // A job started after the re-key is the copy's.
+    a.export_raster(&dir.path().join("after.png"), &tall(), &mut |_| true)
+        .unwrap();
+    assert_eq!(JobJournal::read_all(&root, copy).len(), 1);
+    assert_eq!(JobJournal::read_all(&root, original).len(), 1);
+    assert_eq!(journal_files(&root.join(original.to_string())), old_files);
+}
+
+#[test]
+fn closing_a_session_ends_retired_journal_jobs_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Jobs");
+    let (mut a, b) = two_sessions(dir.path(), &root);
+    let original = a.document_id();
+    let held = hold_export(&a, dir.path().join("tall.png"));
+    let old_files = journal_files(&root.join(original.to_string()));
+    assert_eq!(old_files.len(), 1, "{old_files:?}");
+    a.fork_document_identity();
+    drop(a);
+
+    let seen = b.job_list();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].id.as_str(), held.id);
+    assert_eq!(seen[0].state, JobState::UnknownEffect);
+    assert_eq!(
+        seen[0].diagnostic.as_deref(),
+        Some("the session closed before the job finished")
+    );
+    assert!(writer_gone(&File::open(&old_files[0]).unwrap()));
+    held.release.send(()).unwrap();
+    let _ = held.finished.recv_timeout(WAIT).expect("the export ends");
 }
 
 #[test]
