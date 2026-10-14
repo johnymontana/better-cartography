@@ -111,7 +111,10 @@ trap restore_shallow EXIT
 
 status=0
 if [ "$mode" = serial ] || [ ${#run_jobs[@]} -eq 1 ]; then
-  for job in "${run_jobs[@]}"; do bash "$RUNNER_TEMP/steps-$job.sh" || status=1; [ $status = 0 ] || break; done
+  for job in "${run_jobs[@]}"; do
+    ( bash "$RUNNER_TEMP/steps-$job.sh" 2>&1 | tee "$RUNNER_TEMP/$job.log"; exit "${PIPESTATUS[0]}" ) || status=1
+    [ $status = 0 ] || break
+  done
 else
   # Both jobs build in engine/target: the engine job in the dev profile, the app job in the
   # release profile; Cargo locks each profile directory separately. Lines are prefixed
@@ -126,7 +129,7 @@ fi
 [ $status = 0 ] || { echo "LOCAL CI FAILED (see the step named above)"; exit 1; }
 retried=""
 [ -f "$RUNNER_TEMP/retried" ] && retried="; $(sed 's/^LOCAL CI retried: //' "$RUNNER_TEMP/retried" | paste -sd, -) retried once after waiting for a quiet machine (#542)"
-flaky=$(grep -h "^ *FLAKY " "$RUNNER_TEMP"/engine.log 2>/dev/null | sed -E 's/^ *FLAKY +\[[^]]*\] *\([^)]*\) *//' | paste -sd, -)
+flaky=$( { grep -h "^ *FLAKY " "$RUNNER_TEMP"/engine.log 2>/dev/null || true; } | sed -E 's/^ *FLAKY +\[[^]]*\] *\([^)]*\) *//' | paste -sd, - || true)
 [ -n "$flaky" ] && retried="$retried; flaky tests passed on retry: $flaky"
 python3 "$CACHE_TOOL" publish "$WT"
 if [ ${#heads[@]} -eq 1 ]; then
