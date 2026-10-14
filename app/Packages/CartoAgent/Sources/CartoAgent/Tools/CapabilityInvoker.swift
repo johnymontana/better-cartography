@@ -22,7 +22,7 @@ extension Engine: CapabilityInvoker {
     // `describeCapability(id:)` is the generated binding itself.
 
     public func invoke(operationID: String, argumentsJSON: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
-        try invoke(operationId: operationID, argumentsJson: argumentsJSON, expectedRevision: expectedRevision,
+        try invokeAgent(operationId: operationID, argumentsJson: argumentsJSON, expectedRevision: expectedRevision,
                    idempotencyKey: idempotencyKey)
     }
 

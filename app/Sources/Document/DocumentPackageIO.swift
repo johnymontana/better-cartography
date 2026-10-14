@@ -17,6 +17,49 @@ enum DocumentPackageIO {
     }
 }
 
+/// Per-document native write admission. A native writer owns this exact binding
+/// until its actual callback; normal overlapping autosaves cannot borrow it.
+struct NativeDocumentSaveBinding: Sendable {
+    let documentID: String
+    let revision: UInt64
+    let operation: NSDocument.SaveOperationType
+}
+final class NativeDocumentSaveOwnership: Sendable {
+    private struct State: Sendable { var native: NativeDocumentSaveBinding?; var ordinary = 0; var replacing = false }
+    private let state = Mutex(State())
+    func begin(_ binding: NativeDocumentSaveBinding?) -> Bool {
+        state.withLock { state in
+            guard !state.replacing else { return false }
+            if let binding {
+                guard state.native == nil, state.ordinary == 0 else { return false }
+                state.native = binding
+            } else {
+                guard state.native == nil else { return false }
+                state.ordinary += 1
+            }
+            return true
+        }
+    }
+    func beginReplacement() -> Bool {
+        state.withLock { state in
+            guard state.native == nil, !state.replacing else { return false }
+            state.replacing = true
+            return true
+        }
+    }
+    func finishReplacement() { state.withLock { $0.replacing = false } }
+    func finish(native: Bool) {
+        state.withLock { if native { $0.native = nil } else { $0.ordinary = max(0,$0.ordinary - 1) } }
+    }
+    func binding(for operation: NSDocument.SaveOperationType) throws -> NativeDocumentSaveBinding? {
+        try state.withLock { state in
+            guard let native = state.native else { return nil }
+            guard native.operation == operation else { throw CocoaError(.userCancelled) }
+            return native
+        }
+    }
+}
+
 /// The document identity a save writes (#496, #324), shared by the native
 /// document and its hostless probe so tests run the app's own policy.
 ///
@@ -75,8 +118,11 @@ final class DocumentIdentitySaves: Sendable {
     /// AppKit's writer thread: the engine's, or a copy of them with a new
     /// identity. The engine is not changed.
     func contents(for operation: NSDocument.SaveOperationType,
-                  engine: Engine) throws -> PreparedPackageContents {
-        let contents = try engine.preparePackageWrite()
+                  engine: Engine, nativeBinding: NativeDocumentSaveBinding? = nil) throws -> PreparedPackageContents {
+        let contents: PreparedPackageContents
+        if let nativeBinding {
+            contents = try engine.preparePackageWriteForDocument(documentId:nativeBinding.documentID,expectedRevision:nativeBinding.revision)
+        } else { contents = try engine.preparePackageWrite() }
         switch operation {
         case .saveToOperation:
             // The open document keeps its id; nothing to adopt.

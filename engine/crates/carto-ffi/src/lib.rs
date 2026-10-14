@@ -676,29 +676,17 @@ struct Outbox {
 
 impl Engine {
     /// Make `session` the engine's, with the scene observer.
-    fn replace_session(&self, mut session: Session) {
-        self.begin_native_frame();
-        if let Ok(observer) = self.observer.lock() {
-            session.set_scene_observer(observer.clone());
-        }
-        if let Ok(observer) = self.job_observer.lock() {
-            session.set_job_observer(jobs::relay(observer.clone()));
-        }
-        if let Ok(root) = self.job_journal_directory.lock() {
-            session.set_job_journal_directory(root.clone());
-        }
-        if let Ok(admission) = self.job_admission.lock() {
-            session.set_job_admission(jobs::admission_relay(admission.clone()));
-        }
-        if let Ok(mut s) = self.session.lock() {
-            // Revert reopens the same document: its revision moves on, with
-            // one whole-document event.
-            session.continue_revision(s.document_id(), s.revision());
-            self.jobs.set(session.jobs());
-            *s = session;
-            self.queue_events(&mut s);
-        }
-        self.deliver_pending();
+    fn replace_session(&self, session: Session) -> Result<(), EngineError> {
+        self.with(|s| {
+            s.replace_document(session)?;
+            // A failed preflight preserves the previous visible-frame receipt.
+            self.begin_native_frame();
+            // Legacy native New/Open starts a manual caller, as before. Shared
+            // registry replacement retains its CLI/agent invocation origin.
+            s.set_change_origin(carto_session::ChangeOrigin::Manual);
+            self.jobs.set(s.jobs());
+            Ok(())
+        })
     }
 
     /// Only snapshot capture and warning publication take the mutex. The
@@ -853,13 +841,12 @@ impl Engine {
         env!("CARGO_PKG_VERSION").to_string()
     }
 
-    pub fn new_project(&self, name: String) {
-        self.replace_session(Session::new(name));
+    pub fn new_project(&self, name: String) -> Result<(), EngineError> {
+        self.replace_session(Session::new(name))
     }
 
     pub fn open_package(&self, path: String) -> Result<(), EngineError> {
-        self.replace_session(Session::open_package(Path::new(&path))?);
-        Ok(())
+        self.replace_session(Session::open_package(Path::new(&path))?)
     }
 
     pub fn save_package(&self, path: String) -> Result<(), EngineError> {
@@ -2027,7 +2014,7 @@ mod revision_tests {
         // The observer survives a new project; the origin starts as Manual.
         let first = engine.document_id();
         engine.set_change_origin(ChangeOrigin::Agent);
-        engine.new_project("Next".into());
+        engine.new_project("Next".into()).unwrap();
         assert_eq!(engine.change_origin(), ChangeOrigin::Manual);
         assert_ne!(engine.document_id(), first);
         assert_eq!(engine.revision(), 0);
@@ -2514,7 +2501,7 @@ mod tests {
         let engine = Engine::new();
         let count = std::sync::Arc::new(Count(AtomicU32::new(0)));
         engine.set_scene_observer(Some(count.clone()));
-        engine.new_project("observed".into());
+        engine.new_project("observed".into()).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("square.geojson");
         std::fs::write(

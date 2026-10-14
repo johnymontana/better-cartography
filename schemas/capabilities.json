@@ -2668,16 +2668,15 @@
           "type": "path",
           "unit": "none",
           "required": true,
-          "doc": "The package directory."
+          "doc": "The absolute local package directory."
         }
       ],
       "result": {
         "type": "object",
-        "shape": "Nothing; success or an error."
+        "shape": "DocumentInfo of the newly opened/created document."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "staged_destructive_edit",
       "prerequisites": [
@@ -2687,6 +2686,7 @@
       "undoable": false,
       "owner": "#326",
       "tests": [
+        "package_lifecycle_adapters_revalidate_and_preserve_session_behavior",
         "natural_earth_schemas_survive_a_reopened_package",
         "packages_open_without_stale_backups_and_undo_follows_the_save",
         "assets_are_named_uniquely_and_saved_with_the_package"
@@ -2723,7 +2723,7 @@
           "type": "path",
           "unit": "none",
           "required": true,
-          "doc": "The package directory."
+          "doc": "The absolute local package directory."
         }
       ],
       "result": {
@@ -2731,8 +2731,7 @@
         "shape": "The manifest written: package files with their sizes."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "file_overwrite",
       "prerequisites": [
@@ -2743,6 +2742,7 @@
       "undoable": false,
       "owner": "#326",
       "tests": [
+        "package_lifecycle_adapters_revalidate_and_preserve_session_behavior",
         "assets_are_named_uniquely_and_saved_with_the_package",
         "packages_open_without_stale_backups_and_undo_follows_the_save",
         "simple_style_edits_are_undoable_and_saved",
@@ -2835,16 +2835,15 @@
           "type": "path",
           "unit": "none",
           "required": false,
-          "doc": "CLI only: the package directory to create."
+          "doc": "Optional absolute local package directory to create before replacing the session."
         }
       ],
       "result": {
         "type": "object",
-        "shape": "Nothing; success or an error."
+        "shape": "DocumentInfo of the newly opened/created document."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#326"
+        "state": "implemented"
       },
       "effect": "staged_destructive_edit",
       "prerequisites": [
@@ -2853,10 +2852,13 @@
       "cancellable": false,
       "undoable": false,
       "owner": "#326",
-      "tests": [],
+      "tests": [
+        "package_lifecycle_adapters_revalidate_and_preserve_session_behavior"
+      ],
       "bindings": {
         "session": [
-          "Session.new"
+          "Session.new",
+          "Session.replace_document"
         ],
         "ffi": [
           "Engine.new_project"
@@ -3630,6 +3632,8 @@
         "ffi": [],
         "cli": [],
         "native": [
+          "DocumentNativeHostAdapter",
+          "NativeHostRouter",
           "MapDocument.copyAsSVG"
         ]
       }
@@ -3750,6 +3754,8 @@
         "ffi": [],
         "cli": [],
         "native": [
+          "DocumentNativeHostAdapter",
+          "NativeHostRouter",
           "NSWindow.performClose"
         ]
       }
@@ -3781,6 +3787,8 @@
         "ffi": [],
         "cli": [],
         "native": [
+          "DocumentNativeHostAdapter",
+          "NativeHostRouter",
           "NSDocumentController.openDocument"
         ]
       }
@@ -3810,6 +3818,8 @@
         "ffi": [],
         "cli": [],
         "native": [
+          "DocumentNativeHostAdapter",
+          "NativeHostRouter",
           "NSDocumentController.newDocument"
         ]
       }
@@ -3842,6 +3852,8 @@
         "ffi": [],
         "cli": [],
         "native": [
+          "DocumentNativeHostAdapter",
+          "NativeHostRouter",
           "NSDocument.revertToSaved"
         ]
       }
@@ -3874,6 +3886,8 @@
         "ffi": [],
         "cli": [],
         "native": [
+          "DocumentNativeHostAdapter",
+          "NativeHostRouter",
           "NSDocument.save"
         ]
       }
@@ -3920,6 +3934,8 @@
         ],
         "cli": [],
         "native": [
+          "DocumentNativeHostAdapter",
+          "NativeHostRouter",
           "NSDocument.saveAs",
           "DocumentIdentitySaves",
           "MapDocument"
@@ -3954,6 +3970,8 @@
         "ffi": [],
         "cli": [],
         "native": [
+          "DocumentNativeHostAdapter",
+          "NativeHostRouter",
           "MapDocument.importData"
         ]
       }
@@ -3986,6 +4004,8 @@
         "ffi": [],
         "cli": [],
         "native": [
+          "DocumentNativeHostAdapter",
+          "NativeHostRouter",
           "MapDocument.importSymbol"
         ]
       }
@@ -4017,6 +4037,8 @@
         "ffi": [],
         "cli": [],
         "native": [
+          "DocumentNativeHostAdapter",
+          "NativeHostRouter",
           "MapDocument.chooseProjection",
           "ProjectionPicker"
         ]
@@ -4090,7 +4112,7 @@
           },
           "unit": "none",
           "required": false,
-          "doc": "The rows to select in the attribute table of the one selected vector layer."
+          "doc": "The rows to select in the attribute table of one pinned vector layer. Native agent requests accept at most 500 IDs; when layer_ids is omitted the native preparation pins one current host-selected layer or asks for it."
         }
       ],
       "result": {
@@ -4113,6 +4135,8 @@
         "ffi": [],
         "cli": [],
         "native": [
+          "DocumentNativeHostAdapter",
+          "NativeHostRouter",
           "LayerListView",
           "NativeAttributeTable",
           "CanvasLabelEditor",
@@ -4368,6 +4392,8 @@
         "ffi": [],
         "cli": [],
         "native": [
+          "DocumentNativeHostAdapter",
+          "NativeHostRouter",
           "MapWindowController.toggleAttributeTable",
           "AttributeTableView"
         ]
@@ -4400,6 +4426,8 @@
         "ffi": [],
         "cli": [],
         "native": [
+          "DocumentNativeHostAdapter",
+          "NativeHostRouter",
           "MapWindowController.toggleLabels",
           "MapCanvasViewController.toggleLabels"
         ]
@@ -4432,6 +4460,8 @@
         "ffi": [],
         "cli": [],
         "native": [
+          "DocumentNativeHostAdapter",
+          "NativeHostRouter",
           "MapWindowController.toggleLayersSidebar"
         ]
       }

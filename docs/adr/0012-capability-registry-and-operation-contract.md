@@ -1339,3 +1339,31 @@ queued event arrives. Normal-pressure recovery preserves that order too.
   reservations and recovery remain #639.
 
 See `docs/m3/592-admission-order.md` and `592-registry-snapshot.md`.
+
+**Amended 2026-10-14 (#629): typed native document boundary.** Shared package
+open/save/blank replacement use carto-session's existing package I/O and policy.
+Replacement requires atomic registry quiescence before retirement; queued, running
+or cancelling jobs prevent it, rather than releasing reservations by inventing a
+terminal unknown-effect result. Registry quiescence does not mean a cancelled GPU
+command reached a fence: terrain lineage rejects obsolete publication and #639
+retains the actual worker/GPU/cache resource grants beyond logical cancellation. Candidate loading happens first; a failed initial
+candidate save restores old admission. Native hooks/journal/caller origin survive
+replacement; prepared edits and authorization do not.
+
+The native app keeps `host-only` classification and prepares a validated exact
+request with explicit document UUID, revision and operation key. One opaque native
+permission is supplied only by the actual picker/unsaved/user decision, never by a
+model argument or transcript. A completed key retains its actual result; a different
+payload with that key is refused. Producer-only canvas/package-location/terrain
+permission synchronization cannot be requested as model authorization.
+
+Native asynchronous actions separate short admission from effect issuance and
+actual callback reconciliation. A private effect handle is claimed immediately
+before each issued AppKit action. Stop revokes unissued claims and further batch
+actions; an already issued save stays in flight until its actual NSDocument callback.
+The callback carries the immutable UUID/revision of written contents, preserving
+truth through manual edits, Close or replacement. No engine or router lock spans
+AppKit await, no new document/window is silently substituted, and no blind retry
+follows an unknown completion. Map Undo remains distinct from saved external files.
+The agent FFI invocation stamps and queues Agent-origin events under one engine
+lock, restoring the previous origin before release.

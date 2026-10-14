@@ -174,6 +174,21 @@ impl PackageWriteSnapshot {
     }
 }
 impl Session {
+    /// Native save admission keeps its original UUID/revision until the actual
+    /// writer captures metadata. Later AppKit scheduling cannot snapshot a new
+    /// document which happens to use the same Engine object.
+    pub fn snapshot_package_write_for_document(
+        &self,
+        document_id: &str,
+        expected_revision: u64,
+    ) -> Result<PackageWriteSnapshot, SessionError> {
+        if document_id != self.document_id().to_string() {
+            return Err(fail("Native save target was closed or replaced"));
+        }
+        self.check_revision(Some(expected_revision))?;
+        self.snapshot_package_write()
+    }
+
     pub fn snapshot_package_write(&self) -> Result<PackageWriteSnapshot, SessionError> {
         // Validation and lease lookup are model-only. The native writer does
         // not block its engine for terrain byte copying or database export.

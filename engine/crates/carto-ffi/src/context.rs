@@ -19,6 +19,20 @@ impl Engine {
         self.with(|s| s.set_host_context(context))
     }
 
+    /// Publish an admitted native selection with its frozen document/revision.
+    pub fn set_native_host_context(
+        &self,
+        json: String,
+        expected_revision: u64,
+    ) -> Result<String, EngineError> {
+        let context: HostContext = serde_json::from_str(&json)
+            .map_err(|e| EngineError::Failed(format!("not a host context: {e}")))?;
+        self.with(|s| {
+            Ok(s.set_native_host_context(context, expected_revision)
+                .to_json())
+        })
+    }
+
     /// The host context last pushed (stale ids removed), or `None`.
     pub fn host_context_json(&self) -> Option<String> {
         self.with_infallible(|s| s.host_context().and_then(|h| serde_json::to_string(h).ok()))

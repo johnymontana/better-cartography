@@ -69,7 +69,8 @@ private final class ProjectReadDocument: NSDocument {
 
     override init() {
         super.init()
-        engine.newProject(name: "Existing map")
+        do { try engine.newProject(name: "Existing map") }
+        catch { Issue.record("The quiescent read fixture refused replacement: \(error)") }
     }
 
     nonisolated override func read(from url: URL, ofType typeName: String) throws {

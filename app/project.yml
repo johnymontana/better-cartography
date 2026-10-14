@@ -78,50 +78,31 @@ targets:
         PRODUCT_NAME: Better Cartography
         PRODUCT_MODULE_NAME: BetterCartography
         SWIFT_OBJC_BRIDGING_HEADER: Sources/Document/DocumentCloseDecision.h
-  # Unit tests of the app's plain logic. Hostless: the bundle compiles the files it
-  # tests itself, so `xcodebuild test` (make app-test) never launches the app.
+  # Hostless logic/native-boundary tests compile app files in their own bundle;
+  # `xcodebuild test` (make app-test) never launches the app.
   BetterCartographyTests:
     type: bundle.unit-test
     platform: macOS
     sources:
       - path: Tests
-      - path: Sources/Inspectors/SQLCompletion.swift
-      - path: Sources/Inspectors/LabelOptions.swift
-      - path: Sources/Projection/ProjectionParameters.swift
-      - path: Sources/Inspectors/RasterOptions.swift
-      - path: Sources/Inspectors/TerrainRenderStatusText.swift
-      - path: Sources/Canvas/LabelGeometry.swift
-      - path: Sources/Canvas/TerrainPresentationInterval.swift
-      - path: Sources/Table/AttributeTableModel.swift
-      - path: Sources/Table/AttributeTableValues.swift
-      - path: Sources/Table/NativeAttributeTable.swift
-      - path: Sources/Document/PendingDocumentEdits.swift
-      - path: Sources/Document/PendingTerrainEdits.swift
-      - path: Sources/Document/DraftAwareDocument.swift
-      - path: Sources/Document/DocumentToolPanel.swift
-      - path: Sources/Document/DocumentCloseDecision.m
-      - path: Sources/Terrain/TerrainEditDraft.swift
-      - path: Sources/Terrain/TerrainDirectControls.swift
-      - path: Sources/Terrain/TerrainEditorError.swift
-      - path: Sources/Document/MetadataRequest.swift
-      - path: Sources/Document/DocumentRequests.swift
-      - path: Sources/Document/DocumentPackageIO.swift
-      - path: Sources/Document/DocumentReadError.swift
-      - path: Sources/Export/ExportOptions.swift
-      - path: Sources/Export/ExportOutcome.swift
-      - path: Sources/Export/ExportRunner.swift
-      - path: Sources/Canvas/CanvasResourceStatusView.swift
-      - path: Sources/Document/DocumentState.swift
-      - path: Sources/Document/HostContextSync.swift
-      - path: Sources/Inspectors/ExpressionField.swift
-      - path: Sources/Document/ConversationHistoryModel.swift
-      - path: Sources/Agent/ModelManagerModel.swift
+      # Native boundary tests instantiate MapDocument and its typed adapter, but
+      # never launch the app. Compile its actual dependencies in this bundle;
+      # exclude the explicit application entry point and generated app Info.plist.
+      - path: Sources
+        excludes:
+          - App/main.swift
+          - Info.plist
     dependencies:
       - package: CartoEngine
         product: CartoEngine
+      - package: CartoAgent
+        product: CartoAgent
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+        # Recursive source discovery must not adopt the app's NSPrincipalClass
+        # or document declarations into this hostless test bundle.
+        INFOPLIST_FILE: ""
         PRODUCT_BUNDLE_IDENTIFIER: com.bettercartography.app.tests
         SWIFT_OBJC_BRIDGING_HEADER: Sources/Document/DocumentCloseDecision.h
 schemes:

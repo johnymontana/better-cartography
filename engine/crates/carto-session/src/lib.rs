@@ -1433,6 +1433,47 @@ impl Session {
         self.project.crs.to_auth_string()
     }
 
+    /// Replace the document after its contents were loaded/validated. Native
+    /// scene/job hooks and the journal root survive; jobs, history, prepared
+    /// edits and authorization from the old session do not. Reopening the
+    /// same identity advances its revision through the shared replacement rule.
+    pub fn replace_document(&mut self, replacement: Session) -> Result<(), SessionError> {
+        self.replace_document_with_destination(replacement, None)
+    }
+
+    pub(crate) fn replace_document_with_destination(
+        &mut self,
+        mut replacement: Session,
+        destination: Option<&Path>,
+    ) -> Result<(), SessionError> {
+        self.terrain_render_status();
+        // Candidate loading/validation happens before this call. Refusal keeps
+        // the old document and admission active; successful retirement forbids
+        // an already-prepared export from registering against the old session.
+        self.jobs.retire_if_quiescent()?;
+        if let Some(destination) = destination
+            && let Err(error) = replacement.save_package(destination)
+        {
+            // No old document was discarded and no queued/running job existed;
+            // restore its admission before reporting the failed initial save.
+            self.jobs.resume_after_failed_replacement();
+            return Err(error);
+        }
+        let scene_observer = self.scene.observer();
+        let (observer, admission) = self.jobs.host_hooks();
+        let journal_root = self.job_journal_root.clone();
+        replacement.set_change_origin(self.change_origin());
+        replacement.continue_revision(self.document_id(), self.revision());
+        *self = replacement;
+        // Drop the old session (and release its journal lock) before opening
+        // the journal of a reloaded package with the same document identity.
+        self.set_scene_observer(scene_observer);
+        self.set_job_observer(observer);
+        self.set_job_admission(admission);
+        self.set_job_journal_directory(journal_root);
+        Ok(())
+    }
+
     pub fn open_package(dir: &Path) -> Result<Self, SessionError> {
         package_io::open_package(dir)
     }
@@ -10470,7 +10511,9 @@ pub use revision::{
     ChangeEvent, ChangeFacet, ChangeKind, ChangeOrigin, ChangedLayer, DocumentInfo, LayerRevision,
 };
 mod invoke;
+mod native_host;
 pub use invoke::{InvokeRequest, Outcome, ValidationProblem};
+pub use native_host::NativeHostPreparation;
 
 mod feature_hits;
 pub use feature_hits::{FeatureHits, FeatureProbe, FeatureRef};

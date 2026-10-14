@@ -267,9 +267,43 @@ mod tests {
         assert!(engine.last_native_resource_refusal().is_none());
         let request = engine.begin_native_frame();
         engine.finish_native_frame(request, Some(&error));
-        engine.new_project("replacement clears recovery".into());
+        engine
+            .new_project("replacement clears recovery".into())
+            .unwrap();
         assert!(engine.last_native_resource_refusal().is_none());
         engine.finish_native_frame(request, Some(&error));
+        assert!(engine.last_native_resource_refusal().is_none());
+    }
+
+    #[test]
+    fn rejected_session_replacement_preserves_current_native_refusal() {
+        let engine = Engine::new();
+        let request = engine.begin_native_frame();
+        let error = core::SessionError::Render(carto_render::RenderError::NativeResourceRefused {
+            reason: "held model".into(),
+            scope_id: 7,
+            capacity_epoch: 8,
+        });
+        engine.finish_native_frame(request, Some(&error));
+        let before = engine.last_native_resource_refusal();
+        let document_id = engine.document_id();
+        let job = engine
+            .job_registry()
+            .register(core::JobSpec::export(
+                "export.raster.run",
+                core::JobRequest::default(),
+            ))
+            .unwrap();
+        job.start().unwrap();
+        assert!(
+            engine
+                .new_project("active job prevents replacement".into())
+                .is_err()
+        );
+        assert_eq!(engine.document_id(), document_id);
+        assert_eq!(engine.last_native_resource_refusal(), before);
+        job.finish(Ok(()), Vec::new(), None).unwrap();
+        engine.new_project("quiescent replacement".into()).unwrap();
         assert!(engine.last_native_resource_refusal().is_none());
     }
 

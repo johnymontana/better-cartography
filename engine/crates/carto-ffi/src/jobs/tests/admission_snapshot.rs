@@ -211,7 +211,7 @@ fn admission_snapshot_identity_changes_on_session_replacement_and_marks_old_regi
     handle.start().unwrap();
     handle.finish(Ok(()), Vec::new(), None).unwrap();
     let before = engine.job_admission_snapshot();
-    engine.new_project("Replacement".into());
+    engine.new_project("Replacement".into()).unwrap();
     let replacement = engine.job_admission_snapshot();
     assert_ne!(before.registry_id, replacement.registry_id);
     assert!(replacement.jobs.is_empty());
