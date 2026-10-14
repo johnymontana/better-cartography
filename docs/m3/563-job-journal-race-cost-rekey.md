@@ -155,7 +155,7 @@ From `engine/`:
   FFI observer and `carto job list|cancel`" is met; cross-process cancel is refused (naming
   the owning pid), not delivered, so #497's acceptance item "the CLI lists and cancels a
   running export" stays unticked for its cancel half.
-- #563 (PR #PR): journal files are staged as `.tmp`, locked and renamed, so no reader sees
+- #563 (PR #587): journal files are staged as `.tmp`, locked and renamed, so no reader sees
   a live job as `unknown_effect`. Reads parse only appended lines (10 002-line journal:
   62.7 ms first list, 0.15 ms cached, debug, M3 Max). Host-context job cards hold own plus
   other processes' live jobs. A job running at a Save As keeps reporting under the
