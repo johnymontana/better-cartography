@@ -12,7 +12,34 @@ pub struct TileLayerSpec {
     pub subdomains: Vec<String>,
     pub attribution: Option<String>,
 }
+
+/// The label of a tile source's job: `Add <name>`, `fallback` unnamed.
+pub(crate) fn tile_label(name: &str, fallback: &str) -> String {
+    let name = name.trim();
+    format!("Add {}", if name.is_empty() { fallback } else { name })
+}
+
 impl Session {
+    /// [`add_tile_layer`](Self::add_tile_layer) as an inline import job
+    /// (#505) of `tile.xyz.add`, its result `{"layer_id": …}`: a retried
+    /// idempotency key returns the recorded job and adds no second
+    /// basemap. It contacts no server, as the plain call does not; the
+    /// plain call records no job.
+    pub fn add_tile_layer_job(
+        &mut self,
+        spec: TileLayerSpec,
+        request: crate::jobs::JobRequest,
+    ) -> Result<crate::jobs::Started<LayerSummary>, SessionError> {
+        let label = tile_label(&spec.name, "tile basemap");
+        self.run_inline_import(
+            "tile.xyz.add",
+            label,
+            request,
+            |s| s.add_tile_layer(spec),
+            |layer| layer.id.clone(),
+        )
+    }
+
     /// Add an XYZ/TMS basemap at the bottom, without changing the map view
     /// or contacting the server. Its tiles are fetched for the view drawn.
     pub fn add_tile_layer(&mut self, spec: TileLayerSpec) -> Result<LayerSummary, SessionError> {

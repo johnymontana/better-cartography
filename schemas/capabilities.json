@@ -40,7 +40,7 @@
       "version": 1,
       "domain": "agent",
       "kind": "action",
-      "summary": "Prepare a change-set: steps of layer.opacity.set, layer.blend.set, layer.visibility.set, layer.name.set, layer.scale_range.set, layer.style.set, label.override.set, label.override.remove, view.extent.set, style.simple.set, style.raster.set, style.preset.apply, label.layer_overrides.remove and layer.style.set_patch, each with exactly that row's arguments, checked as the direct call checks them and recorded with the values they replace. Nothing is applied and nothing is undoable until agent.changeset.commit; the same operation_id and steps again return the same record. Terrain steps (#328), each writing the layer's /terrain value: terrain.scale.set, terrain.pipeline.set, terrain.node.set, terrain.node.set_parameter, terrain.node.set_port, terrain.node.add, terrain.node.remove, terrain.node.move, terrain.node.set_enabled, terrain.output.set, terrain.preset.apply and terrain.builtin_preset.apply.",
+      "summary": "Prepare a change-set: steps of layer.opacity.set, layer.blend.set, layer.visibility.set, layer.name.set, layer.scale_range.set, layer.style.set, label.override.set, label.override.remove, view.extent.set, style.simple.set, style.raster.set, style.preset.apply, label.layer_overrides.remove and layer.style.set_patch, data.column.add and data.join.apply, each with exactly that row's arguments, checked as the direct call checks them and recorded with the values they replace. Nothing is applied and nothing is undoable until agent.changeset.commit; the same operation_id and steps again return the same record. Terrain steps (#328), each writing the layer's /terrain value: terrain.scale.set, terrain.pipeline.set, terrain.node.set, terrain.node.set_parameter, terrain.node.set_port, terrain.node.add, terrain.node.remove, terrain.node.move, terrain.node.set_enabled, terrain.output.set, terrain.preset.apply and terrain.builtin_preset.apply.",
       "arguments": [
         {
           "name": "operation_id",
@@ -1124,8 +1124,7 @@
         "type": "string"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "file_overwrite",
       "prerequisites": [
@@ -1136,7 +1135,9 @@
       "undoable": false,
       "owner": "#505",
       "tests": [
-        "assets_import_list_and_read_back"
+        "assets_import_list_and_read_back",
+        "asset_rows_match_session",
+        "path_arguments_refuse_remote_locations"
       ],
       "bindings": {
         "session": [
@@ -1166,8 +1167,7 @@
         "shape": "An array of {name, kind, bytes}."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -1177,7 +1177,8 @@
       "undoable": false,
       "owner": "#505",
       "tests": [
-        "assets_import_list_and_read_back"
+        "assets_import_list_and_read_back",
+        "asset_rows_match_session"
       ],
       "bindings": {
         "session": [
@@ -1535,8 +1536,7 @@
         "shape": "Nothing; success or an error."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -1549,7 +1549,11 @@
       "owner": "#505",
       "tests": [
         "an_added_column_feeds_the_style_and_undoes",
-        "set_and_drop_column_undo_to_the_old_values"
+        "set_and_drop_column_undo_to_the_old_values",
+        "data_column_add_matches_session_and_undoes",
+        "sql_escapes_are_refused_by_the_shared_guard",
+        "data_edits_refuse_locked_layers",
+        "column_add_and_join_steps_commit_revert_and_undo"
       ],
       "bindings": {
         "session": [
@@ -1592,8 +1596,7 @@
         "type": "string"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -1604,7 +1607,9 @@
       "undoable": false,
       "owner": "#505",
       "tests": [
-        "an_added_column_feeds_the_style_and_undoes"
+        "an_added_column_feeds_the_style_and_undoes",
+        "data_column_check_matches_session",
+        "sql_escapes_are_refused_by_the_shared_guard"
       ],
       "bindings": {
         "session": [
@@ -1646,8 +1651,7 @@
         "shape": "Nothing; success or an error."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "staged_destructive_edit",
       "prerequisites": [
@@ -1660,7 +1664,9 @@
       "owner": "#505",
       "tests": [
         "set_and_drop_column_undo_to_the_old_values",
-        "a_column_named_rowid_is_refused"
+        "a_column_named_rowid_is_refused",
+        "data_column_remove_is_staged_and_matches_session",
+        "data_edits_refuse_locked_layers"
       ],
       "bindings": {
         "session": [
@@ -1711,8 +1717,7 @@
         "shape": "Nothing; success or an error."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -1725,7 +1730,10 @@
       "owner": "#505",
       "tests": [
         "a_column_named_rowid_is_refused",
-        "set_and_drop_column_undo_to_the_old_values"
+        "set_and_drop_column_undo_to_the_old_values",
+        "data_column_set_matches_session_and_undoes",
+        "sql_escapes_are_refused_by_the_shared_guard",
+        "data_edits_refuse_locked_layers"
       ],
       "bindings": {
         "session": [
@@ -1773,11 +1781,10 @@
       ],
       "result": {
         "type": "object",
-        "shape": "Nothing; success or an error."
+        "shape": "The table written: {table, rows, geometry_column}."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "file_overwrite",
       "prerequisites": [
@@ -1787,9 +1794,15 @@
       "cancellable": false,
       "undoable": false,
       "owner": "#505",
-      "tests": [],
+      "tests": [
+        "data_database_import_and_query_match_carto_import_and_sql",
+        "path_arguments_refuse_remote_locations"
+      ],
       "bindings": {
-        "session": [],
+        "session": [
+          "import_into_database",
+          "default_table_name"
+        ],
         "ffi": [],
         "cli": [
           "import"
@@ -1824,8 +1837,7 @@
         "shape": "One JSON object per row."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -1834,9 +1846,14 @@
       "cancellable": false,
       "undoable": false,
       "owner": "#505",
-      "tests": [],
+      "tests": [
+        "data_database_import_and_query_match_carto_import_and_sql",
+        "path_arguments_refuse_remote_locations"
+      ],
       "bindings": {
-        "session": [],
+        "session": [
+          "query_database"
+        ],
         "ffi": [],
         "cli": [
           "sql"
@@ -1864,8 +1881,7 @@
         "shape": "Driver, size, bands, CRS and extent; or the vector layers."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -1874,7 +1890,10 @@
       "cancellable": false,
       "undoable": false,
       "owner": "#505",
-      "tests": [],
+      "tests": [
+        "data_file_describe_matches_session",
+        "path_arguments_refuse_remote_locations"
+      ],
       "bindings": {
         "session": [
           "raster_info",
@@ -1917,8 +1936,7 @@
         "shape": "The new layer's row of layer.tree.list: id, parent_id, name, kind, visibility, opacity, blend, lock and scale range."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -1930,12 +1948,16 @@
       "owner": "#505",
       "tests": [
         "import_file_routes_a_raster",
-        "import_file_routes_by_file_kind"
+        "import_file_routes_by_file_kind",
+        "data_file_import_matches_session_and_retries_by_key",
+        "import_jobs_return_the_recorded_job_for_a_retried_key",
+        "path_arguments_refuse_remote_locations"
       ],
       "bindings": {
         "session": [
           "Session.import_file",
-          "is_raster_file"
+          "is_raster_file",
+          "Session.import_file_job"
         ],
         "ffi": [
           "Engine.import_file"
@@ -2004,11 +2026,10 @@
       ],
       "result": {
         "type": "object",
-        "shape": "JoinSummary: columns added, rows matched and unmatched."
+        "shape": "JoinSummary: matched, unmatched_layer_rows, unmatched_other_rows, unconvertible_keys."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -2023,7 +2044,11 @@
       "tests": [
         "joined_columns_feed_rendered_styles",
         "join_file_columns_summary_and_undo_cross_the_ffi",
-        "join_reports_failed_casts_keeps_ids_and_undoes_one_step"
+        "join_reports_failed_casts_keeps_ids_and_undoes_one_step",
+        "data_join_apply_matches_session_and_undoes",
+        "data_edits_refuse_locked_layers",
+        "column_add_and_join_steps_commit_revert_and_undo",
+        "path_arguments_refuse_remote_locations"
       ],
       "bindings": {
         "session": [
@@ -2057,11 +2082,10 @@
       ],
       "result": {
         "type": "object",
-        "shape": "An array of {name, type}."
+        "shape": "An array of {name, data_type}."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -2071,7 +2095,9 @@
       "undoable": false,
       "owner": "#505",
       "tests": [
-        "join_file_columns_summary_and_undo_cross_the_ffi"
+        "join_file_columns_summary_and_undo_cross_the_ffi",
+        "data_join_file_describe_matches_session",
+        "path_arguments_refuse_remote_locations"
       ],
       "bindings": {
         "session": [
@@ -2103,11 +2129,10 @@
       ],
       "result": {
         "type": "object",
-        "shape": "LayerSchema: columns [{name, type}], geometry_column, geometry_type, crs, row_count."
+        "shape": "LayerSchema: table, columns [{name, data_type}], geometry_column, geometry_type, crs (from the geometry column type), row_count, json_properties."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -2119,7 +2144,9 @@
       "owner": "#505",
       "tests": [
         "describe_layer_lists_the_table_schema",
-        "describe_and_check_through_the_engine"
+        "describe_and_check_through_the_engine",
+        "data_layer_describe_matches_session",
+        "natural_earth_layers_describe_and_page_through_invoke_as_directly"
       ],
       "bindings": {
         "session": [
@@ -2165,8 +2192,7 @@
         "shape": "The new layer's row of layer.tree.list: id, parent_id, name, kind, visibility, opacity, blend, lock and scale range."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -2179,7 +2205,9 @@
       "tests": [
         "import_raster_adds_a_layer_as_one_undo_step",
         "prepared_raster_import_uses_the_current_map_crs",
-        "remote_raster_import_reads_extensionless_urls_and_round_trips"
+        "remote_raster_import_reads_extensionless_urls_and_round_trips",
+        "data_raster_import_matches_session_and_retries_by_key",
+        "path_arguments_refuse_remote_locations"
       ],
       "bindings": {
         "session": [
@@ -2219,8 +2247,7 @@
         "shape": "RasterInfo: size, bands with types and statistics, CRS."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -2233,7 +2260,8 @@
       "owner": "#505",
       "tests": [
         "import_file_routes_a_raster",
-        "remote_raster_metadata_and_style_validation_release_engine_lock"
+        "remote_raster_metadata_and_style_validation_release_engine_lock",
+        "data_raster_layer_describe_matches_session"
       ],
       "bindings": {
         "session": [
@@ -2275,8 +2303,7 @@
         "shape": "The new layer's row of layer.tree.list: id, parent_id, name, kind, visibility, opacity, blend, lock and scale range."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "download",
       "prerequisites": [
@@ -2289,7 +2316,8 @@
       "tests": [
         "import_raster_adds_a_layer_as_one_undo_step",
         "prepared_raster_import_uses_the_current_map_crs",
-        "remote_raster_import_reads_extensionless_urls_and_round_trips"
+        "remote_raster_import_reads_extensionless_urls_and_round_trips",
+        "data_raster_url_import_is_a_staged_download_read_over_loopback"
       ],
       "bindings": {
         "session": [
@@ -2339,8 +2367,7 @@
         "shape": "The new layer's row of layer.tree.list: id, parent_id, name, kind, visibility, opacity, blend, lock and scale range."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "reversible_edit",
       "prerequisites": [
@@ -2352,11 +2379,16 @@
       "owner": "#505",
       "tests": [
         "natural_earth_imports_get_presets",
-        "mixed_geometry_imports_draw_every_kind"
+        "mixed_geometry_imports_draw_every_kind",
+        "data_vector_import_matches_session_and_retries_by_key",
+        "natural_earth_layers_describe_and_page_through_invoke_as_directly",
+        "import_jobs_return_the_recorded_job_for_a_retried_key",
+        "path_arguments_refuse_remote_locations"
       ],
       "bindings": {
         "session": [
-          "Session.import_vector"
+          "Session.import_vector",
+          "Session.import_vector_job"
         ],
         "ffi": [
           "Engine.import_vector"
@@ -7088,8 +7120,7 @@
         "type": "string"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -7100,7 +7131,9 @@
       "undoable": false,
       "owner": "#505",
       "tests": [
-        "attribute_table_reads_checks_and_zooms"
+        "attribute_table_reads_checks_and_zooms",
+        "table_filter_check_matches_session",
+        "sql_escapes_are_refused_by_the_shared_guard"
       ],
       "bindings": {
         "session": [
@@ -7163,8 +7196,7 @@
         "shape": "TablePage: columns, rows [{feature_id, cells}], total."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -7175,7 +7207,10 @@
       "undoable": false,
       "owner": "#505",
       "tests": [
-        "table_pages_carry_typed_cells_and_zoom_undoes"
+        "table_pages_carry_typed_cells_and_zoom_undoes",
+        "table_page_query_matches_session_and_bounds_pages",
+        "sql_escapes_are_refused_by_the_shared_guard",
+        "natural_earth_layers_describe_and_page_through_invoke_as_directly"
       ],
       "bindings": {
         "session": [
@@ -10829,8 +10864,7 @@
         "shape": "The new layer's row of layer.tree.list: id, parent_id, name, kind, visibility, opacity, blend, lock and scale range."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "download",
       "prerequisites": [
@@ -10841,11 +10875,13 @@
       "undoable": true,
       "owner": "#505",
       "tests": [
-        "vector_tiles_add_render_cache_describe_undo_and_reopen"
+        "vector_tiles_add_render_cache_describe_undo_and_reopen",
+        "tile_mvt_add_matches_session_without_fetching"
       ],
       "bindings": {
         "session": [
-          "Session.add_vector_tile_layer"
+          "Session.add_vector_tile_layer",
+          "Session.add_vector_tile_layer_job"
         ],
         "ffi": [
           "Engine.add_vector_tile_layer"
@@ -10870,7 +10906,7 @@
           "type": "string",
           "unit": "none",
           "required": true,
-          "doc": "A local path or an http(s):// URL."
+          "doc": "A local path; a remote archive is read by tile.pmtiles.import, which asks first."
         }
       ],
       "result": {
@@ -10878,15 +10914,17 @@
         "shape": "PmtilesInfo: tile type, zooms, bounds, vector layers."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
       "owner": "#505",
-      "tests": [],
+      "tests": [
+        "tile_pmtiles_describe_matches_tiles_info",
+        "tile_pmtiles_describe_refuses_remote_archives_without_fetching"
+      ],
       "bindings": {
         "session": [
           "tiles_info"
@@ -10964,8 +11002,7 @@
         "shape": "The new layer's row of layer.tree.list: id, parent_id, name, kind, visibility, opacity, blend, lock and scale range."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "download",
       "prerequisites": [
@@ -10976,13 +11013,16 @@
       "owner": "#505",
       "tests": [
         "pmtiles_raster_dispatch_and_vector_order_preserve_the_view",
-        "pmtiles_metadata_validation_group_undo_render_and_offline_reopen"
+        "pmtiles_metadata_validation_group_undo_render_and_offline_reopen",
+        "tile_pmtiles_import_matches_session_and_retries_by_key",
+        "tile_pmtiles_import_retry_reads_nothing_again"
       ],
       "bindings": {
         "session": [
           "Session.add_pmtiles",
           "prepare_pmtiles",
-          "Session.add_prepared_pmtiles"
+          "Session.add_prepared_pmtiles",
+          "Session.add_prepared_pmtiles_job"
         ],
         "ffi": [
           "Engine.add_pmtiles",
@@ -11062,8 +11102,7 @@
         "shape": "The new layer's row of layer.tree.list: id, parent_id, name, kind, visibility, opacity, blend, lock and scale range."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#505"
+        "state": "implemented"
       },
       "effect": "download",
       "prerequisites": [
@@ -11075,11 +11114,13 @@
       "owner": "#505",
       "tests": [
         "tile_source_records_forward_validation_attribution_and_undo",
-        "basemap_inserts_below_data_undoes_and_reopens_without_changing_extent"
+        "basemap_inserts_below_data_undoes_and_reopens_without_changing_extent",
+        "tile_xyz_add_matches_session_without_fetching"
       ],
       "bindings": {
         "session": [
-          "Session.add_tile_layer"
+          "Session.add_tile_layer",
+          "Session.add_tile_layer_job"
         ],
         "ffi": [
           "Engine.add_tile_layer"

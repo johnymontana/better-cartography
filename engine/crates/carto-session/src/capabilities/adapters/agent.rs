@@ -646,8 +646,12 @@ mod tests {
         handle.start().unwrap();
         assert!(handle.progress("rows", 3, Some(10)));
         let snapshot = s.context_snapshot();
-        assert_eq!(snapshot.jobs.len(), 1);
-        let job = &snapshot.jobs[0];
+        // The fixture's own import is a finished `data.vector.import` job
+        // (#505): counted, not listed, on the card.
+        let live: Vec<_> = snapshot.jobs.iter().filter(|j| !j.finished()).collect();
+        assert_eq!(live.len(), 1);
+        assert_eq!(snapshot.jobs.len(), 2);
+        let job = live[0];
         assert_eq!(job.job_id, handle.id().to_string());
         assert_eq!(
             (job.kind.as_str(), job.state.as_str()),
@@ -668,8 +672,15 @@ mod tests {
             "agent.context.list",
             json!({"section": "jobs"}),
         )));
-        assert_eq!(page["total"], 1);
-        assert_eq!(page["items"][0]["state"], "running");
+        assert_eq!(page["total"], 2);
+        let items = page["items"].as_array().unwrap();
+        assert!(
+            items
+                .iter()
+                .any(|i| i["job_id"] == job.job_id.as_str() && i["state"] == "running"),
+            "{page}"
+        );
+        assert!(card.text.contains("1 finished"), "{}", card.text);
     }
 
     #[test]

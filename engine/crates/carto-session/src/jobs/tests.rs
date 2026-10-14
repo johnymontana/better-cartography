@@ -58,6 +58,17 @@ fn square_session(dir: &Path) -> Session {
     session
 }
 
+/// The session's jobs other than the fixture's own import: the plain
+/// `import_vector` of [`square_session`] is a `data.vector.import` job
+/// since #505.
+fn listed(session: &Session) -> Vec<JobRecord> {
+    session
+        .job_list()
+        .into_iter()
+        .filter(|r| r.operation_id.as_deref() != Some("data.vector.import"))
+        .collect()
+}
+
 fn png_options() -> RasterExportOptions {
     RasterExportOptions {
         format: RasterFormat::Png,
@@ -285,7 +296,7 @@ fn retried_idempotency_key_returns_the_existing_job_and_writes_one_file() {
     assert!(!path.exists(), "the retry wrote nothing");
     assert_eq!(first.idempotency_key.as_deref(), Some("op:3f0c:1"));
     assert_eq!(first.label, "Export once.png");
-    assert_eq!(session.job_list().len(), 1);
+    assert_eq!(listed(&session).len(), 1);
 
     // A live job with the key is returned too, still queued.
     let live = JobRequest {
@@ -853,7 +864,7 @@ fn terrain_churn_never_evicts_a_keyed_export_record() {
     else {
         panic!("a new export");
     };
-    let first = session.job_list()[0].clone();
+    let first = listed(&session)[0].clone();
     assert_eq!(first.state, JobState::Completed);
     assert_eq!(first.label, "Export kept.png");
 
@@ -885,9 +896,15 @@ fn terrain_churn_never_evicts_a_keyed_export_record() {
     }
     assert!(!path.exists(), "the retry wrote nothing");
     assert_eq!(session.job_record(first.id.as_str()), Some(first.clone()));
-    // The list keeps the order jobs ended in: the export first.
-    let listed = session.jobs().list();
-    let finished: Vec<_> = listed.iter().filter(|r| r.state.is_terminal()).collect();
+    // The list keeps the order jobs ended in: the export first (after the
+    // fixture's own import, which ended before it).
+    let all = session.jobs().list();
+    let finished: Vec<_> = all
+        .iter()
+        .filter(|r| {
+            r.state.is_terminal() && r.operation_id.as_deref() != Some("data.vector.import")
+        })
+        .collect();
     assert_eq!(finished[0].id, first.id);
 }
 

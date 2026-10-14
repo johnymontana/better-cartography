@@ -1112,3 +1112,93 @@ Terrain v2 rows (`terrain.retouch.apply|remove`, `terrain.source.set`,
   `style.raster.set`, `/labels` as one `label.override.set` per recorded override.
 - `style.raster.set` reads raster metadata (file or network I/O) inside `invoke`, under
   the engine lock, as `Session::set_raster_style` does; it is not a job.
+
+**Amended 2026-10-14 (#505).** The data, table, asset and tile rows are `implemented`
+(`capabilities/adapters/data.rs`, `adapters/tile.rs`); ids, arguments and versions are
+unchanged and no row gained a CRS argument (a layer's CRS is its geometry column type,
+reported by `data.layer.describe`).
+
+- Imports are inline import jobs keyed by the call's idempotency key (#535):
+  `Session::import_vector_job`, `import_file_job` and `add_prepared_pmtiles_job` (beside
+  the existing `import_prepared_raster_job`), each `(…, request: JobRequest) ->
+  Result<Started<LayerSummary>, SessionError>`, share `run_inline_import` (`JobKind::Import`,
+  `operation_id` the row id, stage `commit`, result `{"layer_id"}`). A retried key returns
+  `Started::Existing` and adds nothing; the row reports it as `success` with
+  `{"layer_id", "job_id", "existing": true}` at the current revision (a failed recorded
+  job is `failed` naming its state). The plain `import_vector`, `import_file` and
+  `add_prepared_pmtiles` delegate with `JobRequest::default()`, as the contract says, so
+  every import (CLI, app, fixture) is one unkeyed, journaled `JobKind::Import` job
+  whatever the file type, as `import_raster` has been since #497. Consequences: `carto
+  job list` and `Engine.job_list` show finished imports; a #325 admission hook is asked
+  for each import, and an inline import it would hold is refused (the app installs no
+  hook today); the agent card counts finished imports and lists them only under
+  `agent.context.list section=jobs`; the tests that assert export-only job lists filter
+  on `operation_id`. Unkeyed import records share the 64-record terminal ring with keyed
+  exports, so enough imports evict a keyed record (#604).
+  `tile.xyz.add` and `tile.mvt.add` are inline import jobs as well
+  (`Session::add_tile_layer_job`, `add_vector_tile_layer_job`; they contact no server),
+  so their retried key adds no second layer, as #505's Task 1 requires and despite "rows
+  that start no job ignore it" above. The raster, raster URL and PMTiles rows ask
+  `Session::existing_job` before they read the source's metadata: a retry reads nothing
+  again and answers with the recorded layer when the server or file has gone.
+- `table.page.query` is the bounded read handed off from #43: `limit` 1 to
+  `MAX_PAGE_ROWS` (1000), 20 by default, `offset` 0 by default; a limit outside the range
+  is `validation_error` `range` at `/limit`, a `sort` that is not `COL`, `COL:asc` or
+  `COL:desc` is `format`, and an unknown sort column (or the geometry) is `enum` at
+  `/sort`. Cells are plain JSON scalars (`CellValue` serializes as one).
+- SQL arguments reach DuckDB only through the session calls behind
+  `carto_data::db::one_select`. An objection to the caller's SQL is `validation_error`
+  `format` at `/expression` (`data.column.add`/`set`, checked with `check_column_expr`
+  after the lock), `/filter` (`table.page.query`, with `check_table_filter`) or `/query`
+  (`data.database.query`), in the guard's words; `data.column.check` and
+  `table.filter.check` return it as their string result. No rule was added to
+  `policy.rs`. #555 holds the open CTE-visibility questions in `check_reads`.
+- A `path` argument names a local file (`Arguments::local_path`): a URL, a GDAL network
+  path (`/vsicurl/`, also inside `/vsizip/`) or a GDAL/OGR connection string (a value
+  opening with an identifier of two or more characters and `:`, such as `PG:`, `MySQL:`,
+  `OCI:`, `WFS:`) is `validation_error` `format` at the argument, so that network reads
+  stay behind the rows with the `network` prerequisite (`policy.download`).
+  `tile.pmtiles.describe` reads its `path_or_url` the same way, a behaviour change to the
+  row #321 declared: as declared, the inspect row would let any agent call GET a URL it
+  chose without approval. A remote archive is refused (`validation_error` `format` at
+  `/path_or_url`), and remote PMTiles inspection is only reachable through
+  `tile.pmtiles.import`, which asks first; the user's own `carto tiles info` and
+  `Engine.tiles_info` still read URLs.
+- `data.database.import`/`query` and `carto import`/`sql` share
+  `carto_session::{import_into_database, query_database, default_table_name}`; a query
+  of a database file that does not exist is refused and makes no file (`carto sql` made
+  an empty one before). The query result is not capped yet (#605). Imports return no
+  warnings or estimates: the engine has none today (an assumed CRS is silent, #605).
+- `data.database.import` and `asset.file.import` change files, not the document: their
+  `success` is reported at the unchanged revision instead of `unchanged`.
+- Change-sets: `STEP_ROWS` and `STEP_PREPARERS` gain `data.column.add` (path
+  `/columns/<name>`) and `data.join.apply` (path `/columns`, the columns it adds),
+  preparers `Session::prepare_add_column` (beside `prepare_set_column` and
+  `prepare_drop_column`) and `prepare_join_table`, all with the #44 `Option<Box<dyn
+  Command>>` signature. The join step reads the joined names out of band, from
+  `Session::join_targets` (the same checks on the same arguments), and pins the file
+  columns it resolved into the step's `columns` argument, so the commit (which prepares
+  the step again) joins exactly the columns the user approved, not a column the file
+  gained meanwhile; a step whose path or resolved destination names would differ at
+  commit is a `value_changed` conflict. `prepare_join_table` checks the file's keys
+  where the file is
+  (`Database::check_join_file_keys`), so duplicate keys are refused at `begin` as
+  `join_table` refuses them. A commit rolled back after a join imported its snapshot
+  drops that snapshot. The join path is `/columns` as required by #505. The session
+  ledger privately pins the destination column names at `begin`, separately from that
+  public path; no public record field or argument is added. A column's value is `null`
+  or `{"name", "data_type", "digest"}`, the digest `bit_xor(hash(rowid, value))` over the
+  column (one pass, fixed-size state) read through the guarded `query_json`; a join's
+  value is the list of its own columns' (`[]` before), so an edit of another column of
+  the layer never blocks its commit or revert. Its precondition and conflict paths are
+  `/columns` too. Two joins on the same layer in one change-set are `duplicate_target`,
+  consistent with one step per value. A `data.column.add` step checks the lock before
+  the expression, as the invoke adapter does. A join step imports nothing at `begin`: its command snapshots the
+  file when it first runs. `changeset::REVERT_PREPARERS` holds `data.column.remove`, which
+  a revert uses and `begin` refuses (an explicit `STEP_ROWS` check, and a staged
+  destructive edit is never a step); `inverse` returns a list of steps, one
+  `data.column.remove` per column a step added, each removed once.
+  `data.column.set` and `data.column.remove` are not step rows: the remove is a staged
+  destructive edit, and a set's value before is a whole column, which the value-based
+  revert cannot carry (its History undo restores it). A snapshot-based revert for set is
+  #595.

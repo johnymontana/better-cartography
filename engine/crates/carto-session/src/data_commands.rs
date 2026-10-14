@@ -305,6 +305,12 @@ pub struct JoinColumns {
     /// Source name, destination name, inferred DuckDB type.
     pub columns: Vec<(String, String, String)>,
     pub file_name: String,
+    /// The file to snapshot into `other_table` when the command first runs
+    /// and the snapshot does not exist yet: a change-set step (#505), which
+    /// prepares the join with `&Session` and so imports nothing then. The
+    /// direct call imports the snapshot before the command (`None`). Once
+    /// made, the snapshot stays, so a redo never reads the file again.
+    pub source: Option<std::path::PathBuf>,
 }
 
 impl Command for JoinColumns {
@@ -317,13 +323,33 @@ impl Command for JoinColumns {
     }
     fn apply(&mut self, _: &mut Project) -> Result<(), CommandError> {
         self.link.with(|db| {
-            db.join_columns(
+            let imported = match &self.source {
+                Some(path)
+                    if !db
+                        .list_tables()?
+                        .iter()
+                        .any(|t| t.name.eq_ignore_ascii_case(&self.other_table)) =>
+                {
+                    db.import_join_snapshot(path, &self.other_table)?;
+                    true
+                }
+                _ => false,
+            };
+            let result = db.join_columns(
                 &self.table,
                 &self.key,
                 &self.other_table,
                 &self.other_key,
                 &self.columns,
-            )
+            );
+            if result.is_err() && imported {
+                // A join that fails leaves no untracked snapshot behind.
+                let _ = db.execute_batch(&format!(
+                    "DROP TABLE IF EXISTS {};",
+                    quote_ident(&self.other_table)
+                ));
+            }
+            result
         })
     }
     fn revert(&mut self, _: &mut Project) -> Result<(), CommandError> {
@@ -430,6 +456,7 @@ mod tests {
             other_key: "code".into(),
             columns: vec![("hdi".into(), "hdi".into(), "DOUBLE".into())],
             file_name: "extra.csv".into(),
+            source: None,
         };
         for _ in 0..2 {
             command.apply(&mut project).unwrap();

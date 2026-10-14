@@ -118,7 +118,7 @@ pub struct TableInfo {
     pub estimated_rows: i64,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct ColumnInfo {
     pub name: String,
     pub data_type: String,

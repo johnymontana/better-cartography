@@ -5,6 +5,7 @@ use crate::{
     ColumnInfo, Database, JoinColumns, Session, SessionError, check_column_name,
     sanitize_table_name,
 };
+use carto_core::command::Command;
 use carto_data::join::JOIN_SNAPSHOT_PREFIX;
 use carto_data::{JoinSummary, quote_ident};
 
@@ -29,6 +30,111 @@ impl Session {
         columns: Option<&[String]>,
         prefix: Option<&str>,
     ) -> Result<JoinSummary, SessionError> {
+        let other_table = {
+            let db = self.db.as_ref().ok_or(SessionError::NoDatabase);
+            // The layer's checks come first; the name needs the database.
+            match db {
+                Ok(db) => next_snapshot_name(db)?,
+                Err(_) => String::new(),
+            }
+        };
+        let command = self.join_command(id, path, key, other_key, columns, prefix, other_table)?;
+        // Importing the snapshot is already a database write, even if a
+        // later key check rejects the join and removes it again.
+        self.invalidate_data();
+        self.db
+            .as_ref()
+            .ok_or(SessionError::NoDatabase)?
+            .import_join_snapshot(path, &command.other_table)?;
+        let other_table = command.other_table.clone();
+        let result = (|| {
+            let summary = self
+                .db
+                .as_ref()
+                .ok_or(SessionError::NoDatabase)?
+                .join_summary(
+                    &command.table,
+                    &command.key,
+                    &command.other_table,
+                    &command.other_key,
+                )?;
+            self.execute_data(Box::new(command))?;
+            Ok(summary)
+        })();
+        if result.is_err() {
+            // Failed joins do not leave an untracked import behind.
+            if let Some(db) = &self.db {
+                db.execute_batch(&format!("DROP TABLE {};", quote_ident(&other_table)))?;
+            }
+        }
+        result
+    }
+
+    /// [`join_table`](Self::join_table)'s checks and command, for the
+    /// `data.join.apply` change-set step (#505), with the signature of
+    /// every #44 preparer. It holds `&self`, so it imports nothing: the
+    /// file's keys are checked where the file is (duplicate keys, also
+    /// after conversion, are refused here as the direct call refuses them),
+    /// and the command snapshots `path` when it first runs (under a
+    /// snapshot name no other join has). The names the joined columns get
+    /// come from [`join_targets`](Self::join_targets).
+    pub(crate) fn prepare_join_table(
+        &self,
+        id: &str,
+        path: &Path,
+        key: &str,
+        other_key: &str,
+        columns: Option<&[String]>,
+        prefix: Option<&str>,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        let other_table = format!("{JOIN_SNAPSHOT_PREFIX}{}", uuid::Uuid::new_v4().as_u128());
+        let mut command =
+            self.join_command(id, path, key, other_key, columns, prefix, other_table)?;
+        self.db
+            .as_ref()
+            .ok_or(SessionError::NoDatabase)?
+            .check_join_file_keys(&command.table, &command.key, path, &command.other_key)?;
+        command.source = Some(path.to_path_buf());
+        Ok(Some(Box::new(command)))
+    }
+
+    /// The `(file column, layer column)` names of the join
+    /// [`prepare_join_table`](Self::prepare_join_table) prepares on the
+    /// same arguments, in order, after the same layer, lock and column
+    /// checks: the destination columns a change-set step pins in its ledger.
+    pub(crate) fn join_targets(
+        &self,
+        id: &str,
+        path: &Path,
+        key: &str,
+        other_key: &str,
+        columns: Option<&[String]>,
+        prefix: Option<&str>,
+    ) -> Result<Vec<(String, String)>, SessionError> {
+        let command =
+            self.join_command(id, path, key, other_key, columns, prefix, String::new())?;
+        Ok(command
+            .columns
+            .into_iter()
+            .map(|(source, target, _)| (source, target))
+            .collect())
+    }
+
+    /// The join's checks, in order: the layer (a vector layer of the
+    /// project database) and its lock, the file's columns, the keys, the
+    /// chosen columns and the names they get. The command reads
+    /// `other_table`, which the caller fills.
+    #[allow(clippy::too_many_arguments)]
+    fn join_command(
+        &self,
+        id: &str,
+        path: &Path,
+        key: &str,
+        other_key: &str,
+        columns: Option<&[String]>,
+        prefix: Option<&str>,
+        other_table: String,
+    ) -> Result<JoinColumns, SessionError> {
         self.require_mutable_vector_data(id)?;
         let (table, _, _) = self.layer_table(id)?;
         let table = table.to_owned();
@@ -92,53 +198,34 @@ impl Session {
             }
             joined.push((column.name, target, column.data_type));
         }
-        let existing = db.list_tables()?;
-        let mut suffix = 1;
-        let mut other_table = format!("{JOIN_SNAPSHOT_PREFIX}{suffix}");
-        while existing
-            .iter()
-            .any(|t| t.name.eq_ignore_ascii_case(&other_table))
-        {
-            suffix += 1;
-            other_table = format!("{JOIN_SNAPSHOT_PREFIX}{suffix}");
+        Ok(JoinColumns {
+            link,
+            layer: Self::parse_id(id)?,
+            table,
+            key: key.name,
+            other_table,
+            other_key: other_key.name,
+            columns: joined,
+            file_name: path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            source: None,
+        })
+    }
+}
+
+/// The first `__carto_join_<n>` no table of `db` has.
+fn next_snapshot_name(db: &Database) -> Result<String, SessionError> {
+    let existing = db.list_tables()?;
+    let mut suffix = 1;
+    loop {
+        let name = format!("{JOIN_SNAPSHOT_PREFIX}{suffix}");
+        if !existing.iter().any(|t| t.name.eq_ignore_ascii_case(&name)) {
+            return Ok(name);
         }
-        // Importing the snapshot is already a database write, even if a
-        // later key check rejects the join and removes it again.
-        self.invalidate_data();
-        self.db
-            .as_ref()
-            .ok_or(SessionError::NoDatabase)?
-            .import_join_snapshot(path, &other_table)?;
-        let result = (|| {
-            let summary = self
-                .db
-                .as_ref()
-                .ok_or(SessionError::NoDatabase)?
-                .join_summary(&table, &key.name, &other_table, &other_key.name)?;
-            let command = JoinColumns {
-                link,
-                layer: Self::parse_id(id)?,
-                table,
-                key: key.name,
-                other_table: other_table.clone(),
-                other_key: other_key.name,
-                columns: joined,
-                file_name: path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-            };
-            self.execute_data(Box::new(command))?;
-            Ok(summary)
-        })();
-        if result.is_err() {
-            // Failed joins do not leave an untracked import behind.
-            if let Some(db) = &self.db {
-                db.execute_batch(&format!("DROP TABLE {};", quote_ident(&other_table)))?;
-            }
-        }
-        result
+        suffix += 1;
     }
 }
 

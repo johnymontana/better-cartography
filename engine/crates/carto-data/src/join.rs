@@ -9,7 +9,7 @@ use crate::{
 /// Immutable source tables retained by join commands for deterministic redo.
 pub const JOIN_SNAPSHOT_PREFIX: &str = "__carto_join_";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct JoinSummary {
     /// Layer rows with a matching file key (not the number of pairs).
     pub matched: i64,
@@ -113,14 +113,32 @@ impl Database {
         other_table: &str,
         other_key: &str,
     ) -> Result<(String, String, bool), DataError> {
-        let find = |table: &str, name: &str| -> Result<ColumnInfo, DataError> {
-            self.describe(table)?
-                .into_iter()
+        let other_columns = self.describe(other_table)?;
+        self.join_keys_in(table, key, other_table, &other_columns, other_key)
+    }
+
+    /// [`join_keys`](Self::join_keys) with the other side's columns given
+    /// (`other_table` names them in messages only).
+    fn join_keys_in(
+        &self,
+        table: &str,
+        key: &str,
+        other_table: &str,
+        other_columns: &[ColumnInfo],
+        other_key: &str,
+    ) -> Result<(String, String, bool), DataError> {
+        let find = |columns: &[ColumnInfo],
+                    table: &str,
+                    name: &str|
+         -> Result<ColumnInfo, DataError> {
+            columns
+                .iter()
                 .find(|c| c.name.eq_ignore_ascii_case(name))
+                .cloned()
                 .ok_or_else(|| DataError::Other(format!("table “{table}” has no column “{name}”")))
         };
-        let key = find(table, key)?;
-        let other = find(other_table, other_key)?;
+        let key = find(&self.describe(table)?, table, key)?;
+        let other = find(other_columns, other_table, other_key)?;
         let left = format!("t.{}", quote_ident(&key.name));
         let right = format!("o.{}", quote_ident(&other.name));
         let cast = key.data_type != other.data_type;
@@ -147,14 +165,7 @@ impl Database {
         let (left, right, cast) = self.join_keys(table, key, other_table, other_key)?;
         let table = quote_ident(table);
         let other = quote_ident(other_table);
-        let duplicate: bool = self.run(|conn| conn.query_row(&format!(
-            "SELECT EXISTS(SELECT 1 FROM {other} o WHERE {right} IS NOT NULL GROUP BY {right} HAVING count(*) > 1)"
-        ), [], |r| r.get(0)))?;
-        if duplicate {
-            return Err(DataError::Other(format!(
-                "the file key “{other_key}” has duplicate values after conversion to the layer key type; make the file key unique before joining"
-            )));
-        }
+        self.check_unique_keys(&other, &right, other_key)?;
         let matched: i64 = self.run(|conn| conn.query_row(&format!(
             "SELECT count(*) FROM {table} t WHERE EXISTS(SELECT 1 FROM {other} o WHERE {left} = {right})"
         ), [], |r| r.get(0)))?;
@@ -186,6 +197,44 @@ impl Database {
             unmatched_other_rows,
             unconvertible_keys,
         })
+    }
+
+    /// [`join_summary`](Self::join_summary)'s key check on the file at
+    /// `path`, read in place: a file key with duplicate values (also after
+    /// conversion to the layer key's type) is refused with the same
+    /// message, and no table is created (#505: a change-set step checks
+    /// its join at `begin` without importing the file).
+    pub fn check_join_file_keys(
+        &self,
+        table: &str,
+        key: &str,
+        path: &Path,
+        other_key: &str,
+    ) -> Result<(), DataError> {
+        let columns = self.table_columns(path)?;
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let (_, right, _) = self.join_keys_in(table, key, &name, &columns, other_key)?;
+        let reader = self.table_reader(path)?;
+        self.check_unique_keys(&format!("(SELECT * FROM {reader})"), &right, other_key)
+    }
+
+    /// Refuse a join whose file key `right` (over `o`, the rows of
+    /// `other`) repeats a value.
+    fn check_unique_keys(
+        &self,
+        other: &str,
+        right: &str,
+        other_key: &str,
+    ) -> Result<(), DataError> {
+        let duplicate: bool = self.run(|conn| conn.query_row(&format!(
+            "SELECT EXISTS(SELECT 1 FROM {other} o WHERE {right} IS NOT NULL GROUP BY {right} HAVING count(*) > 1)"
+        ), [], |r| r.get(0)))?;
+        if duplicate {
+            return Err(DataError::Other(format!(
+                "the file key “{other_key}” has duplicate values after conversion to the layer key type; make the file key unique before joining"
+            )));
+        }
+        Ok(())
     }
 
     /// Add and fill the requested columns atomically, retaining feature

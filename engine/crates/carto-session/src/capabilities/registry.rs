@@ -157,6 +157,13 @@ impl Arguments {
     }
 
     /// The problem of the first given argument that did not decode.
+    /// Set argument `name` to `value`, as if the caller had sent it: a
+    /// change-set step pins what it resolved at `begin` (#505), so that its
+    /// record shows it and its commit runs on exactly that.
+    pub(crate) fn pin(&mut self, name: &str, value: Value) {
+        self.values.insert(name.to_string(), value);
+    }
+
     pub(crate) fn take_decode_problem(&mut self) -> Option<ValidationProblem> {
         self.decode_problem.take()
     }
@@ -220,6 +227,49 @@ impl Arguments {
     pub fn opt_layer_id(&mut self, name: &str) -> Result<Option<String>, SessionError> {
         self.opt(name)
     }
+    /// A required `path` argument naming a local file (#505). A URL
+    /// (`https://…`, `s3://…`), a GDAL network path (`/vsicurl/…`) or a
+    /// GDAL/OGR connection string (`PG:…`) is refused at `/<name>`
+    /// (`format`): GDAL and DuckDB would read it over
+    /// the network, which only rows with the `network` prerequisite do,
+    /// behind `policy.download` (#322).
+    pub fn local_path(&mut self, name: &str) -> Result<String, SessionError> {
+        let path: String = self.get(name)?;
+        // Anywhere in the path, so that a local wrapper (`/vsizip/`) around a
+        // remote one is refused too.
+        const LOCAL_VSI: &[&str] = &[
+            "zip", "tar", "gzip", "7z", "rar", "mem", "subfile", "sparse",
+        ];
+        let network_vsi = path.match_indices("/vsi").any(|(i, _)| {
+            let rest = &path[i + 4..];
+            !LOCAL_VSI.iter().any(|local| rest.starts_with(local))
+        });
+        // A GDAL/OGR connection string (`PG:host=…`, `MySQL:…`, `OCI:…`,
+        // `WFS:…`) names a server without `://`: any value that opens with
+        // `<identifier>:` is one, a one-letter drive (`C:`) excepted. A
+        // relative file name with a colon is refused with them; `./a:b`
+        // names it.
+        let connection = path.split_once(':').is_some_and(|(prefix, _)| {
+            prefix.len() > 1
+                && prefix.starts_with(|c: char| c.is_ascii_alphabetic())
+                && prefix
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        });
+        if path.contains("://") || network_vsi || connection {
+            return Err(self.refuse(
+                name,
+                "format",
+                format!(
+                    "{path:?} is not a local path; remote sources are added by \
+                     data.raster_url.import, tile.pmtiles.import, tile.xyz.add or tile.mvt.add, \
+                     which ask before reaching the network"
+                ),
+            ));
+        }
+        Ok(path)
+    }
+
     /// An argument as JSON, undecoded.
     pub fn json(&mut self, name: &str) -> Option<Value> {
         self.read.insert(name.to_string());

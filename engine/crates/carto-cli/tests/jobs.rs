@@ -40,7 +40,10 @@ fn events_export_prints_job_lines_and_job_list_sees_other_processes() {
     .unwrap();
     let p = package.to_str().unwrap();
     stdout(&carto(&["new", p, "--name", "Jobs"]));
-    stdout(&carto(&["add", p, square.to_str().unwrap()]));
+    // The import is a journaled job too (#505): it journals under another
+    // root, so that the lists below hold the exports only.
+    let setup = dir.path().join("SetupJobs");
+    stdout(&crate::carto(&setup, &["add", p, square.to_str().unwrap()]));
     assert_eq!(stdout(&carto(&["job", "list", p])), ["no jobs"]);
 
     // Process A: a keyed export, its job events on stdout.

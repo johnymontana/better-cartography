@@ -11,13 +11,17 @@ pub(super) const ROWS: &[Capability] = &[
         summary: "Copy a file (an SVG marker) into the package assets under a unique name, and, for a saved document, writes <package>/assets/<name> at once; not an undo step.",
         arguments: &[arg("path", ValueType::Path, Unit::None, "The file.")],
         result: ValueType::String,
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::FileOverwrite,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::FileRead],
         cancellable: false,
         undoable: false,
         owner: "#505",
-        tests: &["assets_import_list_and_read_back"],
+        tests: &[
+            "assets_import_list_and_read_back",
+            "asset_rows_match_session",
+            "path_arguments_refuse_remote_locations",
+        ],
         bindings: Bindings {
             session: &["Session.import_asset", "Session.add_asset"],
             ffi: &["Engine.import_asset"],
@@ -35,13 +39,16 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "An array of {name, kind, bytes}.",
         },
-        availability: pending("#505"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[Prerequisite::OpenDocument],
         cancellable: false,
         undoable: false,
         owner: "#505",
-        tests: &["assets_import_list_and_read_back"],
+        tests: &[
+            "assets_import_list_and_read_back",
+            "asset_rows_match_session",
+        ],
         bindings: Bindings {
             session: &["Session.list_assets"],
             ffi: &["Engine.list_assets"],

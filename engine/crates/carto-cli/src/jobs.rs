@@ -183,10 +183,11 @@ mod tests {
     fn job_commands_list_and_cancel_a_running_export() {
         let dir = tempfile::tempdir().unwrap();
         let journal = dir.path().join("Jobs");
-        let mut s = session(dir.path());
         let package = dir.path().join("jobs.carto");
-        s.save_package(&package).unwrap();
-        s.set_job_journal_directory(Some(journal.clone()));
+        // The fixture's import is a job of its own session (#505); this
+        // process opens the saved package afresh, as `carto` does.
+        session(dir.path()).save_package(&package).unwrap();
+        let mut s = crate::open_cli_session_in(&package, Some(journal.clone())).unwrap();
         assert_eq!(list(&s, false).unwrap(), ["no jobs"]);
         let job = s.prepare_raster_export(&tall()).unwrap();
         let jobs = s.jobs();

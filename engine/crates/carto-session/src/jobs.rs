@@ -1155,6 +1155,20 @@ impl JobRegistry {
         self.shared.lock().journal.clone()
     }
 
+    /// The job of idempotency key `key`: this registry's own first, then a
+    /// journaled one (the order `register` looks in).
+    pub(crate) fn existing_key(&self, key: &str) -> Option<JobRecord> {
+        if let Some(record) = self.journaled_key(key) {
+            return Some(record);
+        }
+        let table = self.shared.lock();
+        table
+            .jobs
+            .values()
+            .find(|e| e.record.idempotency_key.as_deref() == Some(key))
+            .map(|e| e.record.clone())
+    }
+
     /// Another process's job with idempotency key `key`, when this registry
     /// has none (its own job wins, in `register`); read outside the lock.
     fn journaled_key(&self, key: &str) -> Option<JobRecord> {
@@ -1451,6 +1465,16 @@ impl Session {
     /// Register a job in this session's registry; see [`JobRegistry::register`].
     pub fn register_job(&self, spec: JobSpec) -> Result<JobTicket, SessionError> {
         self.jobs.register(spec)
+    }
+
+    /// The job `request`'s idempotency key already names, this registry's
+    /// or a journaled one, as [`register_job`](Self::register_job) would
+    /// return it; `None` without a key. An import row asks before reading a
+    /// source, so that a retry neither reads it again nor fails where the
+    /// first call succeeded (#505).
+    pub(crate) fn existing_job(&self, request: &JobRequest) -> Option<JobRecord> {
+        let key = request.idempotency_key.as_deref()?;
+        self.jobs.existing_key(key)
     }
 
     /// Cancel a job: acknowledged at once (`true`), its teardown reported
