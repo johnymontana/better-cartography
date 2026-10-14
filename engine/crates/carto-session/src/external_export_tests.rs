@@ -157,7 +157,6 @@ fn export_checkpoint_that_won_before_stop_reports_real_completion() {
         .unwrap();
     session.active_agent_control = Some(control.clone());
     let binding = session.agent_export_binding().unwrap();
-    session.active_agent_control = None;
     let JobTicket::New(handle) = session
         .register_job(JobSpec::export(
             "export.raster.run",
@@ -167,7 +166,8 @@ fn export_checkpoint_that_won_before_stop_reports_real_completion() {
     else {
         panic!()
     };
-    binding.attach(&handle).unwrap();
+    session.active_agent_control = None;
+    binding.validate_handle(&handle).unwrap();
     handle.start().unwrap();
     let staged = map_export::StagedExport::new(
         &path,

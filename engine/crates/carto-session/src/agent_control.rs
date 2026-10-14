@@ -92,6 +92,7 @@ struct NativeEffectState {
     request: String,
     operation_id: String,
     issued: AtomicBool,
+    applied: AtomicBool,
 }
 
 /// Native-only proof prepared away from MainActor. Issuance is a one-use logical

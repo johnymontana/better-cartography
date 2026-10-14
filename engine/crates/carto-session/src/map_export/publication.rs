@@ -63,6 +63,7 @@ struct Artifact {
 
 pub(crate) struct StagedExport {
     directory: StageDirectory,
+    parent: crate::publication::PinnedDirectory,
     artifacts: Vec<Artifact>,
     control: TerrainReadControl,
     leases: Vec<TerrainMemoryReservation>,
@@ -81,9 +82,10 @@ impl StagedExport {
         if main.file_name().is_none() {
             return Err(io::Error::other("export destination has no file name"));
         }
+        let parent = crate::publication::PinnedDirectory::open(parent).map_err(io::Error::other)?;
         let directory = tempfile::Builder::new()
             .prefix(".carto-export-")
-            .tempdir_in(parent)?;
+            .tempdir_in(parent.canonical())?;
         std::fs::create_dir(directory.path().join("payload"))?;
         std::fs::create_dir(directory.path().join("backup"))?;
         let staged = directory
@@ -96,6 +98,7 @@ impl StagedExport {
                 issued: false,
                 finished: false,
             },
+            parent,
             artifacts: vec![Artifact {
                 staged,
                 target: main.to_owned(),
@@ -126,6 +129,7 @@ impl StagedExport {
     }
 
     pub fn companion(&mut self, target: PathBuf) -> io::Result<PathBuf> {
+        self.parent.verify().map_err(io::Error::other)?;
         if self.artifacts.len() >= 65_536 {
             return Err(io::Error::other("export artifact count exceeds 65,536"));
         }
@@ -226,8 +230,23 @@ impl StagedExport {
                 };
             }
         };
+        let source =
+            match crate::publication::PinnedDirectory::open(&self.directory.path().join("payload"))
+            {
+                Ok(value) => value,
+                Err(error) => {
+                    return ExportPublication {
+                        state: ExportCommitState::Uncommitted,
+                        files: Vec::new(),
+                        diagnostic: Some(error.to_string()),
+                        recovery_directory: None,
+                        _leases: std::mem::take(&mut self.leases),
+                    };
+                }
+            };
         let mut uncertain = false;
         let result = (|| -> io::Result<()> {
+            self.parent.verify().map_err(io::Error::other)?;
             // Validate and close/sync every staged artifact before changing any
             // destination. A symlink or directory is never a valid encoder output.
             for artifact in &self.artifacts {
@@ -245,6 +264,7 @@ impl StagedExport {
                 std::fs::File::open(&artifact.staged)?.sync_all()?;
             }
             for artifact in &mut self.artifacts {
+                self.parent.verify().map_err(io::Error::other)?;
                 if crate::publication::basis(&artifact.target).map_err(io::Error::other)?
                     != artifact.observed
                 {
@@ -291,15 +311,29 @@ impl StagedExport {
                 let artifact = &mut self.artifacts[index];
                 before_rename(false, index, &artifact.target)?;
                 if artifact.observed.is_some() {
-                    crate::package_io::exchange(&artifact.staged, &artifact.target)
-                        .map_err(io::Error::other)?;
+                    crate::publication::rename_pinned(
+                        &artifact.staged,
+                        &source,
+                        &artifact.target,
+                        &self.parent,
+                        true,
+                    )
+                    .map_err(io::Error::other)?;
                     artifact.backup = Some(artifact.staged.clone());
                 } else {
-                    crate::publication::publish_new(&artifact.staged, &artifact.target)
-                        .map_err(io::Error::other)?;
+                    crate::publication::rename_pinned(
+                        &artifact.staged,
+                        &source,
+                        &artifact.target,
+                        &self.parent,
+                        false,
+                    )
+                    .map_err(io::Error::other)?;
                 }
                 artifact.installed = true;
                 uncertain = true;
+                self.parent.verify().map_err(io::Error::other)?;
+                source.verify().map_err(io::Error::other)?;
                 if artifact.observed.is_some()
                     && crate::publication::basis(&artifact.staged).map_err(io::Error::other)?
                         != artifact.observed
@@ -310,15 +344,16 @@ impl StagedExport {
                     ));
                 }
                 uncertain = false;
+                if artifact.backup.is_some() {
+                    let backup = self.directory.path().join("backup").join(index.to_string());
+                    std::fs::rename(&artifact.staged, &backup)?;
+                    artifact.backup = Some(backup);
+                }
             }
             // Sync failure after publication is uncertainty, not clean rollback.
             uncertain = true;
-            let parent = self.artifacts[0]
-                .target
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or(Path::new("."));
-            std::fs::File::open(parent)?.sync_all()?;
+            self.parent.sync().map_err(io::Error::other)?;
+            self.parent.verify().map_err(io::Error::other)?;
             uncertain = false;
             Ok(())
         })();
@@ -353,12 +388,13 @@ impl StagedExport {
                 continue;
             }
             let rollback = before_rename(true, index, &artifact.target).and_then(|()| {
+                self.parent.verify().map_err(io::Error::other)?;
                 if crate::publication::basis(&artifact.target).map_err(io::Error::other)?!=artifact.installed_basis {
                     return Err(io::Error::other("Published export changed before rollback; retain recovery instead of overwriting it"));
                 }
                 let displaced=match &artifact.backup {
-                    Some(backup)=> {crate::package_io::exchange(backup,&artifact.target).map_err(io::Error::other)?;backup},
-                    None=> {crate::publication::publish_new(&artifact.target,&artifact.staged).map_err(io::Error::other)?;&artifact.staged},
+                    Some(backup)=> {let backup_parent=crate::publication::PinnedDirectory::open(backup.parent().expect("private backup parent")).map_err(io::Error::other)?;crate::publication::rename_pinned(backup,&backup_parent,&artifact.target,&self.parent,true).map_err(io::Error::other)?;backup},
+                    None=> {crate::publication::rename_pinned(&artifact.target,&self.parent,&artifact.staged,&source,false).map_err(io::Error::other)?;&artifact.staged},
                 };
                 if crate::publication::basis(displaced).map_err(io::Error::other)?!=artifact.installed_basis {
                     return Err(io::Error::other("Export changed during rollback exchange; displaced owner retained"));

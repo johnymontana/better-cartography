@@ -29,8 +29,19 @@ public protocol NativeHostRunInvoker: Sendable {
 
 public protocol NativeHostEffectClaim: Sendable {
     func claim() -> NativeEffectAdmission
+    func applyDocumentEffect(path: String?) throws -> String
+    func setHostContext(json: String) throws -> String
+    func preparePackageWrite() throws -> PreparedPackageContents
 }
-extension NativeEffectProof: NativeHostEffectClaim {}
+
+private struct EngineNativeEffectClaim: NativeHostEffectClaim {
+    let engine: Engine
+    let proof: NativeEffectProof
+    func claim() -> NativeEffectAdmission { proof.claim() }
+    func applyDocumentEffect(path: String?) throws -> String { try engine.applyNativeDocumentEffect(proof: proof, path: path) }
+    func setHostContext(json: String) throws -> String { try engine.setNativeHostContextForEffect(proof: proof, json: json) }
+    func preparePackageWrite() throws -> PreparedPackageContents { try engine.preparePackageWriteForNativeEffect(proof:proof) }
+}
 
 public extension Engine {
     /// Called by the runner's private host factory for a fresh explicit run.
@@ -78,7 +89,7 @@ private final class EngineNativeHostRunInvoker: NativeHostRunInvoker, Sendable {
         try engine.prepareNativeHostRequestControlled(control: control, requestJson: requestJSON)
     }
     func prepareEffect(requestJSON: String, effectKey: String) throws -> any NativeHostEffectClaim {
-        try engine.prepareNativeEffect(control: control, requestJson: requestJSON, effectKey: effectKey)
+        EngineNativeEffectClaim(engine:engine,proof:try engine.prepareNativeEffect(control: control, requestJson: requestJSON, effectKey: effectKey))
     }
     func approve(approvalID: String) throws {
         _ = try engine.grantAgentApproval(control: control, approvalId: approvalID)

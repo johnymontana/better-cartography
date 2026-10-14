@@ -134,6 +134,33 @@ impl Engine {
             .map_err(|outcome| EngineError::Failed(outcome.to_json()))?;
         Ok(Arc::new(NativeEffectProof { proof }))
     }
+    pub fn apply_native_document_effect(
+        &self,
+        proof: Arc<NativeEffectProof>,
+        path: Option<String>,
+    ) -> Result<String, EngineError> {
+        self.with(|session| {
+            let previous = session.change_origin();
+            session.set_change_origin(carto_session::ChangeOrigin::Agent);
+            let outcome = session.apply_native_document_effect(&proof.proof, path.as_deref());
+            session.set_change_origin(previous);
+            Ok(outcome.to_json())
+        })
+    }
+    pub fn set_native_host_context_for_effect(
+        &self,
+        proof: Arc<NativeEffectProof>,
+        json: String,
+    ) -> Result<String, EngineError> {
+        let context =
+            serde_json::from_str(&json).map_err(|error| EngineError::Failed(error.to_string()))?;
+        self.with(|session| {
+            Ok(session
+                .set_native_host_context_for_effect(&proof.proof, context)
+                .to_json())
+        })
+    }
+
     pub fn revoke_agent_approval(
         &self,
         control: Arc<AgentRunControl>,

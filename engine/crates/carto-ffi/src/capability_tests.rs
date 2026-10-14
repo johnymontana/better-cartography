@@ -155,6 +155,18 @@ const EXCLUDED: &[(&str, &str)] = &[
         "#44 exact authorized replay through the same run, no new tool; ADR0013",
     ),
     (
+        "Engine.prepare_package_write_for_native_effect",
+        "#579 actual native writer epoch proof forwarding; no model authority; ADR0013",
+    ),
+    (
+        "Engine.apply_native_document_effect",
+        "#579 host-only actual issued document proof forwarding; no model-callable authority; ADR0013",
+    ),
+    (
+        "Engine.set_native_host_context_for_effect",
+        "#579 exact issued native selection proof forwarding; no model-callable authority; ADR0013",
+    ),
+    (
         "Engine.prepare_native_effect",
         "#44 opaque native issuance proof after actual host decision, never model callable; ADR0013",
     ),

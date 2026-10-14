@@ -79,6 +79,7 @@ impl Session {
             request: request.clone(),
             operation_id: prepared.request.operation_id.clone(),
             issued: AtomicBool::new(false),
+            applied: AtomicBool::new(false),
         });
         let state = {
             // Acquire metadata before the cancellation gate. No observer, SQL,
@@ -121,6 +122,135 @@ impl Session {
             clock,
             version,
         })
+    }
+    /// Apply only the exact issued native document effect. This is host-only;
+    /// a model cannot mint a proof or select an arbitrary replacement request.
+    /// The real handler remains shared with CLI/registry dispatch. Actual native
+    /// issuance already owns its authority, even if Stop follows that checkpoint.
+    pub fn apply_native_document_effect(
+        &mut self,
+        proof: &AgentNativeEffectProof,
+        revert_path: Option<&str>,
+    ) -> Outcome {
+        let scope = proof.state.operation_id.as_str();
+        if let Err(outcome) = self.validate_native_effect(proof, scope) {
+            return outcome;
+        }
+        let mut request = match InvokeRequest::from_request_json(&proof.state.request) {
+            Ok(request) => request,
+            Err(outcome) => return outcome,
+        };
+        match scope {
+            "document.package.open" | "document.project.open_blank" if revert_path.is_none() => (),
+            "host.document.revert" => {
+                let Some(path) = revert_path
+                    .filter(|path| self.package_dir() == Some(std::path::Path::new(path)))
+                else {
+                    return Outcome::Denied {
+                        reason_code: "host.saved_package_mismatch".into(),
+                        scope: scope.into(),
+                    };
+                };
+                request.operation_id = "document.package.open".into();
+                request.arguments = serde_json::json!({"path":path});
+            }
+            _ => {
+                return Outcome::Denied {
+                    reason_code: "host.native_document_effect_scope".into(),
+                    scope: scope.into(),
+                };
+            }
+        }
+        let (row, mut arguments) = match crate::invoke::resolve(
+            &request,
+            crate::capabilities::registry::Registry::PRODUCTION,
+        ) {
+            Ok(value) => value,
+            Err(outcome) => return outcome,
+        };
+        if proof
+            .state
+            .applied
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Outcome::Denied {
+                reason_code: "host.native_effect_already_applied".into(),
+                scope: scope.into(),
+            };
+        }
+        arguments.set_idempotency_key(request.idempotency_key.clone());
+        let Some(handler) = crate::capabilities::registry::handler(row.id) else {
+            return Outcome::Failed {
+                message: "Native document handler is unavailable".into(),
+            };
+        };
+        // No policy remint: the proof retains the exact schema/policy-normalized
+        // request that the native user admitted. No ambient approval is created.
+        match handler(self, &mut arguments) {
+            Ok(crate::capabilities::registry::Reply::Outcome(outcome)) => outcome,
+            Ok(crate::capabilities::registry::Reply::Value { result, summary }) => {
+                Outcome::Success {
+                    revision: self.revision(),
+                    result,
+                    summary,
+                }
+            }
+            Err(error) => crate::invoke::outcome_of_error(row, &request.arguments, error),
+        }
+    }
+
+    pub fn snapshot_package_write_for_native_effect(
+        &self,
+        proof: &AgentNativeEffectProof,
+    ) -> Result<crate::PackageWriteSnapshot, SessionError> {
+        let scope = proof.state.operation_id.as_str();
+        if !matches!(
+            scope,
+            "host.document.save"
+                | "host.document.save_as"
+                | "document.package.save"
+                | "host.document.close"
+        ) {
+            return Err(SessionError::Other(
+                "Native proof does not own a package write".into(),
+            ));
+        }
+        self.validate_native_effect(proof, scope)
+            .map_err(|outcome| SessionError::Other(outcome.to_json()))?;
+        if proof
+            .state
+            .applied
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err(SessionError::Other(
+                "Native issued writer proof was already consumed".into(),
+            ));
+        }
+        self.snapshot_package_write()
+    }
+
+    pub fn set_native_host_context_for_effect(
+        &mut self,
+        proof: &AgentNativeEffectProof,
+        context: crate::HostContext,
+    ) -> Outcome {
+        if let Err(outcome) = self.validate_native_effect(proof, "host.selection.set") {
+            return outcome;
+        }
+        if proof
+            .state
+            .applied
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Outcome::Denied {
+                reason_code: "host.native_effect_already_applied".into(),
+                scope: "host.selection.set".into(),
+            };
+        }
+        self.set_native_host_context(context, proof.version.revision)
     }
 }
 
@@ -354,5 +484,102 @@ mod tests {
             session.prepare_native_effect(&control, prepared.request, "close"),
             Err(Outcome::StaleRevision { expected: 0, .. })
         ));
+    }
+    fn blank_proof(
+        session: &mut Session,
+        control: &AgentRunControl,
+        key: &str,
+    ) -> AgentNativeEffectProof {
+        let mut request = InvokeRequest {
+            expected_revision: Some(session.revision()),
+            idempotency_key: Some(key.into()),
+            ..InvokeRequest::new(
+                "document.project.open_blank",
+                json!({"name":"Native replacement"}),
+            )
+        };
+        let prepared = session.prepare_native_host_request_controlled(control, request.clone());
+        if let Outcome::NeedsApproval { approval_id, .. } = prepared.outcome {
+            session.grant_agent_approval(control, &approval_id).unwrap();
+            request.approval_id = Some(approval_id);
+        }
+        session
+            .prepare_native_effect(control, request, "replace")
+            .unwrap()
+    }
+    #[test]
+    fn issued_native_replacement_revalidates_manual_edits_and_same_uuid_incarnation() {
+        let mut session = Session::new("Keep manual work");
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let proof = blank_proof(&mut session, &control, "manual-before-replace");
+        assert_eq!(proof.claim(), NativeEffectAdmission::Issued);
+        session.set_crs("EPSG:4326").unwrap();
+        let before = session.project_json().unwrap();
+        assert!(matches!(
+            session.apply_native_document_effect(&proof, None),
+            Outcome::StaleRevision { .. }
+        ));
+        assert_eq!(session.project_json().unwrap(), before);
+        let proof = blank_proof(&mut session, &control, "same-uuid-replace");
+        assert_eq!(proof.claim(), NativeEffectAdmission::Issued);
+        session.load_project_json(&before).unwrap();
+        assert!(
+            matches!(session.apply_native_document_effect(&proof,None),Outcome::Denied{ref reason_code,..} if reason_code=="host.document_closed_or_replaced")
+        );
+        assert_eq!(session.project_json().unwrap(), before);
+    }
+    #[test]
+    fn issued_native_replacement_is_authoritative_after_stop_but_never_applies_twice() {
+        let mut session = Session::new("Original");
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let proof = blank_proof(&mut session, &control, "issued-then-stop");
+        assert_eq!(proof.claim(), NativeEffectAdmission::Issued);
+        control.stop();
+        assert!(matches!(
+            session.apply_native_document_effect(&proof, None),
+            Outcome::Success { .. }
+        ));
+        assert_eq!(session.document_info().name, "Native replacement");
+        assert!(matches!(
+            session.apply_native_document_effect(&proof, None),
+            Outcome::Denied { .. }
+        ));
+    }
+    #[test]
+    fn failed_native_document_apply_consumes_its_issued_proof() {
+        let mut session = Session::new("No retry");
+        let directory = tempfile::tempdir().unwrap();
+        let missing = directory.path().join("missing.bcarto");
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let mut request = InvokeRequest {
+            expected_revision: Some(session.revision()),
+            idempotency_key: Some("failed-native-open".into()),
+            ..InvokeRequest::new("document.package.open", json!({"path":missing}))
+        };
+        let prepared = session.prepare_native_host_request_controlled(&control, request.clone());
+        if let Outcome::NeedsApproval { approval_id, .. } = prepared.outcome {
+            session
+                .grant_agent_approval(&control, &approval_id)
+                .unwrap();
+            request.approval_id = Some(approval_id);
+        }
+        let proof = session
+            .prepare_native_effect(&control, request, "open")
+            .unwrap();
+        assert_eq!(proof.claim(), NativeEffectAdmission::Issued);
+        assert!(matches!(
+            session.apply_native_document_effect(&proof, None),
+            Outcome::Failed { .. }
+        ));
+        assert!(
+            matches!(session.apply_native_document_effect(&proof,None),Outcome::Denied{ref reason_code,..} if reason_code=="host.native_effect_already_applied")
+        );
+        assert_eq!(session.document_info().name, "No retry");
     }
 }

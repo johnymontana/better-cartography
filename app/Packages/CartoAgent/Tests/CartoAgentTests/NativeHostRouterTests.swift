@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import CartoAgent
+import CartoEngine
 import Foundation
 import Synchronization
 import Testing
@@ -14,6 +15,7 @@ private final class ScriptedNativeEngine: NativeHostEngine, @unchecked Sendable 
         var preparationHook: (@Sendable () -> Void)?
     }
     let state = Mutex(State())
+    func beginNativeAgentRun(documentID: String) throws -> any NativeHostRunInvoker { ScriptedNativeRun(engine:self,documentID:documentID) }
     func capabilitiesJson() -> String {
         """
         {"operations":[{"id":"host.file.pick_import","version":1,"domain":"host","kind":"action","summary":"Choose files","availability":{"state":"host-only"},"effect":"host_mediated","arguments":[],"result":{"type":"object"}},{"id":"layer.tree.list","version":1,"domain":"layer","kind":"inspect","summary":"List layers","availability":{"state":"implemented"},"effect":"inspect","arguments":[],"result":{"type":"object"}}]}
@@ -43,6 +45,39 @@ private final class ScriptedNativeEngine: NativeHostEngine, @unchecked Sendable 
     func grantApproval(approvalId: String) throws -> String { "{}" }
     func revokeApproval(approvalId: String) -> Bool { state.withLock { $0.revoked.append(approvalId) }; return true }
     func cancelJob(jobId: String) throws -> Bool { true }
+}
+
+private final class ScriptedNativeRun: NativeHostRunInvoker, Sendable {
+    let engine: ScriptedNativeEngine
+    let documentID: String
+    let stopped = Mutex(false)
+    init(engine: ScriptedNativeEngine, documentID: String) { self.engine=engine;self.documentID=documentID }
+    var isStopped: Bool { stopped.withLock { $0 } }
+    func stop() { stopped.withLock { $0=true } }
+    func invoke(operationID:String,argumentsJSON:String,expectedRevision:UInt64?,idempotencyKey:String?) throws -> String {
+        if isStopped { return "{\"outcome\":\"cancelled\",\"job_id\":null}" }
+        return try engine.invokeAgentForDocument(documentId:documentID,operationId:operationID,argumentsJson:argumentsJSON,expectedRevision:expectedRevision,idempotencyKey:idempotencyKey)
+    }
+    func invokeAuthorized(requestJSON:String) throws -> String { try engine.invokeAgentRequestForDocument(documentId:documentID,requestJson:requestJSON) }
+    func prepareNativeHostRequest(requestJSON:String) throws -> String { try engine.prepareNativeHostRequestForDocument(documentId:documentID,requestJson:requestJSON) }
+    func prepareEffect(requestJSON:String,effectKey:String) throws -> any NativeHostEffectClaim { ScriptedNativeClaim(run:self,revision:engine.revision()) }
+    func approve(approvalID:String) throws { _ = try engine.grantApproval(approvalId:approvalID) }
+    func revoke(approvalID:String) { _ = engine.revokeApproval(approvalId:approvalID) }
+}
+private final class ScriptedNativeClaim: NativeHostEffectClaim, Sendable {
+    let run: ScriptedNativeRun
+    let revision: UInt64
+    let issued=Mutex(false)
+    init(run:ScriptedNativeRun,revision:UInt64) { self.run=run;self.revision=revision }
+    func claim() -> NativeEffectAdmission {
+        if run.isStopped { return .stopped }
+        if run.engine.documentId() != run.documentID { return .replaced }
+        if run.engine.revision() != revision { return .staleRevision(expected:revision,actual:run.engine.revision()) }
+        return issued.withLock { if $0 { return .alreadyIssued };$0=true;return .issued }
+    }
+    func applyDocumentEffect(path:String?) throws -> String { throw CocoaError(.coderInvalidValue) }
+    func setHostContext(json:String) throws -> String { throw CocoaError(.coderInvalidValue) }
+    func preparePackageWrite() throws -> PreparedPackageContents { throw CocoaError(.coderInvalidValue) }
 }
 
 struct NativeHostRouterTests {
@@ -102,7 +137,8 @@ struct NativeHostRouterTests {
         let engine=ScriptedNativeEngine();let router=try NativeHostRouter(engine:engine);let request=try staged(router)
         let permission=try #require(router.authorize(requestID:request.id,decision:.perform))
         let result=await router.completeAsync(permission:permission) { _,_,handle in
-            #expect(handle.beginEffect())
+            let issued = try await handle.prepareEffect(key:"actual")
+            #expect(issued.beginEffect())
             router.close()
             await Task.yield()
             return .completed(result:.object(["written":.bool(true)]),summary:"Actual callback confirms save")
@@ -135,9 +171,11 @@ struct NativeHostRouterTests {
         let batch=try staged(router,key:"issued-batch")
         let next=try #require(router.authorize(requestID:batch.id,decision:.perform))
         let actual=await router.completeAsync(permission:next) { _,_,handle in
-            #expect(handle.beginEffect())
+            let issued = try await handle.prepareEffect(key:"actual")
+            #expect(issued.beginEffect())
             router.revokeNativePermissions()
-            #expect(!handle.beginEffect())
+            let remaining = try await handle.prepareEffect(key:"remaining")
+            #expect(!remaining.beginEffect())
             return .completed(result:.object(["written":.bool(true),"remaining":.bool(false)]),summary:"First issued callback completed; Stop blocked the next batch action")
         }
         #expect(Outcome.decode(actual).tag == "success")
@@ -149,7 +187,8 @@ struct NativeHostRouterTests {
             let request=try staged(router);let permission=try #require(router.authorize(requestID:request.id,decision:.perform))
             let result=await router.completeAsync(permission:permission) { original,_,handle in
                 #expect(original.documentID == "document-a");#expect(original.revision == 7)
-                #expect(handle.beginEffect())
+                let issued = try await handle.prepareEffect(key:"actual")
+            #expect(issued.beginEffect())
                 engine.state.withLock { if replace { $0.document="document-b" };$0.revision=8 }
                 return .completed(result:.object(["document_id":.string(original.documentID),"written_revision":.string(String(original.revision))]),summary:"Actual callback identifies the original write")
             }

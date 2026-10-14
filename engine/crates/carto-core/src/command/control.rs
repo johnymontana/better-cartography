@@ -83,6 +83,11 @@ impl CommitPermit<'_> {
 }
 
 impl CommitControl {
+    /// Native ownership check; this identity never enters model arguments.
+    pub fn same_control(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// Revoke all future commits. Returns true only for the first Stop.
     pub fn stop(&self) -> bool {
         let mut stopped = self

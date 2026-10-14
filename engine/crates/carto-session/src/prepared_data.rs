@@ -362,4 +362,44 @@ mod tests {
         assert_eq!(session.project.name, "Actual integrity change");
         assert!(!session.can_redo());
     }
+    #[cfg(unix)]
+    #[test]
+    fn private_candidate_cleanup_failure_retains_owned_recovery_and_actual_job_diagnostic() {
+        use std::os::unix::fs::PermissionsExt;
+        let (mut session, _directory, _, _) = fixture();
+        let before = session.project_json().unwrap();
+        let before_data = values(&session);
+        let prepared = session.prepare_data_publication().unwrap();
+        let recovery = prepared.directory_path.clone();
+        std::fs::set_permissions(&recovery, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let error = session
+            .commit_prepared_data(prepared, "No commands".into(), None, Vec::new())
+            .unwrap_err();
+        assert!(
+            matches!(&error,SessionError::PrivatePreparation{recovery_directory,..} if recovery_directory==&recovery)
+        );
+        assert!(recovery.join("candidate.duckdb").exists());
+        let request = crate::JobRequest {
+            idempotency_key: Some("private-cleanup-failure".into()),
+            label: None,
+        };
+        let crate::JobTicket::New(job) = session
+            .register_job(crate::JobSpec::import("data.join.apply", request.clone()))
+            .unwrap()
+        else {
+            panic!()
+        };
+        job.start().unwrap();
+        let _: Result<(), _> = job.finish(Err(error), Vec::new(), None);
+        let record = session.existing_job(&request).unwrap();
+        assert_eq!(record.state, crate::JobState::Failed);
+        assert_eq!(
+            record.recovery_directory.as_deref(),
+            Some(recovery.as_path())
+        );
+        assert_eq!(session.project_json().unwrap(), before);
+        assert_eq!(values(&session), before_data);
+        std::fs::set_permissions(&recovery, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::remove_dir_all(recovery).unwrap();
+    }
 }

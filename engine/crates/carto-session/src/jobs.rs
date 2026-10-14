@@ -1505,6 +1505,11 @@ impl JobHandle {
     pub(crate) fn belongs_to(&self, registry: &JobRegistry) -> bool {
         Arc::ptr_eq(&self.shared, &registry.shared)
     }
+    pub(crate) fn owned_by_agent(&self, control: &crate::AgentRunControl) -> bool {
+        self.agent_control
+            .as_ref()
+            .is_some_and(|owner| owner.same_control(&control.commit()))
+    }
 
     /// Queued → running. Blocks while the admission hook holds the job;
     /// `Err(Cancelled)` when it was cancelled (or its session closed)

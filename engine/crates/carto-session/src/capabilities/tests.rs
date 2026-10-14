@@ -25,6 +25,18 @@ const EXCLUDED: &[(&str, &str)] = &[
         "#44/#556 exact host-built context lease, opaque run scope; never model authority; ADR0013",
     ),
     (
+        "Session.snapshot_package_write_for_native_effect",
+        "#579 actual native writer consumes exact issued epoch proof; no model-selectable authority; ADR0013",
+    ),
+    (
+        "Session.apply_native_document_effect",
+        "#579 exact issued native proof forwards existing document handlers; never a model operation; ADR0013",
+    ),
+    (
+        "Session.set_native_host_context_for_effect",
+        "#579 exact issued native selection proof; no model-selected authority; ADR0013",
+    ),
+    (
         "Session.begin_agent_run",
         "#44 host-only opaque run identity/commit revocation; never a model tool; ADR0013",
     ),

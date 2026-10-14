@@ -172,6 +172,165 @@ pub(crate) fn publication_lock(
     }
 }
 
+/// Pin an authorized parent by actual directory identity. All final renames use
+/// this open directory descriptor, so a concurrent path alias cannot redirect
+/// publication into another directory after verification.
+pub(crate) struct PinnedDirectory {
+    lexical: PathBuf,
+    canonical: PathBuf,
+    file: fs::File,
+}
+impl PinnedDirectory {
+    pub(crate) fn open(path: &Path) -> Result<Self, SessionError> {
+        let lexical = std::path::absolute(path).map_err(|e| io(path, e))?;
+        let canonical = fs::canonicalize(&lexical).map_err(|e| io(path, e))?;
+        let file = fs::File::open(&canonical).map_err(|e| io(path, e))?;
+        if !file.metadata().map_err(|e| io(path, e))?.is_dir() {
+            return Err(SessionError::Other(
+                "Publication parent is not a directory".into(),
+            ));
+        }
+        let pinned = Self {
+            lexical,
+            canonical,
+            file,
+        };
+        pinned.verify()?;
+        Ok(pinned)
+    }
+    pub(crate) fn canonical(&self) -> &Path {
+        &self.canonical
+    }
+    pub(crate) fn verify(&self) -> Result<(), SessionError> {
+        use std::os::unix::fs::MetadataExt;
+        let actual = fs::metadata(&self.lexical).map_err(|e| io(&self.lexical, e))?;
+        let pinned = self.file.metadata().map_err(|e| io(&self.lexical, e))?;
+        if !actual.is_dir()
+            || actual.dev() != pinned.dev()
+            || actual.ino() != pinned.ino()
+            || fs::canonicalize(&self.lexical).map_err(|e| io(&self.lexical, e))? != self.canonical
+        {
+            return Err(SessionError::Other(
+                "Authorized output parent identity/alias changed; inspect its actual location"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+    pub(crate) fn sync(&self) -> Result<(), SessionError> {
+        self.file.sync_all().map_err(|e| io(&self.lexical, e))
+    }
+    fn descendants(&self, parent: &Path, created: &mut Vec<PathBuf>) -> Result<Self, SessionError> {
+        use std::os::{
+            fd::{AsRawFd, FromRawFd},
+            unix::ffi::OsStrExt,
+        };
+        self.verify()?;
+        let relative = parent
+            .strip_prefix(&self.lexical)
+            .map_err(|_| SessionError::Other("Output parent escaped its pinned ancestor".into()))?;
+        let mut file = self.file.try_clone().map_err(|e| io(parent, e))?;
+        let mut lexical = self.lexical.clone();
+        let mut canonical = self.canonical.clone();
+        for (index, component) in relative.components().enumerate() {
+            let std::path::Component::Normal(name) = component else {
+                return Err(SessionError::Other(
+                    "Output parents cannot contain traversal components".into(),
+                ));
+            };
+            if index >= 128 {
+                return Err(SessionError::Other(
+                    "Output parent depth exceeds 128".into(),
+                ));
+            }
+            lexical.push(name);
+            canonical.push(name);
+            let name = std::ffi::CString::new(name.as_bytes())
+                .map_err(|_| SessionError::Other("Invalid output parent name".into()))?;
+            if unsafe { libc::mkdirat(file.as_raw_fd(), name.as_ptr(), 0o777) } == 0 {
+                created.push(lexical.clone());
+            } else {
+                let error = std::io::Error::last_os_error();
+                if error.kind() != std::io::ErrorKind::AlreadyExists {
+                    return Err(io(&lexical, error));
+                }
+            }
+            let child = unsafe {
+                libc::openat(
+                    file.as_raw_fd(),
+                    name.as_ptr(),
+                    libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                )
+            };
+            if child < 0 {
+                return Err(io(&lexical, std::io::Error::last_os_error()));
+            }
+            file = unsafe { fs::File::from_raw_fd(child) };
+        }
+        let target = Self {
+            lexical,
+            canonical,
+            file,
+        };
+        target.verify()?;
+        Ok(target)
+    }
+}
+pub(crate) fn rename_pinned(
+    candidate: &Path,
+    source: &PinnedDirectory,
+    destination: &Path,
+    target: &PinnedDirectory,
+    exchange: bool,
+) -> Result<(), SessionError> {
+    use std::os::{fd::AsRawFd, unix::ffi::OsStrExt};
+    source.verify()?;
+    target.verify()?;
+    let name = |path: &Path| {
+        std::ffi::CString::new(
+            path.file_name()
+                .ok_or_else(|| SessionError::Other("Output has no file name".into()))?
+                .as_bytes(),
+        )
+        .map_err(|_| SessionError::Other("Invalid output file name".into()))
+    };
+    let a = name(candidate)?;
+    let b = name(destination)?;
+    #[cfg(target_os = "macos")]
+    let result = unsafe {
+        libc::renameatx_np(
+            source.file.as_raw_fd(),
+            a.as_ptr(),
+            target.file.as_raw_fd(),
+            b.as_ptr(),
+            if exchange {
+                libc::RENAME_SWAP
+            } else {
+                libc::RENAME_EXCL
+            },
+        )
+    };
+    #[cfg(not(target_os = "macos"))]
+    let result = if exchange {
+        return Err(SessionError::Other(
+            "Atomic pinned exchange requires macOS".into(),
+        ));
+    } else {
+        unsafe {
+            libc::renameat(
+                source.file.as_raw_fd(),
+                a.as_ptr(),
+                target.file.as_raw_fd(),
+                b.as_ptr(),
+            )
+        }
+    };
+    if result != 0 {
+        return Err(io(destination, std::io::Error::last_os_error()));
+    }
+    Ok(())
+}
+
 fn io(path: &Path, error: std::io::Error) -> SessionError {
     SessionError::Write {
         path: path.to_path_buf(),
@@ -187,6 +346,7 @@ pub(crate) struct PublicationStage {
     directory: Option<tempfile::TempDir>,
     candidate: PathBuf,
     basis: Option<DestinationBasis>,
+    ancestor: PinnedDirectory,
     issued: bool,
     published: bool,
     finished: bool,
@@ -219,9 +379,10 @@ impl PublicationStage {
             .ok_or_else(|| {
                 SessionError::Other("Output has no existing ancestor directory".into())
             })?;
+        let ancestor = PinnedDirectory::open(existing)?;
         let directory = tempfile::Builder::new()
             .prefix(".carto-effect-")
-            .tempdir_in(existing)
+            .tempdir_in(ancestor.canonical())
             .map_err(|e| io(existing, e))?;
         let candidate = directory.path().join(
             destination
@@ -233,6 +394,7 @@ impl PublicationStage {
             directory: Some(directory),
             candidate,
             basis: observed,
+            ancestor,
             issued: false,
             published: false,
             finished: false,
@@ -273,31 +435,8 @@ impl PublicationStage {
         }))
         .collect()
     }
-    fn create_parents(&mut self) -> Result<(), SessionError> {
-        let parent = self.destination.parent().expect("absolute output parent");
-        let mut missing = Vec::new();
-        for path in parent.ancestors() {
-            if path.exists() {
-                break;
-            }
-            if missing.len() >= 128 {
-                return Err(SessionError::Other(
-                    "Output parent depth exceeds 128".into(),
-                ));
-            }
-            missing.push(path.to_path_buf());
-        }
-        for path in missing.into_iter().rev() {
-            match fs::create_dir(&path) {
-                Ok(()) => self.created_parents.push(path),
-                Err(error)
-                    if error.kind() == std::io::ErrorKind::AlreadyExists && path.is_dir() => {}
-                Err(error) => return Err(io(&path, error)),
-            }
-        }
-        Ok(())
-    }
     pub(crate) fn verify_basis(&self) -> Result<(), SessionError> {
+        self.ancestor.verify()?;
         if basis(&self.destination)? != self.basis {
             return Err(SessionError::Other("Output destination changed during preparation; inspect it before starting a new operation".into()));
         }
@@ -318,7 +457,11 @@ impl PublicationStage {
         })?;
         let result = (|| {
             self.verify_basis()?;
-            self.create_parents()?;
+            let target = self.ancestor.descendants(
+                self.destination.parent().expect("output parent"),
+                &mut self.created_parents,
+            )?;
+            let source = PinnedDirectory::open(self.candidate.parent().expect("candidate parent"))?;
             #[cfg(test)]
             if let Some(interpose) = self.before_rename.take() {
                 interpose(&self.destination);
@@ -330,12 +473,16 @@ impl PublicationStage {
                     std::io::Error::other("injected rename failure"),
                 ));
             }
-            if self.basis.is_some() {
-                crate::package_io::exchange(&self.candidate, &self.destination)?;
-            } else {
-                publish_new(&self.candidate, &self.destination)?;
-            }
+            rename_pinned(
+                &self.candidate,
+                &source,
+                &self.destination,
+                &target,
+                self.basis.is_some(),
+            )?;
             self.published = true;
+            target.verify()?;
+            source.verify()?;
             if self.basis.is_some() && basis(&self.candidate)? != self.basis {
                 return Err(SessionError::Other("Destination changed between verification and atomic exchange; the displaced contents are retained for recovery".into()));
             }
@@ -347,9 +494,7 @@ impl PublicationStage {
                     std::io::Error::other("injected parent sync failure"),
                 ));
             }
-            fs::File::open(parent)
-                .and_then(|f| f.sync_all())
-                .map_err(|e| io(parent, e))?;
+            target.sync()?;
             Ok(())
         })();
         match result {
@@ -358,7 +503,9 @@ impl PublicationStage {
                 Ok(())
             }
             Err(error) => {
-                if self.published {
+                if self.published
+                    || (!self.created_parents.is_empty() && self.ancestor.verify().is_err())
+                {
                     let recovery = self.directory.take().map(tempfile::TempDir::keep);
                     self.finished = true;
                     Err(PublicationFailure {
@@ -398,39 +545,7 @@ impl Drop for PublicationStage {
         }
     }
 }
-pub(crate) fn publish_new(candidate: &Path, destination: &Path) -> Result<(), SessionError> {
-    #[cfg(target_os = "macos")]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        let a = std::ffi::CString::new(candidate.as_os_str().as_bytes())
-            .map_err(|_| SessionError::Other("Invalid candidate path".into()))?;
-        let b = std::ffi::CString::new(destination.as_os_str().as_bytes())
-            .map_err(|_| SessionError::Other("Invalid destination path".into()))?;
-        // Never overwrite a destination that appeared after preparation.
-        if unsafe {
-            libc::renameatx_np(
-                libc::AT_FDCWD,
-                a.as_ptr(),
-                libc::AT_FDCWD,
-                b.as_ptr(),
-                libc::RENAME_EXCL,
-            )
-        } != 0
-        {
-            return Err(io(destination, std::io::Error::last_os_error()));
-        }
-        Ok(())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        if destination.exists() {
-            return Err(SessionError::Other(
-                "Output destination appeared during preparation".into(),
-            ));
-        }
-        fs::rename(candidate, destination).map_err(|e| io(destination, e))
-    }
-}
+
 impl Session {
     /// Stop is serialized only with this owned-memory claim. The job registry
     /// record/journal and all filesystem work happen after permit release.
@@ -806,6 +921,42 @@ mod tests {
         assert!(failure.recovery_directory.is_none());
         assert_eq!(fs::read(output).unwrap(), b"user output");
     }
+    #[cfg(unix)]
+    #[test]
+    fn parent_alias_replacement_never_redirects_absent_output_publication() {
+        use std::os::unix::fs::symlink;
+        let directory = tempfile::tempdir().unwrap();
+        let first = directory.path().join("first");
+        let second = directory.path().join("second");
+        let alias = directory.path().join("selected");
+        fs::create_dir(&first).unwrap();
+        fs::create_dir(&second).unwrap();
+        symlink(&first, &alias).unwrap();
+        let output = alias.join("output.bin");
+        let mut staged = stage(&output);
+        fs::remove_file(&alias).unwrap();
+        symlink(&second, &alias).unwrap();
+        staged.mark_issued();
+        let failure = staged.publish().err().unwrap();
+        assert!(!failure.published);
+        assert!(!first.join("output.bin").exists());
+        assert!(!second.join("output.bin").exists());
+        // A deterministic alias change immediately before final rename cannot
+        // make the final directory-FD publication follow the substituted alias.
+        fs::remove_file(&alias).unwrap();
+        symlink(&first, &alias).unwrap();
+        let mut staged = stage(&output);
+        let replacement = second.clone();
+        staged.before_rename = Some(Box::new(move |target| {
+            let parent = target.parent().unwrap();
+            fs::remove_file(parent).unwrap();
+            symlink(replacement, parent).unwrap();
+        }));
+        staged.mark_issued();
+        assert!(!staged.publish().err().unwrap().published);
+        assert!(!first.join("output.bin").exists());
+        assert!(!second.join("output.bin").exists());
+    }
 }
 
 /// Private immutable ownership carried by off-lock export workers. Replacement
@@ -842,13 +993,21 @@ impl AgentExportBinding {
         }
         Ok(())
     }
-    pub(crate) fn attach(&self, handle: &JobHandle) -> Result<(), SessionError> {
-        if !handle.belongs_to(&self.registry) {
+    pub(crate) fn validate_handle(&self, handle: &JobHandle) -> Result<(), SessionError> {
+        if !handle.belongs_to(&self.registry) || !handle.owned_by_agent(&self.control) {
             return Err(SessionError::Other(
                 "Export job belongs to another session registry".into(),
             ));
         }
-        self.control.attach_new_job(&self.registry, handle)
+        Ok(())
+    }
+    pub(crate) fn register(
+        &self,
+        jobs: &crate::JobRegistry,
+        spec: JobSpec,
+    ) -> Result<JobTicket, SessionError> {
+        self.validate_registry(jobs)?;
+        self.registry.register_for_agent(spec, &self.control)
     }
 }
 pub(crate) fn issue_export(

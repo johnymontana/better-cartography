@@ -720,7 +720,7 @@ impl SvgExportJob {
         listener: &mut dyn FnMut(ExportProgress) -> bool,
     ) -> Result<SvgExport, SessionError> {
         if let Some(agent) = &self.agent {
-            agent.attach(&handle)?;
+            agent.validate_handle(&handle)?;
         }
         handle.start()?;
         let (result, published) = self.run_staged(path, listener, Some(&handle));
@@ -756,7 +756,12 @@ impl SvgExportJob {
         if let Some(agent) = &self.agent {
             agent.validate_registry(jobs)?;
         }
-        match jobs.register_export("export.svg.run", path, request)? {
+        let spec = JobSpec::export_to("export.svg.run", path, request);
+        let ticket = match &self.agent {
+            Some(agent) => agent.register(jobs, spec)?,
+            None => jobs.register(spec)?,
+        };
+        match ticket {
             JobTicket::New(handle) => {
                 handle.start_unless_cancelled(cancelled)?;
                 self.run_job(handle, path, listener).map(Started::New)
@@ -1149,7 +1154,7 @@ impl RasterExportJob {
         listener: &mut dyn FnMut(ExportProgress) -> bool,
     ) -> Result<RasterExport, SessionError> {
         if let Some(agent) = &self.agent {
-            agent.attach(&handle)?;
+            agent.validate_handle(&handle)?;
         }
         handle.start()?;
         let (result, published) = self.run_staged(path, listener, Some(&handle));
@@ -1185,7 +1190,12 @@ impl RasterExportJob {
         if let Some(agent) = &self.agent {
             agent.validate_registry(jobs)?;
         }
-        match jobs.register_export("export.raster.run", path, request)? {
+        let spec = JobSpec::export_to("export.raster.run", path, request);
+        let ticket = match &self.agent {
+            Some(agent) => agent.register(jobs, spec)?,
+            None => jobs.register(spec)?,
+        };
+        match ticket {
             JobTicket::New(handle) => {
                 handle.start_unless_cancelled(cancelled)?;
                 self.run_job(handle, path, listener).map(Started::New)
