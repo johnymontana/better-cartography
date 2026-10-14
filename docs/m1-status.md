@@ -107,7 +107,11 @@ and app tests. Keep measurement windows free of other builds and renders.
 
 Merge sequentially. Capture `LOCAL CI PASSED <merge> base <base> head <head>`, then fetch
 and recheck current main, PR state/head and both tested merge parents immediately before
-merging. A moved base or head requires a fresh full run. Review resolved integration seams,
+merging. A moved base or head requires a fresh full run. Since 2026-10-13 a train
+(`scripts/local-ci.sh A B C`) may gate several approved pull requests with one run: its receipt
+lists the heads in merge order and the resulting `LOCAL CI tree`; merge in that order and
+confirm main's tree equals it, otherwise rerun. The receipt also records whether the app job
+ran or was skipped for lack of app-affecting changes and which test runner ran. Review resolved integration seams,
 including data invalidation, prepared-import Undo ordering, effective raster cache paths,
 schemas and source lists. Keep the CI worktree/cache exclusive, coordinate app replacement,
 and update root main only by clean fast-forward. Future changes must preserve the accepted
