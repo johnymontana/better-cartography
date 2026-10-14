@@ -352,19 +352,30 @@ impl MapExportBoundsCapture {
     /// All slow work runs off the Engine/Session mutex. The same private DB
     /// snapshot serves all table bounds; final metadata validation rejects an
     /// intervening project/data edit before handing these coordinates to UI.
-    pub fn prepare(mut self) -> Result<MapExportAllLayersBounds, SessionError> {
+    ///
+    /// A cancel before or during any snapshot statement (the extent aggregate
+    /// of `Session::project_data_bounds` included) returns
+    /// `SessionError::Terrain(TerrainReadError::Cancelled)` (#532).
+    pub fn prepare(self) -> Result<MapExportAllLayersBounds, SessionError> {
+        let control = self.control.clone();
+        control.cancelled_or(self.prepare_unrecorded())
+    }
+
+    fn prepare_unrecorded(mut self) -> Result<MapExportAllLayersBounds, SessionError> {
         let read = self.control.terrain();
         read.check_cancelled()?;
         let guard = self.alive.register(read)?;
-        let _interrupt = self
+        let _lease = self
             .database
             .as_ref()
-            .map(|db| self.control.register(db.interrupt()))
+            .map(|_| self.control.register())
             .transpose()?;
+        // Re-arming interrupt for the life of the snapshot, armed before its
+        // first statement.
         let snapshot = self
             .database
             .take()
-            .map(carto_data::DatabaseReadCapture::prepare)
+            .map(|db| db.prepare_cancellable(read, "map-export-bounds-cancel"))
             .transpose()?;
         let before = raster_bounds(&self.project, Some(read))?;
         let extent = Session::project_data_bounds(

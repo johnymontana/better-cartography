@@ -2,16 +2,19 @@ use crate::SessionError;
 use carto_terrain::TerrainReadControl;
 use std::sync::{Arc, Mutex};
 
-type Interrupt = Arc<dyn Fn() + Send + Sync>;
 struct State {
     terrain: TerrainReadControl,
-    interrupt: Mutex<Option<Interrupt>>,
+    /// Set while a preparation owns this control (one at a time).
+    preparing: Mutex<bool>,
     timings: Mutex<Option<super::timing::Timings>>,
 }
 
-/// Created before capture. Cancellation interrupts the private SQL connection
-/// during preparation and the shared terrain/native control during execution.
-/// It never interrupts the live document's connection or another export.
+/// Created before capture. Cancellation sets the shared terrain token. During
+/// preparation the export snapshot's re-arming guard
+/// (`DatabaseReadCapture::prepare_cancellable`, #532) interrupts the private
+/// SQL connection every tick while the token is set; during execution the
+/// terrain/native work checks the same token. It never interrupts the live
+/// document's connection or another export.
 #[derive(Clone)]
 pub struct MapExportControl(Arc<State>);
 impl MapExportControl {
@@ -23,7 +26,7 @@ impl MapExportControl {
     pub fn from_terrain(terrain: TerrainReadControl) -> Self {
         Self(Arc::new(State {
             terrain,
-            interrupt: Mutex::new(None),
+            preparing: Mutex::new(false),
             timings: Mutex::new(None),
         }))
     }
@@ -63,52 +66,52 @@ impl MapExportControl {
     pub fn terrain(&self) -> &TerrainReadControl {
         &self.0.terrain
     }
+    /// Sets the shared token. No one-shot interrupt is issued here: DuckDB
+    /// clears that at the start of the next statement (#532). The prepared
+    /// snapshot's guard re-issues it every tick while the token is set.
     pub fn cancel(&self) {
         self.0.terrain.cancel();
-        let interrupt = self
-            .0
-            .interrupt
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        if let Some(interrupt) = interrupt {
-            interrupt();
-        }
     }
-    pub(super) fn register(
-        &self,
-        interrupt: Interrupt,
-    ) -> Result<PreparationInterrupt, SessionError> {
+    /// Claims this control for one preparation, refusing a second concurrent
+    /// one and a control that is already cancelled.
+    pub(super) fn register(&self) -> Result<PreparationLease, SessionError> {
         self.0.terrain.check_cancelled()?;
-        let mut active = self
+        let mut preparing = self
             .0
-            .interrupt
+            .preparing
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if active.is_some() {
+        if *preparing {
             return Err(SessionError::Other(
                 "export control already owns a preparation".into(),
             ));
         }
-        *active = Some(interrupt.clone());
-        drop(active);
-        // Cancellation may have happened between the first check and install.
-        if self.0.terrain.check_cancelled().is_err() {
-            interrupt();
+        *preparing = true;
+        Ok(PreparationLease(self.clone()))
+    }
+    /// A failed preparation step while this control is cancelled is the
+    /// cancel, whatever error DuckDB reported for the interrupted statement
+    /// ("INTERRUPT Error" as `SessionError::Data`/`Render`). Nothing is
+    /// published during preparation, so reporting it as cancelled is safe.
+    pub(super) fn cancelled_or<T>(
+        &self,
+        result: Result<T, SessionError>,
+    ) -> Result<T, SessionError> {
+        if result.is_err() {
+            self.0.terrain.check_cancelled()?;
         }
-        Ok(PreparationInterrupt(self.clone()))
+        result
     }
 }
-pub(super) struct PreparationInterrupt(MapExportControl);
-impl Drop for PreparationInterrupt {
+/// Releases the one-preparation-per-control claim on drop.
+pub(super) struct PreparationLease(MapExportControl);
+impl Drop for PreparationLease {
     fn drop(&mut self) {
-        let value = self
+        *self
             .0
             .0
-            .interrupt
+            .preparing
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        drop(value);
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
     }
 }

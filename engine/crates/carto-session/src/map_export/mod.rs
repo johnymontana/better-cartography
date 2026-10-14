@@ -138,3 +138,6 @@ mod timing_tests;
 
 #[cfg(test)]
 mod row_admission_tests;
+
+#[cfg(test)]
+mod cancel_tests;
