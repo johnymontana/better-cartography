@@ -1,0 +1,11 @@
+{
+  "done": true,
+  "lines": 44,
+  "loopback": {
+    "errno": "EPERM",
+    "networkDenied": "true"
+  },
+  "path": "~/Library/Application Support/Better Cartography/Diagnostics/agent-probe-20261014T092139Z-50401.jsonl",
+  "qualified": true,
+  "sha256": "906bb1284f1bbfc81ecd7d86fd6e7061fa174d318fb632ed236e602fc41ffad9"
+}

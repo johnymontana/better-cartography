@@ -1,0 +1,17 @@
+{
+  "actual_executable": "~/github/johnymontana/better-cartography/.claude/worktrees/wf_0d9376fa-77d-10/app/build/Build/Products/Debug/Better Cartography.app/Contents/MacOS/Better Cartography",
+  "confined_probe": {
+    "connected": false,
+    "errno": 1,
+    "error": "[Errno 1] Operation not permitted",
+    "monotonic_ns": 49939272682750,
+    "pid": 50401,
+    "ppid": 50395,
+    "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+    "qualified": true
+  },
+  "monotonic_ns": 49939318311791,
+  "pid": 50401,
+  "qualified": true,
+  "scope": "Same-PID denied socket probe followed by verified QA exec; no offline/render pass."
+}

@@ -1,0 +1,9 @@
+[
+  "/usr/bin/sandbox-exec",
+  "-f",
+  "~/Library/Application Support/Better Cartography/Diagnostics/agent-launch-20261014T092135Z/deny-network.sb",
+  "/opt/homebrew/opt/python@3.14/bin/python3.14",
+  "~/github/johnymontana/better-cartography/.claude/worktrees/wf_0d9376fa-77d-10/scripts/agent-offline/launch.py",
+  "_probe-and-exec",
+  "~/Library/Application Support/Better Cartography/Diagnostics/agent-launch-20261014T092135Z/launch-plan.json"
+]

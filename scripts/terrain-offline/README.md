@@ -54,3 +54,11 @@ This is **only confinement evidence**. Separately record source/settings hashes,
 actual removal or absence of disposable caches, cold restart, visible recomputed
 Final, Save As/reopen, PNG/GeoTIFF/SVG equivalence and the non-destructive negative
 tests. A confined process showing an old image is not offline acceptance.
+
+Since #518 the confinement core (profile, loopback positive control, same-PID
+denial probe, exec, receipt) lives in [`scripts/sandbox/confine.py`](../sandbox/confine.py),
+shared with the agent launcher in [`scripts/agent-offline/`](../agent-offline/README.md).
+This launcher's options, checks, error messages, `QA_LAUNCHED` line and receipt files
+are unchanged; `launch-plan.json` gains three additive keys: `arguments` (empty here),
+`environment` (`PROJ_NETWORK=OFF`, plus `PROJ_DATA` when given) and `confine_sha256`
+(the hash of `confine.py`, next to the existing `launcher_sha256`).
