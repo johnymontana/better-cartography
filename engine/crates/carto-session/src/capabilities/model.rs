@@ -37,7 +37,13 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[],
             ffi: &[],
             cli: &[],
-            native: &["ModelManagement.list"],
+            // Better Cartography › Models… (#503): the app-level window lists the
+            // catalog and drives the other Model rows through the same actor.
+            native: &[
+                "ModelManagement.list",
+                "AppDelegate.showModels",
+                "ModelManagerSheet",
+            ],
         },
     },
     Capability {

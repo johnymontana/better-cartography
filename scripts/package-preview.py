@@ -5,6 +5,7 @@ import argparse
 from datetime import datetime, timezone
 import gzip
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import plistlib
@@ -47,6 +48,29 @@ def preview_readme(version, explicit_path):
     path = (explicit_path if explicit_path is not None else ROOT / "docs/releases" / guides[version]).resolve()
     require(path.is_file(), f"Preview installation guide is missing: {path}")
     return path
+
+
+def model_bundle_module():
+    """scripts/model-catalog/bundle.py (#503), loaded by path: its directory is not a package."""
+    spec = importlib.util.spec_from_file_location("model_bundle", ROOT / "scripts/model-catalog/bundle.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def model_bundle_inputs(module):
+    """The shipped catalog and the committed notice pins the offline bundle is built from."""
+    return json.loads(module.CATALOG.read_text()), json.loads(module.NOTICE_PINS.read_text())
+
+
+def write_model_bundle(module, catalog, pins, source_store, destination):
+    """Build the offline model bundle directory beside the app archive and return its
+    `release-manifest.json` record. The bundle is a directory, not a GitHub asset."""
+    try:
+        module.build_model_bundle(catalog, source_store, destination, module.NOTICES, notice_pins=pins)
+    except module.BundleError as error:
+        raise ValueError("Offline model bundle refused: " + "; ".join(error.problems)) from error
+    return module.bundle_record(destination.name, destination, catalog)
 
 
 def spatial_extension():
@@ -103,6 +127,19 @@ def package(args):
     metadata_path = destination / "release-manifest.json"
     for target in (archive, checksum, metadata_path):
         require(not target.exists(), f"Refusing to overwrite {target}; use a new output directory")
+    models = None
+    if args.model_bundle:
+        # Checked before the app is packaged, so a store without verified weights fails fast.
+        module = model_bundle_module()
+        catalog, pins = model_bundle_inputs(module)
+        bundle_dir = destination / f"Better-Cartography-{args.version}-models"
+        require(not bundle_dir.exists(), f"Refusing to overwrite {bundle_dir}; use a new output directory")
+        try:
+            module.build_model_bundle(catalog, args.models_source, bundle_dir, module.NOTICES,
+                                      notice_pins=pins, check_only=True)
+        except module.BundleError as error:
+            raise ValueError("Offline model bundle refused: " + "; ".join(error.problems)) from error
+        models = (module, catalog, pins, bundle_dir)
     with tempfile.TemporaryDirectory(prefix="preview-stage-", dir=destination) as directory:
         staging = Path(directory)
         staged_app = staging / "Better Cartography.app"
@@ -155,6 +192,9 @@ def package(args):
                                  sha256=sha256(pending_archive))
         require(metadata["asset"]["bytes"] < 2 * 1024**3, "Asset exceeds GitHub's 2 GiB limit")
         pending_archive.replace(archive)
+        if models is not None:
+            module, catalog, pins, bundle_dir = models
+            metadata["models_bundle"] = write_model_bundle(module, catalog, pins, args.models_source.resolve(), bundle_dir)
         metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")
         checksum.write_text(f"{metadata['asset']['sha256']}  {archive.name}\n")
     print(json.dumps(metadata, indent=2))
@@ -169,6 +209,11 @@ def main():
     parser.add_argument("--readme", type=Path,
                         help="Installation guide to embed; defaults to the matching M1 or M2 guide")
     parser.add_argument("--source-commit", help="Equivalent integrated commit to identify in release metadata")
+    parser.add_argument("--model-bundle", action="store_true",
+                        help="Also write the offline model bundle directory (#503) from --models-source")
+    parser.add_argument("--models-source", type=Path,
+                        default=Path.home() / "Library/Application Support/Better Cartography/Models",
+                        help="Model store holding the catalog's verified snapshots (default: the app's)")
     args = parser.parse_args()
     try:
         package(args)

@@ -114,6 +114,7 @@ targets:
       - path: Sources/Document/HostContextSync.swift
       - path: Sources/Inspectors/ExpressionField.swift
       - path: Sources/Document/ConversationHistoryModel.swift
+      - path: Sources/Agent/ModelManagerModel.swift
     dependencies:
       - package: CartoEngine
         product: CartoEngine

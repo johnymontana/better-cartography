@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         retention = ConversationService.app.scheduleRetention()
+        showModelsIfFirstRun()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -29,4 +30,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { true }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+
+    // MARK: - Models (#503)
+
+    /// The one Models window, made on first use.
+    @MainActor private var modelsWindow: ModelManagerWindowController?
+
+    /// Better Cartography › Models…
+    @MainActor @IBAction func showModels(_ sender: Any?) {
+        let controller = modelsWindow ?? ModelManagerWindowController()
+        modelsWindow = controller
+        controller.present()
+    }
+
+    /// The first launch with no recorded model choice opens the Models window with its
+    /// first-run question. It never blocks: maps open and work as usual beside it.
+    @MainActor private func showModelsIfFirstRun() {
+        guard ModelManagerWindowController.isFirstRun() else { return }
+        showModels(nil)
+    }
 }

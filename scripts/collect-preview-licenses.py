@@ -308,6 +308,40 @@ class Collector:
             entry.update(ecosystem='spatial-native', files=files)
             self.entries.append(entry)
 
+    def model_notices(self):
+        """The offline model bundle's LICENSE/NOTICE per catalog entry (#503), from the
+        committed copies under deps/preview/model-notices, each checked against its pin."""
+        pins_path = ROOT / 'deps/preview/model-notices.json'
+        catalog_path = ROOT / 'app/Packages/CartoAgent/Sources/CartoAgent/Catalog/Resources/model-catalog.json'
+        if not pins_path.is_file():
+            self.missing.append('Pinned model notice manifest is missing')
+            return
+        pins = json.loads(pins_path.read_text())
+        catalog = json.loads(catalog_path.read_text())
+        for entry in catalog['entries']:
+            name = entry['id']
+            if not re.fullmatch('[A-Za-z0-9_.-]+', name):
+                raise ValueError('Unsafe model entry id')
+            if name not in pins:
+                self.missing.append(f'Model notices are not pinned: {name}')
+                continue
+            files = []
+            for notice in ('LICENSE', 'NOTICE'):
+                path = ROOT / 'deps/preview/model-notices' / name / notice
+                if not path.is_file() or path.is_symlink():
+                    self.missing.append(f'Model notice missing: {name}/{notice}')
+                    continue
+                data = path.read_bytes()
+                if digest(data) != pins[name][notice]['sha256']:
+                    raise ValueError(f'Model notice checksum mismatch: {name}/{notice}')
+                origin = pins[name][notice].get('source', path.relative_to(ROOT).as_posix())
+                files.append(self.save('models/' + name, notice, data, origin))
+            reference = entry['reference']
+            self.entries.append(dict(ecosystem='model', name=name, repository='https://huggingface.co/' + reference['repo'],
+                                     revision=reference['revision'], license_expression=entry['licence']['spdx'],
+                                     scope='notices of the offline model bundle (scripts/package-preview.py --model-bundle); the app itself carries no weights',
+                                     files=files))
+
     def swift(self):
         resolved = ROOT / 'app/BetterCartography.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved'
         pins = json.loads(resolved.read_text())['pins']
@@ -338,6 +372,7 @@ class Collector:
             self.save('project', name + '.txt', path.read_bytes(), path.relative_to(ROOT).as_posix())
         self.cargo()
         self.swift()
+        self.model_notices()
         inventory = dict(schema_version=1, scope='carto-ffi normal dependency closure plus every pinned Swift checkout; build/dev dependency edges excluded; conservative package inventory, not linker membership',
                          cargo_lock_sha256=digest((ROOT / 'engine/Cargo.lock').read_bytes()),
                          entries=self.entries, material_missing_notices=self.missing, inventory_limits=self.gaps)

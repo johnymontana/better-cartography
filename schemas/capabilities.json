@@ -5674,7 +5674,9 @@
         "ffi": [],
         "cli": [],
         "native": [
-          "ModelManagement.list"
+          "ModelManagement.list",
+          "AppDelegate.showModels",
+          "ModelManagerSheet"
         ]
       }
     },
