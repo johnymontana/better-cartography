@@ -1,0 +1,114 @@
+# #45 native collaborative chat
+
+The Chat toolbar button opens a right-side panel bound to its map document. The
+panel uses `AgentRunner`, the document's actual `NativeHostRouter`, its existing
+job bridge, and `DocumentConversationSession`. It never looks up a target through
+the key window or creates a parallel command, policy, expression, inference or
+storage implementation.
+
+Generated text, proposed tools and actual engine answers have distinct labels.
+Cumulative streaming replaces one response row; a later model turn gets its own
+row. Engine evidence includes the original operation key and reported revision.
+Named model loading, generation, tool and job stages are shown when no visible
+text is streaming; there is no synthetic percentage. The panel bounds its rows
+and text, while recorded history remains governed by the existing store.
+
+Questions present the runner's focused options or a typed answer. Allow/Deny
+uses only its exact pending approval. A native continuation matches the original
+operation key, gathers the actual AppKit picker/unsaved decision on MainActor,
+then resumes the runner with the real typed completion. No user event or opaque
+run control enters model arguments or UI state. User text is not interpreted as
+a fresh constraint grant; constraints/proposals/comparison remain #508.
+
+Stop calls the existing immediate nonisolated runner admission path. The event
+reader stays alive to show actual already-issued callbacks and incomplete effects.
+Revised goals use the runner's quiesce/new-run semantics. The existing locked
+DocumentModelCheckpoint incarnation is a readonly presentation/cache invalidator
+on same-UUID reads. It is not commit authority; #44's engine control is that gate.
+A close retires chat; replacement refreshes its host and history binding.
+
+History opens and reconciles through the document session off MainActor. Viewing
+never creates a store or resumes a run. An explicit new message records a run
+and can use the latest completed transcript; interrupted recovery requires an
+explicit Resume and retains the core unknown/prepared-effect inspection refusal.
+Existing History and Models windows retain export/delete/retention/install/profile
+semantics. No profile is changed, model downloaded or provider fallback selected
+by starting chat.
+
+The shared coordinator's atomic `ensureProvider` reuses exact selected references.
+A different reference while another document holds a lease, generation or
+retirement is refused without cancelling that work. The selected references are
+verified/available through ModelManagement before setup. Explicit `register`
+retains its existing replacement semantics; an identity mismatch at acquisition
+is still rejected by the runner.
+
+## Verification status
+
+Source implementation and regression coverage are drafted. Builds are held for
+the coordinator's CI12 run, so no compiled/test/native pass is claimed yet.
+Presentation tests cover cumulative text, separate turns, verified stale outcomes,
+operation keys, duplicate document names, same-UUID invalidation, native-only
+continuations, bounded rows/text and truthful incomplete-effect summaries.
+Coordinator tests use real concurrent acquisitions/generations to cover exact
+reference reuse and different-reference refusal. Native boundary tests use the
+actual Engine/router/runner/SwiftUI hosting controller and SDK fake provider, with
+isolated temporary history. They are deterministic engineering checks, not local
+model or hardware qualification.
+
+Production acceptance is **pending #44/#579 invocation guards and #504 native
+change-observer/Undo integration**, accepted merge CI, actual local-model native
+checks and the qualification gates. No duplicate dirty/Undo bookkeeping is added
+in chat's verified-event presentation. #507 owns final command-bar/keyboard/
+VoiceOver bindings; #508 owns inspect/edit constraints and proposal comparison.
+This PR is Part of #45 while these required receipts remain absent.
+
+## Accepted-build native click-through
+
+Use the accepted Debug application after the guard and observer dependencies are
+integrated. Root owns computer-use driving; do not drive the Mac during another
+person's typing or benchmark measurements. Keep the actual selected installed
+local profile; record provider, hardware, revisions and concrete outcomes. A
+controlled fake test does not satisfy these steps.
+
+1. Open the Tetons map (or a tiny imported point/river fixture). Click the Chat
+   toolbar button. Confirm the panel header identifies this map's UUID prefix,
+   selected layers and current revision. Open Models from the panel; confirm the
+   selected local profile and verified availability. Close Models.
+2. With no selection, ask “List this map's layers”. Confirm named loading/activity
+   or cumulative visible text, and separate Engine result rows with operation keys.
+   Select one layer in the sidebar, then ask “Make this layer thinner”. Confirm the
+   actual selected stable layer ID is affected and the reported revision advances.
+3. Use Edit > Undo. Confirm the actual engine change and native dirty/Undo state
+   agree. Manually edit a label; continue chatting and confirm that manual edit is
+   preserved. Duplicate layer names and ask an ambiguous request; answer the
+   focused clarification instead of letting a name choose a target silently.
+4. Start a longer request. While activity is visible, type a revised goal and click
+   Revise Goal. Confirm old preparation quiesces and the new run has fresh keys.
+   Start another request and click Stop. Confirm “Stopping” appears promptly,
+   then only actual results are reported; no later unadmitted commit appears.
+5. Request a file import or Save As. Approve only the displayed exact request.
+   Click Continue in Native Panel; use the actual picker, cancel once, then repeat
+   with an explicit small source/destination. Verify cancellation publishes nothing
+   and completion reports the actual selected file/written UUID/revision. If Stop
+   occurs after a native save was issued, inspect its actual callback/result rather
+   than expecting a rolled-back file.
+6. Open a second map with the same name. Start chat there while the first is
+   active. Confirm each panel/effect remains scoped to its own UUID; an exact
+   provider is reused, and a different active model refuses rather than retiring
+   the other document. Switch windows and continue a ten-turn session, including
+   selection changes, one question, manual edit, Stop and revised goal.
+7. Save the map, close and reopen. Open Chat and History; confirm recorded text and
+   engine outcomes are visible without inference or mutation. If an interrupted
+   run exists, inspect History, click Resume explicitly, and confirm unknown or
+   prepared effects require inspection instead of blind replay.
+8. Revert/reload the same saved package UUID while a run is active (including
+   stale work in another window). Confirm the previous presentation/permissions
+   retire, the new host is fresh, and no old-document result is adopted as new.
+9. Explicitly choose an unavailable/unverified local profile in an isolated QA
+   store or remove its files through Models after stopping. Send a request and
+   confirm the panel explains local recovery and links Models; no auto download,
+   profile switch, cloud path or invented success occurs.
+
+Record exact accepted build, observed revisions/keys, actual callbacks and any
+unmet step. GUI, real-model ten-turn responsiveness, VoiceOver and 16 GB hardware
+qualification remain pending until their actual receipts are attached.

@@ -1,0 +1,72 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoAgent
+import Foundation
+import FoundationModels
+import Testing
+
+@MainActor
+private final class ChatPresentationBackend: AgentChatBackend {
+    var documentID = UUID().uuidString.lowercased()
+    var documentName = "Same map"
+    var incarnation: UUID? = UUID()
+    var nativePending = false
+    func history(conversationID: UUID?) async throws -> AgentChatHistory { AgentChatHistory() }
+    func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) { throw AgentRunnerError.noRun }
+    func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool { nativePending }
+    func nativeHandler(_ completion: AgentToolCompletion) throws -> (@Sendable (NativeHostContinuation) async throws -> Outcome)? { nil }
+}
+
+@MainActor
+struct AgentChatModelTests {
+    @Test func cumulativeStreamingAndSeparateTurnsNeverBecomeVerifiedEffects() {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
+        func send(_ value: AgentRunEvent.Value) { model.consume(.init(runID: run, documentID: backend.documentID, revision: 4, value: value)) }
+        send(.stage(.planning)); send(.generation(.waitingForFirstOutput)); send(.modelText("I changed")); send(.modelText("I changed the map"))
+        #expect(model.rows.count == 1 && model.rows[0].text == "I changed the map")
+        #expect(model.rows.allSatisfy { $0.kind == .generated })
+        send(.generation(.waitingForFirstOutput)); send(.modelText("A separate turn"))
+        #expect(model.rows.count == 2 && model.rows[0].text == "I changed the map")
+        let completion = AgentToolCompletion(key: .init(runID: run, index: 1), operationID: "layer.opacity.set", arguments: .object([:]), expectedRevision: 4,
+                                            outcome: .staleRevision(expected: 4, actual: 5))
+        send(.verified(completion))
+        #expect(model.rows.last?.kind == .verified)
+        #expect(model.rows.last?.operationKey == completion.key.description)
+        #expect(model.rows.last?.text.contains("Map changed") == true)
+    }
+    @Test func duplicateNamesAndSameUUIDReplacementRejectStaleEventsAndRefreshHostPresentation() {
+        let first = ChatPresentationBackend(); let second = ChatPresentationBackend()
+        let model = AgentChatModel(backend: first); let run = UUID()
+        model.consume(.init(runID: run, documentID: second.documentID, revision: 0, value: .modelText("Other map")))
+        #expect(model.rows.isEmpty)
+        model.consume(.init(runID: run, documentID: first.documentID, revision: 0, value: .modelText("Original map")))
+        #expect(model.rows.count == 1)
+        first.incarnation = UUID() // Successful reread preserves UUID but replaces model.
+        model.consume(.init(runID: run, documentID: first.documentID, revision: 0, value: .modelText("Late old answer")))
+        #expect(model.rows.isEmpty && model.stage == .idle)
+        model.invalidate(closing: true)
+        model.consume(.init(runID: UUID(), documentID: first.documentID, revision: 0, value: .modelText("After close")))
+        #expect(model.rows.isEmpty && !model.canSend)
+    }
+    @Test func nativeRequestOffersOnlyActualPickerContinuationAndBoundsVisibleEvidence() {
+        let backend = ChatPresentationBackend(); backend.nativePending = true
+        let model = AgentChatModel(backend: backend); let run = UUID()
+        let completion = AgentToolCompletion(key: .init(runID: run, index: 1), operationID: "host.file.pick_import", arguments: .object([:]), expectedRevision: 0,
+                                            outcome: .needsInput(field: "files", question: "Choose files"))
+        model.consume(.init(runID: run, documentID: backend.documentID, revision: 0, value: .verified(completion)))
+        model.consume(.init(runID: run, documentID: backend.documentID, revision: 0, value: .question(.init(question: "Choose files", field: "files"))))
+        #expect(model.nativeInput == completion && model.question == nil)
+        for _ in 0..<250 { model.consume(.init(runID: run, documentID: backend.documentID, revision: 0, value: .proposed(callID: "call", toolName: "query", arguments: .object([:])))) }
+        #expect(model.rows.count == AgentChatModel.rowLimit)
+        model.consume(.init(runID: run, documentID: backend.documentID, revision: 0, value: .modelText(String(repeating: "é", count: AgentChatModel.textLimit + 100))))
+        #expect(model.rows.last?.text.hasSuffix("See Conversation History for the recorded text.") == true)
+    }
+    @Test func unknownEffectSummaryNeverClaimsRollbackOrCompletedSuccess() {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
+        let summary = AgentRunSummary(goal: "Save", stage: .cancelled, toolCompletions: [], message: "Stopped by the user.", finalRevision: 12, hasInFlightEffect: true)
+        model.consume(.init(runID: run, documentID: backend.documentID, revision: 12, value: .ended(summary)))
+        #expect(model.stage == .cancelled && model.hasInFlightEffect)
+        #expect(model.rows.last?.text.contains("still in flight") == true)
+        #expect(model.rows.last?.kind == .status)
+        #expect(AgentChatModel.errorText(AgentRunnerError.recoveryRequiresInspection).contains("nothing was replayed"))
+    }
+}

@@ -51,6 +51,10 @@ class DraftAwareDocument: NSDocument {
     /// marked by AppKit's documented changeReadOtherContents notification.
     nonisolated func documentModelDidRead() { modelChanges.didRead() }
 
+    /// Presentation invalidation after a same-UUID reread. This checkpoint is not
+    /// agent authority; the engine's opaque run control owns commit admission.
+    nonisolated var documentModelIncarnation: UUID { modelChanges.current.incarnation }
+
     // AppKit's inherited recovery initializer sends this Objective-C callback
     // on its concurrent opening queue (NSDocument.h, initForURL:...). As with
     // init(), the SDK's class-wide MainActor annotation is too broad here.

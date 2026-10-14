@@ -1,0 +1,103 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoAgent
+import CartoEngine
+import Foundation
+import FoundationModels
+
+/// Actual document/store/runner adapter. It never finds a target from the key window,
+/// guesses a selected layer, or constructs a second invocation/approval path.
+@MainActor
+final class NativeAgentChatBackend: AgentChatBackend {
+    private weak var document: MapDocument?
+    private let coordinator: ResourceCoordinator
+    private let management: () throws -> ModelManagement
+    private let session: DocumentConversationSession
+    private let prepareProfile: (@Sendable (ResourceCoordinator) async throws -> ModelProfile)?
+    private var current: (conversationID: UUID, incarnation: UUID, runner: AgentRunner)?
+
+    init(document: MapDocument, coordinator: ResourceCoordinator = AgentResources.coordinator,
+         management: @escaping () throws -> ModelManagement = AgentResources.modelManagement,
+         session: DocumentConversationSession? = nil,
+         prepareProfile: (@Sendable (ResourceCoordinator) async throws -> ModelProfile)? = nil) {
+        self.document = document; self.coordinator = coordinator; self.management = management
+        self.session = session ?? document.conversationSession; self.prepareProfile = prepareProfile
+    }
+    var documentID: String { document?.engine.documentId() ?? "" }
+    var documentName: String { document?.displayName ?? "Closed map" }
+    var incarnation: UUID? { document?.documentModelIncarnation }
+
+    func history(conversationID: UUID?) async throws -> AgentChatHistory {
+        guard let document else { throw AgentRunnerError.wrongDocument }
+        let engine = document.engine; let session = session; let path = document.fileURL?.path
+        return try await Self.offMain {
+            guard let store = try session.store(documentID: engine.documentId(), parentDocumentID: engine.parentDocumentId(),
+                                                currentRevision: engine.revision(), packagePath: path) else { return AgentChatHistory() }
+            let conversations = store.conversations()
+            let selected = conversationID.flatMap { id in conversations.contains { $0.id == id } ? id : nil } ?? conversations.first?.id
+            guard let selected else { return AgentChatHistory(conversations: conversations) }
+            return AgentChatHistory(conversations: conversations, selected: selected,
+                                    events: store.recentEvents(conversationID: selected),
+                                    runs: store.runs(conversationID: selected))
+        }
+    }
+
+    func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
+        guard let document else { throw AgentRunnerError.wrongDocument }
+        try document.flushPendingDocumentEdits()
+        let incarnation = document.documentModelIncarnation
+        let engine = document.engine; let id = engine.documentId()
+        let session = session; let path = document.fileURL?.path
+        let (store, conversation, history) = try await Self.offMain {
+            guard let store = try session.store(documentID: id, parentDocumentID: engine.parentDocumentId(),
+                                                currentRevision: engine.revision(), packagePath: path, create: true) else { throw AgentRunnerError.wrongDocument }
+            let conversation: UUID
+            if let conversationID, store.conversations().contains(where: { $0.id == conversationID }) { conversation = conversationID }
+            else { conversation = try store.createConversation(title: String(title.prefix(160))) }
+            let transcript = store.runs(conversationID: conversation).last(where: { $0.state == .completed })?.transcript
+            return (store, conversation, transcript)
+        }
+        let profile: ModelProfile
+        if let prepareProfile { profile = try await prepareProfile(coordinator) }
+        else { profile = try await management().prepareSelectedProviders(on: coordinator) }
+        guard document.engine.documentId() == id, document.documentModelIncarnation == incarnation else { throw AgentRunnerError.wrongDocument }
+        // Existing native host-context producer supplies actual current selection/view.
+        // No model-authored source/event_id is interpreted as a user constraint.
+        document.synchronizeAgentContext()
+        if let current, current.conversationID == conversation, current.incarnation == incarnation {
+            return (current.runner, conversation, profile, history)
+        }
+        current?.runner.stop()
+        let adapter = try document.nativeAgentHost()
+        let runner = AgentRunner(documentID: id, host: adapter.router, coordinator: coordinator,
+                                 store: store, conversationID: conversation, jobBridge: document.agentJobBridge)
+        current = (conversation, incarnation, runner)
+        return (runner, conversation, profile, history)
+    }
+
+    func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool {
+        guard let document, let adapter = try? document.nativeAgentHost() else { return false }
+        return adapter.router.pendingRequests.contains { $0.operationKey == completion.key.description }
+    }
+
+    func nativeHandler(_ completion: AgentToolCompletion) throws -> (@Sendable (NativeHostContinuation) async throws -> Outcome)? {
+        guard let document, current?.incarnation == document.documentModelIncarnation else { throw AgentRunnerError.wrongDocument }
+        let adapter = try document.nativeAgentHost()
+        guard let pending = adapter.router.pendingRequests.first(where: { $0.operationKey == completion.key.description }),
+              let permission = adapter.permission(requestID: pending.id) else { return nil }
+        // AppKit gathered the actual decision on MainActor before the runner resumes.
+        // The private router entry/handle retains its matching run binding (#44/#579).
+        return { continuation in
+            guard continuation.documentID == pending.documentID, continuation.pending.key == completion.key else {
+                return .failed(message: "The original native request changed. No effect was issued.")
+            }
+            return Outcome.decode(await adapter.complete(permission: permission))
+        }
+    }
+
+    private nonisolated static func offMain<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result(catching: work)) }
+        }
+    }
+}

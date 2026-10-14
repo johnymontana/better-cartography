@@ -252,6 +252,26 @@ public actor ResourceCoordinator {
         await retire(role, reason: .profileChanged)
     }
 
+    /// A document starting chat reuses an identical registered reference. It must
+    /// never retire another document's live provider as a side effect of opening a
+    /// panel. Check and replacement share the acquisition gate; no snapshot/register
+    /// race can replace a provider after another document obtained its lease.
+    public func ensureProvider(_ provider: any AgentModelProvider, role: ModelRole) async throws(ResourceRefusal) {
+        await enterGate()
+        defer { leaveGate() }
+        if providers[role]?.identity.reference == provider.identity.reference {
+            return
+        }
+        let holders = leases.values.filter { $0.role == role }.map(\.priority)
+        guard holders.isEmpty, !hasGenerations(role), retiring[role] == nil else {
+            throw ResourceRefusal(reason: .busy(holder: holders.min() ?? .userRequest, role: role),
+                                  choices: [.retry] + generations.values.filter { $0.role == role }.map { .waitForGeneration($0.handle.id) })
+        }
+        if resident[role] != nil { await unloadResident(role, reason: .profileChanged) }
+        providers[role] = provider
+        providerTokens[role] = UUID()
+    }
+
     // MARK: - Models
 
     /// A lease on the loaded model of `role`, loading it (and making room first) when

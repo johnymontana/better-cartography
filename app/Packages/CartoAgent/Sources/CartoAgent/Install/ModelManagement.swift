@@ -298,8 +298,12 @@ public actor ModelManagement {
     /// `.unavailable(.unverified)`, not available: callers that build a provider to
     /// run (#502, #503) must not load it until it is reinstalled or re-verified.
     public func providers() async -> [ProviderStatus] {
+        await providers(for: profile())
+    }
+
+    private func providers(for profile: ModelProfile) async -> [ProviderStatus] {
         var statuses: [ProviderStatus] = []
-        for (role, reference) in profile().references {
+        for (role, reference) in profile.references {
             let provider: any AgentModelProvider = switch reference.kind {
             case .system: SystemModelProvider()
             case .mlx: MLXModelProvider(reference: reference, role: role, store: store)
@@ -312,6 +316,44 @@ public actor ModelManagement {
                                            report: await provider.capabilityReport()))
         }
         return statuses
+    }
+
+    /// Configure the selected local profile without changing it, downloading, or
+    /// replacing another document's active provider. Availability is checked for the
+    /// captured exact references, not whichever profile is selected after an await.
+    public func prepareSelectedProviders(on coordinator: ResourceCoordinator) async throws -> ModelProfile {
+        let selected = profile()
+        for (_, reference) in selected.references where reference.kind == .mlx {
+            guard let entry = catalog.entry(repo: reference.repo), entry.reference == reference else {
+                throw ResourceRefusal(reason: .providerUnavailable(.unverified(repo: reference.repo)), choices: [.retry])
+            }
+            try refuseIfBusy(entry.id)
+            switch store.installState(for: entry) {
+            case .verified: break
+            case .missing:
+                throw ResourceRefusal(reason: .providerUnavailable(.assetsMissing(repo: reference.repo,
+                    expectedPath: store.snapshotDirectory(repo: entry.repo, commit: entry.commit).path)), choices: [.retry])
+            case .installedUnverified:
+                throw ResourceRefusal(reason: .providerUnavailable(.unverified(repo: reference.repo)), choices: [.retry])
+            case .installing: throw InstallError.busy(entryID: entry.id)
+            }
+        }
+        for status in await providers(for: selected) {
+            switch status.availability {
+            case .available: break
+            case .busy: throw ResourceRefusal(reason: .busy(holder: .userRequest, role: status.role), choices: [.retry])
+            case .unavailable(let reason):
+                throw ResourceRefusal(reason: .providerUnavailable(reason), choices: [.retry])
+            }
+        }
+        for (role, reference) in selected.references {
+            let provider: any AgentModelProvider = switch reference.kind {
+            case .system: SystemModelProvider()
+            case .mlx: MLXModelProvider(reference: reference, role: role, store: store)
+            }
+            try await coordinator.ensureProvider(provider, role: role)
+        }
+        return selected
     }
 
     /// The install state of `reference` when a catalog entry pins exactly it, else nil

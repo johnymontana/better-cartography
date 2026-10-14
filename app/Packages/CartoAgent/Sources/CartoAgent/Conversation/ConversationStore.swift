@@ -455,6 +455,16 @@ public final class ConversationStore: Sendable {
         }) ?? []
     }
 
+    /// A bounded panel's newest recorded events, presented in chronological order.
+    /// Reading history neither resumes runs nor recreates ephemeral permissions.
+    public func recentEvents(conversationID: UUID, limit: Int = 200) -> [ConversationEvent] {
+        (try? withConnection { (db) throws(ConversationStoreError) -> [ConversationEvent] in
+            Array(try db.query("SELECT * FROM events WHERE conversation_id = ? ORDER BY seq DESC LIMIT ?",
+                         [.text(conversationID.key), .integer(Int64(max(0, min(limit, 500))))])
+                .compactMap(Self.event).reversed())
+        }) ?? []
+    }
+
     /// Every event of the store, store-scope ones included, oldest first.
     func allEvents() -> [ConversationEvent] {
         (try? withConnection { (db) throws(ConversationStoreError) -> [ConversationEvent] in

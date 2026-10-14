@@ -47,15 +47,29 @@ final class MapDocument: DraftAwareDocument {
     /// admission and job events. Detached on close.
     @MainActor private var jobBridge: EngineJobBridge?
     @MainActor private var nativeHostAdapter: DocumentNativeHostAdapter?
+    @MainActor private var nativeHostIncarnation: UUID?
     @MainActor private var nativeHostClosed = false
+    @MainActor private var agentChat: AgentChatModel?
+    @MainActor var chatModel: AgentChatModel {
+        if let agentChat { return agentChat }
+        let chat = AgentChatModel(backend: NativeAgentChatBackend(document: self))
+        agentChat = chat
+        return chat
+    }
+    @MainActor var agentJobBridge: EngineJobBridge? { jobBridge }
+    @MainActor func synchronizeAgentContext() {
+        hostContextSync.push(HostContextSync.payload(state: state, engine: engine))
+    }
     /// The agent client retains this document-specific adapter and its router.
     /// No active-window lookup is involved in a tool call or continuation.
     @MainActor func nativeAgentHost() throws -> DocumentNativeHostAdapter {
         guard !nativeHostClosed else { throw CocoaError(.fileNoSuchFile) }
-        if let nativeHostAdapter, nativeHostAdapter.router.boundDocumentID == engine.documentId(), !nativeHostAdapter.router.documentID().isEmpty { return nativeHostAdapter }
+        if let nativeHostAdapter, nativeHostIncarnation == documentModelIncarnation,
+           nativeHostAdapter.router.boundDocumentID == engine.documentId(), !nativeHostAdapter.router.documentID().isEmpty { return nativeHostAdapter }
         nativeHostAdapter?.close()
         let adapter = try DocumentNativeHostAdapter(document: self)
         nativeHostAdapter = adapter
+        nativeHostIncarnation = documentModelIncarnation
         return adapter
     }
     nonisolated override var fileURL: URL? {
@@ -94,8 +108,8 @@ final class MapDocument: DraftAwareDocument {
     override func makeWindowControllers() {
         state.refresh(from: engine)
         hostContextSync.start()
-        addWindowController(MapWindowController(document: self))
         if jobBridge == nil { jobBridge = AgentResources.coordinator.attach(to: engine) }
+        addWindowController(MapWindowController(document: self))
         #if DEBUG
         ProviderProbe.runIfRequested(engine: engine)
         #endif
@@ -114,6 +128,7 @@ final class MapDocument: DraftAwareDocument {
     func close(using lifecycle:DocumentLifecycleControl) {
         lifecycle.invalidate()
         nativeUndoManager.closeAdmissions()
+        agentChat?.invalidate(closing: true)
         nativeHostClosed = true
         nativeHostAdapter?.close()
         terrainRequests.close()
