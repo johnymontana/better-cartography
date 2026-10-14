@@ -232,8 +232,10 @@ fn cancellation_interrupts_blocked_headers_and_body_without_publishing_source_in
                 ))
                 .unwrap();
         });
+        // Bounds only how long the worker may take to start under load; the
+        // responsiveness assertion below starts its clock after this (#567).
         assert!(
-            server.wait_for_requests(1, Duration::from_secs(3)),
+            server.wait_for_requests(1, Duration::from_secs(30)),
             "metadata did not begin"
         );
         let start = Instant::now();
@@ -269,7 +271,8 @@ fn revision_change_between_probe_and_first_dataset_range_refuses_mixed_bytes() {
     server.set("/dem.tif", resource);
     let (request, resolver) = remote(&server, "/dem.tif");
     let worker = std::thread::spawn(move || inspect(&request, &resolver));
-    assert!(server.wait_for_requests(1, Duration::from_secs(3)));
+    // Startup bound only (#567): the worker is a fresh thread under test load.
+    assert!(server.wait_for_requests(1, Duration::from_secs(30)));
     server.set(
         "/dem.tif",
         HttpResource::new(bytes(42.0), "\"new\"", "image/tiff"),
