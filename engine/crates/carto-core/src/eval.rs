@@ -104,14 +104,17 @@ pub enum Turn {
 
 /// A host context (#323's `HostContext`) as a task scripts it. The runner
 /// fills `document_id` and `revision` from the open session when they are
-/// left out (a fixture's document id is new each time it is generated),
-/// converts it with `carto_session::eval::host_context_from_record` and
-/// pushes the result with `Session::set_host_context`; the other fields
+/// left out, converts it with `carto_session::eval::host_context_from_record`
+/// and pushes the result with `Session::set_host_context`; the other fields
 /// serialize exactly as #323's do. Validation requires `view_extent` and
-/// `canvas_size`, so a validated record always converts.
+/// `canvas_size` and refuses a `document_id` (a fixture's document id is new
+/// each time it is generated, so the session would refuse any named one), so
+/// a validated record always converts and is accepted.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HostContextRecord {
+    /// Left out in a task (validation refuses it): the runner fills the
+    /// open session's.
     #[serde(default)]
     pub document_id: Option<String>,
     /// The project revision the host read its state at.

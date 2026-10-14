@@ -80,8 +80,9 @@ turns:
       selected_label_ids: []                                               # [layer_id, feature_id]
       view_extent: {min_x: -2.0e7, min_y: -1.0e7, max_x: 2.0e7, max_y: 1.0e7}  # required; map CRS units
       canvas_size: [1200, 800]                                             # required; points
-      # document_id and revision are optional: left out, the runner fills them from
-      # the open session (a fixture's document id is new each time it is generated).
+      # revision is optional (left out, the runner fills the open session's). Leave
+      # document_id out: a fixture's document id is new each time it is generated,
+      # so validation refuses one; the runner fills the open session's.
   - turn: manual                  # the user edits through the app's own controls
     operation_id: layer.opacity.set
     arguments: {layer_id: "…", opacity: 0.5}
@@ -95,11 +96,13 @@ A **host_context** record serializes as #323's HostContext does: feature and lab
 are `[layer_id, feature_id]` pairs (never objects), the extent is an object and the canvas
 size a two-element array. view_extent and canvas_size are required: the extent is
 finite with min_x < max_x and min_y < max_y, and the canvas has positive width and height
-(code schema at `/turns/<i>/context/view_extent` or `…/canvas_size`). A record that
-validates therefore always converts: the runner calls
-`carto_session::eval::host_context_from_record` with the open session's document id and
-revision (used only where the record leaves them out) and pushes the result with
-Session::set_host_context. A **manual** turn is applied by the harness through invoke
+(code schema at `/turns/<i>/context/view_extent` or `…/canvas_size`). A document_id is
+refused (code schema at `/turns/<i>/context/document_id`), because Session::set_host_context
+refuses a context for another document and no id a task names matches a freshly generated
+fixture. A record that validates therefore always converts and is accepted: the runner
+calls `carto_session::eval::host_context_from_record` with the open session's document id
+and revision (the revision used only where the record leaves it out) and pushes the result
+with Session::set_host_context. A **manual** turn is applied by the harness through invoke
 with change origin manual, between model turns; its operation must be implemented. An **approval** turn answers the first needs_approval
 outcome whose scope is the turn's operation id (and whose arguments contain
 arguments_subset, when given); approvals are named by operation id, never by an approval
@@ -191,7 +194,8 @@ takes well under a second) and runs in CI through the carto-cli integration test
 Regenerating over an existing package is atomic: the new package is written into a
 `.carto-fixture-*` directory beside it and swapped in whole (renameatx_np with RENAME_SWAP),
 so a failed generation leaves the old package exactly as it was and no staging directory
-behind. A path that exists and is no package is never replaced.
+behind. A path that exists and is no package is never replaced. A missing parent directory
+of the output package is created.
 
 ## Where expected values come from
 

@@ -34,6 +34,16 @@ Swift or CLI code, there is no new manifest row, and the task schema version is 
   leaves them out. The field types of `HostContextRecord` are unchanged. Its doc comment
   now says validation requires the extent and the canvas size, and
   `schemas/eval-task.schema.json` changes in description text only.
+
+  The `host_context` turn also reports `schema` at `/turns/<i>/context/document_id`
+  when the record names a `document_id` (review fix, attempt 1).
+  `Session::set_host_context` refuses a context for another document, and a fixture's
+  document id is new on every generation, so no id a task can name would ever be
+  accepted. With this check, a record that `validate_task` accepts converts *and*
+  `set_host_context` accepts it for the session it runs in. A record's own `revision` is
+  still allowed and kept, because `set_host_context` does not check it. The pure
+  conversion still prefers a record's `document_id` when one is present. The contract
+  says so too, and no validated record carries one.
 - **Fixture generation is atomic.** `generate_fixture` no longer runs
   `remove_dir_all(out)`. It now does this:
   1. It saves the package with `Session::save_package` into
@@ -46,7 +56,14 @@ Swift or CLI code, there is no new manifest row, and the task schema version is 
 
   An existing path at `out` that is not a package is still refused. If anything fails
   before the swap, `out` is left byte-for-byte unchanged and the staging directory cleans
-  itself up. `fixture_project_sha256` is unchanged, so `empty.fixture.yaml` keeps
+  itself up. A missing parent directory of `out` is created first, as
+  `Session::save_package` did before (review fix, attempt 1). Without it,
+  `agent.eval_fixture.run` with an `out` in a new directory would have failed where it
+  used to work. A private `fault` module adds a seam for tests: under `cfg(test)` it is a
+  thread-local failpoint, and in other builds it is an inlined `Ok(())`. It can fail the
+  generation after `save_package` has written the complete new package into staging
+  (`Stage::Saved`), or just before the swap (`Stage::Swap`). The tests use it to reach
+  failures after staging, which no input can trigger on demand over an existing package. `fixture_project_sha256` is unchanged, so `empty.fixture.yaml` keeps
   `eb549630c4dbd92b186c03573ae934999fb2ddde7bae44733c1eb6ee7b0b46a4`. `.gitignore`
   ignores `evals/fixtures/.carto-*/`.
 - **Docs.** The module documentation of `eval.rs` and `evals/README.md` are updated:
@@ -83,18 +100,41 @@ Swift or CLI code, there is no new manifest row, and the task schema version is 
   - a complete record validates and converts;
   - the converted record serialises to the record's JSON with the two identity fields
     filled in, and `Session::new("x").set_host_context` accepts it;
-  - when the record names its own `document_id` and `revision`, those win;
+  - a record that names its own `revision` (41) validates. It converts with that
+    revision, and the session accepts it and keeps 41;
+  - a record that also names a `document_id` fails `validate_task` with `schema` at
+    `/turns/0/context/document_id`. The pure conversion keeps the record's id, and
+    `set_host_context` then refuses it. That refusal is the reason validation rejects the
+    record;
   - a missing extent, a degenerate one (`max_x == min_x`), an infinite one, a NaN one, a
     missing canvas or a zero-width canvas each fail `validate_task` at
     `/turns/0/context/<field>`, and fail `host_context_from_record` at `/<field>`, both with
     code `schema`.
-- `a_failed_save_keeps_the_existing_package`:
+- `a_failure_after_staging_keeps_the_existing_package` (review fix, attempt 1). These are
+  the failed-save cases: each one fails after the `.carto-fixture-*` directory exists.
+  - Over an existing package, the fault seam fails the generation at `Stage::Saved`
+    (after `save_package` wrote the complete new package into staging) and then at
+    `Stage::Swap` (just before `package_io::exchange`). After each, every file under `out`
+    (including the database) is byte-identical to before. No `.carto-fixture-*` directory
+    remains, and the package still opens with its one layer. Without a fault, the same
+    recipe then replaces the package.
+  - A real `Session::save_package` failure inside staging: the `out` file name is 257
+    bytes long. The staging directory is created, and the save's final rename fails with
+    `ENAMETOOLONG`. The error says `saving …`, no staging directory remains, and nothing
+    else is created beside the existing package.
+- `generate_fixture_creates_a_missing_parent` (review fix, attempt 1): `out` is
+  `new/deeper/square.bcarto` under an empty temp directory. Generation succeeds, the
+  receipt's hash matches the package, and no staging directory remains.
+- `a_failed_generation_before_staging_keeps_the_existing_package` (renamed from
+  `a_failed_save_keeps_the_existing_package`). None of these cases reaches
+  `save_package`:
   - (a) a recipe whose third step fails, run over an existing package: the error is
     returned and `project.json` keeps its bytes;
-  - (b) the parent directory set to `0o555` (this case is skipped under euid 0): generation
-    fails, `project.json` keeps its bytes, the package still opens, and no
-    `.carto-fixture-*` directory is left. Once the parent is writable again, the same
-    recipe replaces the package;
+  - (b) the parent directory set to `0o555` (this case is skipped under euid 0): the
+    staging directory cannot be created. Generation fails, `project.json` keeps its
+    bytes, the package still opens, and no `.carto-fixture-*` directory is left. The old
+    `remove_dir_all` code would have emptied `out` here. Once the parent is writable
+    again, the same recipe replaces the package;
   - (c) `out` under a regular file: generation fails and nothing is created.
 - `generate_fixture_is_reproducible_and_opens` still passes, and its "again" branch now
   exercises the swap.
@@ -134,6 +174,22 @@ All of these were run from `engine/`:
 
 **CLI smoke.** `new` (EPSG:8857), `add` of `ne_110m_admin_0_countries.geojson`, `render`
 (1600×1000 PNG, inspected) and `export` (SVG) all succeeded.
+
+**Review fix, attempt 1 (2026-10-14).** These results are from the same machine, run from
+`engine/`, on `a3f0d48` plus this branch:
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all --check` | clean |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `cargo test -p carto-session --lib eval::` | 15 passed: the 13 from before, with one renamed, plus `a_failure_after_staging_keeps_the_existing_package` and `generate_fixture_creates_a_missing_parent` |
+| `cargo test --workspace` | all 69 test binaries passed, none failed |
+| `make schemas` / `cargo run -p carto-core --example schemas -- --check` | `eval-task.schema.json`: description text only (`HostContextRecord` and its `document_id`); up to date after |
+| `cargo run -p carto-session --example capabilities -- --check` | up to date (no manifest change) |
+| `cargo test -p carto-cli --test eval` | 3 passed |
+| `carto eval fixture --check` | `ok empty project_sha256 eb549630c4dbd92b186c03573ae934999fb2ddde7bae44733c1eb6ee7b0b46a4` |
+| `carto eval validate` | `ok` for 001 and the empty recipe |
+| CLI smoke (new/add/render/export) | succeeded; I looked at the 1600×1000 PNG |
 
 ## Deferred
 

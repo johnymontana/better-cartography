@@ -17,8 +17,9 @@
 //!   field is empty, or the domain is no manifest domain, or a
 //!   `host_context` turn leaves out `view_extent` or `canvas_size`, names
 //!   an extent that is not finite with `min < max` on both axes, or a
-//!   canvas of zero width or height: a validated turn always converts with
-//!   [`host_context_from_record`]);
+//!   canvas of zero width or height, or names a `document_id`, which no
+//!   generated fixture can match: a validated turn always converts with
+//!   [`host_context_from_record`] and the session then accepts it);
 //! - `unknown_operation`, `not_inspection`, `operation_unavailable`: an
 //!   assertion or precondition names an id the manifest does not have, an
 //!   action, or a row that is not `implemented` (the message names the
@@ -334,7 +335,10 @@ fn check_host_context_record(context: &HostContextRecord, at: &str, report: &mut
 
 /// The [`HostContext`] a task's `host_context` turn pushes. `document_id`
 /// and `revision` are the open session's, used only where the record
-/// leaves them out. A record [`validate_task`] accepts always converts; the
+/// leaves them out. A record [`validate_task`] accepts always converts, and
+/// [`Session::set_host_context`] then accepts the result for that session:
+/// validation refuses a record that names a `document_id` (a fixture's is
+/// new each generation), while a record's own `revision` is kept. The
 /// problems are those of the turn's `context`, at pointers relative to it.
 /// The #331 runner's turn is
 /// `host_context_from_record(&ctx, &session.document_id().to_string(), session.revision())`
@@ -426,6 +430,18 @@ fn check_turn(turn: &Turn, at: &str, report: &mut ValidationReport) {
         }
         Turn::HostContext { context } => {
             check_host_context_record(context, &format!("{at}/context"), report);
+            // A fixture's document id is new each time it is generated, so
+            // no id a task names can match the session it runs in, and
+            // `Session::set_host_context` would refuse the converted
+            // context. The runner fills the open session's id instead.
+            if context.document_id.is_some() {
+                report.push(
+                    format!("{at}/context/document_id"),
+                    "schema",
+                    "a task leaves document_id out: a fixture's document id is new each \
+                     time it is generated, so the runner fills the open session's",
+                );
+            }
         }
         Turn::Manual {
             operation_id,
@@ -704,7 +720,8 @@ pub fn parse_fixture_recipe(doc: &Value) -> Result<FixtureRecipe, ValidationRepo
 /// `RENAME_SWAP` over an existing package, a rename otherwise), so a failed
 /// generation leaves an existing package at `out` byte-for-byte unchanged
 /// and no staging directory behind. Any other existing path is refused.
-/// The recipe is validated first.
+/// A missing parent directory of `out` is created. The recipe is validated
+/// first.
 pub fn generate_fixture(
     recipe: &FixtureRecipe,
     root: &Path,
@@ -788,6 +805,8 @@ pub fn generate_fixture(
             out.display()
         )));
     };
+    // A missing parent is created, as `Session::save_package` does.
+    std::fs::create_dir_all(parent).map_err(write)?;
     // The new package is written beside `out` and swapped in whole, so a
     // failed generation leaves the old one as it was. The staging directory
     // (with the old package, after a swap) is removed when it drops.
@@ -799,7 +818,9 @@ pub fn generate_fixture(
     session
         .save_package(&candidate)
         .map_err(|e| SessionError::Other(format!("saving {}: {e}", out.display())))?;
+    fault::check(fault::Stage::Saved)?;
     if replace {
+        fault::check(fault::Stage::Swap)?;
         package_io::exchange(&candidate, &absolute)?;
     } else {
         std::fs::rename(&candidate, &absolute).map_err(write)?;
@@ -873,6 +894,41 @@ pub fn fixture_project_sha256(package: &Path) -> Result<String, SessionError> {
     }
     renumber_uuids(&mut doc, &mut Vec::new());
     Ok(hex_sha256(serde_json::to_string(&doc)?.as_bytes()))
+}
+
+/// A test-only seam that fails fixture generation once the staging
+/// directory holds a complete package, a point no input reaches on demand.
+/// The fault is thread-local, so parallel tests do not see each other's.
+mod fault {
+    use crate::SessionError;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum Stage {
+        /// The new package is saved in the staging directory.
+        Saved,
+        /// The new package is about to be swapped with the existing one.
+        Swap,
+    }
+
+    #[cfg(test)]
+    thread_local! {
+        pub(super) static AT: std::cell::Cell<Option<Stage>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    #[cfg(test)]
+    pub(super) fn check(stage: Stage) -> Result<(), SessionError> {
+        if AT.with(|at| at.get()) == Some(stage) {
+            return Err(SessionError::Other(format!("injected fault at {stage:?}")));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(test))]
+    #[inline(always)]
+    pub(super) fn check(_: Stage) -> Result<(), SessionError> {
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -1346,14 +1402,36 @@ mod tests {
             (&pushed.document_id, pushed.view_extent, pushed.canvas_size),
             (&document_id, extent, (800, 600))
         );
-        // The record's own identity wins where it names one.
-        let named = HostContextRecord {
-            document_id: Some("other".into()),
+        // A record that names its own revision validates, keeps it, and the
+        // session accepts it (the host's read revision is not checked).
+        let revised = HostContextRecord {
             revision: Some(41),
             ..record.clone()
         };
-        let hc = host_context_from_record(&named, "doc", 3).unwrap();
+        let turn = Turn::HostContext {
+            context: revised.clone(),
+        };
+        assert!(validate_task(&one_turn(&sha, turn), dir.path()).is_ok());
+        let hc = host_context_from_record(&revised, &document_id, session.revision()).unwrap();
+        assert_eq!(hc.revision, 41);
+        session.set_host_context(hc).unwrap();
+        assert_eq!(session.host_context().unwrap().revision, 41);
+        // A record that names a document id can match no generated fixture,
+        // so validation refuses it rather than let the session refuse it at
+        // run time. The pure conversion still keeps the record's id, which
+        // the session then refuses as another document's.
+        let named = HostContextRecord {
+            document_id: Some("other".into()),
+            ..revised.clone()
+        };
+        let turn = Turn::HostContext {
+            context: named.clone(),
+        };
+        let report = validate_task(&one_turn(&sha, turn), dir.path());
+        assert_eq!(codes(&report), [("/turns/0/context/document_id", "schema")]);
+        let hc = host_context_from_record(&named, &document_id, session.revision()).unwrap();
         assert_eq!((hc.document_id.as_str(), hc.revision), ("other", 41));
+        assert!(session.set_host_context(hc).is_err());
 
         // A missing or degenerate extent, or a missing canvas, is refused
         // by validation and by the conversion alike.
@@ -1400,8 +1478,94 @@ mod tests {
             .collect()
     }
 
+    /// Every file under `dir`, by relative path, with its bytes.
+    fn tree_bytes(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        fn walk(base: &Path, dir: &Path, into: &mut Vec<(PathBuf, Vec<u8>)>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(base, &path, into);
+                } else {
+                    let rel = path.strip_prefix(base).unwrap().to_path_buf();
+                    into.push((rel, std::fs::read(&path).unwrap()));
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(dir, dir, &mut files);
+        files.sort();
+        files
+    }
+
+    /// Runs `f` with the fixture fault seam set to `stage` on this thread.
+    fn with_fault<T>(stage: fault::Stage, f: impl FnOnce() -> T) -> T {
+        fault::AT.with(|at| at.set(Some(stage)));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+        fault::AT.with(|at| at.set(None));
+        result.unwrap_or_else(|p| std::panic::resume_unwind(p))
+    }
+
     #[test]
-    fn a_failed_save_keeps_the_existing_package() {
+    fn a_failure_after_staging_keeps_the_existing_package() {
+        let (dir, _) = root();
+        let r = square_recipe(dir.path());
+        let parent = tempfile::tempdir().unwrap();
+        let out = parent.path().join("square.bcarto");
+        generate_fixture(&r, dir.path(), &out).unwrap();
+        let before = tree_bytes(&out);
+        assert!(before.iter().any(|(p, _)| p == Path::new("project.json")));
+        let mut other = r.clone();
+        other.steps[0] = RecipeStep::New {
+            name: "Other".into(),
+            crs: Some("EPSG:8857".into()),
+        };
+
+        // A complete new package sits in the staging directory when each
+        // fault fires: after the save, and just before the swap.
+        for stage in [fault::Stage::Saved, fault::Stage::Swap] {
+            let err = with_fault(stage, || generate_fixture(&other, dir.path(), &out)).unwrap_err();
+            assert!(err.to_string().contains("injected fault"), "{err}");
+            assert_eq!(tree_bytes(&out), before, "{stage:?}");
+            assert!(staging_dirs(parent.path()).is_empty(), "{stage:?}");
+            assert_eq!(Session::open_package(&out).unwrap().list_layers().len(), 1);
+        }
+        // Without a fault the same recipe replaces the package whole.
+        generate_fixture(&other, dir.path(), &out).unwrap();
+        assert_ne!(tree_bytes(&out), before);
+        assert!(staging_dirs(parent.path()).is_empty());
+
+        // A real `Session::save_package` failure inside the staging
+        // directory: a package name too long for the file system (the
+        // staging directory itself is created, the save's final rename
+        // fails with ENAMETOOLONG).
+        let long = parent.path().join(format!("{}.bcarto", "a".repeat(250)));
+        let err = generate_fixture(&r, dir.path(), &long).unwrap_err();
+        assert!(err.to_string().contains("saving"), "{err}");
+        assert!(staging_dirs(parent.path()).is_empty());
+        let names: Vec<_> = std::fs::read_dir(parent.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, [std::ffi::OsString::from("square.bcarto")]);
+    }
+
+    #[test]
+    fn generate_fixture_creates_a_missing_parent() {
+        let (dir, _) = root();
+        let r = square_recipe(dir.path());
+        let parent = tempfile::tempdir().unwrap();
+        let out = parent.path().join("new/deeper/square.bcarto");
+        let receipt = generate_fixture(&r, dir.path(), &out).unwrap();
+        assert!(out.join("project.json").is_file());
+        assert_eq!(
+            receipt.project_sha256,
+            fixture_project_sha256(&out).unwrap()
+        );
+        assert!(staging_dirs(&parent.path().join("new/deeper")).is_empty());
+    }
+
+    #[test]
+    fn a_failed_generation_before_staging_keeps_the_existing_package() {
         use std::os::unix::fs::PermissionsExt;
         let (dir, _) = root();
         let r = square_recipe(dir.path());
@@ -1422,8 +1586,9 @@ mod tests {
         assert_eq!(std::fs::read(out.join("project.json")).unwrap(), project);
         assert!(staging_dirs(parent.path()).is_empty());
 
-        // (b) A save that cannot write beside the package (a read-only
-        // directory). Root writes anyway, so the case needs a user.
+        // (b) No staging directory can be made beside the package (a
+        // read-only directory): the old `remove_dir_all` would have emptied
+        // `out` here. Root writes anyway, so the case needs a user.
         if unsafe { libc::geteuid() } != 0 {
             let mut other = r.clone();
             other.steps[0] = RecipeStep::New {
