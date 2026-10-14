@@ -1724,12 +1724,18 @@ impl JobHandle {
             }
             Err(error) => (JobState::Failed, Some(error.to_string())),
         };
+        let recovery_directory = match &result {
+            Err(SessionError::PrivatePreparation {
+                recovery_directory, ..
+            }) => Some(recovery_directory.clone()),
+            _ => None,
+        };
         self.end(|r| {
             r.state = state;
             r.diagnostic = diagnostic;
             r.outputs = outputs;
             r.result = value;
-            r.recovery_directory = None;
+            r.recovery_directory = recovery_directory;
         });
         result
     }

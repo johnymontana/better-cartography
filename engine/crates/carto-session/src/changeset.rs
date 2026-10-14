@@ -327,6 +327,8 @@ pub struct StepRecord {
 pub struct ChangeSetRecord {
     #[serde(default)]
     pub rollback_scope: ChangeSetRollbackScope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_directory: Option<std::path::PathBuf>,
     pub operation_id: String,
     pub label: String,
     pub document_id: String,
@@ -1634,6 +1636,7 @@ impl Session {
             .collect::<Result<Vec<_>, _>>()?;
         let record = ChangeSetRecord {
             rollback_scope: ChangeSetRollbackScope::DocumentOnly,
+            recovery_directory: None,
             operation_id: spec.operation_id.clone(),
             label,
             document_id: self.document_id().to_string(),
@@ -1771,8 +1774,15 @@ impl Session {
             column_snapshots.push(snapshot);
         }
         let snapshots = self.join_snapshots();
-        let result = if let Some(data) = prepared_data {
+        let private_directory = prepared_data
+            .as_ref()
+            .map(|data| data.directory_path.clone());
+        let mut result = if let Some(data) = prepared_data {
             self.commit_prepared_data(data, label, Some(operation_id.to_string()), commands)
+                .map_err(|error| match error {
+                    SessionError::Command(error) => error,
+                    other => CommandError::Other(other.to_string()),
+                })
         } else {
             self.run_change_set(label, operation_id.to_string(), commands)
         };
@@ -1787,9 +1797,17 @@ impl Session {
                 .iter_mut()
                 .for_each(|snapshot| *snapshot = None);
         }
+        let retained_private = private_directory.filter(|path| result.is_err() && path.exists());
+        if let (Some(path), Err(error)) = (&retained_private, &result) {
+            result = Err(CommandError::Other(format!(
+                "{error}; private candidate remains at {} for recovery",
+                path.display()
+            )));
+        }
         let after = self.values_after(index);
         let now = self.revision();
         let entry = &mut self.changesets.entries[index];
+        entry.record.recovery_directory = retained_private;
         entry.snapshots = column_snapshots;
         let record = &mut entry.record;
         for ((step, value), snapshot) in record.steps.iter_mut().zip(after).zip(&entry.snapshots) {

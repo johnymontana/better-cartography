@@ -36,6 +36,7 @@ pub struct PreparedVectorImport {
     layer: Layer,
     view: Option<View>,
     imported: ImportSummary,
+    staging_path: PathBuf,
 }
 
 impl VectorImportSnapshot {
@@ -46,87 +47,93 @@ impl VectorImportSnapshot {
                 .tempdir()
                 .map_err(|e| SessionError::Other(format!("staging vector import: {e}")))?,
         );
+        let staging_path = directory.path().to_path_buf();
         let path = directory.path().join("candidate.duckdb");
-        if let Some(database) = &self.database {
-            database.copy_to_file(&path)?;
-        }
-        let mut database = Database::open(&path)?;
-        database.retain_directory(directory);
-        let stem = self
-            .source
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "layer".into());
-        let display_name = self.name.clone().unwrap_or_else(|| stem.clone());
-        let base = sanitize_table_name(&stem);
-        let tables: std::collections::HashSet<_> = database
-            .list_tables()?
-            .into_iter()
-            .map(|table| table.name)
-            .collect();
-        let table = if tables.contains(&base) {
-            (2_u64..)
-                .map(|n| format!("{base}_{n}"))
-                .find(|name| !tables.contains(name))
-                .expect("unused table suffix")
-        } else {
-            base
-        };
-        // Import never rewrites data used by a pre-existing layer. Its History
-        // command owns only the added layer; an unreferenced new table is safe
-        // after Undo, whereas overwriting an old table was not reversible.
-        let imported = database.import_vector(&self.source, &table)?;
-        let crs = imported
-            .crs
-            .as_deref()
-            .map(Crs::parse_auth_string)
-            .or_else(|| carto_data::vector_crs(&self.source))
-            .unwrap_or(Crs::WGS84);
-        let geometry_column = imported.geometry_column.clone().ok_or_else(|| {
-            SessionError::Other(format!("{} has no geometry column", self.source.display()))
-        })?;
-        let columns = database.describe(&table)?;
-        let columns: Vec<&str> = columns.iter().map(|c| c.name.as_str()).collect();
-        let geometry_types = database.geometry_types(&table, &geometry_column)?;
-        let geometry_types: Vec<&str> = geometry_types.iter().map(String::as_str).collect();
-        let style = crate::library::default_style_for(
-            &format!("{display_name} {stem}"),
-            &geometry_types,
-            &geometry_column,
-            &columns,
-        );
-        let extent = database.extent_transformed(
-            &table,
-            &geometry_column,
-            &crs.to_auth_string(),
-            &self.crs.to_auth_string(),
-        )?;
-        let layer = Layer::vector(
-            display_name,
-            VectorSource::Table {
-                table,
-                geometry_column,
-                crs,
-                derived: None,
-            },
-            style,
-        );
-        let view = extent
-            .filter(|extent| self.empty && extent.is_valid())
-            .map(|extent| View {
-                extent: extent.padded(0.05),
-                ..self.view.clone()
-            });
-        // All connection setup/SQL happens before the final publication permit.
-        let linked = database.try_clone()?;
-        Ok(PreparedVectorImport {
-            basis: self,
-            database,
-            linked,
-            layer,
-            view,
-            imported,
-        })
+        let recovery = staging_path.clone();
+        let result = (|| {
+            if let Some(database) = &self.database {
+                database.copy_to_file(&path)?;
+            }
+            let mut database = Database::open(&path)?;
+            database.retain_directory(directory);
+            let stem = self
+                .source
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "layer".into());
+            let display_name = self.name.clone().unwrap_or_else(|| stem.clone());
+            let base = sanitize_table_name(&stem);
+            let tables: std::collections::HashSet<_> = database
+                .list_tables()?
+                .into_iter()
+                .map(|table| table.name)
+                .collect();
+            let table = if tables.contains(&base) {
+                (2_u64..)
+                    .map(|n| format!("{base}_{n}"))
+                    .find(|name| !tables.contains(name))
+                    .expect("unused table suffix")
+            } else {
+                base
+            };
+            // Import never rewrites data used by a pre-existing layer. Its History
+            // command owns only the added layer; an unreferenced new table is safe
+            // after Undo, whereas overwriting an old table was not reversible.
+            let imported = database.import_vector(&self.source, &table)?;
+            let crs = imported
+                .crs
+                .as_deref()
+                .map(Crs::parse_auth_string)
+                .or_else(|| carto_data::vector_crs(&self.source))
+                .unwrap_or(Crs::WGS84);
+            let geometry_column = imported.geometry_column.clone().ok_or_else(|| {
+                SessionError::Other(format!("{} has no geometry column", self.source.display()))
+            })?;
+            let columns = database.describe(&table)?;
+            let columns: Vec<&str> = columns.iter().map(|c| c.name.as_str()).collect();
+            let geometry_types = database.geometry_types(&table, &geometry_column)?;
+            let geometry_types: Vec<&str> = geometry_types.iter().map(String::as_str).collect();
+            let style = crate::library::default_style_for(
+                &format!("{display_name} {stem}"),
+                &geometry_types,
+                &geometry_column,
+                &columns,
+            );
+            let extent = database.extent_transformed(
+                &table,
+                &geometry_column,
+                &crs.to_auth_string(),
+                &self.crs.to_auth_string(),
+            )?;
+            let layer = Layer::vector(
+                display_name,
+                VectorSource::Table {
+                    table,
+                    geometry_column,
+                    crs,
+                    derived: None,
+                },
+                style,
+            );
+            let view = extent
+                .filter(|extent| self.empty && extent.is_valid())
+                .map(|extent| View {
+                    extent: extent.padded(0.05),
+                    ..self.view.clone()
+                });
+            // All connection setup/SQL happens before the final publication permit.
+            let linked = database.try_clone()?;
+            Ok(PreparedVectorImport {
+                basis: self,
+                database,
+                linked,
+                layer,
+                view,
+                imported,
+                staging_path,
+            })
+        })();
+        result.map_err(|error| crate::prepared_data::preparation_failure(error, &recovery))
     }
 }
 
@@ -171,7 +178,9 @@ impl Session {
             || prepared.basis.empty != self.project.layers.is_empty()
             || (prepared.basis.empty && prepared.basis.view != self.project.view)
         {
-            return Err(SessionError::Other("Document or relevant data/view changed while preparing the vector import; prepare again".into()));
+            let path = prepared.staging_path.clone();
+            drop(prepared);
+            return Err(crate::prepared_data::preparation_failure(SessionError::Other("Document or relevant data/view changed while preparing the vector import; prepare again".into()),&path));
         }
         let PreparedVectorImport {
             basis: _,
@@ -180,6 +189,7 @@ impl Session {
             layer,
             view,
             imported,
+            staging_path,
         } = prepared;
         let id = layer.id;
         let label = format!("Import “{}”", layer.name);
@@ -190,7 +200,7 @@ impl Session {
         let mut link = self.data.publication_slot();
         let slot = &mut self.db;
         let revision = &mut self.data_revision;
-        let (_, displaced) = self.history.transaction_for_with_publication(
+        let publication = self.history.transaction_for_with_publication(
             &mut self.project,
             label,
             None,
@@ -215,7 +225,19 @@ impl Session {
                 drop(link);
                 (old_database, old_link)
             },
-        )?;
+        );
+        let (_, displaced) = match publication {
+            Ok(published) => published,
+            Err(error) => {
+                if staging_path.exists() {
+                    return Err(SessionError::PrivatePreparation {
+                        message: error.to_string(),
+                        recovery_directory: staging_path,
+                    });
+                }
+                return Err(error.into());
+            }
+        };
         // Retired connections/temp directories and their possible I/O are
         // destroyed only after History has released its publication permit.
         drop(displaced);

@@ -241,6 +241,11 @@ pub enum SessionError {
         path: PathBuf,
         error: std::io::Error,
     },
+    #[error("{message}; private preparation remains at {} for recovery", recovery_directory.display())]
+    PrivatePreparation {
+        message: String,
+        recovery_directory: PathBuf,
+    },
     /// An export stopped by its progress callback; it left no file.
     #[error("the export was cancelled")]
     Cancelled,

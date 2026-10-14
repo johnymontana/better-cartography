@@ -93,6 +93,9 @@ impl DataLink {
         self.with(|database| database.import_join_snapshot(path, table))
             .map(|_| ())
     }
+    pub(crate) fn uniquely_owned_staging(&self) -> bool {
+        Arc::strong_count(&self.0) == 1
+    }
     pub(crate) fn release_staging_connection(&self) -> Option<Database> {
         self.0
             .database

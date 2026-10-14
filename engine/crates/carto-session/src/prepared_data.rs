@@ -9,11 +9,26 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+pub(crate) fn preparation_failure(
+    error: SessionError,
+    directory: &std::path::Path,
+) -> SessionError {
+    if directory.exists() {
+        SessionError::PrivatePreparation {
+            message: error.to_string(),
+            recovery_directory: directory.to_path_buf(),
+        }
+    } else {
+        error
+    }
+}
+
 pub(crate) struct PreparedDataPublication {
     pub(crate) database: Database,
     pub(crate) link: DataLink,
     linked: Database,
     published: Arc<AtomicBool>,
+    pub(crate) directory_path: std::path::PathBuf,
 }
 impl Session {
     pub(crate) fn prepare_data_publication(&self) -> Result<PreparedDataPublication, SessionError> {
@@ -24,18 +39,24 @@ impl Session {
                 .tempdir()
                 .map_err(|e| SessionError::Other(format!("Preparing private data: {e}")))?,
         );
+        let directory_path = directory.path().to_path_buf();
         let path = directory.path().join("candidate.duckdb");
-        live.copy_to_file(&path)?;
-        let mut database = Database::open(&path)?;
-        database.retain_directory(directory);
-        let linked = database.try_clone()?;
-        let (link, published) = DataLink::staged(database.try_clone()?, self.data.clone());
-        Ok(PreparedDataPublication {
-            database,
-            link,
-            linked,
-            published,
-        })
+        let recovery = directory_path.clone();
+        let result = (|| {
+            live.copy_to_file(&path)?;
+            let mut database = Database::open(&path)?;
+            database.retain_directory(directory);
+            let linked = database.try_clone()?;
+            let (link, published) = DataLink::staged(database.try_clone()?, self.data.clone());
+            Ok(PreparedDataPublication {
+                database,
+                link,
+                linked,
+                published,
+                directory_path,
+            })
+        })();
+        result.map_err(|error| preparation_failure(error, &recovery))
     }
     /// Private preparers capture this link; the externally visible live DB and
     /// DataLink do not change. No History transaction spans this preparation.
@@ -66,12 +87,13 @@ impl Session {
         label: String,
         operation_id: Option<String>,
         commands: Vec<Box<dyn Command>>,
-    ) -> Result<(), CommandError> {
+    ) -> Result<(), SessionError> {
         let PreparedDataPublication {
             database,
             link,
             linked,
             published,
+            directory_path,
         } = prepared;
         // Commands perform SQL through the sealed candidate link, so holding
         // the main slot here cannot block their apply/revert. No slot acquisition
@@ -114,7 +136,16 @@ impl Session {
                 // snapshots. Never publish uncommitted candidate tables.
                 self.terrain_model_changed();
                 self.scene.invalidate();
-                Err(error)
+                if link.uniquely_owned_staging() {
+                    drop(link.release_staging_connection());
+                    if directory_path.exists() {
+                        return Err(SessionError::PrivatePreparation {
+                            message: error.to_string(),
+                            recovery_directory: directory_path,
+                        });
+                    }
+                }
+                Err(error.into())
             }
         }
     }
