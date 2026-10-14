@@ -1,5 +1,5 @@
 //! Deterministic sampling in absolute source pixel-corner coordinates.
-use crate::{TerrainReadControl, TerrainReadError};
+use crate::{TerrainMemoryReservation, TerrainReadControl, TerrainReadError};
 use carto_core::terrain::FootprintCubicV1;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -103,9 +103,74 @@ fn support(q: f64, width: f64, limit: u32) -> Result<(i64, i64), TerrainReadErro
     Ok((first as i64, last as i64))
 }
 
-/// The callback returns finite decoded metres or semantic missing support.
-/// Transport, cancellation and resource failures must propagate as errors.
-pub fn footprint_cubic_v1(
+/// Reusable physical axis-weight storage for a window of source samples. Its
+/// native/host lease lives as long as the vectors, rather than crossing the host
+/// callback boundary for every processing cell. Numeric support and work caps
+/// are identical to the standalone sampler.
+#[derive(Default)]
+pub struct FootprintCubicSampler {
+    scratch: Option<WeightScratch>,
+}
+struct WeightScratch {
+    xs: Vec<f64>,
+    ys: Vec<f64>,
+    control: TerrainReadControl,
+    // Fields drop in declaration order: physical buffers precede accounting.
+    _memory: TerrainMemoryReservation,
+    _extra: Option<TerrainMemoryReservation>,
+}
+impl FootprintCubicSampler {
+    fn weights(
+        &mut self,
+        nx: usize,
+        ny: usize,
+        control: &TerrainReadControl,
+    ) -> Result<&mut WeightScratch, TerrainReadError> {
+        if self.scratch.as_ref().is_none_or(|scratch| {
+            !scratch.control.same_resource_owner(control)
+                || scratch.xs.capacity() < nx
+                || scratch.ys.capacity() < ny
+        }) {
+            // Previous weights are dead before this sample; release their
+            // physical storage before admitting a larger replacement.
+            self.scratch = None;
+            let bytes = ((nx + ny) * size_of::<f64>()) as u64;
+            let memory = control.reserve_bytes(bytes)?;
+            let xs = crate::provider::buffer(nx)?;
+            let ys = crate::provider::buffer(ny)?;
+            let actual = ((xs.capacity() + ys.capacity()) * size_of::<f64>()) as u64;
+            let extra = (actual > bytes)
+                .then(|| control.reserve_bytes(actual - bytes))
+                .transpose()?;
+            self.scratch = Some(WeightScratch {
+                xs,
+                ys,
+                control: control.clone(),
+                _memory: memory,
+                _extra: extra,
+            });
+        }
+        let scratch = self.scratch.as_mut().expect("weights admitted");
+        scratch.xs.clear();
+        scratch.ys.clear();
+        Ok(scratch)
+    }
+
+    /// The callback returns finite decoded metres or semantic missing support.
+    /// Transport, cancellation and resource failures propagate as errors.
+    pub fn sample(
+        &mut self,
+        footprint: &MappedFootprint,
+        policy: &FootprintCubicV1,
+        control: &TerrainReadControl,
+        read: impl FnMut(i64, i64) -> Result<Option<f64>, TerrainReadError>,
+    ) -> Result<Option<f32>, TerrainReadError> {
+        sample_with_scratch(self, footprint, policy, control, read)
+    }
+}
+
+fn sample_with_scratch(
+    sampler: &mut FootprintCubicSampler,
     footprint: &MappedFootprint,
     policy: &FootprintCubicV1,
     control: &TerrainReadControl,
@@ -138,9 +203,8 @@ pub fn footprint_cubic_v1(
         }
         _ => {}
     }
-    let _weights = control.reserve_bytes((nx + ny) * size_of::<f64>() as u64)?;
-    let mut xs = crate::provider::buffer(nx as usize)?;
-    let mut ys = crate::provider::buffer(ny as usize)?;
+    let scratch = sampler.weights(nx as usize, ny as usize, control)?;
+    let (xs, ys) = (&mut scratch.xs, &mut scratch.ys);
     for x in x0..=x1 {
         if (x - x0) % 4096 == 0 {
             control.check_cancelled()?;
@@ -192,4 +256,15 @@ pub fn footprint_cubic_v1(
         ));
     }
     Ok(Some(value))
+}
+
+/// Sample once. Callers traversing a source window should retain a sampler to
+/// reuse its guarded scratch; this adapter retains existing standalone behavior.
+pub fn footprint_cubic_v1(
+    footprint: &MappedFootprint,
+    policy: &FootprintCubicV1,
+    control: &TerrainReadControl,
+    read: impl FnMut(i64, i64) -> Result<Option<f64>, TerrainReadError>,
+) -> Result<Option<f32>, TerrainReadError> {
+    FootprintCubicSampler::default().sample(footprint, policy, control, read)
 }

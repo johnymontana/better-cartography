@@ -183,3 +183,147 @@ fn notifier_uses_weak_bounded_listeners_and_calls_outside_native_mutex() {
     notifier.notify();
     assert_eq!(host.used.load(Ordering::Acquire), 0);
 }
+
+#[test]
+fn source_window_sampling_reuses_physical_scratch_without_per_cell_host_wakes() {
+    use crate::sampling::{FootprintCubicSampler, MappedFootprint, footprint_cubic_v1};
+    use carto_core::terrain::FootprintCubicV1;
+    let host = Arc::new(Host::default());
+    let budget = budget(&host);
+    let control = budget.control();
+    let policy = FootprintCubicV1 {
+        max_axis_samples: 256,
+        max_contributors: 65_536,
+        max_stencil_residual_px: 0.01,
+    };
+    let footprint = MappedFootprint {
+        center: [8.5, 9.5],
+        corners: [[8., 9.], [9., 9.], [9., 10.], [8., 10.]],
+        edge_midpoints: [[8.5, 9.], [9., 9.5], [8.5, 10.], [8., 9.5]],
+    };
+    let sample = |x: i64, y: i64| Ok(Some(x as f64 + 2. * y as f64));
+    let expected = footprint_cubic_v1(&footprint, &policy, &control, sample).unwrap();
+    assert_eq!(budget.used_bytes(), 0);
+    host.requests.lock().unwrap().clear();
+    let mut sampler = FootprintCubicSampler::default();
+    for _ in 0..128 * 128 {
+        assert_eq!(
+            sampler
+                .sample(&footprint, &policy, &control, sample)
+                .unwrap(),
+            expected
+        );
+    }
+    assert_eq!(
+        host.requests.lock().unwrap().len(),
+        1,
+        "one guarded allocation, not 16,384 callback pairs"
+    );
+    assert_eq!(budget.used_bytes(), 48);
+    assert_eq!(host.used.load(Ordering::Acquire), 48);
+    control.cancel();
+    assert_eq!(
+        sampler.sample(&footprint, &policy, &control, sample),
+        Err(TerrainReadError::Cancelled)
+    );
+    assert_eq!(
+        host.used.load(Ordering::Acquire),
+        48,
+        "logical cancellation cannot drop live scratch accounting"
+    );
+    drop(sampler);
+    assert_eq!(budget.used_bytes(), 0);
+    assert_eq!(host.used.load(Ordering::Acquire), 0);
+}
+
+#[test]
+fn larger_sampling_support_retains_limits_and_releases_dead_scratch_before_admission() {
+    use crate::sampling::{FootprintCubicSampler, MappedFootprint};
+    use carto_core::terrain::FootprintCubicV1;
+    let host = Arc::new(Host::default());
+    let budget = budget(&host);
+    let control = budget.control();
+    let mut sampler = FootprintCubicSampler::default();
+    let policy = FootprintCubicV1 {
+        max_axis_samples: 256,
+        max_contributors: 65_536,
+        max_stencil_residual_px: 0.01,
+    };
+    let mut footprint = MappedFootprint {
+        center: [8.5, 9.5],
+        corners: [[8., 9.], [9., 9.], [9., 10.], [8., 10.]],
+        edge_midpoints: [[8.5, 9.], [9., 9.5], [8.5, 10.], [8., 9.5]],
+    };
+    sampler
+        .sample(&footprint, &policy, &control, |_, _| Ok(Some(3.)))
+        .unwrap();
+    footprint.corners = [[7.5, 8.5], [9.5, 8.5], [9.5, 10.5], [7.5, 10.5]];
+    footprint.edge_midpoints = [[8.5, 8.5], [9.5, 9.5], [8.5, 10.5], [7.5, 9.5]];
+    assert!(matches!(
+        sampler.sample(&footprint, &policy, &control, |_, _| Ok(Some(3.))),
+        Err(TerrainReadError::BudgetExceeded {
+            requested: 112,
+            available: 100
+        })
+    ));
+    assert_eq!(budget.used_bytes(), 0);
+    assert_eq!(host.used.load(Ordering::Acquire), 0);
+    assert_eq!(
+        host.requests.lock().unwrap().len(),
+        1,
+        "the native bound still rejects before host allocation"
+    );
+}
+
+#[test]
+fn reusable_sampling_scratch_cannot_borrow_a_previous_job_or_native_scope() {
+    use crate::sampling::{FootprintCubicSampler, MappedFootprint};
+    use carto_core::terrain::FootprintCubicV1;
+    let host = Arc::new(Host::default());
+    let budget = budget(&host);
+    let control = budget.control();
+    let same_job_new_scope = control.with_resource_context(NativeResourceContext::preview());
+    let other_job = budget.control();
+    let footprint = MappedFootprint {
+        center: [8.5, 9.5],
+        corners: [[8., 9.], [9., 9.], [9., 10.], [8., 10.]],
+        edge_midpoints: [[8.5, 9.], [9., 9.5], [8.5, 10.], [8., 9.5]],
+    };
+    let mut sampler = FootprintCubicSampler::default();
+    for control in [&control, &same_job_new_scope, &other_job] {
+        assert_eq!(
+            sampler
+                .sample(
+                    &footprint,
+                    &FootprintCubicV1 {
+                        max_axis_samples: 256,
+                        max_contributors: 65_536,
+                        max_stencil_residual_px: 0.01
+                    },
+                    control,
+                    |_, _| Ok(Some(3.))
+                )
+                .unwrap(),
+            Some(3.)
+        );
+        assert_eq!(
+            budget.used_bytes(),
+            48,
+            "replace the dead previous owner's guard before admission"
+        );
+    }
+    let requests = host.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert_ne!(
+        requests[0].context.scope_id(),
+        requests[1].context.scope_id()
+    );
+    assert_ne!(
+        requests[1].context.scope_id(),
+        requests[2].context.scope_id()
+    );
+    drop(requests);
+    drop(sampler);
+    assert_eq!(budget.used_bytes(), 0);
+    assert_eq!(host.used.load(Ordering::Acquire), 0);
+}

@@ -78,6 +78,10 @@ for name in Relief Lakes Rivers Towns; do
   case $name in Relief) index=0 ;; Lakes) index=1 ;; Rivers) index=2 ;; Towns) index=3 ;; esac
   step layer move "$PKG" "$(layer_id "$name")" --index "$index"
 done
+# Store the same padded data view as native Zoom to Fit, so opening this package
+# does not inherit the blank document's world-sized extent in its UTM CRS.
+step capability invoke "$PKG" view.extent.set_to_data
+echo "$LAST" > "$OUT/view-fit.json"
 step layers "$PKG"
 echo "$LAST" > "$OUT/layers.txt"
 # 5. Export every layer's extent (Zoom to All): PNG (72 dpi, CPU raster path
@@ -122,6 +126,8 @@ receipt = {
     "observed_grid": {"crs": grid["crs"], "origin": grid["origin"],
                       "resolution_m": grid["resolution_m"],
                       "width": grid["width"], "height": grid["height"]},
+    "stored_view": json.loads((pkg / "project.json").read_text())["view"],
+    "view_fit_outcome": json.loads((out / "view-fit.json").read_text()),
     "layers": (out / "layers.txt").read_text().splitlines(),
     "outputs": {name: {"bytes": (out / name).stat().st_size, "sha256": sha(out / name)}
                 for name in ("tetons-relief.png", "tetons-relief.svg")},

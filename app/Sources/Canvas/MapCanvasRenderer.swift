@@ -45,6 +45,7 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
     private var resizing = false
     private var resizeSettle: Task<Void, Never>?
     private var capacityWatch: Task<Void, Never>?
+    private var resourceRecovery = CanvasResourceRecovery()
     /// How long the size must stay put before the scene is rebuilt for it.
     private static let resizeSettleDelay = Duration.milliseconds(150)
 
@@ -85,21 +86,24 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
             for await _ in capacityChanges {
                 guard !Task.isCancelled else { break }
                 guard let self, let view else { continue }
-                guard let refusal = self.engine.lastNativeResourceRefusal() else {
-                    self.onResourceStatus?(nil)
-                    continue
-                }
-                // A newer frame/session invalidates the receipt in Rust. Ignore
-                // this failed frame's own cleanup and older coalesced wakes.
-                if AgentResources.coordinator.nativeCapacityEpoch(scopeId: refusal.scopeId) > refusal.capacityEpoch {
-                    view.needsDisplay = true
-                }
+                // Unblocked canvases do not cross FFI for every native scratch
+                // release. A recorded failure still revalidates the receipt in
+                // Rust before treating an external recovery as useful.
+                let wasBlocked = self.resourceRecovery.refusal != nil
+                if self.resourceRecovery.shouldRetry(
+                    currentReceipt: { self.engine.lastNativeResourceRefusal() },
+                    capacityEpoch: { AgentResources.coordinator.nativeCapacityEpoch(scopeId: $0) }
+                ) { view.needsDisplay = true }
+                if wasBlocked && self.resourceRecovery.refusal == nil { self.onResourceStatus?(nil) }
             }
         }
     }
 
     func clearSupersededResourceStatus() {
-        if engine.lastNativeResourceRefusal() == nil { onResourceStatus?(nil) }
+        if engine.lastNativeResourceRefusal() == nil {
+            resourceRecovery.record(nil)
+            onResourceStatus?(nil)
+        }
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
@@ -155,12 +159,15 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
                 extent: extent, frame: live || resizing ? .live : .settled)
             #endif
             lastError = nil
+            resourceRecovery.record(nil)
             onResourceStatus?(nil)
         } catch {
             #if CANVAS_METRICS
             qualification.failed("engine_render")
             #endif
-            onResourceStatus?(engine.lastNativeResourceRefusal())
+            let refusal = engine.lastNativeResourceRefusal()
+            resourceRecovery.record(refusal)
+            onResourceStatus?(refusal)
             // Keep the previous frame on screen; report each new failure once.
             let message = String(describing: error)
             if message != lastError {
@@ -295,3 +302,19 @@ final class CanvasFrameStats {
     }
 }
 #endif
+
+/// Canvas presentation state, not resource policy. Keep native epoch/receipt
+/// authority in the engine/coordinator and do no work for an unblocked canvas.
+struct CanvasResourceRecovery {
+    private(set) var refusal: NativeResourceRefusalReceipt?
+    mutating func record(_ receipt: NativeResourceRefusalReceipt?) { refusal = receipt }
+    mutating func shouldRetry(
+        currentReceipt: () -> NativeResourceRefusalReceipt?,
+        capacityEpoch: (UInt64) -> UInt64
+    ) -> Bool {
+        guard refusal != nil else { return false }
+        guard let current = currentReceipt() else { refusal = nil; return false }
+        refusal = current
+        return capacityEpoch(current.scopeId) > current.capacityEpoch
+    }
+}

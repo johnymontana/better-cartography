@@ -767,3 +767,107 @@ fn rotated_nonsquare_source_affine_preserves_an_independent_world_coordinate_pla
         }
     }
 }
+
+#[test]
+fn real_native_source_window_does_not_issue_per_cell_host_scratch_callbacks() {
+    use carto_terrain::{
+        NativeResourceAdmission, NativeResourceGrant, NativeResourceRequest, TerrainMemoryBudget,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    };
+    #[derive(Default)]
+    struct Host {
+        calls: AtomicU64,
+        used: Arc<AtomicU64>,
+    }
+    #[derive(Debug)]
+    struct Grant {
+        used: Arc<AtomicU64>,
+        bytes: u64,
+    }
+    impl NativeResourceGrant for Grant {}
+    impl Drop for Grant {
+        fn drop(&mut self) {
+            self.used.fetch_sub(self.bytes, Ordering::AcqRel);
+        }
+    }
+    impl NativeResourceAdmission for Host {
+        fn reserve(
+            &self,
+            request: NativeResourceRequest,
+        ) -> Result<Arc<dyn NativeResourceGrant>, TerrainReadError> {
+            self.calls.fetch_add(1, Ordering::AcqRel);
+            self.used.fetch_add(request.bytes, Ordering::AcqRel);
+            Ok(Arc::new(Grant {
+                used: self.used.clone(),
+                bytes: request.bytes,
+            }))
+        }
+        fn capacity_epoch(&self, _: u64) -> u64 {
+            0
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("host-callback-plane.tif");
+    write_raster(
+        &path,
+        64,
+        64,
+        (0..64 * 64)
+            .map(|i| -100. + 0.5 * (i % 64) as f32 - 0.25 * (i / 64) as f32)
+            .collect(),
+        None,
+    );
+    let host = Arc::new(Host::default());
+    let budget = TerrainMemoryBudget::new(16 << 20, 64 << 20).unwrap();
+    budget.install_resources(host.clone()).unwrap();
+    let control = budget.control();
+    let prepared = prepare_elevation_sources(
+        &prepare(&[&path], 64, 64),
+        &TerrainResolver::default(),
+        &control,
+    )
+    .unwrap();
+    let mut provider = NativeElevationProvider::open(&prepared, &control).unwrap();
+    let before = host.calls.load(Ordering::Acquire);
+    let tile = provider
+        .read(
+            GridWindow {
+                x: 4,
+                y: 4,
+                width: 32,
+                height: 32,
+            },
+            &control,
+        )
+        .unwrap();
+    let callbacks = host.calls.load(Ordering::Acquire) - before;
+    println!("1,024 real native samples issued {callbacks} window/cache host callbacks");
+    assert!(
+        callbacks <= 32,
+        "1,024 real native source samples must use bounded window/cache callbacks, observed {callbacks}"
+    );
+    for y in 0..32 {
+        for x in 0..32 {
+            let index = y * 32 + x;
+            assert!(tile.valid[index] && !tile.filled[index]);
+            assert_eq!(
+                heights(&tile)[index],
+                -100. + 0.5 * (x + 4) as f32 - 0.25 * (y + 4) as f32
+            );
+        }
+    }
+    assert_eq!(host.used.load(Ordering::Acquire), control.used_bytes());
+    control.cancel();
+    assert!(
+        host.used.load(Ordering::Acquire) > 0,
+        "physical output/cache owners survive logical cancellation"
+    );
+    drop(tile);
+    drop(provider);
+    drop(prepared);
+    assert_eq!(host.used.load(Ordering::Acquire), 0);
+    assert_eq!(control.used_bytes(), 0);
+}

@@ -126,13 +126,15 @@ and needs no external finishing:
    obstacle) and the Pilgrim Creek label, so it is pinned east of its point (with
    the engine's leader). The feature id is looked up with `carto table --filter`.
 8. `carto layer move` × 4 for the drawing order Relief, Lakes, Rivers, Towns
-9. `carto export T.bcarto -o tetons-relief.png --extent all --width 800 --height 1000`
+9. `carto capability invoke T.bcarto view.extent.set_to_data`: store the native
+   Zoom to Fit view so opening the package frames its data in EPSG:26912.
+10. `carto export T.bcarto -o tetons-relief.png --extent all --width 800 --height 1000`
    and the same with `-o tetons-relief.svg --illustrator`
 
 Layer ids are read from `carto layers` (field 2 is the name, the last field the
 id, as in `ci.yml`). The recipe writes `receipt.json` next to its outputs: argv
 (paths as `$REPO`/`$OUT`), exit codes and wall times per step, the binary SHA-256,
-actual chip/Metal device names, the observed processing grid, output checksums,
+actual chip/Metal device names, the stored view and fit outcome, observed processing grid, output checksums,
 label warnings and shared export timings. `CARTO_BUILD_COMMIT` and
 `CARTO_BUILD_TREE` explicitly identify an externally built binary from its build
 receipt; when omitted these fields are null. The recipe checkout commit and
