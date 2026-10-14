@@ -68,14 +68,21 @@ public final class SystemMemoryPressureSource: MemoryPressureSource {
     private let level: Mutex<MemoryPressureLevel>
     private let broadcaster = Broadcaster<MemoryPressureLevel>()
     /// Activated in init, cancelled in deinit.
-    private let source: any DispatchSourceMemoryPressure
+    private let source: (any DispatchSourceMemoryPressure)?
 
-    public init(queue: DispatchQueue = DispatchQueue(label: "com.bettercartography.memory-pressure"),
-                kernelPressure: @escaping KernelPressureReader = SystemMemoryPressureSource.readKernelPressure) {
+    public convenience init(queue: DispatchQueue = DispatchQueue(label: "com.bettercartography.memory-pressure"),
+                            kernelPressure: @escaping KernelPressureReader = SystemMemoryPressureSource.readKernelPressure) {
+        self.init(queue: queue, kernelPressure: kernelPressure, monitorChanges: true)
+    }
+
+    /// Seed-only tests do not subscribe to actual pressure events on their host.
+    init(queue: DispatchQueue = DispatchQueue(label: "com.bettercartography.memory-pressure"),
+         kernelPressure: @escaping KernelPressureReader, monitorChanges: Bool) {
         level = Mutex(Self.level(ofKernelPressure: kernelPressure()))
+        guard monitorChanges else { source = nil; return }
         source = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: queue)
-        source.setEventHandler { [weak self] in
-            guard let self else { return }
+        source?.setEventHandler { [weak self] in
+            guard let self, let source = self.source else { return }
             let next = Self.level(of: source.data)
             let changed = level.withLock { current -> Bool in
                 guard current != next else { return false }
@@ -84,11 +91,11 @@ public final class SystemMemoryPressureSource: MemoryPressureSource {
             }
             if changed { broadcaster.send(next) }
         }
-        source.activate()
+        source?.activate()
     }
 
     deinit {
-        source.cancel()
+        source?.cancel()
         broadcaster.finish()
     }
 

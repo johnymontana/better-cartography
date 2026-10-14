@@ -10477,8 +10477,9 @@ pub mod style_patch;
 
 mod jobs;
 pub use jobs::{
-    Admission, JobAdmission, JobEvent, JobHandle, JobId, JobKind, JobObserver, JobOutput,
-    JobProgress, JobRecord, JobRegistry, JobRequest, JobSpec, JobState, JobTicket, Started,
+    Admission, JobAdmission, JobAdmissionEntry, JobAdmissionIdentity, JobAdmissionSnapshot,
+    JobEvent, JobHandle, JobId, JobKind, JobObserver, JobOutput, JobProgress, JobRecord,
+    JobRegistry, JobRequest, JobSpec, JobState, JobTicket, Started,
 };
 
 mod job_journal;

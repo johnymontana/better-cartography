@@ -170,6 +170,9 @@ struct ResourceCoordinatorAdmissionTests {
         }
         #expect(await Coordination.eventually { await coordinator.snapshot().heldJobIDs == ["gone", "next"] })
         engine.markNotHeld("gone")
+        engine.setAdmissionSnapshot(JobAdmissionSnapshot(registryId: "test-registry", sequence: 5, closed: false,
+            jobs: [JobAdmissionEntry(job: Coordination.job("gone", state: .cancelled), held: false),
+                   JobAdmissionEntry(job: Coordination.job("next", state: .queued), held: true)]))
         observer.jobChanged(event: JobEvent(sequence: 4, job: Coordination.job("run", state: .completed, label: "Export run.png")))
         #expect(await Coordination.eventually { engine.released == ["next"] })
         bridge.detach()

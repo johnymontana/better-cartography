@@ -318,6 +318,10 @@ impl Engine {
 /// observer and cancels them with `Engine.cancel_job`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct JobAdmissionRequest {
+    /// Exact registration identity allocated before this callback. It must be
+    /// matched with a snapshot of the same registry, not request metadata.
+    pub registry_id: String,
+    pub job_id: String,
     pub kind: JobKind,
     pub operation_id: Option<String>,
     pub idempotency_key: Option<String>,
@@ -327,9 +331,11 @@ pub struct JobAdmissionRequest {
     pub inline: bool,
 }
 
-impl From<&core::JobSpec> for JobAdmissionRequest {
-    fn from(spec: &core::JobSpec) -> Self {
+impl From<(&core::JobSpec, &core::JobAdmissionIdentity)> for JobAdmissionRequest {
+    fn from((spec, identity): (&core::JobSpec, &core::JobAdmissionIdentity)) -> Self {
         JobAdmissionRequest {
+            registry_id: identity.registry_id.clone(),
+            job_id: identity.job_id.as_str().into(),
             kind: spec.kind.into(),
             operation_id: spec.operation_id.map(str::to_string),
             idempotency_key: spec.request.idempotency_key.clone(),
@@ -378,10 +384,56 @@ pub trait JobAdmission: Send + Sync {
 struct AdmissionRelay(Arc<dyn JobAdmission>);
 
 impl core::JobAdmission for AdmissionRelay {
-    fn admit(&self, spec: &core::JobSpec, live: &[core::JobRecord]) -> core::Admission {
+    fn admit(
+        &self,
+        spec: &core::JobSpec,
+        live: &[core::JobRecord],
+        identity: &core::JobAdmissionIdentity,
+    ) -> core::Admission {
         self.0
-            .admit(spec.into(), live.iter().cloned().map(Into::into).collect())
+            .admit(
+                (spec, identity).into(),
+                live.iter().cloned().map(Into::into).collect(),
+            )
             .into()
+    }
+}
+
+/// Host admission reconciliation, read coherently from one own registry.
+/// This record contains no foreign journal records and does not reconcile
+/// terrain-controller status. `registry_id` must match the pending request;
+/// a replaced registry cannot prove that an old request is absent.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct JobAdmissionSnapshot {
+    pub registry_id: String,
+    /// Latest event sequence. Releasing a hold changes `held` without an
+    /// event, so consumers must also revalidate their local mutation epoch.
+    pub sequence: u64,
+    pub closed: bool,
+    pub jobs: Vec<JobAdmissionEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct JobAdmissionEntry {
+    pub job: JobRecord,
+    pub held: bool,
+}
+
+impl From<core::JobAdmissionSnapshot> for JobAdmissionSnapshot {
+    fn from(snapshot: core::JobAdmissionSnapshot) -> Self {
+        JobAdmissionSnapshot {
+            registry_id: snapshot.registry_id,
+            sequence: snapshot.sequence,
+            closed: snapshot.closed,
+            jobs: snapshot
+                .jobs
+                .into_iter()
+                .map(|entry| JobAdmissionEntry {
+                    job: entry.job.into(),
+                    held: entry.held,
+                })
+                .collect(),
+        }
     }
 }
 
@@ -393,6 +445,13 @@ pub(crate) fn admission_relay(
 
 #[uniffi::export]
 impl Engine {
+    /// Host-only, registry-only admission reconciliation. No engine lock,
+    /// journal IO or observer delivery is involved. Call outside bridge locks:
+    /// the registry lock may wait for an in-progress admission callback.
+    pub fn job_admission_snapshot(&self) -> JobAdmissionSnapshot {
+        self.job_registry().admission_snapshot().into()
+    }
+
     /// `None` admits every job. Kept across sessions like
     /// `set_job_observer`: open, new and revert install it on the new
     /// session's registry. Mirrored terrain renders never pass through it.

@@ -115,6 +115,10 @@ fn ffi_exports() -> BTreeSet<String> {
 /// reason; every other export needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Engine.job_admission_snapshot",
+        "#592 host-only own-registry admission reconciliation, off the engine lock; never a model tool",
+    ),
+    (
         "initialize_bundled_runtime",
         "app start-up plumbing: points PROJ/GDAL at the bundle's resources once, from main.swift",
     ),
