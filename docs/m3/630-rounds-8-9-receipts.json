@@ -1,0 +1,81 @@
+{
+  "round8": {
+    "base": "8cc37c12fd375c3cad6018155f12b084abcf8121",
+    "tested_merge": "56b9a1d173a03439b2fd954f729d22885d9363ed",
+    "tree": "46ba925f5d27765d3d0435be83c165144cdf9842",
+    "command": "CARTO_REQUIRE_GPU=1 scripts/local-ci.sh 594 600 601 622 621",
+    "engine_tests_passed": 1621,
+    "engine_existing_skipped": 6,
+    "app_tests_passed": 156,
+    "agent_tests_passed": 290,
+    "supplemental_scene_base": "8cc37c12fd375c3cad6018155f12b084abcf8121",
+    "supplemental_scene_command": "scripts/bench-scene-ab.sh 8cc37c12fd375c3cad6018155f12b084abcf8121",
+    "scene_interleaved_deltas_percent": [
+      0.3,
+      -0.2,
+      1.5,
+      0.2
+    ],
+    "merges": [
+      {
+        "pr": 594,
+        "head": "21c6fdc23af4722a38c19430d2872d283a5bc9b4",
+        "merge": "cba8139a7f15a2d242722673bd158716151f67ed"
+      },
+      {
+        "pr": 600,
+        "head": "068c3cc583b90a8ec5d165dba8b166b9cbb6da78",
+        "merge": "47f95f833c7e18f096c51632b54360a83f659fc5"
+      },
+      {
+        "pr": 601,
+        "head": "f19b3d1f44a6fe9a360e3fda4ac13b50b9db44e0",
+        "merge": "3872eea8360c52b0e40d5bb343a264ced46824d1"
+      },
+      {
+        "pr": 622,
+        "head": "d4327b66dd1f7eaeead9173ab7cf2c7c949d4eec",
+        "merge": "82df37caf29d3a5486dc81ee39f7c46a2e698960"
+      },
+      {
+        "pr": 621,
+        "head": "abf174ec73818fdadf58ff5f48509911fc357a19",
+        "merge": "3dfa909e74413950a2ce6951e8c5a1487b6404bb"
+      }
+    ]
+  },
+  "round9": {
+    "tested_merge": "b4d573b46a79760b89337c9f47eb61064f58ba59",
+    "base": "3dfa909e74413950a2ce6951e8c5a1487b6404bb",
+    "tree": "35f5cf64c0763728a0b7f2ca664713fc02a51a7f",
+    "merges": [
+      {
+        "pr": 598,
+        "head": "e48a718d6ee205b06928d7c111dd2e4db64f4557",
+        "merge": "317ae2ea6dd5c5e9610650408f7c8499a2f6468d"
+      },
+      {
+        "pr": 597,
+        "head": "77c263e41d2001d7232e03c4191a9b2d45558c52",
+        "merge": "5dca71675498db422dd994c3d99fceedae5cd917"
+      },
+      {
+        "pr": 624,
+        "head": "298569fe2d93fc26c0c0acd206c6aa7a5b91b694",
+        "merge": "0c50f64a8350d018b94da6f08d0e795d74b2b901"
+      }
+    ],
+    "command": "CARTO_REQUIRE_GPU=1 scripts/local-ci.sh 598 597 624",
+    "engine_tests_passed": 1690,
+    "engine_existing_skipped": 6,
+    "app_tests_passed": 156,
+    "agent_tests_passed": 290,
+    "scene_base": "3dfa909e74413950a2ce6951e8c5a1487b6404bb",
+    "scene_interleaved_deltas_percent": [
+      0.3,
+      -0.1,
+      -1.7,
+      0.3
+    ]
+  }
+}

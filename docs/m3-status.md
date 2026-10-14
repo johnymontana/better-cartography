@@ -1,6 +1,6 @@
 # M3 Agent v1 — execution and evidence
 
-Current correction/owner-ruling checkpoint: [2026-10-14 takeover](#rounds-57-and-codex-takeover--2026-10-14-620).
+Current correction/owner-ruling checkpoint: [rounds 8–9 close-out](#rounds-89-close-out--2026-10-14-630).
 
 **Skeleton created 2026-10-13 by [#321](https://github.com/johnymontana/better-cartography/issues/321); rounds 2–4 recorded 2026-10-14; acceptance open.**
 [#50](https://github.com/johnymontana/better-cartography/issues/50) is the M3 execution and
@@ -572,3 +572,71 @@ A's identity remained unchanged. The Models window reported local profiles and
 missing assets honestly; the known Apple-model selection defect remains #596.
 Only copy identity paths are covered here. Full #496/#324 matrices, conversation
 privacy controls and accepted-build repetitions remain owed.
+
+
+## Rounds 8–9 close-out — 2026-10-14 (#630)
+
+This entry supersedes prior rows still showing the handover PRs as unmerged.
+Main `0c50f64a8350d018b94da6f08d0e795d74b2b901` is clean and its tree
+`35f5cf64c0763728a0b7f2ca664713fc02a51a7f` equals the exact local CI train tree.
+[Full heads, bases, ordered merges and receipts](m3/630-rounds-8-9-receipts.json)
+record both rounds.
+
+| Round | PRs in merge order | Tested merge / base / final tree |
+|---|---|---|
+| 8 | #594, #600, #601, #622, #621 | `56b9a1d1` / `8cc37c12` / `46ba925f5d27765d3d0435be83c165144cdf9842` |
+| 9 | #598, #597, #624 | `b4d573b4` / `3dfa909e` / `35f5cf64c0763728a0b7f2ca664713fc02a51a7f` |
+
+Round 8 passed 1,621 GPU-required engine tests and 156 app + 290 CartoAgent
+checks. #619's missing `recipe` fallback pin was corrected in #622 with fresh
+Swift/Xcode reproduction and structural manifest identity coverage. #545 was
+closed by hand after #594 merged; #606's retained eval follow-up stays open.
+Terrain adapters #601 and metrics #600 landed. #328 stays open for #610.
+
+The round 8 workflow initially skipped the scene comparison because its train's
+last parent was documentation-only. Before any merge, a separate exclusive
+interleaved A/B check ran against the original main `8cc37c12` on the same tested
+head; all four comparisons passed (+0.3%, −0.2%, +1.5%, +0.2%, limit +10%).
+#623/#624 then fixed the runner/workflow to use the original main for the full
+train. A real two-PR Git regression and negative control cover the previous skip.
+No incomplete scene gate was accepted as CI evidence.
+
+Round 9 passed 1,690 GPU-required engine tests, six existing skips plus doctests,
+156 app and 290 CartoAgent tests, formatting, strict Clippy, schemas, infrastructure
+checks, budgets and CLI renders/exports. Its corrected whole-train scene check
+used original main `3dfa909e` and passed all four comparisons (+0.3%, −0.1%,
+−1.7%, +0.3%). Both jobs ran and published an immutable snapshot after success.
+
+Style/label adapters #598 now preserve nested validation paths; data adapters
+#597 preserve the public `/columns` join target and exact scoped compensation,
+including canonical destination columns and stable pinned-name order through
+Undo. Mixed terrain/style/label/data regressions preserve the shared preparers
+and inverse behavior. #327 stays open for #602/#603/#613/#614; #505 stays open
+for #605. #326 implementation is split into #628 shared engine adapters and
+#629 trusted native adapters; the parent remains open until both pass.
+
+Current manifest: **211 operations: 126 implemented, 56 pending-adapter,
+22 host-only, 7 unavailable**. Counts report dispatch coverage, not native/model
+qualification or completion of parent issues.
+
+### Approved work and qualification still in flight
+
+- #556 exact trusted-user/context leases are reviewed in PR #625; production
+  host call sites remain #329/#331. Model provenance still does not self-authorize.
+- #595 snapshot column-set compensation is reviewed in PR #626, including
+  distinct rows, nulls, Unicode, manual edits, eviction, Save As and Undo/Redo.
+- #576's real Hugging Face cancellation and new-process SIGKILL resume both
+  passed on Apple M3 Max, 64 GiB, macOS 27.0.1. PR #627 preserves byte ranges,
+  timings, source/build hashes and catalog SHA-256. Its exact merge gate and
+  #42/#541 task close-out still follow. The expected killed runner is not a
+  passing test; both completed resume invocations are passing tests.
+- Terrain/preview scheduling is approved M3 scope under #325; observe-only
+  mirroring is insufficient. Thermal #562 and admission ordering #592 remain
+  implementation work. #329 runner integration proceeds in parallel.
+
+**Actual 16 GB Apple Silicon qualification remains UNMET:** the owner has no
+such machine and explicitly directed all other work to continue. A forced
+16 GB resource profile on this 64 GiB Mac is policy testing, not qualification.
+#509 measurements, #511 three real ≥95% corpus runs, #510 critical suites,
+#46 cartographer review, #47 visual collaboration, accepted-build native
+click-through matrices and owner #50 acceptance remain open.

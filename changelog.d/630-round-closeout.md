@@ -1,0 +1,1 @@
+- Record exact M3 rounds 8–9 merge receipts, capability coverage and retained native/hardware acceptance gates (#630).
