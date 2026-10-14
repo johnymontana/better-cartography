@@ -12,6 +12,11 @@ Keep a Changelog; versions follow semantic versioning once 1.0 ships.
   manifest complete" fail when a Session method, FFI export, CLI subcommand, menu
   action, sheet or inspector has no row. ADR 0012 fixes the registry, revision, outcome, effect and job
   contracts for M3; `docs/m3-status.md` starts the M3 evidence record (#321).
+- Add `tetons-fixture-pack@1`, the M3 Tetons end-to-end fixture pack: a pinned
+  USGS 3DEP DEM window fetched on request, committed GNIS towns and NHD
+  rivers/lakes subsets with recorded derivation checksums, a licence record, a
+  CLI-only recipe that renders the labelled Swiss-style relief map, and its
+  golden, compared from both the CLI and the session (#500).
 
 - Draw terrain relief through the shared canvas layer stack, with bounded background
   work, compatible Preview/Final continuity, explicit fallback/error status, and

@@ -1,0 +1,36 @@
+{
+  "rules": [
+    {
+      "name": "default",
+      "symbol": {
+        "layers": [
+          {
+            "type": "stroke",
+            "color": "#3f7fbf",
+            "width": 0.8
+          },
+          {
+            "type": "label",
+            "text": {
+              "sql": "name"
+            },
+            "size": 8.0,
+            "color": "#1f4e79",
+            "font": {
+              "weight": 400,
+              "italic": true
+            },
+            "halo": {
+              "color": "#ffffff",
+              "width": 1.0
+            },
+            "placement": {
+              "type": "line",
+              "repeat": null
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
