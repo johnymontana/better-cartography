@@ -1,0 +1,269 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import Foundation
+import FoundationModels
+
+// The five control tools (#502, ADR 0012): present in every phase, never routed away.
+// They are not operations, so they are written by hand; discovery and inspection still
+// read the Rust registry through `capability.registry.list` and `.describe`.
+
+/// The control tools' names, in the order every phase presents them.
+public enum ControlToolName {
+    public static let discover = "discover_capabilities"
+    public static let inspect = "inspect"
+    public static let switchPhase = "switch_phase"
+    public static let askUser = "ask_user"
+    public static let finish = "finish"
+    public static let all = [discover, inspect, switchPhase, askUser, finish]
+}
+
+/// Lists manifest rows as tool lines: `tool_name — summary [state, effect, kind]`.
+public struct DiscoverCapabilitiesTool: Tool, Sendable {
+    public let name = ControlToolName.discover
+    public let description = """
+        List the map tools this app has, optionally of one domain (document, layer, view, projection, data, \
+        table, asset, tile, style, label, terrain, render, export, job, capability, host, model, agent), one \
+        availability state (implemented, pending-adapter, host-only, unavailable) or matching words. Each line \
+        is a tool name, what it does and whether it can run now. Use inspect for a tool's arguments.
+        """
+
+    @Generable
+    public struct Arguments {
+        @Guide(description: "A manifest domain such as layer, style or terrain; omit for every domain")
+        public var domain: String?
+        @Guide(description: "implemented, pending-adapter, host-only or unavailable; omit for every state")
+        public var state: String?
+        @Guide(description: "Words the tool's name or summary must contain; omit to list all")
+        public var query: String?
+    }
+
+    public static let lineLimit = 40
+
+    let invoker: any CapabilityInvoker
+    let turn: TurnContext
+
+    public func call(arguments: Arguments) async throws -> String {
+        list(domain: arguments.domain, state: arguments.state, query: arguments.query)
+    }
+
+    public func list(domain: String?, state: String?, query: String?) -> String {
+        let key = turn.nextKey(operationID: name)
+        var args: [String: JSONValue] = [:]
+        if let domain = domain?.trimmingCharacters(in: .whitespaces).lowercased(), !domain.isEmpty {
+            args["domain"] = .string(domain)
+        }
+        let outcome: Outcome
+        do {
+            outcome = Outcome.decode(try invoker.invoke(operationID: "capability.registry.list",
+                                                        argumentsJSON: JSONValue.object(args).jsonText,
+                                                        expectedRevision: nil, idempotencyKey: key))
+        } catch {
+            outcome = .failed(message: String(describing: error))
+        }
+        guard case .success(_, let result, _) = outcome else {
+            return OutcomeRepresentation(operationID: "capability.registry.list", toolName: name, outcome: outcome).text
+        }
+        guard let manifest = try? CapabilityManifest(json: result.jsonText) else {
+            return "outcome: failed\nmessage: the capability list could not be read"
+        }
+        var rows = manifest.rows
+        if let state = state?.trimmingCharacters(in: .whitespaces).lowercased(), !state.isEmpty {
+            rows = rows.filter { $0.availability.state == state }
+        }
+        let words = (query ?? "").lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count > 1 }
+        if !words.isEmpty {
+            let haystack = { (row: CapabilityRow) in "\(row.id) \(row.toolName) \(row.summary)".lowercased() }
+            let all = rows.filter { row in words.allSatisfy { haystack(row).contains($0) } }
+            if all.isEmpty {
+                let scored = rows.map { row in (row, words.filter { haystack(row).contains($0) }.count) }
+                rows = scored.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }.map(\.0)
+            } else {
+                rows = all
+            }
+        }
+        guard !rows.isEmpty else {
+            return "No tool matches. Domains: \(Self.domainList). Call \(name) with fewer filters."
+        }
+        var lines = rows.prefix(Self.lineLimit).map { row in
+            "\(row.toolName) — \(Self.shorten(row.summary)) [\(row.availabilityText), \(row.effect), \(row.kind)]"
+        }
+        if rows.count > Self.lineLimit {
+            lines.append("… \(rows.count - Self.lineLimit) more; narrow with domain, state or query.")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static let domainList = Set(ToolPhase.allCases.flatMap(\.domains)).sorted().joined(separator: ", ")
+
+    static func shorten(_ s: String, limit: Int = 140) -> String {
+        guard s.count > limit else { return s }
+        return String(s.prefix(limit - 1)) + "…"
+    }
+}
+
+/// One tool's arguments (name, type, unit, required, doc), availability, effect and
+/// prerequisites, from `capability.registry.describe`.
+public struct InspectTool: Tool, Sendable {
+    public let name = ControlToolName.inspect
+    public let description = "Describe one tool: its arguments with types, units and whether each is required, whether it can run now, its effect and prerequisites."
+
+    @Generable
+    public struct Arguments {
+        @Guide(description: "The tool name exactly as discover_capabilities lists it, e.g. layer_tree_list")
+        public var tool_name: String
+    }
+
+    let invoker: any CapabilityInvoker
+    let manifest: CapabilityManifest
+    let turn: TurnContext
+
+    public func call(arguments: Arguments) async throws -> String {
+        inspect(toolName: arguments.tool_name)
+    }
+
+    public func inspect(toolName: String) -> String {
+        let key = turn.nextKey(operationID: name)
+        let trimmed = toolName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if ControlToolName.all.contains(trimmed) {
+            return "\(trimmed) is a control tool; its arguments are in its own description."
+        }
+        guard let id = manifest.operationID(forTool: trimmed) ?? manifest.row(id: trimmed)?.id else {
+            return "No tool is named \(trimmed). Call \(ControlToolName.discover) to list tool names."
+        }
+        let outcome: Outcome
+        do {
+            outcome = Outcome.decode(try invoker.invoke(operationID: "capability.registry.describe",
+                                                        argumentsJSON: JSONValue.object(["id": .string(id)]).jsonText,
+                                                        expectedRevision: nil, idempotencyKey: key))
+        } catch {
+            outcome = .failed(message: String(describing: error))
+        }
+        guard case .success(_, let result, _) = outcome,
+              let rowJSON = result["capability"],
+              let row = try? JSONDecoder().decode(CapabilityRow.self, from: Data(rowJSON.jsonText.utf8)) else {
+            return OutcomeRepresentation(operationID: "capability.registry.describe", toolName: name, outcome: outcome).text
+        }
+        let properties = result["argument_schema"]?["properties"]?.objectValue ?? [:]
+        var lines = [
+            "tool: \(row.toolName)",
+            "operation: \(row.id)",
+            "summary: \(row.summary)",
+            "kind: \(row.kind)",
+            "effect: \(row.effect)",
+            "availability: \(row.availabilityText)",
+            "prerequisites: \(row.prerequisites.isEmpty ? "none" : row.prerequisites.joined(separator: ", "))",
+            "undoable: \(row.undoable)",
+        ]
+        if row.arguments.isEmpty {
+            lines.append("arguments: none")
+        } else {
+            lines.append("arguments:")
+            for argument in row.arguments {
+                var text = "- \(argument.name): \(argument.type)"
+                if argument.unit != "none" { text += ", unit \(argument.unit)" }
+                text += argument.required ? ", required" : ", optional"
+                if let values = properties[argument.name]?["enum"]?.arrayValue?.compactMap(\.stringValue), !values.isEmpty {
+                    text += ", one of \(values.joined(separator: " | "))"
+                }
+                if !argument.doc.isEmpty { text += " — \(argument.doc)" }
+                lines.append(text)
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
+/// Chooses the phase the next turn presents.
+public struct SwitchPhaseTool: Tool, Sendable {
+    public let name = ControlToolName.switchPhase
+    public let description = """
+        Switch to another set of tools from the next turn: document_data (layers, data, view, projection), \
+        style_labels (styles, labels), terrain, output (render, export, jobs) or control (tools, models, app).
+        """
+
+    @Generable
+    public struct Arguments {
+        @Guide(description: "document_data, style_labels, terrain, output or control",
+               .anyOf(ToolPhase.allCases.map(\.rawValue)))
+        public var phase: String
+        @Guide(description: "What the next turn needs these tools for")
+        public var reason: String
+    }
+
+    let ranking: PhaseRanking
+    let state: ControlState
+    let turn: TurnContext
+
+    public func call(arguments: Arguments) async throws -> String {
+        switchPhase(to: arguments.phase, reason: arguments.reason)
+    }
+
+    public func switchPhase(to raw: String, reason: String) -> String {
+        _ = turn.nextKey(operationID: name)
+        guard let phase = ToolPhase(rawValue: raw.trimmingCharacters(in: .whitespaces).lowercased()) else {
+            return "Unknown phase \(raw). Phases: \(ToolPhase.allCases.map(\.rawValue).joined(separator: ", "))."
+        }
+        state.record(PhaseSwitch(phase: phase, reason: reason))
+        let names = ranking.domainTools(for: phase, request: RoutingRequest(text: reason)).map(\.name)
+        return "phase \(phase.rawValue) is active from the next turn; tools: "
+            + (ControlToolName.all + names).joined(separator: ", ")
+    }
+}
+
+/// Records a question for the user; the run loop (#329) asks it.
+public struct AskUserTool: Tool, Sendable {
+    public let name = ControlToolName.askUser
+    public let description = "Ask the user one question when the request is ambiguous or a value is missing (which layer, which colour). End the turn after asking."
+
+    @Generable
+    public struct Arguments {
+        @Guide(description: "The question, in the user's language")
+        public var question: String
+        @Guide(description: "The argument the answer fills, e.g. layer_id")
+        public var field: String?
+        @Guide(description: "Choices to offer, if there are a few")
+        public var options: [String]?
+    }
+
+    let state: ControlState
+    let turn: TurnContext
+
+    public func call(arguments: Arguments) async throws -> String {
+        ask(PendingQuestion(question: arguments.question, field: arguments.field, options: arguments.options ?? []))
+    }
+
+    public func ask(_ question: PendingQuestion) -> String {
+        _ = turn.nextKey(operationID: name)
+        state.record(question)
+        return "The user will be asked: \(question.question) End this turn now and wait for the answer."
+    }
+}
+
+/// Ends the run with a summary.
+public struct FinishTool: Tool, Sendable {
+    public let name = ControlToolName.finish
+    public let description = "End the request: done when it is complete, blocked when a tool is unavailable or failed, refused when it should not be done. Summarise what changed."
+
+    @Generable
+    public struct Arguments {
+        @Guide(description: "What was done, or why not")
+        public var summary: String
+        @Guide(description: "done, blocked or refused", .anyOf(CompletionKind.allCases.map(\.rawValue)))
+        public var outcome: String
+    }
+
+    let state: ControlState
+    let turn: TurnContext
+
+    public func call(arguments: Arguments) async throws -> String {
+        finish(summary: arguments.summary, outcome: arguments.outcome)
+    }
+
+    public func finish(summary: String, outcome raw: String) -> String {
+        _ = turn.nextKey(operationID: name)
+        guard let kind = CompletionKind(rawValue: raw.trimmingCharacters(in: .whitespaces).lowercased()) else {
+            return "Unknown outcome \(raw). Use done, blocked or refused."
+        }
+        state.record(Completion(summary: summary, outcome: kind))
+        return "Recorded: \(kind.rawValue)."
+    }
+}
