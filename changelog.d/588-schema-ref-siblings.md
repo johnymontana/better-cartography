@@ -1,0 +1,1 @@
+Fix guided style generation so every symbol-layer variant includes its required type tag and referenced fields. Object references retain sibling properties and required lists without changing shared symbol definitions.
