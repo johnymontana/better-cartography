@@ -27,34 +27,44 @@ Conversation/, Package.swift, app/project.yml and schemas/ are untouched.
 Ranking inside a phase: explicitly requested ids → tool names/ids cited in the text → rows a
 request word names (`ToolPhase.hints`, e.g. "reproject" → `projection.crs.set`, a colour word
 → `layer.style.set`) → rows sharing the most informative request words (words most of the
-phase's rows share, and filler, are ignored) → implemented rows → the phase's pinned
-`defaults` → the rest in manifest order.
+phase's rows share, and filler, are ignored) → the phase's implemented `defaults` → other
+implemented rows → the remaining `defaults` → the rest in manifest order.
 
-### Routing examples (real manifest, macOS 27.0)
+### Routing examples (real manifest of main at 5b13356, macOS 27.0)
 
 | Request | Phase | Domain tools after the five control tools |
 |---|---|---|
 | reproject to EPSG:8857, make rivers blue, export a PNG | plan = document_data, style_labels, output | `projection_crs_set, projection_crs_query, layer_style_set, projection_crs_preview, data_vector_import` / `layer_style_set, layer_style_get, style_simple_set, style_preset_apply, label_override_set` / `export_raster_run, render_png_render, export_svg_run, job_registry_list, job_registry_cancel` |
-| which layers are there? | document_data | `document_identity_get, document_info_describe, document_revision_check, document_revision_get, layer_tree_list` |
+| which layers are there? | document_data | `layer_tree_list, document_info_describe, document_changes_observe, document_identity_get, document_revision_check` |
 | add a hillshade | terrain | `terrain_builtin_preset_apply, terrain_tint_add, terrain_tone_add, terrain_lake_flattening_add, terrain_layer_import` |
 
-Building a `ToolBridge` (describe and convert all rows) takes about 1.3 s in a Debug build on
-the M3 Max; #329 should build it once per run, not per turn.
+Building a `ToolBridge` (describe and convert all 200 rows) takes 0.7 to 1.3 s in a Debug
+build on the M3 Max; #329 should build it once per run, not per turn.
 
 ## Pinned JSON-text fallbacks
 
-Recorded from the macOS 27.0 SDK and pinned by `ManifestFixtureTests.theFallbackListIsPinned`
-(a change is a reviewed change):
+Recorded from the macOS 27.0 SDK on main at 5b13356 (200 rows) and pinned by
+`ManifestFixtureTests.theFallbackListIsPinned`:
 
-- the eight free-form `object` arguments (`x-shape`, no properties):
-  `capability.registry.run arguments`, `export.layout.get size`, `render.svg.render options`,
-  `terrain.classes.run aoi`, `terrain.contours.run aoi`, `terrain.layer.import sources`,
+- every free-form `object` argument (`x-shape`, no properties) is JSON text by
+  construction, checked but not listed, so a row adding one needs no Swift change. Today
+  nine: `capability.policy.check arguments`, `capability.registry.run arguments`,
+  `export.layout.get size`, `render.svg.render options`, `terrain.classes.run aoi`,
+  `terrain.contours.run aoi`, `terrain.layer.import sources`,
   `terrain.node.set_parameter value`, `terrain.source.describe source`;
-- `style.raster.set style`: `project.RasterStyle` reaches `project.RampSpec`, whose stops
-  are `prefixItems` tuples (`[number, colour]`), which `DynamicGenerationSchema` cannot
-  express.
+- every other fallback is pinned exactly (`pinnedRefusals`; a change is a reviewed change):
+  - `prefixItems` tuples, which `DynamicGenerationSchema` cannot express:
+    `style.raster.set style` (`project.RampSpec` stops `[number, colour]`) and
+    `host.context.set context` (feature-id pairs);
+  - values of any JSON type (`{}` or `true` schemas): `agent.constraint.add record` and
+    `agent.constraint.set patch` (a constraint's `value`), `agent.reference.query
+    conversation_refs` (a reference's `target`), `agent.eval_fixture.run recipe` (a
+    step's `arguments`), `agent.eval_task.check task` (a whole task).
 
-`GenerationSchema(root:dependencies:)` threw on nothing else: the terrain pipeline, node and
+A fallback is per top-level argument: the whole argument becomes one JSON-text string, the
+model is told so in its description, and the bridge parses it back before `invoke`, so Rust
+still validates the real value at its real pointers. `GenerationSchema(root:dependencies:)`
+threw on nothing: every refusal above is the converter's own. The terrain pipeline, node and
 input unions (`oneOf`/`const`-heavy, nullable), the whole vector style schema and
 `project.Bbox` all convert to typed schemas.
 
@@ -99,22 +109,26 @@ Where non-finite numbers are caught: at the invoker, the engine answers `invalid
 `""` (Rust `InvokeRequest::from_json`); through `ManifestTool.invoke(argumentsJSON:)` the
 normaliser cannot parse the text either and passes it unchanged, so the same Rust outcome
 comes back; `GeneratedContent(json:)` itself throws on `NaN`, so in a session such text never
-reaches a tool (FoundationModels catches it before the bridge). Outcomes `denied`,
-`needs_input`, `needs_approval`, `cancelled`, `job_started` and `job_progress` are tested
-with a scripted invoker only: main's engine has no implemented row that returns them yet
-(#322, #497 adapters). That is decoding and representation coverage, not engine coverage.
+reaches a tool (FoundationModels catches it before the bridge). `needs_approval`
+comes from the real engine (#322's policy stages `layer_lock_set`; the representation carries
+its 64-character `approval_id`, nothing runs). Outcomes `denied`, `needs_input`, `cancelled`,
+`job_started` and `job_progress` are tested with a scripted invoker only: main's engine has no
+implemented row that returns them yet (#497 adapters). That is decoding and representation
+coverage, not engine coverage. Resuming a staged call after the user approves
+(`Engine.invokeRequest` with `approval_id`) is the run loop's and approval UI's (#329, #504/#45),
+not the bridge's: a `ManifestTool` never passes an approval id.
 
 ## Verification
 
 ```sh
 make bindings                                   # Swift bindings with the 4-argument invoke
 make app                                        # ** BUILD SUCCEEDED **
-make app-test                                   # 135 app tests + 189 CartoAgent tests passed (run 3 times)
+make app-test                                   # 137 app tests + 192 CartoAgent tests passed
 scripts/check-agent-local-only.sh               # agent local-only guard: ok (Tools/ scanned)
 cd engine && cargo fmt --all --check            # ok (no engine change)
 cd engine && cargo clippy --workspace --all-targets -- -D warnings   # ok
-cd engine && cargo test --workspace             # 1437 passed, 0 failed
-cd engine && cargo test -p carto-session -- capabilit   # 33 passed
+cd engine && cargo test --workspace             # 1489 passed, 0 failed (main at 5b13356 plus this branch)
+cd engine && cargo test -p carto-session -- capabilit   # passed
 ```
 
 `scripts/check-agent-local-only.sh` now scans `Sources/CartoAgent/Tools` (SCANNED array, the

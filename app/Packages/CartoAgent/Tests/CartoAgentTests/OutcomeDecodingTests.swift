@@ -3,10 +3,11 @@ import Foundation
 import Testing
 @testable import CartoAgent
 
-/// Every outcome ADR 0012 shows, decoded and represented with its ids (#502). `denied`,
-/// `needs_input`, `needs_approval`, `cancelled`, `job_started` and `job_progress` come
-/// from `ScriptedInvoker`: main's engine has no implemented row that returns them yet
-/// (#322, #497 adapters), so these are decoding tests, not engine coverage.
+/// Every outcome ADR 0012 shows, decoded and represented with its ids (#502), through
+/// `ScriptedInvoker`. `denied`, `needs_input`, `cancelled`, `job_started` and
+/// `job_progress` have no implemented row on main that returns them yet (#497 adapters),
+/// so for them these are decoding tests, not engine coverage; the real engine's
+/// `needs_approval` (#322) is `SchemaRoundTripTests.aStagedCallCarriesItsApprovalId`.
 struct OutcomeDecodingTests {
     static let examples: [(json: String, outcome: Outcome, lines: [String])] = [
         (#"{"outcome": "success", "revision": 13, "result": true, "summary": "Opacity of Rivers 0.6"}"#,

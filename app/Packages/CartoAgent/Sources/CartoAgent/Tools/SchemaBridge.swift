@@ -101,7 +101,7 @@ public enum SchemaBridge {
         }
         var text = describe(schema)
         text += text.isEmpty ? "" : " "
-        text += "JSON object text (write the JSON as a string)"
+        text += "JSON text: write the JSON value as one string"
         if let shape { text += ", shape: \(shape)" }
         text += "."
         return DynamicGenerationSchema.Property(name: name, description: text,

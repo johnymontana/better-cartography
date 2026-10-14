@@ -5,9 +5,9 @@ import Synchronization
 @testable import CartoAgent
 
 /// An invoker whose outcomes are scripted, for outcomes main's engine cannot produce yet
-/// (`needs_approval`, `denied`, `job_started`, `job_progress`, `cancelled`, `needs_input`;
-/// #322/#497 rows are not implemented). The manifest and schemas are the real engine's
-/// unless `manifest` replaces them. Nothing it returns is engine evidence.
+/// (`denied`, `job_started`, `job_progress`, `cancelled`, `needs_input`: no implemented
+/// row returns them) and for every ADR example. The manifest and schemas are the real
+/// engine's unless `manifestJSON` replaces them. Nothing it returns is engine evidence.
 final class ScriptedInvoker: CapabilityInvoker {
     struct Call: Equatable {
         let operationID: String

@@ -177,6 +177,24 @@ struct SchemaRoundTripTests {
         #expect(f.turn.calls.map(\.key) == (1...4).map { OperationKey(runID: f.turn.runID, index: $0).description })
     }
 
+    /// #322's policy on main stages a protection change: the real engine's
+    /// `needs_approval`, with the approval id the model must not invent.
+    @Test func aStagedCallCarriesItsApprovalId() throws {
+        let f = try Fixture()
+        let staged = try f.call("layer_lock_set", #"{"layer_id": "\#(f.layer.id)", "locked": true}"#)
+        guard case .needsApproval(let approvalID, let effect, let scope) = staged.outcome else {
+            Issue.record("expected needs_approval, got \(staged.text)")
+            return
+        }
+        #expect(scope == "layer.lock.set")
+        #expect(!effect.isEmpty)
+        #expect(approvalID.count == 64)
+        #expect(staged.text.contains("approval_id: \(approvalID)"))
+        #expect(f.engine.listLayers().first?.locked == false, "nothing ran")
+        // The action was sent at the revision the agent had read.
+        #expect(f.turn.lastKnownRevision == 1)
+    }
+
     @Test func keysAndRevisionsReachTheInvoker() throws {
         let invoker = ScriptedInvoker(revision: 7)
         let run = UUID()

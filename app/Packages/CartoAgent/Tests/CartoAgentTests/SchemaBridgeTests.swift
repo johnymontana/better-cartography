@@ -119,7 +119,7 @@ struct SchemaBridgeTests {
         let properties = try #require(schema["properties"]?.objectValue)
         #expect(properties["arguments"]?["type"] == .string("string"))
         let doc = try #require(properties["arguments"]?["description"]?.stringValue)
-        #expect(doc.contains("JSON object text"))
+        #expect(doc.contains("JSON text: write the JSON value as one string"))
         #expect(doc.contains("shape: the row's arguments as a JSON object"))
         #expect(properties["fine"]?["type"] == .string("string"))
         #expect(schema["required"] == .array([.string("arguments"), .string("stops")]))

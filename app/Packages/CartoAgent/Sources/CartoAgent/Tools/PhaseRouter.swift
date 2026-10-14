@@ -21,8 +21,8 @@ public struct RoutingRequest: Sendable {
 /// operation ids; tool names or ids cited in the text; rows a request word names directly
 /// (`ToolPhase.hints`); rows whose id and summary share the most informative request
 /// words (words most of the phase's rows share, and filler, are ignored); implemented
-/// rows; the phase's defaults; then the remaining rows in manifest order. At most
-/// `PhaseRouter.maximumDomainTools`.
+/// defaults, then other implemented rows; the remaining defaults; then the other rows in
+/// manifest order. At most `PhaseRouter.maximumDomainTools`.
 public struct PhaseRanking: Sendable {
     public let catalog: ToolCatalog
 
@@ -61,6 +61,8 @@ public struct PhaseRanking: Sendable {
             (row.id, informative.filter { Self.matches($0, words) }.count)
         }.filter { $0.1 > 0 }
         add(scored.enumerated().sorted { ($0.element.1, -$0.offset) > ($1.element.1, -$1.offset) }.map(\.element.0))
+        let implemented = Set(rows.filter(\.isImplemented).map(\.id))
+        add(phase.defaults.filter { implemented.contains($0) })
         add(rows.filter(\.isImplemented).map(\.id))
         add(phase.defaults)
         add(rows.map(\.id))
