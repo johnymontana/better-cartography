@@ -510,7 +510,7 @@ impl From<RecordProblem> for SessionError {
 }
 
 /// The session's context state.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct ContextState {
     host: Option<HostContext>,
     constraints: Vec<ConstraintRecord>,
@@ -740,7 +740,8 @@ impl Session {
                 context.document_id
             )));
         }
-        let state = &mut self.context;
+        let mut prepared = self.context.clone();
+        let state = &mut prepared;
         if !context.selected_layer_ids.is_empty() {
             state.stale.retain(|s| s.kind != RefKind::Layer);
         }
@@ -752,7 +753,10 @@ impl Session {
         }
         state.host = Some(context);
         let revision = self.project.revision;
-        self.context.mark_removed(&self.project, revision);
+        prepared.mark_removed(&self.project, revision);
+        let displaced =
+            self.publish_agent_state(|session| std::mem::replace(&mut session.context, prepared))?;
+        drop(displaced);
         Ok(())
     }
 
@@ -1786,8 +1790,12 @@ impl Session {
         if record.kind == ConstraintKind::RestrictRegion && record.scope.region.is_none() {
             record.scope.region = record.region();
         }
-        self.context.constraints.push(record.clone());
-        self.context.remember_names(&self.project);
+        let mut prepared = self.context.clone();
+        prepared.constraints.push(record.clone());
+        prepared.remember_names(&self.project);
+        let displaced =
+            self.publish_agent_state(|session| std::mem::replace(&mut session.context, prepared))?;
+        drop(displaced);
         Ok(record)
     }
 
@@ -1839,16 +1847,27 @@ impl Session {
         if let Some(p) = self.constraint_problem(&record) {
             return Err(p.into());
         }
-        self.context.constraints[i] = record.clone();
-        self.context.remember_names(&self.project);
+        let mut prepared = self.context.clone();
+        prepared.constraints[i] = record.clone();
+        prepared.remember_names(&self.project);
+        let displaced =
+            self.publish_agent_state(|session| std::mem::replace(&mut session.context, prepared))?;
+        drop(displaced);
         Ok(record)
     }
 
     /// Remove a constraint; `false` when no constraint has the id.
     pub fn remove_constraint(&mut self, id: &str) -> Result<bool, SessionError> {
         let before = self.context.constraints.len();
-        self.context.constraints.retain(|c| c.id != id);
-        Ok(self.context.constraints.len() != before)
+        let mut prepared = self.context.clone();
+        prepared.constraints.retain(|c| c.id != id);
+        let changed = prepared.constraints.len() != before;
+        if changed {
+            let displaced = self
+                .publish_agent_state(|session| std::mem::replace(&mut session.context, prepared))?;
+            drop(displaced);
+        }
+        Ok(changed)
     }
 
     /// Replace every constraint (the runtime restoring them on reopen):

@@ -358,6 +358,8 @@ impl ScopeGrant {
 /// A refusal of [`Session::grant_approval`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PolicyError {
+    #[error("agent approval cancelled before grant")]
+    Cancelled,
     /// No call with this id is waiting for approval.
     #[error("no call with approval id {0} is waiting for approval")]
     UnknownApproval(String),
@@ -605,7 +607,7 @@ fn decide(
             row.summary
         )
     };
-    session.approvals.stage(PendingApproval {
+    let pending = PendingApproval {
         approval_id: id.clone(),
         operation_id: row.id.to_string(),
         effect: row.effect,
@@ -615,7 +617,15 @@ fn decide(
         estimated_bytes: bytes,
         revision,
         summary,
-    });
+    };
+    if session
+        .publish_agent_state(|session| session.approvals.stage(pending))
+        .is_err()
+    {
+        return Decision::Deny {
+            reason_code: "agent.cancelled".into(),
+        };
+    }
     Decision::NeedsApproval {
         approval_id: id,
         effect: row.effect,
@@ -642,6 +652,9 @@ pub(crate) fn gate(
     let values = Value::Object(arguments.values().clone());
     match decide(session, row, request, &values) {
         Decision::Allow => None,
+        Decision::Deny { reason_code } if reason_code == "agent.cancelled" => {
+            Some(Outcome::Cancelled { job_id: None })
+        }
         Decision::Deny { reason_code } => Some(Outcome::Denied {
             reason_code,
             scope: row.id.into(),
@@ -729,20 +742,36 @@ impl Session {
         else {
             return Err(PolicyError::UnknownApproval(approval_id.into()));
         };
-        let Some(mut approval) = self.approvals.pending.remove(at) else {
+        let Some(mut approval) = self.approvals.pending.get(at).cloned() else {
             return Err(PolicyError::UnknownApproval(approval_id.into()));
         };
         if approval.revision != revision {
+            self.approvals.pending.remove(at);
             return Err(PolicyError::Stale {
                 expected: approval.revision,
                 actual: revision,
             });
         }
         approval.revision = revision;
-        self.approvals
-            .granted
-            .retain(|g| g.approval_id != approval_id);
-        self.approvals.granted.push(approval.clone());
+        let mut pending = self.approvals.pending.clone();
+        pending.remove(at);
+        let mut granted = self.approvals.granted.clone();
+        granted.retain(|grant| grant.approval_id != approval_id);
+        granted.push(approval.clone());
+        let publish = |session: &mut Session| {
+            (
+                std::mem::replace(&mut session.approvals.pending, pending),
+                std::mem::replace(&mut session.approvals.granted, granted),
+            )
+        };
+        let displaced = if let Some(control) = self.active_agent_run() {
+            self.claim_agent_external_effect(&control, "policy.approval.grant", publish)
+                .map_err(|_| PolicyError::Cancelled)?
+        } else {
+            self.publish_agent_state(publish)
+                .map_err(|_| PolicyError::Cancelled)?
+        };
+        drop(displaced);
         Ok(approval)
     }
 

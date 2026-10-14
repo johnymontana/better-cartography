@@ -1,0 +1,232 @@
+//! Thin host-only run-control forwarding. Controls cannot appear in tool JSON.
+
+use std::sync::Arc;
+
+use carto_session::{InvokeRequest, Outcome};
+
+use crate::{Engine, EngineError};
+
+#[derive(uniffi::Object)]
+pub struct AgentRunControl {
+    control: carto_session::AgentRunControl,
+}
+
+#[uniffi::export]
+impl AgentRunControl {
+    /// Immediate commit revocation; never acquires the document engine lock.
+    pub fn stop(&self) -> bool {
+        self.control.stop()
+    }
+    pub fn is_stopped(&self) -> bool {
+        self.control.is_stopped()
+    }
+    pub fn document_id(&self) -> String {
+        self.control.document_id().into()
+    }
+}
+
+#[uniffi::export]
+impl Engine {
+    pub fn grant_agent_approval(
+        &self,
+        control: Arc<AgentRunControl>,
+        approval_id: String,
+    ) -> Result<String, EngineError> {
+        let approval = self
+            .with(|session| Ok(session.grant_agent_approval(&control.control, &approval_id)))?
+            .map_err(|outcome| EngineError::Failed(outcome.to_json()))?;
+        serde_json::to_string(&approval).map_err(|error| EngineError::Failed(error.to_string()))
+    }
+
+    pub fn begin_agent_run(
+        &self,
+        document_id: String,
+    ) -> Result<Arc<AgentRunControl>, EngineError> {
+        let control = self.with(|session| session.begin_agent_run(&document_id))?;
+        Ok(Arc::new(AgentRunControl { control }))
+    }
+
+    pub fn invoke_agent_controlled(
+        &self,
+        control: Arc<AgentRunControl>,
+        operation_id: String,
+        arguments_json: String,
+        expected_revision: Option<u64>,
+        idempotency_key: Option<String>,
+    ) -> Result<String, EngineError> {
+        let request =
+            match InvokeRequest::from_json(&operation_id, &arguments_json, expected_revision)
+                .map(|request| request.with_idempotency_key(idempotency_key))
+            {
+                Ok(request) => request,
+                Err(outcome) => return Ok(outcome.to_json()),
+            };
+        Ok(self
+            .invoke_agent_controlled_call(&control, request)?
+            .to_json())
+    }
+
+    pub fn invoke_agent_request_controlled(
+        &self,
+        control: Arc<AgentRunControl>,
+        request_json: String,
+    ) -> Result<String, EngineError> {
+        let request = match InvokeRequest::from_request_json(&request_json) {
+            Ok(request) => request,
+            Err(outcome) => return Ok(outcome.to_json()),
+        };
+        Ok(self
+            .invoke_agent_controlled_call(&control, request)?
+            .to_json())
+    }
+}
+
+impl Engine {
+    fn invoke_agent_controlled_call(
+        &self,
+        control: &AgentRunControl,
+        request: InvokeRequest,
+    ) -> Result<Outcome, EngineError> {
+        self.invoke_agent_controlled_call_with(control, request, || {})
+    }
+
+    /// Injection holds real Rust admission while testing Stop, without a global
+    /// test hook or a sleep. Production preparation uses the same session lock.
+    fn invoke_agent_controlled_call_with(
+        &self,
+        control: &AgentRunControl,
+        request: InvokeRequest,
+        before_dispatch: impl FnOnce(),
+    ) -> Result<Outcome, EngineError> {
+        self.with(|session| {
+            let previous = session.change_origin();
+            session.set_change_origin(carto_session::ChangeOrigin::Agent);
+            before_dispatch();
+            let result = session.invoke_agent_controlled(&control.control, request);
+            self.jobs.set(session.jobs());
+            // Attribution is stamped at drain, while Agent is still declared.
+            self.queue_events(session);
+            session.set_change_origin(previous);
+            Ok(result)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ChangeEvent, ChangeObserver, ChangeOrigin};
+    use serde_json::{Value, json};
+    use std::sync::{Barrier, Mutex};
+
+    #[derive(Default)]
+    struct Events(Mutex<Vec<ChangeEvent>>);
+    impl ChangeObserver for Events {
+        fn document_changed(&self, event: ChangeEvent) {
+            self.0.lock().unwrap().push(event);
+        }
+    }
+    fn fixture() -> (Arc<Engine>, tempfile::TempDir, String, Arc<Events>) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("point.geojson");
+        std::fs::write(&file,r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[0,0]}}]}"#).unwrap();
+        let engine = Engine::new();
+        let id = engine
+            .import_vector(file.to_string_lossy().into(), None)
+            .unwrap()
+            .id;
+        let events = Arc::new(Events::default());
+        engine.set_change_observer(Some(events.clone()));
+        (engine, dir, id, events)
+    }
+
+    #[test]
+    fn stop_storm_revokes_a_call_already_inside_rust_with_the_engine_locked() {
+        let (engine, _dir, id, events) = fixture();
+        let revision = engine.revision();
+        let control = engine.begin_agent_run(engine.document_id()).unwrap();
+        let gate = Arc::new(Barrier::new(2));
+        let worker = {
+            let engine = engine.clone();
+            let control = control.clone();
+            let gate = gate.clone();
+            let id = id.clone();
+            std::thread::spawn(move || {
+                engine
+                    .invoke_agent_controlled_call_with(
+                        &control,
+                        InvokeRequest::new(
+                            "layer.opacity.set",
+                            json!({"layer_id":id,"opacity":0.2}),
+                        ),
+                        || {
+                            gate.wait();
+                            gate.wait();
+                        },
+                    )
+                    .unwrap()
+            })
+        };
+        gate.wait();
+        let first = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..32)
+                .map(|_| {
+                    let control = &control;
+                    scope.spawn(move || control.stop())
+                })
+                .collect();
+            threads
+                .into_iter()
+                .map(|thread| thread.join().unwrap())
+                .filter(|first| *first)
+                .count()
+        });
+        assert_eq!(first, 1);
+        assert!(control.is_stopped());
+        // Rust still owns Engine.session: no pre-call Swift check can solve this.
+        gate.wait();
+        assert!(matches!(
+            worker.join().unwrap(),
+            Outcome::Cancelled { job_id: None }
+        ));
+        assert_eq!(engine.revision(), revision);
+        assert_eq!(engine.list_layers()[0].opacity, 1.0);
+        assert!(events.0.lock().unwrap().is_empty());
+        assert_eq!(engine.change_origin(), ChangeOrigin::Manual);
+        engine.set_layer_opacity(id, 0.7).unwrap();
+        assert_eq!(engine.list_layers()[0].opacity, 0.7);
+        assert_eq!(
+            events.0.lock().unwrap().last().unwrap().origin,
+            ChangeOrigin::Manual
+        );
+    }
+
+    #[test]
+    fn public_controlled_invocation_preserves_real_commit_origin_and_stopped_replay() {
+        let (engine, _dir, id, events) = fixture();
+        let control = engine.begin_agent_run(engine.document_id()).unwrap();
+        let decode = |text: String| serde_json::from_str::<Value>(&text).unwrap();
+        let result = decode(
+            engine
+                .invoke_agent_controlled(
+                    control.clone(),
+                    "layer.opacity.set".into(),
+                    json!({"layer_id":id,"opacity":0.4}).to_string(),
+                    Some(engine.revision()),
+                    Some("run/1".into()),
+                )
+                .unwrap(),
+        );
+        assert_eq!(result["outcome"], "success");
+        assert_eq!(events.0.lock().unwrap().len(), 1);
+        assert_eq!(events.0.lock().unwrap()[0].origin, ChangeOrigin::Agent);
+        let revision = engine.revision();
+        control.stop();
+        let replay=decode(engine.invoke_agent_request_controlled(control,json!({"operation_id":"document.history.undo","arguments":{},"expected_revision":revision,"idempotency_key":"run/2"}).to_string()).unwrap());
+        assert_eq!(replay["outcome"], "cancelled");
+        assert_eq!(engine.revision(), revision);
+        assert!(!engine.capabilities_json().contains("begin_agent_run"));
+        engine.undo().unwrap();
+        assert_eq!(engine.list_layers()[0].opacity, 1.0);
+    }
+}

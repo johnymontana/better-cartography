@@ -336,7 +336,10 @@ pub(crate) fn outcome_of_error(row: &Capability, arguments: &Value, e: SessionEr
         SessionError::NoDatabase => denied(row, Prerequisite::Database),
         SessionError::NotVectorLayer(_) => denied(row, Prerequisite::VectorLayer),
         SessionError::NotRasterLayer(_) => denied(row, Prerequisite::RasterLayer),
-        SessionError::Cancelled => Outcome::Cancelled { job_id: None },
+        SessionError::Cancelled
+        | SessionError::Command(carto_core::command::CommandError::Cancelled) => {
+            Outcome::Cancelled { job_id: None }
+        }
         e @ (SessionError::Validation(_) | SessionError::Style(_)) => {
             match validation_problems(e) {
                 Ok(problems) => Outcome::validation(problems),
@@ -386,6 +389,9 @@ impl Session {
             Ok(resolved) => resolved,
             Err(outcome) => return (outcome, None),
         };
+        if let Err(refused) = self.guard_agent_dispatch(row) {
+            return (refused, Some(arguments));
+        }
         let Some(handler) = registry::handler(row.id) else {
             let message = format!("{} is implemented but has no handler", row.id);
             return (Outcome::Failed { message }, None);

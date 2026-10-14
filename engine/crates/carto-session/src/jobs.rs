@@ -1541,7 +1541,9 @@ impl Drop for JobHandle {
 fn is_cancellation(error: &SessionError) -> bool {
     matches!(
         error,
-        SessionError::Cancelled | SessionError::Terrain(carto_terrain::TerrainReadError::Cancelled)
+        SessionError::Cancelled
+            | SessionError::Command(carto_core::command::CommandError::Cancelled)
+            | SessionError::Terrain(carto_terrain::TerrainReadError::Cancelled)
     )
 }
 
@@ -1559,7 +1561,14 @@ pub(crate) fn published(files: &[PathBuf]) -> Vec<JobOutput> {
 impl Session {
     /// Register a job in this session's registry; see [`JobRegistry::register`].
     pub fn register_job(&self, spec: JobSpec) -> Result<JobTicket, SessionError> {
-        self.jobs.register(spec)
+        if let Some(control) = self.active_agent_run() {
+            control.commit().check()?;
+        }
+        let ticket = self.jobs.register(spec)?;
+        if let Some(control) = self.active_agent_run() {
+            control.attach_job(&self.jobs, &ticket)?;
+        }
+        Ok(ticket)
     }
 
     /// The job `request`'s idempotency key already names, this registry's

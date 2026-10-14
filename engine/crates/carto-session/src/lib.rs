@@ -1303,6 +1303,8 @@ fn check_not_feature_id(name: &str) -> Result<(), SessionError> {
 }
 
 pub struct Session {
+    agent_epoch: std::sync::Arc<agent_control::AgentEpoch>,
+    active_agent_control: Option<AgentRunControl>,
     terrain_assets: TerrainAssetStore,
     terrain_scene: Option<std::sync::Arc<terrain_render::TerrainSceneController>>,
     terrain_authoring: terrain::TerrainAuthoringState,
@@ -1359,6 +1361,8 @@ impl Session {
         carto_terrain::mark_native_runtime_started();
         carto_data::runtime::begin_use();
         Session {
+            agent_epoch: std::sync::Arc::new(agent_control::AgentEpoch::default()),
+            active_agent_control: None,
             terrain_assets: TerrainAssetStore::default(),
             terrain_scene: None,
             terrain_authoring: terrain::TerrainAuthoringState::default(),
@@ -10510,8 +10514,10 @@ mod revision;
 pub use revision::{
     ChangeEvent, ChangeFacet, ChangeKind, ChangeOrigin, ChangedLayer, DocumentInfo, LayerRevision,
 };
+mod agent_control;
 mod invoke;
 mod native_host;
+pub use agent_control::AgentRunControl;
 pub use invoke::{InvokeRequest, Outcome, ValidationProblem};
 pub use native_host::NativeHostPreparation;
 
@@ -10562,6 +10568,7 @@ impl Session {
 impl Drop for Session {
     /// Every job the session still knows gets a terminal record (#497).
     fn drop(&mut self) {
+        self.agent_epoch.invalidate();
         self.close_jobs();
     }
 }

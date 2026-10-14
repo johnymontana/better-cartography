@@ -1372,8 +1372,8 @@ impl ChangeSetLedger {
             .position(|e| e.record.operation_id == operation_id)
     }
 
-    fn insert(&mut self, entry: Entry) {
-        if self.entries.len() >= LEDGER_CAPACITY {
+    fn insert(&mut self, entry: Entry) -> Option<Entry> {
+        let displaced = if self.entries.len() >= LEDGER_CAPACITY {
             // The oldest settled record, else the oldest applied one, else
             // the oldest of any state.
             let victim = self
@@ -1384,9 +1384,13 @@ impl ChangeSetLedger {
                 .unwrap_or(0);
             let gone = self.entries.remove(victim);
             self.evicted
-                .insert(gone.record.operation_id, gone.record.state);
-        }
+                .insert(gone.record.operation_id.clone(), gone.record.state);
+            Some(gone)
+        } else {
+            None
+        };
         self.entries.push(entry);
+        displaced
     }
 
     /// `command`, failing as a test injected for step `index` of `op`.
@@ -1632,14 +1636,17 @@ impl Session {
             observed_revision: revision,
         };
         let snapshots = (0..record.steps.len()).map(|_| None).collect();
-        self.changesets.insert(Entry {
+        let entry = Entry {
             record: record.clone(),
             canonical,
             generation: self.changesets.generation,
             targets,
             columns,
             snapshots,
-        });
+        };
+        let displaced = self.publish_agent_state(|session| session.changesets.insert(entry))?;
+        // Eviction may delete retained DuckDB column snapshots.
+        drop(displaced);
         Ok(record)
     }
 
@@ -1774,6 +1781,12 @@ impl Session {
                      steps' after values are what was found"
                 ));
                 ChangeSetOutcome::IntegrityError(record.clone())
+            }
+            Err(CommandError::Cancelled) => {
+                record.state = ChangeSetState::Cancelled;
+                record.diagnostic =
+                    Some("Stop won before commit; every applied command was compensated".into());
+                ChangeSetOutcome::Cancelled(record.clone())
             }
             Err(e) => {
                 record.state = ChangeSetState::Failed;
@@ -1932,6 +1945,11 @@ impl Session {
                      steps' values found were {found}"
                 ));
                 ChangeSetOutcome::IntegrityError(record.clone())
+            }
+            Err(CommandError::Cancelled) => {
+                record.diagnostic =
+                    Some("Stop won before revert commit; no committed values changed".into());
+                return Err(SessionError::Cancelled);
             }
             Err(e) => {
                 record.diagnostic = Some(format!(
