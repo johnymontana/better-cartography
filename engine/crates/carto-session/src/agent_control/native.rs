@@ -6,7 +6,7 @@ impl Session {
     pub fn prepare_native_host_request_controlled(
         &mut self,
         control: &AgentRunControl,
-        request: InvokeRequest,
+        mut request: InvokeRequest,
     ) -> crate::NativeHostPreparation {
         if let Err(outcome) = self.check_agent_control(control, &request.operation_id) {
             return crate::NativeHostPreparation {
@@ -15,6 +15,19 @@ impl Session {
                 request,
                 outcome,
             };
+        }
+        // Freeze an omitted revision before schema/policy binding is calculated.
+        // The normalized receipt is the only request later used for a proof;
+        // refresh cannot retarget a pending nil-revision call after a manual edit.
+        let revision = self.revision();
+        request.expected_revision.get_or_insert(revision);
+        if request.operation_id == "capability.registry.run"
+            && let Some(arguments) = request.arguments.as_object_mut()
+            && arguments
+                .get("expected_revision")
+                .is_none_or(serde_json::Value::is_null)
+        {
+            arguments.insert("expected_revision".into(), serde_json::json!(revision));
         }
         let previous = self.active_agent_control.replace(control.clone());
         let mut prepared =
@@ -280,5 +293,40 @@ mod tests {
             NativeEffectAdmission::StateChanged { revision: 0 }
         );
         assert!(session.take_change_events().is_empty());
+    }
+
+    #[test]
+    fn omitted_native_revision_and_registry_wrapper_are_frozen_before_policy_and_proof() {
+        let mut session = Session::new("Frozen native revision");
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let original = InvokeRequest {
+            idempotency_key: Some("run/omitted-native-revision".into()),
+            ..InvokeRequest::new(
+                "capability.registry.run",
+                json!({"id":"host.document.close","arguments":{}}),
+            )
+        };
+        let prepared = session.prepare_native_host_request_controlled(&control, original.clone());
+        assert_eq!(prepared.request.operation_id, "host.document.close");
+        assert_eq!(prepared.request.expected_revision, Some(0));
+        let proof = session
+            .prepare_native_effect(&control, original.clone(), "close")
+            .unwrap();
+        session.set_crs("EPSG:4326").unwrap();
+        assert!(session.revision() > 0);
+        assert!(matches!(
+            proof.claim(),
+            NativeEffectAdmission::StaleRevision { expected: 0, .. }
+        ));
+        assert!(
+            matches!(session.prepare_native_effect(&control, original, "close"),
+            Err(Outcome::Denied { ref reason_code, .. }) if reason_code == "host.native_effect_key_mismatch")
+        );
+        assert!(matches!(
+            session.prepare_native_effect(&control, prepared.request, "close"),
+            Err(Outcome::StaleRevision { expected: 0, .. })
+        ));
     }
 }

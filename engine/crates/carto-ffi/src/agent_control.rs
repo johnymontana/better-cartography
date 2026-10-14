@@ -188,7 +188,6 @@ impl Engine {
             session.set_change_origin(carto_session::ChangeOrigin::Agent);
             before_dispatch();
             let result = session.invoke_agent_controlled(&control.control, request);
-            self.jobs.set(session.jobs());
             // Attribution is stamped at drain, while Agent is still declared.
             self.queue_events(session);
             session.set_change_origin(previous);

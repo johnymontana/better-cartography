@@ -112,6 +112,7 @@ struct JobObserverTests {
 /// Holds every job, as the resource coordinator (#325) does at warning
 /// pressure while another export runs.
 final class HoldingAdmission: JobAdmission {
+    func registrationAborted(request: JobAdmissionRequest) {}
     func admit(request: JobAdmissionRequest, live: [JobRecord]) -> Admission { .hold }
 }
 

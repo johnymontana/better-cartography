@@ -223,6 +223,7 @@ pub struct JobRequest {
 type CancelHook = Arc<dyn Fn() + Send + Sync>;
 
 /// A job to register.
+#[derive(Clone)]
 pub struct JobSpec {
     pub kind: JobKind,
     pub operation_id: Option<&'static str>,
@@ -380,6 +381,9 @@ pub trait JobAdmission: Send + Sync {
         live: &[JobRecord],
         identity: &JobAdmissionIdentity,
     ) -> Admission;
+    /// A provisional admission never published. Invoked after releasing the
+    /// registry/cancellation locks; no terminal record is fabricated for it.
+    fn registration_aborted(&self, _spec: &JobSpec, _identity: &JobAdmissionIdentity) {}
 }
 
 /// Allocated by the registry before asking its admission hook. A granted
@@ -695,6 +699,23 @@ impl JobRegistry {
     /// Register a job: `queued`, or the existing job of the same
     /// idempotency key. `Err(JobRefused)` when the admission hook refuses.
     pub fn register(&self, spec: JobSpec) -> Result<JobTicket, SessionError> {
+        self.register_in(spec, None)
+    }
+
+    pub(crate) fn register_for_agent(
+        self: &Arc<Self>,
+        spec: JobSpec,
+        control: &crate::AgentRunControl,
+    ) -> Result<JobTicket, SessionError> {
+        control.commit().check()?;
+        self.register_in(spec, Some((self, control)))
+    }
+
+    fn register_in(
+        &self,
+        spec: JobSpec,
+        owner: Option<(&Arc<Self>, &crate::AgentRunControl)>,
+    ) -> Result<JobTicket, SessionError> {
         if let Some(key) = &spec.request.idempotency_key
             && let Some(record) = self.journaled_key(key)
         {
@@ -719,11 +740,19 @@ impl JobRegistry {
                 registry_id: self.shared.registry_id.clone(),
                 job_id: JobId::new(),
             };
+            let abort = table
+                .admission
+                .clone()
+                .map(|hook| (hook, spec.clone(), identity.clone()));
             let held = match table.admission.clone() {
                 None => false,
                 Some(admission) => match admission.admit(&spec, &table.live_records(), &identity) {
                     Admission::Admit => false,
                     Admission::Hold if spec.inline => {
+                        drop(table);
+                        if let Some((hook, spec, identity)) = abort {
+                            hook.registration_aborted(&spec, &identity);
+                        }
                         return Err(SessionError::JobRefused {
                             reason: "admission held an inline job, which cannot wait while it holds the session".into(),
                         });
@@ -748,11 +777,32 @@ impl JobRegistry {
                 diagnostic: None,
                 recovery_directory: None,
             };
-            let id = table.insert(record, (spec.on_cancel, held));
+            table.jobs.reserve(1);
+            table.live.reserve(1);
+            table.outbox.reserve(2);
+            let id = match owner {
+                Some((registry, control)) => {
+                    let id = record.id.to_string();
+                    match control.publish_owned_job(registry, &id, || {
+                        table.insert(record, (spec.on_cancel, held))
+                    }) {
+                        Ok(id) => id,
+                        Err(error) => {
+                            drop(table);
+                            if let Some((hook, spec, identity)) = abort {
+                                hook.registration_aborted(&spec, &identity);
+                            }
+                            return Err(error);
+                        }
+                    }
+                }
+                None => table.insert(record, (spec.on_cancel, held)),
+            };
             JobTicket::New(JobHandle {
                 shared: self.shared.clone(),
                 id,
                 finished: false,
+                agent_control: owner.map(|(_, control)| control.commit()),
             })
         };
         self.shared.deliver();
@@ -1346,6 +1396,7 @@ pub struct JobHandle {
     shared: Arc<Shared>,
     id: JobId,
     finished: bool,
+    agent_control: Option<carto_core::command::CommitControl>,
 }
 
 impl std::fmt::Debug for JobHandle {
@@ -1379,6 +1430,17 @@ impl JobHandle {
 
     fn start_held(&self, cancelled: Option<&dyn Fn() -> bool>) -> Result<(), SessionError> {
         loop {
+            if self
+                .agent_control
+                .as_ref()
+                .is_some_and(|control| control.is_stopped())
+            {
+                let _ = JobRegistry {
+                    shared: self.shared.clone(),
+                }
+                .cancel(&self.id.0);
+                return Err(SessionError::Cancelled);
+            }
             let mut table = self.shared.lock();
             let Some(entry) = table.jobs.get(&self.id) else {
                 return Err(SessionError::Cancelled);
@@ -1386,12 +1448,21 @@ impl JobHandle {
             match entry.record.state {
                 JobState::Queued if entry.held => match cancelled {
                     None => {
-                        drop(
-                            self.shared
-                                .changed
-                                .wait(table)
-                                .unwrap_or_else(PoisonError::into_inner),
-                        );
+                        if self.agent_control.is_some() {
+                            drop(
+                                self.shared
+                                    .changed
+                                    .wait_timeout(table, HELD_CANCEL_POLL)
+                                    .unwrap_or_else(PoisonError::into_inner),
+                            );
+                        } else {
+                            drop(
+                                self.shared
+                                    .changed
+                                    .wait(table)
+                                    .unwrap_or_else(PoisonError::into_inner),
+                            );
+                        }
                     }
                     Some(cancelled) => {
                         drop(table);
@@ -1421,7 +1492,27 @@ impl JobHandle {
                     }
                 },
                 JobState::Queued => {
+                    let mut permit = match self
+                        .agent_control
+                        .as_ref()
+                        .map(carto_core::command::CommitControl::admit)
+                        .transpose()
+                    {
+                        Ok(permit) => permit,
+                        Err(_) => {
+                            drop(table);
+                            let _ = JobRegistry {
+                                shared: self.shared.clone(),
+                            }
+                            .cancel(&self.id.0);
+                            return Err(SessionError::Cancelled);
+                        }
+                    };
                     table.update(&self.id, |r| r.state = JobState::Running);
+                    if let Some(permit) = &mut permit {
+                        permit.published();
+                    }
+                    drop(permit);
                     break;
                 }
                 JobState::Running | JobState::Cancelling => return Ok(()),
@@ -1433,6 +1524,13 @@ impl JobHandle {
     }
 
     pub fn cancel_requested(&self) -> bool {
+        if self
+            .agent_control
+            .as_ref()
+            .is_some_and(|control| control.is_stopped())
+        {
+            return true;
+        }
         self.shared
             .lock()
             .jobs
@@ -1444,6 +1542,13 @@ impl JobHandle {
     /// cancel was requested (the runner should stop). Ignored on a terminal
     /// job.
     pub fn progress(&self, stage: &str, done: u64, total: Option<u64>) -> bool {
+        if self
+            .agent_control
+            .as_ref()
+            .is_some_and(|control| control.is_stopped())
+        {
+            return false;
+        }
         let go_on = {
             let mut table = self.shared.lock();
             table.update(&self.id, |r| {
@@ -1561,14 +1666,10 @@ pub(crate) fn published(files: &[PathBuf]) -> Vec<JobOutput> {
 impl Session {
     /// Register a job in this session's registry; see [`JobRegistry::register`].
     pub fn register_job(&self, spec: JobSpec) -> Result<JobTicket, SessionError> {
-        if let Some(control) = self.active_agent_run() {
-            control.commit().check()?;
+        match self.active_agent_run() {
+            Some(control) => self.jobs.register_for_agent(spec, &control),
+            None => self.jobs.register(spec),
         }
-        let ticket = self.jobs.register(spec)?;
-        if let Some(control) = self.active_agent_run() {
-            control.attach_job(&self.jobs, &ticket)?;
-        }
-        Ok(ticket)
     }
 
     /// The job `request`'s idempotency key already names, this registry's

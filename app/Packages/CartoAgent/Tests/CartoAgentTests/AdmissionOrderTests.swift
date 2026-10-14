@@ -5,6 +5,49 @@ import Testing
 @testable import CartoAgent
 
 struct AdmissionOrderTests {
+    @Test func abortedUnpublishedAdmissionImmediatelyReleasesItsReservationAndFIFO() async throws {
+        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource(.warning),
+                                              thermal: FakeThermalStateSource())
+        let controls = [FakeJobControl(), FakeJobControl()]
+        let bridges = controls.map { coordinator.attach(to: $0) }
+        defer { bridges.forEach { $0.detach() } }
+        let absent = Coordination.admissionRequest(for: Coordination.job("never-published", state: .queued))
+        #expect(bridges[0].admit(request: absent, live: []) == .admit)
+        let waiting = Coordination.job("waiting", state: .queued)
+        #expect(bridges[1].admit(request: Coordination.admissionRequest(for: waiting), live: []) == .hold)
+        bridges[1].jobChanged(event: JobEvent(sequence: 1, job: waiting))
+        #expect(await Coordination.eventually { await coordinator.snapshot().heldJobIDs == ["waiting"] })
+        bridges[0].registrationAborted(request: absent)
+        #expect(await Coordination.eventually { controls[1].released == ["waiting"] })
+        #expect(coordinator.admission.current.runningExportOrImportCount == 1)
+        #expect(coordinator.admission.current.heldExportOrImportCount == 0)
+        #expect(!(await coordinator.snapshot().liveJobIDs.contains("never-published")))
+        #expect(controls[0].released.isEmpty && controls[0].cancelled.isEmpty)
+    }
+
+    @Test func lateAbortCannotClearAReusedDifferentRegistryRequestOrAnActualPublishedJob() async throws {
+        let coordinator = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource(),
+                                              thermal: FakeThermalStateSource())
+        let control = FakeJobControl()
+        let bridge = coordinator.attach(to: control)
+        defer { bridge.detach() }
+        let job = Coordination.job("reused", state: .queued)
+        let old = Coordination.admissionRequest(for: job)
+        #expect(bridge.admit(request: old, live: []) == .admit)
+        bridge.registrationAborted(request: old)
+        #expect(coordinator.admission.current.runningExportOrImportCount == 0)
+        var newer = old
+        newer.registryId = "another-registry"
+        newer.idempotencyKey = "another-run"
+        #expect(bridge.admit(request: newer, live: []) == .admit)
+        bridge.registrationAborted(request: old)
+        #expect(coordinator.admission.current.runningExportOrImportCount == 1)
+        bridge.jobChanged(event: JobEvent(sequence: 1, job: job))
+        bridge.registrationAborted(request: newer)
+        #expect(coordinator.admission.current.runningExportOrImportCount == 1)
+        bridge.jobChanged(event: JobEvent(sequence: 2, job: Coordination.job("reused", state: .completed)))
+        #expect(coordinator.admission.current.runningExportOrImportCount == 0)
+    }
     private static func wait(_ semaphore: DispatchSemaphore) -> Bool {
         semaphore.wait(timeout: .now() + 2) == .success
     }

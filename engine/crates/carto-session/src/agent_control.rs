@@ -7,7 +7,9 @@ use carto_core::command::{CommitControl, RevisionClock, RevisionVersion};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::capabilities::{Capability, Kind};
-use crate::jobs::{JobRegistry, JobTicket};
+use crate::jobs::JobRegistry;
+#[cfg(test)]
+use crate::jobs::JobTicket;
 use crate::{InvokeRequest, Outcome, Session, SessionError};
 
 mod native;
@@ -192,41 +194,31 @@ impl AgentRunControl {
         AgentApprovalOwner(Arc::downgrade(&self.state))
     }
 
-    /// Registration and callbacks never hold commit admission. Either Stop sees
-    /// this newly owned job, or attachment sees Stop and cancels it immediately.
-    pub(crate) fn attach_job(
+    pub(crate) fn publish_owned_job<T>(
         &self,
         registry: &Arc<JobRegistry>,
-        ticket: &JobTicket,
-    ) -> Result<(), SessionError> {
-        let JobTicket::New(handle) = ticket else {
-            return Ok(());
-        };
-        let id = handle.id().to_string();
-        let accepted = {
-            let mut jobs = self
-                .state
-                .jobs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if jobs.len() >= 256 {
-                false
-            } else {
-                jobs.push((Arc::downgrade(registry), id.clone()));
-                true
-            }
-        };
-        if !accepted {
-            let _ = registry.cancel(&id);
+        id: &str,
+        publish: impl FnOnce() -> T,
+    ) -> Result<T, SessionError> {
+        let ownership = (Arc::downgrade(registry), id.to_string());
+        let mut jobs = self
+            .state
+            .jobs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if jobs.len() >= 256 {
             return Err(SessionError::Other(
                 "Agent run reached its owned-job limit".into(),
             ));
         }
-        if self.is_stopped() {
-            let _ = registry.cancel(&id);
-            return Err(SessionError::Cancelled);
-        }
-        Ok(())
+        jobs.reserve(1);
+        // The registry table and this metadata slot are already acquired. The
+        // callback performs only prepared queue insertion, never admission/I/O.
+        let mut permit = self.state.commit.admit()?;
+        let result = publish();
+        jobs.push(ownership);
+        permit.published();
+        Ok(result)
     }
 }
 
@@ -464,7 +456,12 @@ impl Session {
         if control.is_stopped() {
             return Err(Outcome::Cancelled { job_id: None });
         }
-        if row.kind == Kind::Action && !SAFE_ACTIONS.contains(&row.id) {
+        let audited = match row.kind {
+            Kind::Inspect => true,
+            Kind::Action => SAFE_ACTIONS.contains(&row.id),
+            Kind::Job => SAFE_JOBS.contains(&row.id),
+        };
+        if !audited {
             // Temporary until staged/owned external (#579) and presentation/job
             // (#44) effects acquire their own publication contract.
             let owner = if row.id.starts_with("terrain.") || row.id.starts_with("host.settings.") {
@@ -551,9 +548,14 @@ const SAFE_ACTIONS: &[&str] = &[
     "view.extent.set_to_features",
 ];
 
+/// External job completion needs its own staged/owned publication contract;
+/// queue/start admission by itself does not prove the filesystem effect safe.
+const SAFE_JOBS: &[&str] = &[];
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use carto_core::command::CommandError;
     use serde_json::json;
 
     struct GatedJobObserver {
@@ -574,6 +576,89 @@ mod tests {
         }
     }
 
+    struct GatedJobAdmission {
+        gate: Arc<std::sync::Barrier>,
+        reserved: std::sync::mpsc::Sender<crate::jobs::JobAdmissionIdentity>,
+        aborted: std::sync::mpsc::Sender<()>,
+        provisional: AtomicBool,
+        registry: Weak<JobRegistry>,
+    }
+    impl crate::jobs::JobAdmission for GatedJobAdmission {
+        fn admit(
+            &self,
+            _spec: &crate::jobs::JobSpec,
+            _live: &[crate::jobs::JobRecord],
+            identity: &crate::jobs::JobAdmissionIdentity,
+        ) -> crate::jobs::Admission {
+            self.provisional.store(true, Ordering::Release);
+            self.reserved.send(identity.clone()).unwrap();
+            self.gate.wait();
+            crate::jobs::Admission::Admit
+        }
+        fn registration_aborted(
+            &self,
+            _spec: &crate::jobs::JobSpec,
+            identity: &crate::jobs::JobAdmissionIdentity,
+        ) {
+            // An actual registry read proves this callback holds no table lock.
+            assert!(
+                self.registry
+                    .upgrade()
+                    .unwrap()
+                    .record(identity.job_id.as_str())
+                    .is_none()
+            );
+            self.provisional.store(false, Ordering::Release);
+            self.aborted.send(()).unwrap();
+        }
+    }
+
+    #[test]
+    fn stop_during_actual_admission_publishes_no_job_and_releases_provisional_ownership() {
+        let mut session = Session::new("Final job admission");
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        session.active_agent_control = Some(control.clone());
+        let registry = session.jobs();
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let (reserved, identity) = std::sync::mpsc::channel();
+        let (aborted, cleanup) = std::sync::mpsc::channel();
+        let admission = Arc::new(GatedJobAdmission {
+            gate: gate.clone(),
+            reserved,
+            aborted,
+            provisional: AtomicBool::new(false),
+            registry: Arc::downgrade(&registry),
+        });
+        registry.set_admission(Some(admission.clone()));
+        let worker = std::thread::spawn(move || {
+            let result = session.register_job(crate::jobs::JobSpec::import(
+                "data.raster.import",
+                crate::jobs::JobRequest::default(),
+            ));
+            (session, result)
+        });
+        let identity = identity
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap();
+        assert!(admission.provisional.load(Ordering::Acquire));
+        assert!(control.stop());
+        gate.wait();
+        cleanup
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap();
+        let (_session, result) = worker.join().unwrap();
+        assert!(matches!(
+            result,
+            Err(SessionError::Command(CommandError::Cancelled))
+        ));
+        assert!(registry.record(identity.job_id.as_str()).is_none());
+        assert!(!admission.provisional.load(Ordering::Acquire));
+        assert!(control.state.jobs.lock().unwrap().is_empty());
+        assert_eq!(control.state.commit.publication_count(), 0);
+    }
+
     #[test]
     fn stop_during_registration_cancels_the_real_new_job_after_observer_returns() {
         let mut session = Session::new("Registration race");
@@ -590,23 +675,25 @@ mod tests {
             released: Mutex::new(released),
         })));
         let worker = std::thread::spawn(move || {
-            session.register_job(crate::jobs::JobSpec::import(
+            let result = session.register_job(crate::jobs::JobSpec::import(
                 "data.raster.import",
                 crate::jobs::JobRequest::default(),
-            ))
+            ));
+            (session, result)
         });
         let id = registered
             .recv_timeout(std::time::Duration::from_secs(30))
             .unwrap();
-        // Registration's real observer is still gated, before run attachment.
-        // Stop has no owned-job callback to wait for and must still win.
+        // Registration has published real ownership, but delivery is still gated.
+        // Stop must revoke the start gate independently of async cancellation.
         assert!(control.stop());
         assert!(control.is_stopped());
         release.send(()).unwrap();
-        assert!(matches!(
-            worker.join().unwrap(),
-            Err(SessionError::Cancelled)
-        ));
+        let (_session, result) = worker.join().unwrap();
+        let JobTicket::New(handle) = result.unwrap() else {
+            panic!("the already-published real job keeps its identity")
+        };
+        assert!(matches!(handle.start(), Err(SessionError::Cancelled)));
         let actual = registry.record(&id).unwrap();
         assert_eq!(actual.state, crate::jobs::JobState::Cancelled);
         assert!(actual.cancel_requested);
@@ -871,6 +958,24 @@ mod tests {
                 crate::capabilities::Availability::Implemented,
                 "{id}"
             );
+        }
+        for row in crate::capabilities::manifest() {
+            if row.availability == crate::capabilities::Availability::Implemented {
+                match row.kind {
+                    Kind::Inspect => assert!(session.guard_agent_dispatch(row).is_ok()),
+                    Kind::Action | Kind::Job => {
+                        let allowed = SAFE_ACTIONS.contains(&row.id) || SAFE_JOBS.contains(&row.id);
+                        session.active_agent_control = Some(control.clone());
+                        assert_eq!(
+                            session.guard_agent_dispatch(row).is_ok(),
+                            allowed,
+                            "{}",
+                            row.id
+                        );
+                        session.active_agent_control = None;
+                    }
+                }
+            }
         }
     }
 

@@ -452,6 +452,9 @@ impl History {
                         .as_ref()
                         .is_none_or(|transaction| transaction.commands.is_empty())
                 {
+                    // A prepared publisher may own a pre-acquired DataLink
+                    // slot. Release it before compensation/command destruction.
+                    drop(publish);
                     Err(CommandError::Other(
                         "prepared publication needs at least one actual history command".into(),
                     ))
@@ -469,6 +472,9 @@ impl History {
                 }
             }
             Err(error) => {
+                // The unused publisher can own a metadata slot that data-command
+                // revert/Drop must acquire. No permit is held on this path.
+                drop(publish);
                 // `abort` takes the transaction before reverting, so it is
                 // closed even when a revert fails; `f`'s error is the cause.
                 if let Err(rollback) = self.abort(project)

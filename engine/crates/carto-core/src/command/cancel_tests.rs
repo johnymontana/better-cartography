@@ -98,6 +98,83 @@ fn native_revision_clock_updates_at_real_apply_undo_redo_and_external_publicatio
     );
 }
 
+#[derive(Debug)]
+struct PublisherSlotProbe {
+    inner: RenameLayer,
+    slot: Arc<Mutex<()>>,
+    fail_revert: bool,
+}
+impl Command for PublisherSlotProbe {
+    fn label(&self) -> String {
+        self.inner.label()
+    }
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        self.inner.apply(project)
+    }
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        assert!(
+            self.slot.try_lock().is_ok(),
+            "unused publisher must release the slot before compensation"
+        );
+        if self.fail_revert {
+            Err(CommandError::Other("rollback failure".into()))
+        } else {
+            self.inner.revert(project)
+        }
+    }
+}
+impl Drop for PublisherSlotProbe {
+    fn drop(&mut self) {
+        assert!(
+            self.slot.try_lock().is_ok(),
+            "unused publisher must release the slot before backup Drop"
+        );
+    }
+}
+
+#[test]
+fn unused_prepared_publisher_releases_its_slot_before_failed_compensation_and_backup_cleanup() {
+    let (mut project, mut history, id) = fixture();
+    let slot = Arc::new(Mutex::new(()));
+    history
+        .execute(
+            &mut project,
+            Box::new(PublisherSlotProbe {
+                inner: RenameLayer::new(id, "Previous redo"),
+                slot: slot.clone(),
+                fail_revert: false,
+            }),
+        )
+        .unwrap();
+    history.undo(&mut project).unwrap();
+    let control = CommitControl::default();
+    history.set_commit_control(Some(control));
+    let guard = slot.lock().unwrap();
+    let result: Result<((), ()), CommandError> = history.transaction_for_with_publication(
+        &mut project,
+        "Failed import",
+        Some("run/failing-import".into()),
+        |history, project| {
+            history.execute(
+                project,
+                Box::new(PublisherSlotProbe {
+                    inner: RenameLayer::new(id, "Partially applied"),
+                    slot: slot.clone(),
+                    fail_revert: true,
+                }),
+            )?;
+            Err(CommandError::Other("apply group failed".into()))
+        },
+        move || drop(guard),
+    );
+    assert!(
+        matches!(result, Err(CommandError::Other(ref message)) if message.contains("rollback failed"))
+    );
+    assert_eq!(project.layers[0].name, "Partially applied");
+    assert!(!history.is_open());
+    assert!(slot.try_lock().is_ok());
+}
+
 #[test]
 fn stop_storm_wins_during_real_applied_command_before_commit() {
     for grouped in [false, true] {

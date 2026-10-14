@@ -1,6 +1,6 @@
 # #44 Revocable engine commit admission
 
-Work in progress, based on verified main `3485c85e99f126e2657312883f503b86a9429230`.
+Work in progress, based on verified CI12 main `27ba40f95ebae7c96a48b34328b3604ad00afb17`.
 This supplements the prepared change-set implementation in
 `44-agent-changesets.md`. It does not close #44 or #329.
 
@@ -50,8 +50,13 @@ with an identical project UUID cannot use one.
   weak run ownership accompanies pending/granted metadata without changing JSON.
   A newer run's identical payload/revision needs its own decision; an older run's
   deferred cleanup cannot revoke it. Successful replay consumes ownership.
-- New registered jobs attach to the run. Either Stop sees the job or attachment
-  notices Stop and cancels the newly created ticket. The token acknowledges commit
+- New registered jobs publish queue identity and run ownership together before
+  observer delivery, after admission and metadata slots are acquired. Stop during
+  admission publishes no job. A required registration-aborted host callback releases
+  the exact provisional bridge reservation after the locks are released, without a
+  synthetic terminal event. JobHandle also guards queued-to-running and polls the
+  run while held, so delayed cancellation delivery cannot start work after Stop.
+  The token acknowledges commit
   revocation before asynchronous journal/observer cancellation. The worker is
   created during run preparation, which fails if creation fails; Stop queues one
   bounded batch and never creates a thread or waits for delivery. Existing retry jobs
@@ -114,9 +119,28 @@ completion remains authoritative.
 
 ## Verification completed
 
-On original core guard head `3157b78f`, with immutable cache seeding and
-`CARGO_INCREMENTAL=0` (the subsequent revision-clock additions remain untested
-during the CI12 build hold):
+On the current foundation after rebasing onto CI12, with immutable cache seeding,
+`CARGO_INCREMENTAL=0`, and `CARTO_REQUIRE_GPU=1` for engine checks:
+
+- Full workspace `cargo test --workspace` passes: aggregate **1,778 passed,
+  zero failures, eight existing ignored tests** (`/tmp/m3-44-workspace-tests.log`).
+- Strict workspace Clippy and formatting pass (`/tmp/m3-44-workspace-clippy.log`).
+- Core passes **172 tests** (`/tmp/m3-44-core-clock-full.log`). This includes
+  authoritative Apply/Undo/Redo/external clocks before event drain and actual
+  compensation/backup cleanup acquiring an unused publisher's released slot.
+- **16 focused Session/FFI regressions** pass (`/tmp/m3-44-session-ffi-focused.log`):
+  old controls after same-UUID reload/Save As/foreign engine, bounded controls,
+  actual short-state/grant refusal, old-cleanup/new-stage/new-replay overlap,
+  held admission/registration/cancel delivery, no unpublished job/reservation,
+  Stop storms already inside Rust, native claim/manual publication orders before
+  observer delivery, final mutation rejection, one-use/scope checks, commandless
+  invalidation and omitted native revision/registry-wrapper freezing.
+- Completeness inventories pass **26 tests**, with exact host-only exclusions
+  explained in ADR0013 (`/tmp/m3-44-ffi-inventory.log`,
+  `/tmp/m3-44-session-inventory.log`). No manifest/schema row or pin changed.
+
+Original core guard head `3157b78f` also established the following negative
+control, retained because the final admission behavior is unchanged:
 
 - Core formatting is clean; strict `cargo clippy -p carto-core --all-targets --
   -D warnings` passes (`/tmp/m3-44-core-clippy.log`).
@@ -134,17 +158,11 @@ during the CI12 build hold):
 
 ## Required next checks and integration
 
-- Session/FFI source is **not yet compiled or tested**. Its regressions cover old
-  controls after same-UUID reload/Save As/foreign engine, bounded control lifetime,
-  commandless state refusal, identical replacement approval bindings, actual shared
-  grant publication, old-cleanup/new-stage/new-replay ownership overlap, real gated
-  registration/cancel callbacks, and FFI Stop storms while Rust owns Engine.session.
-- Subsequent clock/native-proof regressions are drafted, including actual held
-  manual application before publication, both claim/publication orders before
-  observer delivery, final mutation rejection, same-UUID replacement, one-use
-  claims, scope mismatch and commandless state invalidation. They are untested.
-- Full workspace fmt/Clippy/GPU-required tests, generated bindings and exact-train
-  local CI remain required after the current CI12 benchmark hold.
+- Controlled #556 constraint/context lease minting and private run ownership remain
+  to integrate; Stop and replacement must reject minting while ordinary native UI
+  synchronization keeps its existing trusted path. Do not synthesize user events.
+- Regenerated bindings, Swift callback/binding tests and exact-train local CI remain
+  required. Two Swift admission-abort/FIFO/late-wrong-registry tests are drafted.
 - #329 must acquire and use the actual control through its per-run host binding.
   UUID-only forwarding in the published core does not satisfy this gate.
 - #579 must deliver staged external effects and prepared imports, replacing their
