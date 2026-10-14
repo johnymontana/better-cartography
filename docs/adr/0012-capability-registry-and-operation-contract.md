@@ -1112,3 +1112,55 @@ Terrain v2 rows (`terrain.retouch.apply|remove`, `terrain.source.set`,
   `style.raster.set`, `/labels` as one `label.override.set` per recorded override.
 - `style.raster.set` reads raster metadata (file or network I/O) inside `invoke`, under
   the engine lock, as `Session::set_raster_style` does; it is not a job.
+
+**Amended 2026-10-14 (#505).** The data, table, asset and tile rows are `implemented`
+(`capabilities/adapters/data.rs`, `adapters/tile.rs`); ids, arguments and versions are
+unchanged and no row gained a CRS argument (a layer's CRS is its geometry column type,
+reported by `data.layer.describe`).
+
+- Imports are inline import jobs keyed by the call's idempotency key (#535):
+  `Session::import_vector_job`, `import_file_job` and `add_prepared_pmtiles_job` (beside
+  the existing `import_prepared_raster_job`), each `(…, request: JobRequest) ->
+  Result<Started<LayerSummary>, SessionError>`, share `run_inline_import` (`JobKind::Import`,
+  `operation_id` the row id, stage `commit`, result `{"layer_id"}`). A retried key returns
+  `Started::Existing` and adds nothing; the row reports it as `success` with
+  `{"layer_id", "job_id", "existing": true}` at the current revision (a failed recorded
+  job is `failed` naming its state). The plain `import_vector`, `import_file` and
+  `add_prepared_pmtiles` do not register a job (unlike the contract's "delegate with
+  `JobRequest::default()`"): delegating made every CLI, app and fixture import a
+  journaled job, changed the job lists four `jobs/` and `job_journal/` tests assert and
+  filled the agent context with finished imports. `import_raster` keeps the job it had.
+  `tile.xyz.add` and `tile.mvt.add` start no job and ignore the key.
+- `table.page.query` is the bounded read handed off from #43: `limit` 1 to
+  `MAX_PAGE_ROWS` (1000), 20 by default, `offset` 0 by default; a limit outside the range
+  is `validation_error` `range` at `/limit`, a `sort` that is not `COL`, `COL:asc` or
+  `COL:desc` is `format`, and an unknown sort column (or the geometry) is `enum` at
+  `/sort`. Cells are plain JSON scalars (`CellValue` serializes as one).
+- SQL arguments reach DuckDB only through the session calls behind
+  `carto_data::db::one_select`. An objection to the caller's SQL is `validation_error`
+  `format` at `/expression` (`data.column.add`/`set`, checked with `check_column_expr`
+  after the lock), `/filter` (`table.page.query`, with `check_table_filter`) or `/query`
+  (`data.database.query`), in the guard's words; `data.column.check` and
+  `table.filter.check` return it as their string result. No rule was added to
+  `policy.rs`. #555 holds the open CTE-visibility questions in `check_reads`.
+- A `path` argument names a local file (`Arguments::local_path`): a URL or a GDAL network
+  path (`/vsicurl/`, also inside `/vsizip/`) is `validation_error` `format` at the
+  argument, so that network reads stay behind the rows with the `network` prerequisite
+  (`policy.download`).
+- `data.database.import` and `asset.file.import` change files, not the document: their
+  `success` is reported at the unchanged revision instead of `unchanged`.
+- Change-sets: `STEP_ROWS` and `STEP_PREPARERS` gain `data.column.add` (path
+  `/columns/<name>`) and `data.join.apply` (path `/columns`), preparers
+  `Session::prepare_add_column` and `prepare_join_table` (beside `prepare_set_column` and
+  `prepare_drop_column`, the same `Option<Box<dyn Command>>` signature). A column's value
+  is `null` or `{"name", "data_type", "digest"}`, the digest the MD5 of its values in
+  feature-id order read through the guarded `query_json`; `/columns` is the list of every
+  non-geometry column's. A join step imports nothing at `begin`: its command snapshots the
+  file when it first runs. `changeset::REVERT_PREPARERS` holds `data.column.remove`, which
+  a revert uses and `begin` refuses (an explicit `STEP_ROWS` check, and a staged
+  destructive edit is never a step); `inverse` returns a list of steps, one
+  `data.column.remove` per column a step added, each removed once.
+  `data.column.set` and `data.column.remove` are not step rows: the remove is a staged
+  destructive edit, and a set's value before is a whole column, which the value-based
+  revert cannot carry (its History undo restores it). A snapshot-based revert for set is
+  #595.
