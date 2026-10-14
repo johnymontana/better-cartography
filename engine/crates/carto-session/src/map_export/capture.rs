@@ -305,7 +305,11 @@ impl MapExportCapture {
             job.start()?;
             job.progress("prepare", 0, None);
         }
-        match (self.prepare_unrecorded(), job) {
+        // An interrupted snapshot statement is DuckDB's error; while the
+        // export is cancelled it is the cancel (#532), so the job records
+        // `cancelled` rather than `failed`.
+        let control = self.cancellation.clone();
+        match (control.cancelled_or(self.prepare_unrecorded()), job) {
             (Ok(mut prepared), job) => {
                 prepared.capture.job = job;
                 Ok(prepared)
@@ -322,15 +326,20 @@ impl MapExportCapture {
         if let Some(context) = &self.bounds_context {
             context.verify_raster_bounds(&self.proof, Some(&self.control))?;
         }
-        let _interrupt = self
+        let _lease = self
             .database
             .as_ref()
-            .map(|database| self.cancellation.register(database.interrupt()))
+            .map(|_| self.cancellation.register())
             .transpose()?;
+        // The snapshot's guard is armed before its first statement and lives
+        // until `drop(database)` below: terrain masks, the overlay and style
+        // queries of the scene build and validation all run under it (#532).
         let mut database = self
             .database
             .take()
-            .map(DatabaseReadCapture::prepare)
+            .map(|database| {
+                database.prepare_cancellable(&self.control, "map-export-snapshot-cancel")
+            })
             .transpose()?;
         if let Some(database) = &mut database {
             database.set_export_row_limit(self.control.clone(), 32 << 20);

@@ -1,0 +1,1 @@
+- Fixed: cancelling a map export or All-layers bounds measurement before or between its snapshot queries no longer waits for the next DuckDB statement to finish; the interrupt is re-issued while the export is cancelled (#532).
