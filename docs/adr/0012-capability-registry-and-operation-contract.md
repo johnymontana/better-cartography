@@ -739,3 +739,41 @@ agent value); `host.selection.get` is implemented too.
   implementation work, changing `unavailable` rows to real ones.
 - ADR 0004's "each tool wraps one `carto-session` command" is refined: tools are
   derived from manifest rows and dispatched through `invoke`.
+
+**Amended 2026-10-14 (#519).**
+
+- Effect table: a protection change (`layer.lock.set`, `host.terrain_authoring.set`, the
+  ids of `policy::PROTECTION_ROWS`) carries the `user_consent` prerequisite whatever its
+  effect class, and `capabilities::validate()` refuses a row in `PROTECTION_ROWS` without
+  it. Their reason code stays `policy.protection_change`: `rule_for` tests
+  `PROTECTION_ROWS` before the generic `policy.user_consent` rule. Adding a protection row
+  means adding its id to `PROTECTION_ROWS` and `user_consent` to the row.
+- `export.raster.run`'s `bits` is an `integer` argument documented "8 or 16", not a string
+  enum. The row keeps `version: 1`: it is `pending-adapter` with no handler, so no caller
+  could invoke it, and a type correction on such a row is not an incompatible change. The
+  version rule applies once a row is `implemented`. The 8/16 range check belongs to the
+  handler #506 adds (`validation_error` code `range` at `/bits`).
+- `capabilities::RESERVED` lists the `pending-adapter` rows that name an operation their
+  owner has yet to add, so they cite no binding. `validate()` refuses a pending row with no
+  bindings that is not in `RESERVED`, a reserved row that is not pending or cites bindings,
+  and a `RESERVED` id that is not a row. A reserved row that gains a binding leaves the list
+  in the same change. The list is empty today: #496, #43, #497, #324 and #502 gave every
+  former reserved row bindings.
+- `pending-adapter` therefore means that the operation exists in the engine, CLI or app,
+  or is reserved (`RESERVED`) for the M3 issue `owner` that adds it, and `owner` owes the
+  agent path. Its serialization is unchanged.
+- `edited_state_has_inspection_rows` is a heuristic, not a proof of inspection coverage. It
+  checks available undoable rows only. An edit passes when its `INSPECTED_BY` entry names an
+  available inspect row or, without an entry, when any available inspect row shares its
+  `domain.object` prefix. It does not check that the inspect row reads the edited field.
+  Extending it to non-undoable rows would pull in the settings rows; that is left to the
+  issues that add their inspections.
+- #496's shipped names (`Session::revision`, `ChangeEvent`,
+  `ChangeObserver::document_changed`, `Session::take_change_events`,
+  `Engine.set_change_observer`) supersede the #321 summary names (`project_revision`,
+  `ChangeObserver::changed`).
+- `carto --events` prints each change event line immediately before the package save
+  (`carto-cli/src/main.rs::save_cli_session`). That is after anything the command printed
+  before saving and before the post-save success line, which a failed save never prints.
+  Test: `events_print_each_commit_before_the_saved_line_and_describe_reports_revisions`.
+  This restates the PR #514 amendment as the contract.

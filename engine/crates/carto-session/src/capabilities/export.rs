@@ -93,11 +93,9 @@ pub(super) const ROWS: &[Capability] = &[
             ),
             opt(
                 "bits",
-                ValueType::Enum {
-                    values: &["8", "16"],
-                },
+                ValueType::Integer,
                 Unit::None,
-                "TIFF bits per sample.",
+                "TIFF bits per sample: 8 or 16.",
             ),
             opt(
                 "quality",

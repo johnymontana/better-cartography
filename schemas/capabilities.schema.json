@@ -800,7 +800,7 @@
           ]
         },
         {
-          "description": "The operation exists in the engine, CLI or app; its agent adapter is\nowed by `owner` (an issue such as `#326`).",
+          "description": "The operation exists in the engine, CLI or app, or is reserved\n([`RESERVED`], no bindings yet) for the M3 issue `owner` that adds\nit; `owner` (an issue such as `#326`) owes the agent path.",
           "type": "object",
           "properties": {
             "owner": {

@@ -1179,3 +1179,80 @@ fn json_schema_describes_the_document() {
         "capabilities.json does not validate: {errors:?}"
     );
 }
+
+/// Problems `row_problems` reports for one row.
+fn problems_of(row: &Capability) -> Vec<String> {
+    let mut problems = Vec::new();
+    row_problems(row, &mut problems);
+    problems
+}
+
+#[test]
+fn protection_rows_carry_user_consent() {
+    for id in crate::policy::PROTECTION_ROWS {
+        let row = find(id).unwrap_or_else(|| panic!("{id} is not a row"));
+        assert!(
+            row.prerequisites.contains(&Prerequisite::UserConsent),
+            "{id} lacks user_consent: {:?}",
+            row.prerequisites
+        );
+        assert!(problems_of(row).is_empty(), "{:?}", problems_of(row));
+    }
+    let without = Capability {
+        prerequisites: &[Prerequisite::OpenDocument],
+        ..*find("layer.lock.set").unwrap()
+    };
+    let problems = problems_of(&without);
+    assert!(
+        problems.iter().any(|p| p.contains("user_consent")),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn reserved_rows_are_the_only_binding_less_pending_rows() {
+    let lost = Capability {
+        bindings: Bindings::NONE,
+        availability: Availability::PendingAdapter { owner: "#326" },
+        owner: "#326",
+        ..*find("layer.opacity.set").unwrap()
+    };
+    let problems = problems_of(&lost);
+    assert!(
+        problems.iter().any(|p| p.contains("RESERVED")),
+        "{problems:?}"
+    );
+    for row in manifest() {
+        if matches!(row.availability, Availability::PendingAdapter { .. })
+            && row.bindings == Bindings::NONE
+        {
+            assert!(RESERVED.contains(&row.id), "{} is not reserved", row.id);
+        }
+    }
+    for id in RESERVED {
+        let row = find(id).unwrap_or_else(|| panic!("reserved {id} is not a row"));
+        assert!(
+            matches!(row.availability, Availability::PendingAdapter { .. }),
+            "{id} is reserved but not pending"
+        );
+        assert_eq!(row.bindings, Bindings::NONE, "{id} is reserved but bound");
+    }
+}
+
+#[test]
+fn raster_export_bits_is_an_integer() {
+    let row = find("export.raster.run").unwrap();
+    let with = |bits: serde_json::Value| serde_json::json!({"path": "/tmp/x.tif", "format": "tiff", "bits": bits});
+    assert!(registry::validate_arguments(row, &with(serde_json::json!(16))).is_ok());
+    let mut args = registry::validate_arguments(row, &with(serde_json::json!(16.0)))
+        .expect("an integral float is an integer");
+    assert_eq!(args.opt::<u8>("bits").unwrap(), Some(16));
+    let problems = registry::validate_arguments(row, &with(serde_json::json!("16")))
+        .expect_err("a string is not an integer");
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.path == "/bits" && p.code == "type"),
+        "{problems:?}"
+    );
+}

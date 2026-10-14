@@ -2857,14 +2857,10 @@
         },
         {
           "name": "bits",
-          "type": "enum",
-          "values": [
-            "8",
-            "16"
-          ],
+          "type": "integer",
           "unit": "none",
           "required": false,
-          "doc": "TIFF bits per sample."
+          "doc": "TIFF bits per sample: 8 or 16."
         },
         {
           "name": "quality",
@@ -3939,7 +3935,8 @@
       },
       "effect": "settings_change",
       "prerequisites": [
-        "open_document"
+        "open_document",
+        "user_consent"
       ],
       "cancellable": false,
       "undoable": false,
@@ -4658,7 +4655,8 @@
       },
       "effect": "reversible_edit",
       "prerequisites": [
-        "open_document"
+        "open_document",
+        "user_consent"
       ],
       "cancellable": false,
       "undoable": true,
