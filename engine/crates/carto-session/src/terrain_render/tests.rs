@@ -1246,7 +1246,7 @@ fn editor_cancel_is_retained_across_quality_only_replacement_and_pan() {
 #[test]
 fn terrain_render_statuses_are_mirrored_as_jobs_and_cancel_routes_to_the_controller() {
     bounded(|| {
-        let (mut session, controller, _id) = setup(scheduler());
+        let (mut session, controller, id) = setup(scheduler());
         let real = controller.statuses()[0].clone();
         let status = |stage, request: &str, windows: Option<u64>| TerrainRenderStatus {
             stage,
@@ -1316,8 +1316,38 @@ fn terrain_render_statuses_are_mirrored_as_jobs_and_cancel_routes_to_the_control
         let superseded = session.jobs().record(retried.id.as_str()).unwrap();
         assert_eq!(superseded.state, crate::JobState::Cancelled);
 
-        // Cancel through the registry reaches this controller: mirror the
-        // controller's real request as running, then cancel the job.
+        // A live job whose request goes idle under the same id (the
+        // controller retired it: a model edit mid-render) ends cancelled.
+        session.mirror_terrain_jobs(&[status(TerrainRenderStage::Executing, "e", Some(2))]);
+        let executing = session
+            .jobs()
+            .list()
+            .into_iter()
+            .find(|r| !r.state.is_terminal())
+            .unwrap();
+        session.mirror_terrain_jobs(&[status(TerrainRenderStage::Idle, "e", None)]);
+        let retired = session.jobs().record(executing.id.as_str()).unwrap();
+        assert_eq!(retired.state, crate::JobState::Cancelled);
+        assert_eq!(
+            retired.diagnostic.as_deref(),
+            Some("the terrain render was retired")
+        );
+        assert!(session.jobs().list().iter().all(|r| r.state.is_terminal()));
+
+        // Cancel through the registry reaches this controller: put the
+        // controller's real request in the executing stage, so every
+        // reconcile mirrors it as running, then cancel the job.
+        let set_stage = |stage| {
+            controller
+                .state
+                .lock()
+                .unwrap()
+                .entries
+                .get_mut(&id)
+                .unwrap()
+                .stage = stage;
+        };
+        set_stage(TerrainRenderStage::Executing);
         session.mirror_terrain_jobs(&[status(
             TerrainRenderStage::Executing,
             &real.request_id,
@@ -1350,6 +1380,44 @@ fn terrain_render_statuses_are_mirrored_as_jobs_and_cancel_routes_to_the_control
         assert!(!session.can_undo());
         // Cancel of the finished job is refused.
         assert!(!session.cancel_job(live.id.as_str()).unwrap());
+
+        // A render still waiting for capacity is cancelled at once:
+        // queued→cancelled, never queued→cancelling.
+        let renamed = controller.statuses()[0].request_id.clone();
+        assert!(
+            session
+                .retry_terrain_render(&id.to_string(), &renamed)
+                .unwrap()
+        );
+        set_stage(TerrainRenderStage::WaitingForCapacity);
+        let waiting = session
+            .job_list()
+            .into_iter()
+            .find(|r| !r.state.is_terminal())
+            .unwrap();
+        assert_eq!(waiting.state, crate::JobState::Queued);
+        assert!(session.cancel_job(waiting.id.as_str()).unwrap());
+        assert_eq!(
+            controller.statuses()[0].stage,
+            TerrainRenderStage::Cancelled
+        );
+        let cancelled = session.jobs().record(waiting.id.as_str()).unwrap();
+        assert_eq!(cancelled.state, crate::JobState::Cancelled);
+        assert!(cancelled.cancel_requested);
+        let waiting_states: Vec<_> = recorder
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| e.job.id == waiting.id)
+            .map(|e| e.job.state)
+            .collect();
+        assert_eq!(
+            waiting_states,
+            [crate::JobState::Queued, crate::JobState::Cancelled],
+            "a queued render never passes through cancelling"
+        );
+        assert!(session.job_list().iter().all(|r| r.state.is_terminal()));
     });
 }
 

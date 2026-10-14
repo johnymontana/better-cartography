@@ -164,12 +164,12 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Job,
         kind: Kind::Inspect,
-        summary: "The session's jobs (exports, prepared imports, canvas terrain renders): live ones in registration order, then the finished ones in the order they ended (the last 64 exports and imports and, separately, the last 64 terrain renders), each with its state, counted progress, outputs and outcome. Process-local: the session of the calling process only; carto job list opens a fresh session and so lists no job of another process (the app included) until #538.",
+        summary: "The session's jobs (exports, prepared imports, canvas terrain renders): live ones in registration order, then the finished ones in the order they ended (the last 64 exports and imports and, separately, the last 64 terrain renders), each with its state, counted progress, outputs and outcome; always an array of records (one record with job_id). Process-local: the session of the calling process only; carto job list opens a fresh session and so lists no job of another process (the app included) until #538.",
         arguments: &[opt(
             "job_id",
             ValueType::String,
             Unit::None,
-            "One job instead of all of them.",
+            "One job instead of all of them: the result is then a one-element array holding that job's record (Session.job_record), and an unknown id is a job-not-found error.",
         )],
         result: ValueType::Json {
             schema: "jobs.schema.json",

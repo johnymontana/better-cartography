@@ -202,9 +202,31 @@ impl Engine {
     /// The current session's registry (without the engine lock), for
     /// cancel and for export jobs that register when they run.
     pub(crate) fn job_registry(&self) -> Arc<core::JobRegistry> {
-        match self.jobs.lock() {
+        self.jobs.get()
+    }
+}
+
+/// The engine's current session registry, shared with the export job
+/// objects so they resolve it when they run, not when they were prepared.
+#[derive(Clone)]
+pub(crate) struct CurrentRegistry(Arc<std::sync::Mutex<Arc<core::JobRegistry>>>);
+
+impl CurrentRegistry {
+    pub(crate) fn new(jobs: Arc<core::JobRegistry>) -> Self {
+        CurrentRegistry(Arc::new(std::sync::Mutex::new(jobs)))
+    }
+
+    pub(crate) fn get(&self) -> Arc<core::JobRegistry> {
+        match self.0.lock() {
             Ok(jobs) => jobs.clone(),
             Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    pub(crate) fn set(&self, jobs: Arc<core::JobRegistry>) {
+        match self.0.lock() {
+            Ok(mut current) => *current = jobs,
+            Err(poisoned) => *poisoned.into_inner() = jobs,
         }
     }
 }

@@ -437,7 +437,9 @@ Until then the ad hoc controls stay cited as they are (`MapExportControl.cancel`
   the one entry point the session, FFI and CLI use; a map export's handle rides capture → prepared → job (stages
   `prepare`, `rows`) and its outcome is the publication's (committed → completed with the
   published files; uncommitted → cancelled or failed; recovery required →
-  `unknown_effect` with `recovery_directory`). Imports report `prepare` and `commit`; a
+  `unknown_effect` with `recovery_directory`; publication is not a reported stage, its
+  outcome is the terminal event). Terrain imports report `prepare` and `commit`; a raster
+  import reports `commit` only (its preparation runs before the job is registered); a
   completed import's `result` is `{"layer_id": …}`. Raster imports use operation id
   `data.raster.import` (or `data.raster_url.import`), an action row, since no job row
   exists for them.
@@ -465,13 +467,19 @@ Until then the ad hoc controls stay cited as they are (`MapExportControl.cancel`
   no job; a retry is a new job; a request the controller renames on cancel (a `cancelled`
   status of the same layer under a request id no job has) ends the same job; a request
   replaced by another ends `cancelled` ("superseded"), never with the newer request's
-  `ready` or `failed`. With no controller (terrain authoring closed) the statuses are
+  `ready` or `failed`; a live job whose request goes idle under the same id (the
+  controller retired it on a model, visibility or CRS change) ends `cancelled`. Cancelling
+  a queued render (waiting for capacity) records `cancelled` at once, a running one
+  `cancelling` until the reconcile `cancel_job` runs after the acknowledgement. With no controller (terrain authoring closed) the statuses are
   empty and every live terrain job ends `cancelled`. Cancel routes to
   `cancel_terrain_render`.
 - Session close (`Drop for Session`, which is also how the FFI's `replace_session`
   closes the old session): queued and terrain jobs `cancelled`, running ones
   `unknown_effect`; the work is not stopped (an export published from a closed session
-  still writes, as before), its later report is ignored.
+  still writes, as before), its later report is ignored. A closed registry refuses
+  `register` (`JobRefused { reason: "session closed" }`) and keeps no observer; the FFI's
+  export job objects resolve the engine's current registry when they run, so an export
+  prepared before a revert or open is a job of the new session.
 - Observers (`Session::set_job_observer`, FFI `Engine.set_job_observer`, kept across
   sessions): called on the thread that changed the job, or the one already delivering,
   possibly with the engine lock held; they must not call into the engine synchronously.

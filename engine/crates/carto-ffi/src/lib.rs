@@ -533,8 +533,10 @@ pub trait ExportListener: Send + Sync {
 #[derive(uniffi::Object)]
 pub struct SvgExportJob {
     job: carto_session::SvgExportJob,
-    /// The session's job registry, captured at prepare: `run` is a job.
-    jobs: std::sync::Arc<carto_session::JobRegistry>,
+    /// The engine's current job registry, resolved when `run` starts: a
+    /// session replaced (revert, open) between prepare and run must not
+    /// receive a job into its closed registry.
+    jobs: jobs::CurrentRegistry,
 }
 
 #[uniffi::export]
@@ -547,7 +549,7 @@ impl SvgExportJob {
         path: String,
         listener: Option<std::sync::Arc<dyn ExportListener>>,
     ) -> Result<SvgExport, EngineError> {
-        jobs::run_svg(&self.job, &self.jobs, path, listener)
+        jobs::run_svg(&self.job, &self.jobs.get(), path, listener)
     }
 }
 
@@ -557,8 +559,10 @@ impl SvgExportJob {
 #[derive(uniffi::Object)]
 pub struct RasterExportJob {
     job: carto_session::RasterExportJob,
-    /// The session's job registry, captured at prepare: `run` is a job.
-    jobs: std::sync::Arc<carto_session::JobRegistry>,
+    /// The engine's current job registry, resolved when `run` starts: a
+    /// session replaced (revert, open) between prepare and run must not
+    /// receive a job into its closed registry.
+    jobs: jobs::CurrentRegistry,
 }
 
 #[uniffi::export]
@@ -581,7 +585,7 @@ impl RasterExportJob {
         path: String,
         listener: Option<std::sync::Arc<dyn ExportListener>>,
     ) -> Result<RasterExport, EngineError> {
-        jobs::run_raster(&self.job, &self.jobs, path, listener)
+        jobs::run_raster(&self.job, &self.jobs.get(), path, listener)
     }
 }
 
@@ -635,7 +639,7 @@ pub struct Engine {
     job_observer: Mutex<Option<std::sync::Arc<dyn JobObserver>>>,
     /// The current session's job registry, replaced with the session, so
     /// `cancel_job` and the export jobs reach it without the engine lock.
-    jobs: Mutex<std::sync::Arc<carto_session::JobRegistry>>,
+    jobs: jobs::CurrentRegistry,
     /// Change events not yet delivered, in commit order; see
     /// [`Engine::deliver_pending`].
     outbox: Mutex<Outbox>,
@@ -665,9 +669,7 @@ impl Engine {
             // Revert reopens the same document: its revision moves on, with
             // one whole-document event.
             session.continue_revision(s.document_id(), s.revision());
-            if let Ok(mut jobs) = self.jobs.lock() {
-                *jobs = session.jobs();
-            }
+            self.jobs.set(session.jobs());
             *s = session;
             self.queue_events(&mut s);
         }
@@ -813,7 +815,7 @@ impl Engine {
             observer: Mutex::new(None),
             change_observer: Mutex::new(None),
             job_observer: Mutex::new(None),
-            jobs: Mutex::new(jobs),
+            jobs: jobs::CurrentRegistry::new(jobs),
             outbox: Mutex::new(Outbox::default()),
         })
     }
@@ -1090,7 +1092,7 @@ impl Engine {
         )?;
         Ok(std::sync::Arc::new(SvgExportJob {
             job,
-            jobs: self.job_registry(),
+            jobs: self.jobs.clone(),
         }))
     }
 
@@ -1106,7 +1108,7 @@ impl Engine {
         let job = self.with(|s| s.prepare_raster_export(&options.into()))?;
         Ok(std::sync::Arc::new(RasterExportJob {
             job,
-            jobs: self.job_registry(),
+            jobs: self.jobs.clone(),
         }))
     }
 

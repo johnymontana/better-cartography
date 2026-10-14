@@ -725,6 +725,24 @@ fn closing_the_session_marks_live_jobs_unknown_effect() {
     );
     assert_eq!(registry.record(queued_id.as_str()).unwrap(), queued_record);
     assert_eq!(recorder.events().len(), events.len());
+    // A closed registry takes no new job and keeps no observer: a job
+    // object that outlived its session cannot reach it unseen.
+    match registry.register(JobSpec::export("export.raster.run", JobRequest::default())) {
+        Err(SessionError::JobRefused { reason }) => assert_eq!(reason, "session closed"),
+        Err(other) => panic!("{other}"),
+        Ok(_) => panic!("a closed registry registered a job"),
+    }
+    registry.set_observer(Some(recorder.clone()));
+    registry.reconcile_terrain_jobs(
+        &[terrain_status(
+            LayerId::new(),
+            "late",
+            TerrainRenderStage::Executing,
+        )],
+        |id| id.to_string(),
+    );
+    assert_eq!(recorder.events().len(), events.len());
+    assert_eq!(registry.list().len(), 3);
 }
 
 #[test]

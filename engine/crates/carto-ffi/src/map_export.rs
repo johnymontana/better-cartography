@@ -370,7 +370,7 @@ impl Engine {
         self.with(|s| s.validate_map_export_extent(&context.context, mode.into(), options.extent))?;
         Ok(Arc::new(crate::RasterExportJob {
             job,
-            jobs: self.job_registry(),
+            jobs: self.jobs.clone(),
         }))
     }
 
@@ -415,7 +415,7 @@ impl Engine {
         })?;
         Ok(Arc::new(crate::SvgExportJob {
             job: result?,
-            jobs: self.job_registry(),
+            jobs: self.jobs.clone(),
         }))
     }
 

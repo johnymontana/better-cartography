@@ -25,8 +25,9 @@ the amendment that matches the merged code.
   `JobRecord`, `JobEvent`, the `JobObserver` callback interface, `Engine.{job_list,
   job_record, cancel_job, set_job_observer}` (observer kept across `replace_session`),
   `MapExportCapture.job_id`, `MapExportJob.job_id`, `TerrainImportOperation.job_id`; the
-  FFI `RasterExportJob.run`/`SvgExportJob.run` register through the registry captured at
-  prepare, so the app's exports appear with no Swift change.
+  FFI `RasterExportJob.run`/`SvgExportJob.run` register in the engine's current registry,
+  resolved when `run` starts (review round 2), so the app's exports appear with no Swift
+  change.
 - CLI `carto-cli/src/jobs.rs`: `carto job list <package> [--json]`, `carto job cancel
   <package> <job_id>`; `carto export --idempotency-key`; `carto --events export` prints job
   events. Both export paths (legacy and shared map export) are jobs.
@@ -43,8 +44,10 @@ From `engine/`:
 
 - `cargo fmt --all --check` — clean.
 - `cargo clippy --workspace --all-targets -- -D warnings` — clean.
-- `cargo test -p carto-session --lib jobs` — 12 passed (the ten `jobs::tests`, the
-  schema test, and `terrain_render::tests::terrain_render_statuses_are_mirrored_as_jobs_and_cancel_routes_to_the_controller`).
+- `cargo test -p carto-session --lib -- jobs:: terrain_render_statuses` — 18 passed (the 17
+  `jobs::tests`, schema test included, and
+  `terrain_render::tests::terrain_render_statuses_are_mirrored_as_jobs_and_cancel_routes_to_the_controller`).
+- `cargo test -p carto-ffi --lib -- jobs::` — 4 passed.
 - `cargo test -p carto-session --lib capabilities` — 18 passed.
 - `cargo test -p carto-ffi` — passed, including `jobs::tests::engine_job_observer_sees_export_lifecycle_and_cancel_job_acknowledges`
   and `jobs::tests::job_observer_survives_session_replacement`, and the capability export tests.
@@ -74,6 +77,30 @@ Tests added: `jobs::tests::terrain_churn_never_evicts_a_keyed_export_record`,
 (carto-session) and `jobs::tests::cancel_job_is_acknowledged_while_the_engine_lock_is_held`
 (carto-ffi). Every worker wait is `mpsc::recv_timeout(5 s)` (#529 idiom).
 
+## Review round 2 (fix attempt 2)
+
+- Cancelling a queued terrain render (waiting for capacity) records `cancelled` at once,
+  never queued→`cancelling`; `cancel_job` reconciles straight after the controller's
+  acknowledgement, so a running render's job ends without waiting for the next list.
+- A live terrain job whose request goes `idle` under the same request id (the controller
+  retired it: a model, visibility or CRS change mid-render) ends `cancelled` with the
+  diagnostic "the terrain render was retired".
+- A closed registry refuses `register` (`JobRefused { reason: "session closed" }`), mirrors
+  no terrain render and drops its observer and admission hook after queuing the close
+  events; the FFI export job objects resolve the engine's current registry when `run`
+  starts, so an export prepared before revert/open is listed, cancellable and observed in
+  the new session.
+- `job.registry.list` with `job_id` is documented as a one-element array (result schema
+  unchanged: always an array of records).
+- Stage wording: terrain imports report `prepare`, `commit`; a raster import `commit` only;
+  map exports `prepare`, `rows` (publication's outcome is the terminal event); raster and
+  SVG exports `strips`/`files`.
+
+Tests extended: `terrain_render_statuses_are_mirrored_as_jobs_and_cancel_routes_to_the_controller`
+(retired-to-idle and queued-stage cancel), `closing_the_session_marks_live_jobs_unknown_effect`
+(closed registry refuses and stays silent); added
+`carto-ffi jobs::tests::export_prepared_before_session_replacement_runs_in_the_current_registry`.
+
 ## Native check (human)
 
 The app does not show job events yet; nothing new is visible. Check that nothing regressed:
@@ -98,7 +125,10 @@ The app does not show job events yet; nothing new is visible. Check that nothing
   admission hook is #325's; showing job events in the app is later UI work.
 - Vector imports (`import_vector`) are not prepared operations and are not jobs.
 - Stage `publish` is not reported separately for map exports (publication happens inside
-  the run; its outcome is the terminal event).
+  the run; its outcome is the terminal event), and a raster import reports no `prepare`
+  stage (it is prepared before its job is registered). The contract's stage lists are
+  therefore met only in part: terrain imports `prepare`, `commit`; raster import `commit`;
+  map export `prepare`, `rows`; raster export `strips`; SVG export `files`.
 
 ## Contract deviations
 
@@ -116,7 +146,12 @@ The app does not show job events yet; nothing new is visible. Check that nothing
   `cancelled`: only cancellation errors with nothing published are `cancelled`; every
   other error is `failed`, matching the contract.
 - (Review round 1) Terminal records are kept in two rings of 64 (exports/imports, terrain
-  renders) rather than one; `job_list` returns both, in end order.
+  renders) rather than the contract's single "last 64 terminal records", so `job_list`
+  returns up to 128 terminal records, both rings in end order.
+- (Review round 2) `job.registry.list` keeps its optional `job_id` argument (not in the
+  contract); with it the result is a one-element array.
+- (Review round 2) A closed registry refuses `register` with `JobRefused { reason: "session
+  closed" }`.
 - (Review round 1) `JobSpec` gained `inline: bool` (`run_inline()`); an admission `Hold`
   of an inline job is `JobRefused`.
 - (Review round 1) `JobRegistry` gained `register_export` and `is_live_terrain_render`;

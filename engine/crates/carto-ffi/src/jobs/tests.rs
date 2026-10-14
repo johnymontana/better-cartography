@@ -248,3 +248,37 @@ fn cancel_job_is_acknowledged_while_the_engine_lock_is_held() {
     engine.new_project("Second".into());
     assert!(engine.cancel_job(id).is_err());
 }
+
+/// An export prepared before the session is replaced (revert, open) runs
+/// as a job of the engine's current registry, where `job_list` and
+/// `cancel_job` reach it, and its events stop with `set_job_observer(None)`.
+#[test]
+fn export_prepared_before_session_replacement_runs_in_the_current_registry() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine_with_square(dir.path());
+    let old = engine.job_registry();
+    let prepared = engine.prepare_raster_export(tall_png()).unwrap();
+    engine.new_project("Second".into());
+    let recorder = Arc::new(Recorder::default());
+    engine.set_job_observer(Some(recorder.clone()));
+    let out = dir.path().join("replaced.png");
+    prepared.run(out.to_string_lossy().into(), None).unwrap();
+    assert!(old.list().is_empty(), "the closed registry took no job");
+    let records = engine.job_list();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].state, JobState::Completed);
+    assert_eq!(
+        recorder.states(&records[0].id),
+        [JobState::Queued, JobState::Running, JobState::Completed]
+    );
+    engine.set_job_observer(None);
+    let before = recorder.0.lock().unwrap().len();
+    let square = dir.path().join("square.geojson");
+    engine
+        .import_vector(square.to_string_lossy().into(), None)
+        .unwrap();
+    let prepared = engine.prepare_raster_export(tall_png()).unwrap();
+    engine.new_project("Third".into());
+    prepared.run(out.to_string_lossy().into(), None).unwrap();
+    assert_eq!(recorder.0.lock().unwrap().len(), before);
+}

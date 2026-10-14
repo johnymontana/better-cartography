@@ -386,6 +386,9 @@ struct Table {
     admission: Option<Arc<dyn JobAdmission>>,
     outbox: VecDeque<(Arc<dyn JobObserver>, JobEvent)>,
     delivering: bool,
+    /// The session closed: no job registers, no terrain render is mirrored
+    /// and the observer is gone (see [`JobRegistry::close`]).
+    closed: bool,
 }
 
 impl Table {
@@ -554,6 +557,11 @@ impl JobRegistry {
     pub fn register(&self, spec: JobSpec) -> Result<JobTicket, SessionError> {
         let ticket = {
             let mut table = self.shared.lock();
+            if table.closed {
+                return Err(SessionError::JobRefused {
+                    reason: "session closed".into(),
+                });
+            }
             if let Some(key) = &spec.request.idempotency_key
                 && let Some(entry) = table
                     .jobs
@@ -706,9 +714,12 @@ impl JobRegistry {
         released
     }
 
-    /// `None` stops the events.
+    /// `None` stops the events. A closed registry keeps none.
     pub fn set_observer(&self, observer: Option<Arc<dyn JobObserver>>) {
-        self.shared.lock().observer = observer;
+        let mut table = self.shared.lock();
+        if !table.closed {
+            table.observer = observer;
+        }
     }
 
     /// `None` admits every job.
@@ -741,6 +752,12 @@ impl JobRegistry {
                 });
             }
             table.terrain.clear();
+            // The terminal events above are queued with the observer they
+            // go to; after them this registry, unreachable from the engine
+            // once its session is replaced, emits nothing more.
+            table.closed = true;
+            table.observer = None;
+            table.admission = None;
         }
         self.shared.changed.notify_all();
         self.shared.deliver();
@@ -755,7 +772,9 @@ impl JobRegistry {
     /// (the controller renames only a request it cancels) ends it as
     /// cancelled; otherwise it was superseded (or the renderer stopped, when
     /// there is no status) and is `cancelled` too, never `completed` from a
-    /// newer request's result. O(statuses) under the registry lock.
+    /// newer request's result. A live job whose request goes idle under the
+    /// same id was retired and is `cancelled`. O(statuses) under the
+    /// registry lock.
     pub(crate) fn reconcile_terrain_jobs(
         &self,
         statuses: &[TerrainRenderStatus],
@@ -763,7 +782,7 @@ impl JobRegistry {
     ) {
         {
             let mut table = self.shared.lock();
-            if statuses.is_empty() && table.terrain.is_empty() {
+            if table.closed || (statuses.is_empty() && table.terrain.is_empty()) {
                 return;
             }
             let mut seen = HashSet::with_capacity(statuses.len());
@@ -809,9 +828,6 @@ impl JobRegistry {
                 }
             }
             for status in statuses {
-                if status.stage == TerrainRenderStage::Idle {
-                    continue;
-                }
                 let key = (status.layer, status.request_id.clone());
                 let current = table.terrain.get(&key).cloned();
                 let live = current.as_ref().filter(|id| {
@@ -820,6 +836,24 @@ impl JobRegistry {
                         .get(*id)
                         .is_some_and(|e| !e.record.state.is_terminal())
                 });
+                if status.stage == TerrainRenderStage::Idle {
+                    // An idle request is no job; a live job's request going
+                    // idle under the same id was retired by the controller
+                    // (a model, visibility or CRS change mid-render), which
+                    // never resumes it.
+                    if let Some(id) = live.cloned() {
+                        table.update(&id, |r| {
+                            r.state = JobState::Cancelled;
+                            r.progress = Some(JobProgress {
+                                stage: stage_name(status.stage).into(),
+                                done: r.progress.as_ref().map_or(0, |p| p.done),
+                                total: None,
+                            });
+                            r.diagnostic = Some("the terrain render was retired".into());
+                        });
+                    }
+                    continue;
+                }
                 match live {
                     Some(id) => {
                         let id = id.clone();
@@ -889,15 +923,19 @@ impl JobRegistry {
             .filter(|_| !entry.record.state.is_terminal()))
     }
 
-    /// The controller acknowledged a terrain cancel: `cancelling` until
-    /// the next reconcile sees the cancelled status.
+    /// The controller acknowledged a terrain cancel. A queued job is
+    /// `cancelled` at once (queued→cancelling is no transition of the job
+    /// state machine); a running one is `cancelling` until a reconcile sees
+    /// the cancelled status.
     pub(crate) fn mark_cancelling(&self, id: &str) {
         {
             let mut table = self.shared.lock();
             table.update(&JobId(id.to_string()), |r| {
                 r.cancel_requested = true;
-                if r.state == JobState::Running || r.state == JobState::Queued {
-                    r.state = JobState::Cancelling;
+                match r.state {
+                    JobState::Queued => r.state = JobState::Cancelled,
+                    JobState::Running => r.state = JobState::Cancelling,
+                    _ => {}
                 }
             });
         }
@@ -1170,6 +1208,10 @@ impl Session {
             let acknowledged = self.cancel_terrain_render(&layer.to_string(), &request)?;
             if acknowledged {
                 self.jobs.mark_cancelling(id);
+                // The controller has already moved the request to
+                // `cancelled` under a renamed id: end the job now rather
+                // than at the next reconcile.
+                self.reconcile_terrain_jobs();
             }
             return Ok(acknowledged);
         }
