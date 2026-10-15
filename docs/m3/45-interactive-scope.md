@@ -54,7 +54,7 @@ not a separate UI context snapshot or a model promise to honor a region.
 
 Retained active constraint records are also document-wide: a bounded existence
 query reads the actual UUID-bound conversation store across all conversations,
-including records older than the history picker's limit. Before minting a preview
+including records belonging to older conversations. Before minting a preview
 run, the shared runner uses these facts only to select inspection rows from its
 actual manifest. It does not parse constraint text, restore an engine constraint,
 or grant authority. A new chat cannot bypass this conservative restriction.
