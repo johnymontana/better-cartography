@@ -19,3 +19,7 @@ Base: `25c0d7e8a14665f10e7f7b4fd5aa21913c6d556a`.
 - Native CI was not run: this Linux environment has no configured app checkout or Mac toolchain. Keep the PR draft and apply the existing AGENTS.md exact-current-main merge gate before merge. Web-only CI is added without weakening existing checks.
 - Signup is an honest unavailable state with no form or storage. Download is an honest unavailable state with no private artifact links. Privacy content is a development disclosure awaiting #652. #653/#654 and #655 integration/acceptance remain open.
 - Content is adapted from owner-approved copy. Review the introductory journal article before public publication. The original contour artwork is explicitly an illustration, not a screenshot or measured map.
+
+## 2026-10-15 hero update
+
+Replaced the hero contour study with owner-approved application concept artwork. Added 560px and 1120px WebP sources, descriptive concept alt text, a live HTML development caption and uncropped mobile layout. Production build and TypeScript passed. Generated HTML references both responsive assets and the concept caption, and no longer references the old hero SVG. Image sizes: {'application-concept-1120.webp': 106910, 'application-concept-560.webp': 37676}. Browser screenshot/accessibility gates remain unverified.
