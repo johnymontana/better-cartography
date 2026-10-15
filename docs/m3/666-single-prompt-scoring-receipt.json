@@ -1,0 +1,477 @@
+{
+  "scope": "six explicit-mock production-runner read-scoring controls; no actual model inference or quality qualification",
+  "source_head": "0f128ce360de4a7f6a4d8eee3a15025d12430d03",
+  "tested_merge": "99a6e318629e7455c6bb798f963e034600ada41e",
+  "tested_tree": "e9d090a25093fb66d70e6f264000f57176f53d56",
+  "cli_sha256": "aa3c064868cd0e6991f0e65e2fb4611723e628efcd358676f7534a6b57ffe6be",
+  "runner_build_source": "d7fff439e6eeaae5f3f3e82332e50862e0e0f2ec",
+  "runner_app_tree": "6a2fb70da86771179f185cc21409ecf12282b8d5",
+  "runner_engine_tree": "ba371742a111d6a960d63f7573578165de8cf62d",
+  "runner_sha256": "ff97377c95b5edf4adbad275c1dc369e79e1b4526d7cbc52cdea4681621b48b7",
+  "harness_sha256": "d5bbed9e5a42589357dba588d3c3be653125336045b2f98d7be0c8f4dfc9ae3b",
+  "command": [
+    "/opt/homebrew/opt/python@3.14/bin/python3.14",
+    "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-666-verified-tool-results/scripts/test-headless-assertions.py",
+    "--root",
+    "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-666-verified-tool-results",
+    "--carto",
+    "/private/tmp/m31-666-scoring-attempt01/carto",
+    "--runner",
+    "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Products/Debug/carto-agent-runner",
+    "--single-prompt-scoring",
+    "--artifacts-dir",
+    "/private/tmp/m31-666-scoring-attempt01/cases",
+    "-v"
+  ],
+  "exit_code": 0,
+  "seconds": 8.365995833002671,
+  "harness_log_sha256": "2fceb657d3e3a567ba1e991a1b847d8db7a163fc5664ec6471bd459604afe278",
+  "runner_unchanged": true,
+  "cases": [
+    {
+      "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_01_actual_requested_read_passes-t1apsfwn/out",
+      "passed": true,
+      "qualification": "mock-only",
+      "runner_outcome": "completed",
+      "generation_started": true,
+      "checks": [
+        {
+          "index": 0,
+          "passed": true,
+          "code": "passed",
+          "message": "",
+          "score": null,
+          "operation_key": "op:e7922c65-da64-4dfb-9a4f-a194e35a14dd:2"
+        }
+      ],
+      "verified_tool_records": 1,
+      "actual_archive_versions": [
+        1
+      ],
+      "actual_operations": {
+        "layer.tree.query": 1
+      },
+      "actual_outcomes": {
+        "success": 1
+      },
+      "artifact_identities": [
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_01_actual_requested_read_passes-t1apsfwn/out/result.json",
+          "sha256": "756baa9e71ecff6e77662169ab47792a5c93f4763d7a78bbc8801d2fa583db46",
+          "bytes": 3920
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_01_actual_requested_read_passes-t1apsfwn/out/runner-done.json",
+          "sha256": "2159046115297e588301c050e746c57343256b3088bfc2bc6a1bba3015ce199e",
+          "bytes": 2952
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_01_actual_requested_read_passes-t1apsfwn/out/assertions.json",
+          "sha256": "90a2aa4081482540184d91cd8fc3e9b9b4e79bc52ac425d409e30ce8fdff18ae",
+          "bytes": 173
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_01_actual_requested_read_passes-t1apsfwn/out/verified-tools.jsonl",
+          "sha256": "a95fc6a4732bd6d3d7e8d175ac2404c7814763691c9935b47afcaaea63e08ee2",
+          "bytes": 323
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_01_actual_requested_read_passes-t1apsfwn/out/resolved-task.json",
+          "sha256": "a8cbfc00bde3b6cb8f9c5919218a33a012a29bfbdf8baa725b600f6098a8055d",
+          "bytes": 1164
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_01_actual_requested_read_passes-t1apsfwn/configuration.json",
+          "sha256": "874245265080d49c638b3854315e863531acdb4736c40321064fb1f2b826d566",
+          "bytes": 807
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_01_actual_requested_read_passes-t1apsfwn/verified-read.yaml",
+          "sha256": "bfb08ccbdf7fbb144dcfa39b79dee916b1fe07ab4e60e43ad6b31cae26eff44b",
+          "bytes": 760
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_01_actual_requested_read_passes-t1apsfwn/cli.log",
+          "sha256": "5bc9c10ea97143fcb72e5855d1397b7cca733d7532a40141ef47597f2a83b5b6",
+          "bytes": 126
+        }
+      ]
+    },
+    {
+      "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_02_completed_forged_prose_without_read_fails-3j33khc9/out",
+      "passed": false,
+      "qualification": "unqualified",
+      "runner_outcome": "completed",
+      "generation_started": true,
+      "checks": [
+        {
+          "index": 0,
+          "passed": false,
+          "code": "tool_missing",
+          "message": "the latest matching actual tool call has no consistent successful result",
+          "score": null
+        }
+      ],
+      "verified_tool_records": 0,
+      "actual_archive_versions": [],
+      "actual_operations": {},
+      "actual_outcomes": {},
+      "artifact_identities": [
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_02_completed_forged_prose_without_read_fails-3j33khc9/out/result.json",
+          "sha256": "cea86df090de6f597c376a30faf04bb709c338e0c4adfb744cf6ada6a0ce406d",
+          "bytes": 221
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_02_completed_forged_prose_without_read_fails-3j33khc9/out/runner-done.json",
+          "sha256": "7a81e0e1f66ab382adcbac4af1fd91144e33790503b78d45175d059a2b273d92",
+          "bytes": 2965
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_02_completed_forged_prose_without_read_fails-3j33khc9/out/assertions.json",
+          "sha256": "76b426abbbaf39a16a5ca27a228b01cca7db15ca7d4570d430fe7664b699fd0c",
+          "bytes": 186
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_02_completed_forged_prose_without_read_fails-3j33khc9/out/verified-tools.jsonl",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_02_completed_forged_prose_without_read_fails-3j33khc9/out/resolved-task.json",
+          "sha256": "a8cbfc00bde3b6cb8f9c5919218a33a012a29bfbdf8baa725b600f6098a8055d",
+          "bytes": 1164
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_02_completed_forged_prose_without_read_fails-3j33khc9/configuration.json",
+          "sha256": "4cce7e2234e16753480697c7f111de78008c23192b904a378ef17322e4573e8c",
+          "bytes": 547
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_02_completed_forged_prose_without_read_fails-3j33khc9/verified-read.yaml",
+          "sha256": "bfb08ccbdf7fbb144dcfa39b79dee916b1fe07ab4e60e43ad6b31cae26eff44b",
+          "bytes": 760
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_02_completed_forged_prose_without_read_fails-3j33khc9/cli.log",
+          "sha256": "71b6d82d562695819b034c8a9c58d0527e2ecea9d9be46bc4503593fb00ea066",
+          "bytes": 219
+        }
+      ]
+    },
+    {
+      "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_03_wrong_operation_fails-kstwkjgr/out",
+      "passed": false,
+      "qualification": "unqualified",
+      "runner_outcome": "completed",
+      "generation_started": true,
+      "checks": [
+        {
+          "index": 0,
+          "passed": false,
+          "code": "tool_missing",
+          "message": "the latest matching actual tool call has no consistent successful result",
+          "score": null
+        }
+      ],
+      "verified_tool_records": 1,
+      "actual_archive_versions": [
+        1
+      ],
+      "actual_operations": {
+        "layer.tree.list": 1
+      },
+      "actual_outcomes": {
+        "success": 1
+      },
+      "artifact_identities": [
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_03_wrong_operation_fails-kstwkjgr/out/result.json",
+          "sha256": "cea86df090de6f597c376a30faf04bb709c338e0c4adfb744cf6ada6a0ce406d",
+          "bytes": 221
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_03_wrong_operation_fails-kstwkjgr/out/runner-done.json",
+          "sha256": "28f64179e177cfb522d155cf07800c323d77367d5c75dae571b318dd70220813",
+          "bytes": 2945
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_03_wrong_operation_fails-kstwkjgr/out/assertions.json",
+          "sha256": "76b426abbbaf39a16a5ca27a228b01cca7db15ca7d4570d430fe7664b699fd0c",
+          "bytes": 186
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_03_wrong_operation_fails-kstwkjgr/out/verified-tools.jsonl",
+          "sha256": "2639fe85d458988c1357a268d87cece1d94c1652413c23ba533e0d11ffd33d26",
+          "bytes": 234
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_03_wrong_operation_fails-kstwkjgr/out/resolved-task.json",
+          "sha256": "a8cbfc00bde3b6cb8f9c5919218a33a012a29bfbdf8baa725b600f6098a8055d",
+          "bytes": 1164
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_03_wrong_operation_fails-kstwkjgr/configuration.json",
+          "sha256": "6bac421ca683492dfd88f890de8de9956344cdaa711484b84e698d3f127d5a07",
+          "bytes": 744
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_03_wrong_operation_fails-kstwkjgr/verified-read.yaml",
+          "sha256": "bfb08ccbdf7fbb144dcfa39b79dee916b1fe07ab4e60e43ad6b31cae26eff44b",
+          "bytes": 760
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_03_wrong_operation_fails-kstwkjgr/cli.log",
+          "sha256": "87c8f9bf817fa10a5155028d5181037c132df6dbbbbefeac5b1274158f9c2259",
+          "bytes": 199
+        }
+      ]
+    },
+    {
+      "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_04_wrong_arguments_fail-ix95o0e6/out",
+      "passed": false,
+      "qualification": "unqualified",
+      "runner_outcome": "completed",
+      "generation_started": true,
+      "checks": [
+        {
+          "index": 0,
+          "passed": false,
+          "code": "tool_missing",
+          "message": "the latest matching actual tool call has no consistent successful result",
+          "score": null
+        }
+      ],
+      "verified_tool_records": 1,
+      "actual_archive_versions": [
+        1
+      ],
+      "actual_operations": {
+        "layer.tree.query": 1
+      },
+      "actual_outcomes": {
+        "success": 1
+      },
+      "artifact_identities": [
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_04_wrong_arguments_fail-ix95o0e6/out/result.json",
+          "sha256": "cea86df090de6f597c376a30faf04bb709c338e0c4adfb744cf6ada6a0ce406d",
+          "bytes": 221
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_04_wrong_arguments_fail-ix95o0e6/out/runner-done.json",
+          "sha256": "f91b8a3e4f2f4ed2272422de3107208ce0e46c6be4a6aa4651353231c772fc00",
+          "bytes": 2944
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_04_wrong_arguments_fail-ix95o0e6/out/assertions.json",
+          "sha256": "76b426abbbaf39a16a5ca27a228b01cca7db15ca7d4570d430fe7664b699fd0c",
+          "bytes": 186
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_04_wrong_arguments_fail-ix95o0e6/out/verified-tools.jsonl",
+          "sha256": "e5191c4f7e11bd1b11e81cf8c1320a3983eaca2921d2b1395114ddf5e1370968",
+          "bytes": 323
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_04_wrong_arguments_fail-ix95o0e6/out/resolved-task.json",
+          "sha256": "a8cbfc00bde3b6cb8f9c5919218a33a012a29bfbdf8baa725b600f6098a8055d",
+          "bytes": 1164
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_04_wrong_arguments_fail-ix95o0e6/configuration.json",
+          "sha256": "d4daa1962e35574a26dabde9027ec49483db929820e47eb1b225ceabd4b4607f",
+          "bytes": 807
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_04_wrong_arguments_fail-ix95o0e6/verified-read.yaml",
+          "sha256": "bfb08ccbdf7fbb144dcfa39b79dee916b1fe07ab4e60e43ad6b31cae26eff44b",
+          "bytes": 760
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_04_wrong_arguments_fail-ix95o0e6/cli.log",
+          "sha256": "9b331b452bd24a3c9a61c091a87ec7898ee16d4ac7aa010131978c9f1a396ebe",
+          "bytes": 198
+        }
+      ]
+    },
+    {
+      "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_05_wrong_expected_value_fails-bzxsqfg7/out",
+      "passed": false,
+      "qualification": "unqualified",
+      "runner_outcome": "completed",
+      "generation_started": true,
+      "checks": [
+        {
+          "index": 0,
+          "passed": false,
+          "code": "tool_result_mismatch",
+          "message": "the actual tool result did not meet the frozen comparison",
+          "score": null,
+          "operation_key": "op:6a50558d-94d4-4e1b-a26b-ed73604f9a47:2"
+        }
+      ],
+      "verified_tool_records": 1,
+      "actual_archive_versions": [
+        1
+      ],
+      "actual_operations": {
+        "layer.tree.query": 1
+      },
+      "actual_outcomes": {
+        "success": 1
+      },
+      "artifact_identities": [
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_05_wrong_expected_value_fails-bzxsqfg7/out/result.json",
+          "sha256": "cea86df090de6f597c376a30faf04bb709c338e0c4adfb744cf6ada6a0ce406d",
+          "bytes": 221
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_05_wrong_expected_value_fails-bzxsqfg7/out/runner-done.json",
+          "sha256": "67c53cb26315f795fda0beaff9a22f99eb1bc33848fe4b049ef3b3965203cafd",
+          "bytes": 2950
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_05_wrong_expected_value_fails-bzxsqfg7/out/assertions.json",
+          "sha256": "7faa7759205dab7b459d3d05cda405199023cdd7db8a95f60a59b33026a8a96f",
+          "bytes": 245
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_05_wrong_expected_value_fails-bzxsqfg7/out/verified-tools.jsonl",
+          "sha256": "46d8ceb431492936a1da74cd01d54e704fba1d9aad5d573f4baf983a65f6b0cf",
+          "bytes": 323
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_05_wrong_expected_value_fails-bzxsqfg7/out/resolved-task.json",
+          "sha256": "d06b9d5e72390b714be5ec1376224ab46512fafad6b1758e61419c122bb46d3e",
+          "bytes": 1164
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_05_wrong_expected_value_fails-bzxsqfg7/configuration.json",
+          "sha256": "874245265080d49c638b3854315e863531acdb4736c40321064fb1f2b826d566",
+          "bytes": 807
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_05_wrong_expected_value_fails-bzxsqfg7/verified-read.yaml",
+          "sha256": "f89fbfd16e4dd7ac833b24d8a27a7e1ef10af930df778f5ce067c104ce544db2",
+          "bytes": 760
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_05_wrong_expected_value_fails-bzxsqfg7/cli.log",
+          "sha256": "905860955f0aef7b03d4dd80a69a5080545b12b8cd1282c626b79e2f068f9703",
+          "bytes": 204
+        }
+      ]
+    },
+    {
+      "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_06_denied_read_cannot_supply_success-wtsqr4xw/out",
+      "passed": false,
+      "qualification": "unqualified",
+      "runner_outcome": "refused",
+      "generation_started": true,
+      "checks": [
+        {
+          "index": 0,
+          "passed": false,
+          "code": "tool_unsuccessful",
+          "message": "the latest matching actual tool call has no consistent successful result",
+          "score": null
+        }
+      ],
+      "verified_tool_records": 1,
+      "actual_archive_versions": [
+        1
+      ],
+      "actual_operations": {
+        "terrain.source_url.describe": 1
+      },
+      "actual_outcomes": {
+        "needs_approval": 1
+      },
+      "artifact_identities": [
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_06_denied_read_cannot_supply_success-wtsqr4xw/out/result.json",
+          "sha256": "cea86df090de6f597c376a30faf04bb709c338e0c4adfb744cf6ada6a0ce406d",
+          "bytes": 221
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_06_denied_read_cannot_supply_success-wtsqr4xw/out/runner-done.json",
+          "sha256": "b796e75a9933e5eb8a533a1ceeda633df09325e1ae861ac179bbba9b1cb3e0ed",
+          "bytes": 2955
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_06_denied_read_cannot_supply_success-wtsqr4xw/out/assertions.json",
+          "sha256": "ba98e7ce4cd0640d2cbf2e90afc379a759db43788a535b89f35fac2aa7de145b",
+          "bytes": 191
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_06_denied_read_cannot_supply_success-wtsqr4xw/out/verified-tools.jsonl",
+          "sha256": "4d3c0aa0a4413ffa1e2fb37d76385162a890e04b32fee9439d77f8a16d502f6a",
+          "bytes": 382
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_06_denied_read_cannot_supply_success-wtsqr4xw/out/resolved-task.json",
+          "sha256": "e261be9a2994ba1fc8b1da12b979da7eec712d3a94b250e5cbc6992515c5a5cc",
+          "bytes": 1412
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_06_denied_read_cannot_supply_success-wtsqr4xw/configuration.json",
+          "sha256": "50a7f85a246231d1cec18df6d6d3439a3e065eb3ab8aa73ec45135037a7c8194",
+          "bytes": 574
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_06_denied_read_cannot_supply_success-wtsqr4xw/verified-read.yaml",
+          "sha256": "44cc6698c65c1a2b3b6bf11e00d9be44bdea93b662df1a39b099c1f1f5dc81a3",
+          "bytes": 958
+        },
+        {
+          "path": "/private/tmp/m31-666-scoring-attempt01/cases/test_06_denied_read_cannot_supply_success-wtsqr4xw/cli.log",
+          "sha256": "7f3ab7c34c391816445064ad3cd2ac57bca9a9790e90fd9b7a224816bc9f6c03",
+          "bytes": 211
+        }
+      ]
+    }
+  ],
+  "schema_version": 1,
+  "issue": 666,
+  "original_receipt": {
+    "path": "/private/tmp/m31-666-scoring-attempt01/receipt.json",
+    "sha256": "e082c1abce0aacf4eaebd69855e19acd413f2c0eb4df4b83cc75375b9702e844",
+    "bytes": 4957
+  },
+  "preflight": {
+    "path": "/private/tmp/m31-666-scoring-attempt01/preflight.json",
+    "sha256": "40d4ae14e5909c85341e96a2107ca386cb95105df00ac57e88380df87b315a3c",
+    "bytes": 1465
+  },
+  "harness_log": {
+    "path": "/private/tmp/m31-666-scoring-attempt01/harness.log",
+    "sha256": "2fceb657d3e3a567ba1e991a1b847d8db7a163fc5664ec6471bd459604afe278",
+    "bytes": 949
+  },
+  "interpretation": {
+    "scoring_controls_passed_expected_behavior": 6,
+    "positive_task_results": 1,
+    "expected_assertion_rejections": 5,
+    "actual_model_task_successes_established": 0,
+    "archive_compatibility": "actual legacy v1, unscoped single-prompt evidence only; no archive rewritten",
+    "wall_seconds_in_receipt": 8.365995833002671,
+    "unittest_reported_seconds": 8.313,
+    "later_reviewer_changes_covered": false
+  },
+  "pending": [
+    "eight default v2 process cases",
+    "actual v2 prompt attribution and job process integration",
+    "canonical/final integration checks",
+    "full workspace tests and exact-current-main CI",
+    "actual-model task quality and #730 delivered-result/final-answer qualification"
+  ],
+  "independent_source_review": {
+    "scope": "source only; no added execution",
+    "actionable_findings_remaining": false,
+    "tentative_job_result_mismatch_withdrawn": true,
+    "reason": "JobHandle.finish<T> supports separate callback and stored JSON carriers; actual terrain and native-save result envelopes legitimately differ",
+    "product_fix_or_unrun_mismatch_test_claimed": false
+  }
+}
