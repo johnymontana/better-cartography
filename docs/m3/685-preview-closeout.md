@@ -12,7 +12,7 @@ Full local CI passed `da61db887d53be84e51389f96359b18af9b4c47f`, base
 GitHub merge order and every pinned head are in [the structured receipt](685-preview-closeout.json).
 Final implementation main `f9e4343a76f93fe97890242bc4e4b33e246e69d5` has tree
 `464000a41d70c6669caf98e5740a245899c718ac`, equal to the CI receipt and local checkout.
-The documentation-only closeout's own exact CI/merge receipt is posted on
+The documentation-only closeout's own exact CI/merge receipt is tracked on
 [#685](https://github.com/johnymontana/better-cartography/issues/685).
 
 All 1,886 engine nextest tests passed (six skipped), including the independent native
