@@ -99,8 +99,8 @@ impl Bbox {
 
     pub fn center(&self) -> [f64; 2] {
         [
-            (self.min_x + self.max_x) / 2.0,
-            (self.min_y + self.max_y) / 2.0,
+            self.min_x + self.width() / 2.0,
+            self.min_y + self.height() / 2.0,
         ]
     }
 
@@ -108,7 +108,11 @@ impl Bbox {
         self.width() > 0.0
             && self.height() > 0.0
             && self.min_x.is_finite()
+            && self.min_y.is_finite()
+            && self.max_x.is_finite()
             && self.max_y.is_finite()
+            && self.width().is_finite()
+            && self.height().is_finite()
     }
 
     /// Grow (never shrink) this box so that width/height equals `aspect`,
@@ -153,6 +157,25 @@ mod tests {
         assert_eq!(b.width(), 20.0);
         assert_eq!(b.height(), 10.0);
         assert_eq!(b.center(), [5.0, 5.0]);
+    }
+
+    #[test]
+    fn usable_extents_require_finite_endpoints_and_derived_dimensions() {
+        for invalid in [
+            Bbox::new(0.0, 0.0, f64::INFINITY, 1.0),
+            Bbox::new(0.0, f64::NEG_INFINITY, 1.0, 1.0),
+            Bbox::new(-1e308, 0.0, 1e308, 1.0),
+            Bbox::new(0.0, -1e308, 1.0, 1e308),
+            Bbox::new(0.0, 0.0, 0.0, 1.0),
+            Bbox::new(f64::NAN, 0.0, 1.0, 1.0),
+        ] {
+            assert!(!invalid.is_valid(), "{invalid:?}");
+        }
+        let large = Bbox::new(1e308, 0.0, 1.2e308, 1.0);
+        assert!(large.is_valid());
+        assert!(large.center()[0].is_finite());
+        assert!(large.fit_aspect(large.width()).is_valid());
+        assert!(!Bbox::new(0.0, 0.0, 1.0, 1e308).fit_aspect(2.0).is_valid());
     }
 
     #[test]

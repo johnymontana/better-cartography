@@ -309,6 +309,11 @@ impl Project {
                 self.schema_version
             ));
         }
+        if !self.view.extent.is_valid() {
+            return Err(
+                "view extent must have finite increasing bounds and finite dimensions".into(),
+            );
+        }
         for layer in &self.layers {
             layer.validate_terrain_storage()?;
         }

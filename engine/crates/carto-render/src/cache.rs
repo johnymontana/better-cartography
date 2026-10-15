@@ -477,6 +477,7 @@ impl SceneCache {
         viewport: Viewport,
         kind: FrameKind,
     ) -> Result<Frame<'_>, RenderError> {
+        viewport.validate()?;
         self.ensure_worker(db)?;
         self.collect();
         let dv = self.data_version;
@@ -1274,6 +1275,21 @@ mod tests {
     use super::*;
     use crate::scene::build_scene;
     use carto_core::{Bbox, VectorStyle};
+
+    #[test]
+    fn invalid_fitting_cannot_start_a_scene_worker_or_publish_a_request() {
+        let mut cache = SceneCache::new();
+        let project = Project::new("Finite canvas");
+        let viewport = Viewport::fit(Bbox::new(0.0, 0.0, 1.0, 1e308), 2, 1);
+        assert!(!viewport.extent.is_valid());
+        let error = cache
+            .frame_with_optional_database(None, &project, viewport, Settled)
+            .err()
+            .expect("invalid aspect fit must fail before scene preparation");
+        assert!(matches!(error, RenderError::Build(message) if message.contains("finite")));
+        assert!(cache.worker.is_none() && cache.requested.is_none() && cache.current.is_none());
+        assert_eq!(cache.builds.scenes.load(Ordering::Relaxed), 0);
+    }
 
     fn vp(extent: Bbox) -> Viewport {
         Viewport::fit(extent, 400, 200)

@@ -2600,6 +2600,11 @@ impl Session {
         &self,
         extent: Bbox,
     ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        if !extent.is_valid() {
+            return Err(SessionError::Other(
+                "view extent must have finite increasing bounds and finite dimensions".into(),
+            ));
+        }
         let view = View {
             extent,
             ..self.project.view.clone()
@@ -2917,6 +2922,11 @@ fn raster_job(
         .extent
         .unwrap_or(project.view.extent)
         .fit_aspect(f64::from(width) / f64::from(height));
+    if !extent.is_valid() {
+        return Err(SessionError::Other(
+            "raster export aspect ratio produces an invalid view extent".into(),
+        ));
+    }
     let vp = page_viewport(extent, width, height, pixels_per_point);
     let dl = build_scene_with(db, project, &vp, scene)?;
     let georeferenced = options.world_file || matches!(options.format, RasterFormat::Tiff { .. });
@@ -5402,6 +5412,50 @@ mod tests {
         for (w, h) in [(0.0, 100.0), (100.0, 0.0), (f64::NAN, 1.0), (-1.0, 1.0)] {
             assert_eq!(fit_extent(extent, w, h), extent, "{w}×{h}");
         }
+    }
+
+    #[test]
+    fn invalid_native_view_and_package_replacement_preserve_history_and_revision() {
+        let mut session = Session::new("Finite native view");
+        session
+            .set_view_extent(Bbox::new(0.0, 0.0, 10.0, 10.0))
+            .unwrap();
+        let before = session.project_json().unwrap();
+        let revision = session.revision();
+        let undo = session.undo_label().map(str::to_owned);
+        for invalid in [
+            Bbox::new(-1e308, 0.0, 1e308, 1.0),
+            Bbox::new(0.0, f64::NEG_INFINITY, 1.0, 1.0),
+            Bbox::new(0.0, 0.0, f64::INFINITY, 1.0),
+        ] {
+            assert!(session.set_view_extent(invalid).is_err());
+            assert_eq!(session.project_json().unwrap(), before);
+            assert_eq!(session.revision(), revision);
+            assert_eq!(session.undo_label(), undo.as_deref());
+        }
+        let mut invalid_package: serde_json::Value = serde_json::from_str(&before).unwrap();
+        invalid_package["view"]["extent"] =
+            serde_json::json!({"min_x":-1e308,"min_y":0.0,"max_x":1e308,"max_y":1.0});
+        assert!(
+            session
+                .load_project_json(&invalid_package.to_string())
+                .is_err()
+        );
+        assert_eq!(session.project_json().unwrap(), before);
+        assert_eq!(session.revision(), revision);
+        assert_eq!(session.undo_label(), undo.as_deref());
+        let fit = session.invoke(InvokeRequest::new(
+            "view.fitted_extent.get",
+            serde_json::json!({
+                "extent":{"min_x":0.0,"min_y":0.0,"max_x":1.0,"max_y":1e308},
+                "width":2.0,"height":1.0,
+            }),
+        ));
+        assert!(
+            matches!(fit, Outcome::ValidationError { errors } if errors.iter().any(|e| e.path == "/width"))
+        );
+        assert_eq!(session.project_json().unwrap(), before);
+        assert!(session.undo().unwrap().is_some());
     }
 
     /// A session with one table-backed polygon layer and no database, which

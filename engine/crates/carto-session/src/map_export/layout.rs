@@ -49,6 +49,9 @@ impl ExportLayout {
             return Err(invalid());
         }
         let extent = requested.fit_aspect(page_points[0] / page_points[1]);
+        if !extent.is_valid() {
+            return Err(invalid());
+        }
         let layout = Self {
             width,
             height,
@@ -139,6 +142,23 @@ impl ExportLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finite_source_bounds_with_overflowing_aspect_fit_are_refused() {
+        let source = Bbox::new(0.0, 0.0, 1.0, 1e308);
+        assert!(source.is_valid());
+        assert!(
+            ExportLayout::new(
+                ExportSize::Pixels {
+                    width: 2,
+                    height: 1,
+                    dpi: 72.0
+                },
+                source,
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn physical_extent_precedes_dpi_rounding_and_both_axis_spacings_are_georeferenced() {
