@@ -1,0 +1,670 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-10-15T23:01:03.569684+00:00",
+  "issue": 691,
+  "scope": "bounded production Chat, interactive preview, Apple local System model",
+  "status": "3/3 prompts succeeded in one fresh-then-continued conversation; not repeated qualification",
+  "build": {
+    "status": "prepared; app not launched",
+    "source_merge": "449d007b3dbf1393e4c06c35a6f116f4f1cefab7",
+    "source_tree": "ae95df762d0c31f7246ce084c0c82fdc9c311edc",
+    "source_app_tree": "9fde003ffe621f05dee67371c13654bab930a095",
+    "source_engine_tree": "d3b9c5ed7fe4a305bc41e281716c5095ec1376ee",
+    "ci_receipt": "/tmp/m31-full-train10-20261015/receipt.json",
+    "ci_log_sha256": "7ad43bb8cfba45f0a04392a2e1d273d1521577d4147893e4119e6d23aac95343",
+    "test_app": "/private/tmp/carto-m31-native10/Better Cartography.app",
+    "qa_root": "/private/tmp/carto-m31-native10",
+    "owned_package": "/private/tmp/carto-m31-native10/Native10.bcarto",
+    "exe_sha256_before_adhoc_sign": "6d4cdb24d63720f489f17416019d44682f38e4b8354e3973cadcd0f4226e199a",
+    "exe_sha256_after_adhoc_sign": "9df5c244bb42ee98fc0c903e6747a53e7ae41f01e6c2d3445e4f21406b042e61",
+    "cli_path": "/private/tmp/carto-m31-native10/carto",
+    "cli_sha256": "04f89e5c14ec8ded7c0042379f888ec0f8c93dbf79eff23317616b10fb72bd06",
+    "changes_to_test_copy": [
+      "CartoAgentQARoot metadata selects private temporary Models/Conversations",
+      "ad-hoc code signature only"
+    ],
+    "qualification_limits": [
+      "Debug native integration only",
+      "No actual16GB or model/corpus qualification",
+      "Copied owned package UUID is retained; does not qualify Finder-copy identity issue537"
+    ],
+    "cli_original_path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/target/debug/carto",
+    "cli_frozen_from": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/cache/worktree-build/current/engine/target/debug/carto",
+    "cli_freeze_note": "Read matching exact-CI CLI artifact from immutable published snapshot after later focused tests changed the live central CLI. Hash verified before and after clone; no live target copied."
+  },
+  "document_id": "9152e991-a051-463e-a1c1-53010b13b8d3",
+  "target_layer_id": "011f3da5-5a99-443a-874c-88314c18a607",
+  "runs": [
+    {
+      "id": "e42f85e7-27b7-4780-9861-6bf6a68ea934",
+      "conversation_id": "d54510a3-1148-444a-b8c9-75c0f4387ff2",
+      "state": "completed",
+      "started_at": 1792104726.068976,
+      "ended_at": 1792104737.110575,
+      "goal": "List the layers and report their names without changing the map.",
+      "base_revision": 16,
+      "final_revision": 16,
+      "model": {
+        "reference": {
+          "kind": "system",
+          "repo": "apple.system.default"
+        },
+        "runtime": "FoundationModels"
+      },
+      "latency_seconds": 11.041599035263062,
+      "token_usage": {
+        "input": null,
+        "output": null,
+        "status": "unavailable: persisted FoundationModels metadata contains asset IDs and system version, without token counters"
+      },
+      "events": [
+        {
+          "seq": 2,
+          "kind": "run.started",
+          "operation_key": null,
+          "capability_id": null,
+          "revision": 16,
+          "text": null,
+          "payload": {}
+        },
+        {
+          "seq": 3,
+          "kind": "goal.set",
+          "operation_key": null,
+          "capability_id": null,
+          "revision": null,
+          "text": "List the layers and report their names without changing the map.",
+          "payload": {}
+        },
+        {
+          "seq": 4,
+          "kind": "user.prompt",
+          "operation_key": null,
+          "capability_id": null,
+          "revision": 16,
+          "text": "List the layers and report their names without changing the map.",
+          "payload": {}
+        },
+        {
+          "seq": 5,
+          "kind": "tool.call",
+          "operation_key": "op:e42f85e7-27b7-4780-9861-6bf6a68ea934:1",
+          "capability_id": "capability.registry.list",
+          "revision": null,
+          "text": null,
+          "payload": {
+            "bytes": 18,
+            "json": "{\"domain\":\"layer\"}",
+            "sha256": "f5970cb5d56931f254f14175b9ea095ee647ee0806d476e3dc5b48bfb0206cc0",
+            "truncated": false
+          }
+        },
+        {
+          "seq": 6,
+          "kind": "tool.result",
+          "operation_key": "op:e42f85e7-27b7-4780-9861-6bf6a68ea934:1",
+          "capability_id": "capability.registry.list",
+          "revision": 16,
+          "text": null,
+          "payload": {
+            "bytes": 8303,
+            "json": "{\"outcome\":\"success\",\"result\":{\"availability_states\":[\"implemented\",\"pending-adapter\",\"host-only\",\"unavailable\"],\"effects\":[\"inspect\",\"reversible_edit\",\"staged_destructive_edit\",\"file_overwrite\",\"download\",\"settings_change\",\"host_mediated\"],\"generated_by\":\"cargo run -p carto-session --example capabilities\",\"operations\":[{\"arguments\":[],\"availability\":{\"state\":\"implemented\"},\"bindings\":{\"cli\":[],\"ffi\":[\"blend_modes\"],\"native\":[\"BlendModes\"],\"session\":[\"blend_modes\"]},\"cancellable\":false,\"domain\":\"layer\",\"effect\":\"inspect\",\"id\":\"layer.blend.list\",\"kind\":\"inspect\",\"owner\":\"#326\",\"prerequisites\":[],\"result\":{\"of\":{\"type\":\"string\"},\"type\":\"array\"},\"summary\":\"The blend mode names layer.blend.set takes, in picker order.\",\"tests\":[\"layer_tree_page_is_bounded_revision_aware_and_keeps_tree_positions\"],\"undoable\":false,\"version\":1},{\"arguments\":[{\"doc\":\"The layer's id, as layer.tree.list reports it.\",\"name\":\"layer_id\",\"required\":true,\"type\":\"layer_id\",\"unit\":\"none\"},{\"doc\":\"A blend mode of layer.blend.list.\",\"name\":\"blend\",\"required\":true,\"type\":\"enum\",\"unit\":\"none\",\"values\":[\"normal\",\"multiply\",\"screen\",\"overlay\",\"darken\",\"lighten\",\"soft_light\",\"hard_light\"]}],\"availability\":{\"state\":\"implemented\"},\"bindings\":{\"cli\":[\"layer\"],\"ffi\":[\"Engine.set_layer_blend\"],\"native\":[\"LayerInspectorView\",\"LayerListView\"],\"session\":[\"Session.set_layer_blend\"]},\"cancellable\":false,\"domain\":\"layer\",\"effect\":\"reversible_edit\",\"id\":\"layer.blend.set\",\"kind\":\"action\",\"owner\":\"#326\",\"prerequisites\":[\"open_document\",\"unlocked\"],\"result\":{\"type\":\"boolean\"},\"summary\":\"Set how a layer or group composites onto what is below it.\",\"tests\":[\"layer_adapter_edits_match_session_and_one_history_step\",\"opacity_and_blend_composite_the_layer\"],\"undoable\":true,\"version\":1},{\"arguments\":[{\"doc\":\"The layer's id, as layer.tree.list reports it.\",\"name\":\"layer_id\",\"required\":true,\"type\":\"layer_id\",\"unit\":\"none\"},{\"doc\":\"The new name; leading and trailing spaces are dropped.\",\"name\":\"name\",\"required\":true,\"type\":\"string\",\"unit\":\"none\"}],\"availability\":{\"state\":\"implemented\"},\"bindings\":{\"cli\":[\"layer\"],\"ffi\":[\"Engine.rename_layer\"],\"native\":[\"LayerListView\"],\"session\":[\"Session.rename_layer\"]},\"cancellable\":false,\"domain\":\"layer\",\"effect\":\"reversible_edit\",\"id\":\"layer.name.set\",\"kind\":\"action\",\"owner\":\"#326\",\"prerequisites\":[\"open_document\",\"unlocked\"],\"result\":{\"type\":\"boolean\"},\"summary\":\"Rename a layer or group.\",\"tests\":[\"layer_adapter_edits_match_session_and_one_history_step\",\"layer_tree_edits_are_listed_and_undoable\",\"unchanged_layer_edits_record_nothing\"],\"undoable\":true,\"version\":1},{\"arguments\":[{\"doc\":\"The layer's id, as layer.tree.list reports it.\",\"name\":\"layer_id\",\"required\":true,\"type\":\"layer_id\",\"unit\":\"none\"},{\"doc\":\"0 transparent to 1 opaque.\",\"name\":\"opacity\",\"required\":true,\"type\":\"number\",\"unit\":\"fraction\"}],\"availability\":{\"state\":\"implemented\"},\"bindings\":{\"cli\":[\"layer\"],\"ffi\":[\"Engine.set_layer_opacity\"],\"native\":[\"LayerInspectorView\",\"LayerListView\"],\"session\":[\"Session.set_layer_opacity\"]},\"cancellable\":false,\"domain\":\"layer\",\"effect\":\"reversible_edit\",\"id\":\"layer.opacity.set\",\"kind\":\"action\",\"owner\":\"#326\",\"prerequisites\":[\"open_document\",\"unlocked\"],\"result\":{\"type\":\"boolean\"},\"summary\":\"Set a layer's opacity; a group's applies to the group drawn as a whole.\",\"tests\":[\"layer_adapter_edits_match_session_and_one_history_step\",\"opacity_and_blend_composite_the_layer\"],\"undoable\":true,\"version\":1},{\"arguments\":[{\"doc\":\"The layer's id, as layer.tree.list reports it.\",\"name\":\"layer_id\",\"required\":true,\"type\":\"layer_id\",\"unit\":\"none\"},{\"doc\":\"Hidden when zoomed in beyond 1 : min_scale; omitting it leaves it open.\",\"name\":\"min_scale\",\"required\":false,\"type\":\"number\",\"unit\":\"scale_denominator\"},{\"doc\":\"Hidden when zoomed out beyond 1 : max_scale; omitting it leaves it open.\",\"name\":\"max_scale\",\"required\":false,\"type\":\"number\",\"unit\":\"scale_denominator\"}],\"availability\":{\"state\":\"implemented\"},\"bindings\":{\"cli\":[\"layer\"],\"ffi\":[\"Engine.set_layer_scale_range\"],\"native\":[\"LayerInspectorView\"],\"session\":[\"Session.set_layer_scale_range\"]},\"cancellable\":false,\"domain\":\"layer\",\"effect\":\"reversible_edit\",\"id\":\"layer.scale_range.set\",\"kind\":\"action\",\"owner\":\"#326\",\"prerequisites\":[\"open_document\",\"unlocked\"],\"result\":{\"type\":\"boolean\"},\"summary\":\"Draw a layer only between two map scales; an open end draws at every scale on that side.\",\"tests\":[\"layer_adapter_edits_match_session_and_one_history_step\",\"scale_range_hides_a_layer_outside_it\",\"layer_and_ancestor_scale_range_edits_retire_pending_windows_without_draw\"],\"undoable\":true,\"version\":1},{\"arguments\":[{\"doc\":\"The layer's id, as layer.tree.list reports it.\",\"name\":\"layer_id\",\"required\":true,\"type\":\"layer_id\",\"unit\":\"none\"}],\"availability\":{\"state\":\"implemented\"},\"bindings\":{\"cli\":[\"style get\"],\"ffi\":[\"Engine.get_style\",\"Engine.style_rules\"],\"native\":[\"StyleEditor\",\"StyleInspectorView\"],\"session\":[\"Session.style\",\"Session.style_json\"]},\"cancellable\":false,\"domain\":\"layer\",\"effect\":\"inspect\",\"id\":\"layer.style.get\",\"kind\":\"inspect\",\"owner\":\"#327\",\"prerequisites\":[\"open_document\"],\"result\":{\"schema\":\"style.schema.json\",\"type\":\"json\"},\"summary\":\"A layer's style as JSON (a vector style; a raster layer's raster style through the same JSON surface) or typed rules.\",\"tests\":[\"layer_style_get_matches_style_json\",\"style_json_round_trip_and_undo\",\"style_rules_edit_and_undo_through_the_engine\",\"style_presets_apply_and_undo\"],\"undoable\":false,\"version\":1},{\"arguments\":[],\"availability\":{\"state\":\"implemented\"},\"bindings\":{\"cli\":[\"layers\"],\"ffi\":[\"Engine.list_layers\"],\"native\":[\"LayerListView\",\"DocumentState\"],\"session\":[\"Session.list_layers\",\"Session.layer\"]},\"cancellable\":false,\"domain\":\"layer\",\"effect\":\"inspect\",\"id\":\"layer.tree.list\",\"kind\":\"inspect\",\"owner\":\"#43\",\"prerequisites\":[\"open_document\"],\"result\":{\"shape\":\"An array of layer rows (LayerSummary).\",\"type\":\"object\"},\"summary\":\"The layer tree, flattened depth first in drawing order: id, parent id, depth, name, kind, visibility, opacity, blend, lock and scale range.\",\"tests\":[\"layer_tree_list_matches_session\",\"layer_tree_edits_are_listed_and_undoable\",\"layer_tree_edits_through_the_engine\"],\"undoable\":false,\"version\":1},{\"arguments\":[{\"doc\":\"Zero-based row offset; 0 by default.\",\"name\":\"offset\",\"required\":false,\"type\":\"integer\",\"unit\":\"none\"},{\"doc\":\"Between 1 and 500 rows; 100 by default.\",\"name\":\"limit\",\"required\":false,\"type\":\"integer\",\"unit\":\"none\"}],\"availability\":{\"state\":\"implemented\"},\"bindings\":{\"cli\":[],\"ffi\":[],\"native\":[],\"session\":[\"Session.list_layers\"]},\"cancellable\":false,\"domain\":\"layer\",\"effect\":\"inspect\",\"id\":\"layer.tree.query\",\"kind\":\"inspect\",\"owner\":\"#326\",\"prerequisites\":[\"open_document\"],\"result\":{\"shape\":\"layers (LayerSummary array), offset, limit, total, next_offset (null at end), revision.\",\"type\":\"object\"},\"summary\":\"A bounded page of the layer tree, depth first in drawing order. Parent IDs and absolute tree depths are retained across page boundaries; use expected_revision when continuing a page so manual edits cannot silently reorder it.\",\"tests\":[\"layer_tree_page_is_bounded_revision_aware_and_keeps_tree_positions\"],\"undoable\":false,\"version\":1},{\"arguments\":[{\"doc\":\"The layer's id, as layer.tree.list reports it.\",\"name\":\"layer_id\",\"required\":true,\"type\":\"layer_id\",\"unit\":\"none\"},{\"doc\":\"Whether the layer is drawn.\",\"name\":\"visible\",\"required\":true,\"type\":\"boolean\",\"unit\":\"none\"}],\"availability\":{\"state\":\"implemented\"},\"bindings\":{\"cli\":[\"layer\"],\"ffi\":[\"Engine.set_layer_visibility\"],\"native\":[\"LayerListView\"],\"session\":[\"Session.set_layer_visibility\"]},\"cancellable\":false,\"domain\":\"layer\",\"effect\":\"reversible_edit\",\"id\":\"layer.visibility.set\",\"kind\":\"action\",\"owner\":\"#326\",\"prerequisites\":[\"open_document\"],\"result\":{\"shape\":\"Nothing; success or an error.\",\"type\":\"object\"},\"summary\":\"Show or hide a layer or group (works on locked layers).\",\"tests\":[\"layer_adapter_edits_match_session_and_one_history_step\",\"locked_layers_can_be_shown_hidden_and_unlocked_only\"],\"undoable\":true,\"version\":1}],\"schema_version\":1,\"units\":[\"none\",\"pixels\",\"points\",\"millimetres\",\"dpi\",\"map_units\",\"degrees\",\"metres\",\"international_feet\",\"us_survey_feet\",\"scale_denominator\",\"fraction\",\"bytes\",\"seconds\",\"zoom_level\",\"revision\"]},\"revision\":16,\"summary\":\"9 capabilities in Interactive Agent Preview\"}",
+            "sha256": "4560d267e3c9979fafde16882a67b4f5a70e8848af4fe8bad410b394cfb6fddd",
+            "truncated": false
+          }
+        },
+        {
+          "seq": 7,
+          "kind": "tool.result",
+          "operation_key": "op:e42f85e7-27b7-4780-9861-6bf6a68ea934:1",
+          "capability_id": null,
+          "revision": null,
+          "text": null,
+          "payload": {
+            "bytes": 116,
+            "json": "{\"model_call_id\":\"A3AA5E35-C9FE-4245-A2E1-7FBBB0959FF1\",\"operation_key\":\"op:e42f85e7-27b7-4780-9861-6bf6a68ea934:1\"}",
+            "sha256": "234422429573bfb5426ca50dcf8ca674871fd341d09d2b122f3ef7eb0610d84b",
+            "truncated": false
+          }
+        },
+        {
+          "seq": 8,
+          "kind": "tool.call",
+          "operation_key": "op:e42f85e7-27b7-4780-9861-6bf6a68ea934:2",
+          "capability_id": "capability.registry.describe",
+          "revision": null,
+          "text": null,
+          "payload": {
+            "bytes": 24,
+            "json": "{\"id\":\"layer.tree.list\"}",
+            "sha256": "1e63ae0a56921a2f2035c922a5775c861daaeb474512e1e1bb8f25811c214153",
+            "truncated": false
+          }
+        },
+        {
+          "seq": 9,
+          "kind": "tool.result",
+          "operation_key": "op:e42f85e7-27b7-4780-9861-6bf6a68ea934:2",
+          "capability_id": "capability.registry.describe",
+          "revision": 16,
+          "text": null,
+          "payload": {
+            "bytes": 1165,
+            "json": "{\"outcome\":\"success\",\"result\":{\"argument_schema\":{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"additionalProperties\":false,\"description\":\"The layer tree, flattened depth first in drawing order: id, parent id, depth, name, kind, visibility, opacity, blend, lock and scale range.\",\"properties\":{},\"required\":[],\"title\":\"layer.tree.list\",\"type\":\"object\"},\"capability\":{\"arguments\":[],\"availability\":{\"state\":\"implemented\"},\"bindings\":{\"cli\":[\"layers\"],\"ffi\":[\"Engine.list_layers\"],\"native\":[\"LayerListView\",\"DocumentState\"],\"session\":[\"Session.list_layers\",\"Session.layer\"]},\"cancellable\":false,\"domain\":\"layer\",\"effect\":\"inspect\",\"id\":\"layer.tree.list\",\"kind\":\"inspect\",\"owner\":\"#43\",\"prerequisites\":[\"open_document\"],\"result\":{\"shape\":\"An array of layer rows (LayerSummary).\",\"type\":\"object\"},\"summary\":\"The layer tree, flattened depth first in drawing order: id, parent id, depth, name, kind, visibility, opacity, blend, lock and scale range.\",\"tests\":[\"layer_tree_list_matches_session\",\"layer_tree_edits_are_listed_and_undoable\",\"layer_tree_edits_through_the_engine\"],\"undoable\":false,\"version\":1}},\"revision\":16,\"summary\":\"Operation layer.tree.list\"}",
+            "sha256": "5dd5f01956c798b3e908c58348772c14c9c770eebaec05e2cd888bef8f6756d1",
+            "truncated": false
+          }
+        },
+        {
+          "seq": 10,
+          "kind": "tool.result",
+          "operation_key": "op:e42f85e7-27b7-4780-9861-6bf6a68ea934:2",
+          "capability_id": null,
+          "revision": null,
+          "text": null,
+          "payload": {
+            "bytes": 116,
+            "json": "{\"model_call_id\":\"56E2A60E-FC18-44F2-B986-345D629DD4F5\",\"operation_key\":\"op:e42f85e7-27b7-4780-9861-6bf6a68ea934:2\"}",
+            "sha256": "8203aa2ffb090084007de8769207e54abe7c57158f05bd3a1a095a864a384721",
+            "truncated": false
+          }
+        },
+        {
+          "seq": 11,
+          "kind": "tool.call",
+          "operation_key": "op:e42f85e7-27b7-4780-9861-6bf6a68ea934:3",
+          "capability_id": "layer.tree.list",
+          "revision": null,
+          "text": null,
+          "payload": {
+            "bytes": 2,
+            "json": "{}",
+            "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "truncated": false
+          }
+        },
+        {
+          "seq": 12,
+          "kind": "tool.result",
+          "operation_key": "op:e42f85e7-27b7-4780-9861-6bf6a68ea934:3",
+          "capability_id": "layer.tree.list",
+          "revision": 16,
+          "text": null,
+          "payload": {
+            "bytes": 1426,
+            "json": "{\"outcome\":\"success\",\"result\":[{\"attribution\":null,\"blend\":\"normal\",\"depth\":0,\"id\":\"867efd56-3ef9-4da0-8ffc-30c6e98943a0\",\"kind\":\"vector\",\"locked\":false,\"max_scale\":null,\"min_scale\":null,\"name\":\"ne_110m_rivers_lake_centerlines\",\"opacity\":1,\"parent_id\":null,\"visible\":true},{\"attribution\":null,\"blend\":\"normal\",\"depth\":0,\"id\":\"011f3da5-5a99-443a-874c-88314c18a607\",\"kind\":\"terrain\",\"locked\":false,\"max_scale\":null,\"min_scale\":null,\"name\":\"Alps QA06\",\"opacity\":1,\"parent_id\":null,\"visible\":true},{\"attribution\":null,\"blend\":\"normal\",\"depth\":0,\"id\":\"2cee1efb-8679-47c4-bfda-3558d35e5dab\",\"kind\":\"vector\",\"locked\":false,\"max_scale\":null,\"min_scale\":null,\"name\":\"Contours QA06\",\"opacity\":1,\"parent_id\":null,\"visible\":true},{\"attribution\":null,\"blend\":\"normal\",\"depth\":0,\"id\":\"a962887a-d459-4c52-b2f5-29e61f9cef6a\",\"kind\":\"vector\",\"locked\":false,\"max_scale\":null,\"min_scale\":null,\"name\":\"Classes QA06\",\"opacity\":1,\"parent_id\":null,\"visible\":true},{\"attribution\":null,\"blend\":\"normal\",\"depth\":0,\"id\":\"98673299-b848-43c5-962d-22e595799842\",\"kind\":\"vector\",\"locked\":false,\"max_scale\":null,\"min_scale\":null,\"name\":\"Contours QA09\",\"opacity\":1,\"parent_id\":null,\"visible\":true},{\"attribution\":null,\"blend\":\"normal\",\"depth\":0,\"id\":\"f82536ea-305c-40e9-9a78-e3e606e63c67\",\"kind\":\"vector\",\"locked\":false,\"max_scale\":null,\"min_scale\":null,\"name\":\"Classes QA09\",\"opacity\":1,\"parent_id\":null,\"visible\":true}],\"revision\":16,\"summary\":\"6 layer(s)\"}",
+            "sha256": "57e1193f1eac3a7f4e8fe8dd9f6aef4b31c4eab18a1213f817bb031cca9eb6ca",
+            "truncated": false
+          }
+        },
+        {
+          "seq": 13,
+          "kind": "tool.result",
+          "operation_key": "op:e42f85e7-27b7-4780-9861-6bf6a68ea934:3",
+          "capability_id": null,
+          "revision": null,
+          "text": null,
+          "payload": {
+            "bytes": 116,
+            "json": "{\"model_call_id\":\"5D187909-6A0C-49D5-818E-7879869495B6\",\"operation_key\":\"op:e42f85e7-27b7-4780-9861-6bf6a68ea934:3\"}",
+            "sha256": "e8cffdf4c60e590bae635593bb41ddddaf6226594e70c778a80f9b0a8af0c9ac",
+            "truncated": false
+          }
+        },
+        {
+          "seq": 14,
+          "kind": "agent.response",
+          "operation_key": null,
+          "capability_id": null,
+          "revision": null,
+          "text": "Here are the layer names:\n\n- ne_110m_rivers_lake_centerlines\n- Alps QA06\n- Contours QA06\n- Classes QA06\n- Contours QA09\n- Classes QA09",
+          "payload": {}
+        },
+        {
+          "seq": 15,
+          "kind": "run.ended",
+          "operation_key": null,
+          "capability_id": null,
+          "revision": 16,
+          "text": null,
+          "payload": {
+            "bytes": 76,
+            "json": "{\"state\":\"completed\",\"transcript_offered\":\"true\",\"transcript_stored\":\"true\"}",
+            "sha256": "1b0a48ace94cb039c80f98ae8f1ffa05057ee595b5efd564036fa31e33a30065",
+            "truncated": false
+          }
+        }
+      ],
+      "tool_call_count": 3,
+      "response": [
+        "Here are the layer names:\n\n- ne_110m_rivers_lake_centerlines\n- Alps QA06\n- Contours QA06\n- Classes QA06\n- Contours QA09\n- Classes QA09"
+      ],
+      "transcript_sha256": "3d725e32f43690b9ab0097e4bf105e36074c1635bb17554b4103343ea3230990",
+      "requested_outcome_achieved": true
+    },
+    {
+      "id": "8e8919e8-0919-4231-8a83-f93507794b5b",
+      "conversation_id": "d54510a3-1148-444a-b8c9-75c0f4387ff2",
+      "state": "completed",
+      "started_at": 1792104787.4354239,
+      "ended_at": 1792104795.711811,
+      "goal": "Rename Alps QA06 to Native10 Relief.",
+      "base_revision": 16,
+      "final_revision": 17,
+      "model": {
+        "reference": {
+          "kind": "system",
+          "repo": "apple.system.default"
+        },
+        "runtime": "FoundationModels"
+      },
+      "latency_seconds": 8.276387214660645,
+      "token_usage": {
+        "input": null,
+        "output": null,
+        "status": "unavailable: persisted FoundationModels metadata contains asset IDs and system version, without token counters"
+      },
+      "events": [
+        {
+          "seq": 16,
+          "kind": "run.started",
+          "operation_key": null,
+          "capability_id": null,
+          "revision": 16,
+          "text": null,
+          "payload": {}
+        },
+        {
+          "seq": 17,
+          "kind": "goal.set",
+          "operation_key": null,
+          "capability_id": null,
+          "revision": null,
+          "text": "Rename Alps QA06 to Native10 Relief.",
+          "payload": {}
+        },
+        {
+          "seq": 18,
+          "kind": "user.prompt",
+          "operation_key": null,
+          "capability_id": null,
+          "revision": 16,
+          "text": "Rename Alps QA06 to Native10 Relief.",
+          "payload": {}
+        },
+        {
+          "seq": 19,
+          "kind": "tool.call",
+          "operation_key": "op:8e8919e8-0919-4231-8a83-f93507794b5b:1",
+          "capability_id": "layer.tree.list",
+          "revision": null,
+          "text": null,
+          "payload": {
+            "bytes": 2,
+            "json": "{}",
+            "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "truncated": false
+          }
+        },
+        {
+          "seq": 20,
+          "kind": "tool.result",
+          "operation_key": "op:8e8919e8-0919-4231-8a83-f93507794b5b:1",
+          "capability_id": "layer.tree.list",
+          "revision": 16,
+          "text": null,
+          "payload": {
+            "bytes": 1426,
+            "json": "{\"outcome\":\"success\",\"result\":[{\"attribution\":null,\"blend\":\"normal\",\"depth\":0,\"id\":\"867efd56-3ef9-4da0-8ffc-30c6e98943a0\",\"kind\":\"vector\",\"locked\":false,\"max_scale\":null,\"min_scale\":null,\"name\":\"ne_110m_rivers_lake_centerlines\",\"opacity\":1,\"parent_id\":null,\"visible\":true},{\"attribution\":null,\"blend\":\"normal\",\"depth\":0,\"id\":\"011f3da5-5a99-443a-874c-88314c18a607\",\"kind\":\"terrain\",\"locked\":false,\"max_scale\":null,\"min_scale\":null,\"name\":\"Alps QA06\",\"opacity\":1,\"parent_id\":null,\"visible\":true},{\"attribution\":null,\"blend\":\"normal\",\"depth\":0,\"id\":\"2cee1efb-8679-47c4-bfda-3558d35e5dab\",\"kind\":\"vector\",\"locked\":false,\"max_scale\":null,\"min_scale\":null,\"name\":\"Contours QA06\",\"opacity\":1,\"parent_id\":null,\"visible\":true},{\"attribution\":null,\"blend\":\"normal\",\"depth\":0,\"id\":\"a962887a-d459-4c52-b2f5-29e61f9cef6a\",\"kind\":\"vector\",\"locked\":false,\"max_scale\":null,\"min_scale\":null,\"name\":\"Classes QA06\",\"opacity\":1,\"parent_id\":null,\"visible\":true},{\"attribution\":null,\"blend\":\"normal\",\"depth\":0,\"id\":\"98673299-b848-43c5-962d-22e595799842\",\"kind\":\"vector\",\"locked\":false,\"max_scale\":null,\"min_scale\":null,\"name\":\"Contours QA09\",\"opacity\":1,\"parent_id\":null,\"visible\":true},{\"attribution\":null,\"blend\":\"normal\",\"depth\":0,\"id\":\"f82536ea-305c-40e9-9a78-e3e606e63c67\",\"kind\":\"vector\",\"locked\":false,\"max_scale\":null,\"min_scale\":null,\"name\":\"Classes QA09\",\"opacity\":1,\"parent_id\":null,\"visible\":true}],\"revision\":16,\"summary\":\"6 layer(s)\"}",
+            "sha256": "57e1193f1eac3a7f4e8fe8dd9f6aef4b31c4eab18a1213f817bb031cca9eb6ca",
+            "truncated": false
+          }
+        },
+        {
+          "seq": 21,
+          "kind": "tool.result",
+          "operation_key": "op:8e8919e8-0919-4231-8a83-f93507794b5b:1",
+          "capability_id": null,
+          "revision": null,
+          "text": null,
+          "payload": {
+            "bytes": 116,
+            "json": "{\"model_call_id\":\"B87A4B33-A10F-4FB0-ACB7-1C7CFD07EAF2\",\"operation_key\":\"op:8e8919e8-0919-4231-8a83-f93507794b5b:1\"}",
+            "sha256": "39543e82c57c9eaa318ee6929d7cc7f083518ede09864a56dace58f8ad1e2587",
+            "truncated": false
+          }
+        },
+        {
+          "seq": 22,
+          "kind": "tool.call",
+          "operation_key": "op:8e8919e8-0919-4231-8a83-f93507794b5b:2",
+          "capability_id": "layer.name.set",
+          "revision": 16,
+          "text": null,
+          "payload": {
+            "bytes": 76,
+            "json": "{\"layer_id\":\"011f3da5-5a99-443a-874c-88314c18a607\",\"name\":\"Native10 Relief\"}",
+            "sha256": "b47f2144924044a87d5ecb30b0f4b9738dc322998ae4f985672b68a6fb23d1d2",
+            "truncated": false
+          }
+        },
+        {
+          "seq": 23,
+          "kind": "effect.prepared",
+          "operation_key": "op:8e8919e8-0919-4231-8a83-f93507794b5b:2",
+          "capability_id": "layer.name.set",
+          "revision": 16,
+          "text": null,
+          "payload": {
+            "bytes": 32,
+            "json": "{\"flags\":\"\",\"status\":\"prepared\"}",
+            "sha256": "e33c108fb55f926e50cfaf5379d5639bca4773292325dcb55f46940942a21229",
+            "truncated": false
+          }
+        },
+        {
+          "seq": 24,
+          "kind": "tool.result",
+          "operation_key": "op:8e8919e8-0919-4231-8a83-f93507794b5b:2",
+          "capability_id": "layer.name.set",
+          "revision": 17,
+          "text": null,
+          "payload": {
+            "bytes": 75,
+            "json": "{\"outcome\":\"success\",\"result\":true,\"revision\":17,\"summary\":\"Layer renamed\"}",
+            "sha256": "e7997b75dac0dd15ee45761a3c1d073cb44c5ae8cb8dc30dc5600daaa6a81d1d",
+            "truncated": false
+          }
+        },
+        {
+          "seq": 25,
+          "kind": "effect.committed",
+          "operation_key": "op:8e8919e8-0919-4231-8a83-f93507794b5b:2",
+          "capability_id": "layer.name.set",
+          "revision": 17,
+          "text": null,
+          "payload": {
+            "bytes": 33,
+            "json": "{\"flags\":\"\",\"status\":\"committed\"}",
+            "sha256": "28e8cfe68df418abd47f5139d4ecf0c6713b0429fb74e619bfad1151d4a9a5f1",
+            "truncated": false
+          }
+        },
+        {
+          "seq": 26,
+          "kind": "tool.result",
+          "operation_key": "op:8e8919e8-0919-4231-8a83-f93507794b5b:2",
+          "capability_id": null,
+          "revision": null,
+          "text": null,
+          "payload": {
+            "bytes": 116,
+            "json": "{\"model_call_id\":\"80460C72-FC14-4714-8B40-DCC83AE99D38\",\"operation_key\":\"op:8e8919e8-0919-4231-8a83-f93507794b5b:2\"}",
+            "sha256": "39dfe56c77afa1c1cccaa0ecabe1463db2ce79a47d5632e14442029d88969deb",
+            "truncated": false
+          }
+        },
+        {
+          "seq": 27,
+          "kind": "agent.response",
+          "operation_key": null,
+          "capability_id": null,
+          "revision": null,
+          "text": "The layer \"Alps QA06\" has been renamed to \"Native10 Relief\".",
+          "payload": {}
+        },
+        {
+          "seq": 28,
+          "kind": "run.ended",
+          "operation_key": null,
+          "capability_id": null,
+          "revision": 17,
+          "text": null,
+          "payload": {
+            "bytes": 76,
+            "json": "{\"state\":\"completed\",\"transcript_offered\":\"true\",\"transcript_stored\":\"true\"}",
+            "sha256": "1b0a48ace94cb039c80f98ae8f1ffa05057ee595b5efd564036fa31e33a30065",
+            "truncated": false
+          }
+        },
+        {
+          "seq": 37,
+          "kind": "effect.committed",
+          "operation_key": "op:8e8919e8-0919-4231-8a83-f93507794b5b:2",
+          "capability_id": "layer.name.set",
+          "revision": 17,
+          "text": null,
+          "payload": {
+            "bytes": 110,
+            "json": "{\"document_revision\":\"19\",\"flags\":\"inDocument\",\"reason\":\"reopened\",\"saved_revision\":\"19\",\"status\":\"committed\"}",
+            "sha256": "741d6357d8f13dbe8c358a9f2cf30f256ee00842095c645ee8fa539f376451f4",
+            "truncated": false
+          }
+        }
+      ],
+      "tool_call_count": 2,
+      "response": [
+        "The layer \"Alps QA06\" has been renamed to \"Native10 Relief\"."
+      ],
+      "transcript_sha256": "ea4764836622e659a0da42be7f41ffd8518190ea105515f30149d7966beb92cf",
+      "requested_outcome_achieved": true
+    },
+    {
+      "id": "47b8cf6d-260e-4805-996d-f3b4ef402226",
+      "conversation_id": "d54510a3-1148-444a-b8c9-75c0f4387ff2",
+      "state": "completed",
+      "started_at": 1792104844.620512,
+      "ended_at": 1792104854.642075,
+      "goal": "List the layers again to verify the renamed layer. Do not change the map.",
+      "base_revision": 17,
+      "final_revision": 17,
+      "model": {
+        "reference": {
+          "kind": "system",
+          "repo": "apple.system.default"
+        },
+        "runtime": "FoundationModels"
+      },
+      "latency_seconds": 10.021563053131104,
+      "token_usage": {
+        "input": null,
+        "output": null,
+        "status": "unavailable: persisted FoundationModels metadata contains asset IDs and system version, without token counters"
+      },
+      "events": [
+        {
+          "seq": 29,
+          "kind": "run.started",
+          "operation_key": null,
+          "capability_id": null,
+          "revision": 17,
+          "text": null,
+          "payload": {}
+        },
+        {
+          "seq": 30,
+          "kind": "goal.set",
+          "operation_key": null,
+          "capability_id": null,
+          "revision": null,
+          "text": "List the layers again to verify the renamed layer. Do not change the map.",
+          "payload": {}
+        },
+        {
+          "seq": 31,
+          "kind": "user.prompt",
+          "operation_key": null,
+          "capability_id": null,
+          "revision": 17,
+          "text": "List the layers again to verify the renamed layer. Do not change the map.",
+          "payload": {}
+        },
+        {
+          "seq": 32,
+          "kind": "tool.call",
+          "operation_key": "op:47b8cf6d-260e-4805-996d-f3b4ef402226:1",
+          "capability_id": "layer.tree.list",
+          "revision": null,
+          "text": null,
+          "payload": {
+            "bytes": 2,
+            "json": "{}",
+            "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "truncated": false
+          }
+        },
+        {
+          "seq": 33,
+          "kind": "tool.result",
+          "operation_key": "op:47b8cf6d-260e-4805-996d-f3b4ef402226:1",
+          "capability_id": "layer.tree.list",
+          "revision": 17,
+          "text": null,
+          "payload": {
+            "bytes": 1432,
+            "json": "{\"outcome\":\"success\",\"result\":[{\"attribution\":null,\"blend\":\"normal\",\"depth\":0,\"id\":\"867efd56-3ef9-4da0-8ffc-30c6e98943a0\",\"kind\":\"vector\",\"locked\":false,\"max_scale\":null,\"min_scale\":null,\"name\":\"ne_110m_rivers_lake_centerlines\",\"opacity\":1,\"parent_id\":null,\"visible\":true},{\"attribution\":null,\"blend\":\"normal\",\"depth\":0,\"id\":\"011f3da5-5a99-443a-874c-88314c18a607\",\"kind\":\"terrain\",\"locked\":false,\"max_scale\":null,\"min_scale\":null,\"name\":\"Native10 Relief\",\"opacity\":1,\"parent_id\":null,\"visible\":true},{\"attribution\":null,\"blend\":\"normal\",\"depth\":0,\"id\":\"2cee1efb-8679-47c4-bfda-3558d35e5dab\",\"kind\":\"vector\",\"locked\":false,\"max_scale\":null,\"min_scale\":null,\"name\":\"Contours QA06\",\"opacity\":1,\"parent_id\":null,\"visible\":true},{\"attribution\":null,\"blend\":\"normal\",\"depth\":0,\"id\":\"a962887a-d459-4c52-b2f5-29e61f9cef6a\",\"kind\":\"vector\",\"locked\":false,\"max_scale\":null,\"min_scale\":null,\"name\":\"Classes QA06\",\"opacity\":1,\"parent_id\":null,\"visible\":true},{\"attribution\":null,\"blend\":\"normal\",\"depth\":0,\"id\":\"98673299-b848-43c5-962d-22e595799842\",\"kind\":\"vector\",\"locked\":false,\"max_scale\":null,\"min_scale\":null,\"name\":\"Contours QA09\",\"opacity\":1,\"parent_id\":null,\"visible\":true},{\"attribution\":null,\"blend\":\"normal\",\"depth\":0,\"id\":\"f82536ea-305c-40e9-9a78-e3e606e63c67\",\"kind\":\"vector\",\"locked\":false,\"max_scale\":null,\"min_scale\":null,\"name\":\"Classes QA09\",\"opacity\":1,\"parent_id\":null,\"visible\":true}],\"revision\":17,\"summary\":\"6 layer(s)\"}",
+            "sha256": "69196ecdee07ba7c83a9afa7b2cd47c20038f08acda457fe25b27e3e13f6d103",
+            "truncated": false
+          }
+        },
+        {
+          "seq": 34,
+          "kind": "tool.result",
+          "operation_key": "op:47b8cf6d-260e-4805-996d-f3b4ef402226:1",
+          "capability_id": null,
+          "revision": null,
+          "text": null,
+          "payload": {
+            "bytes": 116,
+            "json": "{\"model_call_id\":\"708481AB-B65A-4C3F-A221-82A38393CCD0\",\"operation_key\":\"op:47b8cf6d-260e-4805-996d-f3b4ef402226:1\"}",
+            "sha256": "2f00fbc817615b722a9f24a7d00df666d17c6ad662ab58ea0a99de27ddc0f005",
+            "truncated": false
+          }
+        },
+        {
+          "seq": 35,
+          "kind": "agent.response",
+          "operation_key": null,
+          "capability_id": null,
+          "revision": null,
+          "text": "Here are the layer names again:\n\n- ne_110m_rivers_lake_centerlines\n- Native10 Relief\n- Contours QA06\n- Classes QA06\n- Contours QA09\n- Classes QA09",
+          "payload": {}
+        },
+        {
+          "seq": 36,
+          "kind": "run.ended",
+          "operation_key": null,
+          "capability_id": null,
+          "revision": 17,
+          "text": null,
+          "payload": {
+            "bytes": 76,
+            "json": "{\"state\":\"completed\",\"transcript_offered\":\"true\",\"transcript_stored\":\"true\"}",
+            "sha256": "1b0a48ace94cb039c80f98ae8f1ffa05057ee595b5efd564036fa31e33a30065",
+            "truncated": false
+          }
+        }
+      ],
+      "tool_call_count": 1,
+      "response": [
+        "Here are the layer names again:\n\n- ne_110m_rivers_lake_centerlines\n- Native10 Relief\n- Contours QA06\n- Classes QA06\n- Contours QA09\n- Classes QA09"
+      ],
+      "transcript_sha256": "14542d90475f49656f9662b647af8de58d717ab3a80e6cb9332b417bc8728529",
+      "requested_outcome_achieved": true
+    }
+  ],
+  "native_document_actions": [
+    {
+      "action": "focus map canvas then Command-Z",
+      "visible_name": "Alps QA06",
+      "revision": 18
+    },
+    {
+      "action": "Command-Shift-Z",
+      "visible_name": "Native10 Relief",
+      "revision": 19
+    },
+    {
+      "action": "Command-S, Command-W, Command-O, select owned Native10.bcarto, Open, show Chat",
+      "visible_name": "Native10 Relief",
+      "revision": 19,
+      "chat_status": "Ready",
+      "all_three_answers_restored": true,
+      "run_count": 3,
+      "unique_effect_count": 1
+    }
+  ],
+  "focus_control": "An earlier Edit Undo while Chat retained text focus restored the last prompt draft; it did not alter document revision or layer name. Draft was cleared. Document Undo was then verified with the map as first responder.",
+  "preservation": {
+    "project_equals_original_except_target_name_and_revision": true,
+    "all_unrelated_project_properties_styles_lineage_ids_preserved": true,
+    "files": [
+      {
+        "path": "assets/terrain/0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e.tif",
+        "bytes": 1049710,
+        "sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+        "after_bytes": 1049710,
+        "after_sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+        "byte_identical": true
+      },
+      {
+        "path": "assets/terrain/6188c2fb647d4252e51d06e7f86c4aa8ef5cc608aa28283fc2116e956caa8478.bin",
+        "bytes": 729,
+        "sha256": "6188c2fb647d4252e51d06e7f86c4aa8ef5cc608aa28283fc2116e956caa8478",
+        "after_bytes": 729,
+        "after_sha256": "6188c2fb647d4252e51d06e7f86c4aa8ef5cc608aa28283fc2116e956caa8478",
+        "byte_identical": true
+      },
+      {
+        "path": "data.duckdb",
+        "bytes": 18100224,
+        "sha256": "bc91f9c75f594f73cd895bb4ce8f8c54ed9bd3bd7a6a4e0e0041a2c119d26374",
+        "after_bytes": 18100224,
+        "after_sha256": "3315a0d37c77959cef8d5d7a2a5f9216dda9fabb90142f6fe269337d75d3cc23",
+        "byte_identical": false
+      },
+      {
+        "path": "manifest.json",
+        "bytes": 105,
+        "sha256": "7b3cd2405ce2b9da05ed3430fcdb1257b6549955a8fcd61362cf265554bb3089",
+        "after_bytes": 105,
+        "after_sha256": "ae7171d322ef5bb2126f1ec7368fb58ef18e9156e5fd01d5c3cceb4b016a34af",
+        "byte_identical": false
+      },
+      {
+        "path": "project.json",
+        "bytes": 46052,
+        "sha256": "790aa45317fd30224ef906fba7257e54178fc7ae81afee62374ad04fbd34d6b3",
+        "after_bytes": 46058,
+        "after_sha256": "4546ce87675f1d309c78266b1055e37fbaa2b55e7bf494c002f3fd70aa9eda0d",
+        "byte_identical": false
+      }
+    ],
+    "database_limit": "Atomic save re-export changed data.duckdb bytes. Logical database equivalence was not independently established in this slice."
+  },
+  "effects_after_reopen": [
+    {
+      "operation_key": "op:8e8919e8-0919-4231-8a83-f93507794b5b:2",
+      "run_id": "8e8919e8-0919-4231-8a83-f93507794b5b",
+      "capability_id": "layer.name.set",
+      "status": "committed",
+      "job_id": null,
+      "revision_before": 16,
+      "revision_after": 17,
+      "change_label": null,
+      "flags_json": "[\"inDocument\"]",
+      "updated_at": 1792105185.777106,
+      "session_id": "d84ac3ac-8a3f-48f1-a5ac-2889ed5896ba"
+    }
+  ],
+  "sqlite_snapshot": {
+    "path": "/private/tmp/carto-m31-native10/evidence/native10-after-reopen.sqlite",
+    "sha256": "57f91a5a4bbb3625d7694ea7eb97c3e27133c97c97b9065ad9e0040cc7db15af"
+  },
+  "retained_failures_and_limits": [
+    "Known #495/M6 terrain rendering refusal remained visible: unresolved terrain projection boundary exceeds 1/1024 output-pixel area.",
+    "No compound style request, Stop scenario, unrestricted full scope, repeated success qualification, or 16 GB qualification in this slice.",
+    "Tool-result linkage events without a capability ID are excluded from actual tool-call counts.",
+    "Reopen may add history reconciliation events for the existing effect; unique operation key, unchanged revision 19 and exactly three runs establish no agent replay in the observed slice."
+  ]
+}
