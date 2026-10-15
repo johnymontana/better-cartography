@@ -41,18 +41,39 @@ struct GoalControlArgumentsTests {
         }
     }
 
-    @Test func unadmittedExplicitNullIsDistinctFromOmittedPlan() async throws {
-        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
-        let control = try #require(bridge.generationTools(phase: .documentData, request: RoutingRequest(text: "List layers"))
-            .compactMap { $0 as? SwitchPhaseTool }.first)
-        let omitted = try SwitchPhaseTool.Arguments(GeneratedContent(json: #"{"phase":"document_data","reason":"Read facts"}"#))
-        _ = try await control.call(arguments: omitted)
-        #expect(bridge.controls.takePhaseSwitch() != nil && bridge.controls.takeProposedPlan() == nil)
-        let explicitNull = try SwitchPhaseTool.Arguments(GeneratedContent(json: #"{"phase":"document_data","reason":"Read facts","goal_plan":null}"#))
-        #expect(explicitNull.rawPlan != nil)
-        do { _ = try await control.call(arguments: explicitNull); Issue.record("A supplied null is not an omitted object plan") }
-        catch { }
-        #expect(bridge.controls.pendingPhaseSwitch == nil && bridge.controls.takeProposedPlan() == nil)
+    @Test func actualSDKOptionalNullAndOmissionRouteEquallyWhileMalformedPlansAreRefused() async throws {
+        var routes: [PhaseSwitch] = []
+        let supplied: [JSONValue?] = [nil, .null, .object(["malformed": .bool(true)])]
+        for (index, rawPlan) in supplied.enumerated() {
+            let engine = Engine()
+            let bridge = try ToolBridge(invoker: engine, runID: UUID())
+            let control = try #require(bridge.generationTools(phase: .documentData, request: RoutingRequest(text: "Read layers"))
+                .first { $0.name == "switch_phase" })
+            var fields: [String: JSONValue] = ["phase": .string("style_labels"), "reason": .string("style_simple_get")]
+            if let rawPlan { fields["goal_plan"] = rawPlan }
+            let provider = Fixtures.textProvider([
+                FakeTurn(steps: [.toolCall(name: "switch_phase", argumentsJSON: JSONValue.object(fields).jsonText)]),
+                FakeTurn(steps: [.text("Optional plan transport probe ended.")]),
+            ])
+            let handle = provider.generate(GenerationRequest(instructions: "Probe the actual optional plan callable",
+                prompt: FoundationModels.Prompt("Choose the read-only style tool window"), tools: [control], profile: GenerationProfile()))
+            if index < 2 {
+                let result = try await handle.result()
+                let output = try #require(GoalScript.outputs(result.transcript).last)
+                #expect(output.text.contains("phase style_labels is active"))
+                routes.append(try #require(bridge.controls.takePhaseSwitch()))
+            } else {
+                // SDK decoding may fail or offer its own bounded repair. A
+                // malformed supplied object must never run the phase control.
+                _ = try? await handle.result()
+                #expect(provider.model.turnsPlayed >= 1)
+                #expect(bridge.controls.pendingPhaseSwitch == nil)
+            }
+            #expect(bridge.controls.takeProposedPlan() == nil, "Omitted/null plans grant nothing; malformed data is not admitted")
+            #expect(engine.revision() == 0 && !engine.canUndo(), "These actual SDK calls perform no project effects")
+        }
+        try #require(routes.count == 2)
+        #expect(routes[0] == routes[1], "Only before admission, optional null preserves omission's routing semantics")
     }
 
     @Test func planAndWitnessControlsExposeStructuredDataRatherThanJSONStrings() throws {
