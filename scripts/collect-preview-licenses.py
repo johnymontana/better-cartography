@@ -22,7 +22,7 @@ MAX_FILE = 2 * 1024 * 1024
 MAX_TREE = 16 * 1024 * 1024
 MAX_FILES = 100000
 EXTRA_NOTICES = {'FTL.TXT', 'GPLv2.TXT', 'README.ijg', 'LICENSE.ijg', 'PATENTS', 'AUTHORS'}
-NOTICE = re.compile(r"^(?:licen[sc]e|notice|copying|copyright|unlicense|third[-_ ]party[-_ ](?:licenses?|notices?))(?:[._ -]|$)", re.I)
+NOTICE = re.compile(r"^(?:licen[sc]e|notices?|copying|copyright|unlicense|third[-_ ]party[-_ ](?:licenses?|notices?))(?:[._ -]|$)", re.I)
 SKIP = {'.git', '.build', 'target', 'build', 'node_modules', '.swiftpm'}
 
 
@@ -62,6 +62,26 @@ def notice_files(root):
             if path.stat().st_size > MAX_FILE:
                 raise ValueError(f'Notice exceeds size limit: {relative}')
             yield relative.as_posix(), path.read_bytes()
+
+
+def skia_notice_repository(repository):
+    """Map only explicit GitHub mirrors; keep other pinned Google sources intact."""
+    match = re.fullmatch(r'https://(?:chromium|skia)\.googlesource\.com(/[A-Za-z0-9_./-]+)', repository)
+    if not match:
+        raise ValueError('Unexpected Skia dependency repository')
+    path = match[1].removesuffix('/')
+    parts = path.split('/')[1:]
+    if any(part in {'', '.', '..'} for part in parts):
+        raise ValueError('Unsafe Skia dependency repository path')
+    if parts[:2] == ['external', 'github.com']:
+        if len(parts) != 4:
+            raise ValueError('Ambiguous Skia GitHub mirror path')
+        owner, repo = parts[2], parts[3].removesuffix('.git')
+        if (not re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?', owner)
+                or not re.fullmatch(r'[A-Za-z0-9_.-]+', repo) or repo in {'.', '..'}):
+            raise ValueError('Unsafe Skia GitHub repository path')
+        return f'https://github.com/{owner}/{repo}'
+    return repository.removesuffix('/')
 
 
 class Collector:
@@ -217,10 +237,11 @@ class Collector:
         self.duckdb_notices()
 
     def googlesource_notices(self, repository, revision, component):
-        host = urllib.parse.urlparse(repository).hostname
-        if host not in {'chromium.googlesource.com', 'skia.googlesource.com'} or not re.fullmatch('[a-f0-9]{40}', revision):
+        if not re.fullmatch('[a-f0-9]{40}', revision):
             raise ValueError('Unexpected Skia dependency repository or revision')
-        repository = repository.removesuffix('/')
+        repository = skia_notice_repository(repository)
+        if repository.startswith('https://github.com/'):
+            return self.upstream(repository, revision, component)
         pending = [('', 0)]
         files = []
         while pending:
