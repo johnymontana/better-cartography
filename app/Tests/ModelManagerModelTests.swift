@@ -304,7 +304,8 @@ struct ModelManagerModelTests {
         let text = ModelManagerModel.deleteConsequence(impact)
         #expect(!text.contains(ModelManagerModel.deleteWhileActiveConsequence))
         #expect(text.contains("older version bbbbbbbbbbbb"))
-        #expect(text.contains("Maps and conversations are not changed."))
+        #expect(text.contains("Maps and conversation history are kept."))
+        #expect(text.contains("Active replies stop before model files are changed."))
     }
 
     // MARK: - Timings

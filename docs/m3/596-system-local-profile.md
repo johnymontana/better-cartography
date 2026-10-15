@@ -45,10 +45,13 @@ installation followed by System or None, and an already issued older profile wri
 followed by System. The local harness receipt records source/test SHA-256 values at
 `/private/tmp/bcarto-596-native-model-state/source-receipt.json`; its final log is
 `/tmp/bcarto-596-model-state-final.log`.
-The same 21-test actual-source harness passed again after transition wording changes;
-its current log is `/tmp/bcarto-596-model-state-transition.log` and its SHA receipt was
-updated to the current source. Controller/helper/native tests are separate pending
-checks, not part of this lightweight result.
+The rerun after transition wording changes failed one old inactive-model deletion
+wording assertion; its log is `/tmp/bcarto-596-model-state-transition.log`. This draft
+initially recorded that rerun as passing before its exit status was inspected; that
+claim is corrected here. The assertion now reflects the actual preserved history and
+stopped reply behavior. The corrected rerun passed all 21 tests with exit 0; its log is
+`/tmp/bcarto-596-model-state-transition-corrected.log`. Controller/helper/native tests are
+separate pending checks, not part of the lightweight result.
 
 Additional tests cover real catalog/profile persistence without installing weights
 and the actual native catalog/availability mapping, but their full CartoAgent/native
