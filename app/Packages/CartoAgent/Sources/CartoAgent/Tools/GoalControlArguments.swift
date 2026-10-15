@@ -1,4 +1,5 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import Foundation
 import FoundationModels
 
 /// Structured model-authored data on the existing controls. GeneratedContent
@@ -70,4 +71,40 @@ public struct GoalWitnessInput {
     public var step_id: String
     @Guide(description: "Actual current-run operation_key returned by this step's tool. Omit only for model-authored answer steps.")
     public var operation_key: String?
+}
+
+/// The SDK's GeneratedContent schema omits null from its recursive union even
+/// though its literal representation can carry null. Extend only that union for
+/// the actual callable control schema; never convert omitted fields to values.
+enum GoalControlSchema {
+    enum Problem: Error { case unsupportedLiteralSchema }
+
+    static func includingLiteralNull(in schema: GenerationSchema) throws -> GenerationSchema {
+        let actual = try JSONValue.parse(String(decoding: JSONEncoder().encode(schema), as: UTF8.self))
+        let changed = try includingLiteralNull(in: actual)
+        return try JSONDecoder().decode(GenerationSchema.self, from: Data(changed.jsonText.utf8))
+    }
+
+    static func includingLiteralNull(in schema: JSONValue) throws -> JSONValue {
+        guard var root = schema.objectValue, var defs = root["$defs"]?.objectValue else {
+            throw Problem.unsupportedLiteralSchema
+        }
+        let names = defs.filter { $0.value["title"] == .string("GeneratedContent") }.map(\.key)
+        guard names.count == 1, let name = names.first, var literal = defs[name]?.objectValue,
+              var choices = literal["anyOf"]?.arrayValue else { throw Problem.unsupportedLiteralSchema }
+        let reference = JSONValue.object(["$ref": .string("#/$defs/" + name)])
+        let expected: Set<JSONValue> = [
+            .object(["type": .string("object"), "additionalProperties": reference]),
+            .object(["type": .string("array"), "items": reference]),
+            .object(["type": .string("boolean")]), .object(["type": .string("number")]),
+            .object(["type": .string("string")]),
+        ]
+        let null = JSONValue.object(["type": .string("null")])
+        guard Set(choices) == expected || Set(choices) == expected.union([null]),
+              choices.count == Set(choices).count else { throw Problem.unsupportedLiteralSchema }
+        if !choices.contains(null) { choices.append(null) }
+        literal["anyOf"] = .array(choices); defs[name] = .object(literal)
+        root["$defs"] = .object(defs)
+        return .object(root)
+    }
 }

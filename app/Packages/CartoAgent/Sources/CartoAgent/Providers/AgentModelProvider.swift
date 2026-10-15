@@ -71,6 +71,12 @@ public protocol TokenCountingProvider: AgentModelProvider {
     func tokenCounter() -> (@Sendable (String) -> Int)?
 }
 
+/// Counts a complete proposed input, including live tool schemas, without
+/// generating text. nil explicitly requests the documented estimate fallback.
+public protocol InputTokenCountingProvider: AgentModelProvider {
+    func inputTokenEstimate(_ transcript: Transcript) async throws -> TokenEstimate?
+}
+
 /// A `Mutex` in a class, so value-type providers stay copyable.
 final class Locked<Value: Sendable>: Sendable {
     private let mutex: Mutex<Value>

@@ -230,6 +230,7 @@ public struct InspectTool: Tool, Sendable {
 /// Chooses the phase the next turn presents.
 public struct SwitchPhaseTool: Tool, Sendable {
     public let name = ControlToolName.switchPhase
+    public let parameters: GenerationSchema
     public let description = """
         Switch to another set of tools from the next turn: document_data (layers, data, view, projection), \
         style_labels (styles, labels), terrain, output (render, export, jobs) or control (tools, models, app). \
@@ -250,6 +251,11 @@ public struct SwitchPhaseTool: Tool, Sendable {
     let ranking: PhaseRanking
     let state: ControlState
     let turn: TurnContext
+
+    init(ranking: PhaseRanking, state: ControlState, turn: TurnContext) throws {
+        self.ranking = ranking; self.state = state; self.turn = turn
+        parameters = try GoalControlSchema.includingLiteralNull(in: Arguments.generationSchema)
+    }
 
     public func call(arguments: Arguments) async throws -> String {
         switchPhase(to: arguments.phase, reason: arguments.reason, goalPlanJSON: arguments.goal_plan?.generatedContent.jsonString, includeKey: true)
