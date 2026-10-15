@@ -42,8 +42,12 @@ impl Default for AgentEpoch {
 pub struct AgentDocumentControl {
     epoch: Arc<AgentEpoch>,
     document_id: carto_core::DocumentId,
+    history: carto_core::command::NativeHistoryControl,
 }
 impl AgentDocumentControl {
+    pub fn native_history_control(&self) -> carto_core::command::NativeHistoryControl {
+        self.history.clone()
+    }
     pub fn document_id(&self) -> carto_core::DocumentId {
         self.document_id
     }
@@ -583,6 +587,9 @@ impl Session {
     pub(crate) fn invalidate_agent_runs(&mut self) {
         self.agent_epoch.invalidate();
         self.agent_epoch = Arc::new(AgentEpoch::default());
+        self.history
+            .native_history_control()
+            .set_incarnation(self.agent_epoch.incarnation);
     }
 
     /// The actual dispatcher, with scoped History and commandless-state guards.
@@ -678,9 +685,12 @@ impl Session {
         Ok(())
     }
     pub fn agent_document_control(&self) -> AgentDocumentControl {
+        let history = self.history.native_history_control();
+        history.set_incarnation(self.agent_epoch.incarnation);
         AgentDocumentControl {
             epoch: self.agent_epoch.clone(),
             document_id: self.document_id(),
+            history,
         }
     }
     /// Background cleanup may touch only the captured closed incarnation.

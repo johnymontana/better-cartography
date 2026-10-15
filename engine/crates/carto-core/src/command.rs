@@ -34,6 +34,8 @@ use crate::style::{RasterStyle, VectorStyle};
 
 mod control;
 pub use control::{CommitControl, CommitPermit, RevisionClock, RevisionVersion};
+mod native;
+pub use native::{HistoryOrigin, NativeEditLease, NativeHistoryControl, NativeHistoryReceipt};
 #[cfg(test)]
 mod cancel_tests;
 
@@ -41,6 +43,10 @@ mod cancel_tests;
 pub enum CommandError {
     #[error("agent commit cancelled")]
     Cancelled,
+    #[error("native editing is active; retry after the native Undo group closes")]
+    NativeEditActive,
+    #[error("native document was closed or replaced")]
+    NativeDocumentReplaced,
     #[error("layer not found: {0}")]
     LayerNotFound(LayerId),
     #[error("{0}")]
@@ -237,6 +243,7 @@ pub struct PreparedExternalChange(PreparedCommit);
 struct PreparedCommit {
     record: Committed,
     layer_revisions: BTreeMap<LayerId, u64>,
+    native: Box<native::PreparedNativeReceipt>,
 }
 
 #[derive(Debug)]
@@ -284,9 +291,17 @@ pub struct History {
     /// keep ordinary history behavior; this is never serialized into a project.
     commit_control: Option<CommitControl>,
     revision_clock: RevisionClock,
+    native_history: NativeHistoryControl,
+    origin: HistoryOrigin,
 }
 
 impl History {
+    pub fn native_history_control(&self) -> NativeHistoryControl {
+        self.native_history.clone()
+    }
+    pub fn set_origin(&mut self, origin: HistoryOrigin) {
+        self.origin = origin;
+    }
     pub fn revision_clock(&self) -> RevisionClock {
         self.revision_clock.clone()
     }
@@ -334,6 +349,8 @@ impl History {
             .map(|t| self.commit_record(project, CommitKind::Apply, t, false));
         let prepared = record.map(|record| self.prepare_record(record));
         let control = self.commit_control.clone();
+        let native_control = self.native_history.clone();
+        let mut native = native_control.admit(self.origin)?;
         let mut admission = control.as_ref().map(CommitControl::admit).transpose()?;
         let published = publish();
         let transaction = self.open.take();
@@ -342,7 +359,7 @@ impl History {
         let mut discarded = None;
         if let Some(t) = transaction {
             if let Some(prepared) = prepared {
-                displaced_revisions = Some(self.publish_record(project, prepared));
+                displaced_revisions = Some(self.publish_record(project, prepared, &mut native));
                 if let Some(admission) = &mut admission {
                     admission.published();
                 }
@@ -353,6 +370,7 @@ impl History {
             }
         }
         drop(admission);
+        drop(native);
         // Even an empty transaction can own caller-sized labels. Data redo
         // commands may delete backup tables in Drop. Neither drops under a permit.
         drop((empty, displaced_revisions, discarded));
@@ -365,7 +383,11 @@ impl History {
         // traverse has already removed its step; a failing Apply adds none.
         let record = self.commit_record(project, kind, t, true);
         let prepared = self.prepare_record(record);
-        drop(self.publish_record(project, prepared));
+        let native_control = self.native_history.clone();
+        let mut native = native_control.integrity_publication();
+        let displaced = self.publish_record(project, prepared, &mut native);
+        drop(native);
+        drop(displaced);
     }
 
     fn commit_record(
@@ -414,9 +436,11 @@ impl History {
         self.committed.reserve(1);
         self.undo.reserve(1);
         self.redo.reserve(1);
+        let native = self.native_history.prepare_receipt(&record, self.origin);
         PreparedCommit {
             record,
             layer_revisions,
+            native,
         }
     }
 
@@ -424,6 +448,7 @@ impl History {
         &mut self,
         project: &mut Project,
         prepared: PreparedCommit,
+        native: &mut native::NativePublication<'_>,
     ) -> BTreeMap<LayerId, u64> {
         project.revision = prepared.record.revision;
         let displaced = std::mem::replace(&mut self.layer_revisions, prepared.layer_revisions);
@@ -431,6 +456,7 @@ impl History {
         // This is the actual publication point, before observer delivery. Only
         // two integers move under the revision clock's own tiny metadata lock.
         self.revision_clock.publish(project.revision);
+        native.publish(project.document_id, prepared.native);
         displaced
     }
 
@@ -602,8 +628,13 @@ impl History {
             let record = self.commit_record(project, CommitKind::Apply, &t, false);
             let prepared = self.prepare_record(record);
             let control = self.commit_control.clone();
-            let admission = control.as_ref().map(CommitControl::admit).transpose();
-            let mut admission = match admission {
+            let native_control = self.native_history.clone();
+            let admission = (|| {
+                let native = native_control.admit(self.origin)?;
+                let admission = control.as_ref().map(CommitControl::admit).transpose()?;
+                Ok((native, admission))
+            })();
+            let (mut native, mut admission) = match admission {
                 Ok(admission) => admission,
                 Err(cancelled) => {
                     if let Err(error) = t.commands[0].revert(project) {
@@ -617,13 +648,14 @@ impl History {
                     return Err(cancelled);
                 }
             };
-            let displaced_revisions = self.publish_record(project, prepared);
+            let displaced_revisions = self.publish_record(project, prepared, &mut native);
             if let Some(admission) = &mut admission {
                 admission.published();
             }
             self.undo.push(t);
             let discarded = std::mem::take(&mut self.redo);
             drop(admission);
+            drop(native);
             drop((discarded, displaced_revisions));
         }
         Ok(())
@@ -698,14 +730,19 @@ impl History {
         let prepared = self.prepare_record(record);
         let label = t.label.clone();
         let control = self.commit_control.clone();
+        let native_control = self.native_history.clone();
         let admission = if result.is_err() {
             Err(CommandError::Cancelled)
         } else {
-            control.as_ref().map(CommitControl::admit).transpose()
+            (|| {
+                let native = native_control.admit(self.origin)?;
+                let admission = control.as_ref().map(CommitControl::admit).transpose()?;
+                Ok((native, admission))
+            })()
         };
-        let mut admission = match admission {
+        let (mut native, mut admission) = match admission {
             Ok(admission) => admission,
-            Err(_) => {
+            Err(refused) => {
                 for i in completed.into_iter().rev() {
                     let restored = if undo {
                         t.commands[i].apply(project)
@@ -724,10 +761,10 @@ impl History {
                 } else {
                     self.redo.push(t);
                 }
-                return Err(CommandError::Cancelled);
+                return Err(refused);
             }
         };
-        let displaced_revisions = self.publish_record(project, prepared);
+        let displaced_revisions = self.publish_record(project, prepared, &mut native);
         if let Some(admission) = &mut admission {
             admission.published();
         }
@@ -737,6 +774,7 @@ impl History {
             self.undo.push(t);
         }
         drop(admission);
+        drop(native);
         drop(displaced_revisions);
         Ok(Some(label))
     }
@@ -779,7 +817,9 @@ impl History {
         project: &mut Project,
         prepared: PreparedExternalChange,
     ) -> BTreeMap<LayerId, u64> {
-        self.publish_record(project, prepared.0)
+        let native_control = self.native_history.clone();
+        let mut native = native_control.integrity_publication();
+        self.publish_record(project, prepared.0, &mut native)
     }
 
     /// The commits since the last call, in commit order.
@@ -798,6 +838,13 @@ impl History {
 
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
+    }
+
+    pub fn undo_step_id(&self) -> Option<uuid::Uuid> {
+        self.undo.last().map(|step| step.id)
+    }
+    pub fn redo_step_id(&self) -> Option<uuid::Uuid> {
+        self.redo.last().map(|step| step.id)
     }
 
     pub fn can_redo(&self) -> bool {
@@ -1749,9 +1796,12 @@ mod tests {
         let redo_buffer = history.redo.as_ptr();
         let control = CommitControl::default();
         let mut permit = control.admit().unwrap();
-        let displaced = history.publish_record(&mut project, prepared);
+        let native_control = history.native_history.clone();
+        let mut native = native_control.integrity_publication();
+        let displaced = history.publish_record(&mut project, prepared, &mut native);
         permit.published();
         drop(permit);
+        drop(native);
         drop(displaced);
         let actual = &history.committed[0];
         assert_eq!(actual.label.as_ptr(), label);

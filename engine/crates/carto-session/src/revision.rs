@@ -190,6 +190,11 @@ impl Session {
     /// commits and `Manual` after them, the CLI always `Cli`.
     pub fn set_change_origin(&mut self, origin: ChangeOrigin) {
         self.change_origin = origin;
+        self.history.set_origin(match origin {
+            ChangeOrigin::Manual => carto_core::command::HistoryOrigin::Manual,
+            ChangeOrigin::Agent => carto_core::command::HistoryOrigin::Agent,
+            ChangeOrigin::Cli => carto_core::command::HistoryOrigin::Cli,
+        });
     }
 
     pub fn change_origin(&self) -> ChangeOrigin {
