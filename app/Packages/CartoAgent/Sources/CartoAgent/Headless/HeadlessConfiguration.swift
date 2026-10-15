@@ -61,6 +61,11 @@ public struct HeadlessConfiguration: Sendable {
                     }
                     if Set(fields.keys) == ["tool", "arguments"], let tool = fields["tool"]?.stringValue,
                        !tool.isEmpty, tool.utf8.count <= 128, let arguments = fields["arguments"], arguments.objectValue != nil {
+                        if tool == ControlToolName.finish, HeadlessMockWitnesses.hasPlaceholders(in: arguments) {
+                            return .toolCallWithArguments(name: tool, arguments: { transcript in
+                                try HeadlessMockWitnesses.resolve(arguments, in: transcript).jsonText
+                            })
+                        }
                         return .toolCall(name: tool, argumentsJSON: arguments.jsonText)
                     }
                     if Set(fields.keys) == ["delay_ms"], case .integer(let milliseconds) = fields["delay_ms"],

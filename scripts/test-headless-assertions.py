@@ -19,13 +19,14 @@ def tool(name, arguments):
 
 
 def plan(steps, phase="document_data", reason="layer_tree_query layer_tree_list"):
+    # #682 controls accept structured data, never JSON encoded inside strings.
     return tool("switch_phase", {"phase": phase, "reason": reason,
-        "goal_plan_json": json.dumps({"version": 1, "steps": steps})})
+        "goal_plan": {"version": 1, "steps": steps}})
 
 
 def finish(witnesses, text="The actual layer count is zero."):
     return tool("finish", {"summary": text, "outcome": "done",
-                           "witnesses_json": json.dumps(witnesses)})
+                           "witnesses": witnesses})
 
 
 def answer_only():
@@ -39,10 +40,13 @@ def read_layers(limit=1, operation="layer.tree.query", ordinal=2):
     checks = [{"pointer": "/total", "equals": 0}, {"pointer": "/limit", "equals": limit}]
     if operation == "layer.tree.list":
         checks = [{"pointer": "", "equals": []}]
-    steps = [{"id": "read", "description": "Read the actual layer tree", "kind": "verification",
+    # This is the requested factual read, with no project effect to verify.
+    steps = [{"id": "read", "description": "Read the actual layer tree", "kind": "inspection",
               "operation_id": operation, "arguments": arguments, "result_checks": checks},
              {"id": "answer", "description": "Report actual layer count", "kind": "answer"}]
     return [plan(steps), tool(operation.replace(".", "_"), arguments),
+            # Explicit-mock configuration resolves only this witness key from
+            # an actual SDK tool receipt; the evaluator still checks the archive.
             finish([{"step_id": "read", "operation_key": f"__RUN_KEY_{ordinal}__"},
                     {"step_id": "answer"}])]
 
@@ -122,7 +126,7 @@ class AssertionProcessTests(unittest.TestCase):
     def test_declined_network_inspection_cannot_satisfy_a_result_assertion(self):
         operation = "terrain.source_url.describe"
         arguments = {"url": "https://example.invalid/dem.tif"}
-        steps = [{"id": "read", "description": "Describe requested terrain", "kind": "verification",
+        steps = [{"id": "read", "description": "Describe requested terrain", "kind": "inspection",
                   "operation_id": operation, "arguments": arguments,
                   "result_checks": [{"pointer": "/driver", "equals": "GTiff"}]}]
         script = [plan(steps, "terrain", "terrain_source_url_describe"), tool("terrain_source_url_describe", arguments)]
