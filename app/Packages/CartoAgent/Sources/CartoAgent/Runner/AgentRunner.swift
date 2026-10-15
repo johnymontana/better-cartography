@@ -437,8 +437,7 @@ public actor AgentRunner {
         setStage(.committing, runID: runID)
         let outcome = await turn.withActionSlot { _ -> Outcome in
             let outcome: Outcome
-            if monitor.snapshot.stopped { outcome = .cancelled(jobID: nil) }
-            else if monitor.host.documentID() != documentID { outcome = .denied(reasonCode: "runner.document_changed", scope: documentID) }
+            if let refusal = monitor.admitNativeContinuation(pending) { outcome = refusal }
             else {
                 do { outcome = try handler(NativeHostContinuation(documentID: documentID, runID: runID, pending: pending)) }
                 catch { outcome = .failed(message: String(describing: error)) }
@@ -525,7 +524,6 @@ public actor AgentRunner {
             throw AgentRunnerError.noPendingApproval
         }
         guard !current.monitor.snapshot.stopped else { throw AgentRunnerError.explicitResumeRequired }
-        current.monitor.clearPending()
         setStage(.committing, runID: current.id)
         let host = current.monitor.host
         let monitor = current.monitor
@@ -533,7 +531,7 @@ public actor AgentRunner {
         let documentID = documentID
         let outcome = await turn.withActionSlot { _ -> Outcome in
             let outcome: Outcome = {
-            if monitor.snapshot.stopped { return .cancelled(jobID: nil) }
+            if let refusal = monitor.admitNativeContinuation(pending) { return refusal }
             do {
                 try host.approve(approvalID: approvalID)
                 if monitor.snapshot.stopped { host.revoke(approvalID: approvalID); return .cancelled(jobID: nil) }
@@ -906,12 +904,13 @@ public actor AgentRunner {
                         afterIndex: current.bridge.turn.calls.count, manifest: current.bridge.catalog.manifest,
                         completions: snapshot.completions, epochStartIndex: current.epochStartIndex,
                         revision: planRevision, trustedKeys: snapshot.trustedKeys)
+                    try current.goalPlan?.requireCanonicalArguments(catalog: current.bridge.catalog)
                     current.hasModelAnswer = false
                     try store.record(ConversationEvent(conversationID: conversationID, runID: current.id, kind: .toolResult,
                         payload: .bounded(JSONValue.object(["model_authored_goal_plan": try current.goalPlan?.draft.json() ?? .null,
                             "goal_epoch": .integer(Int64(current.goalEpoch))]).jsonText, limit: BoundGoalPlan.byteLimit + 128)))
                 }
-                current.monitor.admitGoalPlan()
+                if let plan = current.goalPlan { try current.monitor.admitGoalPlan(plan) }
                 context = current
             } catch {
                 _ = current.bridge.controls.takePhaseSwitch()
@@ -944,7 +943,7 @@ public actor AgentRunner {
         if let generationError { await finish(stage: .failed, message: "The provider could not complete the turn: \(generationError)"); return }
         let bad = snapshot.completions.contains { completion in
             switch completion.outcome {
-            case .denied(let code, _) where code == "runner.goal_plan_required": false // Proven pre-effect orchestration refusal.
+            case .denied(let code, _) where GoalEffectAdmission.refusalCodes.contains(code): false // Proven pre-effect orchestration refusal.
             case .denied, .unavailable, .cancelled: true
             default: false
             }
@@ -970,7 +969,8 @@ public actor AgentRunner {
                 return
             }
             let report = plan.report(witnessJSON: completion?.witnessesJSON, completions: snapshot.completions,
-                                     finalRevision: revision, hasModelAnswer: current.hasModelAnswer || !(completion?.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true), jobs: snapshot.jobs, trustedKeys: snapshot.trustedKeys)
+                                     finalRevision: revision, hasModelAnswer: current.hasModelAnswer || !(completion?.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+                                     effectAdmissions: snapshot.effectAdmissions, jobs: snapshot.jobs, trustedKeys: snapshot.trustedKeys)
             if report.isComplete {
                 await finish(stage: .completed, message: "The declared plan's literal tool checks are verified. The plan and answer remain model-authored interpretations of the request.")
             } else { await recoverCompletion("Goal evidence is incomplete: " + report.unresolved.joined(separator: "; ")) }
@@ -1023,7 +1023,8 @@ public actor AgentRunner {
         var terminalMessage = finalSnapshot.haltKind == .closed ? message : finalSnapshot.reason ?? message
         let completion = current.lastCompletion ?? current.bridge.controls.completion
         let goalEvidence = current.goalPlan?.report(witnessJSON: completion?.witnessesJSON, completions: finalSnapshot.completions,
-            finalRevision: revision, hasModelAnswer: current.hasModelAnswer || !(completion?.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true), jobs: finalSnapshot.jobs, trustedKeys: finalSnapshot.trustedKeys)
+            finalRevision: revision, hasModelAnswer: current.hasModelAnswer || !(completion?.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+            effectAdmissions: finalSnapshot.effectAdmissions, jobs: finalSnapshot.jobs, trustedKeys: finalSnapshot.trustedKeys)
         if terminalStage == .completed, goalEvidence?.isComplete != true {
             terminalStage = .failed
             terminalMessage = "Final current-state verification changed before closure. Partial outcomes are retained; inspect current state before continuing."
