@@ -3766,8 +3766,6 @@ impl Session {
         Ok((table.to_string(), column.name, column.data_type))
     }
 
-    /// A name for a new backup table, `__carto_undo_<n>`, that no table of
-    /// the database has.
     /// The backup table of a column the public `set_column`/`drop_column`
     /// are about to change, before their checks run: without a database
     /// nothing is allocated (the checks refuse the call, the layer first).
@@ -3778,6 +3776,8 @@ impl Session {
         self.next_undo_table()
     }
 
+    /// A name for a new backup table, `__carto_undo_<n>`, that no table of
+    /// the database has.
     fn next_undo_table(&mut self) -> Result<String, SessionError> {
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
         let tables = db.list_tables()?;
@@ -4525,8 +4525,6 @@ impl Session {
     }
 }
 
-/// The first line of a DuckDB error message, without the excerpt of the
-/// query that may follow it.
 /// The label of an import job of `path`: `Import <name>`, the file name
 /// when no layer name is given.
 pub(crate) fn import_label(path: &Path, name: Option<&str>) -> String {
@@ -4536,6 +4534,8 @@ pub(crate) fn import_label(path: &Path, name: Option<&str>) -> String {
     )
 }
 
+/// The first line of a DuckDB error message, without the excerpt of the
+/// query that may follow it.
 fn first_line(message: &str) -> String {
     message
         .lines()
