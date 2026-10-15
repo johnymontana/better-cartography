@@ -8,6 +8,32 @@ import Testing
 /// Phase routing over the real manifest (#502): 6 to 10 tools a phase, the control tools
 /// always, and no capability a multi-domain request names lost to the first phase.
 struct PhaseRouterTests {
+    @Test func hostWindowPreservesRankAndInspectionSwitchPromisesMatchTheNextWindow() throws {
+        for window in DomainToolWindow.allCases {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), domainWindow: window)
+            let request = RoutingRequest(text: "List the layers and report their names without changing the map.")
+            let initial = bridge.generationTools(phase: .documentData, request: request)
+            let allRanked = bridge.router.ranking.domainTools(for: .documentData, request: request)
+            #expect(initial.map(\.name) == ControlToolName.all + allRanked.prefix(window.rawValue).map(\.name))
+            #expect(PhaseRouter.maximumDomainTools == 5 && PhaseRouter.maximumTools == 10)
+            #expect(initial.count == ControlToolName.all.count + window.rawValue)
+            #expect(!initial.contains { $0.name == "layer_name_set" })
+            let inspect = try #require(bridge.router.controlTools.compactMap { $0 as? InspectTool }.first)
+            let description = inspect.inspect(toolName: "layer_name_set")
+            let promised = try #require(bridge.controls.pendingPhaseSwitch)
+            #expect(description.contains("Next turn presents the inspected tool"))
+            #expect(promised.toolNames.contains("layer_name_set"))
+            let actual = bridge.nextTurnTools(phase: .documentData, request: request)
+            #expect(actual.map(\.name) == promised.toolNames)
+            #expect(actual.count == ControlToolName.all.count + window.rawValue)
+            let switcher = try #require(bridge.router.controlTools.compactMap { $0 as? SwitchPhaseTool }.first)
+            let answer = switcher.switchPhase(to: "style_labels", reason: "style_simple_set style_simple_get")
+            let switched = try #require(bridge.controls.pendingPhaseSwitch)
+            #expect(answer.contains(switched.toolNames.joined(separator: ", ")))
+            #expect(bridge.nextTurnTools(phase: .documentData, request: request).map(\.name) == switched.toolNames)
+        }
+    }
+
     static func bridge() throws -> ToolBridge {
         try ToolBridge(invoker: Engine(), runID: UUID())
     }

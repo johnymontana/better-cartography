@@ -8,6 +8,152 @@ import Testing
 
 @Suite(ConversationFixtureLifetime(), .serialized)
 struct GenerationInputContextTests {
+    static let installedTokenizerSnapshot = try? LocalModelStore().installedSnapshot(for: TestSubjects.text)
+
+    @Test(.enabled(if: installedTokenizerSnapshot != nil, "The pinned installed tokenizer is required; this is not an approximate-counter qualification"))
+    func defaultBudgetUsesInstalledWholeInputCounterForOrdinaryWorkAndActualHistoryCompaction() async throws {
+        guard let installed = try? LocalModelStore().installedSnapshot(for: TestSubjects.text) else {
+            Issue.record("The actual installed pinned tokenizer is required; no approximate counter may qualify this checkpoint")
+            return
+        }
+        let tokenizer = try await TransformersTokenizerLoader().load(from: installed.directory)
+        for rename in [false, true] {
+            let directory = try TemporaryDirectory()
+            let source = directory.url.appending(path: "default-budget.geojson")
+            try BridgeFixtures.squareGeoJSON.write(to: source, atomically: true, encoding: .utf8)
+            let host = RunnerHost()
+            _ = try host.engine.importVector(path: source.path, name: "Land")
+            let target = try host.engine.importVector(path: source.path, name: "Waterways").id
+            _ = try host.engine.setLayerOpacity(id: target, opacity: 0.6)
+            let baseline = host.engine.revision()
+            let seen = Locked<[LanguageModelExecutorGenerationRequest]>([])
+            let capture: @Sendable (LanguageModelExecutorGenerationRequest) -> Void = { request in seen.withLock { $0.append(request) } }
+            let readPlan = #"{"version":1,"steps":[{"id":"read","description":"Read actual names","kind":"inspection","operation_id":"layer.tree.list","arguments":{}},{"id":"answer","description":"Report actual names","kind":"answer"}]}"#
+            let read: [FakeTurn] = [
+                FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+                FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "switch_phase", argumentsJSON: JSONValue.object([
+                    "phase": .string("document_data"), "reason": .string("layer_tree_list"), "goal_plan": try JSONValue.parse(readPlan)]).jsonText)]),
+                FakeTurn(steps: [.observeRequest(capture), .toolCallWithArguments(name: "finish", arguments: { transcript in
+                    let rows = try GoalScript.result("layer_tree_list", in: transcript).arrayValue ?? []
+                    let names = rows.compactMap { $0["name"]?.stringValue }
+                    return JSONValue.object(["summary": .string("Actual layers: " + names.joined(separator: ", ")), "outcome": .string("done"), "witnesses": .array([
+                        .object(["step_id": .string("read"), "operation_key": .string(try GoalScript.key(1, in: transcript))]),
+                        .object(["step_id": .string("answer")]),
+                    ])]).jsonText
+                })]),
+            ]
+            let base = Fixtures.textProvider(rename ? GoalScript.inspectedRename(capture: capture) + read : read)
+            let provider = InstalledWholeInputScriptedProvider(base: base, tokenizer: tokenizer)
+            let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), host.documentID())
+            let conversation = try store.createConversation(title: "Actual default input admission")
+            let constraint = "Keep layer opacity unchanged."
+            let user = try store.record(ConversationEvent(conversationID: conversation, kind: .userPrompt, text: constraint))
+            _ = try store.setConstraint(conversationID: conversation, text: constraint, sourceEventID: user)
+            let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+            await coordinator.register(provider, role: .text)
+            let runner = AgentRunner(documentID: host.documentID(), host: host, coordinator: coordinator, store: store, conversationID: conversation)
+            ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
+            let events = runner.subscribe()
+            let goal = rename ? "Rename Waterways to Diagnostic Rivers." : "List the layers and report their names without changing the map."
+            _ = try await runner.start(goal: goal, profile: AgentRunnerTests.profile)
+            let (first, _) = try await AgentRunnerTests.ended(events)
+            print("DEFAULT_WHOLE_INPUT_TERMINAL " + JSONValue.object([
+                "goal": .string(goal), "stage": .string(first.stage.rawValue), "message": .string(first.message),
+                "actual_revision": .integer(Int64(host.engine.revision())),
+                "actual_target_name": .string(host.engine.listLayers().first { $0.id == target }?.name ?? "missing"),
+                "actual_edit_calls": .integer(Int64(host.calls.filter { $0.operationID == "layer.name.set" }.count)),
+            ]).jsonText)
+            try #require(first.stage == .completed && first.goalEvidence?.isComplete == true, Comment(rawValue: first.message))
+            #expect(host.engine.revision() == baseline + (rename ? 1 : 0))
+            #expect(host.engine.listLayers().first { $0.id == target }?.name == (rename ? "Diagnostic Rivers" : "Waterways"))
+            #expect(host.engine.listLayers().first { $0.id == target }?.opacity == 0.6)
+            let firstCount = seen.withLock { $0.count }
+            if rename {
+                let actualHistory = try #require(try await runner.continuationTranscript())
+                let old = Transcript(entries: [
+                    .prompt(Transcript.Prompt(id: "old-filler-prompt", segments: [Fixtures.text("old-filler-text", "OLD_UNTRUSTED_FILLER " + String(repeating: "irrelevant earlier discussion ", count: 1500))])),
+                    .response(Transcript.Response(id: "old-filler-answer", segments: [Fixtures.text("old-filler-response", "Earlier model-authored discussion; no authority.")])),
+                ])
+                // Add only an earlier fixture turn. The actual terminal run's
+                // tool/plan/effect entries are passed through byte-for-value.
+                let history = Transcript(entries: Array(old) + Array(actualHistory))
+                let continued = runner.subscribe()
+                _ = try await runner.start(goal: "List the current layer names.", profile: AgentRunnerTests.profile, history: history)
+                let (next, _) = try await AgentRunnerTests.ended(continued)
+                print("DEFAULT_WHOLE_INPUT_CONTINUED_TERMINAL " + JSONValue.object([
+                    "stage": .string(next.stage.rawValue), "message": .string(next.message),
+                    "actual_revision": .integer(Int64(host.engine.revision())),
+                    "actual_edit_calls": .integer(Int64(host.calls.filter { $0.operationID == "layer.name.set" }.count)),
+                ]).jsonText)
+                try #require(next.stage == .completed && next.goalEvidence?.isComplete == true, Comment(rawValue: next.message))
+                let requests = seen.withLock { $0 }
+                let firstContinued = try #require(requests.dropFirst(firstCount).first)
+                let encoded = String(decoding: try JSONEncoder().encode(firstContinued.transcript), as: UTF8.self)
+                #expect(!encoded.contains("OLD_UNTRUSTED_FILLER"))
+                #expect(encoded.contains(constraint) && encoded.contains("layer.name.set: committed"))
+                #expect(store.events(conversationID: conversation).contains { $0.kind == .contextCompacted && $0.text?.contains("Context handoff:") == true })
+                #expect(host.calls.filter { $0.operationID == "layer.name.set" }.count == 1, "Facts/history never replay the earlier successful effect")
+                let turnsBeforeRefusal = base.model.turnsPlayed
+                let callsBeforeRefusal = host.calls.count
+                let latest = try await runner.continuationTranscript()
+                let refused = runner.subscribe()
+                _ = try await runner.start(goal: "List layers. User-provided details: " + String(repeating: "irreducible current user detail ", count: 2000),
+                    profile: AgentRunnerTests.profile, history: latest)
+                let (failure, _) = try await AgentRunnerTests.ended(refused)
+                #expect(failure.stage == .failed && failure.message.localizedCaseInsensitiveContains("local input"))
+                #expect(base.model.turnsPlayed == turnsBeforeRefusal && host.calls.count == callsBeforeRefusal,
+                    "An irreducible current prompt cannot be made to fit by dropping goal/evidence or forwarding a fake request")
+                #expect(host.engine.revision() == baseline + 1 && host.engine.listLayers().first { $0.id == target }?.name == "Diagnostic Rivers")
+            }
+            let requests = seen.withLock { $0 }
+            #expect(requests.count == (rename ? 8 : 3), "Retain/report any real default-budget refusal; do not switch this fixture to roomy limits")
+            for (index, request) in requests.enumerated() {
+                #expect(request.enabledToolDefinitions.count == 7 && request.generationOptions.maximumResponseTokens == 512)
+                let callCount = request.transcript.reduce(0) { count, entry in if case .toolCalls(let calls) = entry { count + calls.count } else { count } }
+                let outputCount = request.transcript.filter { if case .toolOutput = $0 { true } else { false } }.count
+                #expect(CommittedToolCall.committed(in: request.transcript).count == callCount && outputCount == callCount,
+                    "Whole old turns may compact; retained actual calls/results stay paired")
+                let estimate = try #require(try await provider.inputTokenEstimate(request))
+                #expect(estimate.method == .modelTemplate && estimate.tokens <= 3584)
+                #expect(String(decoding: try JSONEncoder().encode(request.transcript), as: UTF8.self).contains(constraint))
+                let counting = GenerationInputContext.countingTranscript(request)
+                let converted = try #require(try MLXInputAccounting.input(counting))
+                let tokens = try tokenizer.applyChatTemplate(messages: converted.messages, tools: converted.tools, additionalContext: nil)
+                #expect(tokens.count == estimate.tokens)
+                let encoded = try JSONEncoder().encode(counting)
+                var report: [String: JSONValue] = [
+                    "goal": .string(goal), "input_tokens": .integer(Int64(estimate.tokens)), "headroom": .integer(Int64(3584 - estimate.tokens)),
+                    "context": .integer(4096), "output_reserve": .integer(512), "method": .string(estimate.method.rawValue),
+                    "scripted_sdk": .bool(true), "actual_model_forward": .bool(false), "production_default_budget_path": .bool(true),
+                    "continued_user_run": .bool(rename && index >= firstCount), "request_ordinal": .integer(Int64(index)),
+                    "actual_options": ActualModelInputAdmissionTests.optionsJSON(request),
+                    "model": .string(installed.reference.repo), "model_commit": .string(installed.commit),
+                    "model_files": .object(try Self.modelIdentifiers(in: installed.directory)),
+                    "transcript": try JSONValue.parse(String(decoding: encoded, as: UTF8.self)),
+                    "transcript_sha256": .string(BoundedJSON.sha256(encoded)),
+                    "template_token_ids_sha256": .string(BoundedJSON.sha256(try JSONEncoder().encode(tokens))),
+                ]
+                if ProcessInfo.processInfo.environment["CARTO_AGENT_PROCESSOR_PARITY"] == "1" {
+                    let actual = try await Self.actualProcessorTokens(request)
+                    #expect(actual == tokens)
+                    report["actual_processor_tokens"] = .integer(Int64(actual.count)); report["processor_token_identity"] = .bool(actual == tokens)
+                }
+                print("DEFAULT_WHOLE_INPUT_REQUEST_AUDIT " + JSONValue.object(report).jsonText)
+            }
+        }
+    }
+
+    static func modelIdentifiers(in directory: URL) throws -> [String: CartoAgent.JSONValue] {
+        var result: [String: CartoAgent.JSONValue] = [:]
+        for name in ["config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "chat_template.jinja", "chat_template.json"] {
+            let file = directory.appending(path: name)
+            guard FileManager.default.fileExists(atPath: file.path) else { continue }
+            let data = try Data(contentsOf: file)
+            result[name] = .object(["bytes": .integer(Int64(data.count)), "sha256": .string(BoundedJSON.sha256(data))])
+        }
+        return result
+    }
+
     @Test func compactCandidateMeasuresPopulatedInitialAndRealSDKContinuationsWithoutGeneratedModelTurns() async throws {
         let installed = try? LocalModelStore().installedSnapshot(for: TestSubjects.text)
         let tokenizer: (any MLXLMCommon.Tokenizer)?
@@ -15,7 +161,7 @@ struct GenerationInputContextTests {
         else { tokenizer = nil }
         var modelFiles: [String: CartoAgent.JSONValue] = [:]
         if let installed {
-            for name in ["config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json"] {
+            for name in ["config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "chat_template.jinja", "chat_template.json"] {
                 let file = installed.directory.appending(path: name)
                 guard FileManager.default.fileExists(atPath: file.path) else { continue }
                 let data = try Data(contentsOf: file)
@@ -81,11 +227,13 @@ struct GenerationInputContextTests {
                 let encoded = try JSONEncoder().encode(counting)
                 #expect(encoded.count < 128 * 1024, "Only these small owned fixtures may be printed in full")
                 var report: [String: CartoAgent.JSONValue] = [
-                    "candidate": .string("immutable-control-snapshot-compact-instructions"), "goal": .string(goal),
+                    "candidate": .string("host-two-domain-window"), "goal": .string(goal),
                     "request_ordinal": .integer(Int64(index)), "continued_user_run": .bool(index >= firstCount),
                     "scripted_engine_mechanism": .bool(true), "generated_model_turns": .integer(0), "populated_layers": .integer(2),
                     "default_context": .integer(4096), "default_reserved_output": .integer(512),
+                    "actual_mechanism_context": .integer(100000), "actual_default_compaction_applied": .bool(false),
                     "request_maximum_response_tokens": .integer(Int64(request.generationOptions.maximumResponseTokens ?? -1)),
+                    "actual_options": ActualModelInputAdmissionTests.optionsJSON(request),
                     "goal_plan_schema_present": .bool(try ActualModelInputAdmissionTests.hasPlanSchema(request)),
                     "actual_counting_transcript": try CartoAgent.JSONValue.parse(String(decoding: encoded, as: UTF8.self)),
                     "transcript_sha256": .string(BoundedJSON.sha256(encoded)),
@@ -257,11 +405,12 @@ struct GenerationInputContextTests {
                 "diagnostic_only": .bool(true), "default_context": .integer(4096), "default_reserved_output": .integer(512),
                 "generation_started": .bool(false), "sdk_request_captured_before_base_executor": .bool(true),
                 "request_maximum_response_tokens": .integer(Int64(actual.generationOptions.maximumResponseTokens ?? -1)),
+                "actual_options": ActualModelInputAdmissionTests.optionsJSON(actual),
                 "prefix_sha256": .string(BoundedJSON.sha256(Data(prefix.jsonText.utf8))),
                 "history_entry_count": .integer(0)]
             if let tokenizer, let installed {
                 var files: [String: CartoAgent.JSONValue] = [:]
-                for name in ["config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json"] {
+                for name in ["config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "chat_template.jinja", "chat_template.json"] {
                     let url = installed.directory.appending(path: name)
                     guard FileManager.default.fileExists(atPath: url.path) else { continue }
                     let data = try Data(contentsOf: url)
@@ -450,8 +599,30 @@ struct GenerationInputContextTests {
     }
 }
 
-/// Deterministic admission seam only. These counts deliberately model an
-/// over-budget continuation; they are never actual model/capability measurements.
+/// Scripted SDK execution with the actual installed complete-input counter at
+/// the production admission seam. No weights/forward pass or quality claim.
+private struct InstalledWholeInputScriptedProvider: AgentModelProvider, InputTokenCountingProvider {
+    struct UnsupportedInput: Error {}
+    let base: FakeModelProvider
+    let tokenizer: any MLXLMCommon.Tokenizer
+    var identity: ModelIdentity { base.identity }
+    var role: ModelRole { .text }
+    func availability() async -> ProviderAvailability { await base.availability() }
+    func capabilityReport() async -> CapabilityReport { await base.capabilityReport() }
+    func load(progress: @Sendable @escaping (LoadProgress) -> Void) async throws { try await base.load(progress: progress) }
+    func warmUp() async throws { try await base.warmUp() }
+    func unload() async { await base.unload() }
+    func generate(_ request: GenerationRequest) -> GenerationHandle { base.generate(request) }
+    var lifecycleEvents: AsyncStream<ProviderLifecycleEvent> { base.lifecycleEvents }
+    func inputTokenEstimate(_ request: LanguageModelExecutorGenerationRequest) async throws -> TokenEstimate? {
+        guard let count = try MLXInputAccounting.estimate(request, role: .text, reference: TestSubjects.text, tokenizer: tokenizer) else {
+            throw UnsupportedInput()
+        }
+        return count
+    }
+}
+
+/// Synthetic over-budget continuation only, not an actual token measurement.
 private struct PostEffectBudgetProvider: AgentModelProvider, InputTokenCountingProvider {
     let base: FakeModelProvider
     let engine: Engine

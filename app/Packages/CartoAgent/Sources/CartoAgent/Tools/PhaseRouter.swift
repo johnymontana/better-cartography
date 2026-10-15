@@ -2,6 +2,13 @@
 import Foundation
 import FoundationModels
 
+/// Immutable host presentation setting, never a model argument or permission.
+/// The inventory/maximum stays five; a smaller window remains reachable through
+/// the existing inspection/phase controls on subsequent outer generations.
+public enum DomainToolWindow: Int, Sendable, CaseIterable {
+    case one = 1, two, three, four, five
+}
+
 /// What routing reads of a turn's request.
 public struct RoutingRequest: Sendable {
     public var text: String
@@ -103,10 +110,12 @@ public struct PhaseRouter: Sendable {
     public let ranking: PhaseRanking
     /// The five control tools, in `ControlToolName.all` order.
     public let controlTools: [any Tool]
+    public let domainWindow: DomainToolWindow
 
-    public init(catalog: ToolCatalog, controlTools: [any Tool]) {
+    public init(catalog: ToolCatalog, controlTools: [any Tool], domainWindow: DomainToolWindow = .two) {
         self.ranking = PhaseRanking(catalog: catalog)
         self.controlTools = controlTools
+        self.domainWindow = domainWindow
     }
 
     /// The control tools, then the phase's domain tools for the request.
@@ -115,7 +124,7 @@ public struct PhaseRouter: Sendable {
     }
 
     public func domainTools(for phase: ToolPhase, request: RoutingRequest) -> [ManifestTool] {
-        ranking.domainTools(for: phase, request: request, limit: Self.maximumTools - controlTools.count)
+        ranking.domainTools(for: phase, request: request, limit: min(domainWindow.rawValue, Self.maximumTools - controlTools.count))
     }
 
     /// Every phase the text points at, in `ToolPhase.allCases` order: by its vocabulary,

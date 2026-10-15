@@ -16,6 +16,39 @@ struct ActualModelInputAdmissionTests {
         return try SchemaBridgeTests.encoded(tool.parameters)["properties"]?["goal_plan"] != nil
     }
 
+    static func optionsJSON(_ request: LanguageModelExecutorGenerationRequest) -> JSONValue {
+        .object([
+            "maximum_response_tokens": request.generationOptions.maximumResponseTokens.map { .integer(Int64($0)) } ?? .null,
+            "temperature": request.generationOptions.temperature.map(JSONValue.number) ?? .null,
+            "sampling_option_present": .bool(request.generationOptions.samplingMode != nil),
+            "tool_calling_mode": .string(request.generationOptions.toolCallingMode.map { String(describing: $0.kind) } ?? "provider_default"),
+            "reasoning_option_present": .bool(request.contextOptions.reasoningLevel != nil),
+            "include_schema_in_prompt": request.contextOptions.includeSchemaInPrompt.map(JSONValue.bool) ?? .null,
+            "output_schema_present": .bool(request.schema != nil),
+        ])
+    }
+
+    @Test func inspectedMissingToolIsPromisedAndPresentedByTheNextActualSDKWindow() async throws {
+        let seen = Locked<[LanguageModelExecutorGenerationRequest]>([])
+        let capture: @Sendable (LanguageModelExecutorGenerationRequest) -> Void = { request in seen.withLock { $0.append(request) } }
+        let fixture = try await AgentRunnerTests.harness([
+            FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "inspect", argumentsJSON: #"{"tool_name":"style_simple_get"}"#)]),
+            FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "finish", argumentsJSON: #"{"summary":"Only the tool schema was inspected; map values were not read.","outcome":"blocked"}"#)]),
+        ])
+        let events = fixture.runner.subscribe()
+        _ = try await fixture.runner.start(goal: "List the layers", profile: AgentRunnerTests.profile, limits: Self.limits)
+        let (summary, _) = try await AgentRunnerTests.ended(events)
+        let requests = seen.withLock { $0 }
+        try #require(requests.count == 2)
+        #expect(!requests[0].enabledToolDefinitions.contains { $0.name == "style_simple_get" })
+        #expect(requests[1].enabledToolDefinitions.contains { $0.name == "style_simple_get" })
+        #expect(requests.allSatisfy { $0.enabledToolDefinitions.count == 7 })
+        let inspected = try #require(GoalScript.outputs(requests[1].transcript).last)
+        #expect(inspected.name == "inspect" && inspected.text.contains("tools: " + requests[1].enabledToolDefinitions.map(\.name).joined(separator: ", ")))
+        #expect(summary.stage == .failed && fixture.host.engine.revision() == 0 && !fixture.host.engine.canUndo())
+        #expect(!fixture.host.calls.contains { $0.operationID == "style.simple.get" }, "Schema discovery neither reads map facts nor invokes its described capability")
+    }
+
     @Test func planPresentationTransitionsOnlyBetweenOuterSessionsAndRestoresAfterRealClarification() async throws {
         let seen = Locked<[LanguageModelExecutorGenerationRequest]>([])
         let capture: @Sendable (LanguageModelExecutorGenerationRequest) -> Void = { request in seen.withLock { $0.append(request) } }
@@ -42,6 +75,7 @@ struct ActualModelInputAdmissionTests {
         try #require(actual.count == 4, Comment(rawValue: summary.message))
         #expect(summary.stage == .completed, Comment(rawValue: summary.message))
         #expect(try actual.map(Self.hasPlanSchema) == [true, false, false, true])
+        #expect(actual.allSatisfy { $0.enabledToolDefinitions.count == 7 }, "The host-selected two-domain window stays fixed through actual SDK requests")
         #expect(actual[1].enabledToolDefinitions == actual[2].enabledToolDefinitions)
         #expect(CommittedToolCall.committed(in: actual[2].transcript).count == 3,
             "Both actual read calls and the earlier plan control remain paired, never clipped/replayed")

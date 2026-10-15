@@ -124,14 +124,16 @@ public struct InspectTool: Tool, Sendable {
     let turn: TurnContext
     private let ranking: PhaseRanking?
     private let controls: ControlState?
+    private let domainWindow: DomainToolWindow
 
     init(invoker: any CapabilityInvoker, manifest: CapabilityManifest, turn: TurnContext,
-         ranking: PhaseRanking? = nil, controls: ControlState? = nil) {
+         ranking: PhaseRanking? = nil, controls: ControlState? = nil, domainWindow: DomainToolWindow = .two) {
         self.invoker = invoker
         self.manifest = manifest
         self.turn = turn
         self.ranking = ranking
         self.controls = controls
+        self.domainWindow = domainWindow
     }
 
     /// Runs in the run's action slot, like every engine call of the run (#564).
@@ -208,7 +210,7 @@ public struct InspectTool: Tool, Sendable {
                     ? active.phase : ToolPhase.phase(forDomain: row.domain)
                 var request = active.request
                 request.requestedOperationIDs = [row.id]
-                let names = ControlToolName.all + ranking.domainTools(for: phase, request: request).map(\.name)
+                let names = ControlToolName.all + ranking.domainTools(for: phase, request: request, limit: domainWindow.rawValue).map(\.name)
                 if names.contains(row.toolName) {
                     controls.record(PhaseSwitch(phase: phase, reason: "Present the inspected tool \(row.toolName)",
                                                 request: request, toolNames: names))
@@ -273,15 +275,18 @@ public struct SwitchPhaseTool: Tool, Sendable {
     let ranking: PhaseRanking
     let state: ControlState
     let turn: TurnContext
+    private let domainWindow: DomainToolWindow
 
-    init(ranking: PhaseRanking, state: ControlState, turn: TurnContext) throws {
+    init(ranking: PhaseRanking, state: ControlState, turn: TurnContext, domainWindow: DomainToolWindow = .two) throws {
         self.ranking = ranking; self.state = state; self.turn = turn
+        self.domainWindow = domainWindow
         let full = try GoalControlSchema.includingLiteralNull(in: Arguments.generationSchema)
         fullParameters = full; parameters = full; presentation = .needsPlan
     }
 
     private init(_ original: Self, presentation: GoalPlanPresentation) {
         ranking = original.ranking; state = original.state; turn = original.turn
+        domainWindow = original.domainWindow
         fullParameters = original.fullParameters
         self.presentation = presentation
         parameters = presentation == .needsPlan ? fullParameters : PhaseInput.generationSchema
@@ -318,7 +323,7 @@ public struct SwitchPhaseTool: Tool, Sendable {
         // Ranked once: the answer and the next turn's tools come from the same request
         // (`ToolBridge.generationTools(for:)`, #564).
         let request = RoutingRequest(text: reason)
-        let names = ControlToolName.all + ranking.domainTools(for: phase, request: request).map(\.name)
+        let names = ControlToolName.all + ranking.domainTools(for: phase, request: request, limit: domainWindow.rawValue).map(\.name)
         state.record(PhaseSwitch(phase: phase, reason: reason, request: request, toolNames: names))
         if let goalPlanJSON { state.proposePlan(goalPlanJSON) }
         return "phase \(phase.rawValue) is active from the next turn; tools: " + names.joined(separator: ", ")
