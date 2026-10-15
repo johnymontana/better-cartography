@@ -1,9 +1,13 @@
 # #682 two-domain presentation and default-counter candidate
 
-This is uncompiled, unexecuted source after checkpoint06. Its earlier measured
-failures remain in [682-schema-checkpoint06.json](682-schema-checkpoint06.json):
-read3626/3905 and rename final3595 exceed the unchanged3584-token input allowance.
-No fit, generated-model quality, native/fullCI or16GB qualification is claimed.
+The initial candidate compiled and ran at f08a1de5, with five failed tests and
+16 assertion issues across84 declared tests. The full failed receipt is retained
+in [682-schema-checkpoint07.json](682-schema-checkpoint07.json). Initial default
+read requests fit this exact tokenizer trial (2855/3138/2421 tokens), and the
+first rename committed once, but continued history failed before its read. The
+source-only fixture correction below has not compiled or run. Earlier checkpoint06
+read3626/3905 and rename final3595 failures remain retained. No generated-model
+quality, processor parity for this candidate, fullCI or16GB qualification is claimed.
 
 ## Immutable host setting
 
@@ -46,8 +50,10 @@ terminal SDK tool/plan/effect history, preceded only by an older untrusted fixtu
 turn, through the real runner's preparation and whole-old-turn compactor. It
 requires that filler to leave, current constraints and factual committed effects
 to remain, every retained tool call/output to stay paired, fresh run-local plan
-evidence, and no replay of the prior edit. These assertions are not yet executed;
-an actual refusal is a retained failure, never a reason to widen these limits.
+evidence, and no replay of the prior edit. The first trial's continued fixture
+emitted a tree read absent from its actual smaller window and failed SDK decoding;
+it did not complete these assertions. An actual refusal is a retained failure,
+never a reason to widen these limits.
 
 An irreducibly oversized current user prompt must fail before the fake executor
 or another host invocation; its earlier actual rename stays in engine state.
@@ -57,9 +63,36 @@ as not using the default compactor. Complete actual option scalars and standalon
 template hashes are now included in future request receipts. Optional processor
 parity compares every captured default-counter request token for token too.
 
-Independent source review must precede the next root-scheduled compile/counter/
-processor window. No build, tokenizer/processor operation, generated local-model
-turn, GUI, download, context/reserve change or authority change has run for this
-candidate. Headless fixture compatibility migration is a separate pending source
-follow-up; Stop/process tests must still enter after plan admission and before
-their actual delayed effect, rather than passing because a plan was absent.
+## Failed checkpoint and fixture correction
+
+Attempt01 failed compilation on an ambiguous test-only `JSONValue` type. The
+reviewed one-line qualification at f08a1de5 compiled; attempt02 ended exit65 with
+78 passes, five failed tests and one explicit processor-only skip. The actual SDK
+missing-tool transition, all host window-size tests, headless unit equivalence and
+literal-null/omission tests passed. No processor, actual process CLI build or
+generated-model turn followed the failed run; runtime was released.
+
+The uncompacted real-SDK projection preserved its first five rename requests,
+which all presented layer_name_set/layer_tree_list. The actual continued request
+presented layer_blend_list/view_scale_hidden_list; its scripted immediate
+layer_tree_list was absent and failed SDK decoding. Grouping and renaming both
+committed, but its third required tool (final list) was outside the two-tool
+window. The old width and read-answer fixtures did not capture their initial
+windows; those exact historical names remain unmeasured.
+
+The new test-only correction explicitly inspects the missing tree tool, checks
+that the actual inspection promise equals the next actual SDK window, and checks
+each affected domain call against its actual enabled definitions. Width/read-answer
+gain an initial inspect; group gains an inspect after rename; both actual-default
+and uncompacted continued-history scripts inspect before reading. The rename
+scenario now captures nine requests, with plan-schema presence
+`[true,true,false,false,false,true,true,true,false]`. All witness/grounding keys
+come from actual outputs with the new ordinals; every state/refusal/manual-width/
+one-host-effect/fresh-verification assertion remains. Default request captures
+and counts are emitted before terminal `#require` can abort a failed scenario.
+No production routing, ranking, host window, schema, budget or authority changes.
+
+This fixture correction is source-only and needs independent review and a new
+scheduled runtime window. Actual process Stop/SIGTERM compatibility still must
+enter after plan admission and before its real delayed effect. Earlier actual-Qwen
+ordinary failures and the16GB gate remain open.
