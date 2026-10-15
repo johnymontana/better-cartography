@@ -161,3 +161,20 @@ File > Revert; this patch does not fix or qualify it. In-session Undo retains th
 existing constraint records. The preview guard remains fail-closed for live
 constraints, and #691 still owns full native Chat activation. Other constraint
 kinds and non-label/style capability semantics are unchanged.
+# Development validation — 2026-10-15
+
+The later [development receipt](602-development-check01.json) supersedes the
+source-only status of the historical checkpoints below. Source `9decff37`,
+based on accepted main `b8010812`, passed formatting, strict all-target workspace
+Clippy, both canonical schema checks, the constraint filter, label adapters and
+style adapters. The constraint filter includes the five strict whole-feature
+data proofs and all 19 session constraint checks. The retained actual failed
+attempts distinguish the missing diagnostic initializer, the interrupted
+crate-only native rebuild, and the stale indexed-row fixture from this pass.
+
+The fixture correction changes no production enforcement. Independent review
+confirmed that it resolves the actual sole post-UPDATE ID, proves complete source
+bounds and a nonempty clipped visible remainder, then asserts both constraint
+refusals and unchanged project/history. These checks are engineering evidence;
+Swift diagnostic integration, paired running-app behavior, full exact-current-main
+CI and full-agent acceptance remain pending.

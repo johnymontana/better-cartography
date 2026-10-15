@@ -1,0 +1,647 @@
+{
+  "issue": 602,
+  "kind": "development checks only; not exact-main full CI, native acceptance, model or hardware qualification",
+  "current_source_head": "9decff377fe03822f6ea0d484d1413202e63bb93",
+  "attempts": [
+    {
+      "path": "/tmp/m31-dev602-20261015-attempt01/receipt.json",
+      "sha256": "b8f54ed210d837efc25b087f347eff0f4b65530e3b822a3c8b0d7857fb110470",
+      "receipt": {
+        "issue": 602,
+        "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+        "head": "637851a81bffdc700cc40ed482875568613bf34a",
+        "merge": "618b929f53676ec11461e739ea69684bd82a256f",
+        "initial_tree": "54ded881d4d68bdf55b69257ed63bfbd327a15e2",
+        "kind": "development focused; not full CI",
+        "status": "failed",
+        "steps": [
+          {
+            "name": "format",
+            "command": [
+              "cargo",
+              "fmt",
+              "--all",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 1.381662708998192,
+            "log": "/tmp/m31-dev602-20261015-attempt01/format.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "clippy",
+            "command": [
+              "cargo",
+              "clippy",
+              "--workspace",
+              "--all-targets",
+              "--",
+              "-D",
+              "warnings"
+            ],
+            "exit_code": 101,
+            "seconds": 9.439254541000992,
+            "log": "/tmp/m31-dev602-20261015-attempt01/clippy.log",
+            "sha256": "73daf4450eaad4dde3f55ea45c294c511a9c4837390094801ad4621e182e47fb"
+          }
+        ],
+        "required_gpu": true,
+        "required_terrain_fixtures": true
+      }
+    },
+    {
+      "path": "/tmp/m31-dev602-20261015-attempt02/receipt.json",
+      "sha256": "85df38483eaf17abe1e3b6d1dc42b3b9ce2f5e5c4264bff4b172de00a70dafa2",
+      "receipt": {
+        "issue": 602,
+        "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+        "head": "dab364f3fe36b551b0564a5dc452a7904717b3b0",
+        "merge": "7ccf3ef8fd5020909f64a6365cacf642a82ba1d6",
+        "initial_tree": "2e92346290b4c6d39459a5ef7df5ec20b90dbfba",
+        "kind": "development focused; not full CI",
+        "status": "failed",
+        "steps": [
+          {
+            "name": "format",
+            "command": [
+              "cargo",
+              "fmt",
+              "--all",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 1.3565944999972999,
+            "log": "/tmp/m31-dev602-20261015-attempt02/format.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "clippy",
+            "command": [
+              "cargo",
+              "clippy",
+              "--workspace",
+              "--all-targets",
+              "--",
+              "-D",
+              "warnings"
+            ],
+            "exit_code": 0,
+            "seconds": 10.761646915998426,
+            "log": "/tmp/m31-dev602-20261015-attempt02/clippy.log",
+            "sha256": "335e97213e9c4d94ecade006a38c549d680bd8df572a90797cf22a8cc4547b70"
+          },
+          {
+            "name": "core-generate",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-core",
+              "--example",
+              "schemas"
+            ],
+            "exit_code": 0,
+            "seconds": 0.5030590830028814,
+            "log": "/tmp/m31-dev602-20261015-attempt02/core-generate.log",
+            "sha256": "62a5aa3b8e8061bb62e3be1bd404d849428e8aa9102c852b00c538a18674c1e1"
+          },
+          {
+            "name": "capability-generate",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-session",
+              "--example",
+              "capabilities"
+            ],
+            "exit_code": 0,
+            "seconds": 13.692659208001714,
+            "log": "/tmp/m31-dev602-20261015-attempt02/capability-generate.log",
+            "sha256": "cc7b2427e34c73061a2eb0c83f99bd9f630bcf02346e652dd54244b883ac5fc1"
+          },
+          {
+            "name": "core-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-core",
+              "--example",
+              "schemas",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 0.33940091700060293,
+            "log": "/tmp/m31-dev602-20261015-attempt02/core-schemas.log",
+            "sha256": "a724cb060cd269ff02673441d5bd94d9e73cfabc1cd700ace01b25b4f1ec7c04"
+          },
+          {
+            "name": "capability-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-session",
+              "--example",
+              "capabilities",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 0.7473715829983121,
+            "log": "/tmp/m31-dev602-20261015-attempt02/capability-schemas.log",
+            "sha256": "1772d43b8cf71fdb314a3b4a5489c31574d70d1331d534763976f3d947a6ebf5"
+          },
+          {
+            "name": "strict-feature-proof",
+            "command": [
+              "cargo",
+              "test",
+              "-p",
+              "carto-data",
+              "strict_feature_bounds",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": -2,
+            "seconds": 60.848964208002144,
+            "log": "/tmp/m31-dev602-20261015-attempt02/strict-feature-proof.log",
+            "sha256": "24c15c42f7bde4b4d9ef86abe1d29b13eab958f4a4b505aa72dccafe13d6d28a"
+          }
+        ],
+        "required_gpu": true,
+        "required_terrain_fixtures": true,
+        "schema_head": "bf5a676c936981cd6ba0f55c147a938b1b4af0f7",
+        "generated_schemas": [
+          {
+            "path": "schemas/capabilities.json",
+            "sha256": "a78e58094614635bfcc58fd64cd97d69f14b4c112104ac5891c6da95487f5a10"
+          },
+          {
+            "path": "schemas/context.schema.json",
+            "sha256": "61fe8c9d81d83ba81177fa323d13f612b8e04947d2b7f592d3f3687edc3c5894"
+          }
+        ],
+        "tested_merge": "6b1e2d2221786e802504525365086e6ec63b9395",
+        "tested_tree": "5886e806024301847c7915523169f73bdae8f92b"
+      }
+    },
+    {
+      "path": "/tmp/m31-dev602-20261015-attempt03/receipt.json",
+      "sha256": "5263036e9994c669073f9d58666189ab44e93b78c7f81d8c470f927743982e26",
+      "receipt": {
+        "issue": 602,
+        "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+        "head": "bf5a676c936981cd6ba0f55c147a938b1b4af0f7",
+        "merge": "6b1e2d2221786e802504525365086e6ec63b9395",
+        "tree": "5886e806024301847c7915523169f73bdae8f92b",
+        "kind": "development focused; not full CI",
+        "status": "failed",
+        "prior_receipt": "/tmp/m31-dev602-20261015-attempt02/receipt.json",
+        "prior_receipt_sha256": "85df38483eaf17abe1e3b6d1dc42b3b9ce2f5e5c4264bff4b172de00a70dafa2",
+        "inherited_passed_steps": [
+          {
+            "name": "format",
+            "command": [
+              "cargo",
+              "fmt",
+              "--all",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 1.3565944999972999,
+            "log": "/tmp/m31-dev602-20261015-attempt02/format.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "clippy",
+            "command": [
+              "cargo",
+              "clippy",
+              "--workspace",
+              "--all-targets",
+              "--",
+              "-D",
+              "warnings"
+            ],
+            "exit_code": 0,
+            "seconds": 10.761646915998426,
+            "log": "/tmp/m31-dev602-20261015-attempt02/clippy.log",
+            "sha256": "335e97213e9c4d94ecade006a38c549d680bd8df572a90797cf22a8cc4547b70"
+          },
+          {
+            "name": "core-generate",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-core",
+              "--example",
+              "schemas"
+            ],
+            "exit_code": 0,
+            "seconds": 0.5030590830028814,
+            "log": "/tmp/m31-dev602-20261015-attempt02/core-generate.log",
+            "sha256": "62a5aa3b8e8061bb62e3be1bd404d849428e8aa9102c852b00c538a18674c1e1"
+          },
+          {
+            "name": "capability-generate",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-session",
+              "--example",
+              "capabilities"
+            ],
+            "exit_code": 0,
+            "seconds": 13.692659208001714,
+            "log": "/tmp/m31-dev602-20261015-attempt02/capability-generate.log",
+            "sha256": "cc7b2427e34c73061a2eb0c83f99bd9f630bcf02346e652dd54244b883ac5fc1"
+          },
+          {
+            "name": "core-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-core",
+              "--example",
+              "schemas",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 0.33940091700060293,
+            "log": "/tmp/m31-dev602-20261015-attempt02/core-schemas.log",
+            "sha256": "a724cb060cd269ff02673441d5bd94d9e73cfabc1cd700ace01b25b4f1ec7c04"
+          },
+          {
+            "name": "capability-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-session",
+              "--example",
+              "capabilities",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 0.7473715829983121,
+            "log": "/tmp/m31-dev602-20261015-attempt02/capability-schemas.log",
+            "sha256": "1772d43b8cf71fdb314a3b4a5489c31574d70d1331d534763976f3d947a6ebf5"
+          }
+        ],
+        "interrupted_step": "Crate-only feature selection began an unnecessary native rebuild; no tests reached. Interrupted, retained, then changed to workspace feature selection.",
+        "steps": [
+          {
+            "name": "strict-feature-proof",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace",
+              "strict_feature_bounds",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": 0,
+            "seconds": 74.77212483300173,
+            "log": "/tmp/m31-dev602-20261015-attempt03/strict-feature-proof.log",
+            "sha256": "7d4f0b14def6b6104dc632202aecc23d0d82c573936711d88de4ff7a054ee84f"
+          },
+          {
+            "name": "constraints",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace",
+              "constraint",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": 101,
+            "seconds": 8.56838695800252,
+            "log": "/tmp/m31-dev602-20261015-attempt03/constraints.log",
+            "sha256": "08aefac9dbf26cc6b56bdf074c80a05093165f9f1b2f32b4863d66836364538a"
+          }
+        ],
+        "required_gpu": true,
+        "required_terrain_fixtures": true
+      }
+    },
+    {
+      "path": "/tmp/m31-dev602-20261015-attempt04/receipt.json",
+      "sha256": "ffa7c736d7834b942a5639d732e1f49f1a3f4ce7530a7165d159519e12152fae",
+      "receipt": {
+        "issue": 602,
+        "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+        "head": "9decff377fe03822f6ea0d484d1413202e63bb93",
+        "merge": "684d17436cd63c700f24e79b2ef3568a755407dc",
+        "initial_tree": "618907cbd9628ebc4cdae5a9eab790c6fbe2e484",
+        "kind": "development focused; not full CI",
+        "status": "passed",
+        "steps": [
+          {
+            "name": "format",
+            "command": [
+              "cargo",
+              "fmt",
+              "--all",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 1.4008740830031456,
+            "log": "/tmp/m31-dev602-20261015-attempt04/format.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "clippy",
+            "command": [
+              "cargo",
+              "clippy",
+              "--workspace",
+              "--all-targets",
+              "--",
+              "-D",
+              "warnings"
+            ],
+            "exit_code": 0,
+            "seconds": 12.814957624999806,
+            "log": "/tmp/m31-dev602-20261015-attempt04/clippy.log",
+            "sha256": "67e37757970f18fa996ea280c5d9f6e9fcf90f28617989f9782f26eb57fe6572"
+          },
+          {
+            "name": "core-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-core",
+              "--example",
+              "schemas",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 0.5926406250000582,
+            "log": "/tmp/m31-dev602-20261015-attempt04/core-schemas.log",
+            "sha256": "c3c7a516cfa732be36313ed969272400d85cce9e0480054d7d63600fedb09051"
+          },
+          {
+            "name": "capability-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-session",
+              "--example",
+              "capabilities",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 14.136155832999066,
+            "log": "/tmp/m31-dev602-20261015-attempt04/capability-schemas.log",
+            "sha256": "2f99c20795c9dd089932abaae65a025a88620ed714e63891df13edddf656b436"
+          },
+          {
+            "name": "constraints",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace",
+              "constraint",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": 0,
+            "seconds": 72.85403745900112,
+            "log": "/tmp/m31-dev602-20261015-attempt04/constraints.log",
+            "sha256": "19612e2e29a25b4b0596e0cc6641e4b451e160388d0d842ef4b2d7085ce1b54e"
+          },
+          {
+            "name": "label-adapters",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace",
+              "capabilities::adapters::label::",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": 0,
+            "seconds": 7.5135180830002355,
+            "log": "/tmp/m31-dev602-20261015-attempt04/label-adapters.log",
+            "sha256": "65e87dc41823e5bfd02ef20b32fffb2c7370b44fe9b69a1ff2808c2ef516fbbf"
+          },
+          {
+            "name": "style-adapters",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace",
+              "capabilities::adapters::style::",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": 0,
+            "seconds": 7.488243209001666,
+            "log": "/tmp/m31-dev602-20261015-attempt04/style-adapters.log",
+            "sha256": "a0c8cc30db06fbe5b22288b380a94f051118ec029f2e4f5a71463ac49d8597b7"
+          }
+        ],
+        "required_gpu": true,
+        "required_terrain_fixtures": true,
+        "config": {
+          "issue": 602,
+          "worktree": "codex-602-constraints",
+          "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+          "head": "9decff377fe03822f6ea0d484d1413202e63bb93",
+          "output": "/tmp/m31-dev602-20261015-attempt04",
+          "generate_schemas": false,
+          "prior_attempts": [
+            "/tmp/m31-dev602-20261015-attempt01/receipt.json",
+            "/tmp/m31-dev602-20261015-attempt02/receipt.json",
+            "/tmp/m31-dev602-20261015-attempt03/receipt.json"
+          ],
+          "retained_passed_proof": "Five strict_feature_bounds tests passed at bf5a676c; only the constraint projection test and evidence changed afterward. Original test failure retained in attempt03.",
+          "independent_fixture_review": "Root reviewed bf5a676c..9decff37: actual sole post-update ID, full source-CRS strict bounds, nonempty clipped remainder, both constraint refusals, and unchanged history are asserted; no production change or P1/P2 finding.",
+          "pre_schema_steps": [
+            [
+              "format",
+              [
+                "cargo",
+                "fmt",
+                "--all",
+                "--check"
+              ]
+            ],
+            [
+              "clippy",
+              [
+                "cargo",
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings"
+              ]
+            ]
+          ],
+          "post_schema_steps": [
+            [
+              "core-schemas",
+              [
+                "cargo",
+                "run",
+                "-p",
+                "carto-core",
+                "--example",
+                "schemas",
+                "--",
+                "--check"
+              ]
+            ],
+            [
+              "capability-schemas",
+              [
+                "cargo",
+                "run",
+                "-p",
+                "carto-session",
+                "--example",
+                "capabilities",
+                "--",
+                "--check"
+              ]
+            ],
+            [
+              "constraints",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "constraint",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "label-adapters",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "capabilities::adapters::label::",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "style-adapters",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "capabilities::adapters::style::",
+                "--",
+                "--nocapture"
+              ]
+            ]
+          ]
+        },
+        "config_sha256": "540b3cd779d33876313e5218c2e9e852a0b47d7695b06df485c00df9f64c0930",
+        "script_sha256": "32836179ad423edea913ef3339b29134cf1b5d7721e5ceda3fa49e0e01ee5597",
+        "schema_head": "9decff377fe03822f6ea0d484d1413202e63bb93",
+        "tested_merge": "684d17436cd63c700f24e79b2ef3568a755407dc",
+        "tested_tree": "618907cbd9628ebc4cdae5a9eab790c6fbe2e484"
+      }
+    }
+  ],
+  "passed_test_detail": [
+    {
+      "step": "constraints",
+      "result_lines": [
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 205 filtered out; finished in 0.13s",
+        "test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 770 filtered out; finished in 2.54s"
+      ],
+      "declared_test_outcomes": [
+        "test strict_feature_bounds::tests::strict_constraint_proof_refuses_generated_geometry_or_explicit_rowid_expressions ... ok",
+        "test strict_feature_bounds::tests::strict_constraint_proof_rejects_replacement_scans_and_views_before_source_sql ... ok",
+        "test strict_feature_bounds::tests::strict_constraint_bounds_require_complete_finite_valid_bounded_local_geometry ... ok",
+        "test strict_feature_bounds::tests::strict_constraint_proof_uses_immutable_metadata_and_shared_qualified_geometry_sql ... ok",
+        "test strict_feature_bounds::tests::strict_constraint_proof_keeps_original_catalog_identity_through_clone_and_read_capture ... ok",
+        "test constraint_edits::tests::constraint_raster_region_refuses_before_remote_metadata_acquisition ... ok",
+        "test constraint_edits::tests::constraint_document_scope_and_exact_scoped_permission_never_override_domain_constraints ... ok",
+        "test constraint_edits::tests::constraint_unverifiable_linked_geometry_refuses_without_a_network_attempt ... ok",
+        "test policy::tests::agent_constraint_authorization_keeps_fresh_event_and_one_use_rules ... ok",
+        "test policy::tests::trusted_user_event_authorizes_an_exact_constraint_request_once ... ok",
+        "test constraint_edits::tests::constraint_style_is_layer_wide_and_preservation_keeps_override_storage_separate ... ok",
+        "test agent_control::scope::tests::actual_live_constraints_refuse_mutation_but_not_reads_or_expired_records ... ok",
+        "test capabilities::adapters::agent::tests::constraint_provenance_is_user_only ... ok",
+        "test constraint_edits::tests::constraint_commit_and_selective_revert_revalidate_without_a_constraint_revision_bump ... ok",
+        "test constraint_edits::tests::constraint_regional_preservation_checks_geometry_old_and_proposed_positions_and_bulk_is_atomic ... ok",
+        "test capabilities::adapters::agent::tests::only_this_valley_resolves_selected_features_then_region_constraint_then_asks ... ok",
+        "test constraint_edits::tests::constraint_regions_require_whole_features_and_both_positions_without_clipping_inspection ... ok",
+        "test constraint_edits::tests::constraint_region_crs_is_host_captured_and_unrelated_updates_do_not_rebind_history ... ok",
+        "test constraint_edits::tests::constraint_expiry_other_layers_stale_ids_and_group_descendants_do_not_broaden_authority ... ok",
+        "test constraint_edits::tests::constraint_projection_domain_crossing_never_uses_the_visible_remainder_as_whole_feature_proof ... ok",
+        "test constraint_edits::tests::constraint_label_rows_share_live_preservation_and_native_manual_undo_remains_available ... ok",
+        "test capabilities::adapters::agent::tests::constraints_round_trip_json_and_survive_replace ... ok",
+        "test constraint_edits::tests::constraint_invoke_and_changesets_refuse_external_table_sources ... ok",
+        "test capabilities::adapters::agent::tests::card_never_drops_locks_constraints_or_selection ... ok"
+      ]
+    },
+    {
+      "step": "label-adapters",
+      "result_lines": [
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 784 filtered out; finished in 0.37s"
+      ],
+      "declared_test_outcomes": [
+        "test capabilities::adapters::label::tests::label_override_list_matches_session ... ok",
+        "test capabilities::adapters::label::tests::label_placed_and_anchor_need_a_drawn_frame ... ok",
+        "test capabilities::adapters::label::tests::view_feature_query_finds_features_in_tree_order ... ok",
+        "test capabilities::adapters::label::tests::label_layer_overrides_remove_matches_session ... ok",
+        "test capabilities::adapters::label::tests::label_override_set_and_remove_match_session ... ok"
+      ]
+    },
+    {
+      "step": "style-adapters",
+      "result_lines": [
+        "test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 770 filtered out; finished in 0.75s"
+      ],
+      "declared_test_outcomes": [
+        "test capabilities::adapters::style::full_validation_tests::vector_full_style_step_on_raster_has_the_direct_prerequisite_refusal_without_metadata_io ... ok",
+        "test capabilities::adapters::style::full_validation_tests::raster_styles_keep_band_metadata_validation_on_direct_native_and_step_routes ... ok",
+        "test capabilities::adapters::style::tests::style_raster_get_and_set_match_session ... ok",
+        "test capabilities::adapters::style::tests::style_library_lists_match_session ... ok",
+        "test capabilities::adapters::style::full_validation_tests::full_document_validation_preserves_existing_styles_and_every_preset ... ok",
+        "test capabilities::adapters::style::tests::style_edits_refuse_stale_and_locked_layers ... ok",
+        "test capabilities::adapters::style::tests::style_simple_set_matches_session_and_undoes ... ok",
+        "test capabilities::adapters::style::full_validation_tests::full_document_target_and_lock_checks_precede_closed_schema_checks ... ok",
+        "test capabilities::adapters::style::tests::layer_style_set_patch_changes_only_what_it_names ... ok",
+        "test capabilities::adapters::style::tests::style_and_label_step_rows_commit_and_revert ... ok",
+        "test capabilities::adapters::style::full_validation_tests::full_documents_refuse_unknown_fields_at_the_same_leaf_as_patches_and_native_json ... ok",
+        "test capabilities::adapters::style::tests::style_preset_apply_matches_session_and_refuses_unknown_presets ... ok",
+        "test capabilities::adapters::style::tests::style_symbol_default_get_matches_session ... ok",
+        "test capabilities::adapters::style::tests::layer_style_set_patch_refuses_before_mutation ... ok",
+        "test capabilities::adapters::style::tests::semantic_style_problems_keep_field_pointers_on_every_surface ... ok",
+        "test capabilities::adapters::style::tests::layer_style_set_refuses_untagged_symbol_layers_at_their_pointer ... ok",
+        "test capabilities::adapters::style::tests::layer_style_get_matches_style_json ... ok",
+        "test capabilities::adapters::style::tests::style_simple_get_matches_session ... ok",
+        "test capabilities::adapters::style::tests::style_sql_check_matches_session ... ok"
+      ]
+    }
+  ],
+  "remaining": [
+    "Independent full integration and exact-current-main local CI",
+    "Paired app/native checks for affected behavior",
+    "Swift optional diagnostic integration has not yet been compiled/tested on this branch",
+    "Full M3.1 native activation #691 remains gated; #509 actual 16 GB remains unmet"
+  ]
+}
