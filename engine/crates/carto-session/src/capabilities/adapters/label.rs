@@ -98,6 +98,7 @@ fn anchor(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> 
         // A layer that is not there is still the caller's to fix first.
         s.style(&id)?;
         return Ok(Reply::Outcome(Outcome::Denied {
+            diagnostic: None,
             reason_code: "prerequisite.metal_device".into(),
             scope: "label.anchor.get".into(),
         }));

@@ -104,6 +104,7 @@ impl NativeEffectRefusal {
         match self {
             Self::Stale { expected, actual } => Outcome::StaleRevision { expected, actual },
             Self::StateChanged => Outcome::Denied {
+                diagnostic: None,
                 reason_code: "host.native_effect_state_changed".into(),
                 scope: scope.into(),
             },
@@ -520,6 +521,7 @@ impl Session {
             || control.document_id != self.document_id().to_string()
         {
             return Err(Outcome::Denied {
+                diagnostic: None,
                 reason_code: "host.document_closed_or_replaced".into(),
                 scope: scope.into(),
             });
@@ -572,6 +574,7 @@ impl Session {
         self.check_agent_control(control, "policy.approval.grant")?;
         if !self.approvals.owned_by(approval_id, control) {
             return Err(Outcome::Denied {
+                diagnostic: None,
                 reason_code: "policy.approval_unknown".into(),
                 scope: "policy.approval.grant".into(),
             });

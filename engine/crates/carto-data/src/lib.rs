@@ -16,6 +16,7 @@ pub mod pmtiles;
 pub mod raster;
 mod raster_pmtiles;
 pub mod runtime;
+mod strict_feature_bounds;
 pub mod style_query;
 pub mod table;
 pub mod terrain;

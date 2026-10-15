@@ -2648,6 +2648,7 @@ mod tests {
         assert_eq!(
             outcome,
             Outcome::Denied {
+                diagnostic: None,
                 reason_code: "prerequisite.unlocked".into(),
                 scope: "agent.changeset.commit".into()
             }
@@ -4085,6 +4086,7 @@ mod tests {
         assert_eq!(
             outcome,
             Outcome::Denied {
+                diagnostic: None,
                 reason_code: "prerequisite.terrain_writable".into(),
                 scope: "agent.changeset.begin".into(),
             }

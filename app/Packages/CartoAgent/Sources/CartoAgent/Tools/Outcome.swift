@@ -25,7 +25,7 @@ public enum Outcome: Decodable, Sendable, Equatable {
     case unchanged(revision: UInt64)
     case validationError([ValidationProblem])
     case staleRevision(expected: UInt64, actual: UInt64)
-    case denied(reasonCode: String, scope: String)
+    case denied(reasonCode: String, scope: String, diagnostic: String? = nil)
     case needsInput(field: String, question: String)
     case needsApproval(approvalID: String, effect: String, scope: String)
     case unavailable(state: String, owner: String?, milestone: String?)
@@ -36,7 +36,7 @@ public enum Outcome: Decodable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case outcome, revision, result, summary, errors, expected, actual, field, question, effect, scope, state,
-             owner, milestone, kind, stage, done, total, message
+             owner, milestone, kind, stage, done, total, message, diagnostic
         case reasonCode = "reason_code", approvalID = "approval_id", jobID = "job_id"
     }
 
@@ -57,7 +57,8 @@ public enum Outcome: Decodable, Sendable, Equatable {
                                   actual: try c.decode(UInt64.self, forKey: .actual))
         case "denied":
             self = .denied(reasonCode: try c.decode(String.self, forKey: .reasonCode),
-                           scope: try c.decodeIfPresent(String.self, forKey: .scope) ?? "")
+                           scope: try c.decodeIfPresent(String.self, forKey: .scope) ?? "",
+                           diagnostic: try c.decodeIfPresent(String.self, forKey: .diagnostic))
         case "needs_input":
             self = .needsInput(field: try c.decode(String.self, forKey: .field),
                                question: try c.decode(String.self, forKey: .question))
@@ -138,7 +139,7 @@ public enum Outcome: Decodable, Sendable, Equatable {
             value["errors"] = JSONValue.array(problems.map { .object(["path": .string($0.path), "code": .string($0.code),
                                                                        "message": .string($0.message)]) }).jsonText
         case .staleRevision(let expected, let actual): number("expected", expected); number("actual", actual)
-        case .denied(let reason, let scope): text("reason_code", reason); text("scope", scope)
+        case .denied(let reason, let scope, let diagnostic): text("reason_code", reason); text("scope", scope); if let diagnostic { text("diagnostic", diagnostic) }
         case .needsInput(let field, let question): text("field", field); text("question", question)
         case .needsApproval(let id, let effect, let scope): text("approval_id", id); text("effect", effect); text("scope", scope)
         case .unavailable(let state, let owner, let milestone):

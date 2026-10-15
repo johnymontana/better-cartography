@@ -392,6 +392,7 @@ fn style_raster_get_and_set_match_session() {
     assert_eq!(
         denied,
         Outcome::Denied {
+            diagnostic: None,
             reason_code: "prerequisite.raster_layer".into(),
             scope: "style.raster.get".into()
         }
@@ -512,6 +513,7 @@ fn layer_style_set_refuses_untagged_symbol_layers_at_their_pointer() {
     assert_eq!(
         denied,
         Outcome::Denied {
+            diagnostic: None,
             reason_code: "prerequisite.vector_layer".into(),
             scope: "layer.style.set".into()
         }
@@ -736,6 +738,7 @@ fn style_edits_refuse_stale_and_locked_layers() {
         assert_eq!(
             locked,
             Outcome::Denied {
+                diagnostic: None,
                 reason_code: "prerequisite.unlocked".into(),
                 scope: (*row).into()
             },
@@ -795,6 +798,7 @@ fn style_edits_refuse_stale_and_locked_layers() {
         assert_eq!(
             locked,
             Outcome::Denied {
+                diagnostic: None,
                 reason_code: "prerequisite.unlocked".into(),
                 scope: (*row).into()
             },

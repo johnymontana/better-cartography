@@ -732,6 +732,7 @@ pub(crate) fn gate(
             Some(Outcome::Cancelled { job_id: None })
         }
         Decision::Deny { reason_code } => Some(Outcome::Denied {
+            diagnostic: None,
             reason_code,
             scope: row.id.into(),
         }),
@@ -1037,6 +1038,7 @@ impl Session {
             .is_some_and(|s| s.scope_id == scope_id && s.document_id == document_id)
         {
             return Err(Outcome::Denied {
+                diagnostic: None,
                 reason_code: "policy.approval_unknown".into(),
                 scope: request.operation_id.clone(),
             });

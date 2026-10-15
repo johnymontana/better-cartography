@@ -261,6 +261,14 @@ struct AgentChatModelTests {
         #expect(!retainedText.contains("preview-retained-constraints") && !retainedText.contains("#554"))
     }
 
+    @Test func constraintRefusalDisplaysActionableDiagnosticWithoutApprovalAuthority() {
+        let diagnostic = "Constraint c on layer l: region CRS is missing. Explicitly rebind or revoke before retrying."
+        let completion = AgentToolCompletion(key: .init(runID: UUID(), index: 1), operationID: "label.override.set",
+            arguments: .object([:]), expectedRevision: 4,
+            outcome: .denied(reasonCode: "policy.constraint", scope: "label.override.set", diagnostic: diagnostic))
+        #expect(AgentChatModel.outcomeText(completion).contains(diagnostic))
+    }
+
     @Test func actualLockedAndReplacedRefusalsDescribeRecoveryWithoutChangingPolicy() {
         let run = UUID()
         let completion = AgentToolCompletion(key: .init(runID: run, index: 1), operationID: "style.simple.set",

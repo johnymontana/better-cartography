@@ -30,6 +30,7 @@ fn result(outcome: Outcome) -> Value {
 
 fn denied(row: &str, prerequisite: &str) -> Outcome {
     Outcome::Denied {
+        diagnostic: None,
         reason_code: format!("prerequisite.{prerequisite}"),
         scope: row.into(),
     }

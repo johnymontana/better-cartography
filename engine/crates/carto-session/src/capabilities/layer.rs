@@ -484,7 +484,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Layer,
         kind: Kind::Action,
-        summary: "Replace a vector layer's whole style with validated JSON or typed rules: rules, filters, symbol layers (each tagged with its \"type\"), labels, SQL properties. A raster layer's style is style.raster.set's.",
+        summary: "Replace a vector layer's whole style with validated JSON or typed rules: rules, filters, symbol layers (each tagged with its \"type\"), labels, SQL properties. A raster layer's style is style.raster.set's. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff.",
         arguments: &[
             LAYER,
             arg(
@@ -508,6 +508,7 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: true,
         owner: "#327",
         tests: &[
+            "constraint_style_is_layer_wide_and_preservation_keeps_override_storage_separate",
             "layer_style_set_refuses_untagged_symbol_layers_at_their_pointer",
             "style_edits_refuse_stale_and_locked_layers",
             "style_json_round_trip_and_undo",
@@ -532,7 +533,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Layer,
         kind: Kind::Action,
-        summary: "Edit part of a vector layer's style: replace, add or remove values at JSON pointers into layer.style.get's document, in order; the result is validated as layer.style.set validates a style, and every value the patch does not touch is kept.",
+        summary: "Edit part of a vector layer's style: replace, add or remove values at JSON pointers into layer.style.get's document, in order; the result is validated as layer.style.set validates a style, and every value the patch does not touch is kept. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff.",
         arguments: &[
             LAYER,
             arg(
@@ -558,6 +559,7 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: true,
         owner: "#327",
         tests: &[
+            "constraint_style_is_layer_wide_and_preservation_keeps_override_storage_separate",
             "layer_style_set_patch_changes_only_what_it_names",
             "layer_style_set_patch_refuses_before_mutation",
             "style_edits_refuse_stale_and_locked_layers",

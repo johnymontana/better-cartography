@@ -79,7 +79,7 @@ public final class HeadlessDocumentHost: AgentRunHost, Sendable {
             guard let answer = preparation["outcome"] else { throw CocoaError(.coderInvalidValue) }
             let outcome = Outcome.decode(answer.jsonText)
             switch outcome {
-            case .denied(let reason, _) where reason == "native.not_host_only":
+            case .denied(let reason, _, _) where reason == "native.not_host_only":
                 return try invoker.invokeAuthorized(requestJSON: requestJSON)
             case .needsInput(let field, _) where field == "native_host_action":
                 return Outcome.needsInput(field: "needs_user_interaction",

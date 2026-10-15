@@ -61,9 +61,10 @@ public struct OutcomeRepresentation: PromptRepresentable, Sendable, Equatable {
         case .staleRevision(let expected, let actual):
             add("expected", String(expected))
             add("actual", String(actual))
-        case .denied(let reasonCode, let scope):
+        case .denied(let reasonCode, let scope, let diagnostic):
             add("scope", scope)
             add("reason_code", reasonCode)
+            if let diagnostic { add("diagnostic", diagnostic) }
         case .needsInput(let field, let question):
             add("field", field)
             add("question", question)

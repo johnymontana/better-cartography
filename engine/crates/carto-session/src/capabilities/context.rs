@@ -272,7 +272,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Agent,
         kind: Kind::Action,
-        summary: "Record a constraint the user stated or confirmed (provenance user_explicit or user_confirmed; there is no agent source): an empty id is assigned. Session state, restored by the runtime on reopen; not undoable.",
+        summary: "Record a constraint the user stated or confirmed (provenance user_explicit or user_confirmed; there is no agent source): an empty id is assigned. Session state, restored by the runtime on reopen; not undoable. The engine captures actual region_crs metadata, ignoring a caller-selected CRS.",
         arguments: &[arg(
             "record",
             SCHEMA_CONSTRAINT,
@@ -302,7 +302,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Agent,
         kind: Kind::Action,
-        summary: "Revise a constraint at the user's request: its text, value, scope, lifetime or whether it is active.",
+        summary: "Revise a constraint at the user's request: its text, value, scope, lifetime or whether it is active. Only explicit region/scope changes rebind the region to the actual current map CRS; wording/expiry/active changes cannot bless historical coordinates.",
         arguments: &[
             CONSTRAINT_ID,
             arg(

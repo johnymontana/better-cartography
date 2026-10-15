@@ -176,6 +176,7 @@ fn vector_full_style_step_on_raster_has_the_direct_prerequisite_refusal_without_
     assert_eq!(
         direct,
         Outcome::Denied {
+            diagnostic: None,
             reason_code: "prerequisite.vector_layer".into(),
             scope: "layer.style.set".into()
         }
@@ -198,6 +199,7 @@ fn vector_full_style_step_on_raster_has_the_direct_prerequisite_refusal_without_
     assert_eq!(
         step,
         Outcome::Denied {
+            diagnostic: None,
             reason_code: "prerequisite.vector_layer".into(),
             scope: "agent.changeset.begin".into()
         }
