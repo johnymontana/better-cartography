@@ -131,8 +131,8 @@ fn geometry_diagnostics_report_retained_invalid_null_and_empty_observations() {
         None,
     );
     // Inspect the retained rows, including a known valid point. The categories
-    // are observations of the actual reader/GEOS path, not disjoint buckets:
-    // this pinned path reports the retained empty polygon as invalid too.
+    // are observations of the actual reader/GEOS path, not source JSON shapes:
+    // this pinned reader normalizes the input empty polygon to a retained NULL.
     let (table, geometry, _) = session
         .layer_table(imported["id"].as_str().unwrap())
         .unwrap();
@@ -160,7 +160,7 @@ fn geometry_diagnostics_report_retained_invalid_null_and_empty_observations() {
         [
             (1, false, false, true),  // retained invalid bow-tie
             (2, true, false, false),  // null does not count as invalid/empty
-            (3, false, true, true),   // empty and invalid observations overlap
+            (3, true, false, false),  // input empty polygon retained as NULL
             (4, false, false, false), // valid nonempty control
         ]
     );
@@ -185,7 +185,13 @@ fn geometry_diagnostics_report_retained_invalid_null_and_empty_observations() {
         .unwrap();
     assert!(warnings.contains(&json!({"code":"invalid_geometries_retained","count":invalid})));
     assert!(warnings.contains(&json!({"code":"null_geometries_retained","count":nulls})));
-    assert!(warnings.contains(&json!({"code":"empty_geometries_retained","count":empty})));
+    assert_eq!((invalid, nulls, empty), (1, 2, 0));
+    assert!(
+        !warnings
+            .iter()
+            .any(|warning| warning["code"] == "empty_geometries_retained"),
+        "zero observed empties must not create a warning"
+    );
 }
 
 #[test]

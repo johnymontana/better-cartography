@@ -235,3 +235,60 @@ follow-up is independent source review, focused rerun, full required workspace
 checks and exact merge-candidate local CI in a coordinated runtime window. Actual
 native full-agent activation, actual 16 GB qualification, #683 transport and
 broader M3.1 gates remain outside this issue's focused evidence.
+
+## Second actual geometry-fixture result and source correction
+
+The root's second focused run on `119630b38e2963dc0f3804fce049fd2cc36fd3c5`
+passed formatting, strict workspace/all-target Clippy, both canonical schema
+checks and all nine bounded native-query tests. The data-adapter filter passed
+24 of 25 tests. The remaining geometry fixture failed its new row-level assertion:
+
+```text
+actual (n, null, empty, invalid):
+[(1, false, false, true), (2, true, false, false),
+ (3, true, false, false), (4, false, false, false)]
+```
+
+The four-feature GeoJSON path retains the input empty polygon as NULL. It does
+not retain a stored empty geometry in this fixture. The earlier interpretation
+that this row was both empty and invalid was an unconfirmed assumption and is
+superseded by these actual per-row observations. The source test now requires
+invalid 1, null 2 and empty 0, with the same bow-tie, NULL, normalized-empty and
+valid-point controls. It compares all reported aggregates with the actual row
+predicates and explicitly refuses an `empty_geometries_retained` warning for a
+zero count. All four source-property `n` rows remain stored; normalization is
+not relabeled as a dropped feature, and skipped-source provenance remains unknown.
+
+The failed evidence is preserved unchanged alongside the first attempt:
+
+- `/tmp/m31-dev605-20261015-attempt02/receipt.json`, SHA-256
+  `68eea6610ac206d1b1ebf979ef63e97a4febfb9b86eecbe2b745d9703b357e33`.
+- `/tmp/m31-dev605-20261015-attempt02/data-adapters.log`, SHA-256
+  `a106916fbac167cfa7c5f346d311bfab811c1be2336d857a9bdc89388ae88990`.
+
+To retain meaningful positive stored-empty coverage, the exact production
+aggregate/CRS/warning block was moved unchanged into the private
+`Database::imported_table_diagnostics` helper in `db/import_diagnostics.rs`.
+`import_vector` is its sole production caller at the same post-import boundary.
+There is no new public API, predicate, query, warning rule, CRS decision or
+diagnostic timing change. The helper still observes retained data without
+repairing or dropping geometry.
+
+The unexecuted regression
+`db::import_diagnostics::tests::stored_empty_geometry_diagnostics_match_actual_predicates_after_native_import`
+first performs a real native GeoJSON import, then explicitly stores a DuckDB
+`ST_GeomFromText('POLYGON EMPTY')` at one retained row. It observes each stored
+row's actual NULL/empty/invalid predicates, retains known invalid/NULL/valid-point
+controls and requires an actual non-null empty. Empty validity is not guessed:
+optional native predicate values are preserved, and only true contributes to
+the expected counts. The production helper must match those independent
+row observations and emit the exact positive warnings, preserving actual CRS
+and unknown dropped-feature provenance. This tests stored geometry classification;
+it does not alter the original ImportSummary or claim that GeoJSON retained an
+empty at its native import boundary.
+
+This correction/extraction is source-only. Direct rustfmt and diff checks pass;
+root's canonical schema changes are preserved. Independent source review,
+compilation/strict lint, the corrected adapter/new stored-empty tests, actual CLI
+query/import checks, full required workspace checks and exact-current-main CI
+remain required. No new runtime or native result is claimed.
