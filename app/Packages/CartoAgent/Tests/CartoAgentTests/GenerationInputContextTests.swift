@@ -28,21 +28,9 @@ struct GenerationInputContextTests {
             let baseline = host.engine.revision()
             let seen = Locked<[LanguageModelExecutorGenerationRequest]>([])
             let capture: @Sendable (LanguageModelExecutorGenerationRequest) -> Void = { request in seen.withLock { $0.append(request) } }
-            let readPlan = #"{"version":1,"steps":[{"id":"read","description":"Read actual names","kind":"inspection","operation_id":"layer.tree.list","arguments":{}},{"id":"answer","description":"Report actual names","kind":"answer"}]}"#
-            let read: [FakeTurn] = [
-                FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
-                FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "switch_phase", argumentsJSON: JSONValue.object([
-                    "phase": .string("document_data"), "reason": .string("layer_tree_list"), "goal_plan": try JSONValue.parse(readPlan)]).jsonText)]),
-                FakeTurn(steps: [.observeRequest(capture), .toolCallWithArguments(name: "finish", arguments: { transcript in
-                    let rows = try GoalScript.result("layer_tree_list", in: transcript).arrayValue ?? []
-                    let names = rows.compactMap { $0["name"]?.stringValue }
-                    return JSONValue.object(["summary": .string("Actual layers: " + names.joined(separator: ", ")), "outcome": .string("done"), "witnesses": .array([
-                        .object(["step_id": .string("read"), "operation_key": .string(try GoalScript.key(1, in: transcript))]),
-                        .object(["step_id": .string("answer")]),
-                    ])]).jsonText
-                })]),
-            ]
-            let base = Fixtures.textProvider(rename ? GoalScript.inspectedRename(capture: capture) + read : read)
+            let read = try GoalScript.readNames(capture: capture)
+            let base = Fixtures.textProvider(rename
+                ? GoalScript.inspectedRename(capture: capture) + (try GoalScript.readNames(inspectFirst: true, capture: capture)) : read)
             let provider = InstalledWholeInputScriptedProvider(base: base, tokenizer: tokenizer)
             let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), host.documentID())
             let conversation = try store.createConversation(title: "Actual default input admission")
@@ -63,11 +51,16 @@ struct GenerationInputContextTests {
                 "actual_target_name": .string(host.engine.listLayers().first { $0.id == target }?.name ?? "missing"),
                 "actual_edit_calls": .integer(Int64(host.calls.filter { $0.operationID == "layer.name.set" }.count)),
             ]).jsonText)
+            let firstRequests = seen.withLock { $0 }
+            // Preserve actual requests/counts before a terminal assertion can
+            // abort this scenario, including an honest partial/failed run.
+            try await Self.auditDefaultRequests(firstRequests, goal: goal, firstCount: firstRequests.count,
+                ordinalOffset: 0, installed: installed, tokenizer: tokenizer, provider: provider, constraint: constraint)
             try #require(first.stage == .completed && first.goalEvidence?.isComplete == true, Comment(rawValue: first.message))
             #expect(host.engine.revision() == baseline + (rename ? 1 : 0))
             #expect(host.engine.listLayers().first { $0.id == target }?.name == (rename ? "Diagnostic Rivers" : "Waterways"))
             #expect(host.engine.listLayers().first { $0.id == target }?.opacity == 0.6)
-            let firstCount = seen.withLock { $0.count }
+            let firstCount = firstRequests.count
             if rename {
                 let actualHistory = try #require(try await runner.continuationTranscript())
                 let old = Transcript(entries: [
@@ -85,6 +78,9 @@ struct GenerationInputContextTests {
                     "actual_revision": .integer(Int64(host.engine.revision())),
                     "actual_edit_calls": .integer(Int64(host.calls.filter { $0.operationID == "layer.name.set" }.count)),
                 ]).jsonText)
+                let continuedRequests = seen.withLock { Array($0.dropFirst(firstCount)) }
+                try await Self.auditDefaultRequests(continuedRequests, goal: goal, firstCount: firstCount,
+                    ordinalOffset: firstCount, installed: installed, tokenizer: tokenizer, provider: provider, constraint: constraint)
                 try #require(next.stage == .completed && next.goalEvidence?.isComplete == true, Comment(rawValue: next.message))
                 let requests = seen.withLock { $0 }
                 let firstContinued = try #require(requests.dropFirst(firstCount).first)
@@ -106,40 +102,56 @@ struct GenerationInputContextTests {
                 #expect(host.engine.revision() == baseline + 1 && host.engine.listLayers().first { $0.id == target }?.name == "Diagnostic Rivers")
             }
             let requests = seen.withLock { $0 }
-            #expect(requests.count == (rename ? 8 : 3), "Retain/report any real default-budget refusal; do not switch this fixture to roomy limits")
-            for (index, request) in requests.enumerated() {
-                #expect(request.enabledToolDefinitions.count == 7 && request.generationOptions.maximumResponseTokens == 512)
-                let callCount = request.transcript.reduce(0) { count, entry in if case .toolCalls(let calls) = entry { count + calls.count } else { count } }
-                let outputCount = request.transcript.filter { if case .toolOutput = $0 { true } else { false } }.count
-                #expect(CommittedToolCall.committed(in: request.transcript).count == callCount && outputCount == callCount,
-                    "Whole old turns may compact; retained actual calls/results stay paired")
-                let estimate = try #require(try await provider.inputTokenEstimate(request))
-                #expect(estimate.method == .modelTemplate && estimate.tokens <= 3584)
-                #expect(String(decoding: try JSONEncoder().encode(request.transcript), as: UTF8.self).contains(constraint))
-                let counting = GenerationInputContext.countingTranscript(request)
-                let converted = try #require(try MLXInputAccounting.input(counting))
-                let tokens = try tokenizer.applyChatTemplate(messages: converted.messages, tools: converted.tools, additionalContext: nil)
-                #expect(tokens.count == estimate.tokens)
-                let encoded = try JSONEncoder().encode(counting)
-                var report: [String: CartoAgent.JSONValue] = [
-                    "goal": .string(goal), "input_tokens": .integer(Int64(estimate.tokens)), "headroom": .integer(Int64(3584 - estimate.tokens)),
-                    "context": .integer(4096), "output_reserve": .integer(512), "method": .string(estimate.method.rawValue),
-                    "scripted_sdk": .bool(true), "actual_model_forward": .bool(false), "production_default_budget_path": .bool(true),
-                    "continued_user_run": .bool(rename && index >= firstCount), "request_ordinal": .integer(Int64(index)),
-                    "actual_options": ActualModelInputAdmissionTests.optionsJSON(request),
-                    "model": .string(installed.reference.repo), "model_commit": .string(installed.commit),
-                    "model_files": .object(try Self.modelIdentifiers(in: installed.directory)),
-                    "transcript": try JSONValue.parse(String(decoding: encoded, as: UTF8.self)),
-                    "transcript_sha256": .string(BoundedJSON.sha256(encoded)),
-                    "template_token_ids_sha256": .string(BoundedJSON.sha256(try JSONEncoder().encode(tokens))),
-                ]
-                if ProcessInfo.processInfo.environment["CARTO_AGENT_PROCESSOR_PARITY"] == "1" {
-                    let actual = try await Self.actualProcessorTokens(request)
-                    #expect(actual == tokens)
-                    report["actual_processor_tokens"] = .integer(Int64(actual.count)); report["processor_token_identity"] = .bool(actual == tokens)
-                }
-                print("DEFAULT_WHOLE_INPUT_REQUEST_AUDIT " + JSONValue.object(report).jsonText)
+            #expect(requests.count == (rename ? 9 : 3), "Retain/report any real default-budget refusal; do not switch this fixture to roomy limits")
+            #expect(try requests.map(ActualModelInputAdmissionTests.hasPlanSchema) == (rename
+                ? [true, true, false, false, false, true, true, true, false] : [true, true, false]))
+        }
+    }
+
+    private static func auditDefaultRequests(_ requests: [LanguageModelExecutorGenerationRequest], goal: String, firstCount: Int,
+                                            ordinalOffset: Int, installed: InstalledModel, tokenizer: any MLXLMCommon.Tokenizer,
+                                            provider: InstalledWholeInputScriptedProvider, constraint: String) async throws {
+        for (offset, request) in requests.enumerated() {
+            let index = ordinalOffset + offset
+            let counting = GenerationInputContext.countingTranscript(request)
+            let encoded = try JSONEncoder().encode(counting)
+            #expect(encoded.count < 128 * 1024, "Only these small owned fixtures may be printed in full")
+            print("DEFAULT_WHOLE_INPUT_CAPTURE " + CartoAgent.JSONValue.object([
+                "goal": .string(goal), "request_ordinal": .integer(Int64(index)),
+                "continued_user_run": .bool(index >= firstCount),
+                "actual_options": ActualModelInputAdmissionTests.optionsJSON(request),
+                "transcript": try CartoAgent.JSONValue.parse(String(decoding: encoded, as: UTF8.self)),
+                "transcript_sha256": .string(BoundedJSON.sha256(encoded)),
+            ]).jsonText)
+            #expect(request.enabledToolDefinitions.count == 7 && request.generationOptions.maximumResponseTokens == 512)
+            let callCount = request.transcript.reduce(0) { count, entry in if case .toolCalls(let calls) = entry { count + calls.count } else { count } }
+            let outputCount = request.transcript.filter { if case .toolOutput = $0 { true } else { false } }.count
+            #expect(CommittedToolCall.committed(in: request.transcript).count == callCount && outputCount == callCount,
+                "Whole old turns may compact; retained actual calls/results stay paired")
+            let estimate = try #require(try await provider.inputTokenEstimate(request))
+            #expect(estimate.method == .modelTemplate && estimate.tokens <= 3584)
+            #expect(String(decoding: try JSONEncoder().encode(request.transcript), as: UTF8.self).contains(constraint))
+            let converted = try #require(try MLXInputAccounting.input(counting))
+            let tokens = try tokenizer.applyChatTemplate(messages: converted.messages, tools: converted.tools, additionalContext: nil)
+            #expect(tokens.count == estimate.tokens)
+            var report: [String: CartoAgent.JSONValue] = [
+                "goal": .string(goal), "input_tokens": .integer(Int64(estimate.tokens)), "headroom": .integer(Int64(3584 - estimate.tokens)),
+                "context": .integer(4096), "output_reserve": .integer(512), "method": .string(estimate.method.rawValue),
+                "scripted_sdk": .bool(true), "actual_model_forward": .bool(false), "production_default_budget_path": .bool(true),
+                "continued_user_run": .bool(index >= firstCount), "request_ordinal": .integer(Int64(index)),
+                "actual_options": ActualModelInputAdmissionTests.optionsJSON(request),
+                "model": .string(installed.reference.repo), "model_commit": .string(installed.commit),
+                "model_files": .object(try Self.modelIdentifiers(in: installed.directory)),
+                "transcript": try JSONValue.parse(String(decoding: encoded, as: UTF8.self)),
+                "transcript_sha256": .string(BoundedJSON.sha256(encoded)),
+                "template_token_ids_sha256": .string(BoundedJSON.sha256(try JSONEncoder().encode(tokens))),
+            ]
+            if ProcessInfo.processInfo.environment["CARTO_AGENT_PROCESSOR_PARITY"] == "1" {
+                let actual = try await Self.actualProcessorTokens(request)
+                #expect(actual == tokens)
+                report["actual_processor_tokens"] = .integer(Int64(actual.count)); report["processor_token_identity"] = .bool(actual == tokens)
             }
+            print("DEFAULT_WHOLE_INPUT_REQUEST_AUDIT " + JSONValue.object(report).jsonText)
         }
     }
 
@@ -168,7 +180,6 @@ struct GenerationInputContextTests {
                 modelFiles[name] = .object(["sha256": .string(BoundedJSON.sha256(data)), "bytes": .integer(Int64(data.count))])
             }
         }
-        let readPlan = #"{"version":1,"steps":[{"id":"read","description":"Read actual names","kind":"inspection","operation_id":"layer.tree.list","arguments":{}},{"id":"answer","description":"Report actual names","kind":"answer"}]}"#
         for rename in [false, true] {
             let directory = try TemporaryDirectory()
             let source = directory.url.appending(path: "populated.geojson")
@@ -179,18 +190,9 @@ struct GenerationInputContextTests {
             let before = host.engine.revision()
             let seen = Locked<[LanguageModelExecutorGenerationRequest]>([])
             let capture: @Sendable (LanguageModelExecutorGenerationRequest) -> Void = { request in seen.withLock { $0.append(request) } }
-            let read: [FakeTurn] = [
-                FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
-                FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "switch_phase", argumentsJSON: JSONValue.object([
-                    "phase": .string("document_data"), "reason": .string("layer_tree_list"), "goal_plan": try JSONValue.parse(readPlan)]).jsonText)]),
-                FakeTurn(steps: [.observeRequest(capture), .toolCallWithArguments(name: "finish", arguments: { transcript in
-                    JSONValue.object(["summary": .string("Reported the actual layer names."), "outcome": .string("done"), "witnesses": .array([
-                        .object(["step_id": .string("read"), "operation_key": .string(try GoalScript.key(1, in: transcript))]),
-                        .object(["step_id": .string("answer")]),
-                    ])]).jsonText
-                })]),
-            ]
-            let script = rename ? GoalScript.inspectedRename(capture: capture) + read : read
+            let read = try GoalScript.readNames(capture: capture)
+            let script = rename ? GoalScript.inspectedRename(capture: capture)
+                + (try GoalScript.readNames(inspectFirst: true, capture: capture)) : read
             let provider = Fixtures.textProvider(script)
             let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), host.documentID())
             let conversation = try store.createConversation(title: "Populated compact request projection")
@@ -218,9 +220,9 @@ struct GenerationInputContextTests {
                 #expect(host.engine.revision() == before + 1)
             }
             let requests = seen.withLock { $0 }
-            #expect(requests.count == (rename ? 8 : 3))
+            #expect(requests.count == (rename ? 9 : 3))
             #expect(try requests.map(ActualModelInputAdmissionTests.hasPlanSchema) == (rename
-                ? [true, true, false, false, false, true, true, false] : [true, true, false]))
+                ? [true, true, false, false, false, true, true, true, false] : [true, true, false]))
             for (index, request) in requests.enumerated() {
                 let counting = GenerationInputContext.countingTranscript(request)
                 let input = try #require(try MLXInputAccounting.input(counting))

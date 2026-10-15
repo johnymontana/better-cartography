@@ -37,9 +37,11 @@ struct CompoundGoalEngineTests {
                 "host_style_calls": .integer(Int64(host.calls.filter { $0.operationID == "style.simple.set" }.count))])) }
         }
         let script: [FakeTurn] = [
-            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            GoalScript.inspect("layer_tree_list"),
+            FakeTurn(steps: [.observeRequest { try GoalScript.requireCallable("layer_tree_list", in: $0) },
+                .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
             FakeTurn(steps: [.toolCallWithArguments(name: "switch_phase", arguments: { transcript in
-                let read = try GoalScript.key(1, in: transcript)
+                let read = try GoalScript.key(2, in: transcript)
                 guard let actual = try GoalScript.result("layer_tree_list", in: transcript).arrayValue?.first?["id"]?.stringValue,
                       actual == layer else { throw GoalScript.Missing(fact: "Actual current-run layer ID") }
                 let grounding = [["argument": "layer_id", "operation_key": read, "pointer": "/0/id"]]
@@ -54,12 +56,17 @@ struct CompoundGoalEngineTests {
                 return JSONValue.object(["phase": .string("style_labels"), "reason": .string("style_simple_set style_simple_get"),
                     "goal_plan": try JSONValue.parse(plan)]).jsonText
             })]),
-            FakeTurn(steps: [.toolCall(name: "style_simple_set", argumentsJSON: JSONValue.object([
+            FakeTurn(steps: [.observeRequest { try GoalScript.requireCallable("style_simple_set", in: $0) },
+                .toolCall(name: "style_simple_set", argumentsJSON: JSONValue.object([
                 "layer_id": .string(layer), "stroke": .string("#1D4ED8"), "width": .integer(1)]).jsonText)]),
-            FakeTurn(steps: [.observeRequest(inspectActual), .toolCall(name: "style_simple_set", argumentsJSON: JSONValue.object([
+            FakeTurn(steps: [.observeRequest { request in
+                try GoalScript.requireCallable("style_simple_set", in: request); try inspectActual(request)
+            }, .toolCall(name: "style_simple_set", argumentsJSON: JSONValue.object([
                 "layer_id": .string(layer), "stroke": .string("#1D4ED8")]).jsonText)]),
-            FakeTurn(steps: [.observeRequest(inspectActual), .toolCall(name: "style_simple_get", argumentsJSON: JSONValue.object(["layer_id": .string(layer)]).jsonText)]),
-            GoalScript.finish("Changed the stroke to blue; actual width remains4 points.", witnesses: [("stroke", 4), ("values", 5)], answers: ["answer"]),
+            FakeTurn(steps: [.observeRequest { request in
+                try GoalScript.requireCallable("style_simple_get", in: request); try inspectActual(request)
+            }, .toolCall(name: "style_simple_get", argumentsJSON: JSONValue.object(["layer_id": .string(layer)]).jsonText)]),
+            GoalScript.finish("Changed the stroke to blue; actual width remains4 points.", witnesses: [("stroke", 5), ("values", 6)], answers: ["answer"]),
         ]
         let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), engine.documentId())
         let conversation = try store.createConversation(title: "Exact planned stroke, preserved manual width")
@@ -178,7 +185,8 @@ struct CompoundGoalEngineTests {
         _ = try engine.importVector(path: source.path, name: "Rivers A")
         _ = try engine.importVector(path: source.path, name: "Rivers B")
         let script: [FakeTurn] = [
-            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.observeRequest { try GoalScript.requireCallable("layer_tree_list", in: $0) },
+                .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
             FakeTurn(steps: [.toolCallWithArguments(name: "switch_phase", arguments: { transcript in
                 let rows = try GoalScript.result("layer_tree_list", in: transcript).arrayValue
                 guard let rows, rows.count == 2, let a = rows[0]["id"]?.stringValue, let b = rows[1]["id"]?.stringValue else {
@@ -198,19 +206,23 @@ struct CompoundGoalEngineTests {
                 ]])
                 return JSONValue.object(["phase": .string("document_data"), "reason": .string("layer_tree_group layer_name_set layer_tree_list"), "goal_plan": try JSONValue.parse(plan)]).jsonText
             })]),
-            FakeTurn(steps: [.toolCallWithArguments(name: "layer_tree_group", arguments: { transcript in
+            FakeTurn(steps: [.observeRequest { try GoalScript.requireCallable("layer_tree_group", in: $0) },
+                .toolCallWithArguments(name: "layer_tree_group", arguments: { transcript in
                 let rows = try GoalScript.result("layer_tree_list", in: transcript).arrayValue
                 guard let rows else { throw GoalScript.Missing(fact: "Actual layers") }
                 return JSONValue.object(["layer_ids": .array(try rows.map { row in
                     guard let id = row["id"] else { throw GoalScript.Missing(fact: "Actual layer ID") }; return id
                 }), "name": .string("Initial Group")]).jsonText
             })]),
-            FakeTurn(steps: [.toolCallWithArguments(name: "layer_name_set", arguments: { transcript in
+            FakeTurn(steps: [.observeRequest { try GoalScript.requireCallable("layer_name_set", in: $0) },
+                .toolCallWithArguments(name: "layer_name_set", arguments: { transcript in
                 guard let id = try GoalScript.result("layer_tree_group", in: transcript)["id"] else { throw GoalScript.Missing(fact: "Created group ID") }
                 return JSONValue.object(["layer_id": id, "name": .string("Diagnostic Group")]).jsonText
             })]),
-            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
-            GoalScript.finish("Grouped the two layers and verified Diagnostic Group.", witnesses: [("group", 3), ("rename", 4), ("values", 5)], answers: ["answer"]),
+            GoalScript.inspect("layer_tree_list"),
+            FakeTurn(steps: [.observeRequest { try GoalScript.requireCallable("layer_tree_list", in: $0) },
+                .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            GoalScript.finish("Grouped the two layers and verified Diagnostic Group.", witnesses: [("group", 3), ("rename", 4), ("values", 6)], answers: ["answer"]),
         ]
         let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), engine.documentId())
         let conversation = try store.createConversation(title: "Actual group then rename")
