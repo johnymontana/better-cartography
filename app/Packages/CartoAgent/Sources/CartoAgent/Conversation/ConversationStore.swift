@@ -390,6 +390,21 @@ public final class ConversationStore: Sendable {
 
     // MARK: - Events
 
+    /// One document store spans every conversation. Changing chats cannot hide
+    /// unknown/prepared effects or inspection flags. Read only a bounded existence
+    /// result, not caller-sized effect payloads; unreadable evidence throws closed.
+    public func documentHasUnresolvedEffects() throws(ConversationStoreError) -> Bool {
+        try withConnection { (db) throws(ConversationStoreError) -> Bool in
+            !db.query("""
+                SELECT 1 FROM effects
+                WHERE status IN ('unknown', 'prepared')
+                   OR EXISTS (SELECT 1 FROM json_each(effects.flags_json) AS flag
+                              WHERE flag.type = 'text' AND flag.value = ?)
+                LIMIT 1
+                """, [.text(EffectFlag.requiresInspection)]).isEmpty
+        }
+    }
+
     /// Appends an event; the store assigns `id` and `at`. Text and payloads have
     /// credentials redacted; a payload over 16 KiB is cut to its bound.
     @discardableResult

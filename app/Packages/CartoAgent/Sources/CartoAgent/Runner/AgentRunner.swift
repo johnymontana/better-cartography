@@ -148,11 +148,6 @@ public actor AgentRunner {
                        limits: AgentRunLimits? = nil, history: Transcript? = nil, userAuthoredGoal: Bool,
                        expectedStopGeneration: UInt64) async throws -> UUID {
         guard context == nil && !starting else { throw AgentRunnerError.busy }
-        guard !store.runs(conversationID: conversationID).contains(where: { run in
-            run.state != .running && store.effects(runID: run.id).contains {
-                $0.status == .unknown || $0.status == .prepared || $0.flags.contains(EffectFlag.requiresInspection)
-            }
-        }) else { throw AgentRunnerError.recoveryRequiresInspection }
         let limits = limits ?? profile.runLimits ?? AgentRunLimits()
         guard limits.isValid else { throw AgentRunnerError.invalidLimits }
         let preparation = PreparationAdmission()
@@ -167,6 +162,7 @@ public actor AgentRunner {
         defer { starting = false; activePreparation.withLock { $0 = nil } }
         let host = host
         let capabilityScope = capabilityScope
+        let store = store
         let documentID = documentID
         // Document identity and revision can wait on the engine lock too. Install
         // cancellation admission before even this first synchronous host read.
@@ -176,6 +172,10 @@ public actor AgentRunner {
             (binding, revision) = try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
                     do {
+                        guard !preparation.stopped else { throw CancellationError() }
+                        guard try !store.documentHasUnresolvedEffects() else {
+                            throw AgentRunnerError.recoveryRequiresInspection
+                        }
                         guard !preparation.stopped else { throw CancellationError() }
                         let binding = ScopedAgentRunBinding(try host.beginRun(documentID: documentID, capabilityScope: capabilityScope),
                                                             documentID: documentID, scope: capabilityScope)
@@ -187,8 +187,9 @@ public actor AgentRunner {
                 }
             }
         } catch {
+            let cancelled = preparation.stopped || error is CancellationError
             preparation.stop()
-            lifecycleStage = preparation.stopped ? .cancelled : .failed
+            lifecycleStage = cancelled ? .cancelled : .failed
             throw error
         }
         guard !preparation.stopped else { lifecycleStage = .cancelled; throw CancellationError() }

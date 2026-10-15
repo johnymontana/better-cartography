@@ -108,6 +108,51 @@ struct AgentRunnerTests {
         Issue.record("The revised SDK run must finish")
     }
 
+    @Test func aNewChatCannotSkipAnotherConversationsUnresolvedEffect() async throws {
+        let fixture = try await Self.harness([FakeTurn(steps:[.text("Must not infer past unknown effects.")])],
+            capabilityScope:.interactivePreview)
+        let older = try fixture.store.createConversation(title:"Earlier conversation")
+        let run = try fixture.store.beginRun(conversationID:older,model:Fixtures.textIdentity,goal:"Earlier native effect",baseRevision:0)
+        let key = OperationKey(runID:run,index:1)
+        try fixture.store.setEffect(key,status:.unknown,jobID:nil,revisionBefore:0,revisionAfter:nil,
+            flags:[EffectFlag.requiresInspection],capabilityID:"document.package.save")
+        try fixture.store.endRun(run,state:.interrupted,finalRevision:0,transcript:nil)
+        #expect(try fixture.store.documentHasUnresolvedEffects())
+        do {
+            _ = try await fixture.runner.start(goal:"Inspect from a fresh chat",profile:Self.profile)
+            Issue.record("A new chat must not skip document-wide inspection")
+        } catch {
+            #expect(error as? AgentRunnerError == .recoveryRequiresInspection)
+        }
+        #expect(fixture.host.createdBindings.isEmpty)
+        #expect(fixture.provider.model.turnsPlayed == 0)
+        #expect(fixture.host.calls.isEmpty)
+        #expect(fixture.store.effects(runID:run).first?.status == .unknown)
+        #expect(await fixture.runner.stage == .failed)
+        // Represent a separately verified/manual resolution, never automatic retry.
+        try fixture.store.setEffect(key,status:.failed,jobID:nil,revisionBefore:0,revisionAfter:nil,
+            flags:[],capabilityID:"document.package.save")
+        #expect(try !fixture.store.documentHasUnresolvedEffects())
+    }
+
+    @Test func documentWideEffectExistenceCoversPreparedAndInspectionFlagsAndThrowsClosed() async throws {
+        let fixture = try await Self.harness([])
+        let conversation = try fixture.store.createConversation(title:"Other chat")
+        let run = try fixture.store.beginRun(conversationID:conversation,model:Fixtures.textIdentity,goal:nil,baseRevision:0)
+        let key = OperationKey(runID:run,index:1)
+        try fixture.store.setEffect(key,status:.prepared,jobID:nil,revisionBefore:0,revisionAfter:nil,
+            flags:[],capabilityID:"style.simple.set")
+        #expect(try fixture.store.documentHasUnresolvedEffects())
+        try fixture.store.setEffect(key,status:.committed,jobID:nil,revisionBefore:0,revisionAfter:1,
+            flags:[EffectFlag.requiresInspection],capabilityID:"style.simple.set")
+        #expect(try fixture.store.documentHasUnresolvedEffects())
+        try fixture.store.setEffect(key,status:.committed,jobID:nil,revisionBefore:0,revisionAfter:1,
+            flags:["requiresInspectionSuffix"],capabilityID:"style.simple.set")
+        #expect(try !fixture.store.documentHasUnresolvedEffects(),"Match actual flags, not a substring")
+        fixture.store.close()
+        #expect(throws:ConversationStoreError.self) { try fixture.store.documentHasUnresolvedEffects() }
+    }
+
     @Test func replacementAtTheSameRevisionAfterPreflightCannotRetargetTheEngineCall() async throws {
         let fixture = try await Self.harness([
             FakeTurn(steps: [.toolCall(name: "projection_crs_set", argumentsJSON: #"{"crs":"EPSG:4326"}"#)]),
