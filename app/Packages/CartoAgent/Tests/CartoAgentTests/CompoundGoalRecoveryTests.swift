@@ -12,6 +12,168 @@ struct CompoundGoalRecoveryTests {
     // Mechanism fixtures only; actual default4096/512 admission is measured separately.
     static let limits = AgentRunLimits(contextTokens: 65_536, reservedOutputTokens: 512)
 
+    static func observationFinish(_ answer: String) -> FakeTurn {
+        FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: JSONValue.object([
+            "summary": .string(answer), "outcome": .string("done")]).jsonText)])
+    }
+
+    @Test func actualReadAndAnswerNeedNoPlanOrSamePhaseTransitions() async throws {
+        let answer = "The map has no layers."
+        let fixture = try await AgentRunnerTests.harness([
+            GoalScript.inspect("layer_tree_list"),
+            FakeTurn(steps: [.observeRequest { try GoalScript.requireCallable("layer_tree_list", in: $0) },
+                .toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"document_data","reason":"Ready to retrieve layer information via layer_tree_list."}"#)]),
+            FakeTurn(steps: [.observeRequest { try GoalScript.requireCallable("layer_tree_list", in: $0) },
+                .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"document_data","reason":"Retrieved layer names. Final verification completed."}"#)]),
+            Self.observationFinish(answer),
+        ], capabilityScope: .interactivePreview)
+        let events = fixture.runner.subscribe()
+        let run = try await fixture.runner.start(goal: "List layer names without changing the map", profile: AgentRunnerTests.profile, limits: Self.limits)
+        let (summary, delivered) = try await AgentRunnerTests.ended(events)
+        #expect(summary.stage == .completed && summary.completion == .done, Comment(rawValue: summary.message))
+        #expect(summary.goalEvidence == nil, "An observation does not invent a model plan or goal-evidence report")
+        #expect(summary.finishSummary == answer && summary.toolCalls == 5)
+        #expect(summary.toolCompletions.map(\.operationID) == ["capability.registry.describe", "layer.tree.list"])
+        #expect(summary.toolCompletions.allSatisfy { $0.outcome.tag == "success" })
+        #expect(summary.finalRevision == 0 && fixture.host.engine.revision() == 0 && !summary.hasInFlightEffect)
+        let transcript = try #require(fixture.store.run(run)?.transcript)
+        let outputs = GoalScript.outputs(transcript)
+        let initialInspection = try #require(outputs.first { $0.name == "inspect" })
+        let expectedGenerations = initialInspection.text.contains("callable_in_current_turn: false") ? 2 : 1
+        #expect(delivered.filter { if case .generationStarted = $0.value { true } else { false } }.count == expectedGenerations,
+                "Only actual missing-tool acquisition may add an outer generation; redundant same-phase calls cannot")
+        let switches = outputs.filter { $0.name == "switch_phase" }
+        #expect(switches.count == 2 && switches.allSatisfy { $0.text.contains("no transition was made") })
+        #expect(fixture.store.effects(runID: run).isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func schemaOnlyOrAnUnansweredActualReadCannotComplete(read: Bool) async throws {
+        var script = [GoalScript.inspect("layer_tree_list")]
+        if read {
+            script.append(FakeTurn(steps: [.observeRequest { try GoalScript.requireCallable("layer_tree_list", in: $0) },
+                .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]))
+        }
+        let answer = read ? " \n\t " : "I described the layer-list tool, but did not read the map."
+        script += [Self.observationFinish(answer), Self.observationFinish(answer)]
+        let fixture = try await AgentRunnerTests.harness(script, capabilityScope: .interactivePreview)
+        let events = fixture.runner.subscribe()
+        let run = try await fixture.runner.start(goal: "Report the layer names", profile: AgentRunnerTests.profile, limits: Self.limits)
+        let (summary, _) = try await AgentRunnerTests.ended(events)
+        #expect(summary.stage == .failed && summary.finishSummary == nil && summary.goalEvidence == nil)
+        #expect(summary.toolCompletions.filter { $0.operationID == "layer.tree.list" }.count == (read ? 1 : 0))
+        #expect(summary.finalRevision == 0 && fixture.host.engine.revision() == 0)
+        let conversation = try #require(fixture.store.run(run)?.conversationID)
+        #expect(fixture.store.events(conversationID: conversation).filter { $0.kind == .agentResponse }.isEmpty,
+                "Rejected/empty finish text must not be promoted to an accepted answer")
+    }
+
+    @Test func preReadProseCannotSupplyAnEmptyObservationFinish() async throws {
+        let fixture = try await AgentRunnerTests.harness([
+            FakeTurn(steps: [.text("I will inspect the layer list."), .toolCall(name: "inspect", argumentsJSON: #"{"tool_name":"layer_tree_list"}"#)]),
+            FakeTurn(steps: [.observeRequest { try GoalScript.requireCallable("layer_tree_list", in: $0) },
+                .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            Self.observationFinish(""), Self.observationFinish(""),
+        ], capabilityScope: .interactivePreview)
+        let events = fixture.runner.subscribe()
+        _ = try await fixture.runner.start(goal: "Report the layer names", profile: AgentRunnerTests.profile, limits: Self.limits)
+        let (summary, _) = try await AgentRunnerTests.ended(events)
+        #expect(summary.stage == .failed && summary.finishSummary == nil && summary.goalEvidence == nil)
+        #expect(summary.toolCompletions.filter { $0.operationID == "layer.tree.list" }.count == 1)
+        #expect(summary.finalRevision == 0)
+    }
+
+    @Test func stopAfterAnActualReadAndVisibleAnswerRejectsTheLaterFinish() async throws {
+        let fixture = try await AgentRunnerTests.harness([
+            FakeTurn(steps: [.observeRequest { try GoalScript.requireCallable("layer_tree_list", in: $0) },
+                .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.text("The layer list is empty."), .delay(.seconds(30)),
+                .toolCall(name: "finish", argumentsJSON: #"{"summary":"The layer list is empty.","outcome":"done"}"#)]),
+        ], capabilityScope: .interactivePreview)
+        let events = fixture.runner.subscribe()
+        _ = try await fixture.runner.start(goal: "Read layer_tree_list and report layer names", profile: AgentRunnerTests.profile, limits: Self.limits)
+        var terminal: AgentRunSummary?
+        for await event in events {
+            if case .modelText = event.value { fixture.runner.stop() }
+            if case .ended(let summary) = event.value { terminal = summary; break }
+        }
+        let summary = try #require(terminal)
+        #expect(summary.stage == .cancelled && summary.finishSummary == nil && summary.goalEvidence == nil)
+        #expect(summary.toolCompletions.map(\.operationID) == ["layer.tree.list"])
+        #expect(summary.finalRevision == 0 && fixture.host.engine.revision() == 0 && !summary.hasInFlightEffect)
+    }
+
+    @Test func deniedInnerEffectCannotBecomeAnUnplannedObservationAnswer() async throws {
+        let fixture = try await AgentRunnerTests.harness([
+            FakeTurn(steps: [.observeRequest { try GoalScript.requireCallable("layer_tree_list", in: $0) },
+                .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            GoalScript.inspect("capability_registry_run"),
+            FakeTurn(steps: [.observeRequest { try GoalScript.requireCallable("capability_registry_run", in: $0) },
+                .toolCall(name: "capability_registry_run", argumentsJSON: #"{"id":"layer.opacity.set","arguments":{"layer_id":"guessed","opacity":0.6}}"#)]),
+            Self.observationFinish("The layer list is empty."),
+            Self.observationFinish("The layer list is empty."),
+        ])
+        let events = fixture.runner.subscribe()
+        _ = try await fixture.runner.start(goal: "Read layer_tree_list and report layer names", profile: AgentRunnerTests.profile, limits: Self.limits)
+        let (summary, _) = try await AgentRunnerTests.ended(events)
+        #expect(summary.stage == .failed && summary.finishSummary == nil && summary.goalEvidence == nil)
+        let wrapper = try #require(summary.toolCompletions.last { $0.operationID == "capability.registry.run" })
+        #expect(wrapper.outcome == .denied(reasonCode: "runner.goal_plan_required", scope: "capability.registry.run"))
+        #expect(!fixture.host.calls.contains { $0.operationID == "capability.registry.run" || $0.operationID == "layer.opacity.set" })
+        #expect(summary.finalRevision == 0 && fixture.host.engine.revision() == 0)
+    }
+
+    @Test func samePhaseNoOpPreservesExplicitMissingToolAndPlanTransitions() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "layer_tree_list")
+        let tools = bridge.generationTools(phase: .documentData, request: request)
+        let control = try #require(tools.compactMap { $0 as? SwitchPhaseTool }.first)
+        #expect(tools.map(\.name).contains("layer_tree_list"))
+        #expect(!tools.map(\.name).contains("layer_name_set"))
+        #expect(control.switchPhase(to: "document_data", reason: "Use layer_tree_list").contains("no transition was made"))
+        #expect(bridge.controls.pendingPhaseSwitch == nil)
+        _ = control.switchPhase(to: "document_data", reason: "Need layer_name_set")
+        let promised = try #require(bridge.controls.pendingPhaseSwitch)
+        #expect(promised.toolNames.contains("layer_name_set"))
+        #expect(bridge.nextTurnTools(phase: .documentData, request: request).map(\.name) == promised.toolNames)
+        _ = control.switchPhase(to: "style_labels", reason: "style_simple_get")
+        #expect(bridge.controls.takePhaseSwitch()?.phase == .styleLabels)
+        let plan = GoalScript.answerPlan()
+        _ = control.switchPhase(to: "document_data", reason: "Admit the explicit plan", goalPlanJSON: plan)
+        #expect(bridge.controls.pendingPhaseSwitch != nil && bridge.controls.takeProposedPlan() == plan)
+    }
+
+    @Test func userStopOverridesInternalClosureWithoutErasingActualReadOrEffectFacts() throws {
+        let (engine, layer, directory) = try BridgeFixtures.engineWithSquare()
+        let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), engine.documentId())
+        let conversation = try store.createConversation(title: "Stop during terminal closure")
+        let run = try store.beginRun(conversationID: conversation, model: Fixtures.textIdentity, goal: nil, baseRevision: engine.revision())
+        let binding = try engine.beginRun(documentID: engine.documentId(), capabilityScope: .interactivePreview)
+        let monitor = AgentRunMonitor(host: binding, scope: .interactivePreview, documentID: engine.documentId(), runID: run,
+            limits: Self.limits, store: store, conversationID: conversation, initialRevision: engine.revision()) { _, _ in }
+        try monitor.prepareMetadata()
+        // This test records real engine receipts directly to isolate halt
+        // precedence. It does not qualify model dispatch or bypass its plan gate.
+        let read = Outcome.decode(try engine.invoke(operationId: "layer.tree.list", argumentsJson: "{}", expectedRevision: nil, idempotencyKey: nil))
+        monitor.resolved(operationID: "layer.tree.list", argumentsJSON: "{}", expectedRevision: nil,
+            key: OperationKey(runID: run, index: 1).description, outcome: read)
+        let args = JSONValue.object(["layer_id": .string(layer.id), "opacity": .number(0.6)]).jsonText
+        let effect = Outcome.decode(try engine.invoke(operationId: "layer.opacity.set", argumentsJson: args, expectedRevision: 1, idempotencyKey: nil))
+        monitor.resolved(operationID: "layer.opacity.set", argumentsJSON: args, expectedRevision: 1,
+            key: OperationKey(runID: run, index: 2).description, outcome: effect)
+        let actual = monitor.snapshot.completions
+        #expect(actual.map(\.outcome.tag) == ["success", "success"])
+        monitor.stop(reason: "Admission closed for terminal persistence", kind: .closed)
+        monitor.stop(reason: "Stopped by the user.")
+        monitor.stop(reason: "A later internal close", kind: .closed)
+        #expect(monitor.snapshot.haltKind == .user && monitor.snapshot.reason == "Stopped by the user.")
+        #expect(monitor.snapshot.completions == actual && monitor.snapshot.inFlight.isEmpty)
+        #expect(store.effects(runID: run).map(\.status) == [.committed])
+        #expect(engine.revision() == 2 && engine.listLayers().first?.opacity == 0.6)
+        _ = try store.endRun(run, state: .cancelled, finalRevision: engine.revision(), transcript: nil)
+    }
+
     @Test func inspectionPresentsAnImplementedToolOutsideTheCurrentWindow() throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let request = RoutingRequest(text: "Set river stroke color, width and opacity")

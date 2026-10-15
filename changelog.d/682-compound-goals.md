@@ -7,3 +7,8 @@ The first actual ordinary read on the compact candidate failed and remains
 recorded; these source corrections do not establish task-quality qualification.
 Preserve pinned accounting after native Measure/provider reuse and keep each
 private terminal diagnostic paired with the summary captured before settlement.
+
+Allow ordinary current reads to finish with a generated answer without a model
+plan, retaining strict effect-plan controls. Skip redundant same-phase transitions
+while keeping explicitly missing tools reachable. Real-model read success remains
+unqualified after two retained failures; this simplification awaits execution.

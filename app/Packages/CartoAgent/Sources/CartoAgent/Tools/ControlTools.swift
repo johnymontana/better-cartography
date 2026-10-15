@@ -231,7 +231,7 @@ public struct SwitchPhaseTool: Tool, Sendable {
     private let fullParameters: GenerationSchema
     private let presentation: GoalPlanPresentation
     public let description = """
-        Choose the next turn's tool window. Submit a complete goal_plan before effects; admission freezes it. No permission is granted.
+        Change windows only for needed tools. Read then finish with your answer; no plan for observations. Submit goal_plan before effects; it freezes, never grants permission.
         """
 
     @Generable
@@ -320,6 +320,14 @@ public struct SwitchPhaseTool: Tool, Sendable {
         guard let phase = ToolPhase(rawValue: raw.trimmingCharacters(in: .whitespaces).lowercased()) else {
             return "Unknown phase \(raw). Phases: \(ToolPhase.allCases.map(\.rawValue).joined(separator: ", "))."
         }
+        if goalPlanJSON == nil, let active = state.activeTools, active.phase == phase {
+            let missing = ranking.explicitlyNamedOperationIDs(for: phase, text: reason).contains {
+                !active.names.contains(CapabilityManifest.toolName(for: $0))
+            }
+            if !missing {
+                return "This phase is already active; no transition was made. Use the current tools, or finish with the answer after reading. To reach a missing tool, inspect its exact name. Current tools: " + active.names.sorted().joined(separator: ", ")
+            }
+        }
         // Ranked once: the answer and the next turn's tools come from the same request
         // (`ToolBridge.generationTools(for:)`, #564).
         let request = RoutingRequest(text: reason)
@@ -366,7 +374,7 @@ public struct AskUserTool: Tool, Sendable {
 /// Ends the run with a summary.
 public struct FinishTool: Tool, Sendable {
     public let name = ControlToolName.finish
-    public let description = "End with actual outcomes. done requires every plan witness; blocked names unfinished work; refused explains refusal. Read evidence cannot prove an edit."
+    public let description = "Finish with your actual answer. For observations: read current facts, then done; no plan/witnesses. For planned work: every step needs its witness. blocked/refused names unfinished work. A read cannot prove an edit."
 
     @Generable
     public struct Arguments {
@@ -374,7 +382,7 @@ public struct FinishTool: Tool, Sendable {
         public var summary: String
         @Guide(description: "done, blocked or refused", .anyOf(CompletionKind.allCases.map(\.rawValue)))
         public var outcome: String
-        @Guide(description: "For done: every step with actual current-run keys; answer omits key", .maximumCount(8))
+        @Guide(description: "Planned work only: every step with current-run keys; answer omits key", .maximumCount(8))
         public var witnesses: [GoalWitnessInput]?
     }
 

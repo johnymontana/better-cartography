@@ -959,19 +959,37 @@ public actor AgentRunner {
             await finish(stage: .failed, message: snapshot.reason ?? "The request ended with unsuccessful tool or job results. Verified partial outcomes are retained.")
         } else if completion?.outcome == .blocked || completion?.outcome == .refused {
             await finish(stage: .failed, message: completion?.summary ?? "The requested work could not complete.")
-        } else if completion?.outcome == .done, let plan = current.goalPlan {
+        } else if completion?.outcome == .done {
             let monitor = current.monitor
-            let revision = await current.bridge.turn.withActionSlot { _ in monitor.currentRevision() }
+            let (revision, boundDocumentID) = await current.bridge.turn.withActionSlot { _ in
+                let revision = monitor.currentRevision()
+                // Check the original run binding last: a same-ID/same-revision
+                // replacement still retires its control/incarnation.
+                return (revision, monitor.host.documentID())
+            }
             guard context?.id == current.id, !monitor.snapshot.stopped else {
                 if context?.id == current.id { await finish(stage: Self.haltedStage(monitor.snapshot), message: monitor.snapshot.reason ?? "Stopped.") }
                 return
             }
-            let report = plan.report(witnessJSON: completion?.witnessesJSON, completions: snapshot.completions,
-                                     finalRevision: revision, hasModelAnswer: current.hasModelAnswer || !(completion?.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
-                                     effectAdmissions: snapshot.effectAdmissions, jobs: snapshot.jobs, trustedKeys: snapshot.trustedKeys)
-            if report.isComplete {
-                await finish(stage: .completed, message: "The declared plan's literal tool checks are verified. The plan and answer remain model-authored interpretations of the request.")
-            } else { await recoverCompletion("Goal evidence is incomplete: " + report.unresolved.joined(separator: "; ")) }
+            guard boundDocumentID == documentID else {
+                monitor.stop(reason: "The originating document binding closed or was replaced before completion.", kind: .documentChanged)
+                await finish(stage: .interrupted, message: "The originating document binding closed or was replaced before completion. Actual earlier results are retained.")
+                return
+            }
+            if let plan = current.goalPlan {
+                let report = plan.report(witnessJSON: completion?.witnessesJSON, completions: snapshot.completions,
+                                         finalRevision: revision, hasModelAnswer: current.hasModelAnswer || !(completion?.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+                                         effectAdmissions: snapshot.effectAdmissions, jobs: snapshot.jobs, trustedKeys: snapshot.trustedKeys)
+                if report.isComplete {
+                    await finish(stage: .completed, message: "The declared plan's literal tool checks are verified. The plan and answer remain model-authored interpretations of the request.")
+                } else { await recoverCompletion("Goal evidence is incomplete: " + report.unresolved.joined(separator: "; ")) }
+            } else if let problem = ReadAnswerCompletion.problem(runID: current.id, epochStartIndex: current.epochStartIndex,
+                snapshot: monitor.snapshot, manifest: current.bridge.catalog.manifest,
+                revision: revision, hasAnswer: !(completion?.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)) {
+                await recoverCompletion(problem)
+            } else {
+                await finish(stage: .completed, message: "The model returned an answer using current inspection results. The answer remains model-authored.")
+            }
         } else {
             await recoverCompletion(completion == nil ? "The generation ended without explicit completion." : "No goal plan was admitted before the requested effects; done does not establish completion.")
         }
@@ -987,7 +1005,7 @@ public actor AgentRunner {
         context = current
         // Diagnostics can contain model step IDs. Fence them as data, so they
         // cannot become new instructions or grant a broader tool scope.
-        launch(prompt: "Completion was not established. Continue only missing work under the admitted plan, without replaying completed effects. If no plan exists, submit one before effects; a retroactive plan cannot claim earlier edits. Ask actual missing input with ask_user or finish blocked/refused with unperformed parts.\n" + Untrusted(diagnostic, origin: "completion diagnostic").text)
+        launch(prompt: "Completion was not established. For an observation, read current facts then finish with your actual answer; no plan is needed. For effects, use the admitted plan and verify missing work without replaying successes; submit a plan before any effect. Ask actual missing input or finish blocked/refused with unperformed parts.\n" + Untrusted(diagnostic, origin: "completion diagnostic").text)
     }
 
     private static func currentRunFacts(snapshot: AgentRunMonitor.Snapshot) -> String {
@@ -1023,9 +1041,13 @@ public actor AgentRunner {
         let goalEvidence = current.goalPlan?.report(witnessJSON: completion?.witnessesJSON, completions: finalSnapshot.completions,
             finalRevision: revision, hasModelAnswer: current.hasModelAnswer || !(completion?.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
             effectAdmissions: finalSnapshot.effectAdmissions, jobs: finalSnapshot.jobs, trustedKeys: finalSnapshot.trustedKeys)
-        if terminalStage == .completed, goalEvidence?.isComplete != true {
+        let observationProblem = current.goalPlan == nil ? ReadAnswerCompletion.problem(runID: current.id,
+            epochStartIndex: current.epochStartIndex, snapshot: finalSnapshot, manifest: current.bridge.catalog.manifest, revision: revision,
+            hasAnswer: !(completion?.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)) : nil
+        let verificationChanged = current.goalPlan == nil ? observationProblem != nil : goalEvidence?.isComplete != true
+        if terminalStage == .completed, verificationChanged {
             terminalStage = .failed
-            terminalMessage = "Final current-state verification changed before closure. Partial outcomes are retained; inspect current state before continuing."
+            terminalMessage = observationProblem ?? "Final current-state verification changed before closure. Partial outcomes are retained; inspect current state before continuing."
         }
         let candidate = terminalStage == .completed && completion?.outcome == .done ? completion?.summary : nil
         let storedState: RunState = terminalStage == .completed ? .completed : terminalStage == .cancelled ? .cancelled : terminalStage == .interrupted ? .interrupted : .failed

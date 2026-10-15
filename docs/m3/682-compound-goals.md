@@ -1,11 +1,20 @@
 # #682 compound goals: execution evidence and retained qualification
 
 This branch remains an unqualified implementation draft and #682 stays open.
-[Checkpoint09](682-context-checkpoint09.md) failed its one actual installed-Qwen
-ordinary read: schema inspection only, no layer read, plan, answer or effect.
-The map stayed at revision38. The actual selected pin exposed an input-accounting
-identity bug; its source correction and private terminal diagnostic are uncompiled
-and unexecuted pending review. No retry or rename followed.
+[Checkpoint10](682-actual-read-checkpoint10.md) retains two actual installed-Qwen
+ordinary-read failures across checkpoints09/10: **0/2 tasks achieved**. The latest
+read returned the actual layer names intact, then two redundant same-phase controls
+spent context before an answer. Actual input counts were2850/3005/3231/3517, then
+3611 refused against3584 allowed. The map stayed at revision38, with no effects or
+answer. The earlier checkpoint09 terminal cause remains unknown. A separate copied
+executable startup failure occurred before ready and is not a model trial.
+
+Pinned accounting, processor reuse and private terminal diagnostics now pass88
+focused tests in14 suites, with no skips. The proposed
+[read/answer simplification](682-read-answer-simplification.md) is source-only and
+unexecuted: actual fresh inspection plus a nonempty generated finish answer may
+complete without a model plan; redundant phase hops become no-ops. All mutation
+plan, exact-argument, grounding and final-state verification gates remain.
 
 [Checkpoint08](682-context-checkpoint08.md) passes 83 executed focused tests with
 one explicit processor skip, 13 separately executed processor/null tests and six
@@ -82,7 +91,8 @@ window. This does not invoke a tool or widen immutable scope.
 Three identical successful reads with the same normalized arguments, actual result and
 revision trigger one recovery. Continued repetition fails clearly. Real pending own jobs
 enter the existing observation relay instead of spending inference on rapid polling.
-A prose ending or no-plan done gets one completion recovery, then incomplete status.
+A prose ending, or a no-plan done without a fresh substantive read and nonempty
+finish answer, gets one completion recovery, then incomplete status.
 Actual questions use ask_user; stored prose is not parsed into invented questions.
 
 A model supplies a bounded structured `goal_plan` on switch_phase before effects. The runner binds it to

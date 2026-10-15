@@ -48,6 +48,12 @@ public struct PhaseRanking: Sendable {
         }
     }
 
+    /// The same literal manifest references used by ranking, never inferred intent.
+    func explicitlyNamedOperationIDs(for phase: ToolPhase, text: String) -> [String] {
+        let lower = text.lowercased()
+        return candidates(for: phase).filter { lower.contains($0.toolName) || lower.contains($0.id) }.map(\.id)
+    }
+
     public func domainTools(for phase: ToolPhase, request: RoutingRequest,
                             limit: Int = PhaseRouter.maximumDomainTools) -> [ManifestTool] {
         let rows = candidates(for: phase)
@@ -60,7 +66,7 @@ public struct PhaseRanking: Sendable {
             for id in candidates where ids.contains(id) && !ranked.contains(id) { ranked.append(id) }
         }
         add(rows.map(\.id).filter { request.requestedOperationIDs.contains($0) })
-        add(rows.filter { text.contains($0.toolName) || text.contains($0.id) }.map(\.id))
+        add(explicitlyNamedOperationIDs(for: phase, text: text))
         var hinted = words.sorted().flatMap { ToolPhase.hints[$0] ?? [] }
         if !words.isDisjoint(with: ToolPhase.colourWords) { hinted.append("layer.style.set") }
         add(hinted)
