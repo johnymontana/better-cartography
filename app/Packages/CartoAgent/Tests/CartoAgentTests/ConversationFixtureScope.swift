@@ -8,6 +8,7 @@ import Testing
 /// A runner's terminal event is not ownership of its SQLite file: the task, a
 /// reopened store or a native session can still retain the connection afterwards.
 struct ConversationFixtureLifetime: TestTrait, SuiteTrait, TestScoping {
+    var isRecursive: Bool { true }
     func scopeProvider(for test: Test, testCase: Test.Case?) -> Self? { test.isSuite ? nil : self }
 
     func provideScope(for test: Test, testCase: Test.Case?,
