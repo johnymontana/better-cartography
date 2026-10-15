@@ -121,7 +121,7 @@ struct GenerationInputContextTests {
                 let tokens = try tokenizer.applyChatTemplate(messages: converted.messages, tools: converted.tools, additionalContext: nil)
                 #expect(tokens.count == estimate.tokens)
                 let encoded = try JSONEncoder().encode(counting)
-                var report: [String: JSONValue] = [
+                var report: [String: CartoAgent.JSONValue] = [
                     "goal": .string(goal), "input_tokens": .integer(Int64(estimate.tokens)), "headroom": .integer(Int64(3584 - estimate.tokens)),
                     "context": .integer(4096), "output_reserve": .integer(512), "method": .string(estimate.method.rawValue),
                     "scripted_sdk": .bool(true), "actual_model_forward": .bool(false), "production_default_budget_path": .bool(true),
