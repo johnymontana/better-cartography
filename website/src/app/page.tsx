@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { Signup } from '@/components/Signup';
+import { FeatureStories } from '@/components/FeatureStories';
 import styles from './page.module.css';
 export const metadata: Metadata = {alternates:{canonical:'/'}};
 const faq = [
@@ -19,6 +20,7 @@ export default function Home(){return <>
 ['03','Keep your work through revisions','A changed trail or updated boundary shouldn’t mean rebuilding a carefully composed map.','We’re designing Better Cartography to keep data and design connected: preview source changes, retain valid styling and label adjustments, and bring conflicts to your attention.']
 ].map(([n,t,a,b])=><article key={n}><span className={styles.number}>{n}</span><h3>{t}</h3><p>{a}</p><p>{b}</p></article>)}</section>
 <section className={styles.assistant}><div><p className="eyebrow">Collaborative local AI</p><h2>An assistant that<br/>works alongside you.</h2><p>Describe what you want to accomplish in ordinary language. The assistant is being built to inspect your project, propose a plan, carry out supported operations, and explain what changed.</p><p>Refine the request, step in with a manual edit, undo document changes, or stop the work. Your locked layers and deliberate adjustments remain part of the instructions.</p></div><figure><blockquote>“Prepare these trails and elevation data for a visitor map. Emphasize the main route and leave my title and legend alone.”</blockquote><figcaption>Illustrative workflow. Available tasks will expand as development progresses.</figcaption></figure><div className={styles.local}><h3>Local AI. Your Mac.</h3><p>AI processing is designed to run on your Mac, without sending your project to a cloud model. Finding online datasets and downloading models still require an internet connection. With the necessary resources downloaded, the goal is to let you keep working offline.</p></div></section>
+<FeatureStories/>
 <section className={styles.journal}><div><p className="eyebrow">Notes from the studio</p><h2>On the making<br/>of maps.</h2></div><a href="/blog/room-for-the-craft" className={styles.article}><span className="eyebrow">Studio notes · Our first chapter</span><h3>More room for the art of cartography.</h3><p>Why we’re bringing geographic data, deliberate design, and collaborative AI into one workspace.</p><span>Read the introduction ↗</span></a></section>
 <Signup/><section className={styles.faq}><p className="eyebrow">A few things you might be wondering</p><h2>Good questions.</h2>{faq.map(([q,a])=><details key={q}><summary>{q}</summary><p>{a}</p></details>)}</section>
 </>}

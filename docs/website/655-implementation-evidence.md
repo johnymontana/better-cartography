@@ -23,3 +23,9 @@ Base: `25c0d7e8a14665f10e7f7b4fd5aa21913c6d556a`.
 ## 2026-10-15 hero update
 
 Replaced the hero contour study with owner-approved application concept artwork. Added 560px and 1120px WebP sources, descriptive concept alt text, a live HTML development caption and uncropped mobile layout. Production build and TypeScript passed. Generated HTML references both responsive assets and the concept caption, and no longer references the old hero SVG. Image sizes: {'application-concept-1120.webp': 106910, 'application-concept-560.webp': 37676}. Browser screenshot/accessibility gates remain unverified.
+
+## 2026-10-15 workflow feature sections
+
+Added catalog acquisition, AI-assisted geoprocessing and detailed vector-editing concept stories, each with a high-detail AI-generated application mockup, benefits, a user/assistant conversation, and a live concept disclosure. Imagery is illustrative, not evidence of real geography or processing results.
+
+Production build (including TypeScript) passed. Parsed generated HTML inspection passed for three section anchors, three lazy-loaded images with alt text and responsive sources, all six asset references, concept caption and native disclosure controls. Initial raw string-count assertion failed because Next.js also serializes text in its hydration payload; corrected to inspect rendered HTML elements. Browser/VoiceOver/performance verification remains pending. 1600px images total 648,204 bytes; 800px variants total 222,940 bytes.
