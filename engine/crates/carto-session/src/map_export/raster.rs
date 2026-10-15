@@ -1,12 +1,12 @@
 use super::{
-    ExportLayout, ExportPublication, MapExportControl, MapExportFormat, MapExportJob,
+    ExportLayout, ExportPublication, MapExportControl, MapExportFormat, MapExportJob, SceneMemory,
     publication::StagedExport,
     timing::{Phase, Span, Timings},
 };
 use crate::{ExportProgress, RasterFormat, SessionError, terrain_render::TerrainRenderWorker};
 use carto_core::{
     LayerId,
-    display_list::{DisplayList, Group, ImageItem, Item},
+    display_list::{DisplayList, Group, ImageItem, Item, Path as ClipPath},
 };
 use carto_render::{
     PngWriter, RenderError, SampleDepth, Strip, has_alpha,
@@ -102,7 +102,7 @@ pub(super) struct ExportStrips {
     // Field order releases drawing buffers/providers before their leases.
     _working: TerrainMemoryReservation,
     _metadata: TerrainMemoryReservation,
-    _scene: TerrainMemoryReservation,
+    _scene: SceneMemory,
 }
 
 fn error(error: impl std::fmt::Display) -> RenderError {
@@ -254,6 +254,81 @@ impl ExportStrips {
         })
     }
 
+    /// Emit bounded terrain IR through the same SVG writer for a file or an
+    /// in-memory preview. Grid, gutter, clipping and work admission are shared.
+    pub(super) fn emit_svg_terrain(
+        &mut self,
+        group: &Group,
+        emit: &mut dyn FnMut(&Item) -> Result<(), RenderError>,
+        progress: &mut dyn FnMut(ExportProgress) -> bool,
+        done_rows: &mut u32,
+        total_rows: u32,
+        warnings: &mut Vec<String>,
+    ) -> Result<(), RenderError> {
+        let Some((_, terrain)) = self
+            .terrain
+            .iter_mut()
+            .find(|(id, _)| group.id.as_deref() == Some(&id.to_string()))
+        else {
+            return Ok(());
+        };
+        for y in (0..self.layout.height).step_by(TILE as usize) {
+            for x in (0..self.layout.width).step_by(TILE as usize) {
+                self.control.check_cancelled().map_err(error)?;
+                let width = TILE.min(self.layout.width - x);
+                let height = TILE.min(self.layout.height - y);
+                let left = x.saturating_sub(1);
+                let top = y.saturating_sub(1);
+                let right = (x + width + 1).min(self.layout.width);
+                let bottom = (y + height + 1).min(self.layout.height);
+                let grid = self
+                    .layout
+                    .grid(left, top, right - left, bottom - top)
+                    .map_err(error)?;
+                let rendered = self
+                    .work
+                    .render(terrain, &mut self.executor, grid)
+                    .map_err(error)?;
+                for reason in rendered.stats.fallback_reasons.as_slice() {
+                    if !warnings.contains(reason) && warnings.len() < 128 {
+                        warnings.push(reason.clone());
+                    }
+                }
+                let dest = self
+                    .layout
+                    .grid(x, y, width, height)
+                    .map_err(error)?
+                    .dest
+                    .map(|v| v as f32);
+                let mut clip = ClipPath::new();
+                clip.move_to([dest[0], dest[1]])
+                    .line_to([dest[0] + dest[2], dest[1]])
+                    .line_to([dest[0] + dest[2], dest[1] + dest[3]])
+                    .line_to([dest[0], dest[1] + dest[3]])
+                    .close();
+                emit(&Item::Group(Group {
+                    clip: Some(clip),
+                    items: vec![Item::Image(ImageItem {
+                        width: grid.width,
+                        height: grid.height,
+                        rgba: rendered.pixels,
+                        dest: grid.dest.map(|v| v as f32),
+                    })],
+                    ..Group::default()
+                }))?;
+            }
+            *done_rows += 1;
+            if !progress(ExportProgress {
+                done_rows: *done_rows,
+                total_rows,
+            }) {
+                self.control.cancel();
+            }
+            self.control.check_cancelled().map_err(error)?;
+        }
+        Ok(())
+    }
+
     pub fn hydrate(&mut self, x: u32, y: u32, width: u32, height: u32) -> Result<(), SessionError> {
         // One output-pixel gutter makes filtering independent of tile edges;
         // the raster surface itself clips to the disjoint requested rectangle.
@@ -362,9 +437,16 @@ impl MapExportJob {
         progress: &mut dyn FnMut(ExportProgress) -> bool,
     ) -> MapExportResult {
         let job = self.job.take();
+        let measurement = self.measurement.clone();
         let result = self.run_unrecorded(path, progress, job.as_ref());
         if let Some(job) = job {
-            record_outcome(job, &result);
+            let mut value = crate::capabilities::output_layout_value(&result.layout);
+            value["files"] = serde_json::json!(result.publication.files);
+            value["commit_state"] = serde_json::json!(result.publication.state);
+            value["timings"] = serde_json::json!(measurement.timings());
+            value["warnings"] = serde_json::json!(result.warnings);
+            value["terrain_color_bits"] = serde_json::json!(result.terrain_color_bits);
+            record_outcome_with_result(job, &result, Some(value));
         }
         result
     }
@@ -564,16 +646,24 @@ impl MapExportJob {
 }
 
 /// End `job` with the outcome of a map export (see [`MapExportJob::run`]).
+#[cfg(test)]
 pub(crate) fn record_outcome(job: crate::JobHandle, result: &MapExportResult) {
+    record_outcome_with_result(job, result, None)
+}
+pub(crate) fn record_outcome_with_result(
+    job: crate::JobHandle,
+    result: &MapExportResult,
+    value: Option<serde_json::Value>,
+) {
     let publication = &result.publication;
     let outputs = crate::jobs::published(&publication.files);
     let diagnostic = publication.diagnostic.clone();
     match publication.state {
         super::ExportCommitState::Committed => {
-            let _ = job.finish(Ok(()), outputs, None);
+            let _ = job.finish(Ok(()), outputs, value);
         }
         super::ExportCommitState::Uncommitted if result.cancelled => {
-            let _ = job.finish::<()>(Err(SessionError::Cancelled), Vec::new(), None);
+            let _ = job.finish::<()>(Err(SessionError::Cancelled), Vec::new(), value);
         }
         super::ExportCommitState::Uncommitted => {
             let _ = job.finish::<()>(
@@ -581,7 +671,7 @@ pub(crate) fn record_outcome(job: crate::JobHandle, result: &MapExportResult) {
                     diagnostic.unwrap_or_else(|| "the export was not committed".into()),
                 )),
                 Vec::new(),
-                None,
+                value,
             );
         }
         super::ExportCommitState::RecoveryRequired => job.finish_unknown(

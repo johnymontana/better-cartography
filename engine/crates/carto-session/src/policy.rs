@@ -655,10 +655,15 @@ fn decide(
     {
         return Decision::Allow;
     }
-    let destination = match reason_code {
-        "policy.file_overwrite" => first_of(row, arguments, ValueType::Path),
-        "policy.download" => first_of(row, arguments, ValueType::Url),
-        _ => None,
+    let destination = if row.effect == Effect::FileOverwrite {
+        // A network-reading output row still writes an explicitly authorized
+        // local destination. Its row/revision/arguments bind both authorities.
+        first_of(row, arguments, ValueType::Path)
+    } else {
+        match reason_code {
+            "policy.download" => first_of(row, arguments, ValueType::Url),
+            _ => None,
+        }
     };
     let summary = if binding.targets.is_empty() {
         format!("{}: {}", row.id, row.summary)

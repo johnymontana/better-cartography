@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SizeInput",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1
+        },
+        "dpi": {
+          "type": "number",
+          "format": "double",
+          "minimum": 0.0
+        },
+        "type": {
+          "type": "string",
+          "const": "pixels"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "width",
+        "height",
+        "dpi"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "width_mm": {
+          "type": "number",
+          "format": "double",
+          "minimum": 0.0
+        },
+        "height_mm": {
+          "type": "number",
+          "format": "double",
+          "minimum": 0.0
+        },
+        "dpi": {
+          "type": "number",
+          "format": "double",
+          "minimum": 0.0
+        },
+        "type": {
+          "type": "string",
+          "const": "page"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "width_mm",
+        "height_mm",
+        "dpi"
+      ]
+    }
+  ]
+}

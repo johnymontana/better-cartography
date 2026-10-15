@@ -25,6 +25,18 @@ const EXCLUDED: &[(&str, &str)] = &[
         "#331 trusted eval evidence reader verifies producer artifacts; never model-authored evidence or authority",
     ),
     (
+        "Session.prepare_agent_invocation",
+        "#506 controlled preparation of ordinary capabilities; no model authority",
+    ),
+    (
+        "Session.finish_output_preparation",
+        "#506 exact-source finish of off-lock ordinary output; no model authority",
+    ),
+    (
+        "Session.finish_extent_invocation",
+        "#506 exact-source finish of off-lock extent inspection; no model authority",
+    ),
+    (
         "Session.set_native_host_context_for_lifecycle",
         "#504 native UI selection bound to captured lifecycle, no model authority; ADR0013",
     ),
@@ -107,6 +119,30 @@ const EXCLUDED: &[(&str, &str)] = &[
     (
         "Session.validate_native_effect",
         "#44 final actual native mutation guard for issued incarnation/revision; ADR0013",
+    ),
+    (
+        "Session.prepare_invocation_for_document",
+        "immutable native target binding for prepared invocation; same operations, no grant",
+    ),
+    (
+        "Session.prepare_invocation",
+        "native prepared dispatcher; same policy and operation, immutable work off-lock",
+    ),
+    (
+        "Session.finish_preview_preparation",
+        "native exact-source finish of captured inspect work; no new model operation",
+    ),
+    (
+        "Session.finish_preview_invocation",
+        "native current-source/cancellation check and result transport; no authority grant",
+    ),
+    (
+        "Session.invoke_transport",
+        "host invocation transport retains native output through serialization; same operation and wire",
+    ),
+    (
+        "Session.invoke_transport_for_document",
+        "immutable native target binding plus retained output; no new model operation or grant",
     ),
     (
         "install_process_native_resources",

@@ -247,6 +247,59 @@ impl Outcome {
     }
 }
 
+/// Host transport ownership around the unchanged Outcome wire. Clones share
+/// both immutable payload and native output grant, never duplicate the payload.
+/// Raw Rust callers may explicitly take the Outcome; that transfers allocation
+/// responsibility to that caller. FFI keeps this wrapper through serialization.
+#[derive(Debug, Clone)]
+pub struct InvokeTransport {
+    outcome: std::sync::Arc<Outcome>,
+    native_output: Option<std::sync::Arc<carto_terrain::TerrainMemoryReservation>>,
+}
+impl PartialEq for InvokeTransport {
+    fn eq(&self, other: &Self) -> bool {
+        self.outcome == other.outcome
+    }
+}
+impl From<Outcome> for InvokeTransport {
+    fn from(outcome: Outcome) -> Self {
+        Self::from_parts(outcome, None)
+    }
+}
+impl InvokeTransport {
+    pub fn outcome(&self) -> &Outcome {
+        &self.outcome
+    }
+    pub fn to_json(&self) -> String {
+        self.outcome.to_json()
+    }
+    /// Explicit raw-caller handoff. A receiver retaining/serializing this raw
+    /// Outcome owns its transport allocations independently of the renderer.
+    pub fn into_outcome(self) -> Outcome {
+        self.into_parts().0
+    }
+    pub(crate) fn from_parts(
+        outcome: Outcome,
+        native_output: Option<std::sync::Arc<carto_terrain::TerrainMemoryReservation>>,
+    ) -> Self {
+        Self {
+            outcome: std::sync::Arc::new(outcome),
+            native_output,
+        }
+    }
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        Outcome,
+        Option<std::sync::Arc<carto_terrain::TerrainMemoryReservation>>,
+    ) {
+        (
+            std::sync::Arc::try_unwrap(self.outcome).unwrap_or_else(|outcome| (*outcome).clone()),
+            self.native_output,
+        )
+    }
+}
+
 // `Effect` is `Serialize` only in the manifest; an outcome read back (by a
 // test, a runner) needs it the other way too.
 impl<'de> Deserialize<'de> for Effect {
@@ -354,6 +407,16 @@ pub(crate) fn outcome_of_error(row: &Capability, arguments: &Value, e: SessionEr
     }
 }
 
+pub(crate) struct DispatchReady {
+    pub row: &'static Capability,
+    pub arguments: registry::Arguments,
+    pub handler: registry::Handler,
+}
+pub(crate) struct DispatchFailure {
+    pub outcome: Outcome,
+    pub arguments: Option<Box<registry::Arguments>>,
+}
+
 impl Session {
     /// Run one operation of the capability manifest by id (ADR 0012): the
     /// arguments are validated against the row's schema before anything
@@ -363,7 +426,28 @@ impl Session {
     /// ([`take_change_events`](Self::take_change_events)), not in the
     /// outcome.
     pub fn invoke(&mut self, request: InvokeRequest) -> Outcome {
-        self.dispatch(request, Registry::PRODUCTION).0
+        self.invoke_transport(request).into_outcome()
+    }
+
+    /// The host/FFI form of invoke, retaining native output through JSON
+    /// serialization. The operation, policy, source and wire are identical.
+    pub fn invoke_transport(&mut self, request: InvokeRequest) -> InvokeTransport {
+        self.dispatch_transport(request, Registry::PRODUCTION).0
+    }
+
+    pub fn invoke_transport_for_document(
+        &mut self,
+        document_id: &str,
+        request: InvokeRequest,
+    ) -> InvokeTransport {
+        if document_id != self.document_id().to_string() {
+            return Outcome::Denied {
+                reason_code: "host.document_closed_or_replaced".into(),
+                scope: request.operation_id,
+            }
+            .into();
+        }
+        self.invoke_transport(request)
     }
 
     /// Native caller binding. The engine holds its session lock across this
@@ -380,43 +464,120 @@ impl Session {
 
     /// [`invoke`](Self::invoke) through `registry`, also returning the
     /// arguments the handler read (for conformance).
+    #[cfg(test)]
     pub(crate) fn dispatch(
         &mut self,
         request: InvokeRequest,
         registry: Registry,
     ) -> (Outcome, Option<registry::Arguments>) {
-        let (row, mut arguments) = match resolve(&request, registry) {
+        let (transport, arguments) = self.dispatch_transport(request, registry);
+        (transport.into_outcome(), arguments)
+    }
+
+    pub(crate) fn prepare_dispatch(
+        &mut self,
+        request: &InvokeRequest,
+        registry: Registry,
+    ) -> Result<DispatchReady, DispatchFailure> {
+        let (row, mut arguments) = match resolve(request, registry) {
             Ok(resolved) => resolved,
-            Err(outcome) => return (outcome, None),
+            Err(outcome) => {
+                return Err(DispatchFailure {
+                    outcome,
+                    arguments: None,
+                });
+            }
         };
-        if let Err(refused) = self.guard_agent_scope_request(row, &request, arguments.values()) {
-            return (refused, Some(arguments));
+        if let Err(refused) = self.guard_agent_scope_request(row, request, arguments.values()) {
+            return Err(DispatchFailure {
+                outcome: refused,
+                arguments: Some(Box::new(arguments)),
+            });
         }
         if let Err(refused) = self.guard_agent_dispatch(row) {
-            return (refused, Some(arguments));
+            return Err(DispatchFailure {
+                outcome: refused,
+                arguments: Some(Box::new(arguments)),
+            });
         }
         let Some(handler) = registry::handler(row.id) else {
             let message = format!("{} is implemented but has no handler", row.id);
-            return (Outcome::Failed { message }, None);
+            return Err(DispatchFailure {
+                outcome: Outcome::Failed { message },
+                arguments: None,
+            });
         };
         arguments.set_idempotency_key(request.idempotency_key.clone());
         arguments.set_approval_id(request.approval_id.clone());
+        if let Err(outcome) = self.guard_agent_dispatch(row) {
+            return Err(DispatchFailure {
+                outcome,
+                arguments: Some(Box::new(arguments)),
+            });
+        }
         // #322 policy gate: the one call site.
-        if let Some(refused) = crate::policy::gate(self, row, &request, &arguments) {
-            return (refused, Some(arguments));
+        if let Some(refused) = crate::policy::gate(self, row, request, &arguments) {
+            return Err(DispatchFailure {
+                outcome: refused,
+                arguments: Some(Box::new(arguments)),
+            });
         }
         // Prerequisites that need no engine call; the others are reported
         // when the engine refuses.
         if row.prerequisites.contains(&Prerequisite::Database) && self.db.is_none() {
-            return (denied(row, Prerequisite::Database), Some(arguments));
+            return Err(DispatchFailure {
+                outcome: denied(row, Prerequisite::Database),
+                arguments: Some(Box::new(arguments)),
+            });
         }
         if let Err(e) = self.check_revision(request.expected_revision) {
-            return (
-                outcome_of_error(row, &request.arguments, e),
-                Some(arguments),
-            );
+            return Err(DispatchFailure {
+                outcome: outcome_of_error(row, &request.arguments, e),
+                arguments: Some(Box::new(arguments)),
+            });
         }
+        Ok(DispatchReady {
+            row,
+            arguments,
+            handler,
+        })
+    }
+
+    pub(crate) fn dispatch_transport(
+        &mut self,
+        request: InvokeRequest,
+        registry: Registry,
+    ) -> (InvokeTransport, Option<registry::Arguments>) {
+        let DispatchReady {
+            row,
+            arguments,
+            handler,
+        } = match self.prepare_dispatch(&request, registry) {
+            Ok(ready) => ready,
+            Err(failure) => return (failure.outcome.into(), failure.arguments.map(|args| *args)),
+        };
+        self.dispatch_ready_transport(
+            request,
+            DispatchReady {
+                row,
+                arguments,
+                handler,
+            },
+        )
+    }
+
+    pub(crate) fn dispatch_ready_transport(
+        &mut self,
+        request: InvokeRequest,
+        ready: DispatchReady,
+    ) -> (InvokeTransport, Option<registry::Arguments>) {
+        let DispatchReady {
+            row,
+            mut arguments,
+            handler,
+        } = ready;
         let before = self.revision();
+        let mut native_output = None;
         let outcome = match handler(self, &mut arguments) {
             Ok(Reply::Value { result, summary }) => {
                 let revision = self.revision();
@@ -431,6 +592,11 @@ impl Session {
                 }
             }
             Ok(Reply::Outcome(outcome)) => outcome,
+            Ok(Reply::Transport(transport)) => {
+                let (outcome, grant) = transport.into_parts();
+                native_output = grant;
+                outcome
+            }
             // A given argument the handler's type cannot hold is the
             // caller's error, reported where it is.
             Err(e) => match arguments.take_decode_problem() {
@@ -448,7 +614,10 @@ impl Session {
         {
             self.approvals.consume(id);
         }
-        (outcome, Some(arguments))
+        (
+            InvokeTransport::from_parts(outcome, native_output),
+            Some(arguments),
+        )
     }
 }
 

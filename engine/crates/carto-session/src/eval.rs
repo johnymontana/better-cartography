@@ -1466,10 +1466,10 @@ mod tests {
         let mut t = task(&sha);
         t.expected.assertions = vec![
             engine("layer.tree.lst", ""),
-            engine("render.svg.render", ""),
+            engine("agent.history.list", ""),
             engine("layer.opacity.set", ""),
         ];
-        t.preconditions = vec![engine("render.png.render", "")];
+        t.preconditions = vec![engine("model.catalog.list", "")];
         let report = validate_task(&t, dir.path());
         assert_eq!(
             codes(&report),
@@ -1484,9 +1484,9 @@ mod tests {
             ]
         );
         let m = |i: usize| report.problems[i].message.as_str();
-        assert!(m(0).contains("#506"), "{}", m(0));
+        assert!(m(0).contains("#502"), "{}", m(0));
         assert!(m(1).contains("carto capability list"), "{}", m(1));
-        assert!(m(2).contains("#506"), "{}", m(2));
+        assert!(m(2).contains("#324"), "{}", m(2));
         assert!(m(2).contains(LIST_IMPLEMENTED), "{}", m(2));
         assert!(m(3).contains("not an inspection"), "{}", m(3));
     }

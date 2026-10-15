@@ -276,6 +276,230 @@ fn many_symbols_refuse_in_the_separate_expansion_allowance() {
 }
 
 #[test]
+fn output_legacy_writers_refuse_actual_amplified_scene_before_publication() {
+    use crate::capabilities::conformance::invoke_approved;
+    use crate::{InvokeRequest, JobState, Outcome};
+    let mut style = strokes(32);
+    for layer in &mut style.rules[0].symbol.layers {
+        if let carto_core::SymbolLayer::Stroke(stroke) = layer {
+            stroke.smooth = 1;
+        }
+    }
+    let (mut session, _) = fixture(1, 1200, style);
+    assert!(
+        encoded_geometry(&session).0 * 64 + 1024 < ROW_ALLOWANCE,
+        "input rows fit; expansion is the independent refusal"
+    );
+    let before = session.project_json().unwrap();
+    let revision = session.revision();
+    let undo = session.undo_label().map(str::to_owned);
+    let dir = tempfile::tempdir().unwrap();
+    for (id, ext, mut args) in [
+        (
+            "export.raster.run",
+            "png",
+            serde_json::json!({"format":"png","page_width":160.,"page_height":100.,"dpi":300.}),
+        ),
+        (
+            "export.svg.run",
+            "svg",
+            serde_json::json!({"width":454,"height":284,"dpi":300.,"size_attribute_unit":"pt"}),
+        ),
+    ] {
+        let path = dir.path().join(format!("retained.{ext}"));
+        std::fs::write(&path, b"prior published output").unwrap();
+        args["path"] = serde_json::json!(path);
+        let outcome = invoke_approved(&mut session, InvokeRequest::new(id, args));
+        assert!(
+            matches!(&outcome,Outcome::Failed {message} if message.contains("admitted scene expansion budget")),
+            "{}",
+            outcome.to_json()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"prior published output");
+        assert_eq!(
+            session
+                .jobs()
+                .list()
+                .into_iter()
+                .find(|job| job.operation_id.as_deref() == Some(id))
+                .unwrap()
+                .state,
+            JobState::Failed
+        );
+        assert_eq!(session.project_json().unwrap(), before);
+        assert_eq!(session.revision(), revision);
+        assert_eq!(session.undo_label(), undo.as_deref());
+    }
+}
+
+#[test]
+fn output_legacy_svg_refuses_xml_amplification_through_the_existing_writer() {
+    use crate::capabilities::conformance::invoke_approved;
+    use crate::{InvokeRequest, Outcome};
+    let (mut session, _) = fixture(1, 5000, strokes(32));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("retained.svg");
+    std::fs::write(&path, b"prior SVG").unwrap();
+    let before = session.project_json().unwrap();
+    let outcome = invoke_approved(
+        &mut session,
+        InvokeRequest::new(
+            "export.svg.run",
+            serde_json::json!({"path":path,"width":512,"height":512,"size_attribute_unit":"pt"}),
+        ),
+    );
+    assert!(
+        matches!(&outcome,Outcome::Failed {message} if message.contains("SVG item/definition serialization")),
+        "{}",
+        outcome.to_json()
+    );
+    assert_eq!(std::fs::read(path).unwrap(), b"prior SVG");
+    assert_eq!(session.project_json().unwrap(), before);
+}
+
+#[test]
+fn output_legacy_svg_retains_small_workspace_until_actual_write_and_releases_on_failure() {
+    let (session, _) = fixture(1, 2, strokes(1));
+    let job = session
+        .prepare_svg_export(48, 32, &SvgExportOptions::default())
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("small.svg");
+    let budget = carto_terrain::TerrainMemoryBudget::new(8 << 20, u64::MAX).unwrap();
+    let control = budget.control();
+    let pressure = control.reserve_bytes(4 << 20).unwrap();
+    let mut steps = 0;
+    let (result, publication) = job.run_staged_admitted(
+        &path,
+        &mut |_| {
+            steps += 1;
+            assert!(budget.used_bytes() > pressure.bytes());
+            assert!(budget.used_bytes() < pressure.bytes() + (3 << 20));
+            true
+        },
+        None,
+        Some(&control),
+    );
+    result.unwrap();
+    assert_eq!(publication.unwrap().state, ExportCommitState::Committed);
+    assert_eq!(
+        steps, 2,
+        "workspace lives before and after actual SVG write"
+    );
+    assert!(std::fs::read_to_string(&path).unwrap().contains("<svg"));
+    assert_eq!(budget.used_bytes(), pressure.bytes());
+    drop(pressure);
+    assert_eq!(budget.used_bytes(), 0);
+
+    let prior = std::fs::read(&path).unwrap();
+    let small = carto_terrain::TerrainMemoryBudget::new(1 << 20, u64::MAX).unwrap();
+    let (result, publication) = job.run_staged_admitted(
+        &path,
+        &mut |_| panic!("no growth admitted"),
+        None,
+        Some(&small.control()),
+    );
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("memory budget exceeded")
+    );
+    assert!(publication.is_none());
+    assert_eq!(std::fs::read(&path).unwrap(), prior);
+    assert_eq!(small.used_bytes(), 0);
+
+    let (result, publication) =
+        job.run_staged_admitted(&path, &mut |_| false, None, Some(&control));
+    assert!(matches!(result, Err(SessionError::Cancelled)));
+    assert!(publication.is_none());
+    assert_eq!(std::fs::read(path).unwrap(), prior);
+    assert_eq!(budget.used_bytes(), 0, "cancelled XML owners released");
+}
+
+#[test]
+fn output_tiny_legacy_preview_admits_actual_ir_and_retains_only_live_owners_under_pressure() {
+    let (session, _) = fixture(1, 2, strokes(1));
+    let before = session.project_json().unwrap();
+    let jobs = session.jobs().list();
+    let options = MapExportOptions::from(crate::RasterExportOptions {
+        size: ExportSize::Pixels {
+            width: 32,
+            height: 32,
+            dpi: 72.,
+        },
+        ..Default::default()
+    });
+    let budget = carto_terrain::TerrainMemoryBudget::new(64 << 20, u64::MAX).unwrap();
+    let pressure = budget.control().reserve_bytes(16 << 20).unwrap();
+    let c = MapExportControl::from_terrain(budget.control());
+    let prepared = session
+        .capture_map_preview(options, &c)
+        .unwrap()
+        .prepare()
+        .unwrap();
+    assert!(budget.used_bytes() >= pressure.bytes() + (2 << 20));
+    assert!(
+        budget.used_bytes() < pressure.bytes() + (8 << 20),
+        "tiny IR never claims its full 64 MiB maximum"
+    );
+    let preview = session
+        .finish_map_preview(prepared)
+        .unwrap()
+        .render_preview()
+        .unwrap();
+    assert!(!preview.png().unwrap().is_empty());
+    assert_eq!(
+        budget.used_bytes(),
+        pressure.bytes() + (32 << 20),
+        "IR and working owners released; actual transport remains live"
+    );
+    drop(preview);
+    assert_eq!(budget.used_bytes(), pressure.bytes());
+    drop(pressure);
+    assert_eq!(budget.used_bytes(), 0);
+
+    let stopped = MapExportControl::from_terrain(budget.control());
+    let prepared = session
+        .capture_map_preview(options, &stopped)
+        .unwrap()
+        .prepare()
+        .unwrap();
+    assert!(budget.used_bytes() >= (2 << 20));
+    stopped.cancel();
+    assert!(matches!(
+        session.finish_map_preview(prepared),
+        Err(SessionError::Terrain(
+            carto_terrain::TerrainReadError::Cancelled
+        ))
+    ));
+    assert_eq!(
+        budget.used_bytes(),
+        0,
+        "cancelled prepared IR releases its grants"
+    );
+
+    let small = carto_terrain::TerrainMemoryBudget::new(1 << 20, u64::MAX).unwrap();
+    let c = MapExportControl::from_terrain(small.control());
+    let error = session
+        .capture_map_preview(options, &c)
+        .and_then(|capture| capture.prepare())
+        .err()
+        .expect("insufficient capture or preparation workspace is refused");
+    assert!(
+        error.to_string().contains("memory budget exceeded"),
+        "{error}"
+    );
+    assert_eq!(small.used_bytes(), 0);
+    assert_eq!(session.project_json().unwrap(), before);
+    assert_eq!(
+        session.jobs().list(),
+        jobs,
+        "preview pressure never makes a synthetic job"
+    );
+}
+
+#[test]
 fn symbol_count_and_cancelled_capture_remain_guarded() {
     let (session, _) = fixture(1, 2, strokes(33));
     refusal_preserves(&session, "at most 32 symbol layers", false);

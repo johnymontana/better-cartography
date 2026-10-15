@@ -293,6 +293,24 @@ impl Session {
         })
     }
 
+    pub(crate) fn capture_map_export_with_context_unrecorded(
+        &self,
+        mut options: MapExportOptions,
+        control: &MapExportControl,
+        context: &MapExportCoordinateContext,
+        mode: MapExportExtentMode,
+    ) -> Result<MapExportCapture, SessionError> {
+        options.extent = Some(self.validate_map_export_extent(context, mode, options.extent)?);
+        if mode == MapExportExtentMode::AllLayers && context.raster_bounds.is_none() {
+            return Err(reopen("All layer bounds have not been measured"));
+        }
+        let mut capture = self.capture_map_export_unrecorded(options, control)?;
+        if mode == MapExportExtentMode::AllLayers {
+            capture.bounds_context = Some(context.clone());
+        }
+        Ok(capture)
+    }
+
     pub fn capture_map_export_with_context(
         &self,
         mut options: MapExportOptions,

@@ -685,6 +685,9 @@ impl Session {
         self.active_native_document_effect = previous;
         match result {
             Ok(crate::capabilities::registry::Reply::Outcome(outcome)) => outcome,
+            Ok(crate::capabilities::registry::Reply::Transport(transport)) => {
+                transport.into_outcome()
+            }
             Ok(crate::capabilities::registry::Reply::Value { result, summary }) => {
                 Outcome::Success {
                     revision: self.revision(),

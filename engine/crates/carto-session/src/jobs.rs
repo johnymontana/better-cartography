@@ -210,6 +210,97 @@ pub struct JobEvent {
     pub job: JobRecord,
 }
 
+/// Bounded capability transport, distinct from the complete native event wire.
+/// When details are omitted, absent result/output/key fields are not evidence
+/// that the underlying record had none. Identity, state and progress counts stay
+/// exact; display strings may be clipped. Native observers keep full records.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct JobInspection {
+    pub record: JobRecord,
+    pub details_omitted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct JobObservation {
+    pub sequence: u64,
+    pub inspection: JobInspection,
+}
+
+/// Polling never installs or replaces a native observer. The cursor is scoped
+/// to this exact registry, and a gap requires a fresh job snapshot.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct JobObservationPage {
+    pub document_id: String,
+    pub registry_id: String,
+    pub events: Vec<JobObservation>,
+    pub next_sequence: u64,
+    pub latest_sequence: u64,
+    pub gap: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct JobInspectionPage {
+    pub document_id: String,
+    pub registry_id: String,
+    pub jobs: Vec<JobInspection>,
+    pub next_after_job_id: Option<String>,
+}
+
+pub(crate) const OBSERVATION_RECORDS: usize = 128;
+pub(crate) const INSPECTION_RECORD_BYTES: usize = 16 * 1024;
+
+/// Count serialization without allocating an unbounded intermediate JSON value.
+struct InspectionSize(usize);
+impl std::io::Write for InspectionSize {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(bytes.len());
+        if self.0 > INSPECTION_RECORD_BYTES {
+            return Err(std::io::Error::other(
+                "job detail exceeds capability budget",
+            ));
+        }
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl JobInspection {
+    pub(crate) fn capture(record: &JobRecord) -> Self {
+        if serde_json::to_writer(InspectionSize(0), record).is_ok() {
+            return Self {
+                record: record.clone(),
+                details_omitted: false,
+            };
+        }
+        fn clipped(text: &str, limit: usize) -> String {
+            text.chars().take(limit).collect()
+        }
+        Self {
+            record: JobRecord {
+                id: record.id.clone(),
+                kind: record.kind,
+                operation_id: record.operation_id.as_ref().map(|s| clipped(s, 128)),
+                idempotency_key: None,
+                label: clipped(&record.label, 512),
+                state: record.state,
+                cancel_requested: record.cancel_requested,
+                progress: record.progress.as_ref().map(|p| JobProgress {
+                    stage: clipped(&p.stage, 128),
+                    done: p.done,
+                    total: p.total,
+                }),
+                outputs: Vec::new(),
+                result: None,
+                diagnostic: record.diagnostic.as_ref().map(|s| clipped(s, 512)),
+                recovery_directory: None,
+            },
+            details_omitted: true,
+        }
+    }
+}
+
 /// What a caller asks of a new job.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JobRequest {
@@ -528,6 +619,8 @@ struct Table {
     // the actual handle Drop removes this exceptional retention.
     physically_retained_terminal: VecDeque<(u64, JobId)>,
     sequence: u64,
+    observations: VecDeque<JobObservation>,
+    observations_dropped_through: u64,
     /// Mirrored terrain renders by (layer, request id).
     terrain: HashMap<(LayerId, String), JobId>,
     observer: Option<Arc<dyn JobObserver>>,
@@ -562,15 +655,38 @@ struct PreparedRegistration {
 struct PreparedJobEvent {
     sequence: u64,
     targets: [Option<(Arc<dyn JobObserver>, JobEvent)>; 2],
+    observation: JobObservation,
 }
 
 impl Table {
+    /// Evictions, allocations and caller-sized copies happen before final Stop
+    /// admission. An abandoned preparation may expire old polling history, but
+    /// never publishes an event for a job that did not start.
+    fn prepare_observation_slot(&mut self) {
+        if self.observations.len() >= OBSERVATION_RECORDS
+            && let Some(old) = self.observations.pop_front()
+        {
+            self.observations_dropped_through = old.sequence;
+        }
+        self.observations.reserve(1);
+    }
+
+    fn retain_observation(&mut self, observation: JobObservation) {
+        self.prepare_observation_slot();
+        self.observations.push_back(observation);
+    }
+
     /// Queue the event of `id`'s current record.
     fn emit(&mut self, id: &JobId) {
         let Some(entry) = self.jobs.get(id) else {
             return;
         };
         self.sequence += 1;
+        let observation = JobObservation {
+            sequence: self.sequence,
+            inspection: JobInspection::capture(&entry.record),
+        };
+        self.retain_observation(observation);
         // A job's events go to the journal it started in, never to two.
         let retired = self.retired.iter().position(|(_, ids)| ids.contains(id));
         let journal = match retired {
@@ -582,7 +698,12 @@ impl Table {
         }
         let event = JobEvent {
             sequence: self.sequence,
-            job: entry.record.clone(),
+            job: self
+                .jobs
+                .get(id)
+                .expect("the emitting job remains registered")
+                .record
+                .clone(),
         };
         if let Some(index) = retired
             && event.job.state.is_terminal()
@@ -748,6 +869,11 @@ impl Table {
     fn prepare_job_event(&mut self, record: JobRecord) -> PreparedJobEvent {
         debug_assert!(!record.state.is_terminal());
         let sequence = self.sequence + 1;
+        let observation = JobObservation {
+            sequence,
+            inspection: JobInspection::capture(&record),
+        };
+        self.prepare_observation_slot();
         let journal = self
             .retired
             .iter()
@@ -767,11 +893,13 @@ impl Table {
         PreparedJobEvent {
             sequence,
             targets: [observer, journal],
+            observation,
         }
     }
 
     fn publish_job_event(&mut self, event: PreparedJobEvent) {
         self.sequence = event.sequence;
+        self.observations.push_back(event.observation);
         for target in event.targets.into_iter().flatten() {
             self.outbox.push_back(target);
         }
@@ -872,6 +1000,106 @@ impl Default for JobRegistry {
 impl JobRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn registry_id(&self) -> &str {
+        &self.shared.registry_id
+    }
+
+    pub(crate) fn inspection_page(
+        &self,
+        document_id: String,
+        job_id: Option<&str>,
+        after_job_id: Option<&str>,
+        limit: usize,
+    ) -> Result<JobInspectionPage, SessionError> {
+        if !(1..=32).contains(&limit) {
+            return Err(SessionError::Other(
+                "job inspection limit must be 1..32".into(),
+            ));
+        }
+        let capacity = limit + 1;
+        let (mut selected, own, journal) = {
+            let table = self.shared.lock();
+            let own: HashSet<_> = table.jobs.keys().cloned().collect();
+            let mut selected = std::collections::BTreeMap::new();
+            // Borrow native records, then capture only the bounded candidates.
+            // Never clone full result/output payloads merely to sort or page.
+            for entry in table.jobs.values() {
+                let record = &entry.record;
+                if job_id.is_some_and(|wanted| record.id.as_str() != wanted)
+                    || after_job_id.is_some_and(|after| record.id.as_str() <= after)
+                    || (selected.len() >= capacity
+                        && selected
+                            .last_key_value()
+                            .is_some_and(|(last, _)| &record.id > last))
+                {
+                    continue;
+                }
+                selected.insert(record.id.clone(), JobInspection::capture(record));
+                if selected.len() > capacity {
+                    selected.pop_last();
+                }
+            }
+            (selected, own, table.journal.clone())
+        };
+        // Journal refresh takes no registry lock. Its projection borrows cached
+        // records before clipping, preserving foreign inspection without cloning
+        // full payloads. Own records win; repeated foreign UUIDs use the newest
+        // journal, as exact native record lookup does.
+        if let Some(journal) = journal {
+            selected.extend(journal.inspection_page(&own, job_id, after_job_id, capacity));
+        }
+        if let Some(id) = job_id
+            && selected.is_empty()
+        {
+            return Err(SessionError::JobNotFound(id.into()));
+        }
+        // A key cursor survives progress updates and terminal/live reordering.
+        // New jobs sort by their UUID; pages are current reads, not one frozen
+        // registry snapshot. Native list/CLI registration ordering is unchanged.
+        let more = selected.len() > limit;
+        let jobs: Vec<_> = selected.into_values().take(limit).collect();
+        let next_after_job_id = if more {
+            jobs.last()
+                .map(|inspection| inspection.record.id.to_string())
+        } else {
+            None
+        };
+        Ok(JobInspectionPage {
+            document_id,
+            registry_id: self.registry_id().into(),
+            jobs,
+            next_after_job_id,
+        })
+    }
+
+    pub(crate) fn observation_page(
+        &self,
+        document_id: String,
+        after_sequence: u64,
+        limit: usize,
+    ) -> JobObservationPage {
+        let table = self.shared.lock();
+        let mut matching = table
+            .observations
+            .iter()
+            .filter(|e| e.sequence > after_sequence);
+        let events: Vec<_> = matching.by_ref().take(limit).cloned().collect();
+        let more = matching.next().is_some();
+        let next_sequence = if more {
+            events.last().map_or(after_sequence, |e| e.sequence)
+        } else {
+            table.sequence
+        };
+        JobObservationPage {
+            document_id,
+            registry_id: self.registry_id().into(),
+            events,
+            next_sequence,
+            latest_sequence: table.sequence,
+            gap: after_sequence < table.observations_dropped_through,
+        }
     }
 
     /// Register a job: `queued`, or the existing job of the same
@@ -1739,6 +1967,8 @@ impl JobRegistry {
         let mut generator = schemars::generate::SchemaSettings::draft2020_12().into_generator();
         let record = generator.subschema_for::<JobRecord>();
         generator.subschema_for::<JobEvent>();
+        generator.subschema_for::<JobInspectionPage>();
+        generator.subschema_for::<JobObservationPage>();
         generator.subschema_for::<JournalHeader>();
         let mut defs = serde_json::Map::new();
         for (name, schema) in generator.take_definitions(true) {
@@ -2293,6 +2523,10 @@ impl JobHandle {
                     sequence: table.sequence,
                     job: entry.record.clone(),
                 };
+                table.retain_observation(JobObservation {
+                    sequence: event.sequence,
+                    inspection: JobInspection::capture(&event.job),
+                });
                 if let Some(observer) = &self.original_observer {
                     table.outbox.push_back((observer.clone(), event.clone()));
                 }

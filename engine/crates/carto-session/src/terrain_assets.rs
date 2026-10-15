@@ -662,6 +662,7 @@ pub struct TerrainSourceCheck {
     document: carto_core::terrain::TerrainDocument,
     store: TerrainAssetStore,
     capture: Option<VerificationCapture>,
+    url_resolver: Option<Arc<carto_data::terrain::TerrainUrlResolver>>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TerrainSourceVerification {
@@ -696,6 +697,7 @@ impl crate::Session {
             }),
             document,
             store: self.terrain_assets.clone(),
+            url_resolver: None,
         })
     }
     /// Hash and reopen layer `id`'s exact recorded local inputs, as one
@@ -804,6 +806,15 @@ pub(crate) struct PreparedTerrainSources {
     _root: Arc<tempfile::TempDir>,
 }
 impl TerrainSourceCheck {
+    /// Source authority for this worker only; never serialized as document state.
+    pub fn with_url_resolver(
+        mut self,
+        resolver: Arc<carto_data::terrain::TerrainUrlResolver>,
+    ) -> Self {
+        self.url_resolver = Some(resolver);
+        self
+    }
+
     pub(crate) fn new(
         document: carto_core::terrain::TerrainDocument,
         store: TerrainAssetStore,
@@ -812,6 +823,7 @@ impl TerrainSourceCheck {
             document,
             store,
             capture: None,
+            url_resolver: None,
         }
     }
     pub(crate) fn prepare(
@@ -832,7 +844,7 @@ impl TerrainSourceCheck {
         let root = store.root()?;
         let resolver = TerrainResolver {
             package_dir: Some(root.path().to_path_buf()),
-            ..Default::default()
+            url_resolver: self.url_resolver.clone(),
         };
         let processing = self
             .document

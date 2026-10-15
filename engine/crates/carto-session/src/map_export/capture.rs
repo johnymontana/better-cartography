@@ -13,9 +13,43 @@ use carto_core::{
 use carto_data::{DatabaseReadCapture, DatabaseReadSnapshot};
 use carto_render::{
     SceneOptions,
+    export_admission::ExportSceneAdmission,
     scene::{build_export_scene, map_scale_denominator},
 };
 use carto_terrain::{TerrainMemoryReservation, TerrainReadControl};
+use std::sync::Arc;
+
+/// Own the existing 32 MiB scene allowance's twofold workspace until its IR
+/// drops. Native Final exports keep their fixed grant; legacy callers back
+/// only admitted growth, through the same shared counter and hard ceiling.
+pub(crate) struct SceneMemory {
+    _fixed: Option<TerrainMemoryReservation>,
+    _retained: Option<Arc<ExportSceneAdmission>>,
+}
+impl SceneMemory {
+    pub(crate) fn new(
+        control: &TerrainReadControl,
+        incremental: bool,
+    ) -> Result<(Self, Arc<ExportSceneAdmission>), SessionError> {
+        let fixed = if incremental {
+            None
+        } else {
+            Some(control.reserve_bytes(64 << 20)?)
+        };
+        let admission = Arc::new(if incremental {
+            ExportSceneAdmission::with_retained_memory(control.clone(), 32 << 20)?
+        } else {
+            ExportSceneAdmission::new(control.clone(), 32 << 20)
+        });
+        Ok((
+            Self {
+                _fixed: fixed,
+                _retained: incremental.then(|| admission.clone()),
+            },
+            admission,
+        ))
+    }
+}
 
 pub struct MapExportCapture {
     agent: Option<crate::publication::AgentExportBinding>,
@@ -30,6 +64,7 @@ pub struct MapExportCapture {
     layout: ExportLayout,
     scene: SceneOptions,
     terrain: Vec<(LayerId, TerrainRenderCapture)>,
+    legacy_preview_sources: bool,
     control: TerrainReadControl,
     cancellation: MapExportControl,
     metadata: TerrainMemoryReservation,
@@ -38,12 +73,34 @@ pub struct MapExportCapture {
     pub(super) job: Option<JobHandle>,
 }
 
+/// The same exact source proof used by file exports, retained through a
+/// preview's worker and final outcome publication. Its extra model copy owns
+/// an additional metadata grant rather than borrowing the capture's lifetime.
+pub(crate) struct MapPreviewSource {
+    proof: Project,
+    instance: u64,
+    alive: TerrainReadGuard,
+    data: Option<DataVersion>,
+    _metadata: TerrainMemoryReservation,
+}
+impl MapPreviewSource {
+    pub(crate) fn register(
+        &self,
+        control: &TerrainReadControl,
+    ) -> Result<crate::terrain::TerrainReadLease, SessionError> {
+        self.alive.register(control)
+    }
+    pub(crate) fn check(&self, session: &Session) -> Result<(), SessionError> {
+        session.check_map_export_source(&self.proof, self.instance, &self.alive, self.data)
+    }
+}
+
 pub struct PreparedMapExport {
     capture: MapExportCapture,
     terrain: Vec<(LayerId, PreparedTerrainRenderCandidate)>,
     pub(super) scene: DisplayList,
     // Reserved before query/IR construction. Kept until the immutable IR drops.
-    pub(super) scene_memory: TerrainMemoryReservation,
+    pub(super) scene_memory: SceneMemory,
 }
 
 pub struct MapExportJob {
@@ -56,7 +113,7 @@ pub struct MapExportJob {
     pub(super) crs: carto_core::Crs,
     pub(super) measurement: MapExportControl,
     pub(super) _metadata: TerrainMemoryReservation,
-    pub(super) _scene_memory: TerrainMemoryReservation,
+    pub(super) _scene_memory: SceneMemory,
     pub(super) job: Option<JobHandle>,
 }
 
@@ -91,6 +148,21 @@ pub(super) fn model_bytes(project: &Project) -> Result<u64, SessionError> {
 }
 
 impl Session {
+    pub(crate) fn map_output_source(
+        &self,
+        control: &MapExportControl,
+    ) -> Result<MapPreviewSource, SessionError> {
+        Ok(MapPreviewSource {
+            proof: self.project.clone(),
+            instance: self.terrain_instance(),
+            alive: self.terrain_read_guard()?,
+            data: data(self),
+            _metadata: control
+                .terrain()
+                .reserve_bytes(model_bytes(&self.project)?)?,
+        })
+    }
+
     /// Short durable capture, usable for read-only documents. No history or
     /// gesture/compare state is changed. Native reads and SQL run in prepare().
     pub fn capture_map_export(
@@ -135,7 +207,27 @@ impl Session {
         }
     }
 
-    fn capture_map_export_unrecorded(
+    pub(crate) fn capture_map_export_attached(
+        &self,
+        options: MapExportOptions,
+        cancellation: &MapExportControl,
+        context: &super::MapExportCoordinateContext,
+        mode: super::MapExportExtentMode,
+        handle: JobHandle,
+        binding: Option<crate::publication::AgentExportBinding>,
+    ) -> Result<MapExportCapture, SessionError> {
+        match self.capture_map_export_with_context_unrecorded(options, cancellation, context, mode)
+        {
+            Ok(mut capture) => {
+                capture.job = Some(handle);
+                capture.agent = binding;
+                Ok(capture)
+            }
+            Err(error) => handle.finish(Err(error), Vec::new(), None),
+        }
+    }
+
+    pub(super) fn capture_map_export_unrecorded(
         &self,
         options: MapExportOptions,
         cancellation: &MapExportControl,
@@ -231,6 +323,7 @@ impl Session {
             layout,
             scene: self.export_scene_options(),
             terrain,
+            legacy_preview_sources: false,
             control: control.clone(),
             cancellation: cancellation.clone(),
             metadata,
@@ -255,6 +348,23 @@ impl Session {
         }
     }
 
+    fn check_map_export_source(
+        &self,
+        proof: &Project,
+        instance: u64,
+        alive: &TerrainReadGuard,
+        captured_data: Option<DataVersion>,
+    ) -> Result<(), SessionError> {
+        alive.check()?;
+        if self.terrain_instance() != instance
+            || self.project != *proof
+            || data(self) != captured_data
+        {
+            return Err(changed());
+        }
+        Ok(())
+    }
+
     fn publish_map_export(
         &self,
         candidate: PreparedMapExport,
@@ -269,13 +379,12 @@ impl Session {
         {
             return Err(SessionError::Cancelled);
         }
-        candidate.capture.alive.check()?;
-        if self.terrain_instance() != candidate.capture.instance
-            || self.project != candidate.capture.proof
-            || data(self) != candidate.capture.data
-        {
-            return Err(changed());
-        }
+        self.check_map_export_source(
+            &candidate.capture.proof,
+            candidate.capture.instance,
+            &candidate.capture.alive,
+            candidate.capture.data,
+        )?;
         // Read-transaction validation already ran off-lock after the last SQL;
         // the connection is private and performs no further queries here.
         let mut terrain = Vec::new();
@@ -303,6 +412,32 @@ impl Session {
 }
 
 impl MapExportCapture {
+    pub(super) fn for_preview(mut self) -> Self {
+        self.legacy_preview_sources = self.terrain.is_empty();
+        self
+    }
+    pub(crate) fn with_url_resolver(
+        mut self,
+        resolver: std::sync::Arc<carto_data::terrain::TerrainUrlResolver>,
+    ) -> Self {
+        self.terrain = self
+            .terrain
+            .into_iter()
+            .map(|(id, capture)| (id, capture.with_url_resolver(resolver.clone())))
+            .collect();
+        self
+    }
+    pub(crate) fn preview_source(&self) -> Result<MapPreviewSource, SessionError> {
+        let metadata = self.control.reserve_bytes(model_bytes(&self.proof)?)?;
+        Ok(MapPreviewSource {
+            proof: self.proof.clone(),
+            instance: self.instance,
+            alive: self.alive.clone(),
+            data: self.data,
+            _metadata: metadata,
+        })
+    }
+
     /// The export's job.
     pub fn job_id(&self) -> Option<&JobId> {
         self.job.as_ref().map(JobHandle::id)
@@ -358,6 +493,12 @@ impl MapExportCapture {
             .as_ref()
             .map(|_| self.cancellation.register())
             .transpose()?;
+        let legacy_resources = if self.legacy_preview_sources {
+            Some(SceneMemory::new(&self.control, true)?)
+        } else {
+            None
+        };
+        let mut source_warnings = Vec::new();
         // The snapshot's guard is armed before its first statement and lives
         // until `drop(database)` below: terrain masks, the overlay and style
         // queries of the scene build and validation all run under it (#532).
@@ -365,7 +506,24 @@ impl MapExportCapture {
             .database
             .take()
             .map(|database| {
-                database.prepare_cancellable(&self.control, "map-export-snapshot-cancel")
+                if let Some((_, admission)) = &legacy_resources {
+                    database.prepare_cancellable_with(
+                        &self.control,
+                        "map-preview-snapshot-cancel",
+                        |db| {
+                            source_warnings = carto_render::scene::prepare_legacy_export_sources(
+                                db,
+                                &self.project,
+                                &self.layout.viewport(),
+                                admission,
+                            )
+                            .map_err(|error| carto_data::DataError::Other(error.to_string()))?;
+                            Ok(())
+                        },
+                    )
+                } else {
+                    database.prepare_cancellable(&self.control, "map-export-snapshot-cancel")
+                }
             })
             .transpose()?;
         if let Some(database) = &mut database {
@@ -386,20 +544,35 @@ impl MapExportCapture {
         drop(terrain_span);
         // One bounded retained IR, independent of output DPI/tile count. Scene
         // admission validates the geometry/result bound before constructing it.
-        let scene_memory = self.control.reserve_bytes(64 << 20)?;
-        let admission =
-            std::sync::Arc::new(carto_render::export_admission::ExportSceneAdmission::new(
-                self.control.clone(),
-                32 << 20,
-            ));
+        let (scene_memory, admission) = match legacy_resources {
+            Some(resources) => resources,
+            None => SceneMemory::new(&self.control, false)?,
+        };
         let scene_span = self.cancellation.phase(Phase::SceneBuild);
-        let scene = build_export_scene(
-            db,
-            &self.project,
-            &self.layout.viewport(),
-            self.scene.clone(),
-            admission,
-        )?;
+        let mut scene = if self.legacy_preview_sources
+            && let Some(db) = db
+        {
+            carto_render::scene::build_legacy_export_scene(
+                db,
+                &self.project,
+                &self.layout.viewport(),
+                self.scene.clone(),
+                admission,
+            )?
+        } else {
+            build_export_scene(
+                db,
+                &self.project,
+                &self.layout.viewport(),
+                self.scene.clone(),
+                admission,
+            )?
+        };
+        for warning in source_warnings {
+            if !scene.warnings.contains(&warning) {
+                scene.warnings.push(warning);
+            }
+        }
         drop(scene_span);
         if let Some(snapshot) = &database {
             snapshot.validate()?;
@@ -422,6 +595,18 @@ impl MapExportCapture {
 }
 
 impl PreparedMapExport {
+    pub(crate) fn abort(mut self, error: SessionError) {
+        let job = self.capture.job.take();
+        let timing = self.capture.cancellation.timings();
+        drop(self);
+        if let Some(job) = job {
+            let _ = job.finish::<()>(
+                Err(error),
+                Vec::new(),
+                Some(serde_json::json!({"timings":timing})),
+            );
+        }
+    }
     /// The export's job.
     pub fn job_id(&self) -> Option<&JobId> {
         self.capture.job_id()

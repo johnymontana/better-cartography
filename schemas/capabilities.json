@@ -3008,8 +3008,7 @@
         "schema": "project.schema.json#/$defs/Bbox"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#506"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -3047,19 +3046,98 @@
       }
     },
     {
-      "id": "export.job.cancel",
+      "id": "export.extent_remote.check",
       "version": 1,
       "domain": "export",
-      "kind": "action",
-      "summary": "Cancel an export in flight; the writer reports an uncommitted or recovery outcome and leaves no partial file published.",
-      "arguments": [],
+      "kind": "inspect",
+      "summary": "Resolve export bounds with explicit network authorization; all-layer bounds may inspect remote or unrestricted GDAL sources even when filenames are local.",
+      "arguments": [
+        {
+          "name": "extent_mode",
+          "type": "enum",
+          "values": [
+            "current_view",
+            "all_layers",
+            "custom"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Which extent to export; the current view by default."
+        },
+        {
+          "name": "extent",
+          "type": "json",
+          "schema": "project.schema.json#/$defs/Bbox",
+          "unit": "map_units",
+          "required": false,
+          "doc": "The custom extent; widened to the page, never cropped."
+        }
+      ],
       "result": {
-        "type": "object",
-        "shape": "Nothing; success or an error."
+        "type": "json",
+        "schema": "project.schema.json#/$defs/Bbox"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#506"
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "network"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#506",
+      "tests": [
+        "output_remote_requires_distinct_approval_and_uses_shared_path"
+      ],
+      "bindings": {
+        "session": [
+          "Session.invoke"
+        ],
+        "ffi": [
+          "Engine.invoke"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "export.job.cancel",
+      "version": 2,
+      "domain": "export",
+      "kind": "action",
+      "summary": "Request cancellation of an exact job through the shared registry; acknowledgement is separate from physical completion and never rewinds published files.",
+      "arguments": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The captured document identity."
+        },
+        {
+          "name": "registry_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The exact captured registry identity from job.registry.list."
+        },
+        {
+          "name": "job_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The export job identity."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
       },
       "effect": "settings_change",
       "prerequisites": [
@@ -3068,7 +3146,10 @@
       "cancellable": false,
       "undoable": false,
       "owner": "#506",
-      "tests": [],
+      "tests": [
+        "job_registry_cancel_is_identity_bound_and_retains_physical_lifetime",
+        "job_registry_adapters_consume_their_complete_arguments"
+      ],
       "bindings": {
         "session": [],
         "ffi": [
@@ -3089,8 +3170,8 @@
       "arguments": [
         {
           "name": "size",
-          "type": "object",
-          "shape": "pixels {width, height, dpi} or page {width_mm, height_mm, dpi}",
+          "type": "json",
+          "schema": "output.schema.json",
           "unit": "none",
           "required": true,
           "doc": "The export size."
@@ -3109,15 +3190,17 @@
         "shape": "MapExportLayout: width, height, pixel sizes in map units, extent."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#506"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
       "owner": "#506",
-      "tests": [],
+      "tests": [
+        "output_adapter_parameters_match_established_writers",
+        "output_terrain_settings_match_final_export_artifacts_and_georeferencing"
+      ],
       "bindings": {
         "session": [],
         "ffi": [
@@ -3134,7 +3217,7 @@
       "version": 1,
       "domain": "export",
       "kind": "job",
-      "summary": "Export the map to PNG, GeoTIFF (8 or 16 bits) or JPEG, streaming relief in bounded tiles; refuses requests over the memory limits.",
+      "summary": "Export PNG/GeoTIFF/JPEG from local-safe sources; generic GDAL or remote sources require export.raster_remote.run with explicit network authorization. Uses shared jobs and memory/work limits.",
       "arguments": [
         {
           "name": "path",
@@ -3263,8 +3346,7 @@
         "shape": "The files written and the export's commit state."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#506"
+        "state": "implemented"
       },
       "effect": "file_overwrite",
       "prerequisites": [
@@ -3275,6 +3357,11 @@
       "undoable": false,
       "owner": "#506",
       "tests": [
+        "output_adapter_parameters_match_established_writers",
+        "output_terrain_settings_match_final_export_artifacts_and_georeferencing",
+        "output_stop_at_capture_prepare_and_before_publication_preserves_old_files",
+        "output_actual_strip_progress_stop_settles_once_and_retry_never_writes",
+        "output_legacy_writers_refuse_actual_amplified_scene_before_publication",
         "raster_export_through_the_engine",
         "impossible_raster_exports_are_refused",
         "rasters_render_and_nodata_is_transparent"
@@ -3314,11 +3401,174 @@
       }
     },
     {
+      "id": "export.raster_remote.run",
+      "version": 1,
+      "domain": "export",
+      "kind": "job",
+      "summary": "Network-capable PNG/JPEG/GeoTIFF output with explicit network and destination authorization; generic GDAL may follow external dependencies even when filenames are local. May read remote linked map/terrain sources and writes the approved output and companions through the same shared job path.",
+      "arguments": [
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "The output file; a world file and .prj may be written next to it."
+        },
+        {
+          "name": "format",
+          "type": "enum",
+          "values": [
+            "png",
+            "tiff",
+            "jpeg"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "Output format."
+        },
+        {
+          "name": "width",
+          "type": "integer",
+          "unit": "pixels",
+          "required": false,
+          "doc": "Image width (with height), instead of a page size."
+        },
+        {
+          "name": "height",
+          "type": "integer",
+          "unit": "pixels",
+          "required": false,
+          "doc": "Image height."
+        },
+        {
+          "name": "page_width",
+          "type": "number",
+          "unit": "millimetres",
+          "required": false,
+          "doc": "Page width (with page_height and dpi)."
+        },
+        {
+          "name": "page_height",
+          "type": "number",
+          "unit": "millimetres",
+          "required": false,
+          "doc": "Page height."
+        },
+        {
+          "name": "dpi",
+          "type": "number",
+          "unit": "dpi",
+          "required": false,
+          "doc": "Resolution; 72 by default."
+        },
+        {
+          "name": "extent_mode",
+          "type": "enum",
+          "values": [
+            "current_view",
+            "all_layers",
+            "custom"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Which extent to export; the current view by default."
+        },
+        {
+          "name": "extent",
+          "type": "json",
+          "schema": "project.schema.json#/$defs/Bbox",
+          "unit": "map_units",
+          "required": false,
+          "doc": "The custom extent; widened to the page, never cropped."
+        },
+        {
+          "name": "terrain_layer",
+          "type": "layer_id",
+          "unit": "none",
+          "required": false,
+          "doc": "Export only this terrain layer as colour relief at opacity 1."
+        },
+        {
+          "name": "transparent",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "PNG/TIFF: transparent paper."
+        },
+        {
+          "name": "world_file",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "PNG/TIFF: also write a world file and .prj."
+        },
+        {
+          "name": "compression",
+          "type": "enum",
+          "values": [
+            "lzw",
+            "deflate",
+            "none"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "TIFF compression."
+        },
+        {
+          "name": "bits",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "TIFF bits per sample: 8 or 16."
+        },
+        {
+          "name": "quality",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "JPEG quality, 1 to 100."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "The files written and the export's commit state."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_write",
+        "network"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#506",
+      "tests": [
+        "output_remote_requires_distinct_approval_and_uses_shared_path",
+        "output_vector_tiles_require_network_authority_and_preserve_cached_compatibility",
+        "output_stop_during_tile_cache_preparation_retains_owner_and_starts_no_later_fetch"
+      ],
+      "bindings": {
+        "session": [
+          "Session.invoke"
+        ],
+        "ffi": [
+          "Engine.invoke"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "export.svg.run",
       "version": 1,
       "domain": "export",
       "kind": "job",
-      "summary": "Export the map to an SVG file: one group per layer, feature ids, real or outlined text, images embedded or linked.",
+      "summary": "Export SVG from local-safe sources with editable layers/text and embedded/linked images; generic GDAL or remote sources require export.svg_remote.run with explicit network authorization.",
       "arguments": [
         {
           "name": "path",
@@ -3435,8 +3685,7 @@
         "shape": "The files written and the export's commit state."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#506"
+        "state": "implemented"
       },
       "effect": "file_overwrite",
       "prerequisites": [
@@ -3447,7 +3696,9 @@
       "undoable": false,
       "owner": "#506",
       "tests": [
-        "export_svg_writes_the_view_to_a_file"
+        "output_adapter_parameters_match_established_writers",
+        "output_terrain_settings_match_final_export_artifacts_and_georeferencing",
+        "output_legacy_svg_refuses_xml_amplification_through_the_existing_writer"
       ],
       "bindings": {
         "session": [
@@ -3485,6 +3736,156 @@
       }
     },
     {
+      "id": "export.svg_remote.run",
+      "version": 1,
+      "domain": "export",
+      "kind": "job",
+      "summary": "Network-capable SVG output with explicit network and destination authorization; generic GDAL may follow external dependencies even when filenames are local. May read remote linked map/terrain sources and writes the approved SVG and companions through the same shared job path.",
+      "arguments": [
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "The output file; linked images are written next to it."
+        },
+        {
+          "name": "width",
+          "type": "integer",
+          "unit": "points",
+          "required": false,
+          "doc": "Page width in scene points, whatever size_attribute_unit says."
+        },
+        {
+          "name": "height",
+          "type": "integer",
+          "unit": "points",
+          "required": false,
+          "doc": "Page height in scene points."
+        },
+        {
+          "name": "page_width",
+          "type": "number",
+          "unit": "millimetres",
+          "required": false,
+          "doc": "Physical page width (with page_height)."
+        },
+        {
+          "name": "page_height",
+          "type": "number",
+          "unit": "millimetres",
+          "required": false,
+          "doc": "Physical page height."
+        },
+        {
+          "name": "dpi",
+          "type": "number",
+          "unit": "dpi",
+          "required": false,
+          "doc": "Resolution of embedded relief."
+        },
+        {
+          "name": "extent_mode",
+          "type": "enum",
+          "values": [
+            "current_view",
+            "all_layers",
+            "custom"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Which extent to export; the current view by default."
+        },
+        {
+          "name": "extent",
+          "type": "json",
+          "schema": "project.schema.json#/$defs/Bbox",
+          "unit": "map_units",
+          "required": false,
+          "doc": "The custom extent; widened to the page, never cropped."
+        },
+        {
+          "name": "terrain_layer",
+          "type": "layer_id",
+          "unit": "none",
+          "required": false,
+          "doc": "Export only this terrain layer as colour relief at opacity 1."
+        },
+        {
+          "name": "precision",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Coordinate decimals, 0 to 6; 2 by default."
+        },
+        {
+          "name": "size_attribute_unit",
+          "type": "enum",
+          "values": [
+            "px",
+            "pt",
+            "mm"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "The unit the file's width and height attributes are written in (px by default); it never changes the meaning of width or height, which are points, nor the viewBox."
+        },
+        {
+          "name": "illustrator",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Illustrator profile: ids named after layers and features."
+        },
+        {
+          "name": "link_images",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Write images as PNG files next to the SVG."
+        },
+        {
+          "name": "outline_text",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Write text as glyph outlines."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "The files written and the export's commit state."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_write",
+        "network"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#506",
+      "tests": [
+        "output_remote_requires_distinct_approval_and_uses_shared_path",
+        "output_vector_tiles_require_network_authority_and_preserve_cached_compatibility"
+      ],
+      "bindings": {
+        "session": [
+          "Session.invoke"
+        ],
+        "ffi": [
+          "Engine.invoke"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "export.terrain.check",
       "version": 1,
       "domain": "export",
@@ -3495,8 +3896,7 @@
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#506"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -3528,14 +3928,21 @@
       "domain": "export",
       "kind": "inspect",
       "summary": "Opt-in, bounded phase timings of an export, including partial spans after a failure.",
-      "arguments": [],
+      "arguments": [
+        {
+          "name": "job_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The actual export job; null timings for legacy writers or unfinished work."
+        }
+      ],
       "result": {
         "type": "object",
         "shape": "A timing report JSON object, or null."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#506"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
@@ -3543,7 +3950,7 @@
       "undoable": false,
       "owner": "#506",
       "tests": [
-        "export_reporting_preserves_actual_output_and_records_one_shared_job"
+        "output_terrain_settings_match_final_export_artifacts_and_georeferencing"
       ],
       "bindings": {
         "session": [],
@@ -4472,142 +4879,191 @@
     },
     {
       "id": "job.registry.cancel",
-      "version": 1,
+      "version": 2,
       "domain": "job",
       "kind": "action",
-      "summary": "Request cancellation of a job: acknowledged at once (a queued job is cancelled, a running one cancelling), teardown reported by a later terminal event; a terrain render is cancelled through its controller. Cancel stays in the process that runs the job: a job of another process (the app's, another carto's; #538) is refused with its pid, so cancel it where it runs; once that job finished, cancel is false.",
+      "summary": "Request cancellation in the exact originating document and registry; true acknowledges a request, not physical teardown. Queued jobs cancel, running jobs become cancelling and terrain renders route through their controller. A live foreign-process job is truthfully refused (#683); an already terminal job returns false. Cancellation never rewinds a published file effect.",
       "arguments": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact document_id returned by job.registry.list."
+        },
+        {
+          "name": "registry_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact originating registry_id returned by job.registry.list; replacement is refused, never retargeted."
+        },
         {
           "name": "job_id",
           "type": "string",
           "unit": "none",
           "required": true,
-          "doc": "The job."
+          "doc": "Exact job id in that document registry or journal."
         }
       ],
       "result": {
         "type": "boolean"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#43"
+        "state": "implemented"
       },
       "effect": "settings_change",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
-      "owner": "#43",
+      "owner": "#506",
       "tests": [
-        "cancel_is_acknowledged_before_teardown_and_leaves_no_file_or_late_event",
-        "map_export_cancel_before_prepare_ends_cancelled_without_outputs",
-        "map_export_cancelled_through_the_registry_at_row_one_publishes_nothing",
-        "cancel_job_is_acknowledged_while_the_engine_lock_is_held",
-        "engine_job_observer_sees_export_lifecycle_and_cancel_job_acknowledges",
-        "job_commands_list_and_cancel_a_running_export",
-        "cancel_of_another_processs_job_is_refused_live_and_already_finished_terminal",
-        "engine_job_list_includes_journaled_jobs_of_another_engine"
+        "job_registry_cancel_is_identity_bound_and_retains_physical_lifetime",
+        "job_registry_adapters_consume_their_complete_arguments"
       ],
       "bindings": {
         "session": [
+          "Session.invoke",
           "Session.cancel_job"
         ],
         "ffi": [
+          "Engine.invoke",
           "Engine.cancel_job"
         ],
         "cli": [
-          "job cancel"
+          "job cancel",
+          "capability invoke"
         ],
         "native": []
       }
     },
     {
       "id": "job.registry.list",
-      "version": 1,
+      "version": 2,
       "domain": "job",
       "kind": "inspect",
-      "summary": "The session's jobs (exports, prepared imports, canvas terrain renders): live ones in registration order, then the finished ones in the order they ended (the last 64 exports and imports and, separately, the last 64 terrain renders), each with its state, counted progress, outputs and outcome; always an array of records (one record with job_id). Then all processes' jobs of this document through the job journal (#538: other carto processes, the app; at most 64 of their finished jobs); a gone process's unfinished jobs read unknown_effect.",
+      "summary": "Bounded pages of this document's current registry and journaled jobs, ordered by job UUID. Returns document/registry identity tokens, records with exact state/progress counts, explicit omitted-detail flags and next_after_job_id. Pages are current reads, not one frozen snapshot; native/CLI registration ordering is unchanged.",
       "arguments": [
         {
           "name": "job_id",
           "type": "string",
           "unit": "none",
           "required": false,
-          "doc": "One job instead of all of them: the result is then a one-element array holding that job's record (Session.job_record), and an unknown id is a job-not-found error."
+          "doc": "One exact job instead of a page; unknown ids are refused."
+        },
+        {
+          "name": "after_job_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Continue after this job UUID from the preceding page; incompatible with job_id."
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "1 to 32 records, default 16. Full record details are capped at 16 KiB each; details_omitted means keys, outputs, result and recovery details may be absent and display strings clipped, not that those original values were empty."
         }
       ],
       "result": {
         "type": "json",
-        "schema": "jobs.schema.json"
+        "schema": "jobs.schema.json#/$defs/JobInspectionPage"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#43"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
-      "owner": "#43",
+      "owner": "#506",
       "tests": [
-        "raster_export_job_reports_queued_running_completed_with_outputs",
-        "terrain_render_statuses_are_mirrored_as_jobs_and_cancel_routes_to_the_controller",
-        "terrain_churn_never_evicts_a_keyed_export_record",
-        "job_commands_list_and_cancel_a_running_export",
-        "another_session_lists_a_live_job_of_this_process_as_running_then_completed",
-        "a_gone_process_journal_reads_live_records_as_unknown_effect",
-        "a_truncated_last_line_is_ignored",
-        "a_keyed_export_of_another_session_is_existing_and_starts_nothing",
-        "events_export_prints_job_lines_and_job_list_sees_other_processes",
-        "engine_job_list_includes_journaled_jobs_of_another_engine"
+        "job_registry_pages_preserve_records_and_bound_details",
+        "job_registry_adapters_consume_their_complete_arguments"
       ],
       "bindings": {
         "session": [
+          "Session.invoke",
           "Session.job_list",
           "Session.job_record"
         ],
         "ffi": [
+          "Engine.invoke",
           "Engine.job_list",
           "Engine.job_record"
         ],
         "cli": [
-          "job list"
+          "job list",
+          "capability invoke"
         ],
         "native": []
       }
     },
     {
       "id": "job.registry.observe",
-      "version": 1,
+      "version": 2,
       "domain": "job",
       "kind": "inspect",
-      "summary": "Hear every job change as a full record with a monotonic sequence number (carto --events export prints them). Terrain render jobs change when the session reconciles the controller's statuses.",
-      "arguments": [],
+      "summary": "Poll a bounded page of this exact registry's monotonic events without replacing native observers. The last 128 events are retained, with at most 16 KiB of record detail per event. gap=true requires reconciliation through job.registry.list. Foreign-process jobs are inspected through list; their independent sequence numbers are not mixed into this cursor. Terrain status is reconciled before polling.",
+      "arguments": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact document_id returned by job.registry.list."
+        },
+        {
+          "name": "registry_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact originating registry_id; replacement is refused."
+        },
+        {
+          "name": "after_sequence",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Exclusive registry event cursor, default 0; a cursor ahead of this registry is refused. Continue with next_sequence."
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "1 to 32 events, default 8. Native callback subscription remains separate and unchanged."
+        }
+      ],
       "result": {
         "type": "json",
-        "schema": "jobs.schema.json#/$defs/JobEvent"
+        "schema": "jobs.schema.json#/$defs/JobObservationPage"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#43"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
-      "owner": "#43",
+      "owner": "#506",
       "tests": [
-        "fake_observer_receives_events_in_sequence_order",
-        "job_observer_survives_session_replacement",
-        "export_prints_job_events_with_events_flag"
+        "job_registry_polling_preserves_native_observer_and_reports_gaps",
+        "job_registry_adapters_consume_their_complete_arguments"
       ],
       "bindings": {
         "session": [
+          "Session.invoke",
           "Session.set_job_observer"
         ],
         "ffi": [
+          "Engine.invoke",
           "Engine.set_job_observer"
         ],
-        "cli": [],
+        "cli": [
+          "capability invoke"
+        ],
         "native": []
       }
     },
@@ -6422,17 +6878,19 @@
       "arguments": [
         {
           "name": "width",
-          "type": "integer",
+          "type": "json",
+          "schema": "render-preview.schema.json#/$defs/PreviewSide",
           "unit": "pixels",
           "required": true,
-          "doc": "Image width."
+          "doc": "Requested preview width, 1 to 1024 pixels; use export for larger output."
         },
         {
           "name": "height",
-          "type": "integer",
+          "type": "json",
+          "schema": "render-preview.schema.json#/$defs/PreviewSide",
           "unit": "pixels",
           "required": true,
-          "doc": "Image height."
+          "doc": "Requested preview height, 1 to 1024 pixels."
         },
         {
           "name": "extent",
@@ -6447,15 +6905,14 @@
           "type": "boolean",
           "unit": "none",
           "required": false,
-          "doc": "Draw with Skia's Metal backend, as the canvas does."
+          "doc": "Draw with Skia's Metal backend when this build includes offscreen rendering; an unavailable backend never falls back to CPU."
         }
       ],
       "result": {
         "type": "bytes"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#506"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -6465,6 +6922,9 @@
       "undoable": false,
       "owner": "#506",
       "tests": [
+        "render_preview_adapters_match_shared_ir_without_mutation",
+        "render_preview_bounds_and_closed_options_are_field_errors",
+        "terrain_gpu_preview_uses_actual_final_ir_and_releases_completed_owners",
         "render_png_is_the_png_export",
         "rasters_render_and_nodata_is_transparent",
         "natural_earth_on_another_datum_renders_like_wgs84"
@@ -6473,13 +6933,86 @@
         "session": [
           "Session.render_png",
           "Session.prepare_render_png",
+          "Session.capture_map_preview",
+          "Session.finish_map_preview",
           "Session.render_png_gpu"
         ],
         "ffi": [
-          "Engine.render_png"
+          "Engine.render_png",
+          "Engine.render_map_png"
         ],
         "cli": [
           "render"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "render.png_remote.render",
+      "version": 1,
+      "domain": "render",
+      "kind": "inspect",
+      "summary": "Render a bounded PNG preview with explicit network authorization; may read remote linked or unrestricted GDAL raster sources, changes no document and writes no files.",
+      "arguments": [
+        {
+          "name": "width",
+          "type": "json",
+          "schema": "render-preview.schema.json#/$defs/PreviewSide",
+          "unit": "pixels",
+          "required": true,
+          "doc": "Requested preview width, 1 to 1024 pixels; use export for larger output."
+        },
+        {
+          "name": "height",
+          "type": "json",
+          "schema": "render-preview.schema.json#/$defs/PreviewSide",
+          "unit": "pixels",
+          "required": true,
+          "doc": "Requested preview height, 1 to 1024 pixels."
+        },
+        {
+          "name": "extent",
+          "type": "json",
+          "schema": "project.schema.json#/$defs/Bbox",
+          "unit": "map_units",
+          "required": false,
+          "doc": "Render this extent instead of the view, widened to the aspect ratio."
+        },
+        {
+          "name": "gpu",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Draw with Skia's Metal backend when this build includes offscreen rendering; an unavailable backend never falls back to CPU."
+        }
+      ],
+      "result": {
+        "type": "bytes"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "network"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#506",
+      "tests": [
+        "render_remote_preview_requires_its_own_network_approval",
+        "output_vector_tiles_require_network_authority_and_preserve_cached_compatibility"
+      ],
+      "bindings": {
+        "session": [
+          "Session.invoke"
+        ],
+        "ffi": [
+          "Engine.invoke"
+        ],
+        "cli": [
+          "capability invoke"
         ],
         "native": []
       }
@@ -6493,17 +7026,19 @@
       "arguments": [
         {
           "name": "width",
-          "type": "integer",
+          "type": "json",
+          "schema": "render-preview.schema.json#/$defs/PreviewSide",
           "unit": "points",
           "required": true,
-          "doc": "Page width."
+          "doc": "Requested page width, 1 to 1024 points; use export for larger output."
         },
         {
           "name": "height",
-          "type": "integer",
+          "type": "json",
+          "schema": "render-preview.schema.json#/$defs/PreviewSide",
           "unit": "points",
           "required": true,
-          "doc": "Page height."
+          "doc": "Requested page height, 1 to 1024 points."
         },
         {
           "name": "extent",
@@ -6515,8 +7050,8 @@
         },
         {
           "name": "options",
-          "type": "object",
-          "shape": "precision, unit, illustrator, outline_text",
+          "type": "json",
+          "schema": "render-preview.schema.json#/$defs/PreviewSvgOptions",
           "unit": "none",
           "required": false,
           "doc": "SVG writer options."
@@ -6526,8 +7061,7 @@
         "type": "string"
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#506"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -6537,19 +7071,94 @@
       "undoable": false,
       "owner": "#506",
       "tests": [
+        "render_preview_adapters_match_shared_ir_without_mutation",
+        "render_preview_bounds_and_closed_options_are_field_errors",
         "svg_render_and_export_through_the_engine"
       ],
       "bindings": {
         "session": [
-          "Session.render_svg"
+          "Session.render_svg",
+          "Session.capture_map_preview",
+          "Session.finish_map_preview"
         ],
         "ffi": [
-          "Engine.render_svg"
+          "Engine.render_svg",
+          "Engine.render_map_svg"
         ],
         "cli": [],
         "native": [
           "MapDocument"
         ]
+      }
+    },
+    {
+      "id": "render.svg_remote.render",
+      "version": 1,
+      "domain": "render",
+      "kind": "inspect",
+      "summary": "Render a bounded embedded SVG preview with explicit network authorization; may read remote linked or unrestricted GDAL raster sources, changes no document and writes no files.",
+      "arguments": [
+        {
+          "name": "width",
+          "type": "json",
+          "schema": "render-preview.schema.json#/$defs/PreviewSide",
+          "unit": "points",
+          "required": true,
+          "doc": "Requested page width, 1 to 1024 points; use export for larger output."
+        },
+        {
+          "name": "height",
+          "type": "json",
+          "schema": "render-preview.schema.json#/$defs/PreviewSide",
+          "unit": "points",
+          "required": true,
+          "doc": "Requested page height, 1 to 1024 points."
+        },
+        {
+          "name": "extent",
+          "type": "json",
+          "schema": "project.schema.json#/$defs/Bbox",
+          "unit": "map_units",
+          "required": false,
+          "doc": "Render this extent instead of the view."
+        },
+        {
+          "name": "options",
+          "type": "json",
+          "schema": "render-preview.schema.json#/$defs/PreviewSvgOptions",
+          "unit": "none",
+          "required": false,
+          "doc": "SVG writer options."
+        }
+      ],
+      "result": {
+        "type": "string"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "network"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#506",
+      "tests": [
+        "render_remote_preview_requires_its_own_network_approval"
+      ],
+      "bindings": {
+        "session": [
+          "Session.invoke"
+        ],
+        "ffi": [
+          "Engine.invoke"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": []
       }
     },
     {
@@ -6566,8 +7175,7 @@
         }
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#506"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
@@ -6577,6 +7185,7 @@
       "undoable": false,
       "owner": "#506",
       "tests": [
+        "render_preview_warnings_are_actual_shared_scene_warnings",
         "export_extent_and_warnings",
         "style_sql_warnings_carry_duckdbs_message",
         "style_sql_warnings_carry_duckdbs_message_through_the_engine"

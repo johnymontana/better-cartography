@@ -5,6 +5,8 @@
 //! concatenates the row files, and refuses an id listed twice.
 
 use super::registry::Handler;
+pub(crate) use meta::prepare_registry_target;
+pub(crate) use render::{RenderInput, complete_render_output, prepare_render_input};
 
 mod agent;
 mod changeset;
@@ -12,10 +14,13 @@ mod data;
 mod document;
 mod eval;
 mod host;
+mod jobs;
 mod label;
 mod layer;
 mod meta;
+pub(crate) mod output;
 mod policy;
+mod render;
 #[cfg(test)]
 mod shared_tests;
 mod style;
@@ -28,7 +33,10 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     eval::HANDLERS,
     layer::HANDLERS,
     meta::HANDLERS,
+    jobs::HANDLERS,
+    output::HANDLERS,
     policy::HANDLERS,
+    render::HANDLERS,
     host::HANDLERS,
     agent::HANDLERS,
     changeset::HANDLERS,

@@ -101,6 +101,7 @@ pub struct TerrainRenderCapture {
     quality: TerrainQuality,
     control: TerrainReadControl,
     metadata: TerrainMemoryReservation,
+    url_resolver: Option<std::sync::Arc<carto_data::terrain::TerrainUrlResolver>>,
 }
 
 /// Prepared sources, masks and exact operation selections awaiting a short
@@ -306,6 +307,7 @@ impl Session {
             quality,
             control: control.clone(),
             metadata,
+            url_resolver: None,
         })
     }
 
@@ -398,6 +400,17 @@ impl Session {
 }
 
 impl TerrainRenderCapture {
+    /// Retain the caller's source authority through worker preparation. Native
+    /// explicit source workflows keep their resolver; local capabilities install
+    /// a rejecting URL resolver here before preparation.
+    pub fn with_url_resolver(
+        mut self,
+        resolver: std::sync::Arc<carto_data::terrain::TerrainUrlResolver>,
+    ) -> Self {
+        self.url_resolver = Some(resolver);
+        self
+    }
+
     fn check(&self) -> Result<()> {
         self.control.check_cancelled()?;
         self.proof.alive.check().map_err(session_error)
@@ -464,9 +477,12 @@ impl TerrainRenderCapture {
         let lease = self.proof.alive.register(control).map_err(session_error)?;
         database_for(database, self.proof.data)?;
         let _scratch = control.reserve_bytes(self.metadata.bytes())?;
-        let sources = TerrainSourceCheck::new(self.proof.effective.clone(), self.store.clone())
-            .prepare(control)
-            .map_err(session_error)?;
+        let mut source_check =
+            TerrainSourceCheck::new(self.proof.effective.clone(), self.store.clone());
+        if let Some(resolver) = &self.url_resolver {
+            source_check = source_check.with_url_resolver(resolver.clone());
+        }
+        let sources = source_check.prepare(control).map_err(session_error)?;
         let scale = self
             .proof
             .effective

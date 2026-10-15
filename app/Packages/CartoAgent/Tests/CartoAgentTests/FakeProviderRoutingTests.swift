@@ -117,7 +117,7 @@ struct FakeProviderRoutingTests {
                                         phase: .output, text: "export a PNG")
         let text = try #require(Self.outputs(result).first).text
         #expect(text.contains("operation: export.raster.run"))
-        #expect(text.contains("availability: pending-adapter (#506)"))
+        #expect(text.contains("availability: implemented"))
         #expect(text.contains("- format: enum, required, one of png | tiff | jpeg"))
         #expect(text.contains("- dpi: number, unit dpi, optional"))
         let inspect = try #require(bridge.router.controlTools.compactMap { $0 as? InspectTool }.first)
@@ -143,13 +143,21 @@ struct FakeProviderRoutingTests {
     }
 
     @Test func aPhaseSwitchRoutesTheNextTurn() async throws {
-        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let engine = Engine()
+        let directory = try TemporaryDirectory()
+        let path = directory.url.appendingPathComponent("unapproved.png").path
+        let arguments = JSONValue.object(["path": .string(path), "format": .string("png")]).jsonText
+        let bridge = try ToolBridge(invoker: engine, runID: UUID())
         _ = try await Self.run([("switch_phase", #"{"phase": "output", "reason": "export a PNG"}"#)], bridge: bridge,
                                phase: .documentData, text: "reproject, then export a PNG")
         let next = try #require(bridge.controls.takePhaseSwitch())
-        let result = try await Self.run([("export_raster_run", #"{"path": "/tmp/x.png", "format": "png"}"#)], bridge: bridge,
+        let result = try await Self.run([("export_raster_run", arguments)], bridge: bridge,
                                         phase: next.phase, text: next.reason)
         let output = try #require(Self.outputs(result).first)
-        #expect(output.text.hasPrefix("outcome: unavailable\noperation: export.raster.run\nstate: pending-adapter\nowner: #506"))
+        #expect(output.text.hasPrefix("outcome: needs_approval\noperation: export.raster.run\napproval_id: "))
+        #expect(output.text.contains("effect: file_overwrite\nscope: export.raster.run"))
+        #expect(engine.jobList().isEmpty && engine.revision() == 0)
+        #expect(FileManager.default.fileExists(atPath: directory.url.path))
+        #expect(!FileManager.default.fileExists(atPath: path))
     }
 }

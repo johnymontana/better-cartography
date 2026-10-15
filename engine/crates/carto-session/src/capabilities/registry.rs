@@ -55,6 +55,8 @@ pub enum Reply {
     /// An outcome other than success, as is (`needs_input`, `job_started`,
     /// a dispatched row's outcome).
     Outcome(Outcome),
+    /// Same wire with retained native output ownership through host serialization.
+    Transport(crate::InvokeTransport),
 }
 
 impl Reply {
@@ -63,6 +65,15 @@ impl Reply {
             result: result.into(),
             summary: summary.into(),
         }
+    }
+}
+
+pub(crate) fn decode_outcome(arguments: &mut Arguments, error: SessionError) -> Outcome {
+    match arguments.take_decode_problem() {
+        Some(problem) => Outcome::validation(vec![problem]),
+        None => Outcome::Failed {
+            message: error.to_string(),
+        },
     }
 }
 
@@ -369,6 +380,12 @@ fn schema_file(file: &str) -> Option<Value> {
         }
         "changeset.schema.json" => {
             return serde_json::from_str(&super::changeset_schema_file_contents()).ok();
+        }
+        "output.schema.json" => {
+            return serde_json::from_str(&super::adapters::output::schema_file_contents()).ok();
+        }
+        "render-preview.schema.json" => {
+            return serde_json::from_str(&crate::map_export::preview_schema_file_contents()).ok();
         }
         "style-patch.schema.json" => {
             return serde_json::from_str(&crate::style_patch::schema_file_contents()).ok();

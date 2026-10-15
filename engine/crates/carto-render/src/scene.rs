@@ -268,6 +268,153 @@ pub fn build_export_scene(
     options: SceneOptions,
     admission: Arc<ExportSceneAdmission>,
 ) -> Result<DisplayList, RenderError> {
+    build_admitted_scene(db, project, vp, options, admission, false)
+}
+
+/// The established M1 scene/label equations, including cached vector tiles,
+/// with the same row and expansion admission as immutable Final output.
+/// The caller must prepare authorized missing tiles with
+/// [`prepare_legacy_export_sources`] before starting its read transaction;
+/// this builder only reads the resulting cache. Native defaults are unchanged.
+pub fn build_legacy_export_scene(
+    db: &Database,
+    project: &Project,
+    vp: &Viewport,
+    options: SceneOptions,
+    admission: Arc<ExportSceneAdmission>,
+) -> Result<DisplayList, RenderError> {
+    build_admitted_scene(Some(db), project, vp, options, admission, true)
+}
+
+/// Populate the existing derived MVT cache before a read snapshot begins.
+/// Call only with the caller's source authority; no project geometry is edited.
+/// Scene construction then reads that cache without ending its transaction.
+pub fn prepare_legacy_export_sources(
+    db: &Database,
+    project: &Project,
+    vp: &Viewport,
+    admission: &ExportSceneAdmission,
+) -> Result<Vec<String>, RenderError> {
+    let mut warnings = Vec::new();
+    for layer in drawn_layers(project, vp) {
+        admission.check()?;
+        if let LayerKind::Vector {
+            source:
+                VectorSource::Tiles {
+                    url,
+                    table,
+                    min_zoom,
+                    max_zoom,
+                    ..
+                },
+            ..
+        } = &layer.kind
+        {
+            let tiles = vector_tile_selection(project, vp, *min_zoom, *max_zoom);
+            if !tiles.is_empty() {
+                prepare_vector_tile_cache(
+                    db,
+                    &layer.name,
+                    url,
+                    table,
+                    &tiles,
+                    &mut warnings,
+                    Some(admission),
+                )?;
+            }
+        }
+    }
+    admission.check()?;
+    Ok(warnings)
+}
+
+fn vector_tile_selection(
+    project: &Project,
+    vp: &Viewport,
+    min_zoom: u8,
+    max_zoom: u8,
+) -> Vec<carto_data::tiles::TileCoord> {
+    use carto_data::tiles::{MERCATOR_WIDTH, TileCoord, tile_zoom, tiles_for_window};
+    let target_crs = project.crs.to_auth_string();
+    let width = vp.extent.width() / f64::from(vp.width_px.max(1));
+    let centre = [
+        (vp.extent.min_x + vp.extent.max_x) / 2.,
+        (vp.extent.min_y + vp.extent.max_y) / 2.,
+    ];
+    let mapped = carto_data::transform_points(
+        &[centre, [centre[0] + width, centre[1]]],
+        &target_crs,
+        "EPSG:3857",
+    );
+    let metres = match (mapped[0], mapped[1]) {
+        (Some(a), Some(b)) => (b[0] - a[0]).hypot(b[1] - a[1]),
+        _ => MERCATOR_WIDTH / 512.,
+    };
+    let z = tile_zoom(metres, min_zoom, max_zoom);
+    let window = carto_data::layer_window(query_rect(&vp.extent), "EPSG:3857", &target_crs)
+        .unwrap_or_else(|| TileCoord { z: 0, x: 0, y: 0 }.bounds());
+    tiles_for_window(window, z, min_zoom)
+}
+
+fn prepare_vector_tile_cache(
+    db: &Database,
+    name: &str,
+    url: &carto_core::TileUrl,
+    table: &str,
+    tiles: &[carto_data::tiles::TileCoord],
+    warnings: &mut Vec<String>,
+    admission: Option<&ExportSceneAdmission>,
+) -> Result<(), RenderError> {
+    use carto_data::tiles::{PmtilesFetcher, TileFetcher, XyzFetcher};
+    let fetcher: Result<Box<dyn TileFetcher>, _> = match url {
+        carto_core::TileUrl::Xyz(template) => {
+            XyzFetcher::new(template).map(|f| Box::new(f) as Box<dyn TileFetcher>)
+        }
+        carto_core::TileUrl::Pmtiles(path) => {
+            PmtilesFetcher::new(path).map(|f| Box::new(f) as Box<dyn TileFetcher>)
+        }
+    };
+    struct ControlledFetcher<'a> {
+        fetcher: Box<dyn TileFetcher>,
+        admission: Option<&'a ExportSceneAdmission>,
+    }
+    impl TileFetcher for ControlledFetcher<'_> {
+        fn fetch(&self, z: u8, x: u32, y: u32) -> Result<Option<Vec<u8>>, carto_data::DataError> {
+            let check = || {
+                self.admission
+                    .map(|a| {
+                        a.check()
+                            .map_err(|e| carto_data::DataError::Other(e.to_string()))
+                    })
+                    .transpose()
+                    .map(|_| ())
+            };
+            check()?;
+            let result = self.fetcher.fetch(z, x, y);
+            // Acknowledgement never releases a physically pending request;
+            // once it returns, Stop prevents insertion and any later fetch.
+            check()?;
+            result
+        }
+    }
+    let fetched = fetcher.and_then(|fetcher| {
+        db.ensure_tiles(table, tiles, &ControlledFetcher { fetcher, admission })
+    });
+    if let Err(error) = fetched {
+        warnings.push(format!("layer “{name}”: vector tiles: {error}"));
+        db.tile_table(table)?;
+    }
+    Ok(())
+}
+
+fn build_admitted_scene(
+    db: Option<&Database>,
+    project: &Project,
+    vp: &Viewport,
+    options: SceneOptions,
+    admission: Arc<ExportSceneAdmission>,
+    legacy_tiles: bool,
+) -> Result<DisplayList, RenderError> {
     vp.validate()?;
     let mut fragments = HashMap::new();
     let mut assets = export_assets::ExportAssets::default();
@@ -296,7 +443,7 @@ pub fn build_export_scene(
             LayerKind::Vector {
                 source: VectorSource::Tiles { .. },
                 ..
-            } => {
+            } if !legacy_tiles => {
                 return Err(RenderError::Build(format!(
                     "export layer “{}” uses live vector tiles; import a fixed vector snapshot before exporting with terrain",
                     layer.name
@@ -593,28 +740,7 @@ fn build_fragment_admitted(
             max_zoom,
             ..
         } => {
-            use carto_data::tiles::{
-                MERCATOR_WIDTH, PmtilesFetcher, TileCoord, TileFetcher, XyzFetcher, tile_zoom,
-                tiles_for_window,
-            };
-            let width = vp.extent.width() / f64::from(vp.width_px.max(1));
-            let centre = [
-                (vp.extent.min_x + vp.extent.max_x) / 2.0,
-                (vp.extent.min_y + vp.extent.max_y) / 2.0,
-            ];
-            let mapped = carto_data::transform_points(
-                &[centre, [centre[0] + width, centre[1]]],
-                &target_crs,
-                "EPSG:3857",
-            );
-            let metres = match (mapped[0], mapped[1]) {
-                (Some(a), Some(b)) => (b[0] - a[0]).hypot(b[1] - a[1]),
-                _ => MERCATOR_WIDTH / 512.0,
-            };
-            let z = tile_zoom(metres, *min_zoom, *max_zoom);
-            let window = carto_data::layer_window(query_rect(&vp.extent), "EPSG:3857", &target_crs)
-                .unwrap_or_else(|| TileCoord { z: 0, x: 0, y: 0 }.bounds());
-            let tiles = tiles_for_window(window, z, *min_zoom);
+            let tiles = vector_tile_selection(project, vp, *min_zoom, *max_zoom);
             if tiles.is_empty() {
                 warnings.push(format!(
                     "layer “{}”: tile coverage exceeds 64 tiles at minimum zoom {}",
@@ -626,20 +752,16 @@ fn build_fragment_admitted(
                 });
             }
             let z = tiles[0].z;
-            let fetcher: Result<Box<dyn TileFetcher>, _> = match url {
-                carto_core::TileUrl::Xyz(template) => {
-                    XyzFetcher::new(template).map(|f| Box::new(f) as Box<dyn TileFetcher>)
-                }
-                carto_core::TileUrl::Pmtiles(path) => {
-                    PmtilesFetcher::new(path).map(|f| Box::new(f) as Box<dyn TileFetcher>)
-                }
-            };
-            let fetched =
-                fetcher.and_then(|fetcher| db.ensure_tiles(table, &tiles, fetcher.as_ref()));
-            if let Err(error) = fetched {
-                warnings.push(format!("layer “{}”: vector tiles: {error}", layer.name));
-                // Keep showing already cached regions when a server fails.
-                db.tile_table(table)?;
+            if export.is_none() {
+                prepare_vector_tile_cache(
+                    db,
+                    &layer.name,
+                    url,
+                    table,
+                    &tiles,
+                    &mut warnings,
+                    None,
+                )?;
             }
             let source_layer = source_layer.replace('\'', "''");
             (

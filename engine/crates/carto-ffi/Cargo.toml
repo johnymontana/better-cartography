@@ -16,6 +16,7 @@ thiserror = { workspace = true }
 uniffi = "0.32"
 uuid = { workspace = true }
 serde_json = { workspace = true }
+base64 = "0.22"
 
 [dev-dependencies]
 carto-testkit = { workspace = true }
