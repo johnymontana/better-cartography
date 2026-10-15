@@ -5,3 +5,5 @@ Bind complete-input accounting to the selected catalog pin and the snapshot
 that loaded its tokenizer; retain bounded private headless terminal diagnostics.
 The first actual ordinary read on the compact candidate failed and remains
 recorded; these source corrections do not establish task-quality qualification.
+Preserve pinned accounting after native Measure/provider reuse and keep each
+private terminal diagnostic paired with the summary captured before settlement.

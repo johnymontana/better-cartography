@@ -109,7 +109,7 @@ public enum ProviderProbe {
             let provider: any AgentModelProvider = switch reference.kind {
             case .system: SystemModelProvider()
             case .mlx: MLXModelProvider(reference: catalog?.entry(repo: reference.repo)?.reference ?? reference,
-                                        role: role(of: reference), store: store)
+                                        role: role(of: reference), store: store, catalogEntry: catalog?.entry(repo: reference.repo))
             }
             if let outcome = await probe(provider, engine: engine, layout: layout, image: image, log: log) {
                 outcomes.append(outcome)

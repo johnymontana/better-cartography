@@ -269,6 +269,7 @@ public actor HeadlessRuntime {
         guard let engine, let bridge, let directory = outDirectory, let profile else { throw HeadlessRuntimeError.unexpectedMessage }
         finalizing = true
         let summary = lastSummary
+        let summaryRunID = lastSummaryRunID
         let unknown = summary?.jobs.contains { $0.state == .unknownEffect } ?? false
         let inFlight = (summary?.hasInFlightEffect ?? false) ||
             (summary?.jobs.contains { !$0.state.isTerminal } ?? false)
@@ -285,7 +286,7 @@ public actor HeadlessRuntime {
         }
         // Retain the actual runner diagnostic privately even if final package
         // creation later fails. Public event/done fields remain redacted.
-        try Self.writePrivate(HeadlessTerminalSummary.value(summary: summary, runID: lastSummaryRunID),
+        try Self.writePrivate(HeadlessTerminalSummary.value(summary: summary, runID: summaryRunID),
             to: directory.appending(path: HeadlessTerminalSummary.filename))
         let saved = try await Self.engineWork { try engine.saveNewPackageSnapshot(path: final.path) }
         var metadataFields = try HeadlessMetadata.make(configuration: configuration, profile: profile,

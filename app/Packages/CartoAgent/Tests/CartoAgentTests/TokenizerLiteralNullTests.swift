@@ -64,6 +64,14 @@ struct TokenizerLiteralNullTests {
         let provider = MLXModelProvider(reference: entry.reference, role: .text, store: LocalModelStore(), catalogEntry: entry)
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         await coordinator.register(provider, role: .text)
+        // Measure unloads but leaves its provider registered. Chat's identical
+        // reference must reuse that entry-bearing provider. This optional test
+        // exercises the coordinator contract; app Measure wiring is source/native checked.
+        let measuredLease = try await coordinator.acquireModel(role: .text, priority: .userRequest)
+        await coordinator.release(measuredLease)
+        await coordinator.unload(reference: entry.reference)
+        let duplicateWithoutEntry = MLXModelProvider(reference: entry.reference, role: .text, store: LocalModelStore())
+        try await coordinator.ensureProvider(duplicateWithoutEntry, role: .text)
         let lease = try await coordinator.acquireModel(role: .text, priority: .userRequest)
         do {
             let container = try await provider.model.loadContainer()
@@ -78,6 +86,9 @@ struct TokenizerLiteralNullTests {
             let estimate = try await provider.inputTokenEstimate(request)
             let measured = try #require(estimate)
             #expect(measured.tokens == actual.count && measured.method == .modelTemplate)
+            let reused = try await coordinator.measureActualInput(request, lease: lease, contextTokens: 4096, reservedOutputTokens: 512)
+            let reusedEstimate = try #require(reused.estimate)
+            #expect(reusedEstimate.method == .modelTemplate && reusedEstimate.tokens == actual.count)
             print("ACTUAL_TEXT_PROCESSOR_PARITY tokens=\(actual.count) reference=\(entry.reference.repo) commit=\(entry.commit); no forward pass/inference")
             await coordinator.release(lease); await coordinator.unload(reference: entry.reference)
         } catch {

@@ -84,6 +84,9 @@ import Testing
         #expect(!publicOutput.contains(goal) && !publicOutput.contains("The verified CRS is EPSG:4326."))
         let terminal = try JSONValue.parse(String(contentsOf: out.appending(path: HeadlessTerminalSummary.filename), encoding: .utf8))
         #expect(terminal["stage"] == .string("completed") && terminal["final_revision"] == .integer(1))
+        let publicMessages = try publicOutput.split(separator: "\n").map { try JSONValue.parse(String($0)) }
+        let ended = try #require(publicMessages.last { $0["type"] == .string("event") && $0["event"] == .string("ended") })
+        #expect(terminal["run_id"]?.stringValue == ended["run_id"]?.stringValue?.lowercased())
 
         let native = Engine()
         try native.openPackage(path:fixture.path)
@@ -166,6 +169,9 @@ import Testing
         #expect(permissions?.intValue == 0o600)
         let publicOutput = try String(contentsOf: protocolFile, encoding: .utf8)
         #expect(!publicOutput.contains(marker) && !publicOutput.contains(secret))
+        let publicMessages = try publicOutput.split(separator: "\n").map { try JSONValue.parse(String($0)) }
+        let ended = try #require(publicMessages.last { $0["type"] == .string("event") && $0["event"] == .string("ended") })
+        #expect(terminal["run_id"]?.stringValue == ended["run_id"]?.stringValue?.lowercased())
         let actual = Engine()
         try actual.openPackage(path: out.appending(path: "final.bcarto").path)
         #expect(actual.revision() == 0)

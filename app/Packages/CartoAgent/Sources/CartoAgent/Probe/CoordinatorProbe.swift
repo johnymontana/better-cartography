@@ -49,7 +49,8 @@ enum CoordinatorProbe {
         let catalog = try? ModelCatalog.shipped()
         for (role, subject) in [(ModelRole.text, TestSubjects.text), (.vision, TestSubjects.vision)] {
             let reference = catalog?.entry(repo: subject.repo)?.reference ?? subject
-            await coordinator.register(MLXModelProvider(reference: reference, role: role, store: store), role: role)
+            await coordinator.register(MLXModelProvider(reference: reference, role: role, store: store,
+                catalogEntry: catalog?.entry(repo: subject.repo)), role: role)
         }
 
         let text = await acquire(.text, priority: .userRequest, coordinator, pressure, log)
