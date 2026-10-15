@@ -1,0 +1,18 @@
+const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('node:assert/strict');
+const dom=new JSDOM(fs.readFileSync(require('path').join(__dirname,'prototype.html'),'utf8'),{runScripts:'dangerously'}),d=dom.window.document,$=id=>d.getElementById(id);
+const click=id=>{assert.ok($(id),id);assert.ok(!$(id).disabled,'disabled '+id);$(id).click()},set=(id,v)=>{$(id).value=v;$(id).dispatchEvent(new dom.window.Event('change'))},key=(id,k,shift=false)=>$(id).dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:k,shiftKey:shift,bubbles:true}));
+$('drawing').getBoundingClientRect=()=>({left:0,top:0,width:700,height:520});
+const pointer=(id,type,x,y)=>{const e=new dom.window.MouseEvent(type,{clientX:x,clientY:y,bubbles:true,cancelable:true});Object.defineProperty(e,'pointerId',{value:1});$(id).dispatchEvent(e)};
+const source=$('source').outerHTML;
+pointer('node','pointerdown',350,250);pointer('node','pointermove',380,280);pointer('node','pointermove',390,290);pointer('node','pointerup',390,290);assert.equal($('x').value,'390');click('undo');assert.equal($('x').value,'350');assert.ok($('undo').disabled);click('redo');assert.equal($('x').value,'390');
+click('reset');pointer('node','pointerdown',350,250);pointer('node','pointermove',400,300);key('node','Escape');assert.equal($('x').value,'350');assert.ok($('undo').disabled);
+$('snap').checked=true;pointer('node','pointerdown',350,250);pointer('node','pointermove',367,267);pointer('node','pointerup',367,267);assert.equal($('x').value,'370');assert.equal($('y').value,'270');
+click('reset');pointer('handle','pointerdown',430,250);pointer('handle','pointermove',450,270);pointer('handle','pointerup',450,270);assert.equal($('hx').value,'100');assert.equal($('hy').value,'20');assert.equal($('handle-left').getAttribute('cx'),'250');
+click('reset');key('node','ArrowUp');assert.equal($('y').value,'249');key('node','ArrowRight',true);assert.equal($('x').value,'360');
+click('reset');click('prepare');click('finish');assert.equal($('width').value,'4');assert.notEqual($('proposal').style.display,'none');click('apply');assert.equal($('width').value,'2.5');assert.equal($('y').value,'230');click('undo');assert.equal($('width').value,'4');
+click('reset');click('prepare');$('width').value='6';click('apply-style');assert.equal($('apply'),null);assert.equal($('finish'),null);click('reprepare');click('finish');click('apply');click('undo');assert.equal($('width').value,'6');
+click('reset');click('prepare');click('finish');set('selection','labels');assert.ok($('apply-node').disabled);set('selection','trail');assert.equal($('apply'),null);click('discard');
+click('reset');$('lock').checked=true;$('lock').dispatchEvent(new dom.window.Event('change'));assert.ok($('apply-node').disabled);pointer('node','pointerdown',350,250);pointer('node','pointermove',450,300);pointer('node','pointerup',450,300);assert.equal($('x').value,'350');
+click('reset');set('model','unavailable');assert.ok($('prepare').disabled);$('width').value='5';click('apply-style');assert.equal($('width').value,'5');
+click('reset');click('prepare');click('stop');assert.equal($('finish'),null);assert.ok($('undo').disabled);assert.equal($('source').outerHTML,source);
+console.log('PASS: pointer gesture single Undo/Redo, Escape, grid snap, symmetric handles, keyboard nudge, proposal staging/apply, stale manual and selection changes, lock refusal, unavailable model and Stop. Source reference unchanged. DOM/SVG fixture only.');

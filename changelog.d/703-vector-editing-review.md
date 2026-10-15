@@ -1,0 +1,1 @@
+- Add a draft precision vector-editing UX specification, annotated scenario board and directly editable SVG prototype for #703. Cover representation/source separation, curve handles, snapping, appearance, protected content and collaborative proposals. No production or milestone changes.
