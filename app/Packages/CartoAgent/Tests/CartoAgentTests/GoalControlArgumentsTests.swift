@@ -1,6 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import Foundation
 import FoundationModels
+import CartoEngine
 import Testing
 @testable import CartoAgent
 
@@ -9,6 +10,15 @@ struct GoalControlArgumentsTests {
     @Test func planAndWitnessControlsExposeStructuredDataRatherThanJSONStrings() throws {
         let control = try SchemaBridgeTests.encoded(SwitchPhaseTool.Arguments.generationSchema)
         let finish = try SchemaBridgeTests.encoded(FinishTool.Arguments.generationSchema)
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let tools = bridge.generationTools(phase: .documentData, request: RoutingRequest(text: "List the layers and report their names without changing the map."))
+        let schemas = try tools.map { tool in
+            JSONValue.object(["name": .string(tool.name), "description": .string(tool.description),
+                              "parameters": try SchemaBridgeTests.encoded(tool.parameters)])
+        }
+        // Captured once in the focused checkpoint log for actual emitted-schema
+        // inspection before inference. This is not a model-quality assertion.
+        print("GOAL_CONTROL_SCHEMA_AUDIT " + JSONValue.array(schemas).jsonText)
         #expect(control["properties"]?["goal_plan"] != nil)
         #expect(control["properties"]?["goal_plan_json"] == nil)
         #expect(finish["properties"]?["witnesses"]?["type"] == .string("array"))
