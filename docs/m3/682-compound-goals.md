@@ -46,7 +46,7 @@ enter the existing observation relay instead of spending inference on rapid poll
 A prose ending or no-plan done gets one completion recovery, then incomplete status.
 Actual questions use ask_user; stored prose is not parsed into invented questions.
 
-A model supplies a bounded plan on switch_phase before effects. The runner binds it to
+A model supplies a bounded structured `goal_plan` on switch_phase before effects. The runner binds it to
 this exact run and actual-user goal epoch. A model cannot retroactively explain an effect
 or drop/redefine unmet steps. A missing-plan mutation is refused before host invocation;
 read-only facts and controls remain available to submit the plan. Tool/compute/repair
@@ -60,7 +60,11 @@ interpolate strings, resources, SQL or arbitrary payloads. Typed ID arrays prese
 manifest's recursive `of` descriptor. Paths/URLs remain actual engine/native approval
 territory; a new export destination need not exist before its authorized write.
 
-Finish witnesses reference actual run-local keys after admission. The latest factual
+Structured finish `witnesses` reference actual run-local keys. Effects and final
+verification must follow admission; an inspection can precede admission within the
+current actual-user goal epoch. A read-only final answer requires that inspection
+revision to remain current. Unknown-value inspections can omit expected checks;
+actual successful read data remains distinct from a model-authored answer. The latest factual
 resolution for a key wins, including approval/native replays and later failures. An
 inspection cannot witness an edit; extra style fields cannot silently match a width-only
 plan at completion. The current pre-effect prerequisite requires an admitted plan;
@@ -138,8 +142,12 @@ or budget exhaustion occurred. The four remaining compound/preservation/import c
 were deliberately held after these ordinary failures, and no fixture migration followed.
 
 The JSON-inside-string plan protocol imposes a demonstrated model-quality burden.
-The next source checkpoint will assess structured control arguments, precise diagnostics
-and concise actual-schema examples while preserving frozen intent interpretations,
+The next source draft now uses structured plan/witness envelopes and literal
+GeneratedContent leaves, SDK version/kind/count guides, bounded typed diagnostics and
+a concise read example. Only exact unambiguous names from the immutable manifest
+resolve to canonical operation IDs, which are recorded in the frozen plan. No guessed
+ID, argument or check is repaired. This source draft is not yet compiled and its emitted
+provider schema/GeneratedContent leaves are not yet inspected. It preserves frozen intent interpretations,
 real-ID provenance, exact effects and fresh final verification. Pure reads must be able
 to inspect actual unknown values and answer without invented expected values or a
 redundant read. CI/model windows remain exclusive.
