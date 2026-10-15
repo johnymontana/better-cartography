@@ -9,7 +9,7 @@ Read [the exact scope/mapping](m3/671-interactive-preview-scope.md) and
 original scope and evidence; they do not imply current preview acceptance.
 
 
-Current correction/owner-ruling checkpoint: [round13 close-out](#round-13--terrain-callbacks-and-exact-native-evidence-2026-10-14-667).
+Current checkpoint: [round14 preview foundations](#round-14--interactive-preview-foundations-2026-10-14-678).
 
 **Skeleton created 2026-10-13 by [#321](https://github.com/johnymontana/better-cartography/issues/321); rounds 2–4 recorded 2026-10-14; acceptance open.**
 [#50](https://github.com/johnymontana/better-cartography/issues/50) is the M3 execution and
@@ -877,3 +877,39 @@ and human full-agent acceptance. **Actual 16 GB qualification remains UNMET** un
 with no waiver or extrapolation; no such machine is available. Prior policy/context/resource/
 selective-revert approvals, qualification downloads and Tetons baseline remain valid.
 This scope receipt is not an implementation or acceptance pass.
+
+
+## Round 14 — interactive preview foundations (2026-10-14, #678)
+
+The full exact-current-main train #669 → #676 → #675 → #677 → #637 → #668 → #674
+passed on `975fa0e455d0c78cf2320d44ac36543e6b5a7e6b`, base
+`25c0d7e8a14665f10e7f7b4fd5aa21913c6d556a`. Ordered GitHub merges reached main
+`eed961083f95144b16607f38c59731b09abed8d1`, whose tree
+`349b7b978980ccf896f6526b0150aa2a411eb3a5` equals the tested integration.
+The primary checkout was clean and fast-forwarded to that commit.
+
+All gates passed: 114 infrastructure tests, 1,869 GPU-required nextest engine tests
+(six skipped), doc tests, strict Clippy/format/schema/manifest/deployment/local-only
+checks, label/scene budgets, CLI smoke renders/export, bindings and app build,
+165 native plus 415 CartoAgent Swift tests under xcodebuild. Both jobs ran; no retry
+was needed. The opt-in live Hub interrupted-download qualification was explicitly
+skipped in CartoAgent; this run adds no network qualification. The quiet-load wait
+completed before benchmark measurement. Scene
+comparisons +0.6%/−0.6%/+1.7%/+0.2% passed the +10% budget. Full pinned heads,
+ordered merge SHAs, absolute budgets and source qualifications are in
+[`m3/678-round-14-closeout.md`](m3/678-round-14-closeout.md) and
+[`m3/678-round-14-receipts.json`](m3/678-round-14-receipts.json).
+
+This corrects the preceding draft checkpoint: the controlled engine/Runner foundations
+and scope split are now merged and CI qualified. Native Chat remains unfinished.
+#44/#329/#579/#633 consuming native gates stay open. #672 was reopened after automatic
+closure to preserve actual Chat scope acceptance. #504 owns native chronological
+Undo/Redo/dirty/Save, #45 Chat and #596 model selection; #325/#639 actual model/resource
+coexistence and #670 actual local-model ten-turn GUI checks remain pending. Existing
+SDK-fake integrity regressions are engineering evidence, not real-model inference.
+
+M3 is the Interactive Agent Preview under #670; all 56 deferred requirements remain
+open in M3.1 milestone14 under #50. Actual 16 GB qualification is **UNMET**. App name
+Better Cartography and bundle com.bettercartography.app stay unchanged. The active goal
+continues through native implementation, exact integration CI and actual running-app
+local-model tests to a built app the owner can test.
