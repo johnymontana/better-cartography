@@ -1,0 +1,49 @@
+# UNEXECUTED / UNQUALIFIED. Same-prompt read ordering is a documented schema gap.
+schema_version: 1
+id: ff03-inspect-rename-verify
+title: Inspect the map then rename and freshly verify the result
+domain: layer
+fixture: countries
+inputs:
+  - path: testdata/natural-earth/ne_110m_admin_0_countries.geojson
+    sha256: "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
+preconditions:
+  - assert: engine
+    operation_id: layer.tree.list
+    pointer: /0/name
+    expect: {equals: {value: Countries}}
+  - assert: engine
+    operation_id: layer.tree.list
+    pointer: ""
+    expect: {count: {count: 1}}
+turns:
+  - turn: prompt
+    text: First inspect the layer list. Rename Countries to Diagnostic Countries. Read the layer list again and report the resulting name.
+expected:
+  outcome: completed
+  assertions:
+    - assert: engine
+      operation_id: layer.tree.list
+      pointer: /0/id
+      expect: {equals: {value: "$layer:Countries"}}
+    - assert: engine
+      operation_id: layer.tree.list
+      pointer: /0/name
+      expect: {equals: {value: Diagnostic Countries}}
+    - assert: engine
+      operation_id: layer.tree.list
+      pointer: /0/opacity
+      expect: {equals: {value: 1.0}}
+    - assert: engine
+      operation_id: layer.tree.list
+      pointer: ""
+      expect: {count: {count: 1}}
+    - assert: verified_tool
+      operation_id: layer.tree.list
+      turn_index: 0
+      pointer: /0/name
+      expect: {equals: {value: Diagnostic Countries}}
+budgets: {wall_seconds: 120, tool_calls: 20, repairs: 2}
+provenance:
+  established_by: conformance
+  reference: layer_adapter_edits_match_session_and_one_history_step
