@@ -373,6 +373,17 @@
           "format": "uint64",
           "minimum": 0,
           "description": "When the writer started journaling, in seconds since the Unix epoch."
+        },
+        "cancel": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobCancelAddress"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional protocol-v1 local owner address (#683). Addressing facts only;\nold readers/journals remain valid and no agent authority is conveyed."
         }
       },
       "required": [
@@ -387,6 +398,140 @@
       "type": "string",
       "format": "uuid",
       "description": "A document's stable identity. Assigned when a project is created (or\nwhen a package from before schema 5 is first opened) and kept across\nsaves; Save As forks it, recording the old id as the parent, so\nconversation history keyed by it is never silently shared (#496, #324)."
+    },
+    "JobCancelAddress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "document_id": {
+          "$ref": "#/$defs/DocumentId"
+        },
+        "incarnation_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "registry_id": {
+          "type": "string"
+        },
+        "owner_nonce": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "protocol",
+        "endpoint",
+        "document_id",
+        "incarnation_id",
+        "registry_id",
+        "owner_nonce"
+      ],
+      "description": "Addressing facts in a journal header. These are not bearer credentials."
+    },
+    "JobCancellationReceipt": {
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "$ref": "#/$defs/JobId"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobCancelTarget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Authenticated original target when available; absent for a legacy\nterminal journal or a nonjournaled local job. These facts grant no power."
+        },
+        "acknowledged": {
+          "type": "boolean"
+        },
+        "state": {
+          "$ref": "#/$defs/JobState"
+        },
+        "physical_completion": {
+          "$ref": "#/$defs/JobPhysicalCompletion"
+        }
+      },
+      "required": [
+        "job_id",
+        "acknowledged",
+        "state",
+        "physical_completion"
+      ],
+      "description": "Acknowledgement and actual physical ownership are separate facts. This says\nnothing about reversing a published file. Output truth stays in the journal."
+    },
+    "JobCancelTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "$ref": "#/$defs/DocumentId"
+        },
+        "incarnation_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "registry_id": {
+          "type": "string"
+        },
+        "owner_nonce": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "registration_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "entry_nonce": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "job_id": {
+          "$ref": "#/$defs/JobId"
+        }
+      },
+      "required": [
+        "document_id",
+        "incarnation_id",
+        "registry_id",
+        "owner_nonce",
+        "entry_nonce",
+        "job_id"
+      ],
+      "description": "Exact immutable identity supplied by the actual owner, never inferred from a\nPID or an arbitrary journal event. A replaced entry gets another nonce."
+    },
+    "JobPhysicalCompletion": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "pending",
+          "description": "The exact owner still holds its physical job lease."
+        },
+        {
+          "type": "string",
+          "const": "settled",
+          "description": "The exact owner's physical lease is absent. Logical terminal state alone\nis never used to produce this value."
+        },
+        {
+          "type": "string",
+          "const": "unknown",
+          "description": "No authenticated live-owner receipt is available."
+        }
+      ]
     }
   }
 }
