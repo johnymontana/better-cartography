@@ -251,3 +251,30 @@ remote production HTTPS endpoint.
 6. Keep the preview host scope selected in a preview-only configuration and
    verify output tools remain unavailable. Foreign-process cancellation is
    qualified separately under #683; 16 GB/model/human gates remain independent.
+
+## New regression compilation and early-refusal correction
+
+Combined pre-PR final07 at merge `5ce4b1b6` stopped in strict Clippy because
+the new legacy-output regression passed `&JobId` to the public `&str` lookup.
+The test now uses the job's public string spelling; production and assertions
+are unchanged. The failure remains in
+`/tmp/m31-prepr-final07-20261015/clippy.log`.
+
+Final08 at merge `348e9195`, tree
+`e3e36f0dc016cd163f42c45d0156e3754dd720dc`, passed formatting, strict workspace
+Clippy and both canonical schema checks. The full Rust run then passed 773 of
+the 774 active session tests but failed the new one-MiB negative preview case:
+actual capture metadata already required 1,053,592 bytes, so the intended
+budget refusal happened at capture before its test-only unwrap could reach
+preparation. This is an invalid phase assumption in the new regression, not a
+successful full-workspace receipt. The exact failed log remains at
+`/tmp/m31-prepr-final08-20261015/rust-workspace.log`.
+
+The negative case now chains actual capture and preparation as one fallible
+operation. It keeps the same one-MiB limit, required budget-error diagnostic,
+zero retained bytes, unchanged project and no synthetic jobs. A valid earlier
+refusal is no longer unwrapped as success. The positive actual preview/workspace
+retention, cancellation and legacy-file tests remain unchanged. The original
+remote-preview shared-ledger failure passed in this run; the new native FFI
+classification/admission lifecycle tests also passed. A complete passing final
+source run and exact-current-main CI remain required.

@@ -483,10 +483,9 @@ fn output_tiny_legacy_preview_admits_actual_ir_and_retains_only_live_owners_unde
     let c = MapExportControl::from_terrain(small.control());
     let error = session
         .capture_map_preview(options, &c)
-        .unwrap()
-        .prepare()
+        .and_then(|capture| capture.prepare())
         .err()
-        .expect("insufficient actual scene workspace is refused");
+        .expect("insufficient capture or preparation workspace is refused");
     assert!(
         error.to_string().contains("memory budget exceeded"),
         "{error}"
