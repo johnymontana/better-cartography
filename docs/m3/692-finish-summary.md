@@ -81,9 +81,57 @@ SHA-256 `0ced685c82af25d1301eb8729403d712626cdc6acb406e5c9a549c9cd9de498a`;
 `a6f1a94276a906efbe4682e5fe7db4d30e8e31a2dd4e61dae28732b046b1f1c2`.
 
 These scripted-provider tests establish runner/store/presentation behavior, not
-actual-model quality. Corrected native actual-model evidence and exact-merge CI
-remain pending. No actual 16 GiB qualification, vision inference, full corpus
-qualification or full M3.1 acceptance is claimed.
+actual-model quality. Exact-merge CI remains pending. No actual 16 GiB
+qualification, vision inference, full corpus qualification or full M3.1
+acceptance is claimed.
+
+## Corrected actual-model native verification, 2026-10-15
+
+Computer-use checks used this branch's clean implementation commit
+`7c067f18d6ab88ddd4cef511ae65a4b694685120`, Debug, ad-hoc signed. Executable
+SHA-256: `1308c0d4b25f212f1d8a5ea11a8cf33161f99ba26e08f3ac3458b30a1479d817`.
+The engine tree and accepted generated bindings/library hashes above matched.
+The selected actual provider was the installed Qwen text model/revision/runtime
+named in the preflight, on the same M3 Max / 64 GiB / macOS 27.0.1 machine.
+
+Six new production-provider runs were retained: four completed, one failed and
+one cancelled. Those terminal states do not establish semantic completion of
+arbitrary goals. Sanitized event/effect/control-call evidence is committed in
+`692-native-evidence.json`; its consistent raw SQLite backup stays local at
+`/tmp/m31-qa/evidence/692-native-conversation.sqlite` (SHA-256
+`53e97261a5f29eda392cf49ce9add9faa357e5e277353cd8d8aad596e30ac1fd`).
+
+- `f3dd9376` listed layers and renamed MLX Rivers to QA692 Rivers, revision
+  31 → 32. Its ordinary generated answer appeared beside the actual engine
+  results; the actual rename was visible in the layer tree.
+- `26157291` inspected the tree at revision 32 and displayed an ordinary answer
+  that reported opacity while acknowledging that the tree did not provide stroke
+  details. This does not qualify complete inspection or #682 fact reuse.
+- `57d9ebb6` requested opacity 75% on the manually locked layer at revision 33.
+  The engine refused `prerequisite.unlocked`, the run remained failed, and its
+  ordinary generated refusal prose did not turn that failure into success.
+- `4efbb2eb` was stopped during a requested long explanation, revision 33 → 33.
+  The UI showed Stopped, with no late successful answer or map effect. No visible
+  prose arrived before Stop, so native retention of partial prose was not
+  exercised; the deterministic cancellation gate above covers that mechanism.
+- `839a5211` was an explicit finish-only request in a retained conversation, but
+  the model answered using ordinary prose and no control call. It is retained as
+  a non-reproduction, not counted as a finish-summary-path check.
+- In a clean conversation, `e42841b6` discovered capabilities, listed the tree,
+  set opacity to 65% (revision 34 → 35) and actually called `finish` with
+  `outcome: done` and summary “The opacity of the QA692 Rivers layer has been
+  successfully set to 65 percent.” It emitted no separate ordinary response.
+  Chat visibly showed that answer once under Generated text; its durable
+  `agent.response` payload was exactly `{"source":"finish.summary"}`.
+
+The finish-only answer appeared once after Save/close/reopen, with the map still
+at revision 35 and 65% opacity, and no repeated tool/effect. Ordinary generated
+answers also survived a complete app quit/relaunch and package reopen. The second
+owned document `067394e9` remained at revision 0 and showed only its own prior
+conversation, with none of the new QA692 answers. The tested app was then quit.
+History's absent restored lifecycle markers remain #540, and the compound-goal
+quality cases remain #682. This is a targeted native mechanism regression, not
+corpus, latency, hardware or full-agent qualification.
 
 ## Native verification handoff
 
