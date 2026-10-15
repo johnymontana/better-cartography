@@ -24,6 +24,14 @@ public struct TokenEstimate: Sendable, Equatable {
     public enum Method: String, Sendable {
         /// The target model's own tokenizer.
         case tokenizer
+        /// The system provider's public complete-transcript counting API.
+        case provider
+        /// Installed MLX tokenizer/chat template through the pinned text/tool
+        /// adapter. Conversion fidelity is tested separately; not a hardware gate.
+        case modelTemplate
+        /// Fragmented text-tokenizer counts with estimated framing/media, not a
+        /// measured complete model input.
+        case tokenizerEstimate
         /// Characters / 4 (the system model's tokenizer is not public).
         case approximate
     }
@@ -107,8 +115,10 @@ public enum ConversationHandoff {
 
         let count: (String) -> Int = counter ?? { ($0.count + 3) / 4 }
         let method: TokenEstimate.Method = counter == nil ? .approximate : .tokenizer
-        func tokens(_ entries: [Transcript.Entry]) -> Int {
-            entries.reduce(0) { $0 + estimate($1, count: count) }
+        func tokens(_ entries: [Transcript.Entry]) throws(ProviderError) -> Int {
+            var total = 0
+            for entry in entries { total += try estimate(entry, count: count) }
+            return total
         }
 
         // Instructions lead; every later prompt starts a turn.
@@ -117,13 +127,14 @@ public enum ConversationHandoff {
         for entry in entries.dropFirst(leading.count) {
             if case .prompt = entry { turns.append([entry]) } else if turns.isEmpty { turns.append([entry]) } else { turns[turns.count - 1].append(entry) }
         }
-        var total = tokens(Array(leading)) + turns.reduce(0) { $0 + tokens($1) }
+        var total = try tokens(Array(leading))
+        for turn in turns { total += try tokens(turn) }
         var kept = turns.map { _ in true }
         for index in turns.indices.dropLast() where total > budget.promptTokens {
             guard !turns[index].contains(where: { pinnedEntryIDs.contains($0.id) }) else { continue }
             kept[index] = false
             dropped += turns[index].map(\.id)
-            total -= tokens(turns[index])
+            total -= try tokens(turns[index])
         }
         guard total <= budget.promptTokens else { throw .contextExceeded }
         turns = turns.indices.filter { kept[$0] }.map { turns[$0] }
@@ -165,7 +176,7 @@ public enum ConversationHandoff {
 
     /// Tokens of one entry: its text, tool names and arguments, structured content
     /// as JSON, and a fixed allowance per image.
-    static func estimate(_ entry: Transcript.Entry, count: (String) -> Int) -> Int {
+    static func estimate(_ entry: Transcript.Entry, count: (String) -> Int) throws(ProviderError) -> Int {
         var tokens = 0
         for segment in entry.segments {
             switch segment {
@@ -177,7 +188,12 @@ public enum ConversationHandoff {
         }
         switch entry {
         case .instructions(let instructions):
-            for tool in instructions.toolDefinitions { tokens += count(tool.name + " " + tool.description) }
+            for tool in instructions.toolDefinitions {
+                let schema: String
+                do { schema = String(decoding: try JSONEncoder().encode(tool.parameters), as: UTF8.self) }
+                catch { throw .generationFailed("The live tool schema could not be counted.") }
+                tokens += count(tool.name + " " + tool.description + " " + schema)
+            }
         case .toolCalls(let calls):
             for call in calls { tokens += count(call.toolName + " " + call.arguments.jsonString) }
         default:

@@ -12,7 +12,7 @@ import MLXVLM
 /// incomplete snapshot fails with `ProviderError.assetsMissing` / `.assetsIncomplete`
 /// before any MLX call, and the loader is handed a downloader that refuses every
 /// request, so inference can never fetch weights (installation is #42's).
-public struct MLXModelProvider: MeasurableProvider, TokenCountingProvider {
+public struct MLXModelProvider: MeasurableProvider, TokenCountingProvider, InputTokenCountingProvider {
     /// `ModelFactoryRegistry` finds the LLM and VLM factories with
     /// `NSClassFromString`; referencing the classes keeps `DEAD_CODE_STRIPPING`
     /// from dropping them.
@@ -224,6 +224,16 @@ public struct MLXModelProvider: MeasurableProvider, TokenCountingProvider {
     public func tokenCounter() -> (@Sendable (String) -> Int)? {
         guard let tokenizer = state.withLock({ $0.tokenizer }) else { return nil }
         return { text in tokenizer.encode(text: text, addSpecialTokens: false).count }
+    }
+
+    public func inputTokenEstimate(_ transcript: Transcript) async throws -> TokenEstimate? {
+        // Other model families/vision processors use different message layouts
+        // or reasoning context. Their inputs remain explicitly estimated.
+        guard role == .text, reference == TestSubjects.text,
+              let tokenizer = state.withLock({ $0.tokenizer }), let input = try MLXInputAccounting.input(transcript) else { return nil }
+        let tokens = try tokenizer.applyChatTemplate(messages: input.messages, tools: input.tools.isEmpty ? nil : input.tools,
+                                                     additionalContext: nil)
+        return TokenEstimate(tokens: tokens.count, method: .modelTemplate)
     }
 
     // MARK: - Snapshot metadata

@@ -372,6 +372,24 @@ public actor ResourceCoordinator {
                                                budget: ContextBudget(contextTokens: available, reservedOutputTokens: 0), inFlight: nil)
     }
 
+    /// Fresh instructions and actual live definitions participate in the same
+    /// whole-input measurement/compaction as retained history. No inference occurs.
+    func prepareInputContext(_ transcript: Transcript, lease: ModelLease, contextTokens: Int,
+                             reservedOutputTokens: Int, instructions: String, prompt: String,
+                             tools: [any Tool]) async throws -> GenerationInputContext {
+        guard leases[lease.id] != nil, let loaded = resident[lease.role], loaded.identity == lease.identity else {
+            throw ProviderError.generationFailed("The input context's model lease expired.")
+        }
+        let declared = await loaded.provider.capabilityReport().declared
+        let result = try await GenerationInputContext.prepare(history: transcript, instructions: instructions, prompt: prompt,
+            tools: tools, provider: loaded.provider, contextTokens: min(contextTokens, declared.contextTokens ?? contextTokens),
+            reservedOutputTokens: reservedOutputTokens)
+        guard leases[lease.id] != nil, resident[lease.role]?.identity == lease.identity else {
+            throw ProviderError.generationFailed("The input context's model changed.")
+        }
+        return result
+    }
+
     /// Cancel at once: never waits on the actor.
     public nonisolated func cancel(_ handle: GenerationHandle) {
         handle.cancel()
