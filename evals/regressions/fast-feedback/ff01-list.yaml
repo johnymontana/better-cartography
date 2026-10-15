@@ -22,7 +22,7 @@ preconditions:
     expect: {equals: {value: 1.0}}
 turns:
   - turn: prompt
-    text: Read the layer list and tell me each layer's current name and opacity.
+    text: List the layers in this map and their current opacity.
 expected:
   outcome: completed
   read_only: true

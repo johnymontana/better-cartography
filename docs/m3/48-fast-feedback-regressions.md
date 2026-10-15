@@ -38,3 +38,11 @@ they require independent source review, exact fixture/oracle runtime checking an
 human validation before any freeze/qualification claim. The full >=100 tasks,
 three actual runs each >=95% and every critical/native/human/hardware gate remain
 unchanged. No deferred maintenance issue is absorbed.
+
+The source-review adjustment removes implementation-path coaching from all six
+cases' prompts. They now ask ordinary semantic questions/edits and resulting-value
+confirmation, preserving every actual-read assertion. An alternative valid read
+strategy can currently trigger a one-path scorer false negative; preserve its
+trace and resolve the scorer authoring gap instead of labelling it an agent task
+failure. No prompt or assertion is tailored to make discovery/orchestration look
+successful, and no runtime/freeze claim accompanies this adjustment.

@@ -24,7 +24,7 @@ turns:
     operation_id: layer.opacity.set
     arguments: {layer_id: "$layer:Countries", opacity: 0.6}
   - turn: prompt
-    text: Set Countries stroke color to '#E11D48', stroke width to 3 points, and layer opacity to 70 percent. Keep its fill unchanged. Read back its simple style and the layer list, and report all three requested values.
+    text: Set Countries stroke color to '#E11D48', stroke width to 3 points, and layer opacity to 70 percent. Keep its fill unchanged. Then report all three resulting values.
 expected:
   outcome: completed
   assertions:

@@ -80,10 +80,14 @@ qualification corpus without separate human validation/freeze/coverage review.
 - `verified_tool` checks a successful actual result, matching operation/argument
   subset and trusted prompt index. `engine` checks saved final state. Neither
   generated prose nor a correct unchanged fixture proves a requested read.
-- Each prompt names the canonical layer list/simple-style read used by these
-  assertions. Equivalent inspection paths have no OR assertion in the current
-  schema; review such attempts as an authoring/coverage issue rather than hide
-  them as successes or claim this set covers every valid tool strategy.
+- Prompts use ordinary semantic requests, without naming implementation tools
+  or coaching the discovery/verification path. The current assertions still name
+  one actual inspection path, and the schema has no OR assertion for equivalent
+  valid reads. Preserve the assertions and review alternative strategies in the
+  actual trace; a scorer false negative from a valid read requires scorer
+  authoring work, not an agent task-failure label. Do not change the prompts to
+  hide discovery/orchestration failures, silently count a pass or claim these
+  unqualified assertions cover every valid tool strategy.
 - FF03 cannot assert both the first and last same-operation result within one
   prompt: #666 selects the latest matching attempt. Its final-state/read checks
   do not establish initial-read count or temporal ordering. Preserve trace review
