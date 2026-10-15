@@ -37,7 +37,7 @@ struct ModelTimingRunner: Sendable {
         }
         let role = status.role
         let reference = entry.reference
-        let provider = MLXModelProvider(reference: reference, role: role, store: store)
+        let provider = MLXModelProvider(reference: reference, role: role, store: store, catalogEntry: entry)
         // Cold: whatever this process holds of it goes first.
         await coordinator.unload(reference: reference)
         await coordinator.register(provider, role: role)

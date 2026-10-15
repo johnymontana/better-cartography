@@ -1,0 +1,242 @@
+{
+  "schema_version": 1,
+  "checkpoint": "10",
+  "status": "two-failed-compiles-source-followup-unexecuted",
+  "attempts": [
+    {
+      "directory": "/private/tmp/m31-682-cycle10",
+      "receipt_sha256": "7b894eae476b0c296e387450254b8e70775f875e647618f2d9b2836c8415df91",
+      "receipt": {
+        "source_head": "6c2844be9eae2b22595da86c556c58f8c41d2a2e",
+        "app_tree": "318afbe38b0716cb295d3aee9927621d01dd6f25",
+        "engine_tree": "ba371742a111d6a960d63f7573578165de8cf62d",
+        "paired_artifacts_before": [
+          {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/carto",
+            "sha256": "9407e12c9560172615e98da15807278e56873ebb3d7ba37e780e1f8b926c9697",
+            "bytes": 104308072
+          },
+          {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/libcarto_ffi.dylib",
+            "sha256": "d16adc45bb240df0992d9b1ed4ce55b9be8228a8e234b7498b5e1ebeaf8c4c8c",
+            "bytes": 101613472
+          },
+          {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a",
+            "sha256": "70cb5b9294d003c8e62264d8d4e4bfaebad7c07edcf93fab6c0015829220dd0b",
+            "bytes": 2776538720
+          },
+          {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+            "sha256": "85298e5a458665247b315577fd6ad03895c06e6f1c0f3eb1c1073134bdc052a3",
+            "bytes": 872753
+          }
+        ],
+        "started_at": "2026-10-15T23:03:16.579319+00:00",
+        "scope": "Focused tests plus actual offline pinned tokenizer/processor preparation; no model generation",
+        "steps": [
+          {
+            "name": "project",
+            "command": [
+              "xcodegen",
+              "generate"
+            ],
+            "exit_code": 0,
+            "seconds": 0.05969220800034236,
+            "log": "/private/tmp/m31-682-cycle10/project.log",
+            "sha256": "3e89dd2d03810fc584d92c558641609ba9d8be479db4cc3870a3e39ab5593728"
+          },
+          {
+            "name": "focused",
+            "command": [
+              "xcodebuild",
+              "-project",
+              "BetterCartography.xcodeproj",
+              "-destination",
+              "platform=macOS",
+              "-configuration",
+              "Debug",
+              "-derivedDataPath",
+              "build",
+              "-disableAutomaticPackageResolution",
+              "-onlyUsePackageVersionsFromResolvedFile",
+              "CODE_SIGN_IDENTITY=-",
+              "CODE_SIGNING_REQUIRED=YES",
+              "-scheme",
+              "BetterCartography",
+              "-only-testing:CartoAgentTests/GoalControlArgumentsTests",
+              "-only-testing:CartoAgentTests/GoalEvidenceTests",
+              "-only-testing:CartoAgentTests/GoalEffectAdmissionTests",
+              "-only-testing:CartoAgentTests/CompoundGoalRecoveryTests",
+              "-only-testing:CartoAgentTests/CompoundGoalEngineTests",
+              "-only-testing:CartoAgentTests/GenerationInputContextTests",
+              "-only-testing:CartoAgentTests/ActualModelInputAdmissionTests",
+              "-only-testing:CartoAgentTests/ConversationHandoffTests",
+              "-only-testing:CartoAgentTests/TokenizerLiteralNullTests",
+              "-only-testing:CartoAgentTests/PhaseRouterTests",
+              "-only-testing:CartoAgentTests/HeadlessMockWitnessTests",
+              "-only-testing:CartoAgentTests/HeadlessRuntimeTests",
+              "-only-testing:CartoAgentTests/MLXInputAccountingTests",
+              "-only-testing:CartoAgentTests/HeadlessTerminalSummaryTests",
+              "test"
+            ],
+            "exit_code": 65,
+            "seconds": 16.03512133299955,
+            "log": "/private/tmp/m31-682-cycle10/focused.log",
+            "sha256": "813d67374cbf59d7dad5dbb8c67a4db538ad99f6fdca68a9b4746f0aaf4725db"
+          }
+        ],
+        "paired_artifacts_after": [
+          {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/carto",
+            "sha256": "9407e12c9560172615e98da15807278e56873ebb3d7ba37e780e1f8b926c9697",
+            "bytes": 104308072
+          },
+          {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/libcarto_ffi.dylib",
+            "sha256": "d16adc45bb240df0992d9b1ed4ce55b9be8228a8e234b7498b5e1ebeaf8c4c8c",
+            "bytes": 101613472
+          },
+          {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a",
+            "sha256": "70cb5b9294d003c8e62264d8d4e4bfaebad7c07edcf93fab6c0015829220dd0b",
+            "bytes": 2776538720
+          },
+          {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+            "sha256": "85298e5a458665247b315577fd6ad03895c06e6f1c0f3eb1c1073134bdc052a3",
+            "bytes": 872753
+          }
+        ],
+        "source_unchanged": true,
+        "finished_at": "2026-10-15T23:03:34.039669+00:00",
+        "status": "failed"
+      },
+      "compile_error_lines": [
+        "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoAgent/Tests/CartoAgentTests/MLXInputAccountingTests.swift:65:75: error: call can throw but is not marked with 'try'",
+        "   |                                                                           |- error: call can throw but is not marked with 'try'",
+        "macro expansion #expect:1:45: error: operator can throw but expression is not marked with 'try'",
+        "    |  |                                             `- error: operator can throw but expression is not marked with 'try'"
+      ],
+      "execution_limit": "Build failed during test-source compilation; no selected test/processor run is claimed."
+    },
+    {
+      "directory": "/private/tmp/m31-682-cycle10-attempt02",
+      "receipt_sha256": "772af82c27f3236d76bc8f75495930e5958be16a4251da8a6eb65a61d6e8fca9",
+      "receipt": {
+        "source_head": "93c12074f1f2f2683322dffa308d595c8904fbf2",
+        "app_tree": "05f619ee7ab58069b2f2000aa441e928ad4202e2",
+        "engine_tree": "ba371742a111d6a960d63f7573578165de8cf62d",
+        "paired_artifacts_before": [
+          {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/carto",
+            "sha256": "9407e12c9560172615e98da15807278e56873ebb3d7ba37e780e1f8b926c9697",
+            "bytes": 104308072
+          },
+          {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/libcarto_ffi.dylib",
+            "sha256": "d16adc45bb240df0992d9b1ed4ce55b9be8228a8e234b7498b5e1ebeaf8c4c8c",
+            "bytes": 101613472
+          },
+          {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a",
+            "sha256": "70cb5b9294d003c8e62264d8d4e4bfaebad7c07edcf93fab6c0015829220dd0b",
+            "bytes": 2776538720
+          },
+          {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+            "sha256": "85298e5a458665247b315577fd6ad03895c06e6f1c0f3eb1c1073134bdc052a3",
+            "bytes": 872753
+          }
+        ],
+        "started_at": "2026-10-15T23:04:07.664200+00:00",
+        "scope": "Focused tests plus actual offline pinned tokenizer/processor preparation; no model generation",
+        "steps": [
+          {
+            "name": "project",
+            "command": [
+              "xcodegen",
+              "generate"
+            ],
+            "exit_code": 0,
+            "seconds": 0.044728291999490466,
+            "log": "/private/tmp/m31-682-cycle10-attempt02/project.log",
+            "sha256": "3e89dd2d03810fc584d92c558641609ba9d8be479db4cc3870a3e39ab5593728"
+          },
+          {
+            "name": "focused",
+            "command": [
+              "xcodebuild",
+              "-project",
+              "BetterCartography.xcodeproj",
+              "-destination",
+              "platform=macOS",
+              "-configuration",
+              "Debug",
+              "-derivedDataPath",
+              "build",
+              "-disableAutomaticPackageResolution",
+              "-onlyUsePackageVersionsFromResolvedFile",
+              "CODE_SIGN_IDENTITY=-",
+              "CODE_SIGNING_REQUIRED=YES",
+              "-scheme",
+              "BetterCartography",
+              "-only-testing:CartoAgentTests/GoalControlArgumentsTests",
+              "-only-testing:CartoAgentTests/GoalEvidenceTests",
+              "-only-testing:CartoAgentTests/GoalEffectAdmissionTests",
+              "-only-testing:CartoAgentTests/CompoundGoalRecoveryTests",
+              "-only-testing:CartoAgentTests/CompoundGoalEngineTests",
+              "-only-testing:CartoAgentTests/GenerationInputContextTests",
+              "-only-testing:CartoAgentTests/ActualModelInputAdmissionTests",
+              "-only-testing:CartoAgentTests/ConversationHandoffTests",
+              "-only-testing:CartoAgentTests/TokenizerLiteralNullTests",
+              "-only-testing:CartoAgentTests/PhaseRouterTests",
+              "-only-testing:CartoAgentTests/HeadlessMockWitnessTests",
+              "-only-testing:CartoAgentTests/HeadlessRuntimeTests",
+              "-only-testing:CartoAgentTests/MLXInputAccountingTests",
+              "-only-testing:CartoAgentTests/HeadlessTerminalSummaryTests",
+              "test"
+            ],
+            "exit_code": 65,
+            "seconds": 7.414136874998803,
+            "log": "/private/tmp/m31-682-cycle10-attempt02/focused.log",
+            "sha256": "d9e58c3d5a3cf8495b7d7debf935ce76b324ca01b1c7adf1665b9f2dd1cb8e79"
+          }
+        ],
+        "paired_artifacts_after": [
+          {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/carto",
+            "sha256": "9407e12c9560172615e98da15807278e56873ebb3d7ba37e780e1f8b926c9697",
+            "bytes": 104308072
+          },
+          {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/libcarto_ffi.dylib",
+            "sha256": "d16adc45bb240df0992d9b1ed4ce55b9be8228a8e234b7498b5e1ebeaf8c4c8c",
+            "bytes": 101613472
+          },
+          {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a",
+            "sha256": "70cb5b9294d003c8e62264d8d4e4bfaebad7c07edcf93fab6c0015829220dd0b",
+            "bytes": 2776538720
+          },
+          {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+            "sha256": "85298e5a458665247b315577fd6ad03895c06e6f1c0f3eb1c1073134bdc052a3",
+            "bytes": 872753
+          }
+        ],
+        "source_unchanged": true,
+        "finished_at": "2026-10-15T23:04:16.495747+00:00",
+        "status": "failed"
+      },
+      "compile_error_lines": [
+        "macro expansion #expect:2:3: error: call can throw, but it is not marked with 'try' and the error is not handled",
+        "   |  |   `- error: call can throw, but it is not marked with 'try' and the error is not handled"
+      ],
+      "execution_limit": "Build failed during test-source compilation; no selected test/processor run is claimed."
+    }
+  ],
+  "source_followup_base": "93c12074",
+  "followup": "Fix remaining contains macro; preserve selected catalog entry in Measure and explicit diagnostic probes; snapshot terminal summary/runID before awaits; strengthen exact actual ended-ID assertions and opt-in retained-provider counting regression.",
+  "limits": "No prompt/schema/protocol/routing/budget change, no further generated model task. All actual provider loads remain under existing CARTO_AGENT_PROCESSOR_PARITY=1 opt-in and perform no forward pass."
+}
