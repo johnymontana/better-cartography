@@ -204,7 +204,7 @@ public struct InspectTool: Tool, Sendable {
         }
         if let active = controls?.activeTools {
             lines.append("callable_in_current_turn: \(active.names.contains(row.toolName))")
-            if row.isImplemented, !active.names.contains(row.toolName), let ranking, let controls {
+            if row.isImplemented || row.availability.state == "host-only", !active.names.contains(row.toolName), let ranking, let controls {
                 // An inspected row must be reachable, including one crowded out of
                 // its own phase's five domain slots. Carry the original goal and
                 // pin the exact inspected operation; do not treat discovery as an
@@ -232,7 +232,8 @@ public struct SwitchPhaseTool: Tool, Sendable {
     public let name = ControlToolName.switchPhase
     public let description = """
         Switch to another set of tools from the next turn: document_data (layers, data, view, projection), \
-        style_labels (styles, labels), terrain, output (render, export, jobs) or control (tools, models, app).
+        style_labels (styles, labels), terrain, output (render, export, jobs) or control (tools, models, app). \
+        Before the first effect, submit goal_plan_json for every requested part. A plan never grants permission.
         """
 
     @Generable
@@ -242,6 +243,8 @@ public struct SwitchPhaseTool: Tool, Sendable {
         public var phase: String
         @Guide(description: "What the next turn needs these tools for")
         public var reason: String
+        @Guide(description: "Optional version-1 JSON goal plan: steps with id, description, kind (effect/inspection/verification/answer), operation_id, arguments, result_checks [{pointer,equals}], verifies [effect step IDs], grounding [{argument,operation_key,pointer}], or bindings [{argument,from_step,pointer}] for omitted typed IDs created/read by earlier steps. Effects default proof:state plus final verification. Eligible native/file receipts use proof:receipt plus non-null literal result_checks. At most 8 steps, 8 checks, 12 KiB. Submit before effects; immutable after admission.")
+        public var goal_plan_json: String?
     }
 
     let ranking: PhaseRanking
@@ -249,10 +252,10 @@ public struct SwitchPhaseTool: Tool, Sendable {
     let turn: TurnContext
 
     public func call(arguments: Arguments) async throws -> String {
-        switchPhase(to: arguments.phase, reason: arguments.reason, includeKey: true)
+        switchPhase(to: arguments.phase, reason: arguments.reason, goalPlanJSON: arguments.goal_plan_json, includeKey: true)
     }
 
-    public func switchPhase(to raw: String, reason: String, includeKey: Bool = false) -> String {
+    public func switchPhase(to raw: String, reason: String, goalPlanJSON: String? = nil, includeKey: Bool = false) -> String {
         let key = turn.nextKey(operationID: name)
         return (includeKey ? "operation_key: \(key)\n" : "") + { () -> String in
         guard let phase = ToolPhase(rawValue: raw.trimmingCharacters(in: .whitespaces).lowercased()) else {
@@ -263,7 +266,9 @@ public struct SwitchPhaseTool: Tool, Sendable {
         let request = RoutingRequest(text: reason)
         let names = ControlToolName.all + ranking.domainTools(for: phase, request: request).map(\.name)
         state.record(PhaseSwitch(phase: phase, reason: reason, request: request, toolNames: names))
+        if let goalPlanJSON { state.proposePlan(goalPlanJSON) }
         return "phase \(phase.rawValue) is active from the next turn; tools: " + names.joined(separator: ", ")
+            + (goalPlanJSON == nil ? "" : "\nThe model-authored goal plan is submitted for runner validation; it is not yet admitted or permission.")
             }()
     }
 }
@@ -302,7 +307,7 @@ public struct AskUserTool: Tool, Sendable {
 /// Ends the run with a summary.
 public struct FinishTool: Tool, Sendable {
     public let name = ControlToolName.finish
-    public let description = "End the request: done when it is complete, blocked when a tool is unavailable or failed, refused when it should not be done. Summarise what changed."
+    public let description = "End the request: done requires witnesses for every admitted goal-plan step, blocked names missing/unavailable work, refused explains refusal. Summarise only actual outcomes. Answers remain model-authored; a read cannot witness an edit."
 
     @Generable
     public struct Arguments {
@@ -310,22 +315,24 @@ public struct FinishTool: Tool, Sendable {
         public var summary: String
         @Guide(description: "done, blocked or refused", .anyOf(CompletionKind.allCases.map(\.rawValue)))
         public var outcome: String
+        @Guide(description: "For done: JSON array [{step_id,operation_key}] using actual operation keys from this run after plan admission. Answer steps omit operation_key. Verification must follow its effect and match the current revision. At most 8 witnesses.")
+        public var witnesses_json: String?
     }
 
     let state: ControlState
     let turn: TurnContext
 
     public func call(arguments: Arguments) async throws -> String {
-        finish(summary: arguments.summary, outcome: arguments.outcome, includeKey: true)
+        finish(summary: arguments.summary, outcome: arguments.outcome, witnessesJSON: arguments.witnesses_json, includeKey: true)
     }
 
-    public func finish(summary: String, outcome raw: String, includeKey: Bool = false) -> String {
+    public func finish(summary: String, outcome raw: String, witnessesJSON: String? = nil, includeKey: Bool = false) -> String {
         let key = turn.nextKey(operationID: name)
         return (includeKey ? "operation_key: \(key)\n" : "") + { () -> String in
         guard let kind = CompletionKind(rawValue: raw.trimmingCharacters(in: .whitespaces).lowercased()) else {
             return "Unknown outcome \(raw). Use done, blocked or refused."
         }
-        state.record(Completion(summary: summary, outcome: kind))
+        state.record(Completion(summary: summary, outcome: kind, witnessesJSON: witnessesJSON))
         return "Recorded: \(kind.rawValue)."
             }()
     }
