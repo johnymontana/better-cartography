@@ -1,6 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import CartoEngine
 import Foundation
+import FoundationModels
 import Testing
 @testable import CartoAgent
 
@@ -8,6 +9,118 @@ import Testing
 /// proves shared execution and evidence mechanisms, not System/MLX goal quality.
 @Suite(.timeLimit(.minutes(1)), .serialized)
 struct CompoundGoalEngineTests {
+    // Roomy scripted mechanism fixture only. This does not qualify the actual
+    // installed model's unchanged 4096/512 default context/output budget.
+    static let limits = AgentRunLimits(contextTokens: 65_536, reservedOutputTokens: 512)
+
+    @Test func unplannedWidthNeverReachesEngineAndTheExactStrokeEditPreservesManualValues() async throws {
+        let directory = try TemporaryDirectory()
+        let source = directory.url.appending(path: "manual-rivers.geojson")
+        try BridgeFixtures.squareGeoJSON.write(to: source, atomically: true, encoding: .utf8)
+        let host = RunnerHost()
+        let engine = host.engine
+        let layer = try engine.importVector(path: source.path, name: "Manual Rivers").id
+        let initial = Outcome.decode(try engine.invoke(operationId: "style.simple.set", argumentsJson: JSONValue.object([
+            "layer_id": .string(layer), "stroke": .string("#ff0000"), "width": .integer(4)]).jsonText,
+            expectedRevision: engine.revision(), idempotencyKey: nil))
+        guard case .success = initial else { Issue.record("Manual baseline style failed"); return }
+        _ = try engine.setLayerOpacity(id: layer, opacity: 0.6)
+        let baseline = engine.revision()
+        let snapshots = Locked<[JSONValue]>([])
+        let inspectActual: @Sendable (LanguageModelExecutorGenerationRequest) throws -> Void = { _ in
+            let result = Outcome.decode(try engine.invoke(operationId: "style.simple.get",
+                argumentsJson: JSONValue.object(["layer_id": .string(layer)]).jsonText,
+                expectedRevision: nil, idempotencyKey: nil))
+            guard case .success(let revision, let values, _) = result else { throw GoalScript.Missing(fact: "Actual style snapshot") }
+            snapshots.withLock { $0.append(.object(["revision": .integer(Int64(revision)), "style": values,
+                "opacity": .number(Double(engine.listLayers().first?.opacity ?? -1)),
+                "host_style_calls": .integer(Int64(host.calls.filter { $0.operationID == "style.simple.set" }.count))])) }
+        }
+        let script: [FakeTurn] = [
+            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.toolCallWithArguments(name: "switch_phase", arguments: { transcript in
+                let read = try GoalScript.key(1, in: transcript)
+                guard let actual = try GoalScript.result("layer_tree_list", in: transcript).arrayValue?.first?["id"]?.stringValue,
+                      actual == layer else { throw GoalScript.Missing(fact: "Actual current-run layer ID") }
+                let grounding = [["argument": "layer_id", "operation_key": read, "pointer": "/0/id"]]
+                let plan = try GoalScript.json(["version": 1, "steps": [
+                    ["id": "stroke", "description": "Change stroke while preserving manual width and opacity", "kind": "effect",
+                     "operation_id": "style.simple.set", "arguments": ["layer_id": actual, "stroke": "#1D4ED8"], "grounding": grounding],
+                    ["id": "values", "description": "Read actual final stroke and preserved width", "kind": "verification",
+                     "operation_id": "style.simple.get", "arguments": ["layer_id": actual], "verifies": ["stroke"], "grounding": grounding,
+                     "result_checks": [["pointer": "/stroke", "equals": "#1d4ed8"], ["pointer": "/width", "equals": 4]]],
+                    ["id": "answer", "description": "Report the verified change", "kind": "answer"],
+                ]])
+                return JSONValue.object(["phase": .string("style_labels"), "reason": .string("style_simple_set style_simple_get"),
+                    "goal_plan": try JSONValue.parse(plan)]).jsonText
+            })]),
+            FakeTurn(steps: [.toolCall(name: "style_simple_set", argumentsJSON: JSONValue.object([
+                "layer_id": .string(layer), "stroke": .string("#1D4ED8"), "width": .integer(1)]).jsonText)]),
+            FakeTurn(steps: [.observeRequest(inspectActual), .toolCall(name: "style_simple_set", argumentsJSON: JSONValue.object([
+                "layer_id": .string(layer), "stroke": .string("#1D4ED8")]).jsonText)]),
+            FakeTurn(steps: [.observeRequest(inspectActual), .toolCall(name: "style_simple_get", argumentsJSON: JSONValue.object(["layer_id": .string(layer)]).jsonText)]),
+            GoalScript.finish("Changed the stroke to blue; actual width remains4 points.", witnesses: [("stroke", 4), ("values", 5)], answers: ["answer"]),
+        ]
+        let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), engine.documentId())
+        defer { store.close() }
+        let conversation = try store.createConversation(title: "Exact planned stroke, preserved manual width")
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+        await coordinator.register(Fixtures.textProvider(script), role: .text)
+        let runner = AgentRunner(documentID: engine.documentId(), host: host, coordinator: coordinator, store: store, conversationID: conversation)
+        let events = runner.subscribe()
+        _ = try await runner.start(goal: "Change Manual Rivers stroke to #1D4ED8. Preserve its manual width and opacity.", profile: AgentRunnerTests.profile, limits: Self.limits)
+        let (summary, _) = try await AgentRunnerTests.ended(events)
+        let observed = snapshots.withLock { $0 }
+        #expect(observed.count == 2)
+        if let refused = observed.first, let committed = observed.last {
+            #expect(refused["revision"] == .integer(Int64(baseline)) && refused["host_style_calls"] == .integer(0))
+            #expect(refused["style"]?["stroke"] == .string("#ff0000") && refused["style"]?["width"] == .integer(4))
+            #expect(committed["revision"] == .integer(Int64(baseline + 1)) && committed["host_style_calls"] == .integer(1))
+            #expect(committed["style"]?["stroke"] == .string("#1d4ed8") && committed["style"]?["width"] == .integer(4))
+            #expect(refused["opacity"] == committed["opacity"])
+        }
+        #expect(summary.stage == .completed && summary.goalEvidence?.isComplete == true, Comment(rawValue: summary.message))
+        #expect(engine.revision() == baseline + 1 && engine.listLayers().first?.opacity == 0.6)
+        #expect(host.calls.filter { $0.operationID == "style.simple.set" }.count == 1)
+        #expect(summary.toolCompletions.filter { $0.operationID == "style.simple.set" }.map(\.outcome.tag) == ["denied", "success"])
+    }
+
+    @Test func explicitIdenticalSynchronousImportsUseSeparateActualKeysAndBothCommit() async throws {
+        let directory = try TemporaryDirectory()
+        let source = directory.url.appending(path: "twice.geojson")
+        try BridgeFixtures.squareGeoJSON.write(to: source, atomically: true, encoding: .utf8)
+        let arguments = JSONValue.object(["path": .string(source.path), "name": .string("Twice")])
+        let plan = try GoalScript.json(["version": 1, "steps": [
+            ["id": "first", "description": "Import the first requested copy", "kind": "effect", "operation_id": "data.file.import", "arguments": ["path": source.path, "name": "Twice"]],
+            ["id": "second", "description": "Import the second requested copy", "kind": "effect", "operation_id": "data.file.import", "arguments": ["path": source.path, "name": "Twice"]],
+            ["id": "values", "description": "Inspect both resulting copies", "kind": "verification", "operation_id": "layer.tree.list", "arguments": [:],
+             "result_checks": [["pointer": "/0/name", "equals": "Twice"], ["pointer": "/1/name", "equals": "Twice"]], "verifies": ["first", "second"]],
+            ["id": "answer", "description": "Report the inspected copies", "kind": "answer"],
+        ]])
+        let script: [FakeTurn] = [
+            GoalScript.plan(plan, reason: "data_file_import layer_tree_list"),
+            FakeTurn(steps: [.toolCall(name: "data_file_import", argumentsJSON: arguments.jsonText)]),
+            FakeTurn(steps: [.toolCall(name: "data_file_import", argumentsJSON: arguments.jsonText)]),
+            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            GoalScript.finish("Imported and inspected both requested copies.", witnesses: [("first", 2), ("second", 3), ("values", 4)], answers: ["answer"]),
+        ]
+        let host = RunnerHost()
+        let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), host.documentID())
+        defer { store.close() }
+        let conversation = try store.createConversation(title: "Two explicit identical imports")
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+        await coordinator.register(Fixtures.textProvider(script), role: .text)
+        let runner = AgentRunner(documentID: host.documentID(), host: host, coordinator: coordinator, store: store, conversationID: conversation)
+        let events = runner.subscribe()
+        _ = try await runner.start(goal: "Import \(source.path) twice, naming both copies Twice, then report both copies.", profile: AgentRunnerTests.profile, limits: Self.limits)
+        let (summary, _) = try await AgentRunnerTests.ended(events)
+        let calls = host.calls.filter { $0.operationID == "data.file.import" }
+        #expect(calls.count == 2 && Set(calls.compactMap(\.key)).count == 2)
+        #expect(host.engine.revision() == 2 && host.engine.listLayers().count == 2)
+        #expect(Set(host.engine.listLayers().map(\.id)).count == 2)
+        #expect(summary.stage == .completed && summary.goalEvidence?.isComplete == true, Comment(rawValue: summary.message))
+    }
+
     @Test func importThenStyleUsesTheActualNewIdentifierAndFreshValues() async throws {
         let directory = try TemporaryDirectory()
         let source = directory.url.appending(path: "rivers.geojson")
@@ -43,7 +156,7 @@ struct CompoundGoalEngineTests {
         await coordinator.register(Fixtures.textProvider(script), role: .text)
         let runner = AgentRunner(documentID: engine.documentId(), host: engine, coordinator: coordinator, store: store, conversationID: conversation)
         let events = runner.subscribe()
-        _ = try await runner.start(goal: "Import the local rivers file as New Rivers, set its stroke to #1D4ED8 and width to2 points, then report the resulting values.", profile: AgentRunnerTests.profile)
+        _ = try await runner.start(goal: "Import the local rivers file as New Rivers, set its stroke to #1D4ED8 and width to2 points, then report the resulting values.", profile: AgentRunnerTests.profile, limits: Self.limits)
         let (summary, _) = try await AgentRunnerTests.ended(events)
         #expect(summary.stage == .completed, Comment(rawValue: summary.message))
         #expect(summary.goalEvidence?.isComplete == true)
@@ -106,7 +219,7 @@ struct CompoundGoalEngineTests {
         await coordinator.register(Fixtures.textProvider(script), role: .text)
         let runner = AgentRunner(documentID: engine.documentId(), host: engine, coordinator: coordinator, store: store, conversationID: conversation)
         let events = runner.subscribe()
-        _ = try await runner.start(goal: "List layers, group Rivers A and Rivers B, rename the new group Diagnostic Group and verify the name.", profile: AgentRunnerTests.profile)
+        _ = try await runner.start(goal: "List layers, group Rivers A and Rivers B, rename the new group Diagnostic Group and verify the name.", profile: AgentRunnerTests.profile, limits: Self.limits)
         let (summary, _) = try await AgentRunnerTests.ended(events)
         #expect(summary.stage == .completed, Comment(rawValue: summary.message))
         #expect(engine.revision() == 4 && engine.listLayers().count == 3)

@@ -1,7 +1,8 @@
 # #682 compound goals: execution evidence and retained qualification
 
-This branch is an unqualified implementation draft. #682 remains open. Focused
-mechanism tests pass, but both first actual-Qwen ordinary diagnostics fail. This does
+This branch is an unqualified implementation draft. #682 remains open. Earlier focused
+mechanism tests pass, but both first actual-Qwen ordinary diagnostics fail. The latest
+pre-effect admission changes are source-only and have not compiled or run. This does
 not establish model quality, native integration, full CI, actual 16 GB qualification
 or M3.1 acceptance.
 
@@ -66,11 +67,11 @@ current actual-user goal epoch. A read-only final answer requires that inspectio
 revision to remain current. Unknown-value inspections can omit expected checks;
 actual successful read data remains distinct from a model-authored answer. The latest factual
 resolution for a key wins, including approval/native replays and later failures. An
-inspection cannot witness an edit; extra style fields cannot silently match a width-only
-plan at completion. The current pre-effect prerequisite requires an admitted plan;
-it does not yet compare every actual invocation with that plan before dispatch. An
-unplanned extra style argument can therefore produce a real partial effect before
-completion is rejected. The width-only/preserve-color actual-model diagnostic must
+inspection cannot witness an edit. The source-only pre-effect follow-up below now
+requires an actual normalized call to match a remaining frozen effect step before
+host dispatch, including every supplied mutation argument. This follow-up is untested;
+the earlier checkpoint04 source only required an admitted plan and could perform an
+extra unplanned mutation before rejecting completion. The width-only/preserve-color actual-model diagnostic must
 inspect final engine state; an honest failed run is not functional success.
 Verification follows its intended effect and is fresh for the final revision.
 Inspection provenance records its as-of revision and must be current when a bound ID is
@@ -88,6 +89,64 @@ The plan remains a model interpretation. These checks do not prove that the mode
 every part of the user's natural-language request or interpreted it correctly. Such omissions
 remain actual-model quality failures, preserved in the corpus. No lexical phase hint, plan,
 prose summary or done declaration creates permission or semantic proof.
+
+### Source-only pre-effect reservations after checkpoint04
+
+`GoalEffectAdmission` adds at most eight runner-owned step reservations. An exact
+normalized outer/effective invocation must match a remaining frozen effect step before
+its prepared evidence and actual host dispatch. A refusal invokes no host effect and
+uses the existing bounded orchestration recovery. Reads remain available. A queued SDK
+batch cannot run additional model effects while that diagnostic awaits delivery.
+
+Independent effect steps may execute in either order. Explicit identical occurrences
+use the earliest remaining identical template and distinct actual operation keys;
+different dynamic binding templates that converge on one call fail closed. A second
+explicit identical external occurrence is eligible only after the prior exact key's
+actual synchronous success/unchanged return, with no in-flight or associated job work,
+and still needs its own distinct reserved key and fresh engine authorization. Prior
+failed/cancelled/unknown/pending work remains blocked. This synchronous gate does not
+have a live physical-settlement lease, so repeated job rows and any job-associated
+prior effect keep the stronger refusal even after a logical completed record. That
+is a retained limitation, not a claim that terminal state proves physical settlement.
+
+Only actual engine validation/stale-revision outcomes release a reservation. Success,
+unchanged, pending native/approval/job work, failure, cancellation and unknown effects
+do not reopen it. No plan data executes or replays a capability. Actual approval and
+native callbacks must retain the original key, arguments, staged revision and current
+epoch reservation. The private trusted host route remains separate and cannot witness
+a model-declared step. Final effect witnesses must match the runner-owned key map;
+one completion cannot satisfy two declared occurrences.
+
+Typed ID bindings use the same literal resolver at dispatch and finish. Earlier effect
+sources use their actual reserved keys and latest real successful result/matching
+completed job. Earlier inspected ID facts must be current at consumption. A manual edit
+does not reset a consumed slot or confer permission; engine revision/scope/locks/policy
+and Stop remain authoritative. Plan arguments are frozen literal engine arguments.
+Before freezing, the actual catalog's existing ArgumentNormalizer/schema compares
+the original transport with the required literal form and rejects differences with
+bounded original/required diagnostics. Optional nonnullable null stays distinct from
+omission; required null stays distinct from omission. No value is silently rewritten.
+Only omitted declared factual-binding names are excluded from this transport check;
+their real supplied IDs must still match the exact later resolved invocation. The
+engine continues to validate desired values; an invalid desired value cannot silently
+change after admission.
+
+The new actual-engine regression inspects red/manual-width4/opacity0.6 state after an
+extra-width call is refused, checks zero host style invocations and unchanged revision,
+then inspects the allowed stroke-only commit and preserved width/opacity. New pure
+ledger cases cover independent edits, exact wrappers, identical occurrences, dynamic
+binding ambiguity, fresh inspections, latest created results, failure/trusted-source
+negatives, continuation identity, validation/stale release and consumed-slot replay.
+An additional engine regression requests two identical synchronous imports and checks
+both actual host invocations, distinct keys/IDs and two project revisions. Pure controls
+reject noncanonical optional null without changing the original plan and retain refusal
+for external work without physical settlement proof. An independent source reviewer
+found the old signature guard's valid-repeat issue; the refined guard above addresses
+the synchronous case, with no remaining concrete P1/P2 findings from source review.
+These tests are written but unexecuted. Their scripted mechanism window is explicitly
+65536/512; production defaults and the pending actual4096/512 fit gate are unchanged.
+Fixture ownership integration remains queued behind #695. No native, model-quality,
+hardware or milestone acceptance is claimed from this source delta.
 
 ## Native/external receipt inventory
 

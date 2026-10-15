@@ -249,8 +249,67 @@ struct BoundGoalPlan: Sendable {
         String(keys.map { "/" + JSONPointer.escape($0.intValue.map(String.init) ?? $0.stringValue) }.joined().prefix(512))
     }
 
+    /// Reject noncanonical plan transport before freezing it. The actual tool's
+    /// existing normalizer/schema supplies the comparison; the plan is never
+    /// silently rewritten. Omitted bound identifiers are filled by later factual
+    /// provenance, so only those declared argument names are excluded here.
+    func requireCanonicalArguments(catalog: ToolCatalog) throws {
+        for step in draft.steps where step.kind != .answer {
+            guard let id = step.operationID, let arguments = step.arguments?.objectValue,
+                  let row = manifest.row(id: id), let tool = catalog.tool(named: row.toolName) else {
+                throw Problem("The frozen operation's actual normalization schema is unavailable.", code: "goal_plan.normalization_unavailable", stepID: step.id)
+            }
+            let normalized: JSONValue
+            switch ArgumentNormalizer.normalize(JSONValue.object(arguments).jsonText, bridged: tool.bridged) {
+            case .invalid(let problems):
+                throw Problem("Plan arguments are not literal engine JSON: " + String((problems.first?.message ?? "invalid transport").prefix(256)),
+                    code: "goal_plan.noncanonical_arguments", stepID: step.id, field: problems.first?.path)
+            case .arguments(let json):
+                guard let parsed = try? JSONValue.parse(json) else { throw Problem("The actual normalizer did not return literal JSON.", code: "goal_plan.normalization_unavailable", stepID: step.id) }
+                normalized = parsed
+            }
+            let bound = id == "capability.registry.run" ? Set<String>() : Set((step.bindings ?? []).map(\.argument))
+            let expected = normalized.objectValue ?? [:]
+            let names = Set(arguments.keys).union(expected.keys).subtracting(bound).sorted()
+            if let name = names.first(where: { arguments[$0] != expected[$0] }) {
+                let original = arguments[name].map { String($0.jsonText.prefix(128)) } ?? "<omitted>"
+                let required = expected[name].map { String($0.jsonText.prefix(128)) } ?? "<omitted>"
+                throw Problem("Noncanonical plan argument: original \(original); required engine literal \(required). Submit the required literal form before admission; no value was rewritten or invoked. Values shown are bounded to128 characters.",
+                    code: "goal_plan.noncanonical_arguments", stepID: step.id, field: "/" + JSONPointer.escape(name))
+            }
+        }
+    }
+
+    /// Shared literal resolver for pre-effect admission and terminal evidence.
+    /// Sources are actual earlier completions selected by the runner/report, never
+    /// model-provided values. This resolves provenance; it cannot execute a call.
+    func arguments(for step: GoalStep, sources: [String: AgentToolCompletion],
+                   before key: OperationKey, revision: UInt64?, jobs: [JobRecord]) -> JSONValue? {
+        guard let operationID = step.operationID, let template = step.arguments,
+              let planned = EffectiveInvocation.resolve(operationID: operationID, arguments: template, manifest: manifest),
+              var expectedInner = planned.arguments.objectValue else { return nil }
+        for binding in step.bindings ?? [] {
+            guard let source = sources[binding.fromStep], source.key.runID == runID,
+                  source.key.index > epochStartIndex, source.key.index < key.index,
+                  let result = Self.successResult(source, jobs: jobs),
+                  let value = JSONPointer.value(at: binding.pointer, in: result),
+                  let parameter = planned.row.arguments.first(where: { $0.name == binding.argument }),
+                  TargetFacts.isIdentifierValue(value, type: parameter.type, of: parameter.of) else { return nil }
+            if draft.steps.first(where: { $0.id == binding.fromStep })?.kind == .inspection,
+               source.outcome.revision != revision { return nil }
+            expectedInner[binding.argument] = value
+        }
+        if operationID == "capability.registry.run" {
+            guard var expected = template.objectValue else { return nil }
+            expected["arguments"] = .object(expectedInner)
+            return .object(expected)
+        }
+        return .object(expectedInner)
+    }
+
     func report(witnessJSON: String?, completions: [AgentToolCompletion], finalRevision: UInt64,
-                hasModelAnswer: Bool, jobs: [JobRecord] = [], trustedKeys: Set<OperationKey> = []) -> GoalEvidenceReport {
+                hasModelAnswer: Bool, effectAdmissions: [String: OperationKey],
+                jobs: [JobRecord] = [], trustedKeys: Set<OperationKey> = []) -> GoalEvidenceReport {
         guard let witnessJSON, witnessJSON.utf8.count <= Self.byteLimit,
               let witnesses = try? JSONDecoder().decode([GoalWitness].self, from: Data(witnessJSON.utf8)),
               witnesses.count <= 8, Set(witnesses.map(\.stepID)).count == witnesses.count,
@@ -259,6 +318,11 @@ struct BoundGoalPlan: Sendable {
                                       unresolved: ["Supply at most eight unique structured plan-step witnesses."])
         }
         var verified: [String] = [], answers: [String] = [], unresolved: [String] = []
+        let assignedKeys = draft.steps.filter { $0.kind == .effect }.compactMap { effectAdmissions[$0.id] }
+        guard Set(assignedKeys).count == assignedKeys.count else {
+            return GoalEvidenceReport(verifiedStepIDs: [], modelAuthoredAnswerStepIDs: [],
+                                      unresolved: ["Each planned effect occurrence needs its own actual admitted operation key."])
+        }
         var matches: [String: AgentToolCompletion] = [:]
         let hasEffects = draft.steps.contains { $0.kind == .effect }
         var inspectionRevisions: [String: UInt64] = [:]
@@ -275,32 +339,16 @@ struct BoundGoalPlan: Sendable {
             guard let raw = witness.operationKey, let key = OperationKey(string: raw), key.runID == runID,
                   key.index > (step.kind == .inspection ? epochStartIndex : admittedAfterIndex),
                   step.kind != .effect || !trustedKeys.contains(key),
+                  step.kind != .effect || effectAdmissions[step.id] == key,
                   let completion = completions.last(where: { $0.key == key }),
                   completion.operationID == step.operationID,
                   let operationID = step.operationID, let template = step.arguments,
                   let planned = EffectiveInvocation.resolve(operationID: operationID, arguments: template, manifest: manifest),
-                  var expectedInner = planned.arguments.objectValue else {
+                  let expected = arguments(for: step, sources: matches, before: key,
+                      revision: completion.expectedRevision ?? completion.outcome.revision, jobs: jobs)?.objectValue else {
                 unresolved.append("\(step.id): operation, arguments or run-local key do not match"); continue
             }
-            var bindingsValid = true
-            for binding in step.bindings ?? [] {
-                guard let source = matches[binding.fromStep], source.key.index < completion.key.index,
-                      let result = Self.successResult(source, jobs: jobs),
-                      let value = JSONPointer.value(at: binding.pointer, in: result),
-                      let parameter = planned.row.arguments.first(where: { $0.name == binding.argument }),
-                      TargetFacts.isIdentifierValue(value, type: parameter.type, of: parameter.of) else {
-                    bindingsValid = false; break
-                }
-                if let sourceStep = draft.steps.first(where: { $0.id == binding.fromStep }), sourceStep.kind == .inspection {
-                    let consumingRevision = completion.expectedRevision ?? completion.outcome.revision
-                    guard source.outcome.revision == consumingRevision else { bindingsValid = false; break }
-                }
-                expectedInner[binding.argument] = value
-            }
-            var expected = template.objectValue ?? [:]
-            if operationID == "capability.registry.run" { expected["arguments"] = .object(expectedInner) }
-            else { expected = expectedInner }
-            guard bindingsValid, let actual = completion.arguments.objectValue,
+            guard let actual = completion.arguments.objectValue,
                   (step.kind == .effect ? expected == actual : expected.allSatisfy({ actual[$0.key] == $0.value })) else {
                 unresolved.append("\(step.id): operation, arguments or run-local key do not match"); continue
             }
@@ -362,7 +410,7 @@ struct BoundGoalPlan: Sendable {
         default: true
         }
     }
-    private static func successResult(_ completion: AgentToolCompletion, jobs: [JobRecord]) -> JSONValue? {
+    static func successResult(_ completion: AgentToolCompletion, jobs: [JobRecord]) -> JSONValue? {
         if case .success(_, let result, _) = completion.outcome { return result }
         if case .jobStarted(let id, _) = completion.outcome,
            let job = jobs.last(where: { $0.id == id && $0.idempotencyKey == completion.key.description }),
