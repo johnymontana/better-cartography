@@ -13,13 +13,16 @@ struct CompoundGoalEngineTests {
     // installed model's unchanged 4096/512 default context/output budget.
     static let limits = AgentRunLimits(contextTokens: 65_536, reservedOutputTokens: 512)
 
-    @Test(arguments: [false, true])
-    func manualEditOrSameUUIDReplacementAfterActualReadCannotComplete(replacement: Bool) async throws {
+    @Test(arguments: [0, 1, 2])
+    func manualEditReplacementOrCloseAfterActualReadCannotComplete(change: Int) async throws {
+        let replacement = change == 1
+        let closing = change == 2
         let directory = try TemporaryDirectory()
         let source = directory.url.appending(path: "manual-rivers.geojson")
         try BridgeFixtures.squareGeoJSON.write(to: source, atomically: true, encoding: .utf8)
         let engine = Engine()
         let original = engine.documentId()
+        let lifecycle = engine.documentLifecycleControl()
         let package = directory.url.appending(path: "original.bcarto", directoryHint: .isDirectory)
         try engine.savePackage(path: package.path)
         let script = [
@@ -27,11 +30,16 @@ struct CompoundGoalEngineTests {
                 .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
             FakeTurn(steps: [.observeRequest { _ in
                 // Real native changes between model requests, outside model
-                // dispatch. Reopening preserves UUID/revision but retires the
-                // original binding. An import advances the current revision.
+                // dispatch. Same-UUID reopening advances revision and retires
+                // the binding; host close retires it without changing revision.
                 if replacement {
                     try engine.openPackage(path: package.path)
-                    #expect(engine.documentId() == original && engine.revision() == 0)
+                    #expect(engine.documentId() == original)
+                    #expect(engine.revision() == 1)
+                } else if closing {
+                    lifecycle.invalidate()
+                    #expect(engine.documentId() == original)
+                    #expect(engine.revision() == 0)
                 } else { _ = try engine.importVector(path: source.path, name: "Manual Rivers") }
             }, .toolCall(name: "finish", argumentsJSON: #"{"summary":"The map has no layers.","outcome":"done"}"#)]),
             CompoundGoalRecoveryTests.observationFinish("The map has no layers."),
@@ -46,12 +54,14 @@ struct CompoundGoalEngineTests {
         let events = runner.subscribe()
         let run = try await runner.start(goal: "Read layer_tree_list and report layer names", profile: AgentRunnerTests.profile, limits: Self.limits)
         let (summary, _) = try await AgentRunnerTests.ended(events)
-        #expect(summary.stage == (replacement ? .interrupted : .failed) && summary.finishSummary == nil && summary.goalEvidence == nil)
+        #expect(summary.stage == (replacement || closing ? .interrupted : .failed))
+        #expect(summary.finishSummary == nil && summary.goalEvidence == nil)
         #expect(summary.toolCompletions.map(\.operationID) == ["layer.tree.list"])
         #expect(summary.toolCompletions.first?.outcome.revision == 0)
-        #expect(summary.finalRevision == (replacement ? 0 : 1) && engine.revision() == (replacement ? 0 : 1))
+        #expect(summary.finalRevision == (closing ? 0 : 1))
+        #expect(engine.revision() == (closing ? 0 : 1))
         #expect(engine.documentId() == original)
-        #expect(engine.listLayers().map(\.name) == (replacement ? [] : ["Manual Rivers"]), "Actual native state survives; no model effect is replayed")
+        #expect(engine.listLayers().map(\.name) == (replacement || closing ? [] : ["Manual Rivers"]), "Actual native state survives; no model effect is replayed")
         #expect(store.effects(runID: run).isEmpty)
     }
 
