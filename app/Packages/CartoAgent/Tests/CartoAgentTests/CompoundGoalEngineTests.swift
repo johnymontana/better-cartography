@@ -83,7 +83,7 @@ struct CompoundGoalEngineTests {
                      "result_checks": [["pointer": "/0/name", "equals": "Diagnostic Group"]], "verifies": ["group", "rename"]],
                     ["id": "answer", "description": "Report the verified group", "kind": "answer"],
                 ]])
-                return JSONValue.object(["phase": .string("document_data"), "reason": .string("layer_tree_group layer_name_set layer_tree_list"), "goal_plan_json": .string(plan)]).jsonText
+                return JSONValue.object(["phase": .string("document_data"), "reason": .string("layer_tree_group layer_name_set layer_tree_list"), "goal_plan": try JSONValue.parse(plan)]).jsonText
             })]),
             FakeTurn(steps: [.toolCallWithArguments(name: "layer_tree_group", arguments: { transcript in
                 let rows = try GoalScript.result("layer_tree_list", in: transcript).arrayValue
