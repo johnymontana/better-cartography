@@ -1,11 +1,15 @@
 # #682 compact control presentation candidate
 
-This is source-only work after checkpoint05. It has not been compiled, exercised
-through the SDK, counted with the installed tokenizer, or prepared by the actual
-processor. It establishes no default-budget fit or model-quality acceptance.
+This candidate was source-reviewed before checkpoint06. The focused SDK/engine
+mechanisms and actual installed processor parity now pass, after the retained
+one-keyword private-to-internal Generable schema-carrier compile correction.
+It establishes no default-budget fit or model-quality acceptance.
 The retained checkpoint05 ordinary inputs remain **4380 read / 3963 rename** against
 the unchanged **3584** input allowance (4096 context / 512 output reserve). The
-earlier actual-Qwen ordinary failures remain failures.
+earlier actual-Qwen ordinary failures remain failures. Checkpoint06 lowers the
+initial read/rename counts to3626/3209, but the read remains over3584, its internal
+read-result/plan request needs3905, and the rename's final internal request3595.
+The full receipt is [682-schema-checkpoint06.json](682-schema-checkpoint06.json).
 
 ## Immutable presentation, unchanged evidence
 
@@ -27,9 +31,10 @@ data) is refused before changing phase or proposing a plan. Before admission,
 explicit null retains the former optional transport behavior and means no plan,
 with routing identical to omission. This compatibility applies only after the
 frozen raw-presence guard; malformed non-null objects are refused without routing
-or proposing a plan. The FoundationModels internal dispatcher is closed: actual SDK tests
-must prove it neither silently strips the extra property nor bypasses that
-decoder. Direct DTO round trips cannot establish this behavior.
+or proposing a plan. The FoundationModels internal dispatcher is closed.
+Checkpoint06 actual SDK tests confirm these null/malformed fields reach the manual
+decoder and its bounded diagnostic, rather than being silently stripped. Direct
+DTO round trips alone could not establish this behavior.
 
 The runner's frozen `BoundGoalPlan`, actual-key effect reservations, exact
 effective arguments, canonical schema/normalizer checks, typed ID grounding and
@@ -57,7 +62,7 @@ and Stop retain their existing separate paths.
 
 ## Required next checkpoint
 
-Unexecuted source assertions cover frozen raw null/malformed plans through the
+Checkpoint06 passing assertions cover frozen raw null/malformed plans through the
 actual SDK callable, pre-admission omission/null routing equivalence and malformed
 object refusal without plans/effects, unchanged phase/proposal state, fixed first/internal request
 schemas, a preserved two-read batch, and full-schema restoration after an actual
@@ -68,7 +73,7 @@ New owned populated-engine projections capture actual SDK initial read, read
 result/plan, admitted-plan edit, post-edit verification, and finish requests.
 The rename scenario then starts an explicit next user run with the actual
 terminal tool/plan/effect history. Every captured request records its complete
-bounded fixture transcript, actual enabled schemas/options, component counts,
+bounded fixture transcript, actual enabled schemas/output cap, component counts,
 whole token-ID hash, model/config/tokenizer hashes, and unchanged 4096/512 fit.
 Optional installed-processor parity uses the actual complete request at every
 stage, without a model forward pass. These are scripted SDK/engine mechanisms;
@@ -80,7 +85,12 @@ renamed layer and incremented revision, one dispatched edit, absence of a final
 verification read, retained success evidence, and a factual incomplete diagnostic.
 The synthetic counter is never recorded as an actual model measurement.
 
-Independent source review and a root-scheduled compile/schema/counter/processor
-window must precede any inference. If initial or continued requests still do not
-fit, preserve those failures and review a further bounded presentation change;
-do not silently raise budgets or drop effect/evidence checks. #682 remains open.
+Independent source review and the root-scheduled compile/schema/counter/processor
+window are complete; no inference ran. Initial read and internal read/rename
+requests still do not all fit. Retain these failures and review a further bounded
+presentation change; do not raise budgets or drop effect/evidence checks.
+Continued-user counts4522/4803/4228 are exact full retained-prefix projections
+from100000-token fake mechanism limits, not proof that the actual4K compactor
+cannot fit. A next checkpoint must exercise actual default-budget counting and
+whole-turn/tool-pair compaction with constraints and factual effects retained.
+#682 remains open.

@@ -8,6 +8,18 @@ failed. No new generated model turns were run. This does
 not establish model quality, native integration, full CI, actual 16 GB qualification
 or M3.1 acceptance.
 
+Checkpoint06's compact control candidate passes the focused mechanisms and actual
+SDK nullable/frozen-plan decoding. Actual processor parity still confirms default
+fit failures: a fresh read needs3626 input tokens, its internal read-result/plan
+request3905, and the rename's final internal request3595, against3584 allowed.
+[682-schema-checkpoint06.json](682-schema-checkpoint06.json) preserves exact full
+requests, counts/hashes, the initial failed compile and successful checks. Its
+continued-history counts are full retained-prefix projections from roomy scripted
+mechanisms, not proof that actual default-budget compaction cannot fit. No new
+generated local-model turn, production budget/routing change or qualification is
+claimed. [The compact design](682-compact-presentation-design.md) remains subject
+to measured follow-up.
+
 ## Preserved native preflight
 
 [682-native-preflight.json](682-native-preflight.json) is the complete sanitized
