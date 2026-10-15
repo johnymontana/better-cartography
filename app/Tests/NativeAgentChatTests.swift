@@ -263,4 +263,31 @@ struct NativeAgentChatTests {
         #expect(fresh !== original && fresh.router !== original.router)
         #expect(original.router.documentID().isEmpty)
     }
+
+    @Test func actualSameUUIDPackageReadRetiresRunningChatWithoutAdoptingLateOutput() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let document = MapDocument(); defer { document.close() }
+        _ = try lineFixture(document: document, root: root)
+        let package = root.appendingPathComponent("same-identity.bcarto")
+        try await save(document, to: package)
+        let original = try document.nativeAgentHost()
+        let documentID = document.engine.documentId(); let incarnation = document.documentModelIncarnation
+        let model = try await model(document: document, root: root.appendingPathComponent("history"), script: [
+            FakeTurn(steps: [.text("Starting old work"), .delay(.seconds(30)), .text("Late old answer")]),
+        ])
+        model.composer = "Inspect this map"; model.send()
+        try await eventually { model.busy && model.activity.contains("local model output") }
+        try document.read(from: package, ofType: "com.bettercartography.bcarto.project")
+        model.refreshBinding()
+        #expect(document.engine.documentId() == documentID)
+        #expect(document.documentModelIncarnation != incarnation)
+        #expect(model.stage == .idle && !model.busy && model.rows.isEmpty)
+        let replacement = try document.nativeAgentHost()
+        #expect(replacement !== original && replacement.router !== original.router)
+        #expect(original.router.documentID().isEmpty)
+        // The actual cancelled SDK reader retains its old presentation session;
+        // do not bypass that boundary by injecting values into consume directly.
+        for _ in 0..<100 { await Task.yield() }
+        #expect(model.rows.isEmpty && !model.busy)
+    }
 }

@@ -65,7 +65,8 @@ They have **not run** during the Data #579 build window.
 Additional native SDK/Engine/router tests are drafted for a constant stroke edit
 whose real Agent-origin observer supplies dirty/Undo state, native Save/reopen,
 an excluded registry wrapper with no effect, and an actual trusted-host constraint
-that refuses edits while retaining inspection. These tests do not add Chat-owned
+that refuses edits while retaining inspection. An actual same-UUID package read
+also retires a running presentation and its original native host. These tests do not add Chat-owned
 Undo/dirty bookkeeping and are unrun until #637/#672/#504 are integrated.
 
 #637 owns actual binding/dispatch/replay/describe enforcement and scope retention
