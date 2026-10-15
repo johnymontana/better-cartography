@@ -128,6 +128,28 @@ final class NativeDocumentUndoManager: UndoManager {
     private var groupAdmission: NativeEditAdmission?
     private var ownsAgentGroup = false
 
+    override func undo() {
+        guard let document else { return }
+        do {
+            // Adopt committed agent units before AppKit chooses/pops a target.
+            // Draining from a target callback would already be too late.
+            let admission = try document.beginNativeEngineEdit()
+            defer { admission.finish() }
+            guard canUndo else { return }
+            super.undo()
+        } catch { document.presentError(error) }
+    }
+    override func redo() {
+        guard let document else { return }
+        do {
+            let admission = try document.beginNativeEngineEdit()
+            defer { admission.finish() }
+            // A new committed agent edit may just have invalidated Redo.
+            guard canRedo else { return }
+            super.redo()
+        } catch { document.presentError(error) }
+    }
+
     override func beginUndoGrouping() {
         if groupingLevel == 0, !ownsAgentGroup, !isUndoing, !isRedoing {
             groupAdmission = try? document?.beginNativeEngineEdit()

@@ -67,6 +67,48 @@ struct NativeDocumentHistoryTests {
         #expect(!other.isDocumentEdited)
     }
 
+    @Test func immediateUndoAndRedoAdoptAnActualBackgroundAgentCommitBeforeChoosingATarget() throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        try manualOpacity(document, layer: layer.id, opacity: 0.9)
+        let engine = document.engine
+        let manager = try #require(document.undoManager)
+        func background(_ opacity: Double, key: String) throws {
+            let control = try engine.beginAgentRunScoped(documentId: engine.documentId(),
+                allowedOperationIds: ["layer.opacity.set"], refuseConstrainedMutations: true)
+            defer { _ = control.stop() }
+            let revision = engine.revision()
+            let arguments = JSONValue.object(["layer_id": .string(layer.id), "opacity": .number(opacity)]).jsonText
+            let completion = DispatchSemaphore(value: 0)
+            let result = NativeBackgroundAgentResult()
+            DispatchQueue.global(qos: .userInitiated).async {
+                defer { completion.signal() }
+                result.store(Result { try engine.invokeAgentControlled(control: control,
+                    operationId: "layer.opacity.set", argumentsJson: arguments,
+                    expectedRevision: revision, idempotencyKey: key) })
+            }
+            #expect(completion.wait(timeout: .now() + 5) == .success)
+            #expect(Outcome.decode(try result.get()).tag == "success")
+        }
+        // Deliberately keep MainActor occupied until the real worker returns:
+        // no queued UI consume can run before either native Undo/Redo call.
+        try background(0.4, key: "background-before-immediate-undo")
+        manager.undo()
+        #expect(try opacity(document, layer: layer.id) == 0.9)
+        manager.undo()
+        #expect(try opacity(document, layer: layer.id) == 1)
+        manager.redo()
+        #expect(try opacity(document, layer: layer.id) == 0.9)
+        try background(0.2, key: "background-invalidates-immediate-redo")
+        let revision = engine.revision()
+        manager.redo()
+        #expect(engine.revision() == revision)
+        #expect(try opacity(document, layer: layer.id) == 0.2)
+        #expect(!manager.canRedo)
+        manager.undo()
+        #expect(try opacity(document, layer: layer.id) == 0.9)
+    }
+
     @Test func callerOwnedGroupSurvivesSaveAsAndRefusesARevisedAgentUntilActualGroupEnd() throws {
         let (document, layer, directory) = try fixture()
         defer { document.close(); try? FileManager.default.removeItem(at: directory) }
@@ -249,4 +291,11 @@ private final class NativeHistoryAdoptionGate: @unchecked Sendable {
         _ = await iterator.next()
     }
     func release() { condition.lock(); released = true; condition.broadcast(); condition.unlock() }
+}
+
+private final class NativeBackgroundAgentResult: @unchecked Sendable {
+    private let lock = NSLock()
+    private var result: Result<String, any Error>?
+    func store(_ result: Result<String, any Error>) { lock.withLock { self.result = result } }
+    func get() throws -> String { try lock.withLock { try #require(result).get() } }
 }
