@@ -112,12 +112,10 @@ def mock(crs="EPSG:4326", delay=0):
     configuration["script"][3][0]["arguments"]["crs"] = crs
     configuration["script"][5][0]["arguments"]["summary"] = f"The verified CRS is {crs}."
     if delay:
-        # This marker is emitted by the actual admitted effect-turn executor,
-        # immediately before its cancellable delay and before its mutation call.
-        # Tests additionally require the runner's durable admitted plan record.
-        configuration["script"][3] = [
-            {"text": "Entered the admitted effect delay."}, {"delay_ms": delay},
-        ] + configuration["script"][3]
+        # The third actual outer generation follows plan admission and enters
+        # this effect turn. SDK text can coalesce until after the delay, so the
+        # tests select that exact generation plus fresh durable zero-effect facts.
+        configuration["script"][3] = [{"delay_ms": delay}] + configuration["script"][3]
     return configuration
 
 
@@ -145,12 +143,16 @@ class ExecutableTests(unittest.TestCase):
         runner = self.runner(mock(delay=5000))
         runner.wait("ready")
         runner.prompt()
+        starts_by_run = {}
         while True:
             entered = runner.wait("event")
-            if entered["event"] == "model_text_redacted":
-                break
+            if entered["event"] == "generation_started":
+                run_id = entered["run_id"]
+                starts_by_run[run_id] = starts_by_run.get(run_id, 0) + 1
+                if starts_by_run[run_id] == 3:
+                    break
         self.assertTrue(admitted_projection_plan(runner.output, entered["run_id"]),
-                        "Stop must enter the delayed effect turn after actual plan admission")
+                        "Stop must select the third actual generation with an admitted plan and zero effects")
         self.assertEqual(entered["revision"], 0)
         runner.send({"protocol": 1, "type": "stop"})
         done = runner.wait("done")
@@ -233,16 +235,20 @@ class ExecutableTests(unittest.TestCase):
                     events = output / "events.jsonl"
                     entered = None
                     if events.exists():
+                        starts_by_run = {}
                         for line in events.read_text().splitlines():
                             try:
                                 event = json.loads(line)
                             except ValueError:
                                 continue
-                            if event.get("type") == "event" and event.get("event") == "model_text_redacted":
-                                entered = event
+                            if event.get("type") == "event" and event.get("event") == "generation_started":
+                                run_id = event["run_id"]
+                                starts_by_run[run_id] = starts_by_run.get(run_id, 0) + 1
+                                if starts_by_run[run_id] == 3:
+                                    entered = event
                     if entered is not None:
                         self.assertTrue(admitted_projection_plan(output, entered["run_id"]),
-                                        "SIGTERM must follow actual frozen plan admission and delay-turn entry")
+                                        "SIGTERM must select the third actual generation with an admitted plan and zero effects")
                         self.assertEqual(entered["revision"], 0)
                         break
                     self.assertIsNone(process.poll(), "CLI exited before the actual admitted delay turn")
