@@ -144,6 +144,20 @@ struct NativeDocumentHistoryTests {
         #expect(try opacity(document, layer: layer.id) == 1)
     }
 
+    @Test func immediateNextPreparationWaitsForTheActualAgentRevisionBeforeContextFlush() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        document.state.selectedLayerIDs = [layer.id]
+        #expect(try agentOpacity(document, layer: layer.id, opacity: 0.5, key: "before-next-preparation").tag == "success")
+        #expect(UInt64(document.state.revision) < document.engine.revision(), "no MainActor delivery has run yet")
+        try await document.synchronizeAgentContext()
+        let context = try JSONDecoder().decode(HostContextPayload.self,
+            from: Data(try #require(document.engine.hostContextJson()).utf8))
+        #expect(context.revision == document.engine.revision())
+        #expect(context.selectedLayerIDs == [layer.id])
+        #expect(UInt64(document.state.revision) == document.engine.revision())
+    }
+
     @Test func anActualReadInterposedAfterReceiptIdentityCheckCannotDirtyTheReplacement() async throws {
         let (document, layer, directory) = try fixture()
         defer { document.close(); try? FileManager.default.removeItem(at: directory) }

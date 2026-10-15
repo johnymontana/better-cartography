@@ -310,7 +310,14 @@ final class MapDocument: DraftAwareDocument {
         return admission
     }
 
-    func synchronizeAgentContext() async throws { try await hostContextSync.flush() }
+    func synchronizeAgentContext() async throws {
+        let current = engine.documentLifecycleControl()
+        nativeHistory.adopt(current.takeHistoryReceipts(), from: current)
+        nativeHistory.consume()
+        while let refresh = nativeRefreshTask { await refresh.value }
+        guard !current.isClosed(), current.incarnationId() == engine.documentLifecycleControl().incarnationId() else { throw CancellationError() }
+        try await hostContextSync.flush()
+    }
 
     func consumeNativeHistory() { nativeHistory.consume() }
 
