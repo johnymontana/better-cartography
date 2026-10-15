@@ -1,0 +1,1 @@
+- Drop the physical-page SVG export's extracted display list before releasing its worker-owned scene-memory grant and entering staged publication.
