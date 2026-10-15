@@ -2483,8 +2483,10 @@ impl Session {
         let id = layer.id;
         let view = extent
             .filter(|ext| self.project.layers.is_empty() && ext.is_valid())
-            .map(|ext| View {
-                extent: ext.padded(0.05),
+            .map(|ext| ext.padded(0.05))
+            .filter(Bbox::is_valid)
+            .map(|extent| View {
+                extent,
                 ..self.project.view.clone()
             });
         let label = format!("Import “{}”", layer.name);
@@ -2671,7 +2673,9 @@ impl Session {
     /// The extent that shows every table-backed vector, raster and terrain
     /// layer, in the map CRS and padded by 5 %: the view [`zoom_to_all`](Self::zoom_to_all)
     /// sets, and the "all layers" extent of an export. `None` when there is
-    /// no data to show. Terrain bounds use only the stored processing grid.
+    /// no data to show. Point-only data keeps the current view's size and
+    /// centres it on the point, as `zoom_to_features` does. Terrain bounds
+    /// use only the stored processing grid.
     pub fn data_extent(&self) -> Result<Option<Bbox>, SessionError> {
         self.data_extent_in(&self.project.crs.to_auth_string())
     }
@@ -2680,7 +2684,46 @@ impl Session {
     /// in `target_crs`, padded by 5 %, or `None` when there is
     /// no data to show. A raster that cannot be read is left out.
     fn data_extent_in(&self, target_crs: &str) -> Result<Option<Bbox>, SessionError> {
-        Ok(self.data_bounds(target_crs)?.map(|ext| ext.padded(0.05)))
+        let Some(bounds) = self.data_bounds(target_crs)? else {
+            return Ok(None);
+        };
+        let extent = if bounds.width() == 0.0 && bounds.height() == 0.0 {
+            // A single point has no scale to fit. Preserve the existing view
+            // dimensions in this CRS; a projection change uses its actual
+            // projected world bounds, never the old CRS's coordinate units.
+            let view = if target_crs == self.project.crs.to_auth_string() {
+                self.project.view.extent
+            } else {
+                let scratch;
+                let db = match &self.db {
+                    Some(db) => db,
+                    None => {
+                        scratch = Database::open_in_memory()?;
+                        &scratch
+                    }
+                };
+                db.world_extent(target_crs)?.ok_or_else(|| {
+                    SessionError::Other(format!(
+                        "“{target_crs}” has no finite reference extent for point-only data"
+                    ))
+                })?
+            };
+            let (half_w, half_h) = (view.width() / 2.0, view.height() / 2.0);
+            Bbox::new(
+                bounds.min_x - half_w,
+                bounds.min_y - half_h,
+                bounds.min_x + half_w,
+                bounds.min_y + half_h,
+            )
+        } else {
+            bounds.padded(0.05)
+        };
+        if !extent.is_valid() {
+            return Err(SessionError::Other(
+                "data view extent must have finite increasing bounds and finite dimensions".into(),
+            ));
+        }
+        Ok(Some(extent))
     }
 
     /// The union of vector, raster and stored terrain-grid
@@ -2706,9 +2749,18 @@ impl Session {
         }
         let mut leaves = Vec::new();
         walk(&project.layers, &mut leaves);
-        let mut include = |ext: Bbox| match &mut union {
-            Some(u) => u.expand_to_include(&ext),
-            None => union = Some(ext),
+        let mut include = |ext: Bbox| -> Result<(), SessionError> {
+            if !ext.has_finite_bounds() {
+                return Err(SessionError::Other(
+                    "data bounds must have finite nondecreasing bounds and finite dimensions"
+                        .into(),
+                ));
+            }
+            match &mut union {
+                Some(u) => u.expand_to_include(&ext),
+                None => union = Some(ext),
+            }
+            Ok(())
         };
         for layer in leaves {
             if let LayerKind::Terrain { document } = &layer.kind {
@@ -2723,7 +2775,7 @@ impl Session {
                         .map_err(|error| {
                             SessionError::Other(format!("Terrain “{}”: {error}", layer.name))
                         })?;
-                include(extent);
+                include(extent)?;
                 continue;
             }
             if let LayerKind::Raster { source, .. } = &layer.kind {
@@ -2734,7 +2786,7 @@ impl Session {
                     .ok()
                     .and_then(|r| r.extent_in(target_crs))
                 {
-                    include(ext);
+                    include(ext)?;
                 }
                 continue;
             }
@@ -2758,10 +2810,15 @@ impl Session {
                     target_crs,
                 )?
             {
-                include(ext);
+                include(ext)?;
             }
         }
-        Ok(union.filter(Bbox::is_valid))
+        if union.is_some_and(|bounds| !bounds.has_finite_bounds()) {
+            return Err(SessionError::Other(
+                "combined data bounds must have finite dimensions".into(),
+            ));
+        }
+        Ok(union)
     }
 
     /// Copy the project database to `path`. Returns `false` when the project
@@ -5216,6 +5273,100 @@ mod tests {
         assert!(s.zoom_to_all().unwrap());
         assert_eq!(s.view_extent(), all);
         assert_eq!(Session::new("empty").data_extent().unwrap(), None);
+    }
+
+    #[test]
+    fn point_only_data_fits_a_finite_view_and_preserves_zoom_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("point.geojson");
+        std::fs::write(
+            &path,
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature",
+              "properties":{},"geometry":{"type":"Point","coordinates":[1,2]}}]}"#,
+        )
+        .unwrap();
+        let mut session = Session::new("Point");
+        let layer = session.import_vector(&path, None).unwrap().id;
+        let before = Bbox::new(-500.0, -300.0, 500.0, 300.0);
+        session.set_view_extent(before).unwrap();
+        let point = session.features_extent(&layer, &[0]).unwrap().unwrap();
+        let expected = Bbox::new(
+            point.min_x - 500.0,
+            point.min_y - 300.0,
+            point.min_x + 500.0,
+            point.min_y + 300.0,
+        );
+        assert_eq!(session.data_extent().unwrap(), Some(expected));
+        assert!(session.zoom_to_all().unwrap());
+        assert_eq!(session.view_extent(), expected);
+        assert!(session.project_json().is_ok());
+        assert!(session.undo().unwrap().is_some());
+        assert_eq!(session.view_extent(), before);
+
+        assert!(session.set_crs("EPSG:4326").unwrap());
+        let geographic = session.view_extent();
+        assert!(geographic.is_valid());
+        assert!((geographic.center()[0] - 1.0).abs() < 1e-9);
+        assert!((geographic.center()[1] - 2.0).abs() < 1e-9);
+        assert!(geographic.width() <= 360.0 && geographic.height() <= 180.0);
+        assert!(session.project_json().is_ok());
+    }
+
+    #[test]
+    fn first_raster_import_keeps_the_view_when_padding_would_overflow() {
+        let mut session = Session::new("Finite import");
+        let before = session.view_extent();
+        let info = RasterInfo {
+            driver: "GTiff".into(),
+            width: 1,
+            height: 1,
+            bands: 1,
+            band_type: Some("Byte".into()),
+            geo_transform: Some([1.7e308, 9e306, 0.0, -5e307, 0.0, 1e308]),
+            crs_wkt: None,
+            alpha_band: None,
+        };
+        let bounds = info.extent_in(&session.crs()).unwrap();
+        assert!(bounds.is_valid());
+        assert!(!bounds.padded(0.05).is_valid());
+        session
+            .import_prepared_raster(
+                PreparedRasterImport {
+                    path: "prepared-local-raster.tif".into(),
+                    info,
+                },
+                None,
+            )
+            .unwrap();
+        assert_eq!(session.view_extent(), before);
+        assert_eq!(session.list_layers().len(), 1);
+        assert!(session.project_json().is_ok());
+        assert!(session.undo().unwrap().is_some());
+        assert!(session.list_layers().is_empty());
+    }
+
+    #[test]
+    fn overflowing_data_dimensions_are_refused_without_changing_the_view_or_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wide-points.geojson");
+        std::fs::write(
+            &path,
+            r#"{"type":"FeatureCollection","features":[
+              {"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[-1e308,0]}},
+              {"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[1e308,0]}}]}"#,
+        )
+        .unwrap();
+        let mut session = Session::new("Overflowing bounds");
+        session.set_crs("EPSG:4326").unwrap();
+        session.import_vector(&path, None).unwrap();
+        let project = session.project_json().unwrap();
+        let revision = session.revision();
+        let undo = session.undo_label().map(str::to_owned);
+        assert!(session.data_extent().is_err());
+        assert!(session.zoom_to_all().is_err());
+        assert_eq!(session.project_json().unwrap(), project);
+        assert_eq!(session.revision(), revision);
+        assert_eq!(session.undo_label(), undo.as_deref());
     }
 
     #[test]

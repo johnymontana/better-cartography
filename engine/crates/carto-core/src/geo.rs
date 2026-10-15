@@ -104,15 +104,21 @@ impl Bbox {
         ]
     }
 
-    pub fn is_valid(&self) -> bool {
-        self.width() > 0.0
-            && self.height() > 0.0
+    /// Finite, nondecreasing geometry bounds may describe a point or a line.
+    /// A usable view additionally needs positive width and height (`is_valid`).
+    pub fn has_finite_bounds(&self) -> bool {
+        self.width() >= 0.0
+            && self.height() >= 0.0
             && self.min_x.is_finite()
             && self.min_y.is_finite()
             && self.max_x.is_finite()
             && self.max_y.is_finite()
             && self.width().is_finite()
             && self.height().is_finite()
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.has_finite_bounds() && self.width() > 0.0 && self.height() > 0.0
     }
 
     /// Grow (never shrink) this box so that width/height equals `aspect`,
@@ -176,6 +182,8 @@ mod tests {
         assert!(large.center()[0].is_finite());
         assert!(large.fit_aspect(large.width()).is_valid());
         assert!(!Bbox::new(0.0, 0.0, 1.0, 1e308).fit_aspect(2.0).is_valid());
+        assert!(Bbox::new(1.0, 2.0, 1.0, 2.0).has_finite_bounds());
+        assert!(!Bbox::new(1.0, 2.0, 1.0, 2.0).is_valid());
     }
 
     #[test]
