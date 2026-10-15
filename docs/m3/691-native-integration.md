@@ -88,7 +88,7 @@ The consistent private SQLite backup is
 `57f91a5a4bbb3625d7694ea7eb97c3e27133c97c97b9065ad9e0040cc7db15af`.
 The documentation audit matched all archived run fields, event projections and call
 counts to that backup. Each archived `transcript_sha256` hashes the parsed transcript
-re-encoded with Python `json.dumps` defaults (UTF-8), rather than the SQLite column's
+re-encoded with Python `json.dumps(sort_keys=True)` and its default spacing (UTF-8), rather than the SQLite column's
 original UTF-8 serialization. The backup is retained privately, not committed.
 
 ## Artifact and model identity
