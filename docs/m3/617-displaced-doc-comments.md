@@ -33,3 +33,22 @@ documentation. The private-item flag is required to expose these helpers.
 Independent root review, the remaining required pre-PR checks and
 exact-current-main local CI remain pending. No app behavior or M3.1 qualification
 gate is completed by this documentation correction.
+
+## Actual combined pre-PR validation — 2026-10-15
+
+The independently reviewed final source passed combined pre-PR validation at
+merge `a842ba9e4b9cc7556259f5ac8aa2e12bfd2a5701`, tree
+`ff0e862cb33184076ef1d6852e2cbe1ed71d1184`, based on main `309747ff`.
+Formatting, strict workspace/all-target Clippy, both canonical schema checks and
+the full Rust workspace passed with GPU and pinned terrain fixtures required.
+Current paired Release engine bindings were generated; full Debug native tests
+passed 221 app tests in 32 suites and 468 agent tests in 75 suites, with no SQLite
+unlink warning found. The app and production headless runner both built.
+
+Exact candidate heads, commands, exit codes, durations and log hashes are in
+[617-prepr09.json](617-prepr09.json). This is a combined pre-PR receipt,
+not the mandatory exact-current-main full local CI: benchmark budgets, interleaved
+scene regression, CLI and actual-process gates remain required before merge.
+The evidence-only commit following this run changes no executable source.
+Full native Chat activation, actual model/corpus/16 GB and human gates remain
+separate; no such qualification is claimed here.
