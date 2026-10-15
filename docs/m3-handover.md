@@ -1,3 +1,10 @@
+> Current checkpoint (2026-10-14): the pause handover below is historical. M3 is now
+> the owner-approved Interactive Agent Preview. The implementation/app evidence is
+> [the preview closeout](m3/685-preview-closeout.md), with [user steps](releases/m3-preview.md).
+> Full Agent requirements and retained drafts continue in [M3.1](m3.1-status.md).
+> The previously reserved rulings/downloads/Tetons baseline are approved; actual 16 GiB
+> qualification remains UNMET. Preserve the app name/bundle identity.
+
 # M3 Agent v1 — handover (2026-10-14)
 
 > **Current owner-approved scope — 2026-10-14:** M3 is the Interactive Agent Preview

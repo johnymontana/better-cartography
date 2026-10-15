@@ -1,0 +1,101 @@
+{
+  "ci_train_15": {
+    "tested_merge": "da61db887d53be84e51389f96359b18af9b4c47f",
+    "base": "eed961083f95144b16607f38c59731b09abed8d1",
+    "tree": "464000a41d70c6669caf98e5740a245899c718ac",
+    "merges": [
+      {
+        "pr": 679,
+        "head": "5a9a36645216162f1b1ba13fb4bde97589264d13",
+        "merge": "cef8fa0ef6adf675e14a639258dcfa978240cf5c"
+      },
+      {
+        "pr": 680,
+        "head": "92b284ddfb7ff91b0896ebe451b1f74ee6d027bf",
+        "merge": "3e3e23a025c192f3f72adb9fe5d15f46cb41ab44"
+      },
+      {
+        "pr": 681,
+        "head": "0e28112583325757dbc5affcd23b0374c244784d",
+        "merge": "cebf6a7883223d744fce7d1ce5b6df3bc0bd9952"
+      },
+      {
+        "pr": 684,
+        "head": "8154e041088058d1d47360480418fc7a9dbac670",
+        "merge": "f9e4343a76f93fe97890242bc4e4b33e246e69d5"
+      },
+      {
+        "final_main": "f9e4343a76f93fe97890242bc4e4b33e246e69d5",
+        "verified_tree": "464000a41d70c6669caf98e5740a245899c718ac"
+      }
+    ],
+    "log_sha256": "79e5709107bd6edadd8aa41c0f6a79f834464e2d0963b2abecf1b097208424e7",
+    "infrastructure_tests": 114,
+    "nextest_seconds": 113.902,
+    "native_seconds": 21.577,
+    "agent_seconds": 99.374,
+    "live_hub_opt_in_skipped": true,
+    "retries": 0,
+    "quiet_wait_seconds": 60,
+    "quiet_load_before": 44.16,
+    "quiet_load_after": 23.7,
+    "label_placement_ms": 3.799417,
+    "scene_ne_build_ms": 16.197958,
+    "scene_ne_render_ms": 2.991583,
+    "scene_ne_10m_build_ms": 30.195083,
+    "cold_million_points_metal_seconds": 1.1086035,
+    "scene_ab_changes_percent": [
+      -0.4,
+      0.3,
+      -0.7,
+      -0.3
+    ]
+  },
+  "delivered_app": {
+    "tested_integration": "da61db887d53be84e51389f96359b18af9b4c47f",
+    "qualified_tree": "464000a41d70c6669caf98e5740a245899c718ac",
+    "merged_main": "f9e4343a76f93fe97890242bc4e4b33e246e69d5",
+    "base": "eed961083f95144b16607f38c59731b09abed8d1",
+    "app_source_tree": "f6a3bb03505e324bf490759f86d1d4839cbfe6f2",
+    "engine_source_tree": "095d46a323c52f1c9dfb1c4dc8d53b9e565732ec",
+    "app_path": "/Users/lyonwj/github/johnymontana/better-cartography/app/build/M3-Interactive-Preview-464000a4/Better Cartography.app",
+    "sample_map": "/Users/lyonwj/github/johnymontana/better-cartography/app/build/M3-Interactive-Preview-464000a4/Tetons Demo.bcarto",
+    "bundle_id": "com.bettercartography.app",
+    "display_name": "Better Cartography",
+    "build": "2",
+    "normal_production_model_and_conversation_stores": true,
+    "signing": "CI product ad-hoc re-signed for local handoff; deep strict verification passed; no source/Info changes. Initial copied CI-product signature verification failed before re-signing.",
+    "sha256": {
+      "Contents/MacOS/Better Cartography": "6765dcbbed6a8ace76a8b39e52becaa1f8e48fbdae9223ae8ac436024a27746c",
+      "Contents/MacOS/Better Cartography.debug.dylib": "f8ca2fd1541da1a0ca93a52f0763c8d7d33809ffd3ea94511899688d789f7735",
+      "Contents/Info.plist": "019c0e5c00b0fa9a9fdc0212f31968085b9e417068dcb27840db3009bda1d041"
+    },
+    "ci_log": "/tmp/bcarto-m3-train-15.log",
+    "created_at": "2026-10-15T03:15:38.341918+00:00",
+    "normal_store_launch_check": "not performed while Mac actively in use; same exact app/engine source has actual isolated-store computer-use qualification"
+  },
+  "qa_dylibs": {
+    "7878cc8d151aac02b6590d713158b6699adc96b2": "a08b31e39d76e1bdbc4fb77105abc6f2fd4b5b5b14c3a543164075951c615ea7",
+    "ebf15c1d1873eb049b6e63961461163a9a5ad60d": "7f4d610cfeae46e87e5376cd23dfd89aca42b973b66341fb93ff13beb0637a1f"
+  },
+  "real_model_started_runs": 18,
+  "separate_pre_inference_stop": 1,
+  "native_tests": 219,
+  "agent_tests": 425,
+  "engine_nextest_passed": 1886,
+  "engine_nextest_skipped": 6,
+  "actual_16_gib_qualification": "UNMET",
+  "full_agent_milestone": 14,
+  "semantic_quality_followup": 682,
+  "foreign_job_cancel_followup": 683,
+  "ci_generated_package_sha256": {
+    "Sources/CartoEngine/carto_ffi.swift": "82cf72bcda95f1ef19ad5733d88d9f28a6cd6cd35a70ba958655d05b2ddbf059",
+    "CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a": "9ee615e13a07d35c3231c06ebf44244e9d2f4d072cd0ebb1d17b84c24cd21bcd"
+  },
+  "session_export_validation": {
+    "events": 195,
+    "payloads": 122,
+    "nontruncated_payload_hashes_verified": 120,
+    "truncated_payloads_retained": 2
+  }
+}

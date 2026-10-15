@@ -78,3 +78,11 @@ The goal now targets the preview app. Local Markdown links and the exact mapping
 checked before opening the PR. This branch changes scope documentation only. Exact
 merge CI/merge and final app acceptance are pending; later receipts must record them.
 Historical M1/M2/M3 evidence and round13 closeout remain intact.
+
+## Implementation closeout (2026-10-14)
+
+The checkpoint above records the approved split, not a later acceptance result.
+[The preview closeout](685-preview-closeout.md) now indexes the integrated app,
+exact CI/ordered merge, actual-model/native evidence and built-app handoff. The exact
+implemented preview scope remains [#45's immutable list](45-interactive-scope.md).
+All retained full-agent requirements and actual 16 GiB unmet gate remain in M3.1.
