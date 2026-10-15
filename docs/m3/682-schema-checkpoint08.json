@@ -149,7 +149,7 @@
       "stage": "positiveheadlesseval",
       "session": 39487,
       "exit": 0,
-      "result": "passed explicit mock; actual final revision1/CRS4326/read-edit-read; remains unqualified",
+      "result": "passed explicit mock; actual final revision1/CRS4326/read-edit-read; qualification is exactly mock-only",
       "source": "9ede57a9"
     },
     {
@@ -40391,5 +40391,32 @@
     "ci_lock_nonblocking_acquire_verified": true,
     "disk_available": "29GiB",
     "exclusive_runtime_released_to_root": true
-  }
+  },
+  "archive_validation_attempts": [
+    {
+      "attempt": 1,
+      "stage": "source-only archive consistency check",
+      "result": "failed wrong checker expectation: positive result qualification == unqualified; actual retained result/metadata value is mock-only",
+      "runtime_or_source_assertions_changed": false,
+      "note": "The multi-command shell continued to the evidence commit after this assertion; no build/test/model ran. The retained result always contained the actual mock-only value."
+    },
+    {
+      "attempt": 2,
+      "stage": "source-only archive consistency check",
+      "expected_positive_qualification": "mock-only",
+      "result": "passed exact actual mock-only metadata, all12default/26processor counts, no-forward/fullCI qualification assertions",
+      "validation_script": {
+        "path": "/tmp/m31-682-checkpoint08-archive-validate.py",
+        "bytes": 998,
+        "sha256": "6685175de6e70271944521673f756cb35444499ab762cc95bc607eee54711c24",
+        "contents": "from pathlib import Path\nimport json\nx=json.loads(Path('docs/m3/682-schema-checkpoint08.json').read_text())\nassert x['attempts'][0]['executed_passes']==83 and x['attempts'][0]['explicit_optin_processor_skip']==1\nassert len(x['actual_default_processor_summary'])==12\nassert len(x['actual_processor_trial']['captures']['COMPACT_POPULATED_REQUEST_AUDIT'])==12\nassert len(x['actual_processor_trial']['captures']['GENERATION_INPUT_CONTEXT_AUDIT'])==2\nassert all(v['input_tokens']<=3584 and v['processor_identity'] for v in x['actual_default_processor_summary'])\nassert all(not v['fits_default'] for v in x['uncompacted_continued_control'])\nassert x['qualification']['model_forward_passes']==0 and not x['qualification']['full_ci']\nassert x['positive_headless_eval']['result.json']['qualification']=='mock-only'\nassert x['positive_headless_eval']['metadata.json']['qualification']=='mock-only'\nprint('Source-only archive counts, exact metadata and qualification checks pass; no runtime/model execution')\n"
+      },
+      "validation_log": {
+        "path": "/tmp/m31-682-checkpoint08-archive-validate.log",
+        "bytes": 101,
+        "sha256": "98f4d5b2bd66d665fb2a1de07509fff2b8da95ce76428ce4aa3a6fd72035a1e0",
+        "contents": "Source-only archive counts, exact metadata and qualification checks pass; no runtime/model execution\n"
+      }
+    }
+  ]
 }

@@ -75,7 +75,7 @@ verification pass. Both original checkpoint07 compile/test failures remain.
 
 The matching own release CLI and headless runner pass the explicit-mock eval:
 read EPSG:3857, exact planned change, fresh read EPSG:4326, revision1, three
-verified receipts. Qualification remains explicitly mock/unqualified. All six
+verified receipts. The exact qualification value is `mock-only`. All six
 real executable IPC cases pass, including Stop and CLI SIGTERM after the exact
 third same-run generation start, fresh durable frozen-plan admission and zero
 effects. Their unchanged assertions require actual physical settlement,
