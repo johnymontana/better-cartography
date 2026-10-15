@@ -2,7 +2,7 @@
 //! Capture is short; SQL/scene construction runs on the captured read connection.
 use crate::map_export::{
     ExportCommitState, ExportLayout, ExportPublication, MapExportControl, MapExportFormat,
-    MapExportOptions, MapExportResult, MapPreviewSource,
+    MapExportOptions, MapExportResult, MapPreviewSource, SceneMemory,
 };
 use crate::{RasterExportJob, RasterExportOptions, Session, SessionError, SvgExportJob};
 use carto_terrain::TerrainMemoryReservation;
@@ -15,7 +15,7 @@ pub(super) struct Capture {
     source: MapPreviewSource,
     control: MapExportControl,
     agent: Option<crate::publication::AgentExportBinding>,
-    _memory: TerrainMemoryReservation,
+    _assets: TerrainMemoryReservation,
 }
 pub(super) struct Prepared {
     pub source: MapPreviewSource,
@@ -25,7 +25,8 @@ pub(super) struct Job {
     kind: Kind,
     control: MapExportControl,
     layout: ExportLayout,
-    _memory: TerrainMemoryReservation,
+    _assets: TerrainMemoryReservation,
+    _scene: SceneMemory,
 }
 enum Kind {
     Raster(Box<RasterExportJob>),
@@ -42,7 +43,7 @@ impl Capture {
         let bytes = s
             .assets
             .iter()
-            .try_fold(64u64 << 20, |n, (_, a)| n.checked_add(a.bytes.len() as u64))
+            .try_fold(0u64, |n, (_, a)| n.checked_add(a.bytes.len() as u64))
             .ok_or_else(|| SessionError::Other("export assets overflow".into()))?;
         Ok(Self {
             database: s
@@ -57,16 +58,12 @@ impl Capture {
             source: s.map_output_source(control)?,
             control: control.clone(),
             agent,
-            _memory: control.terrain().reserve_bytes(bytes)?,
+            _assets: control.terrain().reserve_bytes(bytes)?,
         })
     }
     pub fn prepare(self) -> Result<Prepared, SessionError> {
         let _lease = self.source.register(self.control.terrain())?;
-        let admission =
-            std::sync::Arc::new(carto_render::export_admission::ExportSceneAdmission::new(
-                self.control.terrain().clone(),
-                32 << 20,
-            ));
+        let (scene_memory, admission) = SceneMemory::new(self.control.terrain(), true)?;
         let layout = ExportLayout::new(
             self.options.size,
             self.options.extent.unwrap_or(self.project.view.extent),
@@ -192,7 +189,8 @@ impl Capture {
                 kind,
                 control: self.control,
                 layout,
-                _memory: self._memory,
+                _assets: self._assets,
+                _scene: scene_memory,
             },
         })
     }
@@ -245,5 +243,75 @@ impl Job {
         value["timings"] = serde_json::Value::Null;
         crate::map_export::record_outcome_with_result(handle, &result, Some(value));
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ExportSize, JobRequest, JobSpec, JobState, JobTicket};
+
+    #[test]
+    fn output_tiny_legacy_files_use_bounded_live_ir_without_claiming_the_full_scene_allowance() {
+        let (session, dir, _) = crate::capabilities::conformance::session_with_layer();
+        let before = session.project_json().unwrap();
+        for svg in [false, true] {
+            let budget = carto_terrain::TerrainMemoryBudget::new(16 << 20, u64::MAX).unwrap();
+            let control = MapExportControl::from_terrain(budget.control());
+            let mut options = MapExportOptions::from(crate::RasterExportOptions {
+                size: ExportSize::Pixels {
+                    width: 32,
+                    height: 32,
+                    dpi: 72.,
+                },
+                ..Default::default()
+            });
+            if svg {
+                options.format = MapExportFormat::Svg(Default::default());
+            }
+            let Prepared { source, job } =
+                Capture::new(&session, options, svg.then_some((32, 32)), &control, None)
+                    .unwrap()
+                    .prepare()
+                    .unwrap();
+            source.check(&session).unwrap();
+            drop(source);
+            assert!(budget.used_bytes() >= (2 << 20));
+            assert!(
+                budget.used_bytes() < (8 << 20),
+                "only actual admitted IR is retained"
+            );
+            let path = dir.path().join(if svg { "tiny.svg" } else { "tiny.png" });
+            let operation = if svg {
+                "export.svg.run"
+            } else {
+                "export.raster.run"
+            };
+            let JobTicket::New(handle) = session
+                .jobs()
+                .register(JobSpec::export_to(operation, &path, JobRequest::default()))
+                .unwrap()
+            else {
+                panic!("fresh actual output job")
+            };
+            let id = handle.id().clone();
+            handle.start().unwrap();
+            let result = job.run(&path, handle);
+            assert_eq!(
+                result.publication.state,
+                ExportCommitState::Committed,
+                "{:?}",
+                result.publication
+            );
+            assert!(std::fs::metadata(path).unwrap().len() > 0);
+            assert_eq!(session.job_record(&id).unwrap().state, JobState::Completed);
+            drop(result); // Actual publication metadata can retain its own grant.
+            assert_eq!(
+                budget.used_bytes(),
+                0,
+                "completed output releases actual IR and XML owners"
+            );
+            assert_eq!(session.project_json().unwrap(), before);
+        }
     }
 }

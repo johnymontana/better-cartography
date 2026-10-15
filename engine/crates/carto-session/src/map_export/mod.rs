@@ -8,8 +8,8 @@ mod raster;
 mod render_preview;
 mod svg;
 mod timing;
-pub(crate) use capture::MapPreviewSource;
 pub use capture::{MapExportCapture, MapExportJob, PreparedMapExport};
+pub(crate) use capture::{MapPreviewSource, SceneMemory};
 pub use context::{
     MapExportAllLayersBounds, MapExportBoundsCapture, MapExportBoundsVerification,
     MapExportCoordinateContext, MapExportExtentMode,

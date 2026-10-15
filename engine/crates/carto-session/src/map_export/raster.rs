@@ -1,5 +1,5 @@
 use super::{
-    ExportLayout, ExportPublication, MapExportControl, MapExportFormat, MapExportJob,
+    ExportLayout, ExportPublication, MapExportControl, MapExportFormat, MapExportJob, SceneMemory,
     publication::StagedExport,
     timing::{Phase, Span, Timings},
 };
@@ -102,7 +102,7 @@ pub(super) struct ExportStrips {
     // Field order releases drawing buffers/providers before their leases.
     _working: TerrainMemoryReservation,
     _metadata: TerrainMemoryReservation,
-    _scene: TerrainMemoryReservation,
+    _scene: SceneMemory,
 }
 
 fn error(error: impl std::fmt::Display) -> RenderError {

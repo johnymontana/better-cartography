@@ -418,6 +418,89 @@ fn output_legacy_svg_retains_small_workspace_until_actual_write_and_releases_on_
 }
 
 #[test]
+fn output_tiny_legacy_preview_admits_actual_ir_and_retains_only_live_owners_under_pressure() {
+    let (session, _) = fixture(1, 2, strokes(1));
+    let before = session.project_json().unwrap();
+    let jobs = session.jobs().list();
+    let options = MapExportOptions::from(crate::RasterExportOptions {
+        size: ExportSize::Pixels {
+            width: 32,
+            height: 32,
+            dpi: 72.,
+        },
+        ..Default::default()
+    });
+    let budget = carto_terrain::TerrainMemoryBudget::new(64 << 20, u64::MAX).unwrap();
+    let pressure = budget.control().reserve_bytes(16 << 20).unwrap();
+    let c = MapExportControl::from_terrain(budget.control());
+    let prepared = session
+        .capture_map_preview(options, &c)
+        .unwrap()
+        .prepare()
+        .unwrap();
+    assert!(budget.used_bytes() >= pressure.bytes() + (2 << 20));
+    assert!(
+        budget.used_bytes() < pressure.bytes() + (8 << 20),
+        "tiny IR never claims its full 64 MiB maximum"
+    );
+    let preview = session
+        .finish_map_preview(prepared)
+        .unwrap()
+        .render_preview()
+        .unwrap();
+    assert!(!preview.png().unwrap().is_empty());
+    assert_eq!(
+        budget.used_bytes(),
+        pressure.bytes() + (32 << 20),
+        "IR and working owners released; actual transport remains live"
+    );
+    drop(preview);
+    assert_eq!(budget.used_bytes(), pressure.bytes());
+    drop(pressure);
+    assert_eq!(budget.used_bytes(), 0);
+
+    let stopped = MapExportControl::from_terrain(budget.control());
+    let prepared = session
+        .capture_map_preview(options, &stopped)
+        .unwrap()
+        .prepare()
+        .unwrap();
+    assert!(budget.used_bytes() >= (2 << 20));
+    stopped.cancel();
+    assert!(matches!(
+        session.finish_map_preview(prepared),
+        Err(SessionError::Terrain(
+            carto_terrain::TerrainReadError::Cancelled
+        ))
+    ));
+    assert_eq!(
+        budget.used_bytes(),
+        0,
+        "cancelled prepared IR releases its grants"
+    );
+
+    let small = carto_terrain::TerrainMemoryBudget::new(1 << 20, u64::MAX).unwrap();
+    let c = MapExportControl::from_terrain(small.control());
+    let error = session
+        .capture_map_preview(options, &c)
+        .unwrap()
+        .prepare()
+        .err()
+        .expect("insufficient actual scene workspace is refused");
+    assert!(
+        error.to_string().contains("memory budget exceeded"),
+        "{error}"
+    );
+    assert_eq!(small.used_bytes(), 0);
+    assert_eq!(session.project_json().unwrap(), before);
+    assert_eq!(
+        session.jobs().list(),
+        jobs,
+        "preview pressure never makes a synthetic job"
+    );
+}
+
+#[test]
 fn symbol_count_and_cancelled_capture_remain_guarded() {
     let (session, _) = fixture(1, 2, strokes(33));
     refusal_preserves(&session, "at most 32 symbol layers", false);

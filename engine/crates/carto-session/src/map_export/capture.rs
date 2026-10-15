@@ -13,9 +13,43 @@ use carto_core::{
 use carto_data::{DatabaseReadCapture, DatabaseReadSnapshot};
 use carto_render::{
     SceneOptions,
+    export_admission::ExportSceneAdmission,
     scene::{build_export_scene, map_scale_denominator},
 };
 use carto_terrain::{TerrainMemoryReservation, TerrainReadControl};
+use std::sync::Arc;
+
+/// Own the existing 32 MiB scene allowance's twofold workspace until its IR
+/// drops. Native Final exports keep their fixed grant; legacy callers back
+/// only admitted growth, through the same shared counter and hard ceiling.
+pub(crate) struct SceneMemory {
+    _fixed: Option<TerrainMemoryReservation>,
+    _retained: Option<Arc<ExportSceneAdmission>>,
+}
+impl SceneMemory {
+    pub(crate) fn new(
+        control: &TerrainReadControl,
+        incremental: bool,
+    ) -> Result<(Self, Arc<ExportSceneAdmission>), SessionError> {
+        let fixed = if incremental {
+            None
+        } else {
+            Some(control.reserve_bytes(64 << 20)?)
+        };
+        let admission = Arc::new(if incremental {
+            ExportSceneAdmission::with_retained_memory(control.clone(), 32 << 20)?
+        } else {
+            ExportSceneAdmission::new(control.clone(), 32 << 20)
+        });
+        Ok((
+            Self {
+                _fixed: fixed,
+                _retained: incremental.then(|| admission.clone()),
+            },
+            admission,
+        ))
+    }
+}
 
 pub struct MapExportCapture {
     agent: Option<crate::publication::AgentExportBinding>,
@@ -66,7 +100,7 @@ pub struct PreparedMapExport {
     terrain: Vec<(LayerId, PreparedTerrainRenderCandidate)>,
     pub(super) scene: DisplayList,
     // Reserved before query/IR construction. Kept until the immutable IR drops.
-    pub(super) scene_memory: TerrainMemoryReservation,
+    pub(super) scene_memory: SceneMemory,
 }
 
 pub struct MapExportJob {
@@ -79,7 +113,7 @@ pub struct MapExportJob {
     pub(super) crs: carto_core::Crs,
     pub(super) measurement: MapExportControl,
     pub(super) _metadata: TerrainMemoryReservation,
-    pub(super) _scene_memory: TerrainMemoryReservation,
+    pub(super) _scene_memory: SceneMemory,
     pub(super) job: Option<JobHandle>,
 }
 
@@ -459,17 +493,8 @@ impl MapExportCapture {
             .as_ref()
             .map(|_| self.cancellation.register())
             .transpose()?;
-        let scene_resources = || -> Result<_, SessionError> {
-            Ok((
-                self.control.reserve_bytes(64 << 20)?,
-                std::sync::Arc::new(carto_render::export_admission::ExportSceneAdmission::new(
-                    self.control.clone(),
-                    32 << 20,
-                )),
-            ))
-        };
         let legacy_resources = if self.legacy_preview_sources {
-            Some(scene_resources()?)
+            Some(SceneMemory::new(&self.control, true)?)
         } else {
             None
         };
@@ -521,7 +546,7 @@ impl MapExportCapture {
         // admission validates the geometry/result bound before constructing it.
         let (scene_memory, admission) = match legacy_resources {
             Some(resources) => resources,
-            None => scene_resources()?,
+            None => SceneMemory::new(&self.control, false)?,
         };
         let scene_span = self.cancellation.phase(Phase::SceneBuild);
         let mut scene = if self.legacy_preview_sources

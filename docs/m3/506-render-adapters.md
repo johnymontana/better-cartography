@@ -51,6 +51,12 @@ uses the existing Writer's XML/glyph/image admission with retained grants.
 Its 64 MiB serialization allowance is backed incrementally in 1 MiB work
 chunks with the existing twofold workspace slack, held through actual document
 and file writing. A small SVG does not reserve the full 128 MiB maximum.
+Legacy output and terrain-free preview IR use that same incremental backing:
+their existing 32 MiB scene-work ceiling and 64 MiB maximum twofold workspace
+remain unchanged. Actual asset bytes retain a separate grant. The retained
+admission travels with prepared IR, export jobs and strip workers until their
+display lists drop, including failed, cancelled and closed-document paths.
+Native Final/Terrain capture keeps its established fixed scene grant.
 Authorized derived tile-cache preparation runs on the captured private
 connection before the read transaction begins. The immutable scene then reads
 cached rows without another transactional cache write; snapshot validation is
@@ -198,6 +204,22 @@ The failed bundle is retained at
 `/tmp/m31-prepr-native04-20261015/app-tests.log`; separate scope/SQLite failures
 belong to #695. These revised routing assertions remain unrun until the next
 focused/full native checks.
+
+A later unchanged-memory combined run, final05, exposed another concurrent
+shared-ledger refusal: `render_remote_preview_requires_its_own_network_approval`
+requested 9,633,792 bytes with only 6,706,704 available in the shared 512 MiB
+budget; 771 session tests passed, one failed and three were ignored. Its failed
+receipt remains `/tmp/m31-prepr-final05-20261015/rust-workspace.log`. This failure
+is not a passing gate; the earlier same-source success does not qualify it away.
+The fixed 64 MiB IR claim on each tiny concurrent legacy scene is now replaced
+by the incremental backing above. No default test concurrency, actual adapter
+budget, refusal, artifact or lifetime assertion changes. New deterministic tests
+prepare and write tiny PNG/SVG IR under a 16 MiB private ledger, and render a
+tiny preview with real pressure held in a 64 MiB ledger. They also retain its
+actual transport grant, release cancelled prepared IR, and refuse an insufficient
+scene budget without changing the document or creating preview jobs. This source
+delta is formatted but uncompiled; its focused/full and paired native validation
+remain pending in the coordinated combined worktree.
 
 Pending generated-schema equality, required workspace
 tests, independent review, current exact-merge local CI and coordinated native
