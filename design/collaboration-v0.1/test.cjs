@@ -1,0 +1,15 @@
+const {JSDOM}=require('jsdom'),fs=require('fs'),assert=require('node:assert/strict');
+const dom=new JSDOM(fs.readFileSync(require('path').join(__dirname,'prototype.html'),'utf8'),{runScripts:'dangerously'}),d=dom.window.document;
+const $=id=>d.getElementById(id),click=id=>{assert.ok($(id),'missing '+id);assert.ok(!$(id).disabled,'disabled '+id);$(id).click()},set=(id,v)=>{$(id).value=v;$(id).dispatchEvent(new dom.window.Event('change'))},reset=sc=>{set('scenario',sc);click('reset')},manual=v=>{$('opacity').value=v;click('manual')};
+reset('direct');click('begin');click('finish');assert.equal($('opacity').value,'70');assert.equal($('apply'),null);click('undo');assert.equal($('opacity').value,'100');
+reset('proposal');click('begin');click('finish');set('variant','55');assert.equal($('opacity').value,'100');click('apply');assert.equal($('opacity').value,'55');
+reset('proposal');click('begin');manual(85);click('finish');assert.ok($('apply').disabled);click('revalidate');assert.match($('heading').textContent,/takes precedence/);click('fresh');click('finish');click('apply');assert.equal($('opacity').value,'55');click('undo');assert.equal($('opacity').value,'85');
+reset('proposal');click('begin');click('finish');click('unrelated');assert.ok($('apply').disabled);click('revalidate');click('apply');assert.match($('live').textContent,/Visitor information/);
+reset('partial');click('begin');click('finish');click('stop');assert.equal($('opacity').value,'70');manual(85);click('revert');assert.equal($('opacity').value,'85');assert.match($('heading').textContent,/conflicts/);click('keep');
+reset('partial');click('begin');click('finish');click('fail');click('revert');assert.equal($('opacity').value,'100');click('undo');assert.equal($('opacity').value,'70');
+reset('partial');click('begin');manual(90);click('finish');assert.equal($('opacity').value,'90');assert.match($('heading').textContent,/takes precedence/);
+reset('proposal');click('begin');set('document','b');assert.equal($('finish'),null);assert.equal($('opacity').value,'100');set('document','a');click('stop');assert.equal($('opacity').value,'100');
+reset('clarify');click('begin');assert.equal($('opacity').value,'100');click('artwork');click('finish');assert.ok($('apply'));
+reset('permission');click('begin');click('deny');assert.equal($('opacity').value,'100');assert.match($('heading').textContent,/denied/);
+reset('unavailable');assert.equal($('begin'),null);manual(80);assert.equal($('opacity').value,'80');
+console.log('PASS: direct/proposal/clarification, stale and unrelated edits, partial failure/Stop, selective revert conflicts, undo, document isolation, permission denial and unavailable model. DOM fixture only.');
