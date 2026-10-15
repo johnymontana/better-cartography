@@ -11,6 +11,44 @@ import Testing
 struct ActualModelInputAdmissionTests {
     static let limits = AgentRunLimits(contextTokens: 100_000, reservedOutputTokens: 512)
 
+    @Test func runnerAuthorsDefaultOutputReserveOnFirstAndInternalRequests() async throws {
+        #expect(AgentRunLimits().contextTokens == 4096 && AgentRunLimits().reservedOutputTokens == 512)
+        let seen = Locked<[LanguageModelExecutorGenerationRequest]>([])
+        let capture: @Sendable (LanguageModelExecutorGenerationRequest) -> Void = { request in seen.withLock { $0.append(request) } }
+        // Only the mechanism's input window is roomy. No caller supplies output
+        // options: this is the real runner path that formerly forwarded nil and
+        // selected the provider's 4096-token default despite reserving only 512.
+        let fixture = try await AgentRunnerTests.harness([
+            FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.observeRequest(capture), .text("The actual tree has no layers.")]),
+            FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "finish", argumentsJSON: #"{"summary":"Stopped after inspection","outcome":"blocked"}"#)]),
+        ])
+        let events = fixture.runner.subscribe()
+        let run = try await fixture.runner.start(goal: "List actual layers", profile: AgentRunnerTests.profile, limits: Self.limits)
+        _ = try await AgentRunnerTests.ended(events)
+        let requests = seen.withLock { $0 }
+        #expect(requests.count == 3)
+        #expect(requests.first?.generationOptions.maximumResponseTokens == 512)
+        #expect(requests.allSatisfy { request in
+            guard let cap = request.generationOptions.maximumResponseTokens else { return false }
+            return (0...512).contains(cap)
+        }, "SDK continuations may lower the remaining cap, never select the nil/provider default")
+        let second = try #require(requests.dropFirst().first)
+        #expect(CommittedToolCall.committed(in: second.transcript).count == 1,
+                "The second actual request is the SDK's internal tool-result continuation")
+        let conversation = try #require(fixture.store.run(run)?.conversationID)
+        let reports = fixture.store.events(conversationID: conversation).compactMap { event -> JSONValue? in
+            guard let payload = event.payload, !payload.truncated else { return nil }
+            return (try? JSONValue.parse(payload.json))?["input_context"]
+        }.filter { $0["stage"] == .string("actual_executor_request") }
+        #expect(reports.count == requests.count)
+        #expect(reports.allSatisfy { $0["reserved_output"] == .integer(512) })
+        for (report, request) in zip(reports, requests) {
+            let cap = try #require(request.generationOptions.maximumResponseTokens)
+            #expect(report["maximum_response_tokens"] == .integer(Int64(cap)))
+        }
+    }
+
     @Test func publicExecutorGatePreservesActualBatchRequestsAndToolWindow() async throws {
         let admitted = Locked<[LanguageModelExecutorGenerationRequest]>([])
         let forwarded = Locked<[LanguageModelExecutorGenerationRequest]>([])

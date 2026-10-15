@@ -296,3 +296,22 @@ parity is opt-in with CARTO_AGENT_PROCESSOR_PARITY=1 for an explicitly scheduled
 it loads existing weights and prepares input without a forward pass. All new source is
 uncompiled and pending independent review/runtime. No actual provider acceptance,
 default fit, semantic quality or hardware qualification follows from these declarations.
+
+Independent source review identified an output-reserve mismatch: the runner previously
+left maximumResponseTokens nil, while pinned MLX resolves nil to 4096 despite the
+profile reserving 512. The source correction authors maximumResponseTokens from the
+existing run reserve before entering the SDK; the executor wrapper still forwards the
+actual request unchanged. New runner-path coverage observes the first request, actual
+internal tool continuation and later recovery request, requiring a non-nil cap within the same 512-token ceiling
+and recorded reserve throughout. Its input window is explicitly roomy only to isolate
+this mechanism; the unchanged production 4096/512 context-fit gate remains separate.
+This correction and its tests are uncompiled pending the next scheduled window.
+
+The same source review found that a later empty instruction entry could clear the
+canonical first entry's enabled schemas in the MLX projection. The correction gathers
+that carrier once and keeps all instruction text; conflicting raw definition carriers
+return unsupported rather than a false complete count. A typed two-instruction request
+test checks the actual enabled schema survives once. The bounded prefix artifact marks
+multiple instruction/prompt entries unsupported and incomplete, preserving its first
+entry instead of overwriting evidence while claiming complete reconstruction. These
+source corrections are also uncompiled; no review finding is treated as runtime proof.
