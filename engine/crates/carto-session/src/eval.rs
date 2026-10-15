@@ -67,9 +67,9 @@
 use std::path::{Path, PathBuf};
 
 mod assertions;
-pub use assertions::{AssertionResult, evaluate_assertions};
+pub use assertions::{AssertionResult, evaluate_assertions, evaluate_assertions_with_tools};
 mod verified_tools;
-pub use verified_tools::{VerifiedToolRecord, read_verified_tools};
+pub use verified_tools::{VerifiedToolJob, VerifiedToolRecord, VerifiedTools, read_verified_tools};
 
 use carto_core::eval::{
     Assertion, EVAL_TASK_SCHEMA_VERSION, EvalTask, FixtureRecipe, HostContextRecord, RecipeStep,
@@ -274,6 +274,48 @@ fn check_inspection(id: &str, arguments: &Value, at: &str, report: &mut Validati
 
 fn check_assertion(a: &Assertion, at: &str, root: &Path, report: &mut ValidationReport) {
     match a {
+        Assertion::VerifiedTool {
+            operation_id,
+            arguments_subset,
+            pointer,
+            ..
+        } => {
+            let row = known_row(operation_id, &format!("{at}/operation_id"), report);
+            if !arguments_subset.is_null() && !arguments_subset.is_object() {
+                report.push(
+                    format!("{at}/arguments_subset"),
+                    "invalid_arguments",
+                    "an argument subset is an object or null",
+                );
+            }
+            if let (Some(row), Some(_)) = (row, arguments_subset.as_object()) {
+                let mut schema = capabilities::argument_schema(row);
+                // A top-level subset can omit required arguments, but supplied
+                // fields retain their actual type/schema and nested requirements.
+                if let Some(object) = schema.as_object_mut() {
+                    object.remove("required");
+                }
+                let mut arguments = arguments_subset.clone();
+                map_strings(&mut arguments, &mut String::new(), &mut |_, value| {
+                    layer_ref(value).map(|_| PLACEHOLDER_LAYER_ID.to_owned())
+                });
+                match jsonschema::validator_for(&schema) {
+                    Ok(validator) if validator.is_valid(&arguments) => {}
+                    _ => report.push(
+                        format!("{at}/arguments_subset"),
+                        "invalid_arguments",
+                        "supplied argument subset fields must match the operation schema",
+                    ),
+                }
+            }
+            if !is_json_pointer(pointer) {
+                report.push(
+                    format!("{at}/pointer"),
+                    "pointer",
+                    "a result pointer must use RFC 6901 syntax",
+                );
+            }
+        }
         Assertion::Engine {
             operation_id,
             arguments,
@@ -612,6 +654,13 @@ pub fn validate_task(task: &EvalTask, root: &Path) -> ValidationReport {
     }
     for (i, a) in task.preconditions.iter().enumerate() {
         check_assertion(a, &format!("/preconditions/{i}"), root, &mut report);
+        if matches!(a, Assertion::VerifiedTool { .. }) {
+            report.push(
+                format!("/preconditions/{i}"),
+                "tool_precondition",
+                "verified tools exist only after execution; preconditions inspect the fixture",
+            );
+        }
     }
     if task.turns.is_empty() {
         report.push("/turns", "schema", "a task has at least one turn");
@@ -621,6 +670,93 @@ pub fn validate_task(task: &EvalTask, root: &Path) -> ValidationReport {
     }
     for (i, a) in task.expected.assertions.iter().enumerate() {
         check_assertion(a, &format!("/expected/assertions/{i}"), root, &mut report);
+    }
+    if task.expected.read_only
+        && !task.expected.assertions.iter().any(|assertion| {
+            matches!(assertion, Assertion::VerifiedTool { operation_id, .. }
+            if capabilities::find(operation_id).is_some_and(|row| row.kind == Kind::Inspect))
+        })
+    {
+        report.push(
+            "/expected/assertions",
+            "verified_read_required",
+            "a read-only task must assert an actual verified inspection result",
+        );
+    }
+    let prompts: Vec<_> = task
+        .turns
+        .iter()
+        .enumerate()
+        .filter_map(|(index, turn)| matches!(turn, Turn::Prompt { .. }).then_some(index))
+        .collect();
+    for (index, assertion) in task.expected.assertions.iter().enumerate() {
+        if let Assertion::VerifiedTool {
+            turn_index: Some(turn),
+            ..
+        } = assertion
+            && !prompts.contains(&(*turn as usize))
+        {
+            report.push(
+                format!("/expected/assertions/{index}/turn_index"),
+                "tool_turn",
+                "tool evidence must name a scripted prompt turn",
+            );
+        }
+    }
+    let declared = &task.expected.read_only_turns;
+    if declared.len() > 128
+        || declared
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            != declared.len()
+    {
+        report.push(
+            "/expected/read_only_turns",
+            "tool_turn",
+            "declare at most 128 distinct requested-read prompt turns",
+        );
+    }
+    if !declared.is_empty() && !task.expected.read_only {
+        report.push(
+            "/expected/read_only_turns",
+            "tool_turn",
+            "requested-read turns require read_only: true",
+        );
+    }
+    for (index, turn) in declared.iter().enumerate() {
+        if !prompts.contains(&(*turn as usize)) {
+            report.push(
+                format!("/expected/read_only_turns/{index}"),
+                "tool_turn",
+                "a requested read must name a scripted prompt turn",
+            );
+        }
+        if !task.expected.assertions.iter().any(|assertion| matches!(assertion,
+            Assertion::VerifiedTool { operation_id, turn_index: Some(actual), .. }
+            if actual == turn && capabilities::find(operation_id).is_some_and(|row| row.kind == Kind::Inspect))) {
+            report.push("/expected/assertions", "verified_turn_required", format!("requested-read prompt turn {turn} requires explicitly attributed verified inspection evidence"));
+        }
+    }
+    if task.expected.read_only && prompts.len() > 1 {
+        if declared.is_empty() {
+            report.push("/expected/read_only_turns", "verified_turn_required", "declare the prompt turns requesting reads; clarification prompts are not assumed to request a read");
+        }
+        for (index, assertion) in task.expected.assertions.iter().enumerate() {
+            if matches!(
+                assertion,
+                Assertion::VerifiedTool {
+                    turn_index: None,
+                    ..
+                }
+            ) {
+                report.push(
+                    format!("/expected/assertions/{index}/turn_index"),
+                    "tool_turn",
+                    "multi-prompt read-only evidence requires an explicit prompt turn",
+                );
+            }
+        }
     }
     if task.budgets.wall_seconds == 0 {
         report.push("/budgets/wall_seconds", "budget", "a budget is positive");
@@ -844,8 +980,19 @@ fn reference_allowed(pointer: &str) -> bool {
             "0",
         ] => is_index(i) && is_index(j),
         ["turns", i, "arguments" | "arguments_subset", ..] => is_index(i),
-        ["preconditions", i, "arguments" | "expect", ..] => is_index(i),
-        ["expected", "assertions", i, "arguments" | "expect", ..] => is_index(i),
+        [
+            "preconditions",
+            i,
+            "arguments" | "arguments_subset" | "expect",
+            ..,
+        ] => is_index(i),
+        [
+            "expected",
+            "assertions",
+            i,
+            "arguments" | "arguments_subset" | "expect",
+            ..,
+        ] => is_index(i),
         _ => false,
     }
 }
@@ -1420,6 +1567,8 @@ mod tests {
             }],
             expected: Expected {
                 outcome: ExpectedOutcome::Completed,
+                read_only: false,
+                read_only_turns: vec![],
                 assertions: vec![engine("layer.tree.list", "/0/kind")],
             },
             budgets: Budgets {
@@ -1458,6 +1607,108 @@ mod tests {
         let (dir, sha) = root();
         let report = validate_task(&task(&sha), dir.path());
         assert!(report.is_ok(), "{report:?}");
+    }
+
+    #[test]
+    fn read_only_tasks_require_attributed_actual_inspection_evidence() {
+        let (dir, sha) = root();
+        let mut task = task(&sha);
+        task.expected.read_only = true;
+        assert!(
+            codes(&validate_task(&task, dir.path()))
+                .contains(&("/expected/assertions", "verified_read_required"))
+        );
+        let assertion = |turn_index| Assertion::VerifiedTool {
+            operation_id: "layer.tree.list".into(),
+            turn_index,
+            arguments_subset: json!({}),
+            pointer: "".into(),
+            expect: Expectation::Count { count: 0 },
+        };
+        task.expected.assertions = vec![assertion(None)];
+        assert!(validate_task(&task, dir.path()).is_ok());
+        task.turns.push(Turn::Prompt {
+            text: "Read the layers again.".into(),
+        });
+        let report = validate_task(&task, dir.path());
+        assert!(
+            report
+                .problems
+                .iter()
+                .any(|problem| problem.code == "verified_turn_required")
+        );
+        assert!(
+            report
+                .problems
+                .iter()
+                .any(|problem| problem.code == "tool_turn")
+        );
+        task.expected.assertions = vec![assertion(Some(0)), assertion(Some(1))];
+        task.expected.read_only_turns = vec![0, 1];
+        assert!(validate_task(&task, dir.path()).is_ok());
+        // The first prompt can be a clarification; the task explicitly says
+        // the answer prompt is the one that requests an actual read.
+        task.expected.read_only_turns = vec![1];
+        task.expected.assertions = vec![assertion(Some(1))];
+        assert!(validate_task(&task, dir.path()).is_ok());
+        task.preconditions = vec![assertion(Some(0))];
+        assert!(
+            validate_task(&task, dir.path())
+                .problems
+                .iter()
+                .any(|problem| problem.code == "tool_precondition")
+        );
+        task.preconditions.clear();
+        task.expected.assertions = vec![Assertion::VerifiedTool {
+            arguments_subset: json!(["wrong"]),
+            operation_id: "layer.tree.list".into(),
+            turn_index: Some(100),
+            pointer: "bad~pointer".into(),
+            expect: Expectation::Count { count: 0 },
+        }];
+        let report = validate_task(&task, dir.path());
+        for code in [
+            "invalid_arguments",
+            "pointer",
+            "tool_turn",
+            "verified_turn_required",
+        ] {
+            assert!(
+                report.problems.iter().any(|problem| problem.code == code),
+                "{code}: {report:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn verified_tool_subsets_and_expectations_resolve_fixture_layer_references() {
+        let (dir, sha) = root();
+        let mut task = task(&sha);
+        task.expected.assertions = vec![Assertion::VerifiedTool {
+            operation_id: "layer.style.get".into(),
+            turn_index: Some(0),
+            arguments_subset: json!({"layer_id":"$layer:Countries"}),
+            pointer: "/0/id".into(),
+            expect: Expectation::Equals {
+                value: json!("$layer:Countries"),
+            },
+        }];
+        let references = task_references(&task);
+        assert_eq!(references.len(), 2);
+        assert_eq!(
+            references[0].path,
+            "/expected/assertions/0/arguments_subset/layer_id"
+        );
+        assert_eq!(
+            references[1].path,
+            "/expected/assertions/0/expect/equals/value"
+        );
+        assert!(
+            !validate_task(&task, dir.path())
+                .problems
+                .iter()
+                .any(|problem| problem.code == "layer_ref")
+        );
     }
 
     #[test]

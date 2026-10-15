@@ -28,6 +28,8 @@ public actor HeadlessRuntime {
     private var eventFailure: (any Error)?
     private var nextIndex = 0
     private var pendingIndex: Int?
+    private var activePromptIndex: Int?
+    private var toolTurns: [String: Int] = [:]
     private var pendingApproval: AgentToolCompletion?
     private var waitingForQuestion = false
     private var finishRequested = false
@@ -180,6 +182,7 @@ public actor HeadlessRuntime {
         case .prompt(let text):
             guard pendingApproval == nil else { throw HeadlessRuntimeError.unexpectedMessage }
             if prerequisiteUnavailable { try acknowledgeTurn(); return }
+            activePromptIndex = index
             if waitingForQuestion {
                 waitingForQuestion = false
                 try await runner.answer(text)
@@ -218,6 +221,13 @@ public actor HeadlessRuntime {
     private func receive(_ event: AgentRunEvent) async throws {
         guard !done else { return }
         switch event.value {
+        case .verified(let completion):
+            guard completion.key.runID == event.runID, let index = activePromptIndex else {
+                throw HeadlessRuntimeError.artifactWriteFailed
+            }
+            // Replayed approval/native resolutions retain the original prompt.
+            // A question answer may introduce new keys in the same run.
+            if toolTurns[completion.key.description] == nil { toolTurns[completion.key.description] = index }
         case .capabilityScopeSelected(let name, let retainedConstraints):
             guard scopeSelections.count < 128 else { throw HeadlessProtocolError.outputLimit }
             scopeSelections.append(.object(["run_id":.string(event.runID.uuidString),
@@ -242,7 +252,22 @@ public actor HeadlessRuntime {
                 guard let budgets, summary.toolCalls >= 0, toolCalls <= Int(budgets.toolCalls) else {
                     throw HeadlessRuntimeError.toolBudgetExceeded
                 }
-                for completion in summary.toolCompletions { try toolArchive?.append(completion) }
+                for completion in summary.toolCompletions {
+                    guard completion.key.runID == event.runID,
+                          let index = toolTurns[completion.key.description] else { throw HeadlessRuntimeError.artifactWriteFailed }
+                    try toolArchive?.append(completion, turnIndex: index)
+                }
+                for job in summary.jobs {
+                    // An actual JobStarted ID binds the registry result. Inline
+                    // jobs already returned their actual tool result; native job
+                    // operation names are never guessed into manifest row IDs.
+                    guard let original = summary.toolCompletions.last(where: {
+                        if case .jobStarted(let id, _) = $0.outcome { return id == job.id }
+                        return false
+                    }) else { continue }
+                    guard let index = toolTurns[original.key.description] else { throw HeadlessRuntimeError.artifactWriteFailed }
+                    try toolArchive?.append(original, turnIndex: index, job: job)
+                }
             }
             if finishRequested { try await complete() }
             else { try acknowledgeTurn() }

@@ -165,11 +165,31 @@ fn default_true() -> bool {
     true
 }
 
-/// What must hold. Never code: an inspection id, a pointer and an expected
-/// value; a file; or an image and a metric.
+/// What must hold. Never code: saved state, an actual verified tool result,
+/// a file, or an image and a metric.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "assert", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Assertion {
+    /// An actual production-runner tool result, never a fresh inspection or
+    /// generated prose. The latest matching call must have a verified successful
+    /// resolution; its structured result is compared with the same typed rules
+    /// as an engine assertion. Valid only after execution, not as a precondition.
+    VerifiedTool {
+        operation_id: String,
+        /// Trusted script prompt index (0-based among all turns, not only
+        /// prompts). Required in a multi-prompt read-only task.
+        /// Legacy v1 artifacts have no attribution and cannot satisfy it.
+        #[serde(default)]
+        turn_index: Option<u32>,
+        /// Top-level argument fields that must occur with equal JSON values in
+        /// the actual call. Omitted/null matches any arguments; strings may be
+        /// fixture layer references. Nested values compare exactly.
+        #[serde(default)]
+        arguments_subset: Value,
+        /// RFC 6901 pointer into the actual successful result, not the outcome.
+        pointer: String,
+        expect: Expectation,
+    },
     /// Engine state: run the inspection `operation_id` with `arguments` on
     /// the saved package and compare the value at `pointer` in its
     /// `success` result.
@@ -241,6 +261,17 @@ pub enum ImageMetric {
 #[serde(deny_unknown_fields)]
 pub struct Expected {
     pub outcome: ExpectedOutcome,
+    /// A query/inspection task whose success requires actual tool evidence.
+    /// Corpus authors must mark read-only tasks; final fixture state alone does
+    /// not prove that the agent read it. Existing mutation tasks default false.
+    #[serde(default)]
+    pub read_only: bool,
+    /// Prompt indices whose requested reads need verified evidence. Mandatory
+    /// for a multi-prompt read-only task, at most 128 distinct prompt turns.
+    /// Clarification prompts need not be declared as requested reads. Corpus
+    /// review must declare every requested query; prose is never guessed at.
+    #[serde(default)]
+    pub read_only_turns: Vec<u32>,
     pub assertions: Vec<Assertion>,
 }
 

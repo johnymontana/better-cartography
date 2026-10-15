@@ -351,6 +351,9 @@ jobs:
           python3 ../scripts/test-headless-runner.py \
             --root "$PWD/.." --carto "$PWD/target/debug/carto" \
             --runner "$PWD/../app/build/Build/Products/Debug/carto-agent-runner"
+          python3 ../scripts/test-headless-assertions.py \
+            --root "$PWD/.." --carto "$PWD/target/debug/carto" \
+            --runner "$PWD/../app/build/Build/Products/Debug/carto-agent-runner"
       # Hostless: the test bundle compiles the app files it tests, no app is launched.
       - name: App unit tests
         working-directory: app

@@ -16,7 +16,8 @@ use anyhow::{Context, Result, bail};
 use carto_core::eval::EvalTask;
 use carto_session::Session;
 use carto_session::eval::{
-    evaluate_assertions, generate_fixture, read_verified_tools, resolve_task,
+    evaluate_assertions, evaluate_assertions_with_tools, generate_fixture, read_verified_tools,
+    resolve_task,
 };
 use serde_json::{Value, json};
 
@@ -238,14 +239,22 @@ fn run_in_directory(
             .context("invalid verified-tool count")?,
     )
     .map_err(anyhow::Error::msg)?;
-    let assertions =
-        evaluate_assertions(&mut final_session, &task.expected.assertions, root, output);
+    verified_tools
+        .validate_task_turns(&task)
+        .map_err(anyhow::Error::msg)?;
+    let assertions = evaluate_assertions_with_tools(
+        &mut final_session,
+        &task.expected.assertions,
+        root,
+        output,
+        &verified_tools,
+    );
     private_json(
         &output.join("assertions.json"),
         &serde_json::to_value(&assertions)?,
     )?;
     if assertions.iter().any(|a| !a.passed) {
-        bail!("one or more frozen state/file/image assertions failed");
+        bail!("one or more frozen state/file/image/verified-tool assertions failed");
     }
     let qualification = match done["provider_kind"].as_str() {
         Some("mock") => "mock-only",
