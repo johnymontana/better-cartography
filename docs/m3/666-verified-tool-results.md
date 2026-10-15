@@ -77,3 +77,64 @@ focused Rust/Swift/process checks, strict workspace checks and exact-current-mai
 serial local CI remain pending a coordinated build window. #694 must land and this
 branch rebase cleanly before a distinct #666 PR opens. Source-only formatting and
 static checks do not establish runtime acceptance or model qualification.
+
+## Structured-control source integration checkpoint
+
+This branch remains based on accepted main
+`b8010812e2c3680884c518378902b9b0b9d91082`. The following source-only fixture
+integration was checked against the reviewed #682 candidate `72dfe559`; that
+candidate has not been merged or rebased into this branch. #694 is already present
+in the accepted base, superseding the historical foundation prerequisite above.
+
+`scripts/test-headless-assertions.py` now supplies the actual typed `goal_plan`
+object and `witnesses` array. Requested read-only facts use `kind: inspection`,
+with the same literal checks, operations, arguments, expected values and actual
+prompt attribution. They are not project-effect verification steps and claim no
+`verifies` relationship. All existing CLI positive/negative comparisons, private
+artifact checks and qualification assertions remain intact, including declined
+approval, missing later-turn reads and clarification before the requested read.
+
+Review found that the earlier `__RUN_KEY_n__` witness placeholders had no decoder:
+the mock configuration previously forwarded them as literal strings. A narrow
+explicit-mock-only mapping now uses #682's existing `toolCallWithArguments` fixture
+step. Only `finish.witnesses[*].operation_key` accepts exact canonical tokens
+`__RUN_KEY_1__` through `__RUN_KEY_10000__`. Only that field is replaced; summary,
+SQL, paths, expected values, tool names and every other literal remain unchanged.
+The ordinary read sequence is plan key 1/read key 2/finish key 3. Clarification's
+actual `ask_user` consumes key 1, then the actual user answer starts a new goal
+epoch in that run, followed by plan key 2/read key 3/finish key 4.
+
+`HeadlessMockWitnesses` pairs actual SDK ToolOutput carriers with an exact prior
+call ID, or a unique unanswered same-name call when SDK output IDs differ. It
+extracts one canonical operation key from a bounded receipt header: the first
+control line, or the domain outcome/operation prefix before the first result
+marker/untrusted fence. It never searches model response/reasoning/prompt text or
+an embedded document result for keys. Only the latest actual receipt's run UUID
+may supply the requested ordinal; old-run fallback, missing/malformed tokens,
+ambiguous receipts and malformed/oversized headers fail the fixture explicitly.
+The production runner still checks the actual active run/goal epoch and admitted
+plan, and the independent verified archive remains the evaluator's sole result
+authority. Copying a receipt key does not invent a successful tool result.
+
+Unexecuted `HeadlessMockWitnessTests` controls cover the production domain receipt
+formatter, control receipts, latest-run selection, missing old-run ordinals,
+model-prose/untrusted-result rejection, malformed/duplicate/bounded receipts,
+unpaired/ambiguous output IDs and unchanged non-witness literals. The new mock
+mapping depends on #682's `FakeTurn.Step.toolCallWithArguments`; compilation and
+actual CLI process checks require #682 integration first. No runner, provider,
+inference, comparison, archive or authorization implementation is replaced.
+
+The broader #682 fixture migration remains separate: the effect-only script in
+`evals/smoke/headless-reproject.mock.json`, `scripts/test-headless-runner.py` and
+`HeadlessRuntimeTests.productionRuntimeAndNativeRouterProduceTheSameActualEdit`
+still need complete structured effect/verification/finish sequences. The Stop
+process cases must retain their actual pre-effect cancellation boundary after
+plan admission, while malformed IPC, EOF, SIGTERM and process isolation assertions
+remain required. This #666 checkpoint does not edit those fixtures or claim they
+pass under the new runner.
+
+Python AST parsing of the modified process script and `git diff --check` passed;
+the script was not imported or executed. No test, executable, tokenizer/processor,
+GUI or model process was run. Canonical
+Rust schema generation, strict Rust/Swift checks, the new fixture controls, all
+actual headless processes and exact-current-main serial CI remain pending.
