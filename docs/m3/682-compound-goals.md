@@ -1,14 +1,21 @@
 # #682 compound goals: execution evidence and retained qualification
 
 This branch remains an unqualified implementation draft and #682 stays open.
+[Checkpoint09](682-context-checkpoint09.md) failed its one actual installed-Qwen
+ordinary read: schema inspection only, no layer read, plan, answer or effect.
+The map stayed at revision38. The actual selected pin exposed an input-accounting
+identity bug; its source correction and private terminal diagnostic are uncompiled
+and unexecuted pending review. No retry or rename followed.
+
 [Checkpoint08](682-context-checkpoint08.md) passes 83 executed focused tests with
 one explicit processor skip, 13 separately executed processor/null tests and six
-actual explicit-mock process regressions. All 12 captured production-default
+actual explicit-mock process regressions. All 12 captured scripted default-budget
 read/rename/continued-history requests match the actual installed processor and
-fit the unchanged 4096/512 budget, with a minimum observed input margin of 104
-tokens. Both first actual-Qwen generated diagnostics remain failed; no new model
-response was generated. Model quality, native user acceptance, full CI, actual
-16 GB qualification and M3.1 acceptance remain unmet.
+fit the unchanged4096/512 budget, with a minimum observed margin104 tokens.
+Those unpinned fixture identities did not exercise the pinned production guard,
+as checkpoint09 now demonstrates. All original actual-Qwen failures remain;
+model quality, native user acceptance, full CI, actual16GB qualification and
+M3.1 acceptance remain unmet.
 
 Checkpoint05's earlier full requests needed 4380 read / 3963 rename tokens,
 against 3584 allowed. Its failed counts remain preserved with its exact source;

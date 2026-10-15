@@ -36,6 +36,7 @@ public actor HeadlessRuntime {
     private var doneWaiter: CheckedContinuation<Void, Never>?
     private var pausedOutcome: String?
     private var lastSummary: AgentRunSummary?
+    private var lastSummaryRunID: UUID?
     private var completedRuns: Set<UUID> = []
     private var toolCalls = 0
     private var actualModels: [ModelIdentity] = []
@@ -124,7 +125,7 @@ public actor HeadlessRuntime {
               (try actualDirectory.resourceValues(forKeys: [.isDirectoryKey])).isDirectory == true else {
             throw HeadlessRuntimeError.invalidOutputDirectory
         }
-        for name in ["final.bcarto", "Conversations", "metadata.json", "verified-tools.jsonl"] {
+        for name in ["final.bcarto", "Conversations", "metadata.json", "verified-tools.jsonl", HeadlessTerminalSummary.filename] {
             guard !FileManager.default.fileExists(atPath: directory.appending(path: name).path) else {
                 throw HeadlessRuntimeError.outputAlreadyExists
             }
@@ -237,6 +238,7 @@ public actor HeadlessRuntime {
         case .ended(let summary):
             guard !completedRuns.contains(event.runID) else { return }
             lastSummary = summary
+            lastSummaryRunID = event.runID
             if completedRuns.insert(event.runID).inserted {
                 toolCalls += summary.toolCalls
                 guard let budgets, summary.toolCalls >= 0, toolCalls <= Int(budgets.toolCalls) else {
@@ -281,6 +283,10 @@ public actor HeadlessRuntime {
         while !(await bridge.physicalSettlementSnapshot()).isQuiescent {
             try await Task.sleep(for: .milliseconds(50))
         }
+        // Retain the actual runner diagnostic privately even if final package
+        // creation later fails. Public event/done fields remain redacted.
+        try Self.writePrivate(HeadlessTerminalSummary.value(summary: summary, runID: lastSummaryRunID),
+            to: directory.appending(path: HeadlessTerminalSummary.filename))
         let saved = try await Self.engineWork { try engine.saveNewPackageSnapshot(path: final.path) }
         var metadataFields = try HeadlessMetadata.make(configuration: configuration, profile: profile,
             actualModels: actualModels, limits: limitsJSON, catalog: catalog)

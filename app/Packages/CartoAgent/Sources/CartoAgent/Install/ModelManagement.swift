@@ -314,7 +314,7 @@ public actor ModelManagement {
         for (role, reference) in profile.references {
             let provider: any AgentModelProvider = switch reference.kind {
             case .system: SystemModelProvider()
-            case .mlx: MLXModelProvider(reference: reference, role: role, store: store)
+            case .mlx: MLXModelProvider(reference: reference, role: role, store: store, catalogEntry: catalog.entry(repo: reference.repo))
             }
             var availability = await provider.availability()
             if reference.kind == .mlx, case .installedUnverified = pinnedState(reference) {
@@ -361,7 +361,7 @@ public actor ModelManagement {
         for (role, reference) in selected.references {
             let provider: any AgentModelProvider = switch reference.kind {
             case .system: SystemModelProvider()
-            case .mlx: MLXModelProvider(reference: reference, role: role, store: store)
+            case .mlx: MLXModelProvider(reference: reference, role: role, store: store, catalogEntry: catalog.entry(repo: reference.repo))
             }
             try await coordinator.ensureProvider(provider, role: role)
         }

@@ -22,8 +22,9 @@ public struct MLXModelProvider: MeasurableProvider, TokenCountingProvider, Input
     public let role: ModelRole
     public let store: any ModelStore
     let model: MLXLanguageModel
+    private let inputAccountingEntry: ModelCatalog.Entry?
 
-    private let state = Locked(State())
+    private let state: Locked<State>
     private let broadcaster = LifecycleBroadcaster()
     private let measurements = MeasurementBox()
 
@@ -32,13 +33,18 @@ public struct MLXModelProvider: MeasurableProvider, TokenCountingProvider, Input
         var loadTask: Task<Void, any Error>?
         var loaded = false
         var tokenizer: (any MLXLMCommon.Tokenizer)?
+        var tokenizerSnapshot: InstalledModel?
     }
 
-    public init(reference: ModelReference, role: ModelRole, store: any ModelStore) {
+    public init(reference: ModelReference, role: ModelRole, store: any ModelStore,
+                catalogEntry: ModelCatalog.Entry? = nil) {
         _ = Self.factoryAnchors
+        let state = Locked(State())
+        self.state = state
         self.reference = reference
         self.role = role
         self.store = store
+        self.inputAccountingEntry = catalogEntry
         // Built by hand: neither #499 subject is in the registries (LLMRegistry has
         // no Instruct-2507 entry; VLMRegistry's Qwen3-VL-4B points at a repo #499
         // rejects).
@@ -54,11 +60,15 @@ public struct MLXModelProvider: MeasurableProvider, TokenCountingProvider, Input
                 let installed = try store.installedSnapshot(for: reference)
                 let local = ModelConfiguration(directory: installed.directory,
                                                extraEOSTokens: configuration.extraEOSTokens)
-                return try await loadModelContainer(
+                let container = try await loadModelContainer(
                     from: RefusingDownloader(store: store),
                     using: TransformersTokenizerLoader(),
                     configuration: local,
                     progressHandler: progressHandler)
+                // Capture the snapshot actually used by this load, rather than
+                // resolving an unpinned reference again when counting later.
+                state.withLock { $0.tokenizerSnapshot = installed }
+                return container
             })
     }
 
@@ -206,6 +216,7 @@ public struct MLXModelProvider: MeasurableProvider, TokenCountingProvider, Input
         state.withLock {
             $0.loaded = false
             $0.tokenizer = nil
+            $0.tokenizerSnapshot = nil
         }
         broadcaster.send(.unloaded)
     }
@@ -229,7 +240,9 @@ public struct MLXModelProvider: MeasurableProvider, TokenCountingProvider, Input
     public func inputTokenEstimate(_ request: LanguageModelExecutorGenerationRequest) async throws -> TokenEstimate? {
         // Other model families/vision processors use different message layouts
         // or reasoning context. Their inputs remain explicitly estimated.
-        try MLXInputAccounting.estimate(request, role: role, reference: reference, tokenizer: state.withLock { $0.tokenizer })
+        let loaded = state.withLock { ($0.tokenizer, $0.tokenizerSnapshot) }
+        return try MLXInputAccounting.estimate(request, role: role, reference: reference,
+            catalogEntry: inputAccountingEntry, installed: loaded.1, tokenizer: loaded.0)
     }
 
     // MARK: - Snapshot metadata

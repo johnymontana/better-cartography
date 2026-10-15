@@ -12,11 +12,27 @@ enum MLXInputAccounting {
     /// can use this with the installed tokenizer and scripted SDK execution,
     /// without loading weights or replacing production admission/compaction.
     static func estimate(_ request: LanguageModelExecutorGenerationRequest, role: ModelRole, reference: ModelReference,
+                         catalogEntry: ModelCatalog.Entry?, installed: InstalledModel?,
                          tokenizer: (any MLXLMCommon.Tokenizer)?) throws -> TokenEstimate? {
-        guard role == .text, reference == TestSubjects.text, request.schema == nil, request.contextOptions.reasoningLevel == nil,
+        guard supports(role: role, reference: reference, catalogEntry: catalogEntry, installed: installed),
+              request.schema == nil, request.contextOptions.reasoningLevel == nil,
               let tokenizer, let input = try Self.input(GenerationInputContext.countingTranscript(request)) else { return nil }
         let tokens = try tokenizer.applyChatTemplate(messages: input.messages, tools: input.tools.isEmpty ? nil : input.tools, additionalContext: nil)
         return TokenEstimate(tokens: tokens.count, method: .modelTemplate)
+    }
+
+    /// This projection has been checked only for the catalog's non-thinking
+    /// Qwen3 text path. The tokenizer must come from that exact loaded snapshot;
+    /// a repo name, unpinned subject, or a different resolved commit is insufficient.
+    static func supports(role: ModelRole, reference: ModelReference,
+                         catalogEntry: ModelCatalog.Entry?, installed: InstalledModel?) -> Bool {
+        guard role == .text, let catalogEntry, let installed,
+              catalogEntry.id == "qwen3-4b-instruct-2507-4bit", catalogEntry.role == .text,
+              catalogEntry.repo == "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+              catalogEntry.reference.kind == .mlx, ModelCatalog.isHex(catalogEntry.commit, count: 40),
+              reference == catalogEntry.reference, installed.reference == reference,
+              installed.commit == catalogEntry.commit else { return false }
+        return true
     }
 
     struct Input {
