@@ -731,7 +731,7 @@ fn constraint_projection_domain_crossing_never_uses_the_visible_remainder_as_who
     for kind in ["restrict_region", "preserve_manual_labels"] {
         let (mut s, _dir, id) = session_with_layer();
         s.set_crs("EPSG:3857").unwrap();
-        let (table, geometry, _) = s.layer_table(&id).unwrap();
+        let (table, geometry, crs) = s.layer_table(&id).unwrap();
         s.db.as_ref()
             .unwrap()
             .execute_batch(&format!(
@@ -740,10 +740,44 @@ fn constraint_projection_domain_crossing_never_uses_the_visible_remainder_as_who
                 carto_data::quote_ident(geometry)
             ))
             .unwrap();
-        s.set_label_override(&id, 0, placed([0., 80.])).unwrap();
+        // The imported geometry has an R-tree index. DuckDB may implement its
+        // UPDATE as delete+insert, so the implicit rowid need not remain zero.
+        let db = s.db.as_ref().unwrap();
+        let mut statement = db
+            .conn()
+            .prepare(&format!(
+                "SELECT rowid FROM {}",
+                carto_data::quote_ident(table)
+            ))
+            .unwrap();
+        let features: Vec<i64> = statement
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            features.len(),
+            1,
+            "fixture must contain exactly one feature"
+        );
+        let feature = features[0];
+        let source_crs = crs.to_auth_string();
+        assert_eq!(source_crs, "EPSG:4326");
+        assert_eq!(
+            db.strict_feature_extent(table, geometry, feature, &source_crs, &source_crs)
+                .unwrap(),
+            Some(Bbox::new(0., 80., 0., 89.)),
+            "the actual stored feature must have valid finite full source bounds"
+        );
+        drop(statement);
+        s.set_label_override(&id, feature, placed([0., 80.]))
+            .unwrap();
         let allowed = Bbox::new(-1000., 0., 1000., 21_000_000.);
+        let visible = s.features_extent(&id, &[feature]).unwrap().expect(
+            "the actual updated feature must retain a visible lower-latitude part after clipping",
+        );
         assert!(
-            contains(allowed, s.features_extent(&id, &[0]).unwrap().unwrap()),
+            contains(allowed, visible),
             "fixture actually has an inside-region visible clipped remainder"
         );
         let bounds = if kind == "restrict_region" {
@@ -756,18 +790,24 @@ fn constraint_projection_domain_crossing_never_uses_the_visible_remainder_as_who
         let before = s.project_json().unwrap();
         let revision = s.revision();
         let overrides = s.label_overrides(&id).unwrap();
+        let undo = s.undo_label().map(str::to_owned);
+        let redo = s.redo_label().map(str::to_owned);
+        let changesets = s.change_sets();
         s.take_change_events();
         denied(
             run(
                 &mut s,
                 "label.override.set",
-                json!({"layer_id":id,"feature_id":0,"override":{"text":"Cannot prove full geometry"}}),
+                json!({"layer_id":id,"feature_id":feature,"override":{"text":"Cannot prove full geometry"}}),
             ),
             "label.override.set",
         );
         assert_eq!(s.project_json().unwrap(), before);
         assert_eq!(s.revision(), revision);
         assert_eq!(s.label_overrides(&id).unwrap(), overrides);
+        assert_eq!(s.undo_label(), undo.as_deref());
+        assert_eq!(s.redo_label(), redo.as_deref());
+        assert_eq!(s.change_sets(), changesets);
         assert!(s.take_change_events().is_empty());
     }
 }

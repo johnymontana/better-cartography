@@ -4,8 +4,9 @@ Canonical issue #602 consolidates #599. This is the conservative engineering
 contract selected for implementation/review in the M3.1 session, not owner or
 cartographer acceptance. Initial source base: `309747ffff55a3fb44821b1ade03ee5d45ea2989`;
 rebased onto accepted `b8010812e2c3680884c518378902b9b0b9d91082` for the
-independent-review correction below. No executable check has run for either source
-checkpoint.
+independent-review correction below. The original source checkpoints were
+uncompiled/untested; root's subsequent focused development receipts are recorded
+below, with no full-CI or acceptance claim.
 
 Capability/CLI invocation and change-set preparation, commit and selective revert
 use the same label/style preparers with explicit capability intent. Direct native
@@ -111,15 +112,49 @@ columns, and catalog identity through clone/capture/detach/reattach. Data tests
 record actual query logs and require refusal before any source geometry SELECT;
 session tests require `policy.constraint` on direct invoke and change-set begin,
 no loopback connection, unchanged file bytes/mtime, project/revision/overrides,
-Undo/Redo and change-set history, and no change events. These tests have not run.
+Undo/Redo and change-set history, and no change events. These were source drafts at
+`637851a8`; root's later focused results are recorded below.
 The five incoming output/inspection/transport denied constructors now explicitly
 use absent diagnostics, preserving their existing JSON.
 
-Validation is pending: this checkpoint is uncompiled and untested. Formatting is
-source-only; canonical schema regeneration, focused checks, strict Clippy, required
-GPU/terrain workspace tests, paired bindings/app checks, independent review and
-exact-current-main CI require a coordinated runtime window. No model behavior,
-native functionality, hardware or milestone acceptance is claimed.
+Root development attempt03 tested head
+`bf5a676c936981cd6ba0f55c147a938b1b4af0f7`, merge
+`6b1e2d2221786e802504525365086e6ec63b9395`, tree
+`5886e806024301847c7915523169f73bdae8f92b` against base `b8010812`.
+Root retained its native-refusal initializer correction `dab364f3` and canonical
+schemas `bf5a676c`. The receipt inherits passing format, strict workspace Clippy
+and canonical schema checks from attempt02. `strict_feature_bounds` passed all
+five data tests; the workspace `constraint` filter passed 18 of 19 session tests
+and failed the projection-domain-crossing fixture at line746 before reaching its
+denial assertion. Both GPU and terrain-fixture requirements were set. This was
+development-focused validation, not full CI.
+
+Original failure evidence remains unchanged:
+
+- `/tmp/m31-dev602-20261015-attempt03/receipt.json`, SHA-256
+  `5263036e9994c669073f9d58666189ab44e93b78c7f81d8c470f927743982e26`.
+- `/tmp/m31-dev602-20261015-attempt03/constraints.log`, SHA-256
+  `08aefac9dbf26cc6b56bdf074c80a05093165f9f1b2f32b4863d66836364538a`.
+- `/tmp/m31-dev602-20261015-attempt03/strict-feature-proof.log`, SHA-256
+  `7d4f0b14def6b6104dc632202aecc23d0d82c573936711d88de4ff7a054ee84f`.
+
+The failure came from a fixture identity assumption: it updated the imported,
+R-tree-indexed geometry then queried old implicit rowid0. The pinned DuckDB
+`table_catalog_entry.cpp:323–334` implements an indexed-column update as
+delete+insert; that implicit identity need not survive. The test now selects and
+asserts the actual sole post-update row, proves its complete valid source bounds
+are `[0,80]–[0,89]` in EPSG:4326, and uses that exact ID for the override, visible
+extent and denial. The same multipoint, R-tree, map CRS, region and production
+code remain. It still requires a nonempty visible clipped remainder wholly inside
+the allowed bounds; it cannot pass by treating an absent remainder as acceptable.
+Both live constraint kinds must still deny, preserving project, revision,
+overrides, Undo/Redo, change-set history and change events. This test-only correction
+is source-formatted but has not been compiled or rerun.
+
+Required full GPU/terrain workspace tests, paired bindings/app checks, independent
+review and exact-current-main CI remain pending through a coordinated runtime
+window. No model behavior, native functionality, hardware or milestone acceptance
+is claimed.
 
 #554 still owns preserving/replaying context through same-document replacement and
 File > Revert; this patch does not fix or qualify it. In-session Undo retains the
