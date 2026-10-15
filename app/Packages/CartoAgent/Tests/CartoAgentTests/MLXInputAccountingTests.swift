@@ -62,7 +62,7 @@ struct MLXInputAccountingTests {
         #expect(try estimate(request, reference: entry.reference) == nil)
         request.schema = nil; request.contextOptions.reasoningLevel = .light
         #expect(try estimate(request, reference: entry.reference) == nil)
-        request.contextOptions.reasoningLevel = nil; request.transcript = Fixtures.conversation()
+        request.contextOptions.reasoningLevel = nil; request.transcript = try Fixtures.conversation()
         #expect(request.transcript.contains(where: \.hasAttachment))
         #expect(try estimate(request, reference: entry.reference) == nil)
     }
