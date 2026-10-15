@@ -1535,6 +1535,10 @@ pub struct Session {
     native_identity_before_publication: Option<std::sync::Arc<std::sync::Barrier>>,
     #[cfg(test)]
     native_initial_package_before_issuance: Option<std::sync::Arc<std::sync::Barrier>>,
+    /// Private per-session budget injection for holding real descriptor reads;
+    /// never replaces process admission or changes non-test source authority.
+    #[cfg(test)]
+    terrain_source_validation_control: Option<carto_terrain::TerrainReadControl>,
     terrain_assets: TerrainAssetStore,
     terrain_scene: Option<std::sync::Arc<terrain_render::TerrainSceneController>>,
     terrain_authoring: terrain::TerrainAuthoringState,
@@ -1605,6 +1609,8 @@ impl Session {
             native_identity_before_publication: None,
             #[cfg(test)]
             native_initial_package_before_issuance: None,
+            #[cfg(test)]
+            terrain_source_validation_control: None,
             terrain_assets: TerrainAssetStore::default(),
             terrain_scene: None,
             terrain_authoring: terrain::TerrainAuthoringState::default(),

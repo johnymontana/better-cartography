@@ -2282,6 +2282,247 @@ fn terrain_local_rows_check_generated_lineage_and_current_nested_descriptors_wit
     result(s.invoke(InvokeRequest::new("terrain.classes.run", json!({"source_layer_id": generated_id, "kind": "slope", "boundaries": [0.0, 15.0, 90.0], "name": "Local classes"}))));
 }
 
+mod preflight_stop {
+    use super::*;
+    use carto_terrain::{
+        NativeResourceAdmission, NativeResourceGrant, NativeResourceRequest, TerrainMemoryBudget,
+        TerrainReadError,
+    };
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+    #[derive(Default)]
+    struct Host {
+        calls: AtomicUsize,
+        used: Arc<AtomicU64>,
+        gate: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
+    }
+    #[derive(Debug)]
+    struct Grant {
+        used: Arc<AtomicU64>,
+        bytes: u64,
+    }
+    impl NativeResourceGrant for Grant {}
+    impl Drop for Grant {
+        fn drop(&mut self) {
+            self.used.fetch_sub(self.bytes, Ordering::AcqRel);
+        }
+    }
+    impl NativeResourceAdmission for Host {
+        fn reserve(
+            &self,
+            request: NativeResourceRequest,
+        ) -> Result<Arc<dyn NativeResourceGrant>, TerrainReadError> {
+            self.calls.fetch_add(1, Ordering::AcqRel);
+            self.used.fetch_add(request.bytes, Ordering::AcqRel);
+            let grant = Arc::new(Grant {
+                used: self.used.clone(),
+                bytes: request.bytes,
+            });
+            // A fixture holds the actual acquisition reservation callback. No
+            // simulated parser, global hook or timing-based Stop is involved.
+            let gate = self.gate.lock().unwrap().take();
+            if let Some((reached, release)) = gate {
+                reached.send(()).unwrap();
+                release
+                    .recv_timeout(std::time::Duration::from_secs(30))
+                    .expect("release held descriptor reservation");
+            }
+            Ok(grant)
+        }
+        fn capacity_epoch(&self, _: u64) -> u64 {
+            0
+        }
+    }
+    #[derive(Default)]
+    struct JobAdmissionCalls(AtomicUsize);
+    impl crate::JobAdmission for JobAdmissionCalls {
+        fn admit(
+            &self,
+            _: &JobSpec,
+            _: &[JobRecord],
+            _: &crate::JobAdmissionIdentity,
+        ) -> crate::Admission {
+            self.0.fetch_add(1, Ordering::AcqRel);
+            crate::Admission::Admit
+        }
+    }
+    fn local_vrt_session() -> (tempfile::TempDir, Session, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let dem = dir.path().join("dem.tif");
+        gradient_geotiff(&dem);
+        let vrt = dir.path().join("local.vrt");
+        remote_child_vrt(&vrt, dem.to_str().unwrap());
+        let mut spec = crate::terrain::test_support::import_spec(&vrt);
+        spec.ownership = TerrainSourceOwnership::Linked;
+        let mut session = Session::new("Stopped local descriptor");
+        let prepared = session
+            .snapshot_terrain_import(spec, read_control())
+            .unwrap()
+            .prepare()
+            .unwrap();
+        let id = session
+            .commit_terrain_import(prepared, "Relief")
+            .unwrap()
+            .id;
+        session.take_change_events();
+        (dir, session, id)
+    }
+    fn rows(id: &str) -> [(&'static str, Value); 4] {
+        [
+            (
+                "terrain.contours.run",
+                json!({"source_layer_id": id, "interval_m": 20.0, "name": "Contours"}),
+            ),
+            (
+                "terrain.classes.run",
+                json!({"source_layer_id": id, "kind": "slope", "boundaries": [0.0, 15.0, 90.0], "name": "Slope"}),
+            ),
+            ("terrain.source.verify", json!({"layer_id": id})),
+            ("terrain.mask.verify", json!({"layer_id": id})),
+        ]
+    }
+    fn private_budget(host: &Arc<Host>) -> TerrainMemoryBudget {
+        let budget = TerrainMemoryBudget::new(128 << 20, u64::MAX).unwrap();
+        budget.install_resources(host.clone()).unwrap();
+        budget
+    }
+    fn controlled_call(
+        session: &mut Session,
+        control: &crate::AgentRunControl,
+        mut request: InvokeRequest,
+    ) -> Outcome {
+        let outcome = session.invoke_agent_controlled(control, request.clone());
+        let Outcome::NeedsApproval { approval_id, .. } = outcome else {
+            return outcome;
+        };
+        session.grant_agent_approval(control, &approval_id).unwrap();
+        request.approval_id = Some(approval_id);
+        session.invoke_agent_controlled(control, request)
+    }
+
+    #[test]
+    fn terrain_preflight_stop_during_descriptor_reservation_starts_no_later_work() {
+        for index in 0..4 {
+            let (_dir, mut session, id) = local_vrt_session();
+            let (row, args) = rows(&id).into_iter().nth(index).unwrap();
+            let host = Arc::new(Host::default());
+            let budget = private_budget(&host);
+            let read = budget.control();
+            // A real VRT requires metadata, XML and child reservations. This
+            // positive control proves that a second reservation is reachable.
+            session.validate_local_terrain_input(&id, &read).unwrap();
+            assert!(host.calls.load(Ordering::Acquire) >= 3);
+            assert_eq!(budget.used_bytes(), 0);
+            assert_eq!(host.used.load(Ordering::Acquire), 0);
+            host.calls.store(0, Ordering::Release);
+            let (reached, entered) = mpsc::channel();
+            let (release, resume) = mpsc::channel();
+            *host.gate.lock().unwrap() = Some((reached, resume));
+            session.terrain_source_validation_control = Some(read.clone());
+            let jobs = session.jobs();
+            let before_jobs = jobs.list();
+            let admissions = Arc::new(JobAdmissionCalls::default());
+            jobs.set_admission(Some(admissions.clone()));
+            let before = session.project_json().unwrap();
+            let undo = session.history.undo_step_id();
+            let redo = session.history.redo_step_id();
+            let control = session
+                .begin_agent_run(&session.document_id().to_string())
+                .unwrap();
+            let worker_control = control.clone();
+            let request =
+                InvokeRequest::new(row, args).with_idempotency_key(Some("descriptor-stop".into()));
+            let worker = std::thread::spawn(move || {
+                let outcome = controlled_call(&mut session, &worker_control, request);
+                (session, outcome)
+            });
+            entered
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .expect("production descriptor acquisition reached first reservation");
+            let held = budget.used_bytes();
+            assert!(held > 0);
+            assert_eq!(host.used.load(Ordering::Acquire), held);
+            assert_eq!(host.calls.load(Ordering::Acquire), 1);
+            assert_eq!(jobs.list(), before_jobs, "preflight precedes registration");
+            assert!(control.stop());
+            assert!(matches!(
+                read.check_cancelled(),
+                Err(TerrainReadError::Cancelled)
+            ));
+            assert_eq!(budget.used_bytes(), held, "Stop retains entered callback");
+            assert_eq!(host.used.load(Ordering::Acquire), held);
+            assert_eq!(host.calls.load(Ordering::Acquire), 1);
+            assert_eq!(admissions.0.load(Ordering::Acquire), 0);
+            release.send(()).unwrap();
+            let (mut session, outcome) = worker.join().unwrap();
+            assert!(
+                matches!(outcome, Outcome::Cancelled { job_id: None }),
+                "{row}: {outcome:?}"
+            );
+            assert_eq!(
+                host.calls.load(Ordering::Acquire),
+                1,
+                "no second reservation"
+            );
+            assert_eq!(
+                admissions.0.load(Ordering::Acquire),
+                0,
+                "no late job admission"
+            );
+            assert_eq!(
+                jobs.list(),
+                before_jobs,
+                "no job or terminal event fabricated"
+            );
+            assert_eq!(budget.used_bytes(), 0);
+            assert_eq!(host.used.load(Ordering::Acquire), 0);
+            assert_eq!(session.project_json().unwrap(), before);
+            assert_eq!(session.history.undo_step_id(), undo);
+            assert_eq!(session.history.redo_step_id(), redo);
+            assert!(session.take_change_events().is_empty());
+        }
+    }
+
+    #[test]
+    fn terrain_preflight_cancellation_is_not_source_verification_diagnostics() {
+        for index in 0..4 {
+            let (_dir, mut session, id) = local_vrt_session();
+            let (row, args) = rows(&id).into_iter().nth(index).unwrap();
+            let before = session.project_json().unwrap();
+            let before_jobs = session.job_list();
+            let read = read_control();
+            read.cancel();
+            session.terrain_source_validation_control = Some(read);
+            // No active run can mask a swallowed cancellation with the later
+            // registration gate: this exercises the adapter's typed result.
+            let outcome = call(&mut session, row, args);
+            assert!(
+                matches!(outcome, Outcome::Cancelled { job_id: None }),
+                "{row}: {outcome:?}"
+            );
+            assert_eq!(session.project_json().unwrap(), before);
+            assert_eq!(session.job_list(), before_jobs);
+            assert!(session.take_change_events().is_empty());
+        }
+        let (dir, mut session, id) = local_vrt_session();
+        std::fs::remove_file(dir.path().join("local.vrt")).unwrap();
+        let before = session.project_json().unwrap();
+        let verification = result(call(
+            &mut session,
+            "terrain.source.verify",
+            json!({"layer_id": id}),
+        ));
+        assert_eq!(verification["ready"], false);
+        assert!(!verification["diagnostics"].as_array().unwrap().is_empty());
+        assert_eq!(session.project_json().unwrap(), before);
+        assert_eq!(
+            job(&session, &verification["job_id"]).state,
+            JobState::Completed
+        );
+        assert!(session.take_change_events().is_empty());
+    }
+}
+
 #[test]
 fn terrain_benchmark_bounds_and_registry_cancellation() {
     let mut s = Session::new("bounded benchmark");

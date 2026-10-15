@@ -227,6 +227,11 @@ fn remote_layer(
         return existing(&record).map(Some);
     }
     let control = TerrainReadControl::new(IMPORT_BUDGET)?;
+    #[cfg(test)]
+    let control = s
+        .terrain_source_validation_control
+        .clone()
+        .unwrap_or(control);
     // Descriptor validation precedes job registration. Keep those bounded reads
     // attached to the actual run's independent Stop boundary too.
     let agent = s.active_agent_run();
@@ -236,6 +241,10 @@ fn remote_layer(
         .transpose()?;
     match s.validate_local_terrain_input(id, &control) {
         Ok(()) => Ok(None),
+        // Stop is control flow, not a per-source verification diagnostic. End
+        // before making another control, reservation or registration attempt.
+        Err(SessionError::Terrain(carto_terrain::TerrainReadError::Cancelled))
+        | Err(SessionError::Cancelled) => Err(SessionError::Cancelled),
         Err(error) if is_remote_refusal(&error) => Ok(Some(denied(row, "network"))),
         // Explicit verification owns missing/changed-source diagnostics and
         // Final-image invalidation. Its worker retains the rejecting resolver.

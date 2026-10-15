@@ -111,3 +111,44 @@ the whole validation call. Native non-agent reads keep the existing behavior.
 This source integration has only a diff check; compilation, canonical schemas,
 actual Stop/second-reservation ordering tests, full GPU/terrain tests and CI are
 still pending. No executable or native result is claimed.
+
+## Stop during pre-job descriptor validation
+
+Source review of the integrated path found that source/mask verification's
+diagnostic fallback also swallowed a cancelled terrain read. The shared preflight
+now converts that exact cancellation to `SessionError::Cancelled` before the
+fallback, so all four local job rows end with the typed cancelled outcome before
+constructing a worker control or attempting job registration. Missing/changed
+source failures still reach explicit verification's existing factual diagnostics.
+
+Two source regressions use the production adapter, source acquisition parser,
+private native resource admission and run Stop implementation:
+
+- `terrain_preflight_stop_during_descriptor_reservation_starts_no_later_work`
+  imports a real linked local VRT/TIFF, positively observes at least three
+  descriptor reservations, then holds the next traversal's first native
+  reservation callback. Each of contour generation, class generation, source
+  verification and mask verification runs through `invoke_agent_controlled`.
+  Independent Stop must cancel the exact leased token while the entered callback
+  and its native/host byte ownership remain live. After explicit callback release,
+  the call must return cancelled with one reservation total, zero job-admission
+  callbacks, no new registry record, identical project/Undo/Redo identities and
+  no change event. Both accounting ledgers must settle to zero on return.
+- `terrain_preflight_cancellation_is_not_source_verification_diagnostics`
+  starts with a cancelled descriptor control and no active run. This prevents a
+  later run-registration guard from masking a swallowed adapter cancellation.
+  Every row must return typed cancellation without a new job or project change.
+  A separate missing local VRT control still completes explicit source
+  verification with `ready: false` and nonempty factual diagnostics.
+
+The injection seam is a private `cfg(test)` Session field for the exact preflight
+control. It is neither global nor compiled into non-test builds, and it changes
+no source resolution, parser or registration logic. Held callbacks use channels
+with hang ceilings, never sleeps. Stop acknowledgement is expressly distinguished
+from physical callback completion by the retained-byte assertions.
+
+Direct `rustfmt --check --edition 2024 --config skip_children=true` on the four
+changed Rust files and `git diff --check` passed. These were the only checks run
+in this source-only handoff. Compilation, actual execution of these regressions, canonical generation,
+independent source review and exact-current-main CI remain pending with the root
+runtime coordinator. No passing runtime or native result is claimed here.
