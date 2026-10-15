@@ -27,7 +27,8 @@ pub mod xyz;
 pub use crs_catalog::{CrsEntry, CrsKind};
 pub use db::{
     ColumnInfo, Database, DatabaseReadCapture, DatabaseReadSnapshot, GEN_GEOM, ImportSummary,
-    STORAGE_VERSION, TableInfo, check_type_name, geographic_degrees_per_unit, is_geographic,
+    QueryJsonError, STORAGE_VERSION, TableInfo, check_type_name, geographic_degrees_per_unit,
+    is_geographic,
 };
 pub use raster::{
     GeoTiffLayout, GeoTiffWriter, RasterInfo, RasterReader, RasterWindow, TiffCompression,
