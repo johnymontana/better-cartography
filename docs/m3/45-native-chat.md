@@ -46,6 +46,14 @@ a run. Existing History and Models windows retain export/delete/retention/instal
 semantics. No profile is changed, model downloaded or provider fallback selected
 by starting chat.
 
+Provider preparation requires the actual explicitly saved profile. The default
+catalog candidate remains a discovery row and cannot start inference merely because
+its files were installed. A missing choice gives a Models recovery message; an
+unreadable choice throws its actual read/decode error without a default fallback.
+Source regressions keep another document's real coordinator lease and generation
+alive through both refusals and confirm selection/files are preserved. These new
+checks remain unrun until the coordinated native build window.
+
 Async history loads carry their own UI generation. New Chat, a newer selection or
 run preparation cannot be retargeted by an older load completing later. New Chat
 also retires its old event-reader lineage. Native Import History stops every open

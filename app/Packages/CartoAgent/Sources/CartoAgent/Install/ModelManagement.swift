@@ -291,6 +291,14 @@ public actor ModelManagement {
         public var report: CapabilityReport
     }
 
+    public enum ProviderPreparationError: Error, Sendable, Equatable, LocalizedError {
+        case noSelectedProfile
+
+        public var errorDescription: String? {
+            "Choose a local model profile in Models before starting a run."
+        }
+    }
+
     /// One provider per role of the active profile, with its local availability (no
     /// load, no network): what `model.provider.list` reports. A model the catalog pins
     /// at this commit whose files are present but carry no install record (never
@@ -321,8 +329,12 @@ public actor ModelManagement {
     /// Configure the selected local profile without changing it, downloading, or
     /// replacing another document's active provider. Availability is checked for the
     /// captured exact references, not whichever profile is selected after an await.
+    /// The default candidate is for discovery only: inference needs an explicit saved
+    /// choice. An unreadable saved choice fails rather than selecting that candidate.
     public func prepareSelectedProviders(on coordinator: ResourceCoordinator) async throws -> ModelProfile {
-        let selected = profile()
+        guard let selected = try ProfileStore(url: store.profileURL).load() else {
+            throw ProviderPreparationError.noSelectedProfile
+        }
         for (_, reference) in selected.references where reference.kind == .mlx {
             guard let entry = catalog.entry(repo: reference.repo), entry.reference == reference else {
                 throw ResourceRefusal(reason: .providerUnavailable(.unverified(repo: reference.repo)), choices: [.retry])

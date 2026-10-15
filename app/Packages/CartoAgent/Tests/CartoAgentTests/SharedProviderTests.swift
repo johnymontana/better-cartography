@@ -4,6 +4,50 @@ import Testing
 @testable import CartoAgent
 
 struct SharedProviderTests {
+    @Test func verifiedDefaultCandidateNeedsAnExplicitChoiceBeforeProviderPreparation() async throws {
+        let setup = try ModelManagementTests.Setup()
+        try await setup.installAll()
+        #expect(try ProfileStore(url: setup.text.store.profileURL).load() == nil)
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+        let active = ScriptedProvider(role: .text, repo: "other-document/active")
+        try await coordinator.ensureProvider(active, role: .text)
+        let lease = try await coordinator.acquireModel(role: .text, priority: .userRequest)
+        let generation = try await coordinator.generate(Coordination.request(), lease: lease)
+
+        let refusal = await #expect(throws: ModelManagement.ProviderPreparationError.self) {
+            try await setup.management.prepareSelectedProviders(on: coordinator)
+        }
+        #expect(refusal == .noSelectedProfile)
+        #expect(refusal?.localizedDescription.contains("Choose a local model profile") == true)
+        #expect(active.loads == 1 && active.unloads == 0 && !generation.isFinished)
+        #expect(await coordinator.snapshot().leases.count == 1)
+        #expect(try ProfileStore(url: setup.text.store.profileURL).load() == nil)
+        #expect(await setup.management.list().allSatisfy { $0.state.isVerified })
+        await coordinator.release(lease)
+        active.finish(generation); _ = try await generation.result()
+    }
+
+    @Test func unreadableSelectedProfileCannotFallBackOrRetireAnotherDocumentsProvider() async throws {
+        let setup = try ModelManagementTests.Setup()
+        try await setup.installAll()
+        let invalid = Data("{not a saved profile}".utf8)
+        try FileManager.default.createDirectory(at: setup.text.store.profileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try invalid.write(to: setup.text.store.profileURL)
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+        let active = ScriptedProvider(role: .text, repo: "other-document/active")
+        try await coordinator.ensureProvider(active, role: .text)
+        let lease = try await coordinator.acquireModel(role: .text, priority: .userRequest)
+        let generation = try await coordinator.generate(Coordination.request(), lease: lease)
+
+        await #expect(throws: DecodingError.self) { try await setup.management.prepareSelectedProviders(on: coordinator) }
+        #expect(active.loads == 1 && active.unloads == 0 && !generation.isFinished)
+        #expect(await coordinator.snapshot().leases.count == 1)
+        #expect(try Data(contentsOf: setup.text.store.profileURL) == invalid)
+        #expect(await setup.management.list().allSatisfy { $0.state.isVerified })
+        await coordinator.release(lease)
+        active.finish(generation); _ = try await generation.result()
+    }
+
     @Test func concurrentDocumentsReuseOneExactProviderWithoutRetiringLiveWork() async throws {
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let first = ScriptedProvider(role: .text, repo: "selected/exact")
