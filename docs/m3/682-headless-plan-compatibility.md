@@ -1,8 +1,9 @@
 # #682 headless plan-protocol fixture compatibility
 
-This is source-only, uncompiled and unexecuted. It does not qualify headless
-execution, model quality, Stop or process cleanup until the actual executable
-regressions run in a root-scheduled window. Existing checkpoint failures remain.
+Checkpoint08 compiled and passed headless unit equivalence and the actual mock
+smoke eval, but its first executable Stop/SIGTERM readiness assertions failed.
+The correction below is source-only pending review and process rerun. Existing
+failures remain; no model quality or cancellation qualification is claimed.
 
 ## Shared mock transport ownership
 
@@ -46,14 +47,22 @@ public IPC redaction. It retains merged #695's awaited owner/cleanup semantics.
 
 ## Stop and SIGTERM entry proof
 
-For delayed-mutation process tests only, the explicit mock effect turn emits one
-redacted progress marker immediately before its existing cancellable delay, then
-the actual mutation call. Tests wait for that real executor event and inspect
-only their owned current run's SQLite store read-only. They require the runner's
-durable admitted plan event for the exact CRS effect, goal epoch0, and no prepared
-CRS effect row. This is runner-origin admission evidence; the marker's model text
-is not authority or completion proof. A missing-plan refusal or first generation
-start cannot satisfy the entry assertion.
+The first checkpoint08 executable trial failed both readiness assertions: SDK
+text was delivered after its configured five-second delay, with an effect already
+prepared. The helper correctly refused that late marker. The owned diagnostic
+also had an instrumentation error (`state` instead of the actual `status` column),
+then forcibly cleaned up its process; it cannot establish that no effect occurred.
+Those failures remain retained and are not cancellation coverage.
+
+The reviewed test-only correction selects the third actual `generation_started`
+event in the same run: this fixed mock's first outer generation switches to the
+read tool, its second reads and admits the plan, and its third is the requested
+effect turn. It also freshly reads the owned current-run SQLite event to require
+the exact admitted frozen epoch0 CRS plan and zero prepared/committed CRS effect
+rows, then checks revision0. Earlier queued generation starts cannot select the
+window. The effect turn keeps its real five-second cancellable delay and original
+CRS call; no SDK text marker, new protocol or production readiness seam is used.
+Generation readiness is not permission or an effect receipt.
 
 The tests then send real protocol Stop or real CLI SIGTERM, await child/process
 settlement, and check refused/unqualified outcome, no in-flight/unknown effect,
@@ -63,6 +72,6 @@ verified models and existing bounded process-group cleanup assertions remain.
 Every Python read-only SQLite connection closes before the next action or fixture
 removal; raw SQLite is not copied or committed.
 
-Only static Python AST/JSON parsing and `git diff --check` have run. Actual SDK,
-headless executable, Stop/SIGTERM, EOF and cleanup tests remain required; source
-assertions alone establish none of those runtime claims.
+The actual smoke and four other executable IPC tests passed at9ede57a9. Both
+Stop/SIGTERM entry tests remain failed until the corrected source passes the
+unchanged final assertions. Source assertions alone establish no runtime claim.
