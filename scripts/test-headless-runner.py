@@ -4,11 +4,13 @@
 Requires built --carto/--runner paths; missing prerequisites fail, never skip.
 """
 import argparse
+from contextlib import closing
 import json
 import os
 from pathlib import Path
 import selectors
 import signal
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -34,7 +36,7 @@ class Runner:
         self.selector.register(self.process.stdout, selectors.EVENT_READ)
         self.send({"protocol": 1, "type": "start", "task_id": "executable-test",
                    "package": str(fixture), "out_dir": str(self.output),
-                   "limits": {"wall_seconds": 10, "tool_calls": 4}})
+                   "limits": {"wall_seconds": 10, "tool_calls": 6}})
 
     def send(self, message):
         self.process.stdin.write((json.dumps(message) + "\n").encode())
@@ -75,13 +77,48 @@ class Runner:
         self.errors.close()
 
 
+def admitted_projection_plan(output, run_id, crs="EPSG:4326"):
+    """Inspect only this owned process/run's durable admission, never model prose."""
+    for database in (output / "Conversations").glob("*.sqlite"):
+        try:
+            with closing(sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=0.1)) as connection:
+                rows = connection.execute("SELECT payload_json FROM events WHERE run_id = ? AND kind = 'tool.result' AND payload_json IS NOT NULL", (run_id.lower(),)).fetchall()
+                effects = connection.execute("SELECT COUNT(*) FROM effects WHERE run_id = ? AND capability_id = 'projection.crs.set'", (run_id.lower(),)).fetchone()[0]
+            if effects != 0:
+                return False
+            for (raw,) in rows:
+                bounded = json.loads(raw)
+                if not isinstance(bounded, dict) or bounded.get("truncated"):
+                    continue
+                payload = json.loads(bounded["json"])
+                if not isinstance(payload, dict) or payload.get("goal_epoch") != 0:
+                    continue
+                plan = payload.get("model_authored_goal_plan", {})
+                if isinstance(plan, dict) and plan.get("version") == 1 and any(
+                    step.get("kind") == "effect" and step.get("operation_id") == "projection.crs.set"
+                    and step.get("arguments") == {"crs": crs} for step in plan.get("steps", [])
+                ):
+                    return True
+        except (sqlite3.Error, KeyError, ValueError, TypeError):
+            continue
+    return False
+
+
 def mock(crs="EPSG:4326", delay=0):
-    steps = []
+    configuration = json.loads((OPTIONS.root / "evals/smoke/headless-reproject.mock.json").read_text())
+    steps = configuration["script"][2][0]["arguments"]["goal_plan"]["steps"]
+    steps[1]["arguments"]["crs"] = crs
+    steps[2]["result_checks"][0]["equals"] = crs
+    configuration["script"][3][0]["arguments"]["crs"] = crs
+    configuration["script"][5][0]["arguments"]["summary"] = f"The verified CRS is {crs}."
     if delay:
-        steps.append({"delay_ms": delay})
-    steps.append({"tool": "projection_crs_set", "arguments": {"crs": crs}})
-    return {"schema_version": 1, "provider": "mock", "capability_scope": "full",
-            "script": [steps, [{"text": "Continue from the verified edit."}]]}
+        # This marker is emitted by the actual admitted effect-turn executor,
+        # immediately before its cancellable delay and before its mutation call.
+        # Tests additionally require the runner's durable admitted plan record.
+        configuration["script"][3] = [
+            {"text": "Entered the admitted effect delay."}, {"delay_ms": delay},
+        ] + configuration["script"][3]
+    return configuration
 
 
 class ExecutableTests(unittest.TestCase):
@@ -108,15 +145,22 @@ class ExecutableTests(unittest.TestCase):
         runner = self.runner(mock(delay=5000))
         runner.wait("ready")
         runner.prompt()
-        while runner.wait("event")["event"] != "generation_started":
-            pass
+        while True:
+            entered = runner.wait("event")
+            if entered["event"] == "model_text_redacted":
+                break
+        self.assertTrue(admitted_projection_plan(runner.output, entered["run_id"]),
+                        "Stop must enter the delayed effect turn after actual plan admission")
+        self.assertEqual(entered["revision"], 0)
         runner.send({"protocol": 1, "type": "stop"})
         done = runner.wait("done")
         self.assertEqual(runner.process.wait(timeout=5), 0)
         self.assertEqual(done["outcome"], "refused")
         self.assertEqual(done["saved_revision"], 0)
         self.assertFalse(done["has_in_flight_effect"] or done["unknown_effect"])
-        self.assertEqual(done["verified_tool_records"], 0)
+        self.assertEqual(done["verified_tool_records"], 1)
+        records = [json.loads(line) for line in (runner.output / "verified-tools.jsonl").read_text().splitlines()]
+        self.assertEqual([record["operation_id"] for record in records], ["projection.crs.get"])
         project = json.loads((runner.output / "final.bcarto/project.json").read_text())
         self.assertEqual(project["crs"], {"kind":"epsg","code":3857})
 
@@ -149,7 +193,10 @@ class ExecutableTests(unittest.TestCase):
             self.assertEqual(runner.process.wait(timeout=5), 0)
             self.assertEqual(done["outcome"], "completed")
             self.assertEqual(done["provider_kind"], "mock")
-            self.assertEqual(done["verified_tool_records"], 1)
+            self.assertEqual(done["verified_tool_records"], 3)
+            records = [json.loads(line) for line in (runner.output / "verified-tools.jsonl").read_text().splitlines()]
+            self.assertEqual([record["operation_id"] for record in records],
+                             ["projection.crs.get", "projection.crs.set", "projection.crs.get"])
             project = json.loads((runner.output / "final.bcarto/project.json").read_text())
             self.assertEqual(project["crs"], {"kind":"epsg","code":int(crs.split(":")[1])})
 
@@ -184,12 +231,24 @@ class ExecutableTests(unittest.TestCase):
                 deadline = time.monotonic() + 15
                 while time.monotonic() < deadline:
                     events = output / "events.jsonl"
-                    if events.exists() and '"generation_started"' in events.read_text():
+                    entered = None
+                    if events.exists():
+                        for line in events.read_text().splitlines():
+                            try:
+                                event = json.loads(line)
+                            except ValueError:
+                                continue
+                            if event.get("type") == "event" and event.get("event") == "model_text_redacted":
+                                entered = event
+                    if entered is not None:
+                        self.assertTrue(admitted_projection_plan(output, entered["run_id"]),
+                                        "SIGTERM must follow actual frozen plan admission and delay-turn entry")
+                        self.assertEqual(entered["revision"], 0)
                         break
-                    self.assertIsNone(process.poll(), "CLI exited before the actual generation started")
+                    self.assertIsNone(process.poll(), "CLI exited before the actual admitted delay turn")
                     time.sleep(0.01)
                 else:
-                    self.fail("CLI never recorded actual generation start")
+                    self.fail("CLI never recorded the actual admitted effect delay entry")
                 process.send_signal(signal.SIGTERM)
                 self.assertEqual(process.wait(timeout=5), 1)
                 result = json.loads((output / "result.json").read_text())
@@ -198,6 +257,10 @@ class ExecutableTests(unittest.TestCase):
                 partial = json.loads((output / "partial.json").read_text())
                 self.assertEqual(partial["outcome"], "refused")
                 self.assertEqual(partial["saved_revision"], 0)
+                self.assertFalse(partial["has_in_flight_effect"] or partial["unknown_effect"])
+                self.assertEqual(partial["verified_tool_records"], 1)
+                project = json.loads((output / "final.bcarto/project.json").read_text())
+                self.assertEqual(project["crs"], {"kind": "epsg", "code": 3857})
             finally:
                 if process.poll() is None:
                     process.terminate()

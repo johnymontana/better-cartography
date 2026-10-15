@@ -3,7 +3,111 @@
   "provider": "mock",
   "capability_scope": "full",
   "script": [
-    [{"tool": "projection_crs_set", "arguments": {"crs": "EPSG:4326"}}],
-    [{"text": "The verified CRS change completed."}]
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "document_data",
+          "reason": "projection_crs_get"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "projection_crs_get",
+        "arguments": {}
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "document_data",
+          "reason": "projection_crs_set projection_crs_get",
+          "goal_plan": {
+            "version": 1,
+            "steps": [
+              {
+                "id": "inspect",
+                "description": "Read actual CRS",
+                "kind": "inspection",
+                "operation_id": "projection.crs.get",
+                "arguments": {}
+              },
+              {
+                "id": "change",
+                "description": "Set requested CRS",
+                "kind": "effect",
+                "operation_id": "projection.crs.set",
+                "arguments": {
+                  "crs": "EPSG:4326"
+                }
+              },
+              {
+                "id": "verify",
+                "description": "Verify final CRS",
+                "kind": "verification",
+                "operation_id": "projection.crs.get",
+                "arguments": {},
+                "result_checks": [
+                  {
+                    "pointer": "",
+                    "equals": "EPSG:4326"
+                  }
+                ],
+                "verifies": [
+                  "change"
+                ]
+              },
+              {
+                "id": "answer",
+                "description": "Report verified CRS",
+                "kind": "answer"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    [
+      {
+        "tool": "projection_crs_set",
+        "arguments": {
+          "crs": "EPSG:4326"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "projection_crs_get",
+        "arguments": {}
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "summary": "The verified CRS is EPSG:4326.",
+          "outcome": "done",
+          "witnesses": [
+            {
+              "step_id": "inspect",
+              "operation_key": "__RUN_KEY_2__"
+            },
+            {
+              "step_id": "change",
+              "operation_key": "__RUN_KEY_4__"
+            },
+            {
+              "step_id": "verify",
+              "operation_key": "__RUN_KEY_5__"
+            },
+            {
+              "step_id": "answer"
+            }
+          ]
+        }
+      }
+    ]
   ]
 }
