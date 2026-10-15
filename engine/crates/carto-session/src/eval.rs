@@ -289,7 +289,7 @@ fn check_assertion(a: &Assertion, at: &str, root: &Path, report: &mut Validation
                 );
             }
             if let (Some(row), Some(_)) = (row, arguments_subset.as_object()) {
-                let mut schema = capabilities::argument_schema(row);
+                let mut schema = registry::argument_schema(row);
                 // A top-level subset can omit required arguments, but supplied
                 // fields retain their actual type/schema and nested requirements.
                 if let Some(object) = schema.as_object_mut() {
