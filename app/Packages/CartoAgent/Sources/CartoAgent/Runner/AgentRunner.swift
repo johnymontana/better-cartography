@@ -168,8 +168,10 @@ public actor AgentRunner {
         // cancellation admission before even this first synchronous host read.
         let binding: any AgentRunBinding
         let revision: UInt64
+        let effectiveScope: AgentCapabilityScope
+        let retainedConstraints: Bool
         do {
-            (binding, revision) = try await withCheckedThrowingContinuation { continuation in
+            (binding, revision, effectiveScope, retainedConstraints) = try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
                     do {
                         guard !preparation.stopped else { throw CancellationError() }
@@ -177,12 +179,20 @@ public actor AgentRunner {
                             throw AgentRunnerError.recoveryRequiresInspection
                         }
                         guard !preparation.stopped else { throw CancellationError() }
-                        let binding = ScopedAgentRunBinding(try host.beginRun(documentID: documentID, capabilityScope: capabilityScope),
-                                                            documentID: documentID, scope: capabilityScope)
+                        let retained = capabilityScope.refuseConstrainedMutations
+                            ? try store.documentHasActiveConstraints() : false
+                        let selected: AgentCapabilityScope
+                        if retained {
+                            let manifest = try CapabilityManifest(json: host.capabilitiesJSON())
+                            selected = capabilityScope.inspectionOnly(using: manifest)
+                        } else { selected = capabilityScope }
+                        guard !preparation.stopped else { throw CancellationError() }
+                        let binding = ScopedAgentRunBinding(try host.beginRun(documentID: documentID, capabilityScope: selected),
+                                                            documentID: documentID, scope: selected)
                         preparation.install(binding)
                         guard !preparation.stopped else { throw CancellationError() }
                         guard binding.documentID() == documentID else { throw AgentRunnerError.wrongDocument }
-                        continuation.resume(returning: (binding, binding.currentRevision()))
+                        continuation.resume(returning: (binding, binding.currentRevision(), selected, retained))
                     } catch { continuation.resume(throwing: error) }
                 }
             }
@@ -199,13 +209,15 @@ public actor AgentRunner {
         do { id = try store.beginRun(conversationID: conversationID, model: model, goal: goal, baseRevision: revision) }
         catch { lifecycleStage = .failed; throw error }
         let broadcaster = broadcaster
-        let monitor = AgentRunMonitor(host: binding, scope: capabilityScope, documentID: documentID, runID: id, limits: limits,
+        let monitor = AgentRunMonitor(host: binding, scope: effectiveScope, documentID: documentID, runID: id, limits: limits,
                                       store: store, conversationID: conversationID, initialRevision: revision) { value, knownRevision in
                 broadcaster.send(AgentRunEvent(runID: id, documentID: documentID, revision: knownRevision, value: value))
         }
         // Publish the initial stage before transferring admission to the monitor,
         // so its immediate cancelling event can never be followed by stale preparing.
         broadcaster.send(AgentRunEvent(runID: id, documentID: documentID, revision: revision, value: .stage(.preparing)))
+        broadcaster.send(AgentRunEvent(runID: id, documentID: documentID, revision: revision,
+            value: .capabilityScopeSelected(name: effectiveScope.name, retainedConstraints: retainedConstraints)))
         activeMonitor.withLock { $0 = monitor }
         preparation.install(monitor)
         do {

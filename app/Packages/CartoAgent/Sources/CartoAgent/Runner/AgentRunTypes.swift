@@ -118,6 +118,9 @@ public struct AgentRunEvent: Sendable {
     public enum Value: Sendable {
         /// Forwarded only from the provider/SDK stream's actual .started event.
         case generationStarted
+        /// The actual immutable host-selected boundary, for presentation only.
+        /// Retained facts restrict tools; they never restore mutation authority.
+        case capabilityScopeSelected(name: String, retainedConstraints: Bool)
         case stage(AgentRunStage)
         case loading(LoadProgress.Stage)
         case model(ModelIdentity)

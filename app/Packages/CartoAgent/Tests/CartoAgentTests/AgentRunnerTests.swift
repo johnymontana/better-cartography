@@ -153,6 +153,36 @@ struct AgentRunnerTests {
         #expect(throws:ConversationStoreError.self) { try fixture.store.documentHasUnresolvedEffects() }
     }
 
+    @Test func retainedFactsInAnotherChatMintAnActualInspectionOnlyControl() async throws {
+        let fixture = try await Self.harness([
+            FakeTurn(steps:[.toolCall(name:"ask_user",argumentsJSON:#"{"question":"What should I inspect?","options":[]}"#)]),
+        ],capabilityScope:.interactivePreview)
+        let other = try fixture.store.createConversation(title:"Earlier confirmed preferences")
+        let userEvent = try fixture.store.record(ConversationEvent(conversationID:other,kind:.userPrompt,
+            text:"Keep my existing palette."))
+        _ = try fixture.store.setConstraint(conversationID:other,text:"Keep my existing palette.",sourceEventID:userEvent)
+        #expect(try JSONValue.parse(fixture.host.engine.contextSnapshotJson())["constraints"] == .array([]),
+            "Do not silently restore durable facts as engine authority")
+        let stream = fixture.runner.subscribe()
+        _ = try await fixture.runner.start(goal:"Inspect this map",profile:Self.profile)
+        var selected = false
+        for await event in stream {
+            if case .capabilityScopeSelected(let name,let retained) = event.value {
+                selected = retained && name == "Read-only Interactive Agent Preview"
+            }
+            if case .question = event.value { break }
+        }
+        #expect(selected)
+        let invoker = try #require(fixture.host.createdBindings.last)
+        let hidden = Outcome.decode(try invoker.invoke(operationID:"layer.opacity.set",
+            argumentsJSON:JSONValue.object(["layer_id":.string(UUID().uuidString.lowercased()),"opacity":.number(0.4)]).jsonText,
+            expectedRevision:0,idempotencyKey:"actual-narrowed-control"))
+        #expect(hidden == .unavailable(state:"outside-interactive-preview",owner:nil,milestone:"M3.1 Full Agent"))
+        #expect(fixture.host.engine.revision() == 0)
+        #expect(try JSONValue.parse(fixture.host.engine.contextSnapshotJson())["constraints"] == .array([]))
+        fixture.runner.stop()
+    }
+
     @Test func replacementAtTheSameRevisionAfterPreflightCannotRetargetTheEngineCall() async throws {
         let fixture = try await Self.harness([
             FakeTurn(steps: [.toolCall(name: "projection_crs_set", argumentsJSON: #"{"crs":"EPSG:4326"}"#)]),
