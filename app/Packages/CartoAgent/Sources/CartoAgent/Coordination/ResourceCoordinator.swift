@@ -390,6 +390,20 @@ public actor ResourceCoordinator {
         return result
     }
 
+    func measureActualInput(_ request: LanguageModelExecutorGenerationRequest, lease: ModelLease,
+                            contextTokens: Int, reservedOutputTokens: Int) async throws -> GenerationInputContext {
+        guard leases[lease.id] != nil, let loaded = resident[lease.role], loaded.identity == lease.identity else {
+            throw ProviderError.generationFailed("The actual input's model lease expired.")
+        }
+        let declared = await loaded.provider.capabilityReport().declared
+        let result = try await GenerationInputContext.actual(request, provider: loaded.provider,
+            contextTokens: min(contextTokens, declared.contextTokens ?? contextTokens), reservedOutputTokens: reservedOutputTokens)
+        guard leases[lease.id] != nil, resident[lease.role]?.identity == lease.identity else {
+            throw ProviderError.generationFailed("The actual input's model changed.")
+        }
+        return result
+    }
+
     /// Cancel at once: never waits on the actor.
     public nonisolated func cancel(_ handle: GenerationHandle) {
         handle.cancel()

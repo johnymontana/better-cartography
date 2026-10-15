@@ -728,30 +728,26 @@ public actor AgentRunner {
                 \(priorFacts)
                 """
             let controls = current.bridge.controls
-            let ordinaryProgress = Locked(false)
-            let profile = GenerationProfile(willCall: { call in
-                if ordinaryProgress.withLock({ $0 }) || controls.pendingQuestion != nil || controls.completion != nil || controls.pendingPhaseSwitch != nil {
+            let profile = GenerationProfile(willGenerate: { [weak self] request in
+                guard let self else { throw CancellationError() }
+                try await self.admitActualRequest(request, runID: runID, epoch: epoch, lease: acquired)
+            }, willCall: { call in
+                if controls.pendingQuestion != nil || controls.completion != nil || controls.pendingPhaseSwitch != nil {
                     throw ProviderError.generationFailed("runner.turn_boundary")
                 }
                 try monitor.admit(call)
             }, didOutput: { call, output in
                 monitor.correlate(call, output: output)
-                if controls.pendingQuestion == nil, controls.completion == nil, controls.pendingPhaseSwitch == nil,
-                   monitor.snapshot.pending == nil, monitor.snapshot.recovery == nil, monitor.snapshot.planRecovery == nil {
-                    ordinaryProgress.withLock { $0 = true }
+                if controls.pendingQuestion != nil || controls.completion != nil || controls.pendingPhaseSwitch != nil
+                    || monitor.snapshot.pending != nil || monitor.snapshot.recovery != nil || monitor.snapshot.planRecovery != nil {
+                    throw ProviderError.generationFailed("runner.turn_boundary")
                 }
-                // Every subsequent model request, including SDK tool-result
-                // continuation, returns through shared whole-input admission.
-                throw ProviderError.generationFailed("runner.turn_boundary")
             })
             let prepared = try await coordinator.prepareInputContext(current.transcript ?? Transcript(entries: []), lease: acquired,
                 contextTokens: current.limits.contextTokens, reservedOutputTokens: current.limits.reservedOutputTokens,
                 instructions: instructions, prompt: prompt, tools: tools)
             guard context?.id == runID, context?.epoch == epoch, !monitor.snapshot.stopped else { throw CancellationError() }
-            try store.record(ConversationEvent(conversationID: conversationID, runID: runID, kind: .contextCompacted,
-                payload: .bounded(JSONValue.object(["input_context": try JSONValue.parse(prepared.auditJSON())]).jsonText, limit: 4 * 1024)))
-            try store.record(ConversationEvent(conversationID: conversationID, runID: runID, kind: .toolResult,
-                payload: .bounded(JSONValue.object(["input_context_prefix": try InputContextPrefixAudit.capture(prepared.prefix)]).jsonText, limit: 128 * 1024)))
+            try recordInputContext(prepared, runID: runID, id: UUID(), stage: "proposed_before_sdk")
             if let failure = prepared.measurementFailure {
                 throw ProviderError.generationFailed("Input token measurement failed before inference (\(failure)).")
             }
@@ -817,7 +813,7 @@ public actor AgentRunner {
             await coordinator.release(acquired)
             reservation = nil; lease = nil
             guard context?.id == runID, context?.epoch == epoch else { return }
-            await classifyAfterTurn(generationError: generationError, ordinaryProgress: ordinaryProgress.withLock { $0 })
+            await classifyAfterTurn(generationError: generationError)
         } catch {
             if let reservation { await coordinator.release(reservation) }
             if let lease { await coordinator.release(lease) }
@@ -830,7 +826,41 @@ public actor AgentRunner {
         }
     }
 
-    private func classifyAfterTurn(generationError: ProviderError? = nil, ordinaryProgress: Bool = false) async {
+    private func admitActualRequest(_ request: LanguageModelExecutorGenerationRequest, runID: UUID, epoch: UUID, lease: ModelLease) async throws {
+        guard let current = context, current.id == runID, current.epoch == epoch, !current.monitor.snapshot.stopped else { throw CancellationError() }
+        let prepared = try await coordinator.measureActualInput(request, lease: lease,
+            contextTokens: current.limits.contextTokens, reservedOutputTokens: current.limits.reservedOutputTokens)
+        guard context?.id == runID, context?.epoch == epoch, !current.monitor.snapshot.stopped else { throw CancellationError() }
+        try recordInputContext(prepared, runID: runID, id: UUID(), stage: "actual_executor_request", request: request)
+        if let failure = prepared.measurementFailure {
+            throw ProviderError.generationFailed("Actual input token measurement failed before inference (\(failure)).")
+        }
+        guard prepared.fits else { throw ProviderError.contextExceeded }
+    }
+
+    private func recordInputContext(_ prepared: GenerationInputContext, runID: UUID, id: UUID, stage: String,
+                                    request: LanguageModelExecutorGenerationRequest? = nil) throws {
+        var report = try JSONValue.parse(prepared.auditJSON()).objectValue ?? [:]
+        report["stage"] = .string(stage); report["input_id"] = .string(id.uuidString)
+        report["request_id"] = request.map { .string($0.id.uuidString) } ?? .null
+        if let request {
+            report["maximum_response_tokens"] = request.generationOptions.maximumResponseTokens.map { .integer(Int64($0)) } ?? .null
+            report["temperature"] = request.generationOptions.temperature.map(JSONValue.number) ?? .null
+            report["sampling_option_present"] = .bool(request.generationOptions.samplingMode != nil)
+            report["tool_calling_mode"] = .string(request.generationOptions.toolCallingMode.map { String(describing: $0.kind) } ?? "provider_default")
+            report["reasoning_option_present"] = .bool(request.contextOptions.reasoningLevel != nil)
+            report["include_schema_in_prompt"] = request.contextOptions.includeSchemaInPrompt.map(JSONValue.bool) ?? .null
+            report["output_schema_present"] = .bool(request.schema != nil)
+        }
+        try store.record(ConversationEvent(conversationID: conversationID, runID: runID, kind: .contextCompacted,
+            payload: .bounded(JSONValue.object(["input_context": .object(report)]).jsonText, limit: 4 * 1024)))
+        for chunk in try InputContextPrefixAudit.chunks(prepared.prefix, id: id, outputSchema: request?.schema) {
+            try store.record(ConversationEvent(conversationID: conversationID, runID: runID, kind: .toolResult,
+                payload: .bounded(chunk.jsonText, limit: BoundedJSON.resultLimit)))
+        }
+    }
+
+    private func classifyAfterTurn(generationError: ProviderError? = nil) async {
         guard var current = context else { return }
         let snapshot = current.monitor.snapshot
         if snapshot.stopped { await finish(stage: Self.haltedStage(snapshot), message: snapshot.reason ?? "Stopped."); return }
@@ -919,15 +949,6 @@ public actor AgentRunner {
             current.awaitingJobs = true
             context = current
             setStage(.observing, runID: current.id)
-            return
-        }
-        if ordinaryProgress, current.bridge.controls.completion == nil, snapshot.reason == nil {
-            // This is a real tool-output boundary, not a natural prose ending.
-            // Let the model consume actual results or make its bounded repair;
-            // do not spend the one completion recovery merely for doing work.
-            current.awaitingJobs = false
-            context = current
-            launch(prompt: "Continue the user goal from the actual tool result. Preserve completed effects; correct only unresolved work or finish honestly.")
             return
         }
         let failedJob = snapshot.jobs.contains { $0.state.isTerminal && $0.state != .completed }
@@ -1045,10 +1066,7 @@ public actor AgentRunner {
 
     private func jobUpdated(runID: UUID) async {
         guard let current = context, current.id == runID, current.awaitingJobs else { return }
-        // A matching real job result is the delayed ordinary tool continuation.
-        // Pending jobs remain observing; terminal results return through a newly
-        // accounted request without spending natural-ending completion recovery.
-        await classifyAfterTurn(ordinaryProgress: true)
+        await classifyAfterTurn()
     }
 
     private static func haltedStage(_ snapshot: AgentRunMonitor.Snapshot) -> AgentRunStage {

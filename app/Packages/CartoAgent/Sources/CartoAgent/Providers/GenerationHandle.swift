@@ -230,6 +230,15 @@ extension LanguageModelCapabilities.Capability {
 enum SessionRunner {
     static func generate(model: some LanguageModel, declared: ProviderCapabilities,
                          request: GenerationRequest) -> GenerationHandle {
+        if let profile = request.profile {
+            return generateSession(model: InputAdmittedLanguageModel(base: model, admit: profile.willGenerate),
+                                   declared: declared, request: request)
+        }
+        return generateSession(model: model, declared: declared, request: request)
+    }
+
+    private static func generateSession(model: some LanguageModel, declared: ProviderCapabilities,
+                                        request: GenerationRequest) -> GenerationHandle {
         GenerationHandle.start { handle in
             try preflight(declared: declared, request: request)
             let session: LanguageModelSession
