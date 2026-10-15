@@ -250,6 +250,106 @@
       ],
       "description": "A change of one job: the full record after it, stamped with the\nregistry's monotonic sequence number."
     },
+    "JobInspectionPage": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string"
+        },
+        "registry_id": {
+          "type": "string"
+        },
+        "jobs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JobInspection"
+          }
+        },
+        "next_after_job_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "document_id",
+        "registry_id",
+        "jobs"
+      ]
+    },
+    "JobInspection": {
+      "type": "object",
+      "properties": {
+        "record": {
+          "$ref": "#/$defs/JobRecord"
+        },
+        "details_omitted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "record",
+        "details_omitted"
+      ],
+      "description": "Bounded capability transport, distinct from the complete native event wire.\nWhen details are omitted, absent result/output/key fields are not evidence\nthat the underlying record had none. Identity, state and progress counts stay\nexact; display strings may be clipped. Native observers keep full records."
+    },
+    "JobObservationPage": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string"
+        },
+        "registry_id": {
+          "type": "string"
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JobObservation"
+          }
+        },
+        "next_sequence": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "latest_sequence": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "gap": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "document_id",
+        "registry_id",
+        "events",
+        "next_sequence",
+        "latest_sequence",
+        "gap"
+      ],
+      "description": "Polling never installs or replaces a native observer. The cursor is scoped\nto this exact registry, and a gap requires a fresh job snapshot."
+    },
+    "JobObservation": {
+      "type": "object",
+      "properties": {
+        "sequence": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "inspection": {
+          "$ref": "#/$defs/JobInspection"
+        }
+      },
+      "required": [
+        "sequence",
+        "inspection"
+      ]
+    },
     "JournalHeader": {
       "type": "object",
       "properties": {

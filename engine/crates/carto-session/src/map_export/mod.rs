@@ -19,6 +19,7 @@ pub use layout::ExportLayout;
 pub(crate) use publication::StagedExport;
 pub use publication::{ExportCommitState, ExportPublication};
 pub use raster::MapExportResult;
+pub(crate) use raster::record_outcome_with_result;
 #[cfg(test)]
 pub(crate) use raster::{record_outcome, recovery_required_result};
 pub use render_preview::{MAX_PREVIEW_SIDE, MapPreview};

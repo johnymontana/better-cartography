@@ -381,6 +381,9 @@ fn schema_file(file: &str) -> Option<Value> {
         "changeset.schema.json" => {
             return serde_json::from_str(&super::changeset_schema_file_contents()).ok();
         }
+        "output.schema.json" => {
+            return serde_json::from_str(&super::adapters::output::schema_file_contents()).ok();
+        }
         "render-preview.schema.json" => {
             return serde_json::from_str(&crate::map_export::preview_schema_file_contents()).ok();
         }

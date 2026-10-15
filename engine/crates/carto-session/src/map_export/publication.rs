@@ -7,7 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ExportCommitState {
     Uncommitted,
     Committed,
@@ -21,7 +22,7 @@ pub struct ExportPublication {
     pub diagnostic: Option<String>,
     pub recovery_directory: Option<PathBuf>,
     // Retain artifact/path bookkeeping through native result conversion.
-    pub(super) _leases: Vec<TerrainMemoryReservation>,
+    pub(crate) _leases: Vec<TerrainMemoryReservation>,
 }
 
 // Unverified issued publication must not delete its recorded recovery files.

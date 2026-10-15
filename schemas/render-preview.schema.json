@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PreviewSchemas",
+  "type": "object",
+  "properties": {
+    "options": {
+      "$ref": "#/$defs/PreviewSvgOptions"
+    },
+    "side": {
+      "$ref": "#/$defs/PreviewSide"
+    }
+  },
+  "required": [
+    "options",
+    "side"
+  ],
+  "$defs": {
+    "PreviewSvgOptions": {
+      "description": "Closed JSON options for the existing SVG writer, not another style model.",
+      "type": "object",
+      "properties": {
+        "precision": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 6,
+          "default": 2
+        },
+        "unit": {
+          "$ref": "#/$defs/PreviewSvgUnit",
+          "default": "px"
+        },
+        "illustrator": {
+          "type": "boolean",
+          "default": false
+        },
+        "outline_text": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "PreviewSvgUnit": {
+      "type": "string",
+      "enum": [
+        "px",
+        "pt",
+        "mm"
+      ]
+    },
+    "PreviewSide": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 1,
+      "maximum": 1024
+    }
+  }
+}

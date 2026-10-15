@@ -355,7 +355,7 @@ impl Engine {
         &self,
         control: &AgentRunControl,
         request: InvokeRequest,
-    ) -> Result<Outcome, EngineError> {
+    ) -> Result<carto_session::InvokeTransport, EngineError> {
         self.invoke_agent_controlled_call_with(control, request, || {})
     }
 
@@ -366,17 +366,18 @@ impl Engine {
         control: &AgentRunControl,
         request: InvokeRequest,
         before_dispatch: impl FnOnce(),
-    ) -> Result<Outcome, EngineError> {
-        self.with(|session| {
+    ) -> Result<carto_session::InvokeTransport, EngineError> {
+        let prepared = self.with(|session| {
             let previous = session.change_origin();
             session.set_change_origin(carto_session::ChangeOrigin::Agent);
             before_dispatch();
-            let result = session.invoke_agent_controlled(&control.control, request);
+            let result = session.prepare_agent_invocation(&control.control, request);
             // Attribution is stamped at drain, while Agent is still declared.
             self.queue_events(session);
             session.set_change_origin(previous);
             Ok(result)
-        })
+        })?;
+        self.complete_prepared_invocation(prepared)
     }
 }
 
@@ -509,7 +510,7 @@ mod tests {
         // Rust still owns Engine.session: no pre-call Swift check can solve this.
         gate.wait();
         assert!(matches!(
-            worker.join().unwrap(),
+            worker.join().unwrap().into_outcome(),
             Outcome::Cancelled { job_id: None }
         ));
         assert_eq!(engine.revision(), revision);

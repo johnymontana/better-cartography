@@ -10953,6 +10953,11 @@ mod asset_import;
 #[cfg(test)]
 mod external_export_tests;
 mod inspection;
+mod output;
+pub use output::{
+    ExtentInvocation, OutputAdvance, OutputInvocation, OutputWorker, PreparedExtentInvocation,
+    PreparedOutputInvocation,
+};
 mod invoke;
 pub use inspection::{
     CompletedPreviewInvocation, PreparedInvocation, PreparedPreviewInvocation, PreviewInvocation,

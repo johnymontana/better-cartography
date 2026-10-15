@@ -21,7 +21,7 @@ pub(crate) fn complete_render_output(
 ) -> Result<(crate::InvokeTransport, Vec<String>), SessionError> {
     let width = preview.width;
     let height = preview.height;
-    let (result, format) = if id == "render.png.render" {
+    let (result, format) = if id.starts_with("render.png") {
         (
             base64::engine::general_purpose::STANDARD.encode(preview.png().ok_or_else(|| {
                 SessionError::Other("PNG preview returned another format".into())
@@ -90,9 +90,12 @@ pub(crate) fn prepare_render_input(
     args: &mut Arguments,
     control: &MapExportControl,
 ) -> Result<RenderInput, SessionError> {
+    if let Some(outcome) = crate::output::network_denial(s, id, None, false) {
+        return Ok(RenderInput::Immediate(outcome.into()));
+    }
     let (width, height) = dimensions(args)?;
     let extent = extent(args, width, height)?;
-    let (format, gpu) = if id == "render.png.render" {
+    let (format, gpu) = if id.starts_with("render.png") {
         let gpu = args.opt_bool("gpu")?.unwrap_or(false);
         if gpu {
             #[cfg(not(feature = "offscreen"))]
@@ -126,6 +129,11 @@ pub(crate) fn prepare_render_input(
         },
         control,
     )?;
+    let capture = if matches!(id, "render.png_remote.render" | "render.svg_remote.render") {
+        capture
+    } else {
+        capture.with_url_resolver(crate::terrain::local_only_url_resolver())
+    };
     Ok(RenderInput::Capture { capture, gpu })
 }
 fn run_now(s: &mut Session, id: &str, args: &mut Arguments) -> Result<Reply, SessionError> {
@@ -176,8 +184,16 @@ fn warnings(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
         "Warnings from the last rendered scene",
     ))
 }
+fn png_remote(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    run_now(s, "render.png_remote.render", a)
+}
+fn svg_remote(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    run_now(s, "render.svg_remote.render", a)
+}
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("render.png.render", png),
+    ("render.png_remote.render", png_remote),
+    ("render.svg_remote.render", svg_remote),
     ("render.svg.render", svg),
     ("render.warnings.list", warnings),
 ];
@@ -247,16 +263,23 @@ mod tests {
             .unwrap();
         assert_eq!(pixels(direct.png().unwrap()), pixels(&legacy));
         for (unit, expected) in [
-            ("px", "width=\"48\""),
-            ("pt", "width=\"48pt\""),
-            ("mm", "width=\"16.933mm\""),
+            // SVG CSS pixels are 96/in; the captured scene uses points (72/in).
+            ("px", 64.),
+            ("pt", 48.),
+            ("mm", 48. / 72. * 25.4),
         ] {
             let args = json!({"width":48,"height":32,"extent":extent,
                 "options":{"precision":3,"unit":unit,"illustrator":true,"outline_text":true}});
             let value =
                 result(s.invoke(crate::InvokeRequest::new("render.svg.render", args.clone())));
             let text = value.as_str().unwrap();
-            assert!(text.contains(expected), "{text}");
+            let document = roxmltree::Document::parse(text).unwrap();
+            let width = document.root_element().attribute("width").unwrap();
+            if unit != "px" {
+                assert!(width.ends_with(unit), "{width}");
+            }
+            let width: f64 = width.strip_suffix(unit).unwrap_or(width).parse().unwrap();
+            assert!((width - expected).abs() < 1e-9, "{text}");
             assert!(text.contains("data-layer=\"square\""));
             assert_reads_every_argument(&mut s, "render.svg.render", args);
             assert!(s.take_change_events().is_empty());
@@ -271,6 +294,30 @@ mod tests {
         );
     }
 
+    #[test]
+    fn render_remote_preview_requires_its_own_network_approval() {
+        let (mut s, _dir, _) = conformance::session_with_layer();
+        for id in ["render.png_remote.render", "render.svg_remote.render"] {
+            let request = crate::InvokeRequest::new(id, json!({"width":32,"height":32}));
+            let Outcome::NeedsApproval { approval_id, .. } = s.invoke(request.clone()) else {
+                panic!("network-capable rendering needs explicit consent")
+            };
+            assert_eq!(
+                s.pending_approvals()
+                    .iter()
+                    .find(|p| p.approval_id == approval_id)
+                    .unwrap()
+                    .reason_code,
+                "policy.download"
+            );
+            s.grant_approval(&approval_id).unwrap();
+            let value = result(s.invoke(crate::InvokeRequest {
+                approval_id: Some(approval_id),
+                ..request
+            }));
+            assert!(value.as_str().is_some());
+        }
+    }
     #[test]
     fn render_preview_bounds_and_closed_options_are_field_errors() {
         let (mut s, _dir, _) = conformance::session_with_layer();
@@ -339,7 +386,7 @@ mod tests {
     #[test]
     fn render_preview_warnings_are_actual_shared_scene_warnings() {
         let (mut s, _dir, layer) = conformance::session_with_layer();
-        s.set_style_json(&layer, &json!({"generalize":false,"rules":[{"symbol":{"layers":[{"type":"fill","color":{"sql":"error('preview-proof')"}}]}}]}).to_string()).unwrap();
+        s.set_style_json(&layer, &json!({"generalize":false,"rules":[{"name":"Broken fill","symbol":{"layers":[{"type":"fill","color":{"sql":"no_such_preview_proof_column"}}]}}]}).to_string()).unwrap();
         result(s.invoke(crate::InvokeRequest::new(
             "render.png.render",
             json!({"width":32,"height":32}),
@@ -348,7 +395,7 @@ mod tests {
         assert!(
             warnings
                 .iter()
-                .any(|warning| warning.contains("preview-proof")),
+                .any(|warning| warning.contains("no_such_preview_proof_column")),
             "{warnings:?}"
         );
         s.take_change_events();

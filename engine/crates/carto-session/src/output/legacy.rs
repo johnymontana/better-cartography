@@ -1,0 +1,185 @@
+//! Keep terrain-free M1 assets/tiles and scene-unit SVG on the existing writer.
+//! Capture is short; SQL/scene construction runs on the captured read connection.
+use crate::map_export::{
+    ExportCommitState, ExportLayout, ExportPublication, MapExportControl, MapExportFormat,
+    MapExportOptions, MapExportResult, MapPreviewSource,
+};
+use crate::{RasterExportJob, RasterExportOptions, Session, SessionError, SvgExportJob};
+use carto_terrain::TerrainMemoryReservation;
+pub(super) struct Capture {
+    database: carto_data::DatabaseReadCapture,
+    project: carto_core::Project,
+    scene: carto_render::SceneOptions,
+    options: MapExportOptions,
+    svg_size: Option<(u32, u32)>,
+    source: MapPreviewSource,
+    control: MapExportControl,
+    agent: Option<crate::publication::AgentExportBinding>,
+    _memory: TerrainMemoryReservation,
+}
+pub(super) struct Prepared {
+    pub source: MapPreviewSource,
+    pub job: Job,
+}
+pub(super) struct Job {
+    kind: Kind,
+    control: MapExportControl,
+    layout: ExportLayout,
+    _memory: TerrainMemoryReservation,
+}
+enum Kind {
+    Raster(Box<RasterExportJob>),
+    Svg(Box<SvgExportJob>),
+}
+impl Capture {
+    pub fn new(
+        s: &Session,
+        options: MapExportOptions,
+        svg_size: Option<(u32, u32)>,
+        control: &MapExportControl,
+        agent: Option<crate::publication::AgentExportBinding>,
+    ) -> Result<Self, SessionError> {
+        let bytes = s
+            .assets
+            .iter()
+            .try_fold(64u64 << 20, |n, (_, a)| n.checked_add(a.bytes.len() as u64))
+            .ok_or_else(|| SessionError::Other("export assets overflow".into()))?;
+        Ok(Self {
+            database: s
+                .db
+                .as_ref()
+                .ok_or(SessionError::NoDatabase)?
+                .capture_read_snapshot()?,
+            project: s.project.clone(),
+            scene: s.export_scene_options(),
+            options,
+            svg_size,
+            source: s.map_output_source(control)?,
+            control: control.clone(),
+            agent,
+            _memory: control.terrain().reserve_bytes(bytes)?,
+        })
+    }
+    pub fn prepare(self) -> Result<Prepared, SessionError> {
+        let _lease = self.source.register(self.control.terrain())?;
+        let mut database = self.database.prepare_cancellable(
+            self.control.terrain(),
+            "agent-output-legacy-snapshot-cancel",
+        )?;
+        database.set_export_row_limit(self.control.terrain().clone(), 32 << 20);
+        let layout = ExportLayout::new(
+            self.options.size,
+            self.options.extent.unwrap_or(self.project.view.extent),
+        )?;
+        let kind = match self.options.format {
+            MapExportFormat::Raster {
+                format,
+                bits,
+                background,
+                world_file,
+            } => {
+                let options = RasterExportOptions {
+                    format,
+                    bits,
+                    background,
+                    world_file,
+                    size: self.options.size,
+                    extent: self.options.extent,
+                };
+                let mut job =
+                    crate::raster_job(database.database(), &self.project, &options, self.scene)?;
+                job.agent = self.agent;
+                Kind::Raster(Box::new(job))
+            }
+            MapExportFormat::Svg(options) => {
+                let (width, height) = self
+                    .svg_size
+                    .expect("only legacy scene-unit SVG enters this route");
+                let viewport = carto_render::Viewport::fit(
+                    options
+                        .extent
+                        .or(self.options.extent)
+                        .unwrap_or(self.project.view.extent),
+                    width,
+                    height,
+                );
+                let dl = carto_render::scene::build_scene_with(
+                    database.database(),
+                    &self.project,
+                    &viewport,
+                    self.scene,
+                )?;
+                Kind::Svg(Box::new(SvgExportJob {
+                    agent: self.agent,
+                    dl,
+                    width,
+                    height,
+                    options: crate::SvgExportOptions {
+                        extent: self.options.extent,
+                        ..options
+                    },
+                }))
+            }
+        };
+        database.validate()?;
+        self.control.terrain().check_cancelled()?;
+        Ok(Prepared {
+            source: self.source,
+            job: Job {
+                kind,
+                control: self.control,
+                layout,
+                _memory: self._memory,
+            },
+        })
+    }
+}
+impl Job {
+    pub fn run(self, path: &std::path::Path, handle: crate::JobHandle) -> MapExportResult {
+        let warnings = match &self.kind {
+            Kind::Raster(j) => j.dl.warnings.clone(),
+            Kind::Svg(j) => j.dl.warnings.clone(),
+        };
+        let (error, publication) = match &self.kind {
+            Kind::Raster(j) => {
+                let (r, p) = j.run_staged(
+                    path,
+                    &mut |_| self.control.terrain().check_cancelled().is_ok(),
+                    Some(&handle),
+                );
+                (r.err(), p)
+            }
+            Kind::Svg(j) => {
+                let (r, p) = j.run_staged(
+                    path,
+                    &mut |_| self.control.terrain().check_cancelled().is_ok(),
+                    Some(&handle),
+                );
+                (r.err(), p)
+            }
+        };
+        let cancelled = matches!(error, Some(SessionError::Cancelled))
+            || self.control.terrain().check_cancelled().is_err();
+        let publication = publication.unwrap_or_else(|| ExportPublication {
+            state: ExportCommitState::Uncommitted,
+            files: Vec::new(),
+            diagnostic: error.map(|e| e.to_string()),
+            recovery_directory: None,
+            _leases: Vec::new(),
+        });
+        let result = MapExportResult {
+            publication,
+            layout: self.layout,
+            warnings,
+            terrain_color_bits: 8,
+            cancelled,
+        };
+        let mut value = crate::capabilities::output_layout_value(&result.layout);
+        value["files"] = serde_json::json!(result.publication.files);
+        value["commit_state"] = serde_json::json!(result.publication.state);
+        // Legacy M1 writers do not expose phase timings; null is factual.
+        value["timings"] = serde_json::Value::Null;
+        crate::map_export::record_outcome_with_result(handle, &result, Some(value));
+        result
+    }
+}

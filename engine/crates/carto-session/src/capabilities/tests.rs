@@ -25,6 +25,18 @@ const EXCLUDED: &[(&str, &str)] = &[
         "#331 trusted eval evidence reader verifies producer artifacts; never model-authored evidence or authority",
     ),
     (
+        "Session.prepare_agent_invocation",
+        "#506 controlled preparation of ordinary capabilities; no model authority",
+    ),
+    (
+        "Session.finish_output_preparation",
+        "#506 exact-source finish of off-lock ordinary output; no model authority",
+    ),
+    (
+        "Session.finish_extent_invocation",
+        "#506 exact-source finish of off-lock extent inspection; no model authority",
+    ),
+    (
         "Session.set_native_host_context_for_lifecycle",
         "#504 native UI selection bound to captured lifecycle, no model authority; ADR0013",
     ),

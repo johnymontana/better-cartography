@@ -14,9 +14,11 @@ mod data;
 mod document;
 mod eval;
 mod host;
+mod jobs;
 mod label;
 mod layer;
 mod meta;
+pub(crate) mod output;
 mod policy;
 mod render;
 #[cfg(test)]
@@ -31,6 +33,8 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     eval::HANDLERS,
     layer::HANDLERS,
     meta::HANDLERS,
+    jobs::HANDLERS,
+    output::HANDLERS,
     policy::HANDLERS,
     render::HANDLERS,
     host::HANDLERS,

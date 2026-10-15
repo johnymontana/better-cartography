@@ -15,6 +15,24 @@ impl Engine {
         let preview = match prepared {
             PreparedInvocation::Complete(outcome) => return Ok(outcome),
             PreparedInvocation::Preview(preview) => preview,
+            PreparedInvocation::Extent(invocation) => {
+                let prepared = match invocation.prepare() {
+                    Ok(value) => value,
+                    Err(outcome) => return Ok(outcome),
+                };
+                return self.with(|s| Ok(s.finish_extent_invocation(prepared)));
+            }
+            PreparedInvocation::Output(mut invocation) => loop {
+                let prepared = match invocation.prepare() {
+                    Ok(value) => value,
+                    Err(outcome) => return Ok(outcome),
+                };
+                match self.with(|s| Ok(s.finish_output_preparation(prepared)))? {
+                    Ok(carto_session::OutputAdvance::Capture(next)) => invocation = next,
+                    Ok(carto_session::OutputAdvance::Ready(worker)) => return Ok(worker.run()),
+                    Err(outcome) => return Ok(outcome),
+                }
+            },
         };
         let prepared = match preview.prepare() {
             Ok(prepared) => prepared,
@@ -121,7 +139,6 @@ impl Engine {
 mod tests {
     use super::*;
     use crate::SvgUnit;
-    use base64::Engine as _;
     use serde_json::{Value, json};
     #[test]
     fn native_preview_wrappers_match_invoke_and_preserve_document_history() {
@@ -226,5 +243,113 @@ mod tests {
                 .is_err()
         );
         assert_eq!(engine.project_json().unwrap(), before);
+    }
+}
+
+#[cfg(test)]
+mod output_tests {
+    use super::*;
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
+    struct HeldProgress {
+        first: AtomicBool,
+        reached: Mutex<mpsc::Sender<()>>,
+        resume: Mutex<mpsc::Receiver<()>>,
+    }
+    impl crate::JobObserver for HeldProgress {
+        fn job_changed(&self, event: crate::JobEvent) {
+            if event
+                .job
+                .progress
+                .as_ref()
+                .is_some_and(|p| p.done > 0 && ["strips", "rows"].contains(&p.stage.as_str()))
+                && !self.first.swap(true, Ordering::AcqRel)
+            {
+                self.reached.lock().unwrap().send(()).unwrap();
+                self.resume
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .expect("test releases actual progress callback");
+            }
+        }
+    }
+    #[test]
+    fn controlled_output_releases_engine_lock_during_real_progress_and_stop_preserves_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.geojson");
+        std::fs::write(&source,r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[0,0]}}]}"#).unwrap();
+        let engine = Engine::new();
+        engine
+            .import_vector(source.to_string_lossy().into_owned(), None)
+            .unwrap();
+        let path = dir.path().join("map.png");
+        std::fs::write(&path, b"prior output").unwrap();
+        let before = engine.project_json().unwrap();
+        let revision = engine.revision();
+        let control = engine.begin_agent_run(engine.document_id()).unwrap();
+        let arguments =
+            json!({"path":path,"format":"png","width":64,"height":768,"world_file":true});
+        let staged: Value = serde_json::from_str(
+            &engine
+                .invoke_agent_controlled(
+                    control.clone(),
+                    "export.raster.run".into(),
+                    arguments.to_string(),
+                    Some(revision),
+                    Some("real-native-output".into()),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(staged["outcome"], "needs_approval");
+        let approval = staged["approval_id"].as_str().unwrap().to_owned();
+        engine
+            .grant_agent_approval(control.clone(), approval.clone())
+            .unwrap();
+        let (reached_tx, reached_rx) = mpsc::channel();
+        let (resume_tx, resume_rx) = mpsc::channel();
+        engine.set_job_observer(Some(Arc::new(HeldProgress {
+            first: AtomicBool::new(false),
+            reached: Mutex::new(reached_tx),
+            resume: Mutex::new(resume_rx),
+        })));
+        let worker = {
+            let engine = engine.clone();
+            let control = control.clone();
+            std::thread::spawn(move || {
+                engine.invoke_agent_request_controlled(control,json!({"operation_id":"export.raster.run","arguments":arguments,"expected_revision":revision,"idempotency_key":"real-native-output","approval_id":approval}).to_string()).unwrap()
+            })
+        };
+        reached_rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("real output emits first strip progress");
+        let (read_tx, read_rx) = mpsc::channel();
+        let reader = {
+            let engine = engine.clone();
+            std::thread::spawn(move || read_tx.send(engine.project_json().unwrap()).unwrap())
+        };
+        let read = read_rx.recv_timeout(std::time::Duration::from_secs(3));
+        control.stop();
+        resume_tx.send(()).unwrap();
+        let actual: Value = serde_json::from_str(&worker.join().unwrap()).unwrap();
+        reader.join().unwrap();
+        assert_eq!(
+            read.expect("live engine lock is free while output callback is held"),
+            before
+        );
+        assert_eq!(actual["outcome"], "cancelled");
+        assert_eq!(std::fs::read(&path).unwrap(), b"prior output");
+        assert!(!path.with_extension("pgw").exists());
+        assert!(!path.with_extension("prj").exists());
+        assert_eq!(engine.project_json().unwrap(), before);
+        assert_eq!(engine.revision(), revision);
+        assert_eq!(
+            engine.job_list().last().unwrap().state,
+            crate::JobState::Cancelled
+        );
     }
 }

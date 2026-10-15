@@ -113,6 +113,21 @@ pub(super) fn model_bytes(project: &Project) -> Result<u64, SessionError> {
 }
 
 impl Session {
+    pub(crate) fn map_output_source(
+        &self,
+        control: &MapExportControl,
+    ) -> Result<MapPreviewSource, SessionError> {
+        Ok(MapPreviewSource {
+            proof: self.project.clone(),
+            instance: self.terrain_instance(),
+            alive: self.terrain_read_guard()?,
+            data: data(self),
+            _metadata: control
+                .terrain()
+                .reserve_bytes(model_bytes(&self.project)?)?,
+        })
+    }
+
     /// Short durable capture, usable for read-only documents. No history or
     /// gesture/compare state is changed. Native reads and SQL run in prepare().
     pub fn capture_map_export(
@@ -152,6 +167,26 @@ impl Session {
             Ok(mut capture) => {
                 capture.job = Some(handle);
                 Ok(Started::New(capture))
+            }
+            Err(error) => handle.finish(Err(error), Vec::new(), None),
+        }
+    }
+
+    pub(crate) fn capture_map_export_attached(
+        &self,
+        options: MapExportOptions,
+        cancellation: &MapExportControl,
+        context: &super::MapExportCoordinateContext,
+        mode: super::MapExportExtentMode,
+        handle: JobHandle,
+        binding: Option<crate::publication::AgentExportBinding>,
+    ) -> Result<MapExportCapture, SessionError> {
+        match self.capture_map_export_with_context_unrecorded(options, cancellation, context, mode)
+        {
+            Ok(mut capture) => {
+                capture.job = Some(handle);
+                capture.agent = binding;
+                Ok(capture)
             }
             Err(error) => handle.finish(Err(error), Vec::new(), None),
         }
@@ -341,6 +376,17 @@ impl Session {
 }
 
 impl MapExportCapture {
+    pub(crate) fn with_url_resolver(
+        mut self,
+        resolver: std::sync::Arc<carto_data::terrain::TerrainUrlResolver>,
+    ) -> Self {
+        self.terrain = self
+            .terrain
+            .into_iter()
+            .map(|(id, capture)| (id, capture.with_url_resolver(resolver.clone())))
+            .collect();
+        self
+    }
     pub(crate) fn preview_source(&self) -> Result<MapPreviewSource, SessionError> {
         let metadata = self.control.reserve_bytes(model_bytes(&self.proof)?)?;
         Ok(MapPreviewSource {
@@ -471,6 +517,18 @@ impl MapExportCapture {
 }
 
 impl PreparedMapExport {
+    pub(crate) fn abort(mut self, error: SessionError) {
+        let job = self.capture.job.take();
+        let timing = self.capture.cancellation.timings();
+        drop(self);
+        if let Some(job) = job {
+            let _ = job.finish::<()>(
+                Err(error),
+                Vec::new(),
+                Some(serde_json::json!({"timings":timing})),
+            );
+        }
+    }
     /// The export's job.
     pub fn job_id(&self) -> Option<&JobId> {
         self.capture.job_id()

@@ -12,6 +12,8 @@ use crate::jobs::JobRegistry;
 use crate::jobs::JobTicket;
 use crate::{InvokeRequest, Outcome, Session, SessionError};
 
+mod reads;
+pub(crate) use reads::AgentReadCancellationLease;
 mod native;
 mod native_context;
 pub use native::NativeSaveEffectPreparation;
@@ -124,6 +126,7 @@ struct RunState {
     commit: CommitControl,
     dispatch_scope: AgentDispatchScope,
     jobs: Mutex<Vec<(Weak<JobRegistry>, String)>>,
+    read_cancellations: Mutex<reads::ReadCancellationSlots>,
     cancel: std::sync::mpsc::Sender<Vec<(Weak<JobRegistry>, String)>>,
     invalidated: AtomicBool,
     native_effects: Mutex<std::collections::HashMap<[u8; 32], Arc<NativeEffectState>>>,
@@ -156,6 +159,7 @@ impl RunState {
             commit: CommitControl::default(),
             dispatch_scope,
             jobs: Mutex::new(Vec::new()),
+            read_cancellations: Mutex::new(reads::empty()),
             cancel,
             invalidated: AtomicBool::new(false),
             native_effects: Mutex::new(Default::default()),
@@ -166,6 +170,7 @@ impl RunState {
             self.invalidated.store(true, Ordering::Release);
         }
         let first = self.commit.stop();
+        reads::stop(&self.read_cancellations);
         if first {
             let jobs = self
                 .jobs
@@ -180,6 +185,7 @@ impl RunState {
 
 impl Drop for RunState {
     fn drop(&mut self) {
+        reads::stop(&self.read_cancellations);
         if self.commit.stop() {
             let jobs = std::mem::take(
                 self.jobs
@@ -694,6 +700,34 @@ impl Session {
         }
     }
 
+    /// Same controlled dispatcher with immutable off-lock read/output work.
+    /// Immediate edits still commit and drain under the caller's live lock.
+    pub fn prepare_agent_invocation(
+        &mut self,
+        control: &AgentRunControl,
+        request: InvokeRequest,
+    ) -> crate::PreparedInvocation {
+        if let Err(outcome) = self.check_agent_control(control, &request.operation_id) {
+            return crate::PreparedInvocation::Complete(outcome.into());
+        }
+        let previous = self.active_agent_control.replace(control.clone());
+        let previous_history = self.history.set_commit_control(Some(control.commit()));
+        let published = control.state.commit.publication_count();
+        let revision = self.revision();
+        let mut prepared = self.prepare_invocation(request);
+        self.history.set_commit_control(previous_history);
+        self.active_agent_control = previous;
+        if control.is_stopped()
+            && self.revision() == revision
+            && control.state.commit.publication_count() == published
+            && matches!(&prepared, crate::PreparedInvocation::Complete(value) if value.outcome().is_ok())
+        {
+            prepared =
+                crate::PreparedInvocation::Complete(Outcome::Cancelled { job_id: None }.into());
+        }
+        prepared
+    }
+
     /// Guard only a bounded in-memory publication. Construct/validate the value
     /// first; return displaced values so expensive drops occur after the permit.
     pub(crate) fn publish_agent_state<T>(
@@ -824,6 +858,8 @@ const SAFE_ACTIONS: &[&str] = &[
     "data.join.apply",
     "data.vector.import",
     "document.package.save",
+    "export.job.cancel",
+    "job.registry.cancel",
     "data.column.add",
     "data.column.remove",
     "data.column.set",
@@ -884,7 +920,15 @@ const SAFE_ACTIONS: &[&str] = &[
 
 /// External job completion needs its own staged/owned publication contract;
 /// queue/start admission by itself does not prove the filesystem effect safe.
-const SAFE_JOBS: &[&str] = &[];
+const SAFE_JOBS: &[&str] = &[
+    // #506 attaches the exact run/registry owner through immutable preparation,
+    // staged files and #579 issue/completion. File approval grants no network
+    // authority; the network-capable variants have their own prerequisite.
+    "export.raster.run",
+    "export.svg.run",
+    "export.raster_remote.run",
+    "export.svg_remote.run",
+];
 
 #[cfg(test)]
 mod tests {

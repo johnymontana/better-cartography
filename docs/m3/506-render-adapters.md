@@ -1,33 +1,158 @@
-> Source-only checkpoint for M3.1 Full Agent. The owner deferred #506 from the
-> M3 Interactive Agent Preview on 2026-10-14. This branch is uncompiled and
-> unqualified, with no cache seed/build/test or release claim. It starts from
-> accepted main `25c0d7e8a14665f10e7f7b4fd5aa21913c6d556a` and requires the
-> stable #44 control source and final #579 integration before qualification.
+# #506 — output, previews and shared registry adapters
 
-# #506 read-only render adapters
+The retained source checkpoint `49789dc8` is preserved by
+`codex/506-preserved-49789dc8`. Its three preview rows were uncompiled and did
+not complete #506. This implementation ports that source to the current #44,
+#579 and native-history contracts and adds the remaining output/registry scope.
+Validation below is pending until an exact command/result receipt is recorded.
 
-Draft, based on accepted main `27ba40f`. Validation is pending the current exact CI train and the #44/#579 integration.
+## Operation and parameter coverage
 
-## Scope
+| Rows | Shared behavior |
+| --- | --- |
+| `render.png.render`, `render.svg.render`, `render.warnings.list` | Immutable terrain-aware Final display-list capture; bounded CPU/optional Metal PNG, embedded SVG and factual scene warnings |
+| `export.raster.run` | PNG, JPEG and GeoTIFF; pixel/physical page dimensions, DPI, view/all/custom extent, transparency, world/CRS sidecars, TIFF 8/16 bits and none/LZW/Deflate, JPEG quality |
+| `export.svg.run` | Scene-size or physical pages; DPI, extent, precision, px/pt/mm attributes, Illustrator IDs, editable/outlined text, embedded/linked images |
+| Both output rows | Optional standalone Terrain v1 color relief; durable Current pipeline/settings, Final quality, shared masks/overlays and source proof; real publication artifacts |
+| `export.extent.check`, `export.layout.get`, `export.terrain.check`, `export.timing.get` | Established extent provenance, physical lattice/geotransform, terrain selection and actual recorded phase timings (null where unavailable) |
+| `export.job.cancel`, `job.registry.list`, `job.registry.observe`, `job.registry.cancel` | Exact document/registry/job identity over the existing registry; bounded inspection and observation; acknowledgement separate from physical settlement |
+| `export.raster_remote.run`, `export.svg_remote.run`, `render.png_remote.render`, `render.svg_remote.render`, `export.extent_remote.check` | Explicit network-capable variants of the same shared operations, with a distinct Network prerequisite; file output also binds the exact destination |
 
-The three read-only rows `render.png.render`, `render.svg.render` and `render.warnings.list` use the shared engine. CPU previews capture the exact immutable document/data snapshot without registering a job, then use the existing terrain-aware export IR, Final terrain sampler, strip compositor and SVG writer. File export and SVG preview share one terrain-fragment helper. No file or companion is published, no project command is applied, and no synthetic export completion is recorded.
+Terrain output settings are owned by #506. #610 consumes these rows for its
+integrated create/refine/save/reopen/export scenario and owns derived lineage.
+Exporting reads accepted Terrain v1 graph/generalization settings; it does not
+create an alternate terrain-settings model or change the document. Export scale
+is determined by the extent and physical page; DPI changes sampling. The stored
+terrain generalization scale remains independent, as in the accepted native UI.
 
-Requested dimensions are explicit, 1–1024 per side. Responses over 8 MiB are refused with a recovery message; full exports retain their own existing size/work limits. SVG options are a closed schema for precision 0–6, px/pt/mm size attributes, Illustrator naming and outlined text. Embedded relief retains the requested Final quality. The optional GPU backend is available only in builds containing the existing offscreen Metal path and never falls back silently to CPU.
+## Execution, effects and resources
 
-Native snapshot, input/IR, working/encoding and output allowances use the installed resource coordinator through the existing RAII ledger. Output retains its allocation grant until the transport copy is finished. Receiver-owned strings/bytes after the bridge returns are outside that native owner. Refusal never changes selected models, profile or output dimensions.
+Schema, scope, file authorization and revision checks run through the ordinary
+capability dispatcher. Capture is short; all-layer bounds, SQL/scene preparation,
+Final terrain sampling, encoding and filesystem publication run outside the
+live Engine lock. Run-owned cancellation tokens remain attached across those
+physical worker phases. Immediate reversible edits retain the existing controlled
+history and event-attribution path. The host-selected preview boundary is
+unchanged; #691 owns full native Chat activation.
 
-Live vector-tile input remains explicitly refused by the shared immutable export builder, with its existing fixed-snapshot recovery message; no preview is reported successful after silently dropping that layer. External export adapters are not promoted by this draft.
+The controlled-dispatch audit adds exactly `export.raster.run`,
+`export.svg.run`, `export.raster_remote.run`, and `export.svg_remote.run` to
+`SAFE_JOBS`, using that run-owned #579 contract. The only additional safe actions
+are `export.job.cancel` and `job.registry.cancel`: both acknowledge cancellation
+of the exact document/registry/job identity and retain physical settlement.
+The preview scope allowlist is unchanged. The three registry rows and export
+cancel alias are version 2 because their bounded envelopes/identity arguments
+change the prior manifest contract (ADR 0012).
 
-## Planned regression evidence
+Terrain-free raster and scene-unit SVG retain the existing M1 writers, including
+asset and cached vector-tile behavior. Terrain and physical SVG use the existing
+bounded Final exporter. The same #497 registry, #579 staged publication and
+pinned-directory/issued-effect controller own all outputs. File effects report
+actual artifacts and are explicitly separate from map Undo. Cancellation before
+publication preserves existing files/sidecars; an issued write reports its actual
+completion or retained recovery. A repeated operation key returns its original
+job instead of repeating the effect.
 
-- Real GDAL terrain fixture: PNG preview pixels match the existing Final map export; preview capture creates no files/jobs/history and output ownership holds its grant until drop.
-- Shared streamed SVG contains embedded terrain images and no linked companions.
-- Conformance reads every argument, preserves document/revision/Undo/events, and returns actual scene warnings.
-- Native typed wrappers and JSON invoke share exact PNG/SVG results.
-- Dimensions, finite/aspect bounds, nested SVG options, stale requests, output growth, cancellation and native/host memory refusals are exercised.
+Previews are 1–1024 pixels/points per side, with an 8 MiB encoded-output cap.
+They create no files or synthetic output jobs. Native allocation grants stay
+alive through worker completion and preview transport serialization. A requested
+GPU backend never silently falls back to CPU. Output retains established
+format/work/memory limits and truthfully refuses unsupported rotated maps.
 
-No tests or build results are claimed yet. Source formatting and static diff checks are the only checks performed while local CI holds the build window.
+Output rows do not acquire implicit network authority from a file-write
+approval. Local-authority preflight refuses known remote dependencies and generic
+GDAL raster files before bounds or source reads: a local filename can contain a
+VRT or other driver metadata with external dependencies. Its diagnostic names
+the network-capable variant. Those variants preserve the native local
+PNG/JPEG/TIFF/worldfile workflows as well as remote inputs; their ordinary policy
+decision binds network authority and, for output, the exact destination. No
+download occurs in the model inference path.
 
-## Remaining #506 acceptance
+For Terrain v1, #506 retains the existing rejecting URL resolver through each
+immutable TerrainRenderCapture and TerrainSourceCheck in local output/previews.
+This closes the physical-read gap when a linked nested descriptor changes after
+capture. Native source workflows and explicitly approved network variants retain
+their existing resolver defaults. #611 still owns authoritative bounded,
+cancellable pre-job inspection of current descriptors/generated-source lineage
+and typed network refusals across the other terrain capabilities; #506 ports
+only the resolver-retention seam, and does not close #611.
+#683 separately owns cancellation transport to a foreign process. Same-process
+cancellation or a truthful foreign-owner refusal does not close #683.
 
-External PNG/JPEG/TIFF/GeoTIFF/SVG adapters, every export parameter family, staged atomic publication, actual artifact receipts, all cancellation/publication boundaries and idempotent destination retry remain pending the #579 owned effect contract. The #44 native cancellation-token integration is required before the preview Stop gate is qualified. Actual running-app agent output checks, CLI/native pixel and georeferencing matrices, and any physical-memory/model/human qualification remain open. This branch must use `Part of #506` until those acceptance items are covered.
+## Deterministic checks prepared
+
+- Format/settings conformance compares actual PNG/JPEG/TIFF8/TIFF16 artifacts,
+  decoded pixels and georeferencing against the native-shared writers. SVG
+  artifacts cover px/pt/mm, physical pages, embedded/linked images and writer
+  options. The source document, revision and native Undo label stay unchanged.
+- Real GDAL Terrain v1 fixture compares Final pixels, CRS/geotransforms, TIFF
+  depth and actual SVG companion bytes between agent and native-shared output.
+- Real local PNG/JPEG/TIFF sources produce equivalent artifacts through the
+  network-capable path. Local calls and unapproved network calls make no request
+  or file effect; actual loopback GDAL transport runs after approval. A nested
+  Terrain VRT changed after capture is refused by the retained local worker
+  resolver before any connection, for both output and preview.
+- Stop at capture, prepared-scene and pre-publication boundaries preserves old
+  files. A real first-strip Stop settles a physical cancelled job, and replay
+  does not write again. A separate FFI test holds an actual progress callback,
+  proves a live Engine read can finish while held, then Stops the same output.
+- Preview conformance covers immutable source checks, warnings, dimensions,
+  closed options, native/GPU ownership, cancellation and output limits.
+- Registry checks cover typed identity, bounded pages/events, gaps/cursors,
+  factual known/unknown outcomes and observer preservation.
+
+These are prepared tests until the exact receipt below is filled. Mocked,
+skipped or source-only checks do not qualify hardware, model quality or UI.
+
+## Validation receipt
+
+Focused checks on 2026-10-15, before rebase onto the Swift/docs-only #693 merge:
+
+- `CARTO_REQUIRE_GPU=1 cargo test -p carto-session --lib output_`: 23 passed,
+  zero failed/ignored (24.69 s). Includes actual loopback HTTP/GDAL, nested VRT,
+  source proofs, real files and controlled physical Stop boundaries.
+- `cargo test -p carto-session --lib job_registry_`: 7 passed, zero
+  failed/ignored (0.33 s), including foreign journal facts and bounded payloads.
+- `CARTO_REQUIRE_GPU=1 cargo test -p carto-session --features offscreen --lib preview_`:
+  18 passed, zero failed/ignored (0.63 s). Actual CPU/Metal Final-terrain pixels
+  agree within two 8-bit codes, and completed GPU/output grants release.
+- `CARTO_REQUIRE_GPU=1 cargo test -p carto-ffi --lib render_preview::`: 2 passed,
+  zero failed/ignored (0.33 s). An actual held strip-progress callback leaves a
+  live Engine read free to return; Stop preserves the original output and the
+  physical registry settles Cancelled. Native wrappers match ordinary invocation.
+
+The initial sandbox could not bind loopback sockets; transport checks were rerun
+with local test socket access. The immutable cache seed invalidated vendored
+Skia correctly; the official prebuilt at the pinned vendor revision was used,
+without a Skia source build. No initial failed/source-only attempt is counted as
+passing evidence.
+
+Pending strict lint, generated-schema equality, required workspace
+tests, independent review, current exact-merge local CI and coordinated native
+QA. This receipt does not qualify actual model behavior, 16 GB hardware or a
+remote production HTTPS endpoint.
+
+## Native handoff
+
+1. Open a local Natural Earth map and the pinned Terrain v1 fixture. Record the
+   exact app/engine build, model/runtime/tool IDs and approved output directory.
+2. With full-agent scope activated only by #691's host integration, ask Chat to
+   export current view, all layers and custom bounds to PNG/JPEG/TIFF8/TIFF16 and
+   SVG. Exercise both dimensions and physical pages, 150/300/600 DPI, transparent
+   paper, world files, each TIFF compression and embedded/linked SVG.
+3. Inspect the actual artifacts against File → Export using identical settings:
+   decoded pixels, CRS, geotransform, DPI, physical page, editable vector/text
+   structure and linked companions. Inspect standalone relief and mixed overlays.
+   Repeat with local PNG/JPEG/worldfile and an approved remote Terrain v1 source:
+   local-authority refusal must name the network-capable variant, whose separate
+   approval precedes actual transport and preserves native writer behavior.
+4. Export over pre-existing image/sidecars. Stop during a real preparation and
+   during strip progress; inspect the files and final registry state. Retry the
+   same operation key and confirm no second write. After a successful export,
+   map Undo must not claim that it restored overwritten external files.
+5. Edit the map while captured output is pending, switch/close documents, and
+   repeat with same-UUID replacement. Verify refusal before issue or a factual
+   result for already-issued output, plus preserved newer manual edits/history.
+6. Keep the preview host scope selected in a preview-only configuration and
+   verify output tools remain unavailable. Foreign-process cancellation is
+   qualified separately under #683; 16 GB/model/human gates remain independent.

@@ -5,7 +5,7 @@
 
 use carto_session::capabilities::{self, registry};
 use carto_session::policy::ScopeGrant;
-use carto_session::{InvokeRequest, InvokeTransport, Outcome, PreparedInvocation};
+use carto_session::{InvokeRequest, InvokeTransport, PreparedInvocation};
 
 use crate::{Engine, EngineError};
 

@@ -10,7 +10,9 @@ use crate::{AgentRunControl, InvokeRequest, InvokeTransport, Outcome, Session, S
 
 pub enum PreparedInvocation {
     Complete(InvokeTransport),
-    Preview(PreviewInvocation),
+    Preview(Box<PreviewInvocation>),
+    Output(Box<crate::OutputInvocation>),
+    Extent(Box<crate::ExtentInvocation>),
 }
 pub struct PreviewInvocation {
     capture: MapExportCapture,
@@ -129,7 +131,43 @@ impl Session {
                 Err(outcome) => PreparedInvocation::Complete(outcome.into()),
             };
         }
-        if !matches!(row.id, "render.png.render" | "render.svg.render") {
+        if matches!(row.id, "export.extent.check" | "export.extent_remote.check") {
+            return match crate::output::prepare_extent(self, row.id, &mut arguments) {
+                Ok(invocation) => invocation,
+                Err(error) => PreparedInvocation::Complete(
+                    match arguments.take_decode_problem() {
+                        Some(problem) => Outcome::validation(vec![problem]),
+                        None => outcome_of_error(row, &request.arguments, error),
+                    }
+                    .into(),
+                ),
+            };
+        }
+        if matches!(
+            row.id,
+            "export.raster.run"
+                | "export.svg.run"
+                | "export.raster_remote.run"
+                | "export.svg_remote.run"
+        ) {
+            return match crate::output::prepare(self, row.id, &mut arguments) {
+                Ok(invocation) => invocation,
+                Err(error) => PreparedInvocation::Complete(
+                    match arguments.take_decode_problem() {
+                        Some(problem) => Outcome::validation(vec![problem]),
+                        None => outcome_of_error(row, &request.arguments, error),
+                    }
+                    .into(),
+                ),
+            };
+        }
+        if !matches!(
+            row.id,
+            "render.png.render"
+                | "render.svg.render"
+                | "render.png_remote.render"
+                | "render.svg_remote.render"
+        ) {
             // The gateway has already validated and gated this request. Execute
             // with those exact resolved arguments, without a second policy call.
             return PreparedInvocation::Complete(
@@ -200,7 +238,7 @@ impl Session {
                         );
                     }
                 };
-                PreparedInvocation::Preview(PreviewInvocation {
+                PreparedInvocation::Preview(Box::new(PreviewInvocation {
                     capture,
                     target: PreviewTarget {
                         request,
@@ -214,7 +252,7 @@ impl Session {
                         _read: read,
                         gpu,
                     },
-                })
+                }))
             }
         }
     }

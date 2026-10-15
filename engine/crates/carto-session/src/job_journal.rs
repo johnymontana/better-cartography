@@ -56,7 +56,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::SessionError;
-use crate::jobs::{JobEvent, JobId, JobKind, JobObserver, JobRecord, JobState, TERMINAL_RECORDS};
+use crate::jobs::{
+    JobEvent, JobId, JobInspection, JobKind, JobObserver, JobRecord, JobState, TERMINAL_RECORDS,
+};
 
 /// The journal format version a header carries.
 pub const JOURNAL_VERSION: u32 = 1;
@@ -135,12 +137,13 @@ impl std::fmt::Debug for JobJournal {
 }
 
 /// The records of one journal file.
-struct FileRecords {
+struct FileRecords<T = JobRecord> {
+    path: PathBuf,
     header: JournalHeader,
     /// Live jobs in the order they first appear.
-    live: Vec<JobRecord>,
+    live: Vec<T>,
     /// Terminal jobs in the order they ended.
-    terminal: Vec<JobRecord>,
+    terminal: Vec<T>,
 }
 
 impl JobJournal {
@@ -183,6 +186,76 @@ impl JobJournal {
             out.extend(file.terminal.into_iter().skip(dropped));
         }
         out
+    }
+
+    /// Capture only a bounded capability page from borrowed parsed records.
+    /// Refreshing the existing journal parse cache is unchanged; unlike the
+    /// native wire, this path never clones caller-sized result/output payloads
+    /// before deciding which records belong in the page.
+    pub(crate) fn inspection_page(
+        &self,
+        own: &std::collections::HashSet<JobId>,
+        job_id: Option<&str>,
+        after_job_id: Option<&str>,
+        limit: usize,
+    ) -> std::collections::BTreeMap<JobId, JobInspection> {
+        let skip = self
+            .writer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .name
+            .clone();
+        let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+        // Metadata only: the full records remain borrowed from the existing
+        // cache. File/native terminal ordering is preserved before UUID paging.
+        let files = read_directory_with(
+            &self.directory,
+            self.document_id,
+            skip.as_deref(),
+            &mut cache,
+            |record, _, _| record.id.clone(),
+        );
+        let mut skip_terminal = if job_id.is_some() {
+            0
+        } else {
+            files
+                .iter()
+                .map(|file| file.terminal.len())
+                .sum::<usize>()
+                .saturating_sub(TERMINAL_RECORDS)
+        };
+        let mut page = std::collections::BTreeMap::new();
+        for file in &files {
+            let dropped = skip_terminal.min(file.terminal.len());
+            skip_terminal -= dropped;
+            for id in file.live.iter().chain(file.terminal.iter().skip(dropped)) {
+                if own.contains(id)
+                    || job_id.is_some_and(|wanted| id.as_str() != wanted)
+                    || after_job_id.is_some_and(|after| id.as_str() <= after)
+                    || (page.len() >= limit
+                        && page.last_key_value().is_some_and(|(last, _)| id > last))
+                {
+                    continue;
+                }
+                let parsed = &cache.files[&file.path];
+                let record = &parsed.jobs[id].3;
+                let mut inspection = JobInspection::capture(record);
+                // The metadata projection already classified a disappeared
+                // writer as terminal. Keep the native unknown-effect meaning.
+                if !record.state.is_terminal() && !file.live.contains(id) {
+                    inspection.record.state = JobState::UnknownEffect;
+                    inspection.record.diagnostic = Some(gone_diagnostic(&file.header));
+                    let omitted = inspection.details_omitted;
+                    inspection = JobInspection::capture(&inspection.record);
+                    inspection.details_omitted |= omitted;
+                }
+                page.insert(id.clone(), inspection);
+                if page.len() > limit {
+                    page.pop_last();
+                }
+            }
+        }
+        page
     }
 
     /// Another process's record of `id`.
@@ -430,6 +503,29 @@ fn read_directory(
     skip: Option<&str>,
     cache: &mut ReadCache,
 ) -> Vec<FileRecords> {
+    read_directory_with(
+        directory,
+        document_id,
+        skip,
+        cache,
+        |record, header, gone| {
+            let mut record = record.clone();
+            if gone {
+                record.state = JobState::UnknownEffect;
+                record.diagnostic = Some(gone_diagnostic(header));
+            }
+            record
+        },
+    )
+}
+
+fn read_directory_with<T>(
+    directory: &Path,
+    document_id: DocumentId,
+    skip: Option<&str>,
+    cache: &mut ReadCache,
+    mut project: impl FnMut(&JobRecord, &JournalHeader, bool) -> T,
+) -> Vec<FileRecords<T>> {
     let paths: Vec<PathBuf> = journal_files(directory)
         .into_iter()
         .filter(|p| skip.is_none_or(|own| p.file_name().is_none_or(|n| n != own)))
@@ -439,7 +535,7 @@ fn read_directory(
     cache.files.retain(|path, _| paths.contains(path));
     paths
         .iter()
-        .filter_map(|p| read_file(p, document_id, cache))
+        .filter_map(|p| read_file_with(p, document_id, cache, &mut project))
         .collect()
 }
 
@@ -523,7 +619,12 @@ struct ReadCache {
 /// call it lost. Liveness is checked on every call; only the parse is
 /// cached (see [`Parsed`]), so a call reads just the bytes appended since
 /// the previous one.
-fn read_file(path: &Path, document_id: DocumentId, cache: &mut ReadCache) -> Option<FileRecords> {
+fn read_file_with<T>(
+    path: &Path,
+    document_id: DocumentId,
+    cache: &mut ReadCache,
+    project: &mut impl FnMut(&JobRecord, &JournalHeader, bool) -> T,
+) -> Option<FileRecords<T>> {
     let mut file = File::open(path).ok()?;
     let gone = writer_gone(&file);
     let len = file.metadata().ok()?.len();
@@ -547,29 +648,30 @@ fn read_file(path: &Path, document_id: DocumentId, cache: &mut ReadCache) -> Opt
     let mut live = Vec::new();
     let mut terminal = Vec::new();
     for (first, last, _, record) in parsed.jobs.values() {
-        let mut record = record.clone();
         if record.state.is_terminal() {
-            terminal.push((*last, record));
+            terminal.push((*last, project(record, &header, false)));
         } else if gone {
-            record.state = JobState::UnknownEffect;
-            record.diagnostic = Some(format!(
-                "the process that ran this job (pid {}, started {}) is gone before it \
-                 reported an end",
-                header.pid,
-                utc(header.started_unix)
-            ));
-            terminal.push((*last, record));
+            terminal.push((*last, project(record, &header, true)));
         } else {
-            live.push((*first, record));
+            live.push((*first, project(record, &header, false)));
         }
     }
     live.sort_by_key(|(order, _)| *order);
     terminal.sort_by_key(|(order, _)| *order);
     Some(FileRecords {
+        path: path.to_path_buf(),
         header,
         live: live.into_iter().map(|(_, r)| r).collect(),
         terminal: terminal.into_iter().map(|(_, r)| r).collect(),
     })
+}
+
+fn gone_diagnostic(header: &JournalHeader) -> String {
+    format!(
+        "the process that ran this job (pid {}, started {}) is gone before it reported an end",
+        header.pid,
+        utc(header.started_unix)
+    )
 }
 
 /// Remove the files of gone writers that are older than [`KEEP_FOR`] or

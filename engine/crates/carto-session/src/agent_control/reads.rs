@@ -7,6 +7,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+#[derive(Debug)]
 pub(super) struct ReadCancellationSlot {
     token: Weak<AtomicBool>,
 }

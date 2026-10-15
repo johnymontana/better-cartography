@@ -464,6 +464,7 @@ impl Session {
 
     /// [`invoke`](Self::invoke) through `registry`, also returning the
     /// arguments the handler read (for conformance).
+    #[cfg(test)]
     pub(crate) fn dispatch(
         &mut self,
         request: InvokeRequest,
@@ -488,10 +489,16 @@ impl Session {
             }
         };
         if let Err(refused) = self.guard_agent_scope_request(row, &request, arguments.values()) {
-            return (refused, Some(arguments));
+            return Err(DispatchFailure {
+                outcome: refused,
+                arguments: Some(arguments),
+            });
         }
         if let Err(refused) = self.guard_agent_dispatch(row) {
-            return (refused, Some(arguments));
+            return Err(DispatchFailure {
+                outcome: refused,
+                arguments: Some(arguments),
+            });
         }
         let Some(handler) = registry::handler(row.id) else {
             let message = format!("{} is implemented but has no handler", row.id);

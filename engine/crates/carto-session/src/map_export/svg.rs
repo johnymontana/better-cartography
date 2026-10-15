@@ -70,7 +70,7 @@ impl MapExportJob {
                 worker.emit_svg_terrain(
                     group,
                     emit,
-                    &mut progress,
+                    progress,
                     &mut done_rows,
                     total_rows,
                     &mut warnings,

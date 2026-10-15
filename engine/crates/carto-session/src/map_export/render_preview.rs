@@ -469,7 +469,14 @@ mod tests {
         let mut data = vec![0; reader.output_buffer_size().unwrap()];
         let info = reader.next_frame(&mut data).unwrap();
         data.truncate(info.buffer_size());
-        data
+        match info.color_type {
+            png::ColorType::Rgb => data
+                .chunks_exact(3)
+                .flat_map(|rgb| [rgb[0], rgb[1], rgb[2], 255])
+                .collect(),
+            png::ColorType::Rgba => data,
+            other => panic!("unexpected preview color type {other:?}"),
+        }
     }
     #[test]
     fn terrain_preview_uses_final_export_pixels_without_files_jobs_or_history() {
@@ -523,6 +530,7 @@ mod tests {
             super::super::ExportCommitState::Committed
         );
         assert_eq!(image, pixels(&std::fs::read(path).unwrap()));
+        drop(result);
         drop(preview);
         assert_eq!(budget.used_bytes(), 0);
     }
@@ -563,6 +571,56 @@ mod tests {
                 .count(),
             0
         );
+    }
+    #[cfg(feature = "offscreen")]
+    #[test]
+    fn terrain_gpu_preview_uses_actual_final_ir_and_releases_completed_owners() {
+        let Some(probe) =
+            carto_render::metal::offscreen::Offscreen::for_test("terrain_gpu_preview")
+        else {
+            return;
+        };
+        drop(probe);
+        let (_dir, session, _) = super::super::tests::setup(TerrainSourceOwnership::ManagedCopy);
+        let before = session.project_json().unwrap();
+        let jobs = session.jobs().list();
+        let budget = carto_terrain::TerrainMemoryBudget::new(512 << 20, u64::MAX).unwrap();
+        let control = MapExportControl::from_terrain(budget.control());
+        let captured = || {
+            session
+                .finish_map_preview(
+                    session
+                        .capture_map_preview(options(raster()), &control)
+                        .unwrap()
+                        .prepare()
+                        .unwrap(),
+                )
+                .unwrap()
+        };
+        let cpu = captured().render_preview().unwrap();
+        let gpu = captured().render_preview_gpu().unwrap();
+        let cpu_pixels = pixels(cpu.png().unwrap());
+        let gpu_pixels = pixels(gpu.png().unwrap());
+        assert_eq!(cpu_pixels.len(), gpu_pixels.len());
+        assert!(
+            cpu_pixels.iter().any(|v| *v != 255),
+            "Final terrain is rendered"
+        );
+        for (a, b) in cpu_pixels.iter().zip(&gpu_pixels) {
+            assert!(
+                a.abs_diff(*b) <= 2,
+                "actual CPU/GPU Final pixel {a} versus {b}"
+            );
+        }
+        assert!(
+            budget.used_bytes() > 0,
+            "encoded GPU output retains its grant after completion"
+        );
+        drop(cpu);
+        drop(gpu);
+        assert_eq!(budget.used_bytes(), 0);
+        assert_eq!(session.project_json().unwrap(), before);
+        assert_eq!(session.jobs().list(), jobs);
     }
     #[test]
     fn cancelled_or_insufficient_preview_releases_native_owners_and_keeps_document() {

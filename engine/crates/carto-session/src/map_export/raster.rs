@@ -437,9 +437,16 @@ impl MapExportJob {
         progress: &mut dyn FnMut(ExportProgress) -> bool,
     ) -> MapExportResult {
         let job = self.job.take();
+        let measurement = self.measurement.clone();
         let result = self.run_unrecorded(path, progress, job.as_ref());
         if let Some(job) = job {
-            record_outcome(job, &result);
+            let mut value = crate::capabilities::output_layout_value(&result.layout);
+            value["files"] = serde_json::json!(result.publication.files);
+            value["commit_state"] = serde_json::json!(result.publication.state);
+            value["timings"] = serde_json::json!(measurement.timings());
+            value["warnings"] = serde_json::json!(result.warnings);
+            value["terrain_color_bits"] = serde_json::json!(result.terrain_color_bits);
+            record_outcome_with_result(job, &result, Some(value));
         }
         result
     }
@@ -639,16 +646,24 @@ impl MapExportJob {
 }
 
 /// End `job` with the outcome of a map export (see [`MapExportJob::run`]).
+#[cfg(test)]
 pub(crate) fn record_outcome(job: crate::JobHandle, result: &MapExportResult) {
+    record_outcome_with_result(job, result, None)
+}
+pub(crate) fn record_outcome_with_result(
+    job: crate::JobHandle,
+    result: &MapExportResult,
+    value: Option<serde_json::Value>,
+) {
     let publication = &result.publication;
     let outputs = crate::jobs::published(&publication.files);
     let diagnostic = publication.diagnostic.clone();
     match publication.state {
         super::ExportCommitState::Committed => {
-            let _ = job.finish(Ok(()), outputs, None);
+            let _ = job.finish(Ok(()), outputs, value);
         }
         super::ExportCommitState::Uncommitted if result.cancelled => {
-            let _ = job.finish::<()>(Err(SessionError::Cancelled), Vec::new(), None);
+            let _ = job.finish::<()>(Err(SessionError::Cancelled), Vec::new(), value);
         }
         super::ExportCommitState::Uncommitted => {
             let _ = job.finish::<()>(
@@ -656,7 +671,7 @@ pub(crate) fn record_outcome(job: crate::JobHandle, result: &MapExportResult) {
                     diagnostic.unwrap_or_else(|| "the export was not committed".into()),
                 )),
                 Vec::new(),
-                None,
+                value,
             );
         }
         super::ExportCommitState::RecoveryRequired => job.finish_unknown(

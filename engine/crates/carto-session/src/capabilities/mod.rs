@@ -30,6 +30,10 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 mod adapters;
+pub(crate) use adapters::output::{
+    OutputOptions, extent as output_extent, layout_value as output_layout_value,
+    options as output_options,
+};
 pub(crate) use adapters::{
     RenderInput, complete_render_output, prepare_registry_target, prepare_render_input,
 };
@@ -890,9 +894,13 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 7] {
+pub fn files() -> [(&'static str, String); 8] {
     [
         ("capabilities.json", to_file_contents()),
+        (
+            "output.schema.json",
+            adapters::output::schema_file_contents(),
+        ),
         ("capabilities.schema.json", schema_file_contents()),
         // The job records `job.registry.*` return (#497).
         (
