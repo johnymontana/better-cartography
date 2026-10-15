@@ -10,6 +10,31 @@ use crate::{Engine, EngineError};
 
 #[uniffi::export]
 impl Engine {
+    /// Host-only eval turn (#331). Convert through the shared schema and fill
+    /// document identity/revision under the same lock as actual publication.
+    /// This is trusted scripted user input, never a model tool or policy grant.
+    pub fn set_eval_host_context_record(&self, json: String) -> Result<String, EngineError> {
+        let record: carto_core::eval::HostContextRecord = serde_json::from_str(&json)
+            .map_err(|e| EngineError::Failed(format!("not an eval host context: {e}")))?;
+        if record.document_id.is_some() {
+            return Err(EngineError::Failed(
+                "An eval host context leaves document_id to the actual session".into(),
+            ));
+        }
+        self.with(|s| {
+            let context = carto_session::eval::host_context_from_record(
+                &record,
+                &s.document_id().to_string(),
+                s.revision(),
+            )
+            .map_err(|report| {
+                carto_session::SessionError::Other(format!("Invalid eval host context: {report:?}"))
+            })?;
+            let expected = context.revision;
+            Ok(s.set_native_host_context(context, expected).to_json())
+        })
+    }
+
     /// Store the host context (`schemas/context.schema.json#/$defs/HostContext`).
     /// Fails for JSON that is not one, or for another document's context.
     /// Commits nothing and emits no change event.
@@ -70,6 +95,47 @@ mod tests {
 
     fn outcome(text: &str) -> Value {
         serde_json::from_str(text).unwrap_or_else(|e| panic!("{text}: {e}"))
+    }
+
+    #[test]
+    fn eval_context_uses_actual_identity_and_refuses_stale_or_injected_records() {
+        let engine = Engine::new();
+        let record = json!({
+            "view_extent":{"min_x":0,"min_y":0,"max_x":1,"max_y":1},
+            "canvas_size":[640,480]
+        });
+        let accepted = outcome(
+            &engine
+                .set_eval_host_context_record(record.to_string())
+                .unwrap(),
+        );
+        assert_eq!(accepted["outcome"], "success");
+        let actual: Value = serde_json::from_str(&engine.host_context_json().unwrap()).unwrap();
+        assert_eq!(actual["document_id"], engine.document_id());
+        assert_eq!(actual["revision"], engine.revision());
+        let before = engine.host_context_json();
+        for invalid in [
+            json!({"document_id":engine.document_id(),"view_extent":record["view_extent"],"canvas_size":[640,480]}),
+            json!({"view_extent":record["view_extent"],"canvas_size":[0,480]}),
+            json!({"view_extent":record["view_extent"],"canvas_size":[640,480],"approval_id":"injected"}),
+        ] {
+            assert!(
+                engine
+                    .set_eval_host_context_record(invalid.to_string())
+                    .is_err()
+            );
+            assert_eq!(engine.host_context_json(), before);
+        }
+        engine.set_crs("EPSG:4326".into()).unwrap();
+        let mut stale = record;
+        stale["revision"] = json!(0);
+        let refused = outcome(
+            &engine
+                .set_eval_host_context_record(stale.to_string())
+                .unwrap(),
+        );
+        assert_eq!(refused["outcome"], "stale_revision");
+        assert_eq!(engine.host_context_json(), before);
     }
 
     /// The pushed context reaches `host.selection.get`; observing changes

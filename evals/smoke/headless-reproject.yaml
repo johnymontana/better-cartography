@@ -1,0 +1,31 @@
+# Deterministic production-runtime transport smoke, not model/corpus qualification.
+schema_version: 1
+id: headless-reproject
+title: Reproject through the production headless runner and reopen its package
+domain: projection
+fixture: empty
+preconditions:
+  - assert: engine
+    operation_id: projection.crs.get
+    pointer: ""
+    expect:
+      equals:
+        value: "EPSG:3857"
+turns:
+  - turn: prompt
+    text: Reproject the document to EPSG:4326.
+expected:
+  outcome: completed
+  assertions:
+    - assert: engine
+      operation_id: projection.crs.get
+      pointer: ""
+      expect:
+        equals:
+          value: "EPSG:4326"
+budgets:
+  wall_seconds: 30
+  tool_calls: 4
+provenance:
+  established_by: conformance
+  reference: view_and_projection_actions_match_session_and_undo_exactly

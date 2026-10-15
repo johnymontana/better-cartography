@@ -175,6 +175,17 @@ class AgentLocalOnlyGuardTests(unittest.TestCase):
         self.write(SOURCES / "Remote/Client.swift", "struct Client {}\n")
         self.assert_fails("Remote")
 
+    def test_headless_configuration_and_executable_are_local_only(self):
+        for path, source in (
+            (SOURCES / "Headless/Client.swift", "let session = URLSession.shared\n"),
+            (SOURCES / "Headless/Client.swift", "let installer = ModelInstaller.self\n"),
+            (Path("app/Headless/main.swift"), "import HuggingFace\n"),
+        ):
+            with self.subTest(path=path, source=source):
+                self.write(path, source)
+                self.assert_fails(str(path))
+                (self.root / path).unlink()
+
     def test_the_repository_passes(self):
         result = subprocess.run([str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)

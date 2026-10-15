@@ -279,35 +279,74 @@ A real-model run (#511 qualification, the #48 corpus) is evidence about a model,
 against these expectations; its output is never the source of an expectation, and a task
 is never edited to match what a model did.
 
-## The runner contract: `carto eval run` (#331)
+## The production runner: `carto eval run` (#331)
 
-Not implemented here; #331 adds it, with this protocol (version 1). The harness prepares
-the fixture, runs the turns through a runner executable, then evaluates the assertions
-itself:
+Build `make agent-runner`, then pass its explicit executable and trusted bootstrap
+configuration. Arguments are passed directly to the executable; no shell interprets them.
+A fresh private artifact directory is created for each run (or supply `--out` with an
+absent directory). The app's name, selected profile and conversations are unaffected.
 
 ```sh
-carto eval run --runner <executable> --task <file> [--out <dir>]
+carto eval run --root "$PWD" --task evals/smoke/headless-reproject.yaml \
+  --runner "$PWD/app/build/Build/Products/Debug/carto-agent-runner" \
+  --runner-arg=--configuration \
+  --runner-arg="$PWD/evals/smoke/headless-reproject.mock.json"
 ```
 
-The harness generates the task's fixture, spawns the runner with the package path, and
-exchanges JSON lines, each an object with "protocol": 1 and a "type":
+The committed smoke configuration uses an explicit mock and is never model qualification.
+For installed local inference, create a private absolute configuration file:
 
-```text
-harness → runner (stdin)
-  {"protocol":1,"type":"start","task_id":"001-import-and-style","package":"/…/empty.bcarto","out_dir":"/…/out"}
-  {"protocol":1,"type":"turn","index":0,"turn":{"turn":"prompt","text":"…"}}
-  {"protocol":1,"type":"stop"}
-runner → harness (stdout)
-  {"protocol":1,"type":"event","kind":"tool_call","revision":3,"operation_id":"layer.tree.list","payload":{…}}
-      kind: text | tool_call | tool_result | needs_approval | job; revision, operation_id and
-      approval_scope are present when they apply
-  {"protocol":1,"type":"done","outcome":"completed","revision":5,"tool_calls":7,"wall_ms":41250}
-      outcome: completed | clarification | proposal | refused | unavailable
+```json
+{"schema_version":1,"provider":"local","profile_id":"qwen3-4b-pair","capability_scope":"interactive-preview"}
 ```
 
-Turns are sent in order. The harness never sends weights, prompts beyond the task's turns,
-or network access; the runner never evaluates assertions. The done outcome is compared with
-expected.outcome; refused and unavailable tasks never count as successes in #48's rate.
+Only shipped profiles with verified installed snapshots are accepted. Optional
+`"models_directory"` is an absolute local model-store directory; `"resource_profile"` selects
+an existing policy and never changes the recorded hardware. No weights are downloaded.
+Missing models produce an unavailable, unqualified result. The trusted configuration
+selects `interactive-preview` by default; `full` must be explicit and does not promote or
+qualify native Chat. Actual effective scope selections are recorded separately.
+
+The Rust harness validates the frozen task, prepares/resolves its fixture, checks
+preconditions, sends each scripted user turn and evaluates final package/file/image
+assertions itself. The executable adapts the **same production `AgentRunner`, providers,
+control tools, scoped engine bindings, policy and resource/job coordinator** as the app.
+Implemented package/import/export operations use shared engine dispatch without a window.
+Native operations that require OS interaction return `"needs_user_interaction"`; scripted
+approvals never fabricate OS consent. Host context and manual turns are typed trusted
+user inputs, separate from model dispatch.
+
+Every JSONL object carries `protocol: 1` and a strict `type`:
+
+- stdin: `start` with task id, absolute package/output paths and task `limits`; `turn`
+  with a monotonic index and the task's typed user turn; `finish`; `stop`.
+- stdout: `ready`; `"turn_ready"` acknowledging a settled/paused turn; redacted `event`
+  records with run/document/revision/category; one `done` receipt followed by process exit.
+- `done` identifies the task, outcome, exact saved package/document/revision, actual SDK
+  call count, generation evidence, mock/local provider, in-flight/unknown effects,
+  reproducibility metadata and the verified-tool artifact hash/count. See
+  `HeadlessRuntime.swift` and `carto-cli/src/eval/runner.rs` for the exact v1 fields.
+
+Input/output lines, chunks, queues, event logs and private tool records are bounded.
+Malformed input, EOF, timeout, crash, event loss, wrong task/document/revision,
+unknown/in-flight effects or integrity mismatch cannot produce a passing run. Stop is
+observed by a dedicated input thread while engine work waits; final snapshot publication
+waits for actual physical job settlement and exclusively creates `final.bcarto`.
+
+The output directory is mode0700; protocol/log/result/metadata/tool files are mode0600.
+Public CLI diagnostics omit prompts, model prose and table/argument/result values. Private
+`verified-tools.jsonl` contains actual shared-runner `AgentToolCompletion` records:
+`"schema_version"`, `"operation_key"`, `"operation_id"`, `arguments`, `"expected_revision"`,
+`outcome`. Repeated keys preserve approval/job resolutions. The CLI verifies the fixed
+filename, regular-file type, schema, bounds, SHA-256 and count before accepting evidence.
+#666 owns assertions that require a matching observed tool result; final fixture state
+alone does not establish that a read-only query ran.
+
+A passing mock remains `mock-only`; a local invocation records actual generation versus
+prerequisite-only work. `actual-model-run` is an execution fact, not #511 qualification.
+Refused/unavailable outcomes do not count as routine completions. The >=100-task frozen
+corpus, verified read-only assertions, offline/integrity suites, three model runs, actual
+16GB hardware and human/native acceptance remain their own milestone gates.
 
 ## Fixture packs
 

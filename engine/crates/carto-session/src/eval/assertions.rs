@@ -1,0 +1,359 @@
+//! Data-only assertions for the headless harness. They use shared inspections;
+//! no assertion can execute code or publish an edit in the tested document.
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use base64::Engine as _;
+use carto_core::eval::{Assertion, Expectation};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::capabilities::{Availability, Kind, find};
+use crate::{InvokeRequest, Outcome, Session};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AssertionResult {
+    pub index: usize,
+    pub passed: bool,
+    pub code: String,
+    /// Diagnostic metadata, never a raw table value or transcript.
+    pub message: String,
+    pub score: Option<f64>,
+}
+
+pub fn evaluate_assertions(
+    session: &mut Session,
+    assertions: &[Assertion],
+    repository: &Path,
+    output: &Path,
+) -> Vec<AssertionResult> {
+    assertions
+        .iter()
+        .enumerate()
+        .map(|(index, assertion)| {
+            let answer = evaluate(session, assertion, repository, output);
+            match answer {
+                Ok(score) => AssertionResult {
+                    index,
+                    passed: true,
+                    code: "passed".into(),
+                    message: String::new(),
+                    score,
+                },
+                Err((code, message, score)) => AssertionResult {
+                    index,
+                    passed: false,
+                    code,
+                    message,
+                    score,
+                },
+            }
+        })
+        .collect()
+}
+
+type Failure = (String, String, Option<f64>);
+fn failure(code: &str, message: impl Into<String>) -> Failure {
+    (code.into(), message.into(), None)
+}
+
+fn inspect(
+    session: &mut Session,
+    id: &str,
+    arguments: &serde_json::Value,
+) -> Result<serde_json::Value, Failure> {
+    let row = find(id).ok_or_else(|| failure("unknown_operation", id))?;
+    if row.kind != Kind::Inspect || row.availability != Availability::Implemented {
+        return Err(failure(
+            "inspection_required",
+            format!("{id} must be an implemented inspection"),
+        ));
+    }
+    let arguments = if arguments.is_null() {
+        serde_json::json!({})
+    } else {
+        arguments.clone()
+    };
+    match session.invoke(InvokeRequest::new(id, arguments)) {
+        Outcome::Success { result, .. } => Ok(result),
+        outcome => Err(failure(
+            "inspection_failed",
+            format!("{id}: {}", outcome.name()),
+        )),
+    }
+}
+
+fn evaluate(
+    session: &mut Session,
+    assertion: &Assertion,
+    repository: &Path,
+    output: &Path,
+) -> Result<Option<f64>, Failure> {
+    match assertion {
+        Assertion::Engine {
+            operation_id,
+            arguments,
+            pointer,
+            expect,
+        } => {
+            let result = inspect(session, operation_id, arguments)?;
+            let value = result.pointer(pointer);
+            let passed = match expect {
+                Expectation::Equals { value: expected } => value == Some(expected),
+                Expectation::Exists { exists } => value.is_some() == *exists,
+                Expectation::Count { count } => value
+                    .and_then(|v| {
+                        v.as_array()
+                            .map(Vec::len)
+                            .or_else(|| v.as_object().map(serde_json::Map::len))
+                    })
+                    .is_some_and(|n| n as u64 == *count),
+                Expectation::Contains { text } => value
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|s| s.contains(text)),
+            };
+            if passed {
+                Ok(None)
+            } else {
+                Err(failure(
+                    "state_mismatch",
+                    format!("{operation_id} at {pointer:?} did not meet the expected state"),
+                ))
+            }
+        }
+        Assertion::File {
+            path,
+            exists,
+            sha256,
+            min_bytes,
+        } => {
+            let path = contained_path(output, path)?;
+            let metadata = match path.metadata() {
+                Ok(meta) => Some(meta),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(failure("file_read", e.to_string())),
+            };
+            if !exists {
+                if sha256.is_some() || min_bytes.is_some() {
+                    return Err(failure(
+                        "invalid_assertion",
+                        "an absent file cannot have byte/checksum expectations",
+                    ));
+                }
+                return if metadata.is_none() {
+                    Ok(None)
+                } else {
+                    Err(failure(
+                        "file_unexpected",
+                        "the expected absent output exists",
+                    ))
+                };
+            }
+            let metadata =
+                metadata.ok_or_else(|| failure("file_missing", "the expected output is absent"))?;
+            if !metadata.is_file() {
+                return Err(failure(
+                    "file_kind",
+                    "the expected output is not a regular file",
+                ));
+            }
+            if min_bytes.is_some_and(|min| metadata.len() < min) {
+                return Err(failure(
+                    "file_size",
+                    "the output is smaller than its minimum",
+                ));
+            }
+            if let Some(expected) = sha256 {
+                let mut file =
+                    std::fs::File::open(&path).map_err(|e| failure("file_read", e.to_string()))?;
+                let mut digest = Sha256::new();
+                let mut buffer = [0_u8; 64 * 1024];
+                loop {
+                    let read = file
+                        .read(&mut buffer)
+                        .map_err(|e| failure("file_read", e.to_string()))?;
+                    if read == 0 {
+                        break;
+                    }
+                    digest.update(&buffer[..read]);
+                }
+                let actual: String = digest
+                    .finalize()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                if actual != *expected {
+                    return Err(failure("file_checksum", "the output checksum differs"));
+                }
+            }
+            Ok(None)
+        }
+        Assertion::Image {
+            operation_id,
+            arguments,
+            reference,
+            threshold,
+            ..
+        } => {
+            if !threshold.is_finite() || *threshold <= 0.0 || *threshold > 1.0 {
+                return Err(failure(
+                    "threshold",
+                    "the image threshold must be finite in (0, 1]",
+                ));
+            }
+            let result = inspect(session, operation_id, arguments)?;
+            let encoded = result
+                .as_str()
+                .filter(|s| s.len() <= 32 * 1024 * 1024)
+                .ok_or_else(|| {
+                    failure(
+                        "image_result",
+                        "the image inspection must return bounded base64 PNG bytes",
+                    )
+                })?;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .map_err(|_| {
+                    failure(
+                        "image_result",
+                        "the image inspection returned invalid base64",
+                    )
+                })?;
+            let reference = contained_path(&repository.join("evals"), reference)?;
+            let reference = carto_testkit::golden::read_png_bounded(&reference, 16 * 1024 * 1024)
+                .map_err(|e| failure("image_reference", e))?;
+            let scratch = tempfile::tempdir().map_err(|e| failure("image_read", e.to_string()))?;
+            let actual_path = scratch.path().join("actual.png");
+            std::fs::write(&actual_path, &bytes)
+                .map_err(|e| failure("image_read", e.to_string()))?;
+            let actual = carto_testkit::golden::read_png_bounded(&actual_path, 16 * 1024 * 1024)
+                .map_err(|e| failure("image_read", e))?;
+            if (actual.width, actual.height) != (reference.width, reference.height) {
+                return Err(failure(
+                    "image_dimensions",
+                    "actual and reference image dimensions differ",
+                ));
+            }
+            let score = carto_testkit::golden::dssim(
+                &reference.rgba,
+                &actual.rgba,
+                actual.width,
+                actual.height,
+            );
+            if score.is_finite() && score <= *threshold {
+                Ok(Some(score))
+            } else {
+                Err((
+                    "image_mismatch".into(),
+                    "the image score exceeds its frozen threshold".into(),
+                    Some(score),
+                ))
+            }
+        }
+    }
+}
+
+/// Lexical traversal and existing symlink escapes are rejected, including when
+/// the final file is absent. The caller owns an isolated output directory.
+fn contained_path(root: &Path, relative: &str) -> Result<PathBuf, Failure> {
+    if !super::is_contained(relative) {
+        return Err(failure(
+            "path_escape",
+            "assertion paths must stay inside their root",
+        ));
+    }
+    let root = root
+        .canonicalize()
+        .map_err(|e| failure("file_read", e.to_string()))?;
+    let path = root.join(relative);
+    let mut parent = path.as_path();
+    while !parent.exists() {
+        parent = parent
+            .parent()
+            .ok_or_else(|| failure("path_escape", "the assertion path has no contained parent"))?;
+    }
+    let canonical = parent
+        .canonicalize()
+        .map_err(|e| failure("file_read", e.to_string()))?;
+    if !canonical.starts_with(&root) {
+        return Err(failure(
+            "path_escape",
+            "the assertion path follows a symlink outside its root",
+        ));
+    }
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn assertions_cannot_mutate_or_turn_absent_pointers_into_null() {
+        let mut session = Session::new("Assertions");
+        let root = tempfile::tempdir().unwrap();
+        let assertion = |op: &str, pointer: &str, expect| Assertion::Engine {
+            operation_id: op.into(),
+            arguments: json!({}),
+            pointer: pointer.into(),
+            expect,
+        };
+        let cases = [
+            assertion(
+                "document.revision.get",
+                "",
+                Expectation::Equals { value: json!(0) },
+            ),
+            assertion(
+                "document.identity.get",
+                "/absent",
+                Expectation::Equals {
+                    value: serde_json::Value::Null,
+                },
+            ),
+            assertion(
+                "document.identity.get",
+                "/absent",
+                Expectation::Exists { exists: false },
+            ),
+            assertion(
+                "document.project.open_blank",
+                "",
+                Expectation::Exists { exists: true },
+            ),
+        ];
+        let before = session.project_json().unwrap();
+        let answer = evaluate_assertions(&mut session, &cases, root.path(), root.path());
+        assert!(answer[0].passed && !answer[1].passed && answer[2].passed && !answer[3].passed);
+        assert_eq!(session.project_json().unwrap(), before);
+        assert!(!session.can_undo());
+        assert!(session.pending_approvals().is_empty());
+    }
+
+    #[test]
+    fn output_assertions_reject_escape_and_same_length_tamper() {
+        let root = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("out"), b"abc").unwrap();
+        std::fs::write(elsewhere.path().join("secret"), b"abc").unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), root.path().join("link")).unwrap();
+        let sha = format!("{:x}", Sha256::digest(b"abc"));
+        let file = |path: &str| Assertion::File {
+            path: path.into(),
+            exists: true,
+            sha256: Some(sha.clone()),
+            min_bytes: Some(3),
+        };
+        let mut session = Session::new("Files");
+        let cases = [file("out"), file("../secret"), file("link/secret")];
+        let answer = evaluate_assertions(&mut session, &cases, root.path(), root.path());
+        assert!(answer[0].passed && !answer[1].passed && !answer[2].passed);
+        std::fs::write(root.path().join("out"), b"abd").unwrap();
+        assert_eq!(
+            evaluate_assertions(&mut session, &cases[..1], root.path(), root.path())[0].code,
+            "file_checksum"
+        );
+        assert!(contained_path(root.path(), "link/absent").is_err());
+    }
+}

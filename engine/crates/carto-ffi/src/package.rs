@@ -56,6 +56,26 @@ impl PreparedPackageContents {
 
 #[uniffi::export]
 impl Engine {
+    /// Host-owned harness artifact (#331), with exclusive final publication.
+    /// Capture/finish coherence uses the native snapshot path; domain I/O and
+    /// absent-target checks remain in PackageContents. No inference grant.
+    pub fn save_new_package_snapshot(
+        &self,
+        path: String,
+    ) -> Result<Arc<PreparedPackageContents>, EngineError> {
+        let destination =
+            std::path::absolute(&path).map_err(|error| EngineError::Failed(error.to_string()))?;
+        let snapshot = self.with(|session| session.snapshot_package_write())?;
+        let prepared = snapshot.prepare()?;
+        let contents = self.with(|session| session.complete_package_write(prepared))?;
+        contents.write_atomic_new(&destination)?;
+        self.with(|session| {
+            session.record_package_write(&contents, destination);
+            Ok(())
+        })?;
+        Ok(Arc::new(PreparedPackageContents { contents }))
+    }
+
     /// Capture only the native admission's exact document and revision. The
     /// expensive independent DB export remains outside the session mutex.
     pub fn prepare_package_write_for_document(
@@ -97,6 +117,38 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn eval_result_snapshot_reports_written_identity_and_never_replaces_existing_target() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("final.bcarto");
+        let engine = Engine::new();
+        let original = engine.document_id();
+        let saved = engine
+            .save_new_package_snapshot(path.to_string_lossy().into_owned())
+            .unwrap();
+        let reopened = Engine::new();
+        reopened
+            .open_package(path.to_string_lossy().into_owned())
+            .unwrap();
+        assert_eq!(saved.document_id(), original);
+        assert_eq!(reopened.document_id(), saved.document_id());
+        assert_eq!(reopened.revision(), saved.revision());
+        let project_before = std::fs::read(path.join("project.json")).unwrap();
+        let marker = path.join("owned-by-another-writer");
+        std::fs::write(&marker, b"preserve").unwrap();
+        engine.new_project("New current document".into()).unwrap();
+        assert!(
+            engine
+                .save_new_package_snapshot(path.to_string_lossy().into_owned())
+                .is_err()
+        );
+        assert_eq!(
+            std::fs::read(path.join("project.json")).unwrap(),
+            project_before
+        );
+        assert_eq!(std::fs::read(marker).unwrap(), b"preserve");
+    }
+
     #[test]
     fn bound_native_save_refuses_replacement_and_manual_edit_before_snapshot() {
         let engine = Engine::new();

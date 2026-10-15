@@ -137,11 +137,29 @@ fn check(
 
 /// Read a PNG of any 8- or 16-bit colour type as RGBA8.
 pub fn read_png(path: &Path) -> Result<Image, String> {
+    read_png_bounded(path, usize::MAX)
+}
+
+/// Read a golden/eval PNG while bounding its decoded dimensions before allocating
+/// the output image. IPC and fixture failures cannot create an unbounded buffer.
+pub fn read_png_bounded(path: &Path, max_pixels: usize) -> Result<Image, String> {
     let err = |e: &dyn std::fmt::Display| format!("reading {}: {e}", path.display());
     let file = File::open(path).map_err(|e| err(&e))?;
     let mut decoder = png::Decoder::new(BufReader::new(file));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|e| err(&e))?;
+    let pixels = usize::try_from(reader.info().width)
+        .ok()
+        .and_then(|width| {
+            usize::try_from(reader.info().height)
+                .ok()?
+                .checked_mul(width)
+        })
+        .filter(|pixels| *pixels <= max_pixels)
+        .ok_or_else(|| err(&"image exceeds the decoded pixel limit"))?;
+    pixels
+        .checked_mul(4)
+        .ok_or_else(|| err(&"RGBA image too large"))?;
     let size = reader
         .output_buffer_size()
         .ok_or_else(|| err(&"image too large"))?;
@@ -431,6 +449,22 @@ fn diff_image(reference: &[u8], actual: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eval_png_limit_is_checked_before_image_allocation() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("bounded.png");
+        write_png(&path, &[255; 4 * 4 * 4], 4, 4).unwrap();
+        assert!(
+            read_png_bounded(&path, 15)
+                .unwrap_err()
+                .contains("pixel limit")
+        );
+        assert_eq!(
+            read_png_bounded(&path, 16).unwrap().rgba,
+            vec![255; 4 * 4 * 4]
+        );
+    }
 
     const W: u32 = 64;
     const H: u32 = 48;
