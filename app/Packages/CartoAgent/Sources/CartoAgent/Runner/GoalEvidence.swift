@@ -243,7 +243,7 @@ struct BoundGoalPlan: Sendable {
     }
 
     private static func diagnosticPath(_ keys: [any CodingKey]) -> String {
-        String(keys.map { "/" + JSONPointer.escape($0.stringValue) }.joined().prefix(512))
+        String(keys.map { "/" + JSONPointer.escape($0.intValue.map(String.init) ?? $0.stringValue) }.joined().prefix(512))
     }
 
     func report(witnessJSON: String?, completions: [AgentToolCompletion], finalRevision: UInt64,
