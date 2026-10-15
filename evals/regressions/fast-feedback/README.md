@@ -4,7 +4,8 @@ These six draft tasks provide early feedback for observed #682 failures. They ar
 outside `evals/tasks/`, so the existing default task discovery does not select
 them. They are not frozen qualification tasks, a replacement corpus or a reduced
 pass threshold. Explicitly select each task; keep every attempted outcome and raw
-artifact. No run, fixture regeneration or schema-validation pass is claimed.
+artifact. No model/scenario run or task-success pass is claimed. The narrow
+authoring check below records schema and fixture/reference checks only.
 
 | Task | Requested behavior | Frozen state / actual-read checks |
 |---|---|---|
@@ -108,3 +109,22 @@ qualification corpus without separate human validation/freeze/coverage review.
 Full >=100 tasks, domain coverage, three actual runs each >=95%, critical suites,
 native/visual/human and actual16GB requirements remain unchanged. Owner-deferred
 #527/#551/#591/#589/#609 are outside this work.
+
+## Authoring check01 — still UNQUALIFIED
+
+At task source `e4148cad6660aa313103c727116a60e52bc3cabe`, root explicitly selected
+all six paths with the frozen #666 CLI SHA-256
+`aa3c064868cd0e6991f0e65e2fb4611723e628efcd358676f7534a6b57ffe6be`.
+Both `eval validate --json` and `eval check --json` exited0 with6/6 files and zero
+reported problems. `--root` named the original repository to reuse its existing
+pinned Natural Earth input/recipe; task paths explicitly named this worktree.
+Check regenerated the deterministic fixture and resolved task references. It did
+not run model/scenario turns, precondition/final-state oracles or answer scoring.
+
+The small [receipt summary](../../../docs/m3/48-fast-feedback-authoring-check01.json)
+retains source/CLI identity and hashes of the original receipt, validate output
+and full resolved check output under `/private/tmp/m31-48-authoring-check01`.
+Large resolved task bodies are not copied into the repository. This is authoring
+feedback, not six successful agent tasks, frozen expectations or qualification.
+All actual-model, #666 v2/#730 integration, human/oracle and full-corpus gates
+remain pending as described above.
