@@ -361,6 +361,34 @@ impl Engine {
         })
     }
 
+    /// Host-only final binding for an asynchronous native editor preparation.
+    pub fn import_prepared_raster_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        prepared: std::sync::Arc<PreparedRasterImport>,
+        name: Option<String>,
+    ) -> Result<LayerSummary, EngineError> {
+        self.with_native_edit(&admission, |session| {
+            let prepared = prepared
+                .prepared
+                .lock()
+                .map_err(|_| {
+                    carto_session::SessionError::Other(
+                        "raster import preparation lock poisoned".into(),
+                    )
+                })?
+                .take()
+                .ok_or_else(|| {
+                    carto_session::SessionError::Other(
+                        "raster import preparation was already used".into(),
+                    )
+                })?;
+            session
+                .import_prepared_raster(prepared, name.as_deref())
+                .map(Into::into)
+        })
+    }
+
     /// A raster layer's style.
     pub fn raster_style(&self, layer_id: String) -> Result<RasterStyleSpec, EngineError> {
         self.with(|s| s.raster_style(&layer_id).map(Into::into))

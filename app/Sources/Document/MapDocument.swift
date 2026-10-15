@@ -17,7 +17,22 @@ extension UTType {
 /// engine works on a copy in a per-document temporary directory and exports
 /// it into the package on every save (ADR 0003).
 final class MapDocument: DraftAwareDocument {
-    let engine = Engine()
+    let engine: Engine
+    nonisolated private let nativeHistory = NativeDocumentHistory()
+    @MainActor private var nativeUndoTargets: [String: NativeHistoryUndoTarget] = [:]
+    @MainActor private var nativeRedoSteps: Set<String> = []
+    @MainActor private var nativeRefreshTask: Task<Void, Never>?
+    @MainActor private var nativeRefreshGeneration: UInt64 = 0
+    @MainActor private lazy var nativeUndoManager: NativeDocumentUndoManager = {
+        let manager = NativeDocumentUndoManager()
+        manager.document = self
+        return manager
+    }()
+    override var undoManager: UndoManager? {
+        get { nativeUndoManager }
+        set { super.undoManager = newValue }
+    }
+
     /// The identity each save writes (#496).
     private let identitySaves = DocumentIdentitySaves()
     @MainActor lazy var state = DocumentState()
@@ -55,6 +70,9 @@ final class MapDocument: DraftAwareDocument {
     // on its opening queue. An implicit Swift initializer acquires MainActor
     // isolation and traps there, even when read(from:) is nonisolated.
     nonisolated override init() {
+        let documentEngine = Engine()
+        engine = documentEngine
+        conversationSession = DocumentConversationSession(service: .app, jobs: EngineJobOutcomeSource(engine: documentEngine))
         // macOS 27's SDK annotates NSDocument's class MainActor but documents
         // this initializer on the concurrent opening queue (NSDocument.h).
         // Keep this audited boundary nonisolated despite its SDK warning.
@@ -63,6 +81,8 @@ final class MapDocument: DraftAwareDocument {
         // Journal this document's jobs where `carto job list` reads them
         // (#538): the engine's default root, kept for every later session.
         engine.setJobJournalDirectory(path: nil)
+        nativeHistory.attach(self)
+        engine.setNativeHistoryObserver(observer: nativeHistory)
     }
 
     nonisolated override class func canConcurrentlyReadDocuments(ofType typeName: String) -> Bool {
@@ -82,6 +102,9 @@ final class MapDocument: DraftAwareDocument {
     }
 
     override func finishPendingDocumentEditPreflight() throws {
+        let current = engine.documentLifecycleControl()
+        nativeHistory.adopt(current.takeHistoryReceipts(), from: current)
+        nativeHistory.consume()
         if try engine.endTerrainComparisons() { state.refresh(from: engine) }
     }
 
@@ -90,6 +113,7 @@ final class MapDocument: DraftAwareDocument {
     }
     func close(using lifecycle:DocumentLifecycleControl) {
         lifecycle.invalidate()
+        nativeUndoManager.closeAdmissions()
         nativeHostClosed = true
         nativeHostAdapter?.close()
         terrainRequests.close()
@@ -123,6 +147,7 @@ final class MapDocument: DraftAwareDocument {
         conversationSession.documentOpened(documentID: engine.documentId(), revision: engine.revision(),
                                            packagePath: url.path)
         documentModelDidRead()
+        nativeHistory.didRead()
     }
 
     private nonisolated let nativeSaveOwnership = NativeDocumentSaveOwnership()
@@ -263,6 +288,8 @@ final class MapDocument: DraftAwareDocument {
     /// by its path) from vector data (copied into the project database).
     func importFile(at url: URL) {
         do {
+            let admission = try beginNativeEngineEdit()
+            defer { admission.finish() }
             let layer = try engine.importFile(path: url.path, name: nil)
             registerEngineUndo(actionName: "Import “\(layer.name)”")
             changed()
@@ -273,40 +300,124 @@ final class MapDocument: DraftAwareDocument {
 
     /// Mirror one engine history step into `NSUndoManager`, so Edit › Undo,
     /// the dirty dot and autosave all work.
-    func registerEngineUndo(actionName: String, changesSchema: Bool = false) {
-        let transition = recordDocumentModelCommand()
-        registerEngineUndo(actionName: actionName, changesSchema: changesSchema, transition: transition)
+    /// Begin before any native engine edit and retain through its actual Undo
+    /// registration. This cached admission never acquires Engine.session.
+    func beginNativeEngineEdit(expectedHistory: DocumentLifecycleControl? = nil) throws -> NativeEditAdmission {
+        let current = engine.documentLifecycleControl()
+        if let expectedHistory, !current.sharesHistoryWith(other: expectedHistory) {
+            throw EngineError.Failed(message: "This native Undo step belongs to a replaced map")
+        }
+        let admission = try current.beginNativeEdit()
+        nativeHistory.adopt(admission.takePriorReceipts(), from: current)
+        nativeHistory.consume()
+        return admission
     }
 
-    private func registerEngineUndo(actionName: String, changesSchema: Bool,
-                                    transition: DocumentModelTransition) {
-        registerDocumentUndo(actionName: actionName) { manager in
-            manager.registerUndo(withTarget: self) { doc in
-                do {
-                    try doc.engine.setTerrainWritable(writable: !doc.isLocked)
-                    guard try doc.engine.undo() != nil else { return }
-                    doc.restoreDocumentModelState(transition, undo: true)
-                    doc.registerEngineRedo(actionName: actionName, changesSchema: changesSchema, transition: transition)
-                    if changesSchema { doc.state.schemas.reset() }
-                    doc.changed()
-                } catch { doc.presentEngineError(error, title: "The edit couldn’t be undone.") }
+    func synchronizeAgentContext() async throws {
+        let current = engine.documentLifecycleControl()
+        nativeHistory.adopt(current.takeHistoryReceipts(), from: current)
+        nativeHistory.consume()
+        while let refresh = nativeRefreshTask { await refresh.value }
+        guard !current.isClosed(), current.incarnationId() == engine.documentLifecycleControl().incarnationId() else { throw CancellationError() }
+        try await hostContextSync.flush()
+    }
+
+    func consumeNativeHistory() { nativeHistory.consume() }
+
+    func registerEngineUndo(actionName: String, changesSchema: Bool = false) {
+        let current = engine.documentLifecycleControl()
+        nativeHistory.adopt(current.takeHistoryReceipts(), from: current)
+        nativeHistory.consume(manualActionName: actionName, changesSchema: changesSchema)
+    }
+
+    func registerNativeHistoryStep(_ step: String, actionName: String, changesSchema: Bool, agent: Bool, history: DocumentLifecycleControl) {
+        let target = NativeHistoryUndoTarget(document: self, step: step, actionName: actionName, changesSchema: changesSchema, history: history)
+        nativeUndoTargets[step] = target
+        let register = {
+            self.registerDocumentUndo(actionName: actionName) { manager in
+                manager.registerUndo(withTarget: target) { target in target.invoke(undo: true) }
             }
+        }
+        if agent { nativeUndoManager.registerAgentUnit(register) } else { register() }
+    }
+
+    func traverseNativeHistory(_ step: String, actionName: String, changesSchema: Bool, undo: Bool, history: DocumentLifecycleControl) {
+        do {
+            let admission = try beginNativeEngineEdit(expectedHistory: history)
+            defer { admission.finish() }
+            try engine.setTerrainWritable(writable: !isLocked)
+            let result = undo ? try engine.undoNativeStep(admission: admission, stepId: step)
+                              : try engine.redoNativeStep(admission: admission, stepId: step)
+            guard result != nil else { return }
+            if let target = nativeUndoTargets[step] {
+                registerDocumentUndo(actionName: actionName) { manager in
+                    manager.registerUndo(withTarget: target) { target in target.invoke(undo: !undo) }
+                }
+            }
+            if changesSchema { state.schemas.reset() }
+            changed()
+        } catch {
+            presentEngineError(error, title: undo ? "The edit couldn’t be undone." : "The edit couldn’t be redone.")
         }
     }
 
-    private func registerEngineRedo(actionName: String, changesSchema: Bool,
-                                    transition: DocumentModelTransition) {
-        registerDocumentUndo(actionName: actionName) { manager in
-            manager.registerUndo(withTarget: self) { doc in
-                do {
-                    try doc.engine.setTerrainWritable(writable: !doc.isLocked)
-                    guard try doc.engine.redo() != nil else { return }
-                    doc.restoreDocumentModelState(transition, undo: false)
-                    doc.registerEngineUndo(actionName: actionName, changesSchema: changesSchema, transition: transition)
-                    if changesSchema { doc.state.schemas.reset() }
-                    doc.changed()
-                } catch { doc.presentEngineError(error, title: "The edit couldn’t be redone.") }
+    func nativeHistoryDidReconcile(_ receipt: NativeHistoryReceipt) {
+        if receipt.document.contains(.tree) || receipt.layers.contains(where: { $0.facets.contains(.data) }) { state.schemas.reset() }
+        switch receipt.stackChange {
+        case .added:
+            for step in nativeRedoSteps {
+                if let target = nativeUndoTargets.removeValue(forKey: step) { undoManager?.removeAllActions(withTarget: target) }
             }
+            nativeRedoSteps.removeAll()
+        case .undone:
+            if let step = receipt.stepId { nativeRedoSteps.insert(step) }
+        case .redone:
+            if let step = receipt.stepId { nativeRedoSteps.remove(step) }
+        case .removedUndo, .removedRedo:
+            if let step = receipt.stepId, let target = nativeUndoTargets.removeValue(forKey: step) { undoManager?.removeAllActions(withTarget: target) }
+        case .unchanged: break
+        }
+    }
+
+    func nativeHistoryDidReplace(_ current: DocumentLifecycleControl) {
+        let removed = nativeUndoTargets.filter { !$0.value.history.sharesHistoryWith(other: current) }
+        for (step, target) in removed {
+            undoManager?.removeAllActions(withTarget: target)
+            nativeUndoTargets.removeValue(forKey: step)
+            nativeRedoSteps.remove(step)
+        }
+        state.schemas.reset()
+        refreshAfterNativeHistory()
+    }
+
+    func nativeHistoryIntegrityFailed(_ receipt: NativeHistoryReceipt) {
+        // A failed traversal removes its exact native target; older valid Undo
+        // steps stay intact. Core also clears Redo on an integrity failure.
+        for step in nativeRedoSteps {
+            if let target = nativeUndoTargets.removeValue(forKey: step) { undoManager?.removeAllActions(withTarget: target) }
+        }
+        nativeRedoSteps.removeAll()
+        state.schemas.reset()
+    }
+
+    func refreshAfterNativeHistory() {
+        nativeRefreshGeneration &+= 1
+        guard nativeRefreshTask == nil else { return }
+        nativeRefreshTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.nativeRefreshTask = nil }
+            repeat {
+                let generation = self.nativeRefreshGeneration
+                let engine = self.engine
+                let current = engine.documentLifecycleControl()
+                let size = self.state.canvasSize
+                let snapshot = await Task.detached(priority: .userInitiated) {
+                    DocumentStateSnapshot.capture(engine: engine, size: size)
+                }.value
+                guard !current.isClosed(), current.incarnationId() == engine.documentLifecycleControl().incarnationId() else { return }
+                if let snapshot { self.state.apply(snapshot) }
+                if self.nativeRefreshGeneration == generation { return }
+            } while !Task.isCancelled
         }
     }
 
@@ -326,6 +437,8 @@ final class MapDocument: DraftAwareDocument {
     func performEngineEdit(_ actionName: String, changesSchema: Bool = false,
                            onError: ((Error) -> Void)? = nil, _ edit: (Engine) throws -> Bool) -> Bool {
         do {
+            let admission = try beginNativeEngineEdit()
+            defer { admission.finish() }
             try engine.setTerrainWritable(writable: !isLocked)
             guard try edit(engine) else { return false }
             registerEngineUndo(actionName: actionName, changesSchema: changesSchema)
@@ -349,7 +462,7 @@ final class MapDocument: DraftAwareDocument {
     /// ask it for the store before reading approvals or run states (reconciliation
     /// happens on that first call). `read(from:)` records the revision the map was
     /// opened at, which reconciliation compares effects with.
-    nonisolated let conversationSession = DocumentConversationSession(service: .app, jobs: NoJobOutcomes())
+    nonisolated let conversationSession: DocumentConversationSession
 
     /// Map › Conversation History…: the map's local conversation records, with
     /// delete, export, diagnostics, retention and import-from-original (#324).

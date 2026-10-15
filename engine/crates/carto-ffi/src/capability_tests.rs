@@ -115,6 +115,54 @@ fn ffi_exports() -> BTreeSet<String> {
 /// reason; every other export needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Engine.set_native_host_context_for_lifecycle",
+        "#504 native UI selection bound to captured lifecycle, no model authority; ADR0013",
+    ),
+    (
+        "DocumentLifecycleControl.acknowledge_history_receipts",
+        "#504 native inbox acknowledgement, no model authority; ADR0013",
+    ),
+    (
+        "Engine.undo_native_step",
+        "#504 host-only exact native history forwarding; no model authority; ADR0013",
+    ),
+    (
+        "Engine.redo_native_step",
+        "#504 host-only exact native history forwarding; no model authority; ADR0013",
+    ),
+    (
+        "DocumentLifecycleControl.shares_history_with",
+        "#504 host-only exact native history forwarding; no model authority; ADR0013",
+    ),
+    (
+        "Engine.set_native_history_observer",
+        "#504 native publication signal independent of model events; no model authority; ADR0013",
+    ),
+    (
+        "DocumentLifecycleControl.take_history_receipts",
+        "#504 actual native stack receipts, never serialized authority; ADR0013",
+    ),
+    (
+        "DocumentLifecycleControl.begin_native_edit",
+        "#504 native edit ordering plus epoch-bound Close admission, no model authority; ADR0013",
+    ),
+    (
+        "NativeEditAdmission.take_prior_receipts",
+        "#504 native ordering barrier, no model authority; ADR0013",
+    ),
+    (
+        "NativeEditAdmission.finish",
+        "#504 exact owned native scope cleanup, no model authority; ADR0013",
+    ),
+    (
+        "Engine.import_prepared_raster_native",
+        "#504 captured native epoch/Close forwards shared raster commit; no new model capability; ADR0013",
+    ),
+    (
+        "Engine.add_prepared_pmtiles_native",
+        "#504 captured native epoch/Close forwards shared PMTiles commit; no new model capability; ADR0013",
+    ),
+    (
         "Engine.attach_job_registration",
         "#579 native atomic callback attachment with captured private ownership; ADR0013",
     ),

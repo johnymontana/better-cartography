@@ -10,6 +10,7 @@ name = "carto_ffi"
 crate-type = ["lib", "staticlib", "cdylib"]
 
 [dependencies]
+carto-core = { workspace = true }
 carto-session = { workspace = true }
 thiserror = { workspace = true }
 uniffi = "0.32"

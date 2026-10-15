@@ -178,4 +178,41 @@ impl Engine {
                 .map(Into::into)
         })
     }
+
+    /// Host-only final binding; a source metadata ticket cannot retarget a new
+    /// or closed document while the native editor is waiting for preparation.
+    pub fn add_prepared_pmtiles_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        prepared: std::sync::Arc<PreparedPmtilesImport>,
+        spec: PmtilesSpec,
+    ) -> Result<LayerSummary, EngineError> {
+        self.with_native_edit(&admission, |session| {
+            let prepared = prepared
+                .prepared
+                .lock()
+                .map_err(|_| {
+                    carto_session::SessionError::Other("PMTiles preparation lock poisoned".into())
+                })?
+                .take()
+                .ok_or_else(|| {
+                    carto_session::SessionError::Other(
+                        "PMTiles preparation was already used".into(),
+                    )
+                })?;
+            session
+                .add_prepared_pmtiles(
+                    prepared,
+                    carto_session::PmtilesSpec {
+                        name: spec.name,
+                        source_layer: spec.source_layer,
+                        all_layers: spec.all_layers,
+                        min_zoom: spec.min_zoom,
+                        max_zoom: spec.max_zoom,
+                        attribution: spec.attribution,
+                    },
+                )
+                .map(Into::into)
+        })
+    }
 }

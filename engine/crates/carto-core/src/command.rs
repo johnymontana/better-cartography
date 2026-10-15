@@ -24,6 +24,7 @@
 //! a read, a failed transaction and a rejected command change nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -34,6 +35,8 @@ use crate::style::{RasterStyle, VectorStyle};
 
 mod control;
 pub use control::{CommitControl, CommitPermit, RevisionClock, RevisionVersion};
+mod native;
+pub use native::{HistoryOrigin, NativeEditLease, NativeHistoryControl, NativeHistoryReceipt};
 #[cfg(test)]
 mod cancel_tests;
 
@@ -41,6 +44,10 @@ mod cancel_tests;
 pub enum CommandError {
     #[error("agent commit cancelled")]
     Cancelled,
+    #[error("native editing is active; retry after the native Undo group closes")]
+    NativeEditActive,
+    #[error("native document was closed or replaced")]
+    NativeDocumentReplaced,
     #[error("layer not found: {0}")]
     LayerNotFound(LayerId),
     #[error("{0}")]
@@ -191,6 +198,28 @@ pub enum CommitKind {
     Redo,
 }
 
+/// Actual history movement, for native Undo adapters. An integrity revision is
+/// not automatically a newly-added undo step. This metadata is never a Command.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryStackChange {
+    Added,
+    Undone,
+    Redone,
+    RemovedUndo,
+    RemovedRedo,
+    #[default]
+    Unchanged,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryStackEffect {
+    pub change: HistoryStackChange,
+    pub step_id: Option<uuid::Uuid>,
+    pub undo_depth: usize,
+    pub redo_depth: usize,
+    pub integrity_failure: bool,
+}
+
 /// One commit: the project revision it produced and what it changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Committed {
@@ -202,6 +231,8 @@ pub struct Committed {
     /// ([`History::transaction_for`]); `None` for a manual edit. Undo and
     /// redo of a tagged transaction carry its id.
     pub operation_id: Option<String>,
+    /// Prepared before final admission, reflecting the actual resulting stacks.
+    pub history: HistoryStackEffect,
 }
 
 /// Variable-sized metadata and container growth are prepared before final Stop
@@ -213,10 +244,12 @@ pub struct PreparedExternalChange(PreparedCommit);
 struct PreparedCommit {
     record: Committed,
     layer_revisions: BTreeMap<LayerId, u64>,
+    native: Arc<native::PreparedNativeReceipt>,
 }
 
 #[derive(Debug)]
 struct Transaction {
+    id: uuid::Uuid,
     label: String,
     operation_id: Option<String>,
     commands: Vec<Box<dyn Command>>,
@@ -227,6 +260,7 @@ struct Transaction {
 impl Transaction {
     fn new(label: String, operation_id: Option<String>) -> Self {
         Transaction {
+            id: uuid::Uuid::new_v4(),
             label,
             operation_id,
             commands: Vec::new(),
@@ -258,9 +292,22 @@ pub struct History {
     /// keep ordinary history behavior; this is never serialized into a project.
     commit_control: Option<CommitControl>,
     revision_clock: RevisionClock,
+    native_history: NativeHistoryControl,
+    origin: HistoryOrigin,
 }
 
 impl History {
+    /// Retain only native caller-group exclusion across a host document
+    /// replacement. Receipt queues and Undo identities remain this History's.
+    pub fn inherit_native_ordering(&mut self, previous: &NativeHistoryControl) {
+        self.native_history = self.native_history.with_ordering_of(previous);
+    }
+    pub fn native_history_control(&self) -> NativeHistoryControl {
+        self.native_history.clone()
+    }
+    pub fn set_origin(&mut self, origin: HistoryOrigin) {
+        self.origin = origin;
+    }
     pub fn revision_clock(&self) -> RevisionClock {
         self.revision_clock.clone()
     }
@@ -305,9 +352,11 @@ impl History {
             .open
             .as_ref()
             .filter(|t| !t.commands.is_empty())
-            .map(|t| Self::commit_record(project, CommitKind::Apply, t));
+            .map(|t| self.commit_record(project, CommitKind::Apply, t, false));
         let prepared = record.map(|record| self.prepare_record(record));
         let control = self.commit_control.clone();
+        let native_control = self.native_history.clone();
+        let mut native = native_control.admit(self.origin)?;
         let mut admission = control.as_ref().map(CommitControl::admit).transpose()?;
         let published = publish();
         let transaction = self.open.take();
@@ -316,7 +365,7 @@ impl History {
         let mut discarded = None;
         if let Some(t) = transaction {
             if let Some(prepared) = prepared {
-                displaced_revisions = Some(self.publish_record(project, prepared));
+                displaced_revisions = Some(self.publish_record(project, prepared, &mut native));
                 if let Some(admission) = &mut admission {
                     admission.published();
                 }
@@ -327,6 +376,7 @@ impl History {
             }
         }
         drop(admission);
+        drop(native);
         // Even an empty transaction can own caller-sized labels. Data redo
         // commands may delete backup tables in Drop. Neither drops under a permit.
         drop((empty, displaced_revisions, discarded));
@@ -335,18 +385,52 @@ impl History {
 
     /// Bump the project revision for one commit of `t`.
     fn commit(&mut self, project: &mut Project, kind: CommitKind, t: &Transaction) {
-        let record = Self::commit_record(project, kind, t);
+        // This helper is used only for actual integrity revisions. A failing
+        // traverse has already removed its step; a failing Apply adds none.
+        let record = self.commit_record(project, kind, t, true);
         let prepared = self.prepare_record(record);
-        drop(self.publish_record(project, prepared));
+        let native_control = self.native_history.clone();
+        let mut native = native_control.integrity_publication();
+        let displaced = self.publish_record(project, prepared, &mut native);
+        drop(native);
+        drop(displaced);
     }
 
-    fn commit_record(project: &Project, kind: CommitKind, t: &Transaction) -> Committed {
+    fn commit_record(
+        &self,
+        project: &Project,
+        kind: CommitKind,
+        t: &Transaction,
+        integrity_failure: bool,
+    ) -> Committed {
+        let change = match (kind, integrity_failure) {
+            (CommitKind::Apply, false) => HistoryStackChange::Added,
+            (CommitKind::Undo, false) => HistoryStackChange::Undone,
+            (CommitKind::Redo, false) => HistoryStackChange::Redone,
+            (CommitKind::Apply, true) => HistoryStackChange::Unchanged,
+            (CommitKind::Undo, true) => HistoryStackChange::RemovedUndo,
+            (CommitKind::Redo, true) => HistoryStackChange::RemovedRedo,
+        };
+        let (undo_depth, redo_depth) = match change {
+            HistoryStackChange::Added => (self.undo.len() + 1, 0),
+            HistoryStackChange::Undone => (self.undo.len(), self.redo.len() + 1),
+            HistoryStackChange::Redone => (self.undo.len() + 1, self.redo.len()),
+            HistoryStackChange::Unchanged if integrity_failure => (self.undo.len(), 0),
+            _ => (self.undo.len(), self.redo.len()),
+        };
         Committed {
             kind,
             label: t.label.clone(),
             revision: project.revision + 1,
             changes: t.changes.clone(),
             operation_id: t.operation_id.clone(),
+            history: HistoryStackEffect {
+                change,
+                step_id: Some(t.id),
+                undo_depth,
+                redo_depth,
+                integrity_failure,
+            },
         }
     }
 
@@ -358,9 +442,11 @@ impl History {
         self.committed.reserve(1);
         self.undo.reserve(1);
         self.redo.reserve(1);
+        let native = self.native_history.prepare_receipt(&record, self.origin);
         PreparedCommit {
             record,
             layer_revisions,
+            native,
         }
     }
 
@@ -368,6 +454,7 @@ impl History {
         &mut self,
         project: &mut Project,
         prepared: PreparedCommit,
+        native: &mut native::NativePublication<'_>,
     ) -> BTreeMap<LayerId, u64> {
         project.revision = prepared.record.revision;
         let displaced = std::mem::replace(&mut self.layer_revisions, prepared.layer_revisions);
@@ -375,6 +462,7 @@ impl History {
         // This is the actual publication point, before observer delivery. Only
         // two integers move under the revision clock's own tiny metadata lock.
         self.revision_clock.publish(project.revision);
+        native.publish(project.document_id, prepared.native);
         displaced
     }
 
@@ -543,10 +631,16 @@ impl History {
         } else {
             let mut t = Transaction::new(cmd.label(), None);
             t.push(cmd);
-            let prepared = self.prepare_record(Self::commit_record(project, CommitKind::Apply, &t));
+            let record = self.commit_record(project, CommitKind::Apply, &t, false);
+            let prepared = self.prepare_record(record);
             let control = self.commit_control.clone();
-            let admission = control.as_ref().map(CommitControl::admit).transpose();
-            let mut admission = match admission {
+            let native_control = self.native_history.clone();
+            let admission = (|| {
+                let native = native_control.admit(self.origin)?;
+                let admission = control.as_ref().map(CommitControl::admit).transpose()?;
+                Ok((native, admission))
+            })();
+            let (mut native, mut admission) = match admission {
                 Ok(admission) => admission,
                 Err(cancelled) => {
                     if let Err(error) = t.commands[0].revert(project) {
@@ -560,13 +654,14 @@ impl History {
                     return Err(cancelled);
                 }
             };
-            let displaced_revisions = self.publish_record(project, prepared);
+            let displaced_revisions = self.publish_record(project, prepared, &mut native);
             if let Some(admission) = &mut admission {
                 admission.published();
             }
             self.undo.push(t);
             let discarded = std::mem::take(&mut self.redo);
             drop(admission);
+            drop(native);
             drop((discarded, displaced_revisions));
         }
         Ok(())
@@ -637,17 +732,23 @@ impl History {
             self.commit(project, kind, &t);
             return result.map(|_| None);
         }
-        let prepared = self.prepare_record(Self::commit_record(project, kind, &t));
+        let record = self.commit_record(project, kind, &t, false);
+        let prepared = self.prepare_record(record);
         let label = t.label.clone();
         let control = self.commit_control.clone();
+        let native_control = self.native_history.clone();
         let admission = if result.is_err() {
             Err(CommandError::Cancelled)
         } else {
-            control.as_ref().map(CommitControl::admit).transpose()
+            (|| {
+                let native = native_control.admit(self.origin)?;
+                let admission = control.as_ref().map(CommitControl::admit).transpose()?;
+                Ok((native, admission))
+            })()
         };
-        let mut admission = match admission {
+        let (mut native, mut admission) = match admission {
             Ok(admission) => admission,
-            Err(_) => {
+            Err(refused) => {
                 for i in completed.into_iter().rev() {
                     let restored = if undo {
                         t.commands[i].apply(project)
@@ -666,10 +767,10 @@ impl History {
                 } else {
                     self.redo.push(t);
                 }
-                return Err(CommandError::Cancelled);
+                return Err(refused);
             }
         };
-        let displaced_revisions = self.publish_record(project, prepared);
+        let displaced_revisions = self.publish_record(project, prepared, &mut native);
         if let Some(admission) = &mut admission {
             admission.published();
         }
@@ -679,6 +780,7 @@ impl History {
             self.undo.push(t);
         }
         drop(admission);
+        drop(native);
         drop(displaced_revisions);
         Ok(Some(label))
     }
@@ -704,6 +806,13 @@ impl History {
             revision: project.revision + 1,
             changes,
             operation_id: None,
+            history: HistoryStackEffect {
+                change: HistoryStackChange::Unchanged,
+                step_id: None,
+                undo_depth: self.undo.len(),
+                redo_depth: self.redo.len(),
+                integrity_failure: false,
+            },
         }))
     }
 
@@ -714,7 +823,9 @@ impl History {
         project: &mut Project,
         prepared: PreparedExternalChange,
     ) -> BTreeMap<LayerId, u64> {
-        self.publish_record(project, prepared.0)
+        let native_control = self.native_history.clone();
+        let mut native = native_control.integrity_publication();
+        self.publish_record(project, prepared.0, &mut native)
     }
 
     /// The commits since the last call, in commit order.
@@ -733,6 +844,13 @@ impl History {
 
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
+    }
+
+    pub fn undo_step_id(&self) -> Option<uuid::Uuid> {
+        self.undo.last().map(|step| step.id)
+    }
+    pub fn redo_step_id(&self) -> Option<uuid::Uuid> {
+        self.redo.last().map(|step| step.id)
     }
 
     pub fn can_redo(&self) -> bool {
@@ -1670,6 +1788,7 @@ mod tests {
             revision: 1,
             changes,
             operation_id: Some("large operation".repeat(256 * 1024)),
+            history: HistoryStackEffect::default(),
         };
         let prepared = history.prepare_record(record);
         let label = prepared.record.label.as_ptr();
@@ -1683,9 +1802,12 @@ mod tests {
         let redo_buffer = history.redo.as_ptr();
         let control = CommitControl::default();
         let mut permit = control.admit().unwrap();
-        let displaced = history.publish_record(&mut project, prepared);
+        let native_control = history.native_history.clone();
+        let mut native = native_control.integrity_publication();
+        let displaced = history.publish_record(&mut project, prepared, &mut native);
         permit.published();
         drop(permit);
+        drop(native);
         drop(displaced);
         let actual = &history.committed[0];
         assert_eq!(actual.label.as_ptr(), label);
@@ -1920,6 +2042,39 @@ mod tests {
             ]
         );
         assert_eq!(committed[1].revision, 2, "one transaction, one commit");
+        assert_eq!(committed[0].history.change, HistoryStackChange::Added);
+        let step = committed[1].history.step_id.unwrap();
+        assert_ne!(committed[0].history.step_id, Some(step));
+        assert_eq!(
+            (
+                committed[1].history.undo_depth,
+                committed[1].history.redo_depth
+            ),
+            (2, 0)
+        );
+        assert_eq!(committed[2].history.step_id, Some(step));
+        assert_eq!(committed[2].history.change, HistoryStackChange::Undone);
+        assert_eq!(
+            (
+                committed[2].history.undo_depth,
+                committed[2].history.redo_depth
+            ),
+            (1, 1)
+        );
+        assert_eq!(committed[3].history.step_id, Some(step));
+        assert_eq!(committed[3].history.change, HistoryStackChange::Redone);
+        assert_eq!(
+            (
+                committed[3].history.undo_depth,
+                committed[3].history.redo_depth
+            ),
+            (2, 0)
+        );
+        assert!(
+            committed
+                .iter()
+                .all(|event| !event.history.integrity_failure)
+        );
         // A plain transaction is untagged.
         h.transaction(&mut p, "Manual", |h, p| {
             h.execute(p, Box::new(RenameLayer::new(a_id, "Manual")))
@@ -2085,6 +2240,15 @@ mod tests {
             (CommitKind::Apply, "Half")
         );
         assert_eq!(committed[0].changes, ChangeSet::layer(a, ChangeFacet::Tree));
+        assert_eq!(committed[0].history.change, HistoryStackChange::Unchanged);
+        assert!(committed[0].history.integrity_failure);
+        assert_eq!(
+            (
+                committed[0].history.undo_depth,
+                committed[0].history.redo_depth
+            ),
+            (1, 0)
+        );
         assert_eq!(h.undo_label().map(str::to_owned), undo, "no undo step");
 
         // A transaction that reverts cleanly is still no commit.

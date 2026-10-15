@@ -1671,6 +1671,9 @@ impl Session {
         let journal_root = self.job_journal_root.clone();
         replacement.set_change_origin(self.change_origin());
         replacement.continue_revision(self.document_id(), self.revision());
+        replacement
+            .history
+            .inherit_native_ordering(&self.history.native_history_control());
         #[cfg(test)]
         if let Some(gate) = self.native_replacement_before_publication.take() {
             gate.wait();
@@ -1856,12 +1859,18 @@ impl Session {
             let base = project.revision.max(self.revision());
             project.revision = base;
             history = History::new_at(base + 1);
+            history.set_origin(match self.change_origin() {
+                ChangeOrigin::Manual => carto_core::command::HistoryOrigin::Manual,
+                ChangeOrigin::Agent => carto_core::command::HistoryOrigin::Agent,
+                ChangeOrigin::Cli => carto_core::command::HistoryOrigin::Cli,
+            });
             history.note_external_change(
                 &mut project,
                 "Replace document",
                 carto_core::command::ChangeSet::whole_document(),
             );
         }
+        history.inherit_native_ordering(&self.history.native_history_control());
         let next_epoch = std::sync::Arc::new(agent_control::AgentEpoch::default());
         let publication = epoch.publication();
         if epoch.is_invalidated() {
@@ -10937,6 +10946,7 @@ mod tests {
 mod revision;
 pub use revision::{
     ChangeEvent, ChangeFacet, ChangeKind, ChangeOrigin, ChangedLayer, DocumentInfo, LayerRevision,
+    NativeChangeEvent,
 };
 mod agent_control;
 mod asset_import;

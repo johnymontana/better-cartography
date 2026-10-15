@@ -14,7 +14,14 @@ mod terrain_runtime;
 pub use terrain_runtime::*;
 mod agent_control;
 mod changeset;
-pub use agent_control::{AgentRunControl, NativeEffectAdmission, NativeEffectProof};
+pub use agent_control::{
+    AgentRunControl, DocumentLifecycleControl, NativeEffectAdmission, NativeEffectProof,
+};
+mod native_context;
+mod native_history;
+pub use native_history::{
+    NativeEditAdmission, NativeHistoryObserver, NativeHistoryReceipt, NativeHistoryStackChange,
+};
 mod classes;
 mod context;
 mod contours;
@@ -648,6 +655,7 @@ pub struct Engine {
     observer: Mutex<Option<carto_session::SceneObserver>>,
     /// What `set_change_observer` set; kept across sessions like `observer`.
     change_observer: Mutex<Option<std::sync::Arc<dyn ChangeObserver>>>,
+    native_history_observer: Mutex<Option<std::sync::Arc<dyn NativeHistoryObserver>>>,
     /// The current session's job registry, replaced with the session, so
     /// `cancel_job` and the export jobs reach it without the engine lock.
     jobs: jobs::CurrentRegistry,
@@ -667,10 +675,16 @@ pub struct Engine {
 /// committed; one thread at a time delivers.
 #[derive(Default)]
 struct Outbox {
-    queue: std::collections::VecDeque<carto_session::ChangeEvent>,
+    queue: std::collections::VecDeque<OutboxEvent>,
+    last_native: Option<(uuid::Uuid, u64)>,
     /// A thread is delivering: it takes every event queued until the
     /// queue is empty, those of concurrent and nested calls included.
     delivering: bool,
+}
+
+enum OutboxEvent {
+    Change(carto_session::ChangeEvent),
+    NativeHistory(carto_session::AgentDocumentControl),
 }
 
 impl Engine {
@@ -774,14 +788,26 @@ impl Engine {
     /// session lock held, so the outbox stays in commit order.
     fn queue_events(&self, s: &mut Session) {
         let events = s.take_change_events();
-        if events.is_empty() {
-            return;
-        }
+        let lifecycle = s.agent_document_control();
+        let native = lifecycle
+            .native_history_control()
+            .publication_sequence(lifecycle.incarnation_id());
         let mut outbox = self
             .outbox
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        outbox.queue.extend(events);
+        if let Some(sequence) = native.filter(|sequence| *sequence != 0) {
+            let stamp = (lifecycle.incarnation_id(), sequence);
+            if outbox.last_native != Some(stamp) {
+                outbox.last_native = Some(stamp);
+                outbox
+                    .queue
+                    .push_back(OutboxEvent::NativeHistory(lifecycle));
+            }
+        }
+        outbox
+            .queue
+            .extend(events.into_iter().map(OutboxEvent::Change));
     }
 
     /// Deliver queued events one at a time, in commit order, unless another
@@ -825,13 +851,29 @@ impl Engine {
                     }
                 }
             };
-            let observer = self
-                .change_observer
-                .lock()
-                .ok()
-                .and_then(|observer| observer.clone());
-            if let Some(observer) = observer {
-                observer.document_changed(event.into());
+            match event {
+                OutboxEvent::Change(event) => {
+                    let observer = self
+                        .change_observer
+                        .lock()
+                        .ok()
+                        .and_then(|observer| observer.clone());
+                    if let Some(observer) = observer {
+                        observer.document_changed(event.into());
+                    }
+                }
+                OutboxEvent::NativeHistory(control) => {
+                    let observer = self
+                        .native_history_observer
+                        .lock()
+                        .ok()
+                        .and_then(|observer| observer.clone());
+                    if let Some(observer) = observer {
+                        observer.history_available(std::sync::Arc::new(DocumentLifecycleControl {
+                            control,
+                        }));
+                    }
+                }
             }
         }
     }
@@ -848,6 +890,7 @@ impl Engine {
             session: std::sync::Arc::new(Mutex::new(session)),
             observer: Mutex::new(None),
             change_observer: Mutex::new(None),
+            native_history_observer: Mutex::new(None),
             jobs: jobs::CurrentRegistry::new(jobs),
             outbox: Mutex::new(Outbox::default()),
             job_journal_directory: Mutex::new(None),

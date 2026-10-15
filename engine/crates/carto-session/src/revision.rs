@@ -77,6 +77,14 @@ pub struct ChangeEvent {
     pub operation_id: Option<String>,
 }
 
+/// Host-only publication bookkeeping accompanies the unchanged model/CLI event.
+/// A JSON-decoded ChangeEvent cannot supply or reconstruct a native undo step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeChangeEvent {
+    pub event: ChangeEvent,
+    pub history: carto_core::command::HistoryStackEffect,
+}
+
 impl ChangeEvent {
     fn new(
         revision: u64,
@@ -182,6 +190,11 @@ impl Session {
     /// commits and `Manual` after them, the CLI always `Cli`.
     pub fn set_change_origin(&mut self, origin: ChangeOrigin) {
         self.change_origin = origin;
+        self.history.set_origin(match origin {
+            ChangeOrigin::Manual => carto_core::command::HistoryOrigin::Manual,
+            ChangeOrigin::Agent => carto_core::command::HistoryOrigin::Agent,
+            ChangeOrigin::Cli => carto_core::command::HistoryOrigin::Cli,
+        });
     }
 
     pub fn change_origin(&self) -> ChangeOrigin {
@@ -191,24 +204,35 @@ impl Session {
     /// The change events of the commits since the last call, in commit
     /// order, stamped with the origin declared now.
     pub fn take_change_events(&mut self) -> Vec<ChangeEvent> {
+        self.take_native_change_events()
+            .into_iter()
+            .map(|entry| entry.event)
+            .collect()
+    }
+
+    /// Native consumers preserve actual stack movement without extending any
+    /// model argument/result schema. The origin is declared by the caller.
+    pub fn take_native_change_events(&mut self) -> Vec<NativeChangeEvent> {
         let origin = self.change_origin;
-        let events: Vec<ChangeEvent> = self
+        let events: Vec<NativeChangeEvent> = self
             .history
             .take_committed()
             .into_iter()
-            .map(|c| {
-                ChangeEvent::new(
+            .map(|c| NativeChangeEvent {
+                event: ChangeEvent::new(
                     c.revision,
                     origin,
                     c.kind.into(),
                     c.label,
                     c.changes,
                     c.operation_id,
-                )
+                ),
+                history: c.history,
             })
             .collect();
         // #323: the recent-changes ring and stale-selection marking.
-        self.context.observe(&events, &self.project);
+        self.context
+            .observe(events.iter().map(|entry| &entry.event), &self.project);
         events
     }
 
@@ -253,7 +277,11 @@ impl Session {
         }
         let base = self.project.revision.max(revision);
         self.project.revision = base;
+        let previous_ordering = self.history.native_history_control();
+        let origin = self.change_origin();
         self.history = carto_core::command::History::new_at(base + 1);
+        self.history.inherit_native_ordering(&previous_ordering);
+        self.set_change_origin(origin);
         self.history.note_external_change(
             &mut self.project,
             "Replace document",

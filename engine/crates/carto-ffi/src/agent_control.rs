@@ -13,7 +13,7 @@ pub struct AgentRunControl {
 
 #[derive(uniffi::Object)]
 pub struct DocumentLifecycleControl {
-    control: carto_session::AgentDocumentControl,
+    pub(crate) control: carto_session::AgentDocumentControl,
 }
 #[uniffi::export]
 impl DocumentLifecycleControl {

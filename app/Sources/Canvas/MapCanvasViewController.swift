@@ -222,6 +222,8 @@ final class MapCanvasViewController: NSViewController {
         gestureActive = false
         if extent != committedExtent {
             do {
+                let admission = try document.beginNativeEngineEdit()
+                defer { admission.finish() }
                 try document.engine.setViewExtent(extent: extent)
                 committedExtent = document.engine.viewExtent()
                 // The engine records the view change; mirror it so Edit › Undo
@@ -243,6 +245,8 @@ final class MapCanvasViewController: NSViewController {
 
     @IBAction func zoomToFit(_ sender: Any?) {
         do {
+            let admission = try document.beginNativeEngineEdit()
+            defer { admission.finish() }
             if try document.engine.zoomToAll() {
                 document.registerEngineUndo(actionName: "Zoom to Fit")
             }

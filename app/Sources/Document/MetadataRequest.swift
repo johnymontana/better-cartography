@@ -1,6 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import Foundation
 import Observation
+import CartoEngine
 
 /// The sheet may stop waiting for blocking metadata I/O even when the native
 /// loader cannot interrupt its transport. A dismissed request must never commit.
@@ -15,6 +16,7 @@ final class MetadataRequest {
 
     @discardableResult
     func start<Value: Sendable>(
+        nativeAdmission: NativeEditAdmission? = nil,
         cancelPreparation: (@Sendable () -> Void)? = nil,
         prepare: @escaping @Sendable () throws -> Value,
         apply: @escaping @MainActor (Value) throws -> Void,
@@ -27,6 +29,10 @@ final class MetadataRequest {
         self.cancelPreparation = cancelPreparation
         isLoading = true
         let task = Task { [weak self] in
+            // Cancel discards UI callbacks immediately, but the actual native
+            // preparation can still be running. Retain its edit admission until
+            // that original task and any accepted Undo callback really finish.
+            defer { nativeAdmission?.finish() }
             defer { self?.finished(generation) }
             guard !Task.isCancelled else { return }
             do {

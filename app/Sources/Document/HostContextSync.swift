@@ -68,25 +68,45 @@ struct HostContextPayload: Codable, Equatable, Sendable {
     }
 }
 
-/// Keeps the engine's host context equal to the document's selection and
-/// view: every change of the observed `DocumentState` fields builds the
-/// payload again and pushes it when it differs from the last one pushed.
-/// Main actor only; the engine is `Sendable`.
+/// Captures UI selection on MainActor, then publishes it on an ordered worker.
+/// The actual engine method checks the captured lifecycle and revision under
+/// Session; a reopened map cannot borrow a queued context with the same UUID.
 @MainActor
 final class HostContextSync {
+    typealias Publisher = @Sendable (Engine, DocumentLifecycleControl, String, UInt64) throws -> Void
+
     private let state: DocumentState
     private let engine: Engine
+    private let publish: Publisher
+    private let queue = DispatchQueue(label: "com.bettercartography.host-context", qos: .userInitiated)
+    private let lifetime = HostContextPushLifetime()
     private var running = false
+    private var stopped = false
+    private var needsTrackedPush = false
+    private var trackingTask: Task<Void, Never>?
+    private var lastIncarnation: String?
+    private var requestSequence: UInt64 = 0
+    private var acknowledgedSequence: UInt64 = 0
     private(set) var lastPushed: HostContextPayload?
 
-    init(state: DocumentState, engine: Engine) {
+    init(state: DocumentState, engine: Engine,
+         publish: @escaping Publisher = { engine, control, json, revision in
+             try engine.setNativeHostContextForLifecycle(control: control, json: json,
+                                                         expectedRevision: revision)
+         }) {
         self.state = state
         self.engine = engine
+        self.publish = publish
     }
 
-    /// The payload for the state as it is now. Ids are sorted, so one
-    /// selection always encodes the same way.
+    deinit { lifetime.advance() }
+
+    /// Uses only UI state and the cached lifecycle mirror, never Engine.session.
     static func payload(state: DocumentState, engine: Engine) -> HostContextPayload {
+        payload(state: state, lifecycle: engine.documentLifecycleControl())
+    }
+
+    static func payload(state: DocumentState, lifecycle: DocumentLifecycleControl) -> HostContextPayload {
         let features: [HostContextPayload.FeatureRef] = state.selectedFeatureLayerID.map { layer in
             state.selectedFeatureIDs.sorted().map { .init(layerID: layer, featureID: $0) }
         } ?? []
@@ -95,7 +115,7 @@ final class HostContextSync {
         } ?? []
         let extent = state.extent
         return HostContextPayload(
-            documentID: engine.documentId(),
+            documentID: lifecycle.documentId(),
             revision: UInt64(clamping: state.revision),
             selectedLayerIDs: state.selectedLayerIDs.sorted(),
             selectedFeatureIDs: features,
@@ -105,39 +125,109 @@ final class HostContextSync {
                          UInt32(clamping: Int(state.canvasSize.height.rounded()))])
     }
 
-    /// Push now and after every observed change, until `stop()`.
     func start() {
         guard !running else { return }
         running = true
+        stopped = false
         track()
     }
 
+    /// Revokes queued work and its UI acknowledgements without an engine wait.
+    /// Close separately invalidates the captured epoch at actual publication.
     func stop() {
         running = false
+        stopped = true
+        needsTrackedPush = false
+        lifetime.advance()
     }
 
     private func track() {
         guard running else { return }
-        let payload = withObservationTracking {
-            Self.payload(state: state, engine: engine)
+        _ = withObservationTracking {
+            Self.payload(state: state, lifecycle: engine.documentLifecycleControl())
         } onChange: { [weak self] in
             Task { @MainActor in self?.track() }
         }
-        push(payload)
-    }
-
-    /// Pushes `payload` unless it is the one pushed last; `true` when it
-    /// reached the engine. A refusal (another document's id, which only a
-    /// race with Save As could cause) is retried on the next change.
-    @discardableResult
-    func push(_ payload: HostContextPayload) -> Bool {
-        guard payload != lastPushed else { return false }
-        do {
-            try engine.setHostContext(json: payload.json())
-            lastPushed = payload
-            return true
-        } catch {
-            return false
+        needsTrackedPush = true
+        guard trackingTask == nil else { return }
+        trackingTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.trackingTask = nil }
+            while self.running, self.needsTrackedPush {
+                self.needsTrackedPush = false
+                // Capture when the ordered producer submits, rather than retain
+                // an older observation across a later explicit flush. One task
+                // and one dirty flag coalesce UI changes while Session is busy.
+                let control = self.engine.documentLifecycleControl()
+                let payload = Self.payload(state: self.state, lifecycle: control)
+                _ = try? await self.push(payload, control: control, force: false)
+            }
         }
     }
+
+    /// Used before preparing an agent turn. Wait for actual publication of the
+    /// latest UI selection; an edit/selection during the wait is captured again.
+    func flush() async throws {
+        while true {
+            let control = engine.documentLifecycleControl()
+            let payload = Self.payload(state: state, lifecycle: control)
+            _ = try await push(payload, control: control, force: true)
+            // Include the actual producer task, so an earlier observation cannot
+            // publish behind this completed turn-preparation boundary.
+            if let trackingTask { await trackingTask.value }
+            let current = engine.documentLifecycleControl()
+            guard !current.isClosed() else { throw CancellationError() }
+            if current.incarnationId() == control.incarnationId(),
+               payload == Self.payload(state: state, lifecycle: current),
+               lastPushed == payload { return }
+        }
+    }
+
+    @discardableResult
+    func push(_ payload: HostContextPayload) async throws -> Bool {
+        try await push(payload, control: engine.documentLifecycleControl(), force: false)
+    }
+
+    private func push(_ payload: HostContextPayload, control: DocumentLifecycleControl,
+                      force: Bool) async throws -> Bool {
+        guard !stopped, !control.isClosed() else { throw CancellationError() }
+        let incarnation = control.incarnationId()
+        guard force || payload != lastPushed || incarnation != lastIncarnation else { return false }
+        requestSequence &+= 1
+        let sequence = requestSequence
+        let generation = lifetime.current()
+        let lifetime = lifetime
+        let engine = engine
+        let publish = publish
+        let json = try payload.json()
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async {
+                do {
+                    guard lifetime.isCurrent(generation) else { throw CancellationError() }
+                    try publish(engine, control, json, payload.revision)
+                    continuation.resume()
+                } catch { continuation.resume(throwing: error) }
+            }
+        }
+        guard !stopped, lifetime.isCurrent(generation), !control.isClosed(),
+              engine.documentLifecycleControl().incarnationId() == incarnation else {
+            throw CancellationError()
+        }
+        if sequence > acknowledgedSequence {
+            acknowledgedSequence = sequence
+            lastPushed = payload
+            lastIncarnation = incarnation
+        }
+        return true
+    }
+}
+
+/// This flag revokes queued UI work only. It is not a document capability or a
+/// substitute for the shared engine's final lifecycle/revision check.
+private final class HostContextPushLifetime: @unchecked Sendable {
+    private let lock = NSLock()
+    private var generation: UInt64 = 0
+    func current() -> UInt64 { lock.withLock { generation } }
+    func advance() { lock.withLock { generation &+= 1 } }
+    func isCurrent(_ value: UInt64) -> Bool { lock.withLock { generation == value } }
 }

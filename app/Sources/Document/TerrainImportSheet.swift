@@ -156,6 +156,7 @@ struct TerrainImportSheet: View {
             let control = try TerrainOperationControl()
             self.control = control
             guard document.terrainRequests.register(request) else { return }
+            let admission = try document.beginNativeEngineEdit()
             try document.engine.setTerrainWritable(writable: !document.isLocked)
             let operation = try document.engine.beginTerrainImport(options: TerrainImportOptions(
                 sources: [sourceSpec], copyIntoMap: !remote && managed,
@@ -163,7 +164,7 @@ struct TerrainImportSheet: View {
                 mapScaleDenominator: scale, parentId: nil), control: control)
             let capturedConfiguration = configuration
             operationName = "Preparing elevation…"
-            request.start(cancelPreparation: { control.cancel() }, prepare: {
+            request.start(nativeAdmission: admission, cancelPreparation: { control.cancel() }, prepare: {
                 try operation.prepare()
             }, apply: { result in
                 guard configuration == capturedConfiguration else { return }
@@ -180,6 +181,8 @@ struct TerrainImportSheet: View {
             return
         }
         do {
+            let admission = try document.beginNativeEngineEdit()
+            defer { admission.finish() }
             try document.engine.setTerrainWritable(writable: !document.isLocked)
             let layer = try document.engine.commitPreparedTerrain(prepared: prepared, name: name)
             document.registerEngineUndo(actionName: "Import “\(layer.name)”")

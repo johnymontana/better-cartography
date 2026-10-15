@@ -536,15 +536,22 @@ fn layer_name(project: &Project, id: &str) -> Option<String> {
 
 impl ContextState {
     /// Copies drained events into the ring and marks what they removed.
-    pub(crate) fn observe(&mut self, events: &[ChangeEvent], project: &Project) {
-        let Some(last) = events.last() else {
-            return;
-        };
-        self.recent.extend(events.iter().cloned());
-        while self.recent.len() > RECENT_CHANGES {
-            self.recent.pop_front();
+    pub(crate) fn observe<'a>(
+        &mut self,
+        events: impl IntoIterator<Item = &'a ChangeEvent>,
+        project: &Project,
+    ) {
+        let mut last_revision = None;
+        for event in events {
+            last_revision = Some(event.revision);
+            self.recent.push_back(event.clone());
+            while self.recent.len() > RECENT_CHANGES {
+                self.recent.pop_front();
+            }
         }
-        self.mark_removed(project, last.revision);
+        if let Some(revision) = last_revision {
+            self.mark_removed(project, revision);
+        }
     }
 
     fn remember_names(&mut self, project: &Project) {
