@@ -147,6 +147,7 @@ public actor AgentRunner {
     private func begin(goal: String, profile: ModelProfile, phase: ToolPhase? = nil,
                        limits: AgentRunLimits? = nil, history: Transcript? = nil, userAuthoredGoal: Bool,
                        expectedStopGeneration: UInt64) async throws -> UUID {
+        guard stopGeneration.withLock({ $0 == expectedStopGeneration }) else { throw CancellationError() }
         guard context == nil && !starting else { throw AgentRunnerError.busy }
         let limits = limits ?? profile.runLimits ?? AgentRunLimits()
         guard limits.isValid else { throw AgentRunnerError.invalidLimits }
@@ -307,6 +308,7 @@ public actor AgentRunner {
         current.task?.cancel()
         await current.task?.value
         _ = await current.nativeAction?.value
+        guard stopGeneration.withLock({ $0 == generation }) else { throw CancellationError() }
         guard context == nil || context?.id == current.id else { throw AgentRunnerError.busy }
         try store.setGoal(conversationID: conversationID, text: goal)
         // A stopped admission lease cannot be silently revived. Start a new run after
@@ -331,6 +333,7 @@ public actor AgentRunner {
         current.task?.cancel()
         await current.task?.value
         _ = await current.nativeAction?.value
+        guard stopGeneration.withLock({ $0 == generation }) else { throw CancellationError() }
         guard context == nil || context?.id == current.id else { throw AgentRunnerError.busy }
         if context != nil { await finish(stage: .cancelled, message: "Interrupted for the selected model change.") }
         try store.record(ConversationEvent(conversationID: conversationID, kind: .modelSwitched,

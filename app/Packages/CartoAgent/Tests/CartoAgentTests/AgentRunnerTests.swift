@@ -244,7 +244,7 @@ struct AgentRunnerTests {
     @Test func stopDuringTheActualRunBindingFactoryRevokesItsLateControlBeforeInference() async throws {
         let gate = RunnerManifestGate()
         let fixture = try await Self.harness([FakeTurn(steps: [.toolCall(name: "projection_crs_set", argumentsJSON: #"{"crs":"EPSG:3857"}"#)])], bindingGate: gate)
-        let starting = Task { try await fixture.runner.start(goal: "Set CRS", profile: Self.profile) }
+        let starting = Task { [runner = fixture.runner] in try await runner.start(goal: "Set CRS", profile: Self.profile) }
         await gate.entered.wait()
         fixture.runner.stop()
         #expect(await fixture.runner.stage == .cancelling)
@@ -263,7 +263,7 @@ struct AgentRunnerTests {
     @Test func failureToPersistTheRunRevokesTheAlreadyMintedHostControl() async throws {
         let gate = RunnerManifestGate()
         let fixture = try await Self.harness([FakeTurn(steps: [.text("Must not infer without a persisted run.")])], bindingGate: gate)
-        let starting = Task { try await fixture.runner.start(goal: "Inspect the map", profile: Self.profile) }
+        let starting = Task { [runner = fixture.runner] in try await runner.start(goal: "Inspect the map", profile: Self.profile) }
         await gate.entered.wait()
         let binding = try #require(fixture.host.createdBindings.first)
         #expect(!binding.isStopped)
@@ -537,7 +537,10 @@ struct AgentRunnerTests {
     static func wait(_ stream: AsyncStream<AgentRunEvent>, until predicate: (AgentRunEvent) -> Bool) async throws -> AgentRunEvent {
         for await event in stream {
             if predicate(event) { return event }
-            if case .ended = event.value { throw AgentRunnerError.noRun }
+            if case .ended(let summary) = event.value {
+                Issue.record("Run ended before the awaited evidence: \(summary.stage), \(summary.message), \(summary.toolCompletions.map { $0.operationID + ":" + $0.outcome.tag })")
+                throw AgentRunnerError.noRun
+            }
         }
         throw AgentRunnerError.noRun
     }
@@ -548,7 +551,7 @@ struct AgentRunnerTests {
             FakeTurn(steps: [.text("The job is only started.")]),
         ], outcomes: ["layer.tree.list": [.jobStarted(jobID: "j", kind: "import")]])
         let progress = fixture.runner.subscribe()
-        let id = try await fixture.runner.start(goal: "Protocol job lifecycle", profile: Self.profile)
+        let id = try await fixture.runner.start(goal: "Protocol job lifecycle", profile: Self.profile, phase: .documentData)
         _ = try await Self.wait(progress) { if case .verified(let call) = $0.value { call.outcome.tag == "job_started" } else { false } }
         let key = OperationKey(runID: id, index: 1)
         let terminal = fixture.runner.subscribe()
@@ -583,6 +586,38 @@ struct AgentRunnerTests {
         }
     }
 
+    @Test func stoppedRunReconcilesOriginalUnknownJobFromItsActualLaterCallback() async throws {
+        let fixture = try await Self.harness([
+            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.text("Only the actual callback proves the result.")]),
+        ], outcomes: ["layer.tree.list": [.jobStarted(jobID: "issued", kind: "import")]])
+        let progress = fixture.runner.subscribe()
+        let id = try await fixture.runner.start(goal: "Protocol issued callback", profile: Self.profile)
+        _ = try await Self.wait(progress) { if case .verified = $0.value { true } else { false } }
+        let key = OperationKey(runID: id, index: 1)
+        let ended = fixture.runner.subscribe()
+        fixture.runner.stop()
+        let (summary, _) = try await Self.ended(ended)
+        #expect(summary.stage == .cancelled && summary.hasInFlightEffect)
+        let playedAfterStop = fixture.provider.model.turnsPlayed
+        let unknown = fixture.runner.subscribe()
+        fixture.runner.receiveJobEvent(Self.job("issued", key: key, state: .unknownEffect, sequence: 2))
+        _ = try await Self.wait(unknown) { if case .job(let job) = $0.value { job.state == .unknownEffect } else { false } }
+        #expect(fixture.store.effect(key)?.status == .unknown)
+        let actual = fixture.runner.subscribe()
+        // A different key cannot replace this original issued effect.
+        fixture.runner.receiveJobEvent(Self.job("issued", key: OperationKey(runID: id, index: 2), state: .completed, sequence: 3))
+        fixture.runner.receiveJobEvent(Self.job("issued", key: key, state: .completed, sequence: 4, published: true))
+        fixture.runner.receiveJobEvent(Self.job("issued", key: key, state: .running, sequence: 5))
+        _ = try await Self.wait(actual) { if case .job(let job) = $0.value { job.state == .completed } else { false } }
+        #expect(fixture.store.effect(key)?.status == .committed)
+        #expect(fixture.store.effect(key)?.flags.isEmpty == true)
+        #expect(fixture.store.effect(OperationKey(runID: id, index: 2)) == nil)
+        #expect(fixture.store.run(id)?.state == .cancelled)
+        #expect(fixture.provider.model.turnsPlayed == playedAfterStop)
+        #expect(fixture.host.calls.count == 1)
+    }
+
     @Test func stopAfterCommitKeepsItsVerifiedOutcomeAndCancelsOnlyLaterWork() async throws {
         let layer = UUID().uuidString.lowercased()
         let fixture = try await Self.harness([
@@ -604,7 +639,7 @@ struct AgentRunnerTests {
 
     @Test func cancelledActualCommitRemainsInNextInstructionsEvenWithoutASDKTranscript() async throws {
         let fixture = try await Self.harness([
-            FakeTurn(steps: [.toolCall(name: "projection_crs_set", argumentsJSON: #"{"crs":"EPSG:3857"}"#)]),
+            FakeTurn(steps: [.toolCall(name: "projection_crs_set", argumentsJSON: #"{"crs":"EPSG:4326"}"#)]),
             FakeTurn(steps: [.delay(.seconds(30)), .text("Never claim a completion after Stop.")]),
         ])
         let events = fixture.runner.subscribe()
@@ -614,7 +649,7 @@ struct AgentRunnerTests {
         fixture.runner.stop()
         let (summary, _) = try await Self.ended(terminal)
         #expect(summary.stage == .cancelled)
-        #expect(fixture.host.engine.crs() == "EPSG:3857")
+        #expect(fixture.host.engine.crs() == "EPSG:4326")
         #expect(fixture.host.engine.revision() == 1)
         #expect(fixture.store.effects(runID: id).first?.status == .committed)
         let record = try #require(fixture.store.run(id))
@@ -811,8 +846,8 @@ struct AgentRunnerTests {
         let id = try await fixture.runner.start(goal: "Save the document", profile: Self.profile)
         _ = try await Self.wait(waiting) { if case .question = $0.value { true } else { false } }
         let entered = Latch(), completed = Latch()
-        let resuming = Task {
-            try await fixture.runner.resumeHostInputAsync { _ in
+        let resuming = Task { [runner = fixture.runner] in
+            try await runner.resumeHostInputAsync { _ in
                 entered.open()
                 await completed.wait()
                 return .success(revision: 0, result: .null, summary: "Actual issued callback completed")
@@ -820,9 +855,9 @@ struct AgentRunnerTests {
         }
         await entered.wait()
         let cancelling = fixture.runner.subscribe()
-        let transition = Task {
-            if modelSwitch { try await fixture.runner.switchModel(profile: Self.profile) }
-            else { try await fixture.runner.steer(goal: "Change projection") }
+        let transition = Task { [runner = fixture.runner] in
+            if modelSwitch { try await runner.switchModel(profile: Self.profile) }
+            else { try await runner.steer(goal: "Change projection") }
         }
         // This event is emitted by the transition's old monitor before it awaits
         // the real native callback. It gates Stop at the actual vulnerable point.

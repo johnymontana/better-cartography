@@ -35,6 +35,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         let activeSeconds: Double
         let jobs: [JobRecord]
         let pendingJobIDs: [String]
+        let reconcilingJobIDs: Set<String>
     }
 
     private struct State {
@@ -58,7 +59,8 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         var approvalRecords: [String: UUID] = [:]
         var jobCalls: [String: AgentToolCompletion] = [:]
         var latestJobs: [String: JobEvent] = [:]
-        var finalizedJobs = Set<String>()
+        var finalizedJobs: [String: JobEvent] = [:]
+        var reconcilingJobIDs = Set<String>()
         var visualCritiques = 0
     }
 
@@ -93,7 +95,8 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
                      calls: value.modelCalls.count, unresolvedValidation: value.unresolvedValidation, unresolvedFailures: value.unresolvedFailures,
                      activeSeconds: value.activeSeconds + Self.elapsed(value.computingSince),
                      jobs: value.latestJobs.values.map(\.job).sorted { $0.id < $1.id },
-                     pendingJobIDs: value.jobCalls.keys.filter { value.latestJobs[$0]?.job.state.isTerminal != true }.sorted())
+                     pendingJobIDs: value.jobCalls.keys.filter { value.latestJobs[$0]?.job.state.isTerminal != true }.sorted(),
+                     reconcilingJobIDs: value.reconcilingJobIDs)
         }
     }
 
@@ -411,8 +414,10 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         let accepted = state.withLock { value -> Bool in
             let bound = event.job.idempotencyKey.flatMap(OperationKey.init(string:))?.runID == runID
             guard bound || value.jobCalls[event.job.id] != nil else { return false }
+            if let original = value.jobCalls[event.job.id],
+               event.job.idempotencyKey != original.key.description { return false }
             if let previous = value.latestJobs[event.job.id], previous.sequence >= event.sequence { return false }
-            if value.finalizedJobs.contains(event.job.id) { return false }
+            if let terminal = value.finalizedJobs[event.job.id], !Self.reconcilesUnknown(terminal, with: event) { return false }
             value.latestJobs[event.job.id] = event
             return true
         }
@@ -426,8 +431,10 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         let completion = state.withLock { value -> AgentToolCompletion? in
             guard let completion = value.jobCalls[job.id] ?? value.completions.last(where: { $0.key.description == job.idempotencyKey }) else { return nil }
             if job.state.isTerminal {
-                guard !value.finalizedJobs.contains(job.id) else { return nil }
-                value.finalizedJobs.insert(job.id)
+                if let terminal = value.finalizedJobs[job.id], !Self.reconcilesUnknown(terminal, with: event) { return nil }
+                value.finalizedJobs[job.id] = event
+                if job.state == .unknownEffect { value.reconcilingJobIDs.insert(job.id) }
+                else { value.reconcilingJobIDs.remove(job.id) }
                 value.inFlight.remove(completion.key.description)
             }
             return completion
@@ -454,5 +461,15 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
                                 capabilityID: completion.operationID)
         } catch { stop(reason: "Job evidence could not be stored: \(error)", kind: .persistence) }
         emit(.job(job))
+    }
+
+    /// Close can publish unknown while the original issued callback still runs.
+    /// Only its newer exact-key known terminal evidence can replace that state.
+    /// It cannot revive work, change ownership, or supersede a known terminal.
+    private static func reconcilesUnknown(_ terminal: JobEvent, with event: JobEvent) -> Bool {
+        terminal.job.state == .unknownEffect && event.sequence > terminal.sequence
+            && event.job.id == terminal.job.id
+            && event.job.idempotencyKey == terminal.job.idempotencyKey
+            && [.completed, .failed, .cancelled].contains(event.job.state)
     }
 }

@@ -307,6 +307,7 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
         /// Running (or cancelling) mirrored terrain renders.
         var terrainRunning: Set<String> = []
         var observers: [UUID: any JobObserver] = [:]
+        var settlementObservers = Set<UUID>()
 
         /// Admitted heavy requests whose job has not reported yet count as in flight too.
         var heavyCount: Int {
@@ -378,16 +379,23 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
     /// Also hear every job event, on the engine's thread (same rules as the engine's
     /// observer: never call the engine synchronously).
     @discardableResult
-    public func add(observer: any JobObserver) -> UUID {
+    public func add(observer: any JobObserver, retainUntilSettlement: Bool = false) -> UUID {
         let id = UUID()
         state.withLock { state in
-            if state.attached { state.observers[id] = observer }
+            if state.attached {
+                state.observers[id] = observer
+                if retainUntilSettlement { state.settlementObservers.insert(id) }
+            }
         }
         return id
     }
 
     public func removeObserver(_ id: UUID) {
-        _ = state.withLock { $0.observers.removeValue(forKey: id) }
+        let removed = state.withLock { state in
+            state.settlementObservers.remove(id)
+            return state.observers.removeValue(forKey: id)
+        }
+        withExtendedLifetime(removed) {}
     }
 
     /// Remove document UI listeners immediately. Issued work keeps its exact registry
@@ -397,8 +405,8 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
         let detached = state.withLock { state -> ((any JobRegistration)?, [UUID: any JobObserver])? in
             guard state.attached else { return nil }
             state.attached = false
-            let observers = state.observers
-            state.observers = [:]
+            let observers = state.observers.filter { !state.settlementObservers.contains($0.key) }
+            state.observers = state.observers.filter { state.settlementObservers.contains($0.key) }
             if state.starting { state.startupMessages.append(.retiring) }
             else { inbox.yield(.retiring) }
             return (state.registration, observers)
@@ -486,7 +494,7 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
 
     private func finishRetirement(_ snapshots: [JobRetirementSnapshot]) {
         let finalSettlement = JobPhysicalSettlementSnapshot(snapshots)
-        state.withLock { state in
+        let observers = state.withLock { state in
             state.accounting = false
             state.expiryTask?.cancel()
             state.expiryTask = nil
@@ -494,7 +502,12 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
             state.registration = nil
             state.finalSettlement = finalSettlement
             admission.remove(id)
+            let observers = state.observers
+            state.observers = [:]
+            state.settlementObservers = []
+            return observers
         }
+        withExtendedLifetime(observers) {}
         send(.detached)
         inbox.finish()
     }

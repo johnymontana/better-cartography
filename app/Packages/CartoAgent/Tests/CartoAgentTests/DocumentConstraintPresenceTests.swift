@@ -4,7 +4,7 @@ import Testing
 @testable import CartoAgent
 
 struct DocumentConstraintPresenceTests {
-    @Test func retainedFactsRemainVisibleAcrossReopenAndAnotherConversationBeyondListLimit() throws {
+    @Test func retainedFactsRemainVisibleAcrossReopenAndManyOtherConversations() throws {
         let directory = try TemporaryDirectory()
         let service = ConversationFixtures.service(directory)
         let document = ConversationFixtures.documentID()
@@ -14,7 +14,7 @@ struct DocumentConstraintPresenceTests {
         #expect(try !store.documentHasActiveConstraints())
         let constraint = try store.setConstraint(conversationID: original, text: "Keep my labels", sourceEventID: event)
         for index in 0..<1_002 { _ = try store.createConversation(title: "Unconstrained conversation \(index)") }
-        #expect(!store.conversations().contains { $0.id == original }, "The old conversation is beyond the bounded list")
+        #expect(store.conversations().count == 1_003)
         #expect(try store.documentHasActiveConstraints())
         store.close()
         let (reopened, _) = try ConversationFixtures.open(service, document)
