@@ -89,6 +89,22 @@ struct AgentChatModelTests {
         #expect(model.rows.isEmpty, "An identity event is not a model answer or engine result")
     }
 
+    @Test func actualSelectedScopeShowsInspectionOnlyWithoutInventingAResult() {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
+        model.consume(.init(runID: run, documentID: backend.documentID, revision: 4,
+                            value: .capabilityScopeSelected(name: "Read-only Interactive Agent Preview", retainedConstraints: true)))
+        #expect(model.retainedConstraints && model.capabilityScopeText.contains("inspection only"))
+        #expect(model.selectedCapabilityScopeName == "Read-only Interactive Agent Preview")
+        #expect(model.rows.isEmpty && !model.busy, "A scope event is neither a model answer nor an engine mutation")
+        model.newConversation()
+        #expect(model.selectedCapabilityScopeName == nil, "The next run must receive its own actual scope selection")
+        let next = UUID()
+        model.consume(.init(runID: next, documentID: backend.documentID, revision: 4, value: .stage(.preparing)))
+        model.consume(.init(runID: next, documentID: backend.documentID, revision: 4,
+                            value: .capabilityScopeSelected(name: "Interactive Agent Preview", retainedConstraints: false)))
+        #expect(!model.retainedConstraints && model.selectedCapabilityScopeName == "Interactive Agent Preview")
+    }
+
     @Test func previewUnavailableAnswersExplainActualScopeWithoutDebugCodes() {
         let run = UUID()
         let excluded = AgentToolCompletion(key: .init(runID: run, index: 1), operationID: "document.history.undo",

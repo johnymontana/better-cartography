@@ -55,6 +55,8 @@ final class AgentChatModel {
     private(set) var busy = false
     private(set) var stopping = false
     private(set) var hasInFlightEffect = false
+    private(set) var selectedCapabilityScopeName: String?
+    private(set) var retainedConstraints = false
     var composer = ""
     @ObservationIgnored private let backend: any AgentChatBackend
     @ObservationIgnored private var runner: AgentRunner?
@@ -75,6 +77,9 @@ final class AgentChatModel {
     }
     var documentName: String { backend.documentName }
     var documentID: String { boundDocumentID }
+    var capabilityScopeText: String {
+        retainedConstraints ? "Interactive preview · inspection only" : "Interactive preview · layer appearance and view edits"
+    }
     var canSend: Bool { !closed && !busy && !hasInFlightEffect && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var canStop: Bool { busy && !stopping }
     var canContinueNative: Bool { nativeInput != nil && stage == .waitingForInput && !stopping }
@@ -101,6 +106,7 @@ final class AgentChatModel {
         guard !busy, !hasInFlightEffect else { return }
         detachRunner(); conversationID = nil; rows = []; recoveryRuns = []
         runReadyForCorrections = false
+        selectedCapabilityScopeName = nil; retainedConstraints = false
         question = nil; approval = nil; nativeInput = nil; unavailable = nil; activity = "New conversation"; stage = .idle
     }
 
@@ -119,6 +125,7 @@ final class AgentChatModel {
         refreshBinding()
         currentRunID = nil; streamingRowID = nil
         runReadyForCorrections = false
+        selectedCapabilityScopeName = nil; retainedConstraints = false
         question = nil; approval = nil; nativeInput = nil
         busy = true; stopping = false; unavailable = nil; stage = .preparing; activity = "Checking selected local models"
         append(.init(kind: .user, text: recovery == nil ? goal : "Resume interrupted run: \(goal)"))
@@ -221,6 +228,7 @@ final class AgentChatModel {
         busy = false; stopping = false; transitioning = false; currentRunID = nil; question = nil; approval = nil; nativeInput = nil
         hasInFlightEffect = false; conversationID = nil; rows = []; recoveryRuns = []; stage = .idle
         runReadyForCorrections = false
+        selectedCapabilityScopeName = nil; retainedConstraints = false
         modelName = "Selected local profile"; unavailable = nil
         activity = closing ? "Map closed" : "Map replaced; start a fresh run for the current map"
         boundDocumentID = backend.documentID; boundIncarnation = backend.incarnation
@@ -245,6 +253,11 @@ final class AgentChatModel {
         case .loading(let value): if !stopping { activity = Self.loadingText(value) }
         case .model(let identity):
             modelName = identity.reference.kind == .system ? "Apple's on-device model" : identity.reference.repo
+        case .capabilityScopeSelected(let name, let retained):
+            // The actual runner binding selected this scope. It is presentation
+            // evidence only; UI state never grants or filters invocation rights.
+            selectedCapabilityScopeName = Self.bounded(name)
+            retainedConstraints = retained
         case .generationStarted:
             streamingRowID = nil
             if !stopping { activity = "Generating locally" }

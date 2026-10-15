@@ -47,7 +47,7 @@ final class MapDocument: DraftAwareDocument {
     /// admission and job events. Detached on close.
     @MainActor private var jobBridge: EngineJobBridge?
     @MainActor private var nativeHostAdapter: DocumentNativeHostAdapter?
-    @MainActor private var nativeHostIncarnation: UUID?
+    @MainActor private var nativeHostIncarnation: String?
     @MainActor private var nativeHostClosed = false
     @MainActor private var agentChat: AgentChatModel?
     @MainActor var chatModel: AgentChatModel {
@@ -64,12 +64,14 @@ final class MapDocument: DraftAwareDocument {
     /// No active-window lookup is involved in a tool call or continuation.
     @MainActor func nativeAgentHost() throws -> DocumentNativeHostAdapter {
         guard !nativeHostClosed else { throw CocoaError(.fileNoSuchFile) }
-        if let nativeHostAdapter, nativeHostIncarnation == documentModelIncarnation,
-           nativeHostAdapter.router.boundDocumentID == engine.documentId(), !nativeHostAdapter.router.documentID().isEmpty { return nativeHostAdapter }
+        let lifecycle = engine.documentLifecycleControl()
+        guard !lifecycle.isClosed() else { throw CocoaError(.fileNoSuchFile) }
+        if let nativeHostAdapter, nativeHostIncarnation == lifecycle.incarnationId(),
+           nativeHostAdapter.router.boundDocumentID == lifecycle.documentId() { return nativeHostAdapter }
         nativeHostAdapter?.close()
         let adapter = try DocumentNativeHostAdapter(document: self)
         nativeHostAdapter = adapter
-        nativeHostIncarnation = documentModelIncarnation
+        nativeHostIncarnation = lifecycle.incarnationId()
         return adapter
     }
     nonisolated override var fileURL: URL? {

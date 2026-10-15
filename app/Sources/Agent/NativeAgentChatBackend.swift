@@ -23,16 +23,29 @@ final class NativeAgentChatBackend: AgentChatBackend {
         self.document = document; self.coordinator = coordinator; self.management = management
         self.session = session ?? document.conversationSession; self.prepareProfile = prepareProfile
     }
-    var documentID: String { document?.engine.documentId() ?? "" }
+    /// This is the accepted native mirror, not a Session read. UI event handling
+    /// and Stop must remain available while an inspection holds the engine lock.
+    private var acceptedIdentity: (id: String, incarnation: UUID)? {
+        guard let document else { return nil }
+        let lifecycle = document.engine.documentLifecycleControl()
+        guard !lifecycle.isClosed(), let incarnation = UUID(uuidString: lifecycle.incarnationId()) else { return nil }
+        return (lifecycle.documentId(), incarnation)
+    }
+    var documentID: String { acceptedIdentity?.id ?? "" }
     var documentName: String { document?.displayName ?? "Closed map" }
-    var incarnation: UUID? { document?.documentModelIncarnation }
+    var incarnation: UUID? { acceptedIdentity?.incarnation }
 
     func history(conversationID: UUID?) async throws -> AgentChatHistory {
         guard let document else { throw AgentRunnerError.wrongDocument }
         let engine = document.engine; let session = session; let path = document.fileURL?.path
+        guard let accepted = acceptedIdentity else { throw AgentRunnerError.wrongDocument }
         return try await Self.offMain {
-            guard let store = try session.store(documentID: engine.documentId(), parentDocumentID: engine.parentDocumentId(),
-                                                currentRevision: engine.revision(), packagePath: path) else { return AgentChatHistory() }
+            let info = engine.documentInfo()
+            let current = engine.documentLifecycleControl()
+            guard !current.isClosed(), info.documentId == accepted.id,
+                  current.incarnationId() == accepted.incarnation.uuidString.lowercased() else { throw AgentRunnerError.wrongDocument }
+            guard let store = try session.store(documentID: info.documentId, parentDocumentID: info.parentDocumentId,
+                                                currentRevision: info.revision, packagePath: path) else { return AgentChatHistory() }
             let conversations = store.conversations()
             let selected = conversationID.flatMap { id in conversations.contains { $0.id == id } ? id : nil } ?? conversations.first?.id
             guard let selected else { return AgentChatHistory(conversations: conversations) }
@@ -45,12 +58,17 @@ final class NativeAgentChatBackend: AgentChatBackend {
     func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
         guard let document else { throw AgentRunnerError.wrongDocument }
         try document.flushPendingDocumentEdits()
-        let incarnation = document.documentModelIncarnation
-        let engine = document.engine; let id = engine.documentId()
+        guard let accepted = acceptedIdentity else { throw AgentRunnerError.wrongDocument }
+        let incarnation = accepted.incarnation
+        let engine = document.engine; let id = accepted.id
         let session = session; let path = document.fileURL?.path
         let (store, conversation) = try await Self.offMain {
-            guard let store = try session.store(documentID: id, parentDocumentID: engine.parentDocumentId(),
-                                                currentRevision: engine.revision(), packagePath: path, create: true) else { throw AgentRunnerError.wrongDocument }
+            let info = engine.documentInfo()
+            let current = engine.documentLifecycleControl()
+            guard !current.isClosed(), info.documentId == id,
+                  current.incarnationId() == incarnation.uuidString.lowercased() else { throw AgentRunnerError.wrongDocument }
+            guard let store = try session.store(documentID: id, parentDocumentID: info.parentDocumentId,
+                                                currentRevision: info.revision, packagePath: path, create: true) else { throw AgentRunnerError.wrongDocument }
             let conversation: UUID
             if let conversationID, store.conversations().contains(where: { $0.id == conversationID }) { conversation = conversationID }
             else { conversation = try store.createConversation(title: String(title.prefix(160))) }
@@ -59,7 +77,7 @@ final class NativeAgentChatBackend: AgentChatBackend {
         let profile: ModelProfile
         if let prepareProfile { profile = try await prepareProfile(coordinator) }
         else { profile = try await management().prepareSelectedProviders(on: coordinator) }
-        guard document.engine.documentId() == id, document.documentModelIncarnation == incarnation else { throw AgentRunnerError.wrongDocument }
+        guard let accepted = acceptedIdentity, accepted.id == id, accepted.incarnation == incarnation else { throw AgentRunnerError.wrongDocument }
         // Existing native host-context producer supplies actual current selection/view.
         // No model-authored source/event_id is interpreted as a user constraint.
         document.synchronizeAgentContext()
@@ -81,7 +99,7 @@ final class NativeAgentChatBackend: AgentChatBackend {
     }
 
     func nativeHandler(_ completion: AgentToolCompletion) throws -> (@Sendable (NativeHostContinuation) async throws -> Outcome)? {
-        guard let document, current?.incarnation == document.documentModelIncarnation else { throw AgentRunnerError.wrongDocument }
+        guard let document, current?.incarnation == incarnation else { throw AgentRunnerError.wrongDocument }
         let adapter = try document.nativeAgentHost()
         guard let pending = adapter.router.pendingRequests.first(where: { $0.operationKey == completion.key.description }),
               let permission = adapter.permission(requestID: pending.id) else { return nil }
