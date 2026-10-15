@@ -12,6 +12,8 @@ private final class ScriptedNativeEngine: NativeHostEngine, @unchecked Sendable 
         var requests: [String] = []
         var direct = 0
         var revoked: [String] = []
+        var runCancelled: [String] = []
+        var genericCancelled: [String] = []
         var preparationHook: (@Sendable () -> Void)?
     }
     let state = Mutex(State())
@@ -44,7 +46,7 @@ private final class ScriptedNativeEngine: NativeHostEngine, @unchecked Sendable 
     }
     func grantApproval(approvalId: String) throws -> String { "{}" }
     func revokeApproval(approvalId: String) -> Bool { state.withLock { $0.revoked.append(approvalId) }; return true }
-    func cancelJob(jobId: String) throws -> Bool { true }
+    func cancelJob(jobId: String) throws -> Bool { state.withLock { $0.genericCancelled.append(jobId) }; return false }
 }
 
 private final class ScriptedNativeRun: NativeHostRunInvoker, Sendable {
@@ -55,7 +57,7 @@ private final class ScriptedNativeRun: NativeHostRunInvoker, Sendable {
     var isStopped: Bool { stopped.withLock { $0 } }
     func stop() { stopped.withLock { $0=true } }
     func invalidateDocument() { stop() }
-    func cancel(jobID:String) throws -> Bool { true }
+    func cancel(jobID:String) throws -> Bool { engine.state.withLock { $0.runCancelled.append("\(documentID):\(jobID)") }; return true }
     func invoke(operationID:String,argumentsJSON:String,expectedRevision:UInt64?,idempotencyKey:String?) throws -> String {
         if isStopped { return "{\"outcome\":\"cancelled\",\"job_id\":null}" }
         return try engine.invokeAgentForDocument(documentId:documentID,operationId:operationID,argumentsJson:argumentsJSON,expectedRevision:expectedRevision,idempotencyKey:idempotencyKey)
@@ -224,6 +226,24 @@ struct NativeHostRouterTests {
         let text=try #require(engine.state.withLock { $0.requests.last })
         #expect(try JSONDecoder().decode(Revision.self,from:Data(text.utf8)).expected_revision == UInt64.max)
     }
+    @Test func capturedRunCancellationNeverRoutesToAReplacementEngine() throws {
+        let engine = ScriptedNativeEngine()
+        let router = try NativeHostRouter(engine: engine)
+        let run = try router.bindAgentRun(documentID: "document-a")
+        run.stopCommitAdmission()
+        engine.state.withLock { $0.document = "document-b" }
+        #expect(try run.cancel(jobID: "old-owned-job"))
+        #expect(engine.state.withLock { $0.runCancelled } == ["document-a:old-owned-job"])
+        #expect(engine.state.withLock { $0.genericCancelled }.isEmpty)
+    }
+
+    @Test func aScopedClientCannotSilentlyBorrowALegacyFullBinding() throws {
+        let router = try NativeHostRouter(engine: ScriptedNativeEngine())
+        #expect(throws: CocoaError.self) {
+            _ = try router.bindAgentRun(documentID: "document-a", allowedOperationIDs: ["layer.tree.list"], refuseConstrainedMutations: true)
+        }
+    }
+
     @Test func scopedRunStopNeverRevokesAnotherRunsPickerOrChildAuthority() async throws {
         let engine=ScriptedNativeEngine();let router=try NativeHostRouter(engine:engine);let stopped=try router.bindAgentRun(documentID:"document-a");let live=try router.bindAgentRun(documentID:"document-a")
         _ = try stopped.invoke(operationID:"host.file.pick_import",argumentsJSON:"{}",expectedRevision:7,idempotencyKey:"stopped-run")

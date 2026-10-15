@@ -648,8 +648,12 @@ impl SvgExportJob {
                 return Err(SessionError::Cancelled);
             }
             let control = carto_terrain::TerrainReadControl::new(128 << 20)?;
-            let mut staging = map_export::StagedExport::new(path, &control)
-                .map_err(|e| SessionError::Other(e.to_string()))?;
+            let mut staging = map_export::StagedExport::new(path, &control).map_err(|error| {
+                SessionError::Write {
+                    path: path.to_path_buf(),
+                    error,
+                }
+            })?;
             let mut written = Vec::new();
             let generated = self.write(
                 staging.main(),
@@ -1085,8 +1089,12 @@ impl RasterExportJob {
                 return Err(SessionError::Cancelled);
             }
             let control = carto_terrain::TerrainReadControl::new(128 << 20)?;
-            let mut staging = map_export::StagedExport::new(path, &control)
-                .map_err(|e| SessionError::Other(e.to_string()))?;
+            let mut staging = map_export::StagedExport::new(path, &control).map_err(|error| {
+                SessionError::Write {
+                    path: path.to_path_buf(),
+                    error,
+                }
+            })?;
             self.write_image(staging.main(), &mut |p| {
                 if let Some(handle) = handle {
                     handle.progress("strips", p.done_rows.into(), Some(p.total_rows.into()));
@@ -5234,7 +5242,7 @@ mod tests {
             .export_svg(&missing, 160, 100, &SvgExportOptions::default())
             .unwrap_err();
         assert!(
-            matches!(&err, SessionError::Write { path, .. } if Some(path.as_path()) == missing.parent()),
+            matches!(&err, SessionError::Write { path, .. } if *path == missing),
             "{err}"
         );
         assert!(err.to_string().starts_with("writing "), "{err}");

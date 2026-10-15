@@ -98,6 +98,7 @@ public enum NativeHostResult: Sendable {
 /// Domain operations continue through the ordinary Rust agent invocation path.
 public protocol NativeHostEngine: Sendable {
     func beginNativeAgentRun(documentID: String) throws -> any NativeHostRunInvoker
+    func beginNativeAgentRun(documentID: String, allowedOperationIDs: [String]?, refuseConstrainedMutations: Bool) throws -> any NativeHostRunInvoker
     func capabilitiesJson() -> String
     func describeCapability(id: String) throws -> String
     func documentId() -> String
@@ -110,6 +111,14 @@ public protocol NativeHostEngine: Sendable {
     func cancelJob(jobId: String) throws -> Bool
 }
 extension Engine: NativeHostEngine {}
+public extension NativeHostEngine {
+    func beginNativeAgentRun(documentID: String, allowedOperationIDs: [String]?, refuseConstrainedMutations: Bool) throws -> any NativeHostRunInvoker {
+        // Legacy full-mode fakes may provide their existing binding. A scoped
+        // client must supply actual scope enforcement; never silently downgrade.
+        guard allowedOperationIDs == nil, !refuseConstrainedMutations else { throw CocoaError(.fileReadNoPermission) }
+        return try beginNativeAgentRun(documentID: documentID)
+    }
+}
 
 public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
     private struct RequestWire: Codable, Equatable {
@@ -176,9 +185,9 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
     }
 
     public var boundDocumentID: String { target }
-    public func bindAgentRun(documentID: String) throws -> NativeHostRouterRun {
+    public func bindAgentRun(documentID: String, allowedOperationIDs: [String]? = nil, refuseConstrainedMutations: Bool = false) throws -> NativeHostRouterRun {
         guard documentID == target, isCurrent else { throw CocoaError(.fileNoSuchFile) }
-        return NativeHostRouterRun(router: self, owner: RunOwner(invoker: try engine.beginNativeAgentRun(documentID: documentID)))
+        return NativeHostRouterRun(router: self, owner: RunOwner(invoker: try engine.beginNativeAgentRun(documentID: documentID, allowedOperationIDs: allowedOperationIDs, refuseConstrainedMutations: refuseConstrainedMutations)))
     }
     public func capabilitiesJSON() -> String { engine.capabilitiesJson() }
     public func describeCapability(id: String) throws -> String { try engine.describeCapability(id: id) }
@@ -472,5 +481,5 @@ public final class NativeHostRouterRun: CapabilityInvoker, Sendable {
         guard documentID == boundDocumentID else { throw CocoaError(.fileNoSuchFile) }
         return try invokeAuthorized(requestJSON:requestJSON)
     }
-    public func cancel(jobID: String) throws -> Bool { try router.cancel(jobID: jobID) }
+    public func cancel(jobID: String) throws -> Bool { try owner.invoker.cancel(jobID: jobID) }
 }

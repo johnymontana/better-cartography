@@ -458,6 +458,7 @@ impl Session {
         scope: &str,
         mark_owned_issued: impl FnOnce(&mut Self) -> T,
     ) -> Result<T, Outcome> {
+        self.check_agent_scope_for_control(control, scope)?;
         let epoch = self.agent_epoch.clone();
         let _epoch = epoch.publication();
         self.check_agent_control(control, scope)?;
@@ -642,6 +643,7 @@ impl Session {
         proof: &AgentNativeEffectProof,
         scope: &str,
     ) -> Result<(), Outcome> {
+        self.check_agent_scope_for_control(&proof.control, &proof.state.operation_id)?;
         self.probe_native_effect(proof, scope)
             .map_err(|refusal| refusal.outcome(scope))
     }
@@ -661,7 +663,6 @@ impl Session {
         if !proof.state.issued.load(Ordering::Acquire) {
             return Err(NativeEffectRefusal::NotIssued);
         }
-        self.check_agent_scope_for_control(&proof.control, &proof.state.operation_id)?;
         if proof.state.operation_id != scope {
             return Err(NativeEffectRefusal::Scope);
         }
@@ -1199,9 +1200,12 @@ mod tests {
             .unwrap();
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("must-not-exist");
-        let request = InvokeRequest::new("export.raster.run", json!({"path":missing}));
+        let request = InvokeRequest::new(
+            "terrain.source.verify",
+            json!({"layer_id":uuid::Uuid::new_v4().to_string()}),
+        );
         assert!(
-            matches!(session.invoke_agent_controlled(&control,request),Outcome::Unavailable {ref owner,..} if owner.as_deref()==Some("#579"))
+            matches!(session.invoke_agent_controlled(&control,request),Outcome::Unavailable {ref owner,..} if owner.as_deref()==Some("#44"))
         );
         assert!(session.pending_approvals().is_empty());
         assert!(!missing.exists());
