@@ -37,10 +37,15 @@ model qualification is claimed by this branch.
 
 ## Verification state
 
-Source-only during the external-effects lane's exclusive build window. Formatting
-and diff checks pass. Five Session and one actual FFI regression are added for
+Implemented during the external-effects lane's exclusive build window. Formatting
+and diff checks pass. Six Session and one actual FFI regression are added for
 direct/nested/prepared/discovery boundaries, live/expired/inactive constraints,
 approval replay/native preparation, exact trusted-context exception, Stop and
-same-UUID replacement. Mandatory Rust gates and actual regenerated bindings remain
-pending. Runner/native production integration must consume this endpoint; a Swift
+same-UUID replacement, including a permitted change-set wrapper containing an
+excluded child step. The six actual Session regressions pass on the integrated
+#579 source, zero failures in 0.15 seconds (`/tmp/m3-579-scope.log`). Its tested
+scope module is byte-identical to this branch (SHA-256
+`42e65fa28c5e2f8d7814c5216afa8068f80960b718ffe15b9d8c18741cb4cd53`).
+The actual FFI regression, mandatory full Rust gates and regenerated bindings
+remain pending. Runner/native production integration must consume this endpoint; a Swift
 catalog filter alone does not satisfy this issue.
