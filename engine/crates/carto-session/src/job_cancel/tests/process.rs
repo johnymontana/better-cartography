@@ -244,10 +244,10 @@ fn spawn_owner(root: &Path) -> (Session, Owner, Value) {
     let (send, events) = mpsc::channel();
     let thread = std::thread::spawn(move || {
         for line in BufReader::new(output).lines().map_while(Result::ok) {
-            if let Some((_, value)) = line.split_once(PREFIX) {
-                if send.send(serde_json::from_str(value).unwrap()).is_err() {
-                    break;
-                }
+            if let Some((_, value)) = line.split_once(PREFIX)
+                && send.send(serde_json::from_str(value).unwrap()).is_err()
+            {
+                break;
             }
         }
     });
@@ -446,7 +446,7 @@ fn endpoint_limit_fixture_process() {
     let mut owners = Vec::new();
     let mut work = Vec::new();
     for index in 0..MAX_ENDPOINTS {
-        let mut owner = Session::new(&format!("Endpoint owner {index}"));
+        let mut owner = Session::new(format!("Endpoint owner {index}"));
         owner.set_job_journal_directory(Some(root.join("Jobs")));
         work.push(handle(&owner));
         owners.push(owner);
