@@ -6,7 +6,7 @@ use std::{
 };
 
 use carto_core::{
-    Crs, Layer, VectorSource, View,
+    Bbox, Crs, Layer, VectorSource, View,
     command::{AddLayer, SetView},
 };
 use carto_data::{Database, ImportSummary, sanitize_table_name};

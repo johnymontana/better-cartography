@@ -5313,6 +5313,38 @@ mod tests {
     }
 
     #[test]
+    fn first_staged_vector_import_keeps_the_view_when_padding_would_overflow() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("finite-wide-polygon.geojson");
+        std::fs::write(
+            &path,
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature",
+              "properties":{},"geometry":{"type":"Polygon","coordinates":[[
+                [1.7e308,-5e307],[1.79e308,-5e307],[1.79e308,5e307],
+                [1.7e308,5e307],[1.7e308,-5e307]
+              ]]}}]}"#,
+        )
+        .unwrap();
+        let mut session = Session::new("Finite staged vector import");
+        session.set_crs("EPSG:4326").unwrap();
+        let before = session.view_extent();
+        let layer = session.import_vector(&path, None).unwrap().id;
+        let bounds = session.features_extent(&layer, &[0]).unwrap().unwrap();
+        assert!(bounds.is_valid());
+        assert!(!bounds.padded(0.05).is_valid());
+        assert_eq!(session.view_extent(), before);
+        assert_eq!(session.list_layers().len(), 1);
+        assert!(session.project_json().is_ok());
+        assert!(session.undo().unwrap().is_some());
+        assert!(session.list_layers().is_empty());
+        assert_eq!(session.view_extent(), before);
+        assert!(session.redo().unwrap().is_some());
+        assert_eq!(session.list_layers().len(), 1);
+        assert_eq!(session.view_extent(), before);
+        assert!(session.project_json().is_ok());
+    }
+
+    #[test]
     fn first_raster_import_keeps_the_view_when_padding_would_overflow() {
         let mut session = Session::new("Finite import");
         let before = session.view_extent();
