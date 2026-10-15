@@ -85,6 +85,7 @@ public actor AgentRunner {
         var userEventID: Int64?
         var awaitingJobs = false
         var finishing = false
+        var completionRecoveryUsed = false
     }
 
     public init(documentID: String, host: any AgentRunHost, coordinator: ResourceCoordinator,
@@ -703,7 +704,8 @@ public actor AgentRunner {
                 try monitor.admit(call)
             }, didOutput: { call, output in
                 monitor.correlate(call, output: output)
-                if controls.pendingQuestion != nil || controls.completion != nil || controls.pendingPhaseSwitch != nil || monitor.snapshot.pending != nil {
+                if controls.pendingQuestion != nil || controls.completion != nil || controls.pendingPhaseSwitch != nil
+                    || monitor.snapshot.pending != nil || monitor.snapshot.recovery != nil {
                     throw ProviderError.generationFailed("runner.turn_boundary")
                 }
             })
@@ -813,6 +815,10 @@ public actor AgentRunner {
             launch(prompt: "Continue the current goal in the requested tool phase, preserving verified effects.")
             return
         }
+        if let recovery = current.monitor.takeInspectionRecovery() {
+            launch(prompt: recovery)
+            return
+        }
         if let generationError { await finish(stage: .failed, message: "The provider could not complete the turn: \(generationError)"); return }
         let bad = snapshot.completions.contains { completion in
             switch completion.outcome {
@@ -832,8 +838,14 @@ public actor AgentRunner {
             await finish(stage: .failed, message: snapshot.reason ?? "The request ended with unsuccessful tool or job results. Verified partial outcomes are retained.")
         } else if completion?.outcome == .blocked || completion?.outcome == .refused {
             await finish(stage: .failed, message: completion?.summary ?? "The requested work could not complete.")
+        } else if completion?.outcome == .done {
+            await finish(stage: .completed, message: "The model ended the request. The recorded tool outcomes are the verified result.")
+        } else if !current.completionRecoveryUsed {
+            current.completionRecoveryUsed = true
+            context = current
+            launch(prompt: "The generation ended without an explicit completion. Reconcile every part of the current user goal against actual tool results. Continue missing work without replaying completed effects. If a material fact is missing use ask_user; otherwise use finish with done only for completed work or blocked/refused with the unperformed parts. A prose ending or successful read alone is not completion.")
         } else {
-            await finish(stage: .completed, message: "The turn ended. The recorded tool outcomes are the verified result.")
+            await finish(stage: .failed, message: "The generation ended without establishing completion after the bounded recovery. Verified partial outcomes and model-authored text are retained.")
         }
     }
 

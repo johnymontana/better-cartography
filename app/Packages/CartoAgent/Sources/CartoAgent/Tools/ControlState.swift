@@ -52,7 +52,16 @@ public struct Completion: Sendable, Equatable {
 public final class ControlState: Sendable {
     private let state = Mutex(State())
 
+    /// The actual callable set of the current SDK turn. This is a routing fact,
+    /// never a grant: the immutable catalog and engine binding still decide scope.
+    struct ActiveTools: Sendable {
+        let phase: ToolPhase
+        let request: RoutingRequest
+        let names: Set<String>
+    }
+
     struct State {
+        var activeTools: ActiveTools?
         var phaseSwitch: PhaseSwitch?
         var pendingQuestion: PendingQuestion?
         var completion: Completion?
@@ -66,6 +75,12 @@ public final class ControlState: Sendable {
             defer { state.phaseSwitch = nil }
             return state.phaseSwitch
         }
+    }
+
+    var activeTools: ActiveTools? { state.withLock { $0.activeTools } }
+
+    func configure(phase: ToolPhase, request: RoutingRequest, toolNames: [String]) {
+        state.withLock { $0.activeTools = ActiveTools(phase: phase, request: request, names: Set(toolNames)) }
     }
 
     public var pendingQuestion: PendingQuestion? { state.withLock { $0.pendingQuestion } }
