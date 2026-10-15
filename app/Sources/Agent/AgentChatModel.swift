@@ -337,6 +337,8 @@ final class AgentChatModel {
                 }
             } else if state == "preview-active-constraints" {
                 "This map has active constraints. The preview can inspect it but cannot edit it."
+            } else if state == "preview-retained-constraints" {
+                "This map has retained constraint records. The preview can inspect it but cannot edit it. Starting a new chat keeps that restriction."
             } else {
                 "Unavailable: \(state)\(owner.map { " · \($0)" } ?? "")"
             }

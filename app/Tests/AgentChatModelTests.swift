@@ -103,6 +103,12 @@ struct AgentChatModelTests {
         let constraintText = AgentChatModel.outcomeText(constrained)
         #expect(constraintText.contains("active constraints") && constraintText.contains("cannot edit"))
         #expect(!constraintText.contains("preview-active-constraints") && !constraintText.contains("#602"))
+        let retained = AgentToolCompletion(key: .init(runID: run, index: 3), operationID: "style.simple.set",
+                                          arguments: .object([:]), expectedRevision: 4,
+                                          outcome: .unavailable(state: "preview-retained-constraints", owner: "#554", milestone: "M3.1 Full Agent"))
+        let retainedText = AgentChatModel.outcomeText(retained)
+        #expect(retainedText.contains("retained constraint records") && retainedText.contains("new chat"))
+        #expect(!retainedText.contains("preview-retained-constraints") && !retainedText.contains("#554"))
     }
 
     @Test func actualLockedAndReplacedRefusalsDescribeRecoveryWithoutChangingPolicy() {

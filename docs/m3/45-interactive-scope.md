@@ -52,6 +52,15 @@ and remain read-only until that constraint's enforcement is supported. This must
 an authoritative check under Session serialization with the controlled invocation,
 not a separate UI context snapshot or a model promise to honor a region.
 
+Retained active constraint records are also document-wide: a bounded existence
+query reads the actual UUID-bound conversation store across all conversations,
+including records older than the history picker's limit. Before minting a preview
+run, the shared runner uses these facts only to select inspection rows from its
+actual manifest. It does not parse constraint text, restore an engine constraint,
+or grant authority. A new chat cannot bypass this conservative restriction.
+An unreadable store fails preparation rather than assuming no constraints.
+Full restoration remains #554 in M3.1.
+
 ## Integration and verification status
 
 Source-only draft on accepted main
@@ -61,6 +70,12 @@ marked undoable/reversible by the actual registry. New pure tests are drafted fo
 whole-row filtering, retained evidence, exact full-scope passthrough, malformed
 metadata, omitted wrapper/deferred paths and the actual selected registry rows.
 They have **not run** during the Data #579 build window.
+
+Additional source-only regressions cover retained constraints after 1,002 newer
+conversations and a store reopen, retirement of the recorded constraint, exact
+document isolation, a closed-store failure, and manifest-derived inspection-only
+selection. The chat's typed refusal explains retained constraints without exposing
+internal issue/state codes. These updated checks are also unrun.
 
 Additional native SDK/Engine/router tests are drafted for a constant stroke edit
 whose real Agent-origin observer supplies dirty/Undo state, native Save/reopen,
