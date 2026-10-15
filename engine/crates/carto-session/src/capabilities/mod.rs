@@ -356,6 +356,18 @@ pub struct Parameter {
     pub unit: Unit,
     pub required: bool,
     pub doc: &'static str,
+    /// Inclusive integer bounds carried into runtime tool schemas and validation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minimum: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub maximum: Option<u64>,
+}
+impl Parameter {
+    const fn integer_range(mut self, minimum: u64, maximum: u64) -> Self {
+        self.minimum = Some(minimum);
+        self.maximum = Some(maximum);
+        self
+    }
 }
 
 /// Where a row is reachable today, as strings the completeness tests check:
@@ -444,6 +456,8 @@ pub(crate) mod prelude {
             unit,
             required: true,
             doc,
+            minimum: None,
+            maximum: None,
         }
     }
 
@@ -460,6 +474,8 @@ pub(crate) mod prelude {
             unit,
             required: false,
             doc,
+            minimum: None,
+            maximum: None,
         }
     }
 
@@ -699,6 +715,18 @@ fn row_problems(row: &Capability, problems: &mut Vec<String>) {
         }
         if p.doc.trim().is_empty() {
             found.push(format!("argument {:?} has no doc", p.name));
+        }
+        if (p.minimum.is_some() || p.maximum.is_some()) && p.value != ValueType::Integer {
+            found.push(format!(
+                "argument {:?} has integer bounds on a non-integer",
+                p.name
+            ));
+        }
+        if p.minimum
+            .zip(p.maximum)
+            .is_some_and(|(minimum, maximum)| minimum > maximum)
+        {
+            found.push(format!("argument {:?} has reversed integer bounds", p.name));
         }
         value_type_problems(&p.value, &format!("argument {}", p.name), &mut found);
     }

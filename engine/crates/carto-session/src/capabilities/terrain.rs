@@ -502,26 +502,26 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Job,
-        summary: "Stream a procedural classic workload (100M cells by default) and report stage timings. Runs inline and currently has no cancellation point; another invoke cannot interrupt it. The job ends after the workload returns.",
+        summary: "Stream a bounded procedural classic workload (1024 × 1024 by default, at most 2048 × 2048 and 4096 tiles) and report stage timings. Registry cancellation stops the shared control between tiles.",
         arguments: &[
             opt(
                 "width",
                 ValueType::Integer,
                 Unit::None,
-                "Procedural grid columns (10000 by default).",
-            ),
+                "Procedural grid columns, 1 to 2048 (1024 by default).",
+            ).integer_range(1, crate::terrain_execution::AGENT_BENCHMARK_MAX_SIZE),
             opt(
                 "height",
                 ValueType::Integer,
                 Unit::None,
-                "Procedural grid rows (10000 by default).",
-            ),
+                "Procedural grid rows, 1 to 2048 (1024 by default).",
+            ).integer_range(1, crate::terrain_execution::AGENT_BENCHMARK_MAX_SIZE),
             opt(
                 "tile_size",
                 ValueType::Integer,
                 Unit::None,
-                "Execution tile size, 1 to 1024 (512 by default).",
-            ),
+                "Execution tile size, 1 to 1024 (512 by default); the grid may contain at most 4096 tiles.",
+            ).integer_range(1, 1024),
             opt(
                 "backend",
                 ValueType::Enum {
@@ -543,10 +543,13 @@ pub(super) const ROWS: &[Capability] = &[
         availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[],
-        cancellable: false,
+        cancellable: true,
         undoable: false,
         owner: "#328",
-        tests: &["terrain_benchmark_run_reports_a_small_procedural_workload"],
+        tests: &[
+            "terrain_benchmark_run_reports_a_small_procedural_workload",
+            "terrain_benchmark_bounds_and_registry_cancellation",
+        ],
         bindings: Bindings {
             session: &["Session.terrain_benchmark_job"],
             ffi: &[],
@@ -1733,6 +1736,8 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: false,
         owner: "#328",
         tests: &[
+            "terrain_local_rows_check_generated_lineage_and_current_nested_descriptors_without_connections",
+            "terrain_local_worker_authority_is_retained_and_native_explicit_verification_works",
             "linked_source_verification_is_explicit_and_never_changes_model_or_history",
             "terrain_source_verify_runs_one_inline_job_and_changes_nothing",
         ],
@@ -1961,6 +1966,8 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: true,
         owner: "#328",
         tests: &[
+            "terrain_local_rows_check_generated_lineage_and_current_nested_descriptors_without_connections",
+            "terrain_local_worker_authority_is_retained_and_native_explicit_verification_works",
             "contour_command_is_one_step_and_regeneration_preserves_current_style_and_label_ids",
             "native_adapter_matches_shared_generation_and_rejects_canceled_late_commit",
             "terrain_contours_run_matches_session",
@@ -2071,6 +2078,8 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: true,
         owner: "#328",
         tests: &[
+            "terrain_local_rows_check_generated_lineage_and_current_nested_descriptors_without_connections",
+            "terrain_local_worker_authority_is_retained_and_native_explicit_verification_works",
             "classes_reject_closed_canceled_locked_stale_and_cross_product_publication",
             "classes_share_one_step_publication_and_keep_style_labels_and_retained_assets",
             "native_classes_match_shared_descriptor_and_reject_duplicate_or_canceled_publication",

@@ -402,7 +402,7 @@ impl Session {
 impl TerrainRenderCapture {
     /// Retain the caller's source authority through worker preparation. Native
     /// explicit source workflows keep their resolver; local capabilities install
-    /// a rejecting URL resolver here before preparation.
+    /// TerrainResolver::local_only(None).url_resolver here before preparation.
     pub fn with_url_resolver(
         mut self,
         resolver: std::sync::Arc<carto_data::terrain::TerrainUrlResolver>,

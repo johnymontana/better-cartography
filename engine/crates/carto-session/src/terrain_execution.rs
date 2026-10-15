@@ -365,6 +365,41 @@ fn cancelled_or(control: &TerrainReadControl, e: crate::SessionError) -> crate::
     }
 }
 
+/// Agent benchmarks are a bounded interactive diagnostic. The standalone CLI's
+/// explicit benchmark retains the larger qualification workloads.
+pub const AGENT_BENCHMARK_DEFAULT_SIZE: u64 = 1024;
+pub const AGENT_BENCHMARK_MAX_SIZE: u64 = 2048;
+pub const AGENT_BENCHMARK_MAX_TILES: u64 = 4096;
+
+pub(crate) fn validate_agent_benchmark(
+    width: u64,
+    height: u64,
+    tile_size: u32,
+) -> Result<(), TerrainReadError> {
+    if width == 0
+        || height == 0
+        || width > AGENT_BENCHMARK_MAX_SIZE
+        || height > AGENT_BENCHMARK_MAX_SIZE
+    {
+        return Err(TerrainReadError::InvalidConfiguration(format!(
+            "agent benchmark dimensions must be 1..{AGENT_BENCHMARK_MAX_SIZE}"
+        )));
+    }
+    if tile_size == 0 || tile_size > 1024 {
+        return Err(TerrainReadError::InvalidConfiguration(
+            "benchmark tile size must be 1..1024".into(),
+        ));
+    }
+    if width.div_ceil(tile_size as u64) * height.div_ceil(tile_size as u64)
+        > AGENT_BENCHMARK_MAX_TILES
+    {
+        return Err(TerrainReadError::InvalidConfiguration(format!(
+            "agent benchmark must use at most {AGENT_BENCHMARK_MAX_TILES} tiles; increase tile_size"
+        )));
+    }
+    Ok(())
+}
+
 impl crate::Session {
     /// [`run_terrain_pipeline`] as one inline terrain job (#328,
     /// `terrain.pipeline.run`, label "Run terrain pipeline", stage `run`,
@@ -409,8 +444,10 @@ impl crate::Session {
 
     /// The procedural classic benchmark ([`benchmark`]) as one inline
     /// terrain job (#328, `terrain.benchmark.run`, label "Terrain
-    /// benchmark", stage `run`, result the report). The benchmark has no
-    /// cancellation point; the job ends when it does.
+    /// benchmark", stage `run`, result the report). Dimensions and tile count
+    /// are bounded by the agent manifest. Cancellation reaches the shared
+    /// control between tiles and during source/kernel work; no partial report
+    /// is reported as successful.
     pub fn terrain_benchmark_job(
         &self,
         (width, height): (u64, u64),
@@ -419,19 +456,35 @@ impl crate::Session {
         budget_bytes: u64,
         request: crate::JobRequest,
     ) -> Result<crate::Started<BenchmarkReport>, crate::SessionError> {
+        validate_agent_benchmark(width, height, tile_size)?;
+        let budget = TerrainMemoryBudget::new(budget_bytes, physical_memory_bytes()?)?;
+        let control = budget.control();
+        let cancel = control.clone();
         let mut spec = crate::JobSpec::import("terrain.benchmark.run", request)
             .labelled("Terrain benchmark")
+            .on_cancel(move || cancel.cancel())
             .run_inline();
         spec.kind = crate::JobKind::Terrain;
         let job = match self.register_job(spec)? {
             crate::JobTicket::New(job) => job,
             crate::JobTicket::Existing(record) => return Ok(crate::Started::Existing(record)),
         };
-        job.start()?;
+        if let Err(error) = job.start_unless_cancelled(&|| control.check_cancelled().is_err()) {
+            return Err(cancelled_or(&control, error));
+        }
         job.progress("run", 0, None);
-        let result = physical_memory_bytes()
-            .and_then(|ram| benchmark(width, height, tile_size, backend, budget_bytes, ram))
-            .map_err(crate::SessionError::from);
+        let result = carto_terrain::executor::benchmark::run_with_control(
+            width,
+            height,
+            tile_size,
+            backend,
+            &control,
+            |completed, total| {
+                job.progress("run", completed, Some(total));
+            },
+        )
+        .map_err(crate::SessionError::from)
+        .map_err(|error| cancelled_or(&control, error));
         let value = result
             .as_ref()
             .ok()

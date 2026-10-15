@@ -1,0 +1,83 @@
+# #611 — local terrain source authority and bounded benchmarks
+
+This supplements the historical #328 evidence in `328-terrain-adapters.md`. Its
+manifest-based `terrain_remote_input` guard and uncancellable 100M-cell agent
+benchmark description are superseded by this change. No M3.1 activation, model,
+16 GB hardware, human or full qualification acceptance is implied.
+
+## Source behavior and shared APIs
+
+`Session::validate_local_terrain_input(id, control)` resolves either a terrain
+layer or a materialized generated vector's own `derived.input` sources. It uses
+`carto_data::terrain::validate_local_elevation_sources`, which traverses the actual
+source descriptors through the existing bounded acquisition parser: 4 MiB per VRT,
+16 dependency levels and 4096 members. TIFF identification uses content, not suffix.
+Saved dependency manifests are not authority for current linked descriptor content.
+Missing/unsupported sources fail closed. No network resolver or credential provider
+is consulted; remote source rejection is typed `TerrainReadError::NetworkRequired`.
+
+Local contour/class rows return `denied prerequisite.network` before registering a
+job for remote terrain roots, terrain-tile roots or nested remote VRT members, also
+when reached from generated contour/class lineage. Ordinary local input workflows
+remain supported; a URL appearing in a comment does not cause rejection.
+
+A preflight cannot authorize later descriptor contents. Local contour/class worker
+snapshots and the source-verification job therefore retain a rejecting URL resolver
+through reopening. `TerrainResolver::local_only(package_dir)` is shared source
+policy. `ContourSnapshot`, `ClassSnapshot`, `TerrainSourceCheck` and
+`TerrainRenderCapture` accept an ephemeral `with_url_resolver`; that capture seam
+is available for #506 to retain local authority through output preparation. Native
+explicit source verification, including the public registered job wrapper, continues to use its existing default or explicitly supplied resolver. Missing or
+changed local source verification retains its diagnostic/invalidation semantics.
+Replayed idempotency keys report the original recorded outcome before source
+preflight, without reopening a changed descriptor or starting another job.
+
+This API covers strict terrain TIFF/VRT inputs. Generic RasterReader/image/tile
+output and its broader local/remote authorization are #506's responsibility.
+Exporting an already materialized vector does not reopen its terrain provenance.
+
+## Benchmark bounds and cancellation
+
+The agent row defaults to 1024 × 1024, with both dimensions in 1..2048, tile size
+in 1..1024 and at most 4096 tiles. Inclusive dimension/tile bounds are published in
+the manifest and generated runtime JSON schemas; the Session job repeats validation
+before admission. This bounds inline engine work without changing the standalone
+CLI's explicit larger benchmark workloads.
+
+The job registers an `on_cancel` callback sharing the executor's exact control.
+`benchmark::run_with_control` checks cancellation before work, between tiles and
+after completed-tile progress; source/kernel checks share the control. A cancelled
+run returns no successful partial report. Registry cancellation can use the existing
+controller without acquiring the engine mutex. The manifest now says cancellable.
+The inline call still holds its engine mutex until the current kernel/read returns.
+Work bounds do not prove a native responsiveness/latency target, classify all terrain
+jobs or close #612; no foreign-process cancellation claim under #683 is made.
+
+## Deterministic coverage
+
+- `terrain_local_rows_check_generated_lineage_and_current_nested_descriptors_without_connections`:
+  a real generated contour, HTTPS/tile lineage, disguised/nested VRT descriptor
+  replacement with a stale saved local manifest, harmless URL comments and retained
+  local generated input. A listening loopback socket is positively probed, drained
+  and checked for zero connection attempts from the production local rows. Refusal
+  changes neither revision nor job count.
+- `terrain_local_worker_authority_is_retained_and_native_explicit_verification_works`:
+  an actual TIFF acquired through the native explicit HTTPS resolver mapped to a
+  controlled local HTTP server, native remote contour generation, local row
+  denial and rejecting worker source/contour/class/render captures. The server
+  records actual native reads and no new local-tool requests. Explicit native
+  verification still reopens the recorded remote source successfully.
+- `terrain_benchmark_bounds_and_registry_cancellation`: invalid sizes/tile counts
+  rejected before job admission; schema maximums; cancellation from a second
+  thread after exactly one completed tile; terminal `cancelled`, no partial report
+  or revision, and a successful default CPU run reports 1024 × 1024 / four tiles.
+- Existing terrain adapter, source verification, derived-vector, immutable capture
+  and shared registry suites remain required regression coverage.
+
+## Verification status
+
+Source implementation on base `5169e978` at 2026-10-15. Immutable worktree build
+caches were seeded. Formatting and `git diff --check` passed. Compilation, focused
+runtime tests, strict workspace checks, independent review and exact-current-main
+local CI remain pending; the shared build window is queued behind #331/#693/#506.
+No app was replaced or launched by this issue's worker.

@@ -186,10 +186,7 @@ fn local_only(
 /// A resolver that refuses every URL: a local row's linked VRT whose
 /// children are `https://` or `/vsicurl/` never reaches the network.
 fn local_resolver() -> TerrainResolver {
-    TerrainResolver {
-        package_dir: None,
-        url_resolver: Some(local_only_url_resolver()),
-    }
+    TerrainResolver::local_only(None)
 }
 
 /// [`local_resolver`]'s refusal as `validation_error` code `enum` at
@@ -214,13 +211,29 @@ fn remote_member(
     }
 }
 
-/// `denied prerequisite.network` when layer `id`'s terrain reads a remote
-/// input (an HTTPS or tile source, or a VRT's remote child): these rows
-/// read local inputs only and never contact the network.
-fn remote_layer(s: &Session, id: &str, row: &str) -> Option<Reply> {
-    match s.terrain_remote_input(id) {
-        Ok(Some(_)) => Some(denied(row, "network")),
-        _ => None,
+/// `denied prerequisite.network` when terrain or a generated vector's own
+/// physical input requires a remote root/member. Parse current descriptors,
+/// not just dependency metadata saved by an earlier preparation. Workers also
+/// retain the local-only resolver through every reopen.
+fn remote_layer(
+    s: &Session,
+    a: &Arguments,
+    id: &str,
+    row: &str,
+) -> Result<Option<Reply>, SessionError> {
+    // A replay reports the original physical outcome, even if its source file
+    // has since changed. It never reopens the input or starts another job.
+    if let Some(record) = s.existing_job(&request_of(a)) {
+        return existing(&record).map(Some);
+    }
+    let control = TerrainReadControl::new(IMPORT_BUDGET)?;
+    match s.validate_local_terrain_input(id, &control) {
+        Ok(()) => Ok(None),
+        Err(error) if is_remote_refusal(&error) => Ok(Some(denied(row, "network"))),
+        // Explicit verification owns missing/changed-source diagnostics and
+        // Final-image invalidation. Its worker retains the rejecting resolver.
+        Err(_) if matches!(row, "terrain.source.verify" | "terrain.mask.verify") => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -584,11 +597,27 @@ fn pipeline_run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionErro
 }
 
 fn benchmark_run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
-    let width = a.opt_u64("width")?.unwrap_or(10_000);
-    let height = a.opt_u64("height")?.unwrap_or(10_000);
+    let width = a
+        .opt_u64("width")?
+        .unwrap_or(crate::terrain_execution::AGENT_BENCHMARK_DEFAULT_SIZE);
+    let height = a
+        .opt_u64("height")?
+        .unwrap_or(crate::terrain_execution::AGENT_BENCHMARK_DEFAULT_SIZE);
     let tile_size = a.opt("tile_size")?.unwrap_or(512);
     let backend = backend(a)?;
     let budget = budget_bytes(a)?;
+    let maximum = crate::terrain_execution::AGENT_BENCHMARK_MAX_SIZE;
+    for (name, size) in [("width", width), ("height", height)] {
+        if size == 0 || size > maximum {
+            return Err(a.refuse(
+                name,
+                "range",
+                format!("agent benchmark dimensions must be 1..{maximum}"),
+            ));
+        }
+    }
+    crate::terrain_execution::validate_agent_benchmark(width, height, tile_size)
+        .map_err(|error| a.refuse("tile_size", "range", error.to_string()))?;
     match s.terrain_benchmark_job((width, height), tile_size, backend, budget, request_of(a))? {
         Started::New(report) => Ok(Reply::value(
             result_json(&report)?,
@@ -1027,7 +1056,7 @@ fn mask_verify(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError
         "terrain.mask.verify",
         false
     ));
-    if let Some(reply) = remote_layer(s, &id, "terrain.mask.verify") {
+    if let Some(reply) = remote_layer(s, a, &id, "terrain.mask.verify")? {
         return Ok(reply);
     }
     let control = TerrainReadControl::new(IMPORT_BUDGET)?;
@@ -1051,11 +1080,11 @@ fn source_verify(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionErr
         "terrain.source.verify",
         false
     ));
-    if let Some(reply) = remote_layer(s, &id, "terrain.source.verify") {
+    if let Some(reply) = remote_layer(s, a, &id, "terrain.source.verify")? {
         return Ok(reply);
     }
     let control = TerrainReadControl::new(IMPORT_BUDGET)?;
-    match s.verify_terrain_sources_registered(&id, control, request_of(a))? {
+    match s.verify_terrain_sources_local_registered(&id, control, request_of(a))? {
         Started::New((job, verification)) => {
             let summary = if verification.ready {
                 "Every recorded input reopened at its recorded revision".to_string()
@@ -1225,7 +1254,7 @@ fn contours_run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionErro
         return Ok(reply);
     }
     let (source, replace, parent) = generation_layers(s, a)?;
-    if let Some(reply) = remote_layer(s, &source.to_string(), ROW) {
+    if let Some(reply) = remote_layer(s, a, &source.to_string(), ROW)? {
         return Ok(reply);
     }
     let spec = ContourSpec {
@@ -1241,7 +1270,9 @@ fn contours_run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionErro
         Started::Existing(record) => return existing(&record),
     };
     let job_id = snapshot.job_id().map(ToString::to_string);
-    let prepared = snapshot.prepare()?;
+    let prepared = snapshot
+        .with_url_resolver(local_only_url_resolver())
+        .prepare()?;
     let descriptor = prepared.descriptor().clone();
     let layer = s.commit_contours(prepared, &name)?;
     Ok(Reply::value(
@@ -1270,7 +1301,7 @@ fn classes_run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError
         return Ok(reply);
     }
     let (source, replace, parent) = generation_layers(s, a)?;
-    if let Some(reply) = remote_layer(s, &source.to_string(), ROW) {
+    if let Some(reply) = remote_layer(s, a, &source.to_string(), ROW)? {
         return Ok(reply);
     }
     let spec = ClassSpec {
@@ -1286,7 +1317,9 @@ fn classes_run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError
         Started::Existing(record) => return existing(&record),
     };
     let job_id = snapshot.job_id().map(ToString::to_string);
-    let prepared = snapshot.prepare()?;
+    let prepared = snapshot
+        .with_url_resolver(local_only_url_resolver())
+        .prepare()?;
     let descriptor = prepared.descriptor().clone();
     let layer = s.commit_classes(prepared, &name)?;
     Ok(Reply::value(

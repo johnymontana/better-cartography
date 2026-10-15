@@ -32,7 +32,7 @@ use carto_core::terrain::{
 use carto_terrain::{TerrainReadControl, TerrainReadError};
 use serde::{Deserialize, Serialize};
 
-pub use inspect::inspect_elevation_source;
+pub use inspect::{inspect_elevation_source, validate_local_elevation_sources};
 pub use provider::{
     NativeElevationProvider, PreparedElevationSources, prepare_elevation_sources,
     reopen_elevation_sources, reopen_elevation_sources_detailed,
@@ -83,6 +83,18 @@ pub type TerrainUrlResolver =
 pub struct TerrainResolver {
     pub package_dir: Option<PathBuf>,
     pub url_resolver: Option<Arc<TerrainUrlResolver>>,
+}
+
+impl TerrainResolver {
+    /// Restrict acquisition, including every nested VRT member, to local files.
+    /// Keep this resolver through worker preparation; a preflight alone cannot
+    /// authorize the later contents of a linked descriptor.
+    pub fn local_only(package_dir: Option<PathBuf>) -> Self {
+        Self {
+            package_dir,
+            url_resolver: Some(Arc::new(|_| Err(TerrainReadError::NetworkRequired))),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

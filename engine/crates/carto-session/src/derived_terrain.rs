@@ -10,13 +10,16 @@ pub use carto_core::derived_terrain::{
 };
 pub use carto_core::terrain::GridWindow;
 use carto_core::{Layer, LayerId, LayerKind, Project, VectorSource, VectorStyle};
-use carto_data::terrain::{NativeElevationProvider, TerrainResolver, reopen_elevation_sources};
+use carto_data::terrain::{
+    NativeElevationProvider, TerrainResolver, TerrainUrlResolver, reopen_elevation_sources,
+};
 use carto_data::{
     Database,
     derived_vector::{self, ClassLimits, ContourLimits, PreparedDerivedVector},
 };
 use carto_terrain::TerrainReadControl;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use crate::terrain::TerrainJobLease;
 use crate::{
@@ -70,6 +73,7 @@ struct DerivedSnapshot {
     database: Option<Database>,
     version: Option<DataVersion>,
     assets: TerrainAssetStore,
+    url_resolver: Option<Arc<TerrainUrlResolver>>,
     /// The generation's job (#497/#328) when started through a `*_job`
     /// entry point: started by `prepare`, ended by the commit.
     record: Option<JobHandle>,
@@ -90,6 +94,11 @@ impl PreparedClasses {
     }
 }
 impl ContourSnapshot {
+    /// Ephemeral source authority, retained through all nested descriptor reads.
+    pub fn with_url_resolver(mut self, resolver: Arc<TerrainUrlResolver>) -> Self {
+        self.0.url_resolver = Some(resolver);
+        self
+    }
     /// The generation's job, when started by `snapshot_contours_job`.
     pub fn job_id(&self) -> Option<&JobId> {
         self.0.record.as_ref().map(JobHandle::id)
@@ -107,6 +116,11 @@ impl ContourSnapshot {
     }
 }
 impl ClassSnapshot {
+    /// Ephemeral source authority, retained through all nested descriptor reads.
+    pub fn with_url_resolver(mut self, resolver: Arc<TerrainUrlResolver>) -> Self {
+        self.0.url_resolver = Some(resolver);
+        self
+    }
     /// The generation's job, when started by `snapshot_classes_job`.
     pub fn job_id(&self) -> Option<&JobId> {
         self.0.record.as_ref().map(JobHandle::id)
@@ -163,7 +177,7 @@ impl DerivedSnapshot {
         let root = materialized.root()?;
         let resolver = TerrainResolver {
             package_dir: Some(root.path().to_path_buf()),
-            ..Default::default()
+            url_resolver: self.url_resolver.clone(),
         };
         let sources = reopen_elevation_sources(
             &self.input.sources,
@@ -514,6 +528,7 @@ impl Session {
             database,
             version,
             assets: self.terrain_assets.clone(),
+            url_resolver: None,
             record: None,
         })
     }
