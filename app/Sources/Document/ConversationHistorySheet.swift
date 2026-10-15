@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 extension ConversationService {
     /// The app's history directory (Application Support/Better Cartography/Conversations).
-    static let app = ConversationService()
+    static let app = AgentResources.conversationService
 }
 
 /// Map › Conversation History…: lists the map's local conversations (title, dates,
@@ -185,9 +185,31 @@ final class ConversationHistoryController: ConversationHistoryBackend {
         try service.setRetention(policy)
     }
 
-    func importFromParent() throws -> Int {
-        guard let parent = engine.parentDocumentId() else { return 0 }
-        return try service.importHistory(from: parent, into: documentID)
+    func importFromParent() async throws -> Int {
+        // Capture actual native intent before any await or Session read. New UI
+        // starts remain held until the real off-main store transaction finishes.
+        let captured = engine.documentLifecycleControl()
+        guard !captured.isClosed() else { throw CocoaError(.fileNoSuchFile) }
+        let target = captured.documentId(); let incarnation = captured.incarnationId()
+        let activity = AgentNativePreparationActivity.shared
+        let ticket = activity.beginHistoryImport(documentID: target)
+        defer { activity.finishHistoryImport(documentID: target, id: ticket) }
+        MapDocument.stopChatsForNativeActivity(documentID: target)
+        let engine = engine; let service = service
+        return try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result(catching: {
+                    let info = engine.documentInfo()
+                    let current = engine.documentLifecycleControl()
+                    guard !current.isClosed(), current.documentId() == target,
+                          current.incarnationId() == incarnation, info.documentId == target else {
+                        throw CocoaError(.fileNoSuchFile)
+                    }
+                    guard let parent = info.parentDocumentId else { return 0 }
+                    return try service.importHistory(from: parent, into: target)
+                }))
+            }
+        }
     }
 
     // MARK: Panels and confirmations

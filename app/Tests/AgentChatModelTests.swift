@@ -1,0 +1,277 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoAgent
+import Foundation
+import FoundationModels
+import Testing
+
+@MainActor
+private final class ChatPresentationBackend: AgentChatBackend {
+    var documentID = UUID().uuidString.lowercased()
+    var documentName = "Same map"
+    var incarnation: UUID? = UUID()
+    var nativePending = false
+    var nativePreparationInFlight = false
+    var holdHistory = false
+    var heldHistory: [CheckedContinuation<AgentChatHistory, any Error>] = []
+    var immediateHistory = AgentChatHistory()
+    func history(conversationID: UUID?) async throws -> AgentChatHistory {
+        if holdHistory { return try await withCheckedThrowingContinuation { heldHistory.append($0) } }
+        return immediateHistory
+    }
+    func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) { throw AgentRunnerError.noRun }
+    func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool { nativePending }
+    func nativeHandler(_ completion: AgentToolCompletion) throws -> (@Sendable (NativeHostContinuation) async throws -> Outcome)? { nil }
+}
+
+@MainActor
+struct AgentChatModelTests {
+    @Test func heldHistorySelectionCannotResumeThePreviousConversation() async throws {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend)
+        let root = FileManager.default.temporaryDirectory.appending(path: "Resume45-\(UUID())", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = ConversationService(rootDirectory: root)
+        let (store, _) = try service.store(for: backend.documentID, parentDocumentID: nil,
+                                          currentRevision: 0, jobs: NoJobOutcomes(), packagePath: nil)
+        let conversation = try store.createConversation(title: "Previous conversation")
+        let run = try store.beginRun(conversationID: conversation,
+            model: .init(reference: .init(kind: .system, repo: "apple.system.default"), runtime: "fixture"), goal: "Previous goal", baseRevision: 0)
+        try store.endRun(run, state: .interrupted, finalRevision: nil, transcript: nil)
+        let interrupted = try #require(store.runs(conversationID: conversation).first)
+        backend.immediateHistory = AgentChatHistory(selected: conversation, runs: [interrupted])
+        model.reload()
+        for _ in 0..<1_000 where model.loadingHistory { await Task.yield() }
+        #expect(model.canResume && model.recoveryRuns.count == 1)
+        backend.holdHistory = true
+        model.reload(conversationID: UUID())
+        for _ in 0..<1_000 where backend.heldHistory.isEmpty { await Task.yield() }
+        let pending = try #require(backend.heldHistory.first)
+        #expect(model.loadingHistory && !model.canResume)
+        model.resume(interrupted)
+        #expect(!model.busy && model.rows.isEmpty)
+        pending.resume(returning: AgentChatHistory(selected: UUID()))
+        for _ in 0..<1_000 where model.loadingHistory { await Task.yield() }
+        #expect(model.recoveryRuns.isEmpty)
+        model.invalidate(closing: true)
+        #expect(!model.canResume)
+    }
+    @Test func lateHistoryReadCannotRetargetANewChat() async throws {
+        let backend = ChatPresentationBackend(); backend.holdHistory = true
+        let model = AgentChatModel(backend: backend); let previous = UUID()
+        model.composer = "A fresh question"
+        model.reload(conversationID: previous)
+        #expect(model.loadingHistory && !model.canSend)
+        for _ in 0..<1_000 where backend.heldHistory.isEmpty { await Task.yield() }
+        let pending = try #require(backend.heldHistory.first)
+        model.newConversation()
+        #expect(!model.loadingHistory && model.canSend)
+        pending.resume(returning: AgentChatHistory(selected: previous, events: [
+            .init(conversationID: previous, kind: .userPrompt, text: "Old conversation")
+        ]))
+        for _ in 0..<100 { await Task.yield() }
+        #expect(model.conversationID == nil && model.rows.isEmpty)
+    }
+
+    @Test func olderHistorySelectionCannotOverrideTheLatestSelection() async throws {
+        let backend = ChatPresentationBackend(); backend.holdHistory = true
+        let model = AgentChatModel(backend: backend); let older = UUID(); let newest = UUID()
+        model.composer = "Send to the selected conversation"
+        model.reload(conversationID: older)
+        for _ in 0..<1_000 where backend.heldHistory.count < 1 { await Task.yield() }
+        let first = try #require(backend.heldHistory.first)
+        model.reload(conversationID: newest)
+        #expect(!model.canSend, "A pending selection cannot send through the previous conversation")
+        for _ in 0..<1_000 where backend.heldHistory.count < 2 { await Task.yield() }
+        try #require(backend.heldHistory.count == 2)
+        let second = try #require(backend.heldHistory.last)
+        second.resume(returning: AgentChatHistory(selected: newest))
+        for _ in 0..<1_000 where model.conversationID != newest { await Task.yield() }
+        first.resume(returning: AgentChatHistory(selected: older, events: [
+            .init(conversationID: older, kind: .userPrompt, text: "Late old selection")
+        ]))
+        for _ in 0..<100 { await Task.yield() }
+        #expect(model.conversationID == newest && model.rows.isEmpty && model.canSend && !model.loadingHistory)
+    }
+
+    @Test func anActualNativeHistoryImportHoldsNewUIStarts() {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend)
+        model.composer = "Inspect this map"
+        #expect(model.canSend)
+        backend.nativePreparationInFlight = true
+        #expect(!model.canSend)
+        model.send()
+        #expect(!model.busy && model.rows.isEmpty)
+        backend.nativePreparationInFlight = false
+        #expect(model.canSend)
+    }
+    @Test func stopBeforePreparationReturnsShowsStoppedAndCannotBecomeAStartFailure() async {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend)
+        model.composer = "Start a run"; model.send(); model.stop()
+        #expect(model.stage == .cancelling)
+        for _ in 0..<100 where model.busy { await Task.yield() }
+        #expect(!model.busy && model.stage == .cancelled)
+        #expect(model.unavailable == nil && model.activity == "Stopped before inference")
+    }
+
+    @Test func backendPreflightCannotReviseAnOlderRunnerOrStartThroughAnInvalidTransition() async {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend)
+        model.composer = "Initial goal"; model.send()
+        model.composer = "Revised goal before a bound run exists"
+        #expect(!model.canSteer && model.canStop)
+        model.steer()
+        #expect(model.composer == "Revised goal before a bound run exists")
+        model.stop()
+        for _ in 0..<100 where model.busy { await Task.yield() }
+        #expect(model.stage == .cancelled && !model.busy)
+    }
+
+    @Test func queuedProgressCannotVisuallyUndoStopOrRestoreAnOldApproval() {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
+        func send(_ value: AgentRunEvent.Value) { model.consume(.init(runID: run, documentID: backend.documentID, revision: 0, value: value)) }
+        send(.stage(.planning)); model.stop()
+        send(.stage(.preparing)); send(.loading(.loadingWeights)); send(.generationStarted); send(.generation(.streaming))
+        let old = AgentToolCompletion(key: .init(runID: run, index: 1), operationID: "document.package.save", arguments: .object([:]), expectedRevision: 0,
+                                      outcome: .needsApproval(approvalID: "expired", effect: "external", scope: "saved file"))
+        send(.approval(old))
+        #expect(model.stage == .cancelling && model.stopping && model.approval == nil)
+        send(.ended(.init(goal: "Save", stage: .cancelled, toolCompletions: [], message: "Stopped", finalRevision: 0)))
+        #expect(model.stage == .cancelled && !model.busy)
+    }
+
+    @Test func cumulativeStreamingAndSeparateTurnsNeverBecomeVerifiedEffects() {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
+        func send(_ value: AgentRunEvent.Value) { model.consume(.init(runID: run, documentID: backend.documentID, revision: 4, value: value)) }
+        send(.stage(.planning)); send(.generation(.waitingForFirstOutput)); send(.modelText("I changed")); send(.modelText("I changed the map"))
+        #expect(model.rows.count == 1 && model.rows[0].text == "I changed the map")
+        #expect(model.rows.allSatisfy { $0.kind == .generated })
+        send(.generation(.waitingForFirstOutput)); send(.modelText("A separate turn"))
+        #expect(model.rows.count == 2 && model.rows[0].text == "I changed the map")
+        let completion = AgentToolCompletion(key: .init(runID: run, index: 1), operationID: "layer.opacity.set", arguments: .object([:]), expectedRevision: 4,
+                                            outcome: .staleRevision(expected: 4, actual: 5))
+        send(.verified(completion))
+        #expect(model.rows.last?.kind == .verified)
+        #expect(model.rows.last?.operationKey == completion.key.description)
+        #expect(model.rows.last?.text.contains("Map changed") == true)
+    }
+
+    @Test func actualGenerationStartedShowsProgressWithoutInventingAnEffect() {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
+        func send(_ value: AgentRunEvent.Value) { model.consume(.init(runID: run, documentID: backend.documentID, revision: 4, value: value)) }
+        send(.stage(.planning)); send(.generationStarted)
+        #expect(model.activity == "Generating locally" && model.rows.isEmpty)
+        send(.modelText("First response")); send(.generationStarted); send(.modelText("Another response"))
+        #expect(model.rows.map(\.text) == ["First response", "Another response"])
+        #expect(model.rows.allSatisfy { $0.kind == .generated })
+    }
+
+    @Test func actualModelIdentityKeepsSystemAndInstalledProfilesRecognizable() {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
+        model.consume(.init(runID: run, documentID: backend.documentID, revision: 0,
+                            value: .model(.init(reference: .init(kind: .system, repo: "apple.system.default"), runtime: "FoundationModels"))))
+        #expect(model.modelName == "Apple's on-device model")
+        model.consume(.init(runID: run, documentID: backend.documentID, revision: 0,
+                            value: .model(.init(reference: .init(kind: .mlx, repo: "installed/pinned-model"), runtime: "MLX"))))
+        #expect(model.modelName == "installed/pinned-model")
+        #expect(model.rows.isEmpty, "An identity event is not a model answer or engine result")
+    }
+
+    @Test func actualSelectedScopeShowsInspectionOnlyWithoutInventingAResult() {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
+        model.consume(.init(runID: run, documentID: backend.documentID, revision: 4,
+                            value: .capabilityScopeSelected(name: "Read-only Interactive Agent Preview", retainedConstraints: true)))
+        #expect(model.retainedConstraints && model.capabilityScopeText.contains("inspection only"))
+        #expect(model.selectedCapabilityScopeName == "Read-only Interactive Agent Preview")
+        #expect(model.rows.isEmpty && !model.busy, "A scope event is neither a model answer nor an engine mutation")
+        model.newConversation()
+        #expect(model.selectedCapabilityScopeName == nil, "The next run must receive its own actual scope selection")
+        let next = UUID()
+        model.consume(.init(runID: next, documentID: backend.documentID, revision: 4, value: .stage(.preparing)))
+        model.consume(.init(runID: next, documentID: backend.documentID, revision: 4,
+                            value: .capabilityScopeSelected(name: "Interactive Agent Preview", retainedConstraints: false)))
+        #expect(!model.retainedConstraints && model.selectedCapabilityScopeName == "Interactive Agent Preview")
+    }
+
+    @Test func previewUnavailableAnswersExplainActualScopeWithoutDebugCodes() {
+        let run = UUID()
+        let excluded = AgentToolCompletion(key: .init(runID: run, index: 1), operationID: "document.history.undo",
+                                           arguments: .object([:]), expectedRevision: 4,
+                                           outcome: .unavailable(state: "outside-interactive-preview", owner: nil, milestone: "M3.1 Full Agent"))
+        let scopeText = AgentChatModel.outcomeText(excluded)
+        #expect(scopeText.contains("preview") && scopeText.contains("chronological undo"))
+        #expect(!scopeText.contains("outside-interactive-preview"))
+        let constrained = AgentToolCompletion(key: .init(runID: run, index: 2), operationID: "style.simple.set",
+                                              arguments: .object([:]), expectedRevision: 4,
+                                              outcome: .unavailable(state: "preview-active-constraints", owner: "#602", milestone: "M3.1 Full Agent"))
+        let constraintText = AgentChatModel.outcomeText(constrained)
+        #expect(constraintText.contains("active constraints") && constraintText.contains("cannot edit"))
+        #expect(!constraintText.contains("preview-active-constraints") && !constraintText.contains("#602"))
+        let retained = AgentToolCompletion(key: .init(runID: run, index: 3), operationID: "style.simple.set",
+                                          arguments: .object([:]), expectedRevision: 4,
+                                          outcome: .unavailable(state: "preview-retained-constraints", owner: "#554", milestone: "M3.1 Full Agent"))
+        let retainedText = AgentChatModel.outcomeText(retained)
+        #expect(retainedText.contains("retained constraint records") && retainedText.contains("new chat"))
+        #expect(!retainedText.contains("preview-retained-constraints") && !retainedText.contains("#554"))
+    }
+
+    @Test func actualLockedAndReplacedRefusalsDescribeRecoveryWithoutChangingPolicy() {
+        let run = UUID()
+        let completion = AgentToolCompletion(key: .init(runID: run, index: 1), operationID: "style.simple.set",
+                                             arguments: .object([:]), expectedRevision: 4,
+                                             outcome: .denied(reasonCode: "prerequisite.unlocked", scope: "style.simple.set"))
+        let text = AgentChatModel.outcomeText(completion)
+        #expect(text.contains("layer is locked") && text.contains("layer inspector"))
+        #expect(!text.contains("prerequisite.unlocked"))
+        #expect(AgentChatModel.denialText("host.document_closed_or_replaced").contains("fresh run"))
+    }
+    @Test func duplicateNamesAndSameUUIDReplacementRejectStaleEventsAndRefreshHostPresentation() {
+        let first = ChatPresentationBackend(); let second = ChatPresentationBackend()
+        let model = AgentChatModel(backend: first); let run = UUID()
+        model.consume(.init(runID: run, documentID: second.documentID, revision: 0, value: .modelText("Other map")))
+        #expect(model.rows.isEmpty)
+        model.consume(.init(runID: run, documentID: first.documentID, revision: 0, value: .modelText("Original map")))
+        #expect(model.rows.count == 1)
+        first.incarnation = UUID() // Successful reread preserves UUID but replaces model.
+        model.consume(.init(runID: run, documentID: first.documentID, revision: 0, value: .modelText("Late old answer")))
+        #expect(model.rows.isEmpty && model.stage == .idle)
+        model.invalidate(closing: true)
+        model.consume(.init(runID: UUID(), documentID: first.documentID, revision: 0, value: .modelText("After close")))
+        #expect(model.rows.isEmpty && !model.canSend)
+    }
+    @Test func nativeRequestOffersOnlyActualPickerContinuationAndBoundsVisibleEvidence() {
+        let backend = ChatPresentationBackend(); backend.nativePending = true
+        let model = AgentChatModel(backend: backend); let run = UUID()
+        let completion = AgentToolCompletion(key: .init(runID: run, index: 1), operationID: "host.file.pick_import", arguments: .object([:]), expectedRevision: 0,
+                                            outcome: .needsInput(field: "files", question: "Choose files"))
+        model.consume(.init(runID: run, documentID: backend.documentID, revision: 0, value: .verified(completion)))
+        model.consume(.init(runID: run, documentID: backend.documentID, revision: 0, value: .question(.init(question: "Choose files", field: "files"))))
+        #expect(model.nativeInput == completion && model.question == nil)
+        for _ in 0..<250 { model.consume(.init(runID: run, documentID: backend.documentID, revision: 0, value: .proposed(callID: "call", toolName: "query", arguments: .object([:])))) }
+        #expect(model.rows.count == AgentChatModel.rowLimit)
+        model.consume(.init(runID: run, documentID: backend.documentID, revision: 0, value: .modelText(String(repeating: "é", count: AgentChatModel.textLimit + 100))))
+        #expect(model.rows.last?.text.hasSuffix("See Conversation History for the recorded text.") == true)
+    }
+    @Test func truncatedHistoricalOutcomeIsNotMisreportedAsAnEngineFailure() throws {
+        let event = ConversationEvent(conversationID: UUID(), kind: .toolResult, capabilityID: "data.query.read",
+                                      payload: .bounded(#"{"outcome":"success","result":"large"}"#, limit: 8))
+        let row = try #require(AgentChatModel.historyRow(event))
+        #expect(row.kind == .verified && row.text.contains("truncated"))
+        #expect(!row.text.contains("failed") && !row.text.contains("success"))
+    }
+
+    @Test func localResourceRefusalsAreActionableWithoutDebugDataOrAutomaticFallback() {
+        let missing = ResourceRefusal(reason: .providerUnavailable(.assetsMissing(repo: "local/model", expectedPath: "/private/hidden/path")), choices: [.retry])
+        let text = AgentChatModel.errorText(missing)
+        #expect(text.contains("missing") && text.contains("Models"))
+        #expect(!text.contains("/private/hidden/path") && !text.contains("ResourceRefusal("))
+        let busy = ResourceRefusal(reason: .busy(holder: .userRequest, role: .text), choices: [.retry])
+        #expect(AgentChatModel.errorText(busy).contains("its work was preserved"))
+    }
+    @Test func unknownEffectSummaryNeverClaimsRollbackOrCompletedSuccess() {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
+        let summary = AgentRunSummary(goal: "Save", stage: .cancelled, toolCompletions: [], message: "Stopped by the user.", finalRevision: 12, hasInFlightEffect: true)
+        model.consume(.init(runID: run, documentID: backend.documentID, revision: 12, value: .ended(summary)))
+        #expect(model.stage == .cancelled && model.hasInFlightEffect)
+        #expect(model.rows.last?.text.contains("still in flight") == true)
+        #expect(model.rows.last?.kind == .status)
+        #expect(AgentChatModel.errorText(AgentRunnerError.recoveryRequiresInspection).contains("nothing was replayed"))
+    }
+}

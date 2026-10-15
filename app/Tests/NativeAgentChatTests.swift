@@ -1,0 +1,410 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoAgent
+import CartoEngine
+import FoundationModels
+import SwiftUI
+import Testing
+
+/// Actual Engine + native router + Runner + SDK fake provider. These deterministic
+/// boundary checks are not real-model or hardware qualification.
+@MainActor @Suite(.serialized, .timeLimit(.minutes(1)))
+struct NativeAgentChatTests {
+    private func directory() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Chat45-\(UUID())")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+    private func eventually(model: AgentChatModel? = nil, _ check: @MainActor () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !check(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        let rows = model?.rows.map { "\($0.kind): \($0.text.prefix(160))" }.joined(separator: " | ") ?? "no model"
+        #expect(check(), "stage=\(String(describing: model?.stage)), activity=\(model?.activity ?? "none"), busy=\(String(describing: model?.busy)), stopping=\(String(describing: model?.stopping)), history=\(String(describing: model?.loadingHistory)), error=\(model?.unavailable ?? "none"), rows=\(rows)")
+    }
+    @MainActor private final class GenerationProbe {
+        var provider: FakeModelProvider?
+        // Actual SDK executor entry, rather than assuming a partial text fragment
+        // is delivered before a delayed turn completes on this SDK version.
+        var started: Bool { provider?.lastInstructions != nil && (provider?.model.turnsPlayed ?? 0) > 0 }
+    }
+
+    private func model(document: MapDocument, root: URL, script: [FakeTurn], probe: GenerationProbe? = nil) async throws -> AgentChatModel {
+        let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "test/chat45", revision: "pinned"), runtime: "fake", weightsBytes: 0)
+        let provider = FakeModelProvider(model: FakeLanguageModel(script: script, capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
+        probe?.provider = provider
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+        let profile = ModelProfile(id: "test-chat45", name: "Protocol test profile", text: identity.reference, vision: nil)
+        let session = DocumentConversationSession(service: ConversationService(rootDirectory: root), jobs: NoJobOutcomes())
+        let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, session: session,
+                                              prepareProfile: { coordinator in
+            try await coordinator.ensureProvider(provider, role: .text); return profile
+        })
+        return AgentChatModel(backend: backend)
+    }
+
+    private func lineFixture(document: MapDocument, root: URL) throws -> String {
+        let source = root.appendingPathComponent("river.geojson")
+        try #"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"River"},"geometry":{"type":"LineString","coordinates":[[0,0],[1,1]]}}]}"#
+            .write(to: source, atomically: true, encoding: .utf8)
+        let layer = try document.engine.importVector(path: source.path, name: "River")
+        document.state.refresh(from: document.engine)
+        return layer.id
+    }
+
+    private func save(_ document: MapDocument, to destination: URL) async throws {
+        document.fileType = "com.bettercartography.bcarto.project"
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            document.save(to: destination, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
+                if let error { continuation.resume(throwing: error) }
+                else { continuation.resume() }
+            }
+        }
+    }
+
+    @Test func nativeHistoryImportStopsBothSameUUIDChatsBeforeRetainingConstraints() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let history = root.appendingPathComponent("history")
+        let document = MapDocument(); let duplicate = MapDocument()
+        let controller = NSDocumentController.shared
+        controller.addDocument(document); controller.addDocument(duplicate)
+        defer {
+            document.close(); duplicate.close()
+            controller.removeDocument(document); controller.removeDocument(duplicate)
+        }
+        _ = try lineFixture(document: document, root: root)
+        let service = ConversationService(rootDirectory: history)
+        let parent = document.engine.documentLifecycleControl().documentId()
+        let (originalStore, _) = try service.store(for: parent, parentDocumentID: nil,
+            currentRevision: document.engine.revision(), jobs: NoJobOutcomes(), packagePath: nil)
+        let originalConversation = try originalStore.createConversation(title: "Original constraints")
+        let event = try originalStore.record(.init(conversationID: originalConversation, kind: .userPrompt, text: "Keep my labels"))
+        _ = try originalStore.setConstraint(conversationID: originalConversation, text: "Keep my labels", sourceEventID: event)
+        _ = document.engine.forkDocumentIdentity()
+        let package = root.appendingPathComponent("same-history-copy.bcarto")
+        try await save(document, to: package)
+        try duplicate.read(from: package, ofType: "com.bettercartography.bcarto.project")
+        let id = document.engine.documentLifecycleControl().documentId()
+        #expect(duplicate.engine.documentLifecycleControl().documentId() == id && id != parent)
+        let script = [
+            FakeTurn(steps: [.delay(.seconds(30)), .text("Late result")]),
+            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.text("The retained constraints allow inspection only.")]),
+        ]
+        let firstProbe = GenerationProbe(); let secondProbe = GenerationProbe()
+        let firstChat = try await model(document: document, root: history, script: script, probe: firstProbe)
+        let secondChat = try await model(document: duplicate, root: history, script: script, probe: secondProbe)
+        #expect(document.installChatPresentationForTesting(firstChat))
+        #expect(duplicate.installChatPresentationForTesting(secondChat))
+        firstChat.composer = "Inspect this map"; firstChat.send()
+        try await eventually(model: firstChat) { firstChat.busy && firstProbe.started }
+        secondChat.composer = "Inspect this copy"; secondChat.send()
+        try await eventually(model: secondChat) { secondChat.busy && secondProbe.started }
+        let firstRevision = document.engine.revision(); let secondRevision = duplicate.engine.revision()
+        let session = DocumentConversationSession(service: service, jobs: NoJobOutcomes())
+        let historyController = ConversationHistoryController(session: session, engine: document.engine) { package.path }
+        #expect(try await historyController.importFromParent() == 1)
+        try await eventually(model: firstChat) { !firstChat.busy && !secondChat.busy }
+        #expect(firstChat.stage == .cancelled && secondChat.stage == .cancelled)
+        #expect(!AgentNativePreparationActivity.shared.isPreparing(documentID: id))
+        #expect(document.engine.revision() == firstRevision && duplicate.engine.revision() == secondRevision)
+        firstChat.newConversation(); secondChat.newConversation()
+        firstChat.composer = "List this map's layers"; firstChat.send()
+        secondChat.composer = "List this copy's layers"; secondChat.send()
+        try await eventually(model: firstChat) { !firstChat.busy && !secondChat.busy }
+        #expect(firstChat.retainedConstraints && secondChat.retainedConstraints)
+        #expect(firstChat.capabilityScopeText.contains("inspection only") && secondChat.capabilityScopeText.contains("inspection only"))
+        #expect(document.engine.revision() == firstRevision && duplicate.engine.revision() == secondRevision)
+    }
+
+    /// #504 must deliver the actual Agent-origin commit to dirty/Undo state;
+    /// Chat's verified-result reducer deliberately does not call changed/registerUndo.
+    @Test func actualPreviewSimpleEditMirrorsNativeUndoAndSaveWithoutTouchingAnotherMap() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let document = MapDocument(); let other = MapDocument(); defer { document.close(); other.close() }
+        let layer = try lineFixture(document: document, root: root)
+        // Imported defaults may contain SQL. This constant-style edit/Undo check
+        // starts from the actual constant-only representation that simpleStyle reads.
+        #expect(try document.engine.setSimpleStyle(layerId: layer, style: .init(
+            fill: nil, stroke: .init(r: 0, g: 80, b: 180, a: 255), strokeWidth: 1)))
+        document.state.refresh(from: document.engine)
+        let initial = try #require(try document.engine.simpleStyle(layerId: layer))
+        let package = root.appendingPathComponent("preview-edited.bcarto")
+        try await save(document, to: package)
+        #expect(!document.isDocumentEdited)
+        let baseline = document.engine.revision(); let otherRevision = other.engine.revision()
+        let model = try await model(document: document, root: root.appendingPathComponent("history"), script: [
+            FakeTurn(steps: [.toolCall(name: "style_simple_set", argumentsJSON: #"{"layer_id":"\#(layer)","width":0.25}"#)]),
+            FakeTurn(steps: [.text("The engine changed this river's stroke width.")]),
+        ])
+        model.composer = "Make this river's stroke thinner"; model.send()
+        try await eventually(model: model) { !model.busy }
+        #expect(model.stage == .completed)
+        #expect(try document.engine.simpleStyle(layerId: layer)?.strokeWidth == 0.25)
+        #expect(document.engine.revision() == baseline + 1)
+        #expect(model.rows.contains { $0.kind == .verified && $0.operationKey != nil && $0.text.contains("style.simple.set") })
+        try await eventually(model: model) { document.isDocumentEdited && document.undoManager?.canUndo == true }
+        #expect(other.engine.revision() == otherRevision && other.engine.listLayers().isEmpty)
+        try await save(document, to: package)
+        #expect(!document.isDocumentEdited)
+        let reopened = Engine(); try reopened.openPackage(path: package.path)
+        #expect(try reopened.simpleStyle(layerId: layer)?.strokeWidth == 0.25)
+        #expect(reopened.documentId() == document.engine.documentId())
+        document.undoManager?.undo()
+        try await eventually(model: model) { document.engine.revision() == baseline + 2 }
+        #expect(try document.engine.simpleStyle(layerId: layer) == initial)
+        #expect(document.isDocumentEdited, "Chronological Undo away from the saved edit is dirty")
+        #expect(other.engine.revision() == otherRevision)
+    }
+
+    @Test func firstNativeChatToolReadsTheFlushedActualSelection() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let document = MapDocument(); let other = MapDocument(); defer { document.close(); other.close() }
+        let layer = try lineFixture(document: document, root: root)
+        document.state.selectedLayerIDs = [layer]
+        let revision = document.engine.revision()
+        let historyRoot = root.appendingPathComponent("history")
+        let model = try await model(document: document, root: historyRoot, script: [
+            FakeTurn(steps: [.toolCall(name: "host_selection_get", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.text("The engine reported the actual selected river.")]),
+        ])
+        model.composer = "What is selected in this map?"; model.send()
+        try await eventually { !model.busy }
+        #expect(model.stage == .completed)
+        let conversation = try #require(model.conversationID)
+        let (store, _) = try ConversationService(rootDirectory: historyRoot).store(
+            for: document.engine.documentLifecycleControl().documentId(), parentDocumentID: nil,
+            currentRevision: revision, jobs: NoJobOutcomes(), packagePath: nil)
+        let recorded = try #require(store.recentEvents(conversationID: conversation).first {
+            $0.kind == .toolResult && $0.capabilityID == "host.selection.get"
+        })
+        let payload = try #require(recorded.payload)
+        #expect(!payload.truncated)
+        let outcome = try JSONDecoder().decode(Outcome.self, from: Data(payload.json.utf8))
+        guard case .success(_, let result, _) = outcome else {
+            Issue.record("The first actual selection tool did not succeed: \(outcome.tag)"); return
+        }
+        #expect(result["selected_layer_ids"] == .array([.string(layer)]))
+        #expect(result["revision"] == .integer(Int64(revision)))
+        #expect(result["stale"] == .array([]))
+        #expect(document.engine.revision() == revision && other.engine.revision() == 0)
+        #expect(other.engine.listLayers().isEmpty)
+    }
+
+    @Test func excludedModelWrapperCannotIssueAnEditThroughTheActualSDKCatalog() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let document = MapDocument(); defer { document.close() }
+        let layer = try lineFixture(document: document, root: root)
+        let before = try document.engine.projectJson(); let revision = document.engine.revision()
+        let model = try await model(document: document, root: root.appendingPathComponent("history"), script: [
+            FakeTurn(steps: [.toolCall(name: "capability_registry_run", argumentsJSON:
+                #"{"id":"layer.style.set","arguments":{"layer_id":"\#(layer)","style":{}}}"#)]),
+            FakeTurn(steps: [.text("Unsupported model claim")]),
+        ])
+        model.composer = "Use capability_registry_run to replace this layer's style"; model.send()
+        try await eventually { !model.busy }
+        #expect(document.engine.revision() == revision)
+        #expect(try document.engine.projectJson() == before)
+        #expect(!model.rows.contains { $0.kind == .verified && $0.text.contains("Style changed") })
+        #expect(model.stage != .committing)
+    }
+
+    @Test func actualActiveConstraintKeepsPreviewChatReadOnly() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let document = MapDocument(); defer { document.close() }
+        let layer = try lineFixture(document: document, root: root)
+        // A deterministic trusted-host fixture event, never a model argument or
+        // restored transcript. The normal exact #556 authorization path owns it.
+        let request: JSONValue = .object([
+            "operation_id": .string("agent.constraint.add"),
+            "arguments": .object(["record": .object([
+                "id": .string(""), "kind": .string("preserve_manual_labels"), "text": .string("Keep my labels"),
+                "value": .null, "scope": .object([
+                    "document_id": .string(document.engine.documentId()), "layer_ids": .array([]),
+                    "region": .null, "stale_layer_ids": .array([]),
+                ]),
+                "provenance": .object([
+                    "source": .string("user_explicit"), "event_id": .integer(9),
+                    "stated_at_revision": .integer(Int64(document.engine.revision())),
+                ]),
+                "lifetime": .object(["kind": .string("document"), "expires_at_revision": .null]), "active": .bool(true),
+            ])]),
+            "expected_revision": .integer(Int64(document.engine.revision())), "idempotency_key": .string("fixture-user-event-9"),
+        ])
+        let receipt = try JSONValue.parse(document.engine.authorizeUserConstraintRequest(requestJson: request.jsonText, userEventId: 9))
+        var authorized = try #require(request.objectValue)
+        authorized["approval_id"] = try #require(receipt["approval_id"])
+        #expect(Outcome.decode(try document.engine.invokeRequest(requestJson: JSONValue.object(authorized).jsonText)).tag == "success")
+        let revision = document.engine.revision(); let before = try document.engine.projectJson()
+        let model = try await model(document: document, root: root.appendingPathComponent("history"), script: [
+            FakeTurn(steps: [.toolCall(name: "style_simple_set", argumentsJSON: #"{"layer_id":"\#(layer)","width":0.25}"#)]),
+            FakeTurn(steps: [.text("The preview cannot edit a constrained map.")]),
+            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.text("The constrained map still has its river layer.")]),
+        ])
+        model.composer = "Use style_simple_set to make this river's stroke thinner"; model.send()
+        try await eventually { !model.busy }
+        #expect(document.engine.revision() == revision)
+        #expect(try document.engine.projectJson() == before)
+        #expect(model.rows.contains { $0.kind == .verified && $0.text.contains("active constraints") && $0.text.contains("cannot edit") })
+        #expect(!model.rows.contains { $0.kind == .verified && $0.text.contains("Style changed") })
+        model.composer = "List this map's layers"; model.send()
+        try await eventually { !model.busy }
+        #expect(model.rows.contains { $0.kind == .verified && $0.text.contains("layer.tree.list") })
+        #expect(document.engine.revision() == revision)
+    }
+
+    @Test func actualDocumentRunnerAndHostingPanelStreamVerifiedReadAndReopenHistoryWithoutRunning() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let first = MapDocument(); let other = MapDocument(); defer { first.close(); other.close() }
+        try first.engine.newProject(name: "Same map"); try other.engine.newProject(name: "Same map")
+        first.state.refresh(from: first.engine)
+        let model = try await model(document: first, root: root, script: [
+            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.text("The map has no layers.")])
+        ])
+        let _ = NSApplication.shared
+        let host = NSHostingController(rootView: AgentChatPanel(model: model, document: first))
+        host.loadView(); #expect(host.view.fittingSize.width >= 300)
+        model.composer = "List this map's layers"; model.send()
+        try await eventually { !model.busy }
+        #expect(model.stage == .completed)
+        #expect(model.rows.contains { $0.kind == .verified && $0.text.contains("layer.tree.list") && $0.operationKey != nil })
+        #expect(model.rows.contains { $0.kind == .generated && $0.text.contains("no layers") })
+        #expect(other.engine.revision() == 0 && other.engine.listLayers().isEmpty)
+        let selected = try #require(model.conversationID)
+        let revision = first.engine.revision()
+        let reopened = try await self.model(document: first, root: root, script: [FakeTurn(steps: [.text("Must not automatically run")])])
+        reopened.reload(conversationID: selected)
+        try await eventually { !reopened.rows.isEmpty }
+        #expect(reopened.stage == .idle && !reopened.busy)
+        #expect(!reopened.rows.contains { $0.text.contains("Must not automatically run") })
+        #expect(first.engine.revision() == revision)
+    }
+
+    @Test func stopDuringSDKGenerationKeepsTheRealCancelledRunAndManualEditsRemainIndependent() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let document = MapDocument(); defer { document.close() }
+        let probe = GenerationProbe()
+        let model = try await model(document: document, root: root,
+            script: [FakeTurn(steps: [.delay(.seconds(30)), .text("Late text")])], probe: probe)
+        model.composer = "Inspect this map"; model.send()
+        try await eventually(model: model) { model.busy && probe.started }
+        let revision = document.engine.revision()
+        _ = try document.engine.setCrs(crs: "EPSG:4326")
+        document.changed()
+        model.stop()
+        #expect(model.stage == .cancelling)
+        try await eventually(model: model) { !model.busy }
+        #expect(model.stage == .cancelled && !model.rows.contains { $0.text.contains("Late text") })
+        #expect(document.engine.revision() == revision + 1)
+        #expect(document.state.crs == "EPSG:4326")
+    }
+
+    @Test func tenDeterministicTurnsRetainManualEditAndScopedSavedHistory() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let document = MapDocument(); let other = MapDocument(); defer { document.close(); other.close() }
+        try document.engine.newProject(name: "Duplicate name"); try other.engine.newProject(name: "Duplicate name")
+        var script: [FakeTurn] = []
+        for index in 0..<10 {
+            script.append(FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]))
+            script.append(FakeTurn(steps: [.text("Turn \(index + 1) checked actual layers.")]))
+        }
+        let historyRoot = root.appendingPathComponent("history")
+        let model = try await model(document: document, root: historyRoot, script: script)
+        for index in 0..<10 {
+            if index == 4 {
+                _ = try document.engine.setCrs(crs: "EPSG:4326")
+                document.registerEngineUndo(actionName: "Manual projection")
+                document.changed()
+            }
+            model.composer = "List this map's layers, turn \(index + 1)"; model.send()
+            try await eventually { !model.busy }
+            #expect(model.stage == .completed)
+        }
+        let evidence = model.rows.filter { $0.kind == .verified }
+        #expect(evidence.count == 10)
+        #expect(Set(evidence.compactMap(\.operationKey)).count == 10)
+        #expect(document.state.crs == "EPSG:4326" && document.engine.canUndo())
+        #expect(other.engine.crs() == "EPSG:3857" && other.engine.revision() == 0)
+        let package = root.appendingPathComponent("saved.bcarto")
+        try document.engine.savePackage(path: package.path)
+        let reopened = Engine(); try reopened.openPackage(path: package.path)
+        #expect(reopened.documentId() == document.engine.documentId())
+        #expect(reopened.crs() == "EPSG:4326")
+        let service = ConversationService(rootDirectory: historyRoot)
+        let (store, _) = try service.store(for: reopened.documentId(), parentDocumentID: reopened.parentDocumentId(),
+                                          currentRevision: reopened.revision(), jobs: NoJobOutcomes(), packagePath: package.path)
+        let conversation = try #require(model.conversationID)
+        #expect(store.runs(conversationID: conversation).count == 10)
+        #expect(store.runs(conversationID: conversation).allSatisfy { $0.state == .completed })
+        #expect(store.recentEvents(conversationID: conversation).filter { $0.kind == .toolResult && $0.capabilityID == "layer.tree.list" }.count == 10)
+    }
+
+    @Test func revisedGoalUsesTheSameActualRunnerAfterQuiescingAPausedQuestion() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let document = MapDocument(); defer { document.close() }
+        let model = try await model(document: document, root: root, script: [
+            FakeTurn(steps: [.toolCall(name: "ask_user", argumentsJSON: #"{"question":"Which layer?","options":[]}"#)]),
+            FakeTurn(steps: [.text("The explicit revised goal completed.")])
+        ])
+        model.composer = "Choose a layer"; model.send()
+        try await eventually { model.question != nil }
+        model.composer = "Use my revised goal"; model.steer()
+        try await eventually { !model.busy }
+        #expect(model.stage == .completed && model.question == nil)
+        #expect(model.rows.contains { $0.kind == .user && $0.text == "Revise goal: Use my revised goal" })
+        #expect(model.rows.contains { $0.kind == .generated && $0.text.contains("explicit revised goal") })
+    }
+
+    @Test func concurrentNativeHostPreparationReusesOneActualRouter() async throws {
+        let document = MapDocument(); defer { document.close() }
+        let incarnation = document.engine.documentLifecycleControl().incarnationId()
+        let first = Task { try await document.prepareNativeAgentHost(expectedIncarnation: incarnation) }
+        let second = Task { try await document.prepareNativeAgentHost(expectedIncarnation: incarnation) }
+        let original = try await first.value; let concurrent = try await second.value
+        #expect(original === concurrent && original.router === concurrent.router)
+        #expect(try document.nativeAgentHost() === original)
+        let id = document.engine.documentLifecycleControl().documentId()
+        let revision = document.engine.revision()
+        let project = try document.engine.projectJson()
+        try document.engine.loadProjectJson(json: project)
+        let reopened = document.engine.documentLifecycleControl()
+        #expect(reopened.documentId() == id && reopened.incarnationId() != incarnation)
+        #expect(document.engine.revision() == revision + 1)
+        let fresh = try await document.prepareNativeAgentHost(expectedIncarnation: reopened.incarnationId())
+        #expect(fresh !== original && fresh.router !== original.router)
+        #expect(original.router.documentID().isEmpty)
+        #expect(!reopened.isClosed(), "Retiring the original adapter must not invalidate the replacement")
+    }
+
+    @Test func actualSameUUIDPackageReadRetiresRunningChatWithoutAdoptingLateOutput() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let document = MapDocument(); defer { document.close() }
+        _ = try lineFixture(document: document, root: root)
+        let package = root.appendingPathComponent("same-identity.bcarto")
+        try await save(document, to: package)
+        let original = try document.nativeAgentHost()
+        let lifecycle = document.engine.documentLifecycleControl()
+        let documentID = lifecycle.documentId(); let incarnation = lifecycle.incarnationId()
+        let probe = GenerationProbe()
+        let model = try await model(document: document, root: root.appendingPathComponent("history"), script: [
+            FakeTurn(steps: [.delay(.seconds(30)), .text("Late old answer")]),
+        ], probe: probe)
+        model.composer = "Inspect this map"; model.send()
+        try await eventually(model: model) { model.busy && probe.started }
+        try document.read(from: package, ofType: "com.bettercartography.bcarto.project")
+        model.refreshBinding()
+        #expect(document.engine.documentId() == documentID)
+        #expect(document.engine.documentLifecycleControl().incarnationId() != incarnation)
+        #expect(model.stage == .idle && !model.busy && model.rows.isEmpty)
+        let replacement = try document.nativeAgentHost()
+        #expect(replacement !== original && replacement.router !== original.router)
+        #expect(original.router.documentID().isEmpty)
+        // The actual cancelled SDK reader retains its old presentation session;
+        // do not bypass that boundary by injecting values into consume directly.
+        for _ in 0..<100 { await Task.yield() }
+        try await eventually(model: model) { !model.loadingHistory }
+        #expect(model.stage == .idle && !model.busy)
+        #expect(!model.rows.contains { $0.text.contains("Late old answer") }, "Reopening may load recorded history, but cannot adopt a late old SDK response")
+    }
+}

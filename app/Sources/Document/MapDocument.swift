@@ -47,16 +47,95 @@ final class MapDocument: DraftAwareDocument {
     /// admission and job events. Detached on close.
     @MainActor private var jobBridge: EngineJobBridge?
     @MainActor private var nativeHostAdapter: DocumentNativeHostAdapter?
+    @MainActor private var nativeHostIncarnation: String?
+    @MainActor private var nativeHostPreparation: (id: UUID, incarnation: String, task: Task<NativeHostRouter, Error>)?
     @MainActor private var nativeHostClosed = false
+    @MainActor private var agentChat: AgentChatModel?
+    @MainActor var chatModel: AgentChatModel {
+        if let agentChat { return agentChat }
+        let chat = AgentChatModel(backend: NativeAgentChatBackend(document: self))
+        agentChat = chat
+        return chat
+    }
+    @MainActor var agentJobBridge: EngineJobBridge? { jobBridge }
+    #if DEBUG
+    /// Isolated native tests use an actual Runner/Engine with a scripted SDK
+    /// provider. This neither changes process model selection nor run authority.
+    @MainActor func installChatPresentationForTesting(_ model: AgentChatModel) -> Bool {
+        guard model.documentID == engine.documentLifecycleControl().documentId() else { return false }
+        agentChat = model; return true
+    }
+    #endif
+    /// Stop every native panel sharing the actual history UUID before a write.
+    /// Same-package windows have distinct controls but share this history store.
+    @MainActor static func stopChatsForNativeActivity(documentID: String? = nil) {
+        for case let document as MapDocument in NSDocumentController.shared.documents {
+            let accepted = document.engine.documentLifecycleControl()
+            guard !accepted.isClosed(), documentID == nil || accepted.documentId() == documentID else { continue }
+            document.agentChat?.stop()
+        }
+    }
     /// The agent client retains this document-specific adapter and its router.
     /// No active-window lookup is involved in a tool call or continuation.
     @MainActor func nativeAgentHost() throws -> DocumentNativeHostAdapter {
         guard !nativeHostClosed else { throw CocoaError(.fileNoSuchFile) }
-        if let nativeHostAdapter, nativeHostAdapter.router.boundDocumentID == engine.documentId(), !nativeHostAdapter.router.documentID().isEmpty { return nativeHostAdapter }
+        let lifecycle = engine.documentLifecycleControl()
+        guard !lifecycle.isClosed() else { throw CocoaError(.fileNoSuchFile) }
+        if let nativeHostAdapter, nativeHostIncarnation == lifecycle.incarnationId(),
+           nativeHostAdapter.router.boundDocumentID == lifecycle.documentId() { return nativeHostAdapter }
+        // The production chat waits asynchronously. A synchronous native caller
+        // cannot construct a second router while that same preparation is active.
+        guard nativeHostPreparation == nil else { throw AgentRunnerError.busy }
         nativeHostAdapter?.close()
         let adapter = try DocumentNativeHostAdapter(document: self)
         nativeHostAdapter = adapter
+        nativeHostIncarnation = lifecycle.incarnationId()
         return adapter
+    }
+
+    /// Session-backed router construction runs off MainActor. One pending task
+    /// per document prevents redundant default bindings and keeps Stop available.
+    @MainActor func prepareNativeAgentHost(expectedIncarnation: String) async throws -> DocumentNativeHostAdapter {
+        while true {
+            let lifecycle = engine.documentLifecycleControl()
+            guard !nativeHostClosed, !lifecycle.isClosed(),
+                  lifecycle.incarnationId() == expectedIncarnation else { throw AgentRunnerError.wrongDocument }
+            if let nativeHostAdapter, nativeHostIncarnation == expectedIncarnation,
+               nativeHostAdapter.router.boundDocumentID == lifecycle.documentId() { return nativeHostAdapter }
+            let pending: (id: UUID, incarnation: String, task: Task<NativeHostRouter, Error>)
+            if let existing = nativeHostPreparation { pending = existing }
+            else {
+                nativeHostAdapter?.close(); nativeHostAdapter = nil
+                let preparingEngine = engine
+                pending = (UUID(), expectedIncarnation, Task {
+                    try await withCheckedThrowingContinuation { continuation in
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            continuation.resume(with: Result(catching: { try NativeHostRouter(engine: preparingEngine) }))
+                        }
+                    }
+                })
+                nativeHostPreparation = pending
+            }
+            let router: NativeHostRouter
+            do { router = try await pending.task.value }
+            catch {
+                if nativeHostPreparation?.id == pending.id { nativeHostPreparation = nil }
+                throw error
+            }
+            if nativeHostPreparation?.id == pending.id { nativeHostPreparation = nil }
+            let current = engine.documentLifecycleControl()
+            guard !nativeHostClosed, !current.isClosed(), current.incarnationId() == expectedIncarnation else {
+                // No request was issued through this unadopted router. Drop it;
+                // close() would invalidate whichever incarnation it captured.
+                throw AgentRunnerError.wrongDocument
+            }
+            if pending.incarnation != expectedIncarnation { continue }
+            if let nativeHostAdapter, nativeHostIncarnation == expectedIncarnation { return nativeHostAdapter }
+            guard router.boundDocumentID == current.documentId() else { throw AgentRunnerError.wrongDocument }
+            let adapter = DocumentNativeHostAdapter(document: self, router: router)
+            nativeHostAdapter = adapter; nativeHostIncarnation = expectedIncarnation
+            return adapter
+        }
     }
     nonisolated override var fileURL: URL? {
         get { super.fileURL }
@@ -94,8 +173,8 @@ final class MapDocument: DraftAwareDocument {
     override func makeWindowControllers() {
         state.refresh(from: engine)
         hostContextSync.start()
-        addWindowController(MapWindowController(document: self))
         if jobBridge == nil { jobBridge = AgentResources.coordinator.attach(to: engine) }
+        addWindowController(MapWindowController(document: self))
         #if DEBUG
         ProviderProbe.runIfRequested(engine: engine)
         #endif
@@ -114,6 +193,7 @@ final class MapDocument: DraftAwareDocument {
     func close(using lifecycle:DocumentLifecycleControl) {
         lifecycle.invalidate()
         nativeUndoManager.closeAdmissions()
+        agentChat?.invalidate(closing: true)
         nativeHostClosed = true
         nativeHostAdapter?.close()
         terrainRequests.close()

@@ -8,19 +8,45 @@ import Foundation
 /// system's pressure plus declared reservations. Each document attaches its engine
 /// (`MapDocument.makeWindowControllers`), so engine jobs are admitted here.
 enum AgentResources {
-    static let modelStore = LocalModelStore()
+    private struct Stores: Sendable {
+        let models: LocalModelStore
+        let conversations: ConversationService
+    }
+    private static let stores = Result<Stores, any Error> {
+        #if DEBUG
+        if let root = try DebugAgentQARoot.load(arguments: CommandLine.arguments,
+                bundleValue: Bundle.main.object(forInfoDictionaryKey: DebugAgentQARoot.bundleKey)) {
+            return Stores(models: LocalModelStore(rootDirectory: root.appending(path: "Models", directoryHint: .isDirectory)),
+                          conversations: ConversationService(rootDirectory: root.appending(path: "Conversations", directoryHint: .isDirectory)))
+        }
+        #endif
+        return Stores(models: LocalModelStore(), conversations: ConversationService())
+    }
+    static var modelStore: LocalModelStore {
+        switch stores {
+        case .success(let stores): stores.models
+        case .failure: preconditionFailure("Local agent stores must be validated before opening documents")
+        }
+    }
+    static var conversationService: ConversationService {
+        switch stores {
+        case .success(let stores): stores.conversations
+        case .failure: preconditionFailure("Local agent stores must be validated before opening documents")
+        }
+    }
 
     private static let startup = Result<ResourceCoordinator, any Error> {
+        let validatedStores = try stores.get() // Invalid fixture fails before documents open.
         let profile: ResourceProfile
         #if DEBUG
         if let fixture = try DebugResourceProfileFixture.load(arguments: CommandLine.arguments,
                 bundleValue: Bundle.main.object(forInfoDictionaryKey: "CartoResourceProfileFixture")) {
             profile = fixture
         } else {
-            profile = ResourceProfile.forProcess(store: ResourceProfileStore(store: modelStore))
+            profile = ResourceProfile.forProcess(store: ResourceProfileStore(store: validatedStores.models))
         }
         #else
-        profile = ResourceProfile.forProcess(store: ResourceProfileStore(store: modelStore))
+        profile = ResourceProfile.forProcess(store: ResourceProfileStore(store: validatedStores.models))
         #endif
         return ResourceCoordinator(profile: profile, pressure: SystemMemoryPressureSource(), thermal: SystemThermalStateSource())
     }

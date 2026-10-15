@@ -1,0 +1,445 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoAgent
+import CartoEngine
+import Foundation
+import FoundationModels
+import Observation
+
+/// Presentation only. Engine outcomes remain authoritative; model text and proposed
+/// tool calls never become verified changes. A panel owns one explicit document.
+struct AgentChatRow: Identifiable, Equatable {
+    enum Kind: String { case user = "You", generated = "Generated text", proposed = "Proposed action", verified = "Engine result", status = "Run status" }
+    let id: UUID
+    let kind: Kind
+    var text: String
+    let runID: UUID?
+    let operationKey: String?
+    init(kind: Kind, text: String, runID: UUID? = nil, operationKey: String? = nil) {
+        id = UUID(); self.kind = kind; self.text = text; self.runID = runID; self.operationKey = operationKey
+    }
+}
+
+struct AgentChatHistory: Sendable {
+    var conversations: [ConversationSummary] = []
+    var selected: UUID?
+    var events: [ConversationEvent] = []
+    var runs: [RunRecord] = []
+}
+
+@MainActor
+protocol AgentChatBackend: AnyObject, Sendable {
+    var documentID: String { get }
+    var documentName: String { get }
+    var incarnation: UUID? { get }
+    var nativePreparationInFlight: Bool { get }
+    func history(conversationID: UUID?) async throws -> AgentChatHistory
+    func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?)
+    func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool
+    func nativeHandler(_ completion: AgentToolCompletion) throws -> (@Sendable (NativeHostContinuation) async throws -> Outcome)?
+}
+
+extension AgentChatBackend {
+    var nativePreparationInFlight: Bool { false }
+}
+
+@MainActor @Observable
+final class AgentChatModel {
+    static let rowLimit = 200
+    static let textLimit = 16_384
+    private(set) var rows: [AgentChatRow] = []
+    private(set) var stage: AgentRunStage = .idle
+    private(set) var activity = "Ready"
+    private(set) var modelName = "Selected local profile"
+    private(set) var unavailable: String?
+    private(set) var conversations: [ConversationSummary] = []
+    private(set) var conversationID: UUID?
+    private(set) var recoveryRuns: [RunRecord] = []
+    private(set) var question: PendingQuestion?
+    private(set) var approval: AgentToolCompletion?
+    private(set) var nativeInput: AgentToolCompletion?
+    private(set) var busy = false
+    private(set) var stopping = false
+    private(set) var hasInFlightEffect = false
+    private(set) var loadingHistory = false
+    private(set) var selectedCapabilityScopeName: String?
+    private(set) var retainedConstraints = false
+    var composer = ""
+    @ObservationIgnored private let backend: any AgentChatBackend
+    @ObservationIgnored private var runner: AgentRunner?
+    @ObservationIgnored private var eventsTask: Task<Void, Never>?
+    @ObservationIgnored private var actionTask: Task<Void, Never>?
+    @ObservationIgnored private var sessionID = UUID()
+    @ObservationIgnored private var historyGeneration = UUID()
+    @ObservationIgnored private var boundDocumentID: String
+    @ObservationIgnored private var currentRunID: UUID?
+    @ObservationIgnored private var boundIncarnation: UUID?
+    @ObservationIgnored private var streamingRowID: UUID?
+    @ObservationIgnored private var closed = false
+    @ObservationIgnored private var transitioning = false
+    @ObservationIgnored private var runReadyForCorrections = false
+
+    init(backend: any AgentChatBackend) {
+        self.backend = backend
+        boundDocumentID = backend.documentID; boundIncarnation = backend.incarnation
+    }
+    var documentName: String { backend.documentName }
+    var documentID: String { boundDocumentID }
+    var preparationHoldMessage: String? {
+        backend.nativePreparationInFlight ? AgentNativePreparationActivity.holdMessage : nil
+    }
+    var capabilityScopeText: String {
+        retainedConstraints ? "Interactive preview · inspection only" : "Interactive preview · layer appearance and view edits"
+    }
+    var canSend: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canStop: Bool { busy && !stopping }
+    var canResume: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight }
+    var canContinueNative: Bool { nativeInput != nil && stage == .waitingForInput && !stopping }
+    var canSteer: Bool { busy && runReadyForCorrections && runner != nil && !stopping && !transitioning && !backend.nativePreparationInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    func reload(conversationID selected: UUID? = nil) {
+        guard !busy, !closed, !hasInFlightEffect else { return }
+        refreshBinding()
+        let session = sessionID
+        let request = UUID(); historyGeneration = request
+        loadingHistory = true
+        actionTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if session == sessionID, historyGeneration == request { loadingHistory = false } }
+            do {
+                let history = try await backend.history(conversationID: selected ?? conversationID)
+                guard session == sessionID, historyGeneration == request, !closed, !busy else { return }
+                conversations = history.conversations; conversationID = history.selected
+                recoveryRuns = history.runs.filter { $0.state == .interrupted }
+                rows = history.events.compactMap(Self.historyRow).suffix(Self.rowLimit).map { $0 }
+                unavailable = nil
+            } catch { if session == sessionID, historyGeneration == request { unavailable = Self.errorText(error) } }
+        }
+    }
+
+    func newConversation() {
+        guard !busy, !hasInFlightEffect else { return }
+        sessionID = UUID(); historyGeneration = UUID(); currentRunID = nil; streamingRowID = nil
+        loadingHistory = false
+        detachRunner(); conversationID = nil; rows = []; recoveryRuns = []
+        runReadyForCorrections = false
+        selectedCapabilityScopeName = nil; retainedConstraints = false
+        question = nil; approval = nil; nativeInput = nil; unavailable = nil; activity = "New conversation"; stage = .idle
+    }
+
+    func send() {
+        guard canSend else { return }
+        let goal = composer.trimmingCharacters(in: .whitespacesAndNewlines)
+        composer = ""; beginAction(goal: goal, recovery: nil)
+    }
+
+    func resume(_ run: RunRecord) {
+        guard canResume, recoveryRuns.contains(where: { $0.id == run.id }) else { return }
+        beginAction(goal: run.goal ?? "Resume interrupted run", recovery: run.id)
+    }
+
+    private func beginAction(goal: String, recovery: UUID?) {
+        refreshBinding()
+        historyGeneration = UUID()
+        loadingHistory = false
+        currentRunID = nil; streamingRowID = nil
+        runReadyForCorrections = false
+        selectedCapabilityScopeName = nil; retainedConstraints = false
+        question = nil; approval = nil; nativeInput = nil
+        busy = true; stopping = false; unavailable = nil; stage = .preparing; activity = "Checking selected local models"
+        append(.init(kind: .user, text: recovery == nil ? goal : "Resume interrupted run: \(goal)"))
+        let session = sessionID
+        actionTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let (prepared, conversation, profile, history) = try await backend.prepare(conversationID: conversationID, title: goal)
+                guard session == sessionID, !closed, backend.incarnation == boundIncarnation else { prepared.stop(); invalidate(); return }
+                conversationID = conversation; modelName = profile.name
+                if runner !== prepared {
+                    eventsTask?.cancel(); runner = prepared
+                    let events = prepared.subscribe() // Subscribe before start: no first-stage gap.
+                    eventsTask = Task { [weak self] in
+                        for await event in events {
+                            guard let self, session == self.sessionID else { return }
+                            self.consume(event)
+                        }
+                    }
+                }
+                guard !stopping else { prepared.stop(); busy = false; stage = .cancelled; activity = "Stopped before inference"; return }
+                if let recovery { _ = try await prepared.resume(interruptedRunID: recovery, profile: profile, explicitlyRequested: true) }
+                else { _ = try await prepared.start(goal: goal, profile: profile, history: history) }
+            } catch {
+                guard session == sessionID else { return }
+                busy = false
+                if stopping || error is CancellationError {
+                    stopping = false; stage = .cancelled; activity = "Stopped before inference"; unavailable = nil
+                    append(.init(kind: .status, text: "Stopped before inference."))
+                } else {
+                    stage = .failed; activity = "Run could not start"; unavailable = Self.errorText(error)
+                    append(.init(kind: .status, text: unavailable ?? "Run could not start"))
+                }
+            }
+        }
+    }
+
+    /// Immediate, synchronous call to core cancellation. Do not cancel the event
+    /// reader: actual already-issued callbacks must still update the evidence.
+    func stop() {
+        guard busy else { return }
+        stopping = true; stage = .cancelling; activity = "Stopping; waiting for actual in-flight results"
+        runner?.stop()
+        question = nil; approval = nil; nativeInput = nil
+    }
+
+    func steer() {
+        guard canSteer, let runner else { return }
+        let goal = composer.trimmingCharacters(in: .whitespacesAndNewlines); composer = ""
+        append(.init(kind: .user, text: "Revise goal: \(goal)"))
+        transitioning = true
+        perform(transition: true) { try await runner.steer(goal: goal) }
+    }
+    func answer(_ text: String? = nil) {
+        let answer = (text ?? composer).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !answer.isEmpty, question != nil, stage == .waitingForInput, !stopping, let runner else { return }
+        composer = ""; question = nil; append(.init(kind: .user, text: answer))
+        perform { try await runner.answer(answer) }
+    }
+    func allow() {
+        guard !stopping, stage == .waitingForApproval, let approval, case .needsApproval(let id, _, _) = approval.outcome, let runner else { return }
+        self.approval = nil
+        perform { try await runner.approve(approvalID: id) }
+    }
+    func deny() {
+        guard !stopping, stage == .waitingForApproval, approval != nil, let runner else { return }
+        approval = nil
+        perform { try await runner.denyApproval() }
+    }
+    func continueNative() {
+        guard canContinueNative, let pending = nativeInput, let runner else { return }
+        do {
+            guard let handler = try backend.nativeHandler(pending) else { return }
+            nativeInput = nil; question = nil
+            perform { try await runner.resumeHostInputAsync(handler: handler) }
+        } catch { unavailable = Self.errorText(error) }
+    }
+    private func perform(transition: Bool = false, _ work: @escaping @MainActor () async throws -> Void) {
+        let session = sessionID
+        actionTask = Task { [weak self] in
+            do {
+                try await work()
+                if transition, let self, session == self.sessionID { self.transitioning = false }
+            } catch {
+                guard let self, session == self.sessionID else { return }
+                if transition {
+                    self.transitioning = false; self.busy = false
+                    self.stage = self.stopping || error is CancellationError ? .cancelled : .failed
+                    self.stopping = false; self.activity = Self.stageText(self.stage)
+                }
+                self.unavailable = error is CancellationError ? nil : Self.errorText(error)
+            }
+        }
+    }
+
+    /// Called on close/replacement, even when the replacement preserves the UUID.
+    /// Stop remains core-owned; this prevents stale UI callbacks adopting a new map.
+    func invalidate(closing: Bool = false) {
+        runner?.stop(); detachRunner(); sessionID = UUID(); closed = closing
+        historyGeneration = UUID()
+        loadingHistory = false
+        busy = false; stopping = false; transitioning = false; currentRunID = nil; question = nil; approval = nil; nativeInput = nil
+        hasInFlightEffect = false; conversationID = nil; rows = []; recoveryRuns = []; stage = .idle
+        runReadyForCorrections = false
+        selectedCapabilityScopeName = nil; retainedConstraints = false
+        modelName = "Selected local profile"; unavailable = nil
+        activity = closing ? "Map closed" : "Map replaced; start a fresh run for the current map"
+        boundDocumentID = backend.documentID; boundIncarnation = backend.incarnation
+        if !closing { reload() }
+    }
+    func refreshBinding() { if backend.documentID != boundDocumentID || backend.incarnation != boundIncarnation { invalidate() } }
+    private func detachRunner() { eventsTask?.cancel(); eventsTask = nil; runner = nil }
+
+    func consume(_ event: AgentRunEvent) {
+        guard !closed else { return }
+        guard backend.documentID == boundDocumentID, backend.incarnation == boundIncarnation else { invalidate(); return }
+        guard event.documentID == boundDocumentID else { return }
+        if case .stage(.preparing) = event.value, currentRunID != event.runID {
+            currentRunID = event.runID; streamingRowID = nil; runReadyForCorrections = false
+        }
+        if currentRunID == nil { currentRunID = event.runID }
+        guard currentRunID == event.runID else { return }
+        switch event.value {
+        case .stage(let value):
+            if !stopping { stage = value; activity = Self.stageText(value) }
+            if [.planning, .inspecting, .preparing, .committing, .observing, .waitingForInput, .waitingForApproval, .cancelling].contains(value) { busy = true }
+        case .loading(let value): if !stopping { activity = Self.loadingText(value) }
+        case .model(let identity):
+            modelName = identity.reference.kind == .system ? "Apple's on-device model" : identity.reference.repo
+        case .capabilityScopeSelected(let name, let retained):
+            // The actual runner binding selected this scope. It is presentation
+            // evidence only; UI state never grants or filters invocation rights.
+            selectedCapabilityScopeName = Self.bounded(name)
+            retainedConstraints = retained
+        case .generationStarted:
+            streamingRowID = nil
+            if !stopping { activity = "Generating locally" }
+        case .generation(let value):
+            if !stopping { activity = Self.generationText(value) }
+            if case .waitingForFirstOutput = value { streamingRowID = nil }
+        case .modelText(let text):
+            if let streamingRowID, let index = rows.firstIndex(where: { $0.id == streamingRowID }) {
+                rows[index].text = Self.bounded(text)
+            } else {
+                let row = AgentChatRow(kind: .generated, text: text, runID: event.runID)
+                streamingRowID = row.id; append(row)
+            }
+        case .proposed(_, let name, _): append(.init(kind: .proposed, text: name, runID: event.runID))
+        case .correlated: break
+        case .verified(let completion):
+            append(.init(kind: .verified, text: Self.outcomeText(completion), runID: event.runID, operationKey: completion.key.description))
+            if !stopping, case .needsInput = completion.outcome, backend.hasNativeRequest(completion) { nativeInput = completion }
+        case .job(let job):
+            activity = "\(job.label): \(job.state)"
+            if let progress = job.progress { activity += " · \(progress.stage): \(progress.done)\(progress.total.map { " of \($0)" } ?? "")" }
+        case .compacted: append(.init(kind: .status, text: "Earlier context summarized; recorded changes remain in history.", runID: event.runID))
+        case .question(let pending): if !stopping, nativeInput == nil { question = pending }
+        case .approval(let completion): if !stopping { approval = completion }
+        case .limits:
+            // The runner publishes limits after its actual Context is installed.
+            // A cached runner from an older turn cannot revise backend preflight.
+            if !stopping { runReadyForCorrections = true }
+        case .ended(let summary):
+            runReadyForCorrections = false
+            stage = summary.stage; activity = transitioning ? "Finishing the previous run for the revised goal" : Self.stageText(summary.stage)
+            busy = transitioning; if !transitioning { stopping = false }
+            hasInFlightEffect = summary.hasInFlightEffect; question = nil; approval = nil; nativeInput = nil
+            append(.init(kind: .status, text: summary.message + (summary.hasInFlightEffect ? " An issued effect is still in flight; inspect its actual result before retrying." : ""), runID: event.runID))
+            refreshConversationList()
+        }
+    }
+
+    private func refreshConversationList() {
+        let session = sessionID
+        let request = historyGeneration
+        Task { [weak self] in
+            guard let self else { return }
+            guard let history = try? await backend.history(conversationID: conversationID), session == sessionID,
+                  request == historyGeneration, !closed else { return }
+            conversations = history.conversations
+            recoveryRuns = history.runs.filter { $0.state == .interrupted }
+        }
+    }
+
+    private func append(_ row: AgentChatRow) {
+        var row = row; row.text = Self.bounded(row.text); rows.append(row)
+        if rows.count > Self.rowLimit { rows.removeFirst(rows.count - Self.rowLimit) }
+    }
+    static func bounded(_ text: String) -> String { text.count <= textLimit ? text : String(text.prefix(textLimit)) + "\n… See Conversation History for the recorded text." }
+    static func historyRow(_ event: ConversationEvent) -> AgentChatRow? {
+        switch event.kind {
+        case .userPrompt, .questionAnswered:
+            return .init(kind: .user, text: bounded(event.text ?? ""), runID: event.runID)
+        case .agentResponse, .agentRationale:
+            return .init(kind: .generated, text: bounded(event.text ?? ""), runID: event.runID)
+        case .toolResult:
+            guard let payload = event.payload, event.capabilityID != nil else { return nil }
+            let details: String
+            if payload.truncated { details = "Recorded result details were truncated; inspect History and the map. No outcome is inferred from partial JSON." }
+            else if let outcome = try? JSONDecoder().decode(Outcome.self, from: Data(payload.json.utf8)) { details = outcome.tag }
+            else { details = "The recorded result format cannot be read by this runtime; inspect History and the map." }
+            return .init(kind: .verified, text: bounded((event.capabilityID ?? "Tool") + ": " + details), runID: event.runID, operationKey: event.operationKey?.description)
+        case .runInterrupted, .effectUnknown:
+            return .init(kind: .status, text: "Interrupted work requires inspection before an explicit resume.", runID: event.runID)
+        default: return nil
+        }
+    }
+    static func outcomeText(_ completion: AgentToolCompletion) -> String {
+        let prefix = completion.operationID + ": "
+        let details = switch completion.outcome {
+        case .success(let revision, _, let summary): "\(summary.isEmpty ? "Succeeded" : summary) (revision \(revision))"
+        case .unchanged: "No change"
+        case .validationError(let problems): problems.map { "\($0.path): \($0.message)" }.joined(separator: "; ")
+        case .staleRevision(let expected, let actual): "Map changed (expected revision \(expected), current \(actual)); inspect before retrying"
+        case .denied(let reason, _): denialText(reason)
+        case .needsInput(_, let question): question
+        case .needsApproval(_, let effect, let scope): "Approval needed: \(effect) · \(scope)"
+        case .unavailable(let state, let owner, _):
+            if state == "outside-interactive-preview" {
+                if completion.operationID == "document.history.undo" || completion.operationID == "document.history.redo" {
+                    "Model Undo and Redo are unavailable in this preview. Use the Edit menu for chronological undo."
+                } else if completion.operationID == "document.package.save" {
+                    "Agent Save is unavailable in this preview. Save this map with the File menu."
+                } else {
+                    "Unavailable in this interactive preview."
+                }
+            } else if state == "preview-active-constraints" {
+                "This map has active constraints. The preview can inspect it but cannot edit it."
+            } else if state == "preview-retained-constraints" {
+                "This map has retained constraint records. The preview can inspect it but cannot edit it. Starting a new chat keeps that restriction."
+            } else {
+                "Unavailable: \(state)\(owner.map { " · \($0)" } ?? "")"
+            }
+        case .cancelled: "Cancelled"
+        case .jobStarted(let id, let kind): "\(kind) job started: \(id)"
+        case .jobProgress(_, let stage, let done, let total): "\(stage): \(done)\(total.map { " of \($0)" } ?? "")"
+        case .failed(let message): "Failed: \(message)"
+        }
+        return prefix + details
+    }
+    static func denialText(_ reason: String) -> String {
+        switch reason {
+        case "prerequisite.unlocked": "The layer is locked. Unlock it in the layer inspector before editing it."
+        case "prerequisite.vector_layer": "This edit needs a vector layer."
+        case "prerequisite.raster_layer": "This operation needs a raster layer."
+        case "prerequisite.database": "This map has no imported layer data."
+        case "host.document_closed_or_replaced", "runner.document_changed": "The map was closed or replaced. Start a fresh run for the current map."
+        case "policy.approval_unknown": "The approval no longer matches this request."
+        default: "Refused: \(reason)"
+        }
+    }
+    static func errorText(_ error: Error) -> String {
+        if let refusal = error as? ResourceRefusal {
+            return refusal.localizedDescription + " Open Models to inspect or explicitly change the selected local profile."
+        }
+        if let error = error as? AgentRunnerError {
+            switch error {
+            case .recoveryRequiresInspection: return "Earlier work has an unknown or prepared effect. Inspect the map and Conversation History before resuming; nothing was replayed."
+            case .wrongDocument: return "The map was replaced. Start a fresh run for the current map."
+            case .busy: return "The previous run is still finishing. Wait for its actual result before starting another."
+            default: return "The run cannot continue in its current state. Inspect its activity and try a fresh run."
+            }
+        }
+        return error.localizedDescription
+    }
+    static func stageText(_ stage: AgentRunStage) -> String {
+        switch stage {
+        case .idle: "Ready"
+        case .planning: "Planning"
+        case .inspecting: "Inspecting the map"
+        case .preparing: "Preparing tools"
+        case .committing: "Applying an engine command"
+        case .observing: "Checking actual results"
+        case .waitingForInput: "Waiting for your answer"
+        case .waitingForApproval: "Waiting for approval"
+        case .cancelling: "Stopping"
+        case .interrupted: "Interrupted"
+        case .completed: "Completed"
+        case .cancelled: "Stopped"
+        case .failed: "Failed"
+        }
+    }
+    static func loadingText(_ stage: LoadProgress.Stage) -> String {
+        switch stage {
+        case .resolvingAssets: "Checking local model files"
+        case .loadingWeights: "Loading local model weights"
+        case .compilingShaders: "Preparing local model shaders"
+        case .ready: "Model ready"
+        }
+    }
+    static func generationText(_ stage: GenerationStage) -> String {
+        switch stage {
+        case .waitingForFirstOutput: "Waiting for local model output; this provider may report stages without streaming text"
+        case .streaming: "Generating text"
+        case .callingTool(let name): "Calling \(name)"
+        case .finishing: "Finishing generation"
+        }
+    }
+}

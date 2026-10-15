@@ -10,8 +10,10 @@ final class MapWindowController: NSWindowController {
     private var canvas: MapCanvasViewController?
     private var toolControl: NSSegmentedControl?
     private static let canvasTools = NSToolbarItem.Identifier("CanvasTools")
+    private static let chatToolbar = NSToolbarItem.Identifier("AgentChat")
     private var attributeTable: NSSplitViewItem?
     private var layersSidebar: NSSplitViewItem?
+    private var chatPanel: NSSplitViewItem?
 
     convenience init(document: MapDocument) {
         let window = NSWindow(
@@ -43,6 +45,12 @@ final class MapWindowController: NSWindowController {
         content.addSplitViewItem(table)
         split.addSplitViewItem(NSSplitViewItem(viewController: content))
         self.attributeTable = table
+        let chat = NSSplitViewItem(viewController: NSHostingController(rootView: AgentChatPanel(model: document.chatModel, document: document)))
+        chat.minimumThickness = 300
+        chat.canCollapse = true
+        chat.isCollapsed = true
+        split.addSplitViewItem(chat)
+        self.chatPanel = chat
         window.contentViewController = split
         self.canvas = canvas
         canvas.onLabelsModeChanged = { [weak self] enabled in self?.toolControl?.selectedSegment = enabled ? 1 : 0 }
@@ -65,6 +73,10 @@ final class MapWindowController: NSWindowController {
     @IBAction func toggleAttributeTable(_ sender: Any?) {
         guard let attributeTable else { return }
         attributeTable.animator().isCollapsed.toggle()
+    }
+
+    @IBAction func toggleAgentChat(_ sender: Any?) {
+        chatPanel?.animator().isCollapsed.toggle()
     }
 
     /// Explicit-document native dispatch reports absence rather than routing a
@@ -119,13 +131,21 @@ private struct SidebarView: View {
 
 extension MapWindowController: NSToolbarDelegate {
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.canvasTools, .flexibleSpace]
+        [Self.canvasTools, .flexibleSpace, Self.chatToolbar]
     }
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.canvasTools, .flexibleSpace]
+        [Self.canvasTools, .flexibleSpace, Self.chatToolbar]
     }
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        if identifier == Self.chatToolbar {
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            item.label = "Chat"
+            item.toolTip = "Show this map's collaborative chat"
+            item.image = NSImage(systemSymbolName: "bubble.left.and.bubble.right", accessibilityDescription: "Chat")
+            item.target = self; item.action = #selector(toggleAgentChat(_:))
+            return item
+        }
         guard identifier == Self.canvasTools else { return nil }
         let item = NSToolbarItem(itemIdentifier: identifier)
         item.label = "Canvas Tool"
