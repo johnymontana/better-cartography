@@ -115,4 +115,27 @@ struct CompoundGoalRecoveryTests {
         #expect(fixture.host.calls.count == 4 && summary.toolCalls == 5)
         #expect(summary.toolCompletions.map(\.outcome) == outcomes)
     }
+    @Test func differentDiscoveryQueriesDoNotCountAsIdenticalModelVisibleReads() async throws {
+        let queries = ["rename", "opacity", "stroke", "extent"]
+        let script = queries.map { query in
+            FakeTurn(steps: [.toolCall(name: "discover_capabilities", argumentsJSON: JSONValue.object(["query": .string(query)]).jsonText)])
+        } + [FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Stopped after distinct discovery requests","outcome":"blocked"}"#)])]
+        let fixture = try await AgentRunnerTests.harness(script)
+        let events = fixture.runner.subscribe()
+        let run = try await fixture.runner.start(goal: "Discover relevant tools", profile: AgentRunnerTests.profile)
+        let (summary, _) = try await AgentRunnerTests.ended(events)
+        #expect(summary.message == "Stopped after distinct discovery requests")
+        #expect(summary.toolCalls == 5)
+        #expect(fixture.host.calls.filter { $0.operationID == "capability.registry.list" }.count == 4)
+        let transcript = try #require(fixture.store.run(run)?.transcript)
+        let outputs = transcript.compactMap { entry -> String? in
+            guard case .toolOutput(let output) = entry, output.toolName == "discover_capabilities" else { return nil }
+            return output.segments.compactMap { segment -> String? in
+                if case .text(let text) = segment { return text.content }; return nil
+            }.joined(separator: "\n")
+        }
+        let visibleFacts = outputs.map { $0.split(separator: "\n").filter { !$0.hasPrefix("operation_key: ") }.joined(separator: "\n") }
+        #expect(outputs.count == 4 && Set(visibleFacts).count == 4, "Different keys alone do not establish different discovery answers")
+    }
+
 }
