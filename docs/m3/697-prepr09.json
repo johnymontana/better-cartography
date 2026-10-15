@@ -1,0 +1,237 @@
+{
+  "issue": 697,
+  "tested_issue_head": "4cd1d420a711200ae69137ddd1d13eeeee775102",
+  "validation_kind": "combined pre-PR",
+  "source_merge": "a842ba9e4b9cc7556259f5ac8aa2e12bfd2a5701",
+  "source_tree": "ff0e862cb33184076ef1d6852e2cbe1ed71d1184",
+  "base": "309747ffff55a3fb44821b1ade03ee5d45ea2989",
+  "all_tested_candidates": [
+    {
+      "issue": 697,
+      "head": "4cd1d420a711200ae69137ddd1d13eeeee775102"
+    },
+    {
+      "issue": 695,
+      "head": "c31a4a4b0be02dbfe1aa9bb301fe6816abb04304"
+    },
+    {
+      "issue": 506,
+      "head": "9839639d0a9ff728f06c8f1673f63ef4801a5cbd"
+    },
+    {
+      "issue": 612,
+      "head": "42ffb22655d27fe7a03750e13073101baf417ce1"
+    },
+    {
+      "issue": 614,
+      "head": "d3360fc5aba900243625c8ba85ca0ea3b255632f"
+    },
+    {
+      "issue": 615,
+      "head": "4d37d4e4a2c47a2c17afef9b3eb19dd88c19ca8f"
+    },
+    {
+      "issue": 617,
+      "head": "c259c7cc4f34b4c7e4e5aa684e5228b252b8c2eb"
+    },
+    {
+      "issue": 706,
+      "head": "c458dca18903589a55e30ea3ac0839c2d59e969b"
+    },
+    {
+      "issue": 709,
+      "head": "3c9d26a67fced1250065555d672752f1a24034b7"
+    }
+  ],
+  "required_gpu": true,
+  "required_terrain_fixtures": true,
+  "steps": [
+    {
+      "name": "format",
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--check"
+      ],
+      "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine",
+      "log": "/tmp/m31-prepr-final09-20261015/format.log",
+      "exit_code": 0,
+      "seconds": 1.4033357090011123,
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--workspace",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine",
+      "log": "/tmp/m31-prepr-final09-20261015/clippy.log",
+      "exit_code": 0,
+      "seconds": 3.8684067920003145,
+      "log_sha256": "1ffb1dc9bc18a3a460917e568e569250cf0c2c3a1582a6a7a14c012ac6ae68db"
+    },
+    {
+      "name": "core-schemas",
+      "command": [
+        "cargo",
+        "run",
+        "-p",
+        "carto-core",
+        "--example",
+        "schemas",
+        "--",
+        "--check"
+      ],
+      "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine",
+      "log": "/tmp/m31-prepr-final09-20261015/core-schemas.log",
+      "exit_code": 0,
+      "seconds": 0.396753125000032,
+      "log_sha256": "968fde1ab9e10c9cf02cec2be059b2ed38d7a9d957db1b5fdd7d17bea05bc1c2"
+    },
+    {
+      "name": "capability-schemas",
+      "command": [
+        "cargo",
+        "run",
+        "-p",
+        "carto-session",
+        "--example",
+        "capabilities",
+        "--",
+        "--check"
+      ],
+      "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine",
+      "log": "/tmp/m31-prepr-final09-20261015/capability-schemas.log",
+      "exit_code": 0,
+      "seconds": 0.7203352920005273,
+      "log_sha256": "1772d43b8cf71fdb314a3b4a5489c31574d70d1331d534763976f3d947a6ebf5"
+    },
+    {
+      "name": "rust-workspace",
+      "command": [
+        "cargo",
+        "test",
+        "--workspace"
+      ],
+      "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine",
+      "log": "/tmp/m31-prepr-final09-20261015/rust-workspace.log",
+      "exit_code": 0,
+      "seconds": 176.6436677499987,
+      "log_sha256": "2c05b84d7e23118d82c8fa6c781a1db1ca53cf325e3b5d0faed1a1b4abf90a1d"
+    },
+    {
+      "name": "paired-bindings",
+      "command": [
+        "scripts/build-engine.sh",
+        "release"
+      ],
+      "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci",
+      "log": "/tmp/m31-prepr-final09-20261015/paired-bindings.log",
+      "exit_code": 0,
+      "seconds": 103.21649995799999,
+      "log_sha256": "e1c847e1c7cd863d30258d95bbbca66f037f792589aeb4e42e79aa6d24746397"
+    },
+    {
+      "name": "xcodegen",
+      "command": [
+        "xcodegen",
+        "generate"
+      ],
+      "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/app",
+      "log": "/tmp/m31-prepr-final09-20261015/xcodegen.log",
+      "exit_code": 0,
+      "seconds": 0.06102716699933808,
+      "log_sha256": "da57350a8ccf422a6dbb1ccb369e8d44aa34c464f9b3265d1a8724c88e4fe1d4"
+    },
+    {
+      "name": "app-tests",
+      "command": [
+        "xcodebuild",
+        "-project",
+        "BetterCartography.xcodeproj",
+        "-scheme",
+        "BetterCartography",
+        "-destination",
+        "platform=macOS",
+        "-configuration",
+        "Debug",
+        "-derivedDataPath",
+        "build",
+        "CODE_SIGN_IDENTITY=-",
+        "CODE_SIGNING_REQUIRED=YES",
+        "test"
+      ],
+      "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/app",
+      "log": "/tmp/m31-prepr-final09-20261015/app-tests.log",
+      "exit_code": 0,
+      "seconds": 166.00115362500037,
+      "log_sha256": "ff5b47a6a4954d9f4025786780aebfeb72516a43c7d3fd5e45247e44282ec449"
+    },
+    {
+      "name": "app-build",
+      "command": [
+        "xcodebuild",
+        "-project",
+        "BetterCartography.xcodeproj",
+        "-scheme",
+        "BetterCartography",
+        "-destination",
+        "platform=macOS",
+        "-configuration",
+        "Debug",
+        "-derivedDataPath",
+        "build",
+        "CODE_SIGN_IDENTITY=-",
+        "CODE_SIGNING_REQUIRED=YES",
+        "build"
+      ],
+      "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/app",
+      "log": "/tmp/m31-prepr-final09-20261015/app-build.log",
+      "exit_code": 0,
+      "seconds": 5.553702749999502,
+      "log_sha256": "13822820f2a34bfe8b02a2fc72398745e1615a702251c0944bdffc5468a721c3"
+    },
+    {
+      "name": "headless-build",
+      "command": [
+        "xcodebuild",
+        "-project",
+        "BetterCartography.xcodeproj",
+        "-scheme",
+        "CartoAgentRunner",
+        "-destination",
+        "platform=macOS",
+        "-configuration",
+        "Debug",
+        "-derivedDataPath",
+        "build",
+        "CODE_SIGN_IDENTITY=-",
+        "CODE_SIGNING_REQUIRED=YES",
+        "build"
+      ],
+      "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/app",
+      "log": "/tmp/m31-prepr-final09-20261015/headless-build.log",
+      "exit_code": 0,
+      "seconds": 6.521423958001833,
+      "log_sha256": "2f15451f446aff5d7d8af121cad8124278640639d768ce6087535f3b37e7783b"
+    }
+  ],
+  "native_counts": {
+    "app": 221,
+    "app_suites": 32,
+    "agent": 468,
+    "agent_suites": 75,
+    "sqlite_unlink_warnings_found": false
+  },
+  "original_receipt_sha256": "0e2a0d34a9cc70ac9c5bdc48e45b651d7744387606d33cc4bc5f6aa690091b88",
+  "review": "Independent source review completed before this final run; issue-specific evidence records scope and prior failures.",
+  "exact_current_main_full_ci": "PENDING; this run does not include the mandatory benchmark/CLI/actual-process gates.",
+  "qualification": "No real-model, frozen corpus, actual16GB or human acceptance claimed."
+}
