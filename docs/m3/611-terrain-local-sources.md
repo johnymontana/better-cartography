@@ -38,7 +38,8 @@ Exporting an already materialized vector does not reopen its terrain provenance.
 
 ## Benchmark bounds and cancellation
 
-The agent row defaults to 1024 × 1024, with both dimensions in 1..2048, tile size
+The agent row is version 2 because its accepted argument domain is narrowed
+(ADR 0012). It defaults to 1024 × 1024, with both dimensions in 1..2048, tile size
 in 1..1024 and at most 4096 tiles. Inclusive dimension/tile bounds are published in
 the manifest and generated runtime JSON schemas; the Session job repeats validation
 before admission. This bounds inline engine work without changing the standalone

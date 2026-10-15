@@ -499,7 +499,7 @@ pub(super) const ROWS: &[Capability] = &[
     },
     Capability {
         id: "terrain.benchmark.run",
-        version: 1,
+        version: 2,
         domain: Domain::Terrain,
         kind: Kind::Job,
         summary: "Stream a bounded procedural classic workload (1024 × 1024 by default, at most 2048 × 2048 and 4096 tiles) and report stage timings. Registry cancellation stops the shared control between tiles.",
