@@ -231,7 +231,11 @@ mod tests {
         let revision = s.revision();
         let undo = s.undo_label().map(str::to_owned);
         let jobs = s.jobs().list();
-        let control = MapExportControl::preview().unwrap();
+        // The independent native reference owns its own fixture ledger.
+        // Actual adapter calls below still use the production process budget.
+        let control = MapExportControl::from_terrain(
+            carto_terrain::TerrainReadControl::new(512 << 20).unwrap(),
+        );
         let options = RasterExportOptions {
             size: ExportSize::Pixels {
                 width: 48,

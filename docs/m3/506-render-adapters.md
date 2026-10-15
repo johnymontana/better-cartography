@@ -134,12 +134,13 @@ skipped or source-only checks do not qualify hardware, model quality or UI.
 
 ## Validation receipt
 
-Focused checks on 2026-10-15 after rebasing onto `309747ff` and the shared legacy
-admission/cache follow-up, before the incremental SVG backing fix (current
-revalidation pending):
+Focused checks on 2026-10-15 after rebasing onto `309747ff`. The output and
+retained-admission checks include the incremental SVG backing fix `aea23f40`;
+registry, preview and FFI receipts precede that narrow writer fix. The final
+native-oracle fixture isolation below still awaits combined validation.
 
-- `CARTO_REQUIRE_GPU=1 CARTO_REQUIRE_TERRAIN_FIXTURES=1 cargo test -p carto-session --lib output_`: 29 passed,
-  zero failed/ignored (25.08 s). Includes actual loopback HTTP/GDAL, nested VRT,
+- `CARTO_REQUIRE_GPU=1 CARTO_REQUIRE_TERRAIN_FIXTURES=1 cargo test -p carto-session --lib output_`: 30 passed,
+  zero failed/ignored (25.05 s). Includes actual loopback HTTP/GDAL, nested VRT,
   source proofs, real files and controlled physical Stop boundaries.
 - `cargo test -p carto-session --lib job_registry_`: 7 passed, zero
   failed/ignored (0.42 s), including foreign journal facts and bounded payloads.
@@ -150,6 +151,13 @@ revalidation pending):
   zero failed/ignored (0.38 s). An actual held strip-progress callback leaves a
   live Engine read free to return; Stop preserves the original output and the
   physical registry settles Cancelled. Native wrappers match ordinary invocation.
+- `cargo test -p carto-render --lib retained_admission_`: two passed, zero
+  failed/ignored. Actual reservations cross chunk boundaries, retain the ceiling,
+  refuse insufficient budget before buffer growth, and release on drop.
+- `cargo test -p carto-session --lib output_legacy_`: three passed, zero
+  failed/ignored (0.15 s). A real tiny SVG writes under a tight private ledger
+  while grants remain live across both write callbacks; success, insufficient
+  budget and cancellation release them. Both amplification refusals remain.
 - The five new legacy scene/XML amplification, tile authority/cache compatibility,
   pending-request Stop and derived-cache snapshot-barrier regressions passed.
   The tile preview SVG comparison initially used unlike attributes: a 64-point
@@ -163,14 +171,21 @@ Skia correctly; the official prebuilt at the pinned vendor revision was used,
 without a Skia source build. No initial failed/source-only attempt is counted as
 passing evidence.
 
-Strict `cargo clippy --workspace --all-targets -- -D warnings` and
-`cargo fmt --all --check` passed on that source. No lint allowances were added.
-Core schemas are unchanged; capability/output/job/preview schemas were regenerated.
-The required GPU/terrain workspace run then stopped at session tests: 762 passed,
+Strict `cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo fmt --all --check` and canonical capability-schema equality passed on
+`aea23f40`. No lint allowances were added. Core schemas are unchanged and their
+canonical check passed; capability/output/job/preview schemas were regenerated.
+The first required GPU/terrain workspace run stopped at session tests: 762 passed,
 one failed, three ignored. A tiny SVG requested a fixed 128 MiB grant while only
 133,469,400 bytes remained in the process-shared 512 MiB ledger. This was a real
-bounded refusal, not a passing gate. The optional incremental backing above and
-its pressure/lifetime tests are prepared; their validation remains pending.
+bounded refusal, not a passing gate. Incremental backing resolves that case.
+The next required run passed it but stopped at a separate native-reference
+fixture: 763 session tests passed, one failed, three ignored. Its independent
+reference preview requested 9,732,096 bytes with only 4,599,000 available on the
+production shared ledger, before any adapter call. That expected-byte generator
+now uses the existing private 512 MiB control seam; actual adapter calls still
+use the production ledger, and all expected artifacts/refusal/lifetime assertions
+remain unchanged. Neither failed workspace attempt is qualified as passing.
 
 Pending generated-schema equality, required workspace
 tests, independent review, current exact-merge local CI and coordinated native
