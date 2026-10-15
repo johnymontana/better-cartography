@@ -37,6 +37,28 @@ and `docs/m3.1-status.md`. The missing actual 16 GB qualification is an unmet M3
 Explicit issue dependencies, current review/CI/native rules and owner authorization still
 apply; a scope move or this documentation handoff does not authorize code or release work.
 
+## Product design and UX references
+
+For user-facing work, start with [the consolidated design baseline](docs/design/baseline.md)
+and [design index](docs/design/README.md). The [package registry](docs/design/package-registry.json)
+pins the reviewed specifications, prototypes and requirement IDs. For M3.1, prioritize
+the shell and collaboration/recovery packages and the
+[native readiness review](docs/design/reviews/698-native-readiness.md).
+
+Use these references within the current issue scope and owner-directed execution plan.
+Accepted design direction is distinct from native qualification; simulated prototypes
+do not establish shipped capabilities, model quality or accessibility acceptance.
+Preserve document identity, pending drafts, manual edits, Undo, permissions and truthful
+progress/Stop outcomes. Cite the relevant design revision and requirement IDs in
+implementation PRs, explain deviations, and provide concrete native verification steps.
+
+Resolve conflicts explicitly rather than silently overriding issue contracts. In particular,
+coordinate #507's command-bar Escape behavior with #726's shell dismissal rule.
+#726/#727 are separate shell implementation tasks, not implicit additions to an unrelated
+M3.1 issue. Catalog, processing and vector designs do not pull later-milestone capabilities
+into the current agent scope. The [journey audit](docs/design/reviews/698-complete-journey-audit.md)
+records remaining design work and existing owners; it does not change milestone scheduling.
+
 ## Layout and ownership
 
 | Path | Language | Notes |
