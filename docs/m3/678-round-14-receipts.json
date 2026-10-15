@@ -1,0 +1,80 @@
+{
+  "tested_merge": "975fa0e455d0c78cf2320d44ac36543e6b5a7e6b",
+  "base": "25c0d7e8a14665f10e7f7b4fd5aa21913c6d556a",
+  "tree": "349b7b978980ccf896f6526b0150aa2a411eb3a5",
+  "merges": [
+    {
+      "pr": 669,
+      "head": "c1c1472d26d8b9b7b1c8ddbf106c89320cfd3adb",
+      "merge": "9f04a4596c002656a73e28b74b0231a50e673ead"
+    },
+    {
+      "pr": 676,
+      "head": "c80015e3bdc776aa0ab656b5e5445c64c034b811",
+      "merge": "64b38774b8dddb6044167be803f774ea044d676c"
+    },
+    {
+      "pr": 675,
+      "head": "62e7aec304c0166d125f6e19e949a87a84098349",
+      "merge": "727a86255bb6ec5e7cf808b6c4a4aea51b3bda45"
+    },
+    {
+      "pr": 677,
+      "head": "9bea7843317f5f3e59eeb9c54bbf88eda019f57a",
+      "merge": "25b932387b7b4e1aada84dcc381ef3841e42b331"
+    },
+    {
+      "pr": 637,
+      "head": "8d4a57eac7078e1437a9ef52d70d72f4d2391642",
+      "merge": "eea74865cb5387bbd7b4d2696b4e100cd4eee169"
+    },
+    {
+      "pr": 668,
+      "head": "968ea11a5e9b9561aff675ebc3c366dcd7987f4a",
+      "merge": "63d2ab0a1a59a34b70f92394c7c4345dd0c4161d"
+    },
+    {
+      "pr": 674,
+      "head": "f710f7b6d2816d66a3c9f2cacd8d4b7a11fd7306",
+      "merge": "eed961083f95144b16607f38c59731b09abed8d1"
+    },
+    {
+      "final_main": "eed961083f95144b16607f38c59731b09abed8d1",
+      "verified_tree": "349b7b978980ccf896f6526b0150aa2a411eb3a5"
+    }
+  ],
+  "date": "2026-10-14",
+  "issue": 678,
+  "tests": {
+    "engine_nextest_passed": 1869,
+    "engine_nextest_skipped": 6,
+    "infra_python": 114,
+    "native_swift": 165,
+    "CartoAgent_swift": 415,
+    "CartoAgent_live_Hub_qualification": "explicit opt-in skip; not a new network qualification"
+  },
+  "app_job": "run",
+  "jobs": "concurrent",
+  "runner": "cargo nextest run + cargo test --doc",
+  "retry": "none",
+  "performance": {
+    "label_ms": 5.384917,
+    "label_budget_ms": 100,
+    "scene_build_110m_ms": 15.840875,
+    "scene_render_110m_ms": 2.965458,
+    "scene_build_10m_ms": 30.381,
+    "million_points_cold_frame_s": 1.070398542,
+    "scene_ab_percent": [
+      0.6,
+      -0.6,
+      1.7,
+      0.2
+    ]
+  },
+  "local_log": "/tmp/bcarto-m3-train-14.log",
+  "limitations": [
+    "Foundation source qualified; final Chat/native history/model picker and actual model GUI acceptance pending.",
+    "Actual 16 GB qualification remains UNMET in M3.1 #509.",
+    "Native hardware was the actual 64 GiB M3 Max; no performance or model-quality extrapolation."
+  ]
+}
