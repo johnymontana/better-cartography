@@ -109,6 +109,7 @@ impl NativeEffectRefusal {
                 scope: scope.into(),
             },
             other => Outcome::Denied {
+                diagnostic: None,
                 reason_code: match other {
                     Self::Replaced => "host.document_closed_or_replaced",
                     Self::NotIssued => "host.native_effect_not_issued",
