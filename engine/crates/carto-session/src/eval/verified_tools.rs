@@ -436,7 +436,7 @@ mod tests {
                 .is_ok()
         );
         assert_eq!(
-            read(&[start.clone()])
+            read(std::slice::from_ref(&start))
                 .unwrap()
                 .latest_result("data.database.query", &json!({}), None),
             Err("tool_unresolved")
