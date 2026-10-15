@@ -15,7 +15,7 @@ enum MLXInputAccounting {
     }
     static func input(_ transcript: Transcript) throws -> Input? {
         var messages: [Chat.Message] = []
-        var definitions: [Transcript.ToolDefinition] = []
+        var definitions: [Transcript.ToolDefinition]?
         func text(_ segments: [Transcript.Segment], structures: Bool = false) -> String? {
             let value = segments.compactMap { segment -> String? in
                 if case .text(let text) = segment { return text.content }
@@ -28,7 +28,13 @@ enum MLXInputAccounting {
             if entry.hasAttachment { return nil }
             switch entry {
             case .instructions(let value):
-                definitions = value.toolDefinitions
+                if definitions == nil { definitions = value.toolDefinitions }
+                else if !value.toolDefinitions.isEmpty {
+                    // Canonical actual-request counting carries enabled tools
+                    // once on the first instruction. Ambiguous raw carriers do
+                    // not qualify for a complete template count.
+                    return nil
+                }
                 if let value = text(value.segments) { messages.append(.system(value)) }
             case .prompt(let value):
                 if let value = text(value.segments) { messages.append(.user(value)) }
@@ -46,7 +52,7 @@ enum MLXInputAccounting {
             @unknown default: return nil
             }
         }
-        let tools = try definitions.map { definition -> [String: any Sendable] in
+        let tools = try (definitions ?? []).map { definition -> [String: any Sendable] in
             let schema = try JSONValue.parse(String(decoding: JSONEncoder().encode(definition.parameters), as: UTF8.self))
             return ["type": "function", "function": ["name": definition.name, "description": definition.description,
                     "parameters": sendable(schema)] as [String: any Sendable]]
