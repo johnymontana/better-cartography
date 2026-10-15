@@ -1,7 +1,7 @@
 # Common tasks. Tabs are required by make.
 ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 
-.PHONY: help engine test bench-labels bench-labels-baseline bench-scene bench-scene-baseline bench-scene-ab cli fixtures schemas bindings app app-test run deps-static duckdb clean
+.PHONY: help engine test bench-labels bench-labels-baseline bench-scene bench-scene-baseline bench-scene-ab cli fixtures schemas bindings app app-test agent-runner run deps-static duckdb clean
 
 help:
 	@echo "engine      build the Rust workspace"
@@ -17,6 +17,7 @@ help:
 	@echo "bindings    build the engine XCFramework + Swift bindings"
 	@echo "app         generate and build the Xcode project"
 	@echo "app-test    run the app's unit tests (hostless; the app is not launched)"
+	@echo "agent-runner build the explicit headless eval tool over the production agent"
 	@echo "run         build the app (ad-hoc signed) and launch it"
 	@echo "deps-static build static GDAL/PROJ/GEOS with vcpkg (slow)"
 	@echo "duckdb      fetch pinned libduckdb + extensions for packaging"
@@ -80,6 +81,9 @@ app: bindings
 # never launches the app.
 app-test: bindings
 	cd $(ROOT)app && xcodegen generate && $(XCODEBUILD) test 2>&1 | grep -E "error:|warning: .*\.swift|✘|Test run with|TEST (SUCCEEDED|FAILED)" | grep -v CoreSimulator; test $${PIPESTATUS[0]} -eq 0
+
+agent-runner: bindings
+	cd $(ROOT)app && xcodegen generate && xcodebuild -project BetterCartography.xcodeproj -scheme CartoAgentRunner -destination "platform=macOS" -configuration Debug -derivedDataPath $(APP_BUILD) CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES build
 
 run: app
 	open "$(APP_BUNDLE)"

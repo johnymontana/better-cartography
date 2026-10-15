@@ -4,7 +4,7 @@ description = "Golden-image and SVG snapshot assertions for Better Cartography's
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-# Test support only: a dev-dependency of the crates whose output it checks.
+# Golden-image and deterministic eval support; not part of rendering behavior.
 publish = false
 
 [dependencies]

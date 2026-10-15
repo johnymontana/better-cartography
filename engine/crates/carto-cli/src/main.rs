@@ -3580,9 +3580,20 @@ mod capability_coverage {
             .iter()
             .flat_map(|row| row.bindings.cli.iter().copied())
             .collect();
+        // #331: executable/configuration selection belongs to the trusted eval
+        // caller. It is harness orchestration, not a model-callable operation;
+        // exposing arbitrary executable paths would create an inference escape.
+        let host_harness_only = BTreeSet::from(["eval run"]);
+        for path in &host_harness_only {
+            assert!(all.contains(*path), "stale host-harness exception: {path}");
+            assert!(
+                !cited.contains(path),
+                "host harness must not be a model tool: {path}"
+            );
+        }
         let missing: Vec<&String> = needed
             .iter()
-            .filter(|p| !cited.contains(p.as_str()))
+            .filter(|p| !cited.contains(p.as_str()) && !host_harness_only.contains(p.as_str()))
             .collect();
         assert!(
             missing.is_empty(),

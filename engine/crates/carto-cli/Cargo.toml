@@ -17,6 +17,7 @@ carto-data = { workspace = true }
 carto-session = { workspace = true, features = ["offscreen"] }
 clap = { version = "4", features = ["derive"] }
 serde_json = { workspace = true }
+libc = "0.2"
 # `carto eval` reads the YAML task and fixture recipe files (#498).
 serde_yaml_ng = "0.10"
 # `carto eval fixture --check` generates into a temporary directory.

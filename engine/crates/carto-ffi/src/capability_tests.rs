@@ -115,6 +115,14 @@ fn ffi_exports() -> BTreeSet<String> {
 /// reason; every other export needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Engine.save_new_package_snapshot",
+        "#331 host-only exclusive final eval artifact through the shared immutable package writer; no model tool or policy grant",
+    ),
+    (
+        "Engine.set_eval_host_context_record",
+        "#331 host-only scripted user turn through the shared eval schema; no model tool or authority grant",
+    ),
+    (
         "Engine.set_native_host_context_for_lifecycle",
         "#504 native UI selection bound to captured lifecycle, no model authority; ADR0013",
     ),

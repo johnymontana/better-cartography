@@ -571,6 +571,7 @@ dependencies = [
  "carto-terrain",
  "carto-testkit",
  "clap",
+ "libc",
  "serde_json",
  "serde_yaml_ng",
  "tempfile",

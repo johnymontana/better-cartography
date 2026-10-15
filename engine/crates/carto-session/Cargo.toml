@@ -10,6 +10,8 @@ carto-core = { workspace = true }
 carto-data = { workspace = true }
 carto-render = { workspace = true }
 carto-terrain = { workspace = true }
+# Shared deterministic golden/eval image metric; never runs assertion code.
+carto-testkit = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { workspace = true }
@@ -32,7 +34,6 @@ uuid = { workspace = true }
 offscreen = ["carto-render/offscreen"]
 
 [dev-dependencies]
-carto-testkit = { workspace = true }
 # Reads exported JPEGs and TIFFs back in tests; carto-data's revision.
 gdal = { git = "https://github.com/georust/gdal", rev = "c0a6266b987a2c2d44aea9956c2cae1ed71445cf" }
 carto-render = { workspace = true, features = ["offscreen"] }

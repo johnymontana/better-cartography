@@ -1,0 +1,362 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import Darwin
+import CryptoKit
+import Foundation
+import Synchronization
+
+/// A protocol adapter over the production runner. It does not implement another
+/// inference loop. Scripted turns belong to the trusted caller; models see only
+/// the same phased tools, policy, engine controls and outcomes as the native app.
+public actor HeadlessRuntime {
+    private struct StopState { var stopped = false; var runner: AgentRunner? }
+    private nonisolated let stopState = Mutex(StopState())
+    private let configuration: HeadlessConfiguration
+    private let output: HeadlessOutput
+    private let catalog: ModelCatalog
+    private var engine: Engine?
+    private let coordinator: ResourceCoordinator
+    private var bridge: EngineJobBridge?
+    private var runner: AgentRunner?
+    private var profile: ModelProfile?
+    private var budgets: HeadlessBudgets?
+    private var limitsJSON: JSONValue = .null
+    private var outDirectory: URL?
+    private var taskID: String?
+    private var eventsTask: Task<Void, Never>?
+    private var deadlineTask: Task<Void, Never>?
+    private var eventFailure: (any Error)?
+    private var nextIndex = 0
+    private var pendingIndex: Int?
+    private var pendingApproval: AgentToolCompletion?
+    private var waitingForQuestion = false
+    private var finishRequested = false
+    private var finalizing = false
+    private var done = false
+    private var doneWaiter: CheckedContinuation<Void, Never>?
+    private var pausedOutcome: String?
+    private var lastSummary: AgentRunSummary?
+    private var completedRuns: Set<UUID> = []
+    private var toolCalls = 0
+    private var actualModels: [ModelIdentity] = []
+    private var scopeSelections: [JSONValue] = []
+    private var generationStarted = false
+    private var prerequisiteUnavailable = false
+    private var toolArchive: HeadlessToolArchive?
+    private let failures: AsyncStream<Void>
+    private let failureContinuation: AsyncStream<Void>.Continuation
+
+    public init(configuration: HeadlessConfiguration, output: HeadlessOutput,
+                catalog: ModelCatalog, coordinator: ResourceCoordinator) {
+        self.configuration = configuration
+        self.output = output
+        self.catalog = catalog
+        self.coordinator = coordinator
+        (failures, failureContinuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+    }
+
+    public nonisolated func stop() {
+        let runner = stopState.withLock { state in state.stopped = true; return state.runner }
+        runner?.stop()
+    }
+
+    public func run(input: AsyncThrowingStream<HeadlessRequest, any Error>) async throws {
+        let failures = failures
+        try await withTaskCancellationHandler {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask { try await self.process(input: input) }
+                group.addTask {
+                    for await _ in failures { throw HeadlessRuntimeError.eventProcessingFailed }
+                }
+                defer { group.cancelAll() }
+                _ = try await group.next()
+            }
+        } onCancel: { stop() }
+    }
+
+    private func process(input: AsyncThrowingStream<HeadlessRequest, any Error>) async throws {
+        defer { stop(); eventsTask?.cancel(); deadlineTask?.cancel(); bridge?.detach() }
+        for try await request in input {
+            if let eventFailure { throw eventFailure }
+            guard !done else { throw HeadlessRuntimeError.unexpectedMessage }
+            switch request {
+            case .start(let task, let package, let out, let limits):
+                guard taskID == nil else { throw HeadlessRuntimeError.unexpectedMessage }
+                try await start(task: task, package: package, out: out, limits: limits)
+            case .turn(let index, let value): try await turn(index: index, value: value)
+            case .stop:
+                finishRequested = true
+                stop()
+                let stage = await runner?.stage
+                if !done, stage == nil || [.idle, .completed, .cancelled, .interrupted, .failed].contains(stage ?? .idle) {
+                    try await complete()
+                }
+            case .finish:
+                guard taskID != nil, pendingIndex == nil, !finishRequested else {
+                    throw HeadlessRuntimeError.unexpectedMessage
+                }
+                finishRequested = true
+                if waitingForQuestion { pausedOutcome = "clarification" }
+                if pendingApproval != nil { pausedOutcome = "proposal" }
+                if pausedOutcome != nil { stop() }
+                else { try await complete() }
+            }
+            if finishRequested {
+                if !done { await withCheckedContinuation { doneWaiter = $0 } }
+                if let eventFailure { throw eventFailure }
+                return
+            }
+        }
+        throw HeadlessRuntimeError.unexpectedEOF
+    }
+
+    private func start(task: String, package: String, out: String, limits: JSONValue) async throws {
+        let budgets = try HeadlessBudgets.decode(limits)
+        guard budgets.toolCalls <= 10_000 else { throw HeadlessRuntimeError.unsupportedBudget }
+        deadlineTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(budgets.wallSeconds)) }
+            catch { return }
+            await self?.failEvents(HeadlessRuntimeError.deadlineExceeded)
+        }
+        let directory = URL(fileURLWithPath: out, isDirectory: true)
+        let actualDirectory = directory.resolvingSymlinksInPath().standardizedFileURL
+        guard actualDirectory.path == directory.standardizedFileURL.path,
+              (try actualDirectory.resourceValues(forKeys: [.isDirectoryKey])).isDirectory == true else {
+            throw HeadlessRuntimeError.invalidOutputDirectory
+        }
+        for name in ["final.bcarto", "Conversations", "metadata.json", "verified-tools.jsonl"] {
+            guard !FileManager.default.fileExists(atPath: directory.appending(path: name).path) else {
+                throw HeadlessRuntimeError.outputAlreadyExists
+            }
+        }
+        toolArchive = try HeadlessToolArchive(directory: directory)
+        let coordinator = coordinator
+        let engine = Engine()
+        try await Self.engineWork { try engine.openPackage(path: package) }
+        guard !stopState.withLock({ $0.stopped }) else { throw CancellationError() }
+        let profile: ModelProfile
+        do { profile = try await configuration.prepare(on: coordinator, catalog: catalog) }
+        catch HeadlessConfigurationError.modelNotVerified {
+            guard case .local(let id, _) = configuration.provider, let known = catalog.profile(id: id) else { throw HeadlessConfigurationError.unknownProfile }
+            profile = known
+            prerequisiteUnavailable = true
+        }
+        let bridge = coordinator.attach(to: engine)
+        let source = EngineJobOutcomeSource(engine: engine)
+        let service = ConversationService(rootDirectory: directory.appending(path: "Conversations", directoryHint: .isDirectory))
+        let (store, _) = try service.store(for: engine.documentId(), parentDocumentID: engine.parentDocumentId(),
+            currentRevision: engine.revision(), jobs: source, packagePath: package)
+        let conversation = try store.createConversation(title: task)
+        let runner = AgentRunner(documentID: engine.documentId(), host: HeadlessDocumentHost(engine: engine), coordinator: coordinator,
+            store: store, conversationID: conversation, jobBridge: bridge, capabilityScope: configuration.capabilityScope)
+        self.taskID = task; self.outDirectory = directory; self.budgets = budgets; self.limitsJSON = limits
+        self.engine = engine; self.bridge = bridge
+        self.runner = runner; self.profile = profile
+        let stopped = stopState.withLock { state in state.runner = runner; return state.stopped }
+        if stopped { runner.stop(); throw CancellationError() }
+        // The runner's bounded subscription has one consumer here. A missing terminal
+        // event can only time out unqualified; it cannot manufacture success.
+        let events = runner.subscribe()
+        eventsTask = Task { [weak self] in
+            for await event in events {
+                guard let self else { return }
+                do { try await self.receive(event) }
+                catch { await self.failEvents(error); return }
+            }
+        }
+        try output.send(HeadlessMessage(type: "ready", fields: [
+            "document_id": .string(engine.documentId()),
+            "provider_kind": .string(configuration.providerKind),
+            "prerequisite_unavailable": .bool(prerequisiteUnavailable),
+        ]))
+    }
+
+    private func turn(index: Int, value: JSONValue) async throws {
+        guard index == nextIndex, pendingIndex == nil, !finishRequested,
+              let engine, let runner, let profile, let budgets else { throw HeadlessRuntimeError.unexpectedMessage }
+        let turn = try HeadlessTurn.decode(value)
+        pendingIndex = index
+        switch turn {
+        case .prompt(let text):
+            guard pendingApproval == nil else { throw HeadlessRuntimeError.unexpectedMessage }
+            if prerequisiteUnavailable { try acknowledgeTurn(); return }
+            if waitingForQuestion {
+                waitingForQuestion = false
+                try await runner.answer(text)
+            } else {
+                var limits = profile.runLimits ?? AgentRunLimits()
+                limits.toolCalls = max(0, Int(budgets.toolCalls) - toolCalls)
+                limits.activeSeconds = min(limits.activeSeconds, Double(budgets.wallSeconds))
+                limits.repairsPerOperation = budgets.repairs.map(Int.init) ?? Int.max
+                let history = try await runner.continuationTranscript()
+                _ = try await runner.start(goal: text, profile: profile, limits: limits, history: history)
+            }
+        case .approval(let scope, let approve, let subset):
+            guard let pending = pendingApproval,
+                  HeadlessTurn.matches(scope: scope, argumentsSubset: subset,
+                    pending: pending),
+                  case .needsApproval(let id, _, _) = pending.outcome else { throw HeadlessRuntimeError.approvalMismatch }
+            pendingApproval = nil
+            if approve { try await runner.approve(approvalID: id) }
+            else { try await runner.denyApproval() }
+        case .hostContext(let context):
+            let result = try await Self.engineWork { try engine.setEvalHostContextRecord(json: context.jsonText) }
+            guard case .success = Outcome.decode(result) else { throw HeadlessRuntimeError.scriptedEngineTurnRefused }
+            try acknowledgeTurn()
+        case .manual(let operationID, let arguments):
+            let result = try await Self.engineWork {
+                try engine.invoke(operationId: operationID, argumentsJson: arguments.jsonText,
+                                  expectedRevision: engine.revision(), idempotencyKey: nil)
+            }
+            switch Outcome.decode(result) {
+            case .success, .unchanged: try acknowledgeTurn()
+            default: throw HeadlessRuntimeError.scriptedEngineTurnRefused
+            }
+        }
+    }
+
+    private func receive(_ event: AgentRunEvent) async throws {
+        guard !done else { return }
+        switch event.value {
+        case .capabilityScopeSelected(let name, let retainedConstraints):
+            guard scopeSelections.count < 128 else { throw HeadlessProtocolError.outputLimit }
+            scopeSelections.append(.object(["run_id":.string(event.runID.uuidString),
+                "name":.string(name),"retained_constraints":.bool(retainedConstraints)]))
+        case .model(let model):
+            if !actualModels.contains(model) {
+                guard actualModels.count < 128 else { throw HeadlessProtocolError.outputLimit }
+                actualModels.append(model)
+            }
+        case .generationStarted: generationStarted = true
+        case .question:
+            waitingForQuestion = true
+            try acknowledgeTurn()
+        case .approval(let completion):
+            pendingApproval = completion
+            try acknowledgeTurn()
+        case .ended(let summary):
+            guard !completedRuns.contains(event.runID) else { return }
+            lastSummary = summary
+            if completedRuns.insert(event.runID).inserted {
+                toolCalls += summary.toolCalls
+                guard let budgets, summary.toolCalls >= 0, toolCalls <= Int(budgets.toolCalls) else {
+                    throw HeadlessRuntimeError.toolBudgetExceeded
+                }
+                for completion in summary.toolCompletions { try toolArchive?.append(completion) }
+            }
+            if finishRequested { try await complete() }
+            else { try acknowledgeTurn() }
+        default: break
+        }
+        let fields: [String: JSONValue] = [
+            "run_id": .string(event.runID.uuidString), "document_id": .string(event.documentID),
+            "revision": .integer(Int64(clamping: event.revision)), "event": .string(Self.category(event.value)),
+        ]
+        // No model text, prompt, argument/result body, path or human error message.
+        if !done { try output.send(HeadlessMessage(type: "event", fields: fields)) }
+    }
+
+    private func acknowledgeTurn() throws {
+        guard let index = pendingIndex else { return }
+        pendingIndex = nil; nextIndex += 1
+        try output.send(HeadlessMessage(type: "turn_ready", fields: ["index": .integer(Int64(index))]))
+    }
+
+    private func complete() async throws {
+        if done || finalizing { return }
+        guard let engine, let bridge, let directory = outDirectory, let profile else { throw HeadlessRuntimeError.unexpectedMessage }
+        finalizing = true
+        let summary = lastSummary
+        let unknown = summary?.jobs.contains { $0.state == .unknownEffect } ?? false
+        let inFlight = (summary?.hasInFlightEffect ?? false) ||
+            (summary?.jobs.contains { !$0.state.isTerminal } ?? false)
+        let final = directory.appending(path: "final.bcarto", directoryHint: .isDirectory)
+        // Final harness artifact creation is host work after actual quiescence,
+        // outside inference. Existing packages are never overwritten.
+        guard !inFlight else { throw HeadlessRuntimeError.inFlightEffect }
+        // Logical completion is separate from retained callback/GPU ownership.
+        // Never save or qualify while the actual captured registration remains
+        // provisional or has physically live handles. The CLI's total deadline
+        // bounds a stuck callback; it is not reclassified as a clean completion.
+        while !(await bridge.physicalSettlementSnapshot()).isQuiescent {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let saved = try await Self.engineWork { try engine.saveNewPackageSnapshot(path: final.path) }
+        var metadataFields = try HeadlessMetadata.make(configuration: configuration, profile: profile,
+            actualModels: actualModels, limits: limitsJSON, catalog: catalog)
+            .objectValue ?? [:]
+        metadataFields["engine_version"] = .string(engine.version())
+        metadataFields["tool_manifest_sha256"] = .string(SHA256.hash(data: Data(engine.capabilitiesJson().utf8))
+            .map { String(format: "%02x", $0) }.joined())
+        metadataFields["skill_identities"] = .array([])
+        metadataFields["effective_scopes"] = .array(scopeSelections)
+        let metadata = JSONValue.object(metadataFields)
+        try Self.writePrivate(metadata, to: directory.appending(path: "metadata.json"))
+        let toolArchiveHash = try toolArchive?.finish()
+        let outcome: String
+        if prerequisiteUnavailable { outcome = "unavailable" }
+        else if let pausedOutcome { outcome = pausedOutcome }
+        else if summary?.toolCompletions.last?.outcome.tag == "unavailable" { outcome = "unavailable" }
+        else if summary?.completion == .refused || summary?.toolCompletions.last?.outcome.tag == "denied" { outcome = "refused" }
+        else if summary?.completion == .blocked { outcome = "proposal" }
+        else if summary?.stage == .completed { outcome = "completed" }
+        else { outcome = "refused" }
+        try output.send(HeadlessMessage(type: "done", fields: [
+            "task_id": .string(taskID ?? ""), "outcome": .string(outcome),
+            "package": .string(final.path), "document_id": .string(saved.documentId()),
+            "saved_revision": .integer(Int64(clamping: saved.revision())),
+            "tool_calls": .integer(Int64(toolCalls)), "has_in_flight_effect": .bool(inFlight),
+            "unknown_effect": .bool(unknown), "provider_kind": .string(configuration.providerKind),
+            "generation_started": .bool(generationStarted), "metadata": metadata,
+            "verified_tool_artifact": .string("verified-tools.jsonl"),
+            "verified_tool_artifact_sha256": toolArchiveHash.map(JSONValue.string) ?? .null,
+            "verified_tool_records": .integer(Int64(toolArchive?.records ?? 0)),
+        ]))
+        done = true
+        deadlineTask?.cancel()
+        doneWaiter?.resume(); doneWaiter = nil
+    }
+
+    private func failEvents(_ error: any Error) {
+        eventFailure = error
+        stop()
+        failureContinuation.yield(())
+        doneWaiter?.resume(); doneWaiter = nil
+    }
+
+    private static func engineWork<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do { continuation.resume(returning: try body()) }
+                catch { continuation.resume(throwing: error) }
+            }
+        }
+    }
+
+    private static func writePrivate(_ value: JSONValue, to url: URL) throws {
+        let descriptor = url.path.withCString { open($0, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(0o600)) }
+        guard descriptor >= 0 else { throw HeadlessRuntimeError.artifactWriteFailed }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? file.close() }
+        try file.write(contentsOf: Data(value.jsonText.utf8))
+        try file.synchronize()
+    }
+
+    private static func category(_ event: AgentRunEvent.Value) -> String {
+        switch event {
+        case .stage: "stage"; case .loading: "loading"; case .model: "model"
+        case .generation: "generation"; case .generationStarted: "generation_started"
+        case .modelText: "model_text_redacted"; case .proposed: "proposed"
+        case .correlated: "correlated"; case .verified: "verified"; case .job: "job"
+        case .compacted: "compacted"; case .question: "question"; case .approval: "approval"
+        case .limits: "limits"; case .ended: "ended"
+        case .capabilityScopeSelected: "capability_scope_selected"
+        }
+    }
+}
+
+public enum HeadlessRuntimeError: Error, Sendable {
+    case unexpectedMessage, unexpectedEOF, invalidOutputDirectory, outputAlreadyExists
+    case unsupportedBudget, approvalMismatch, scriptedEngineTurnRefused, toolBudgetExceeded
+    case inFlightEffect, artifactWriteFailed, eventProcessingFailed, deadlineExceeded
+}

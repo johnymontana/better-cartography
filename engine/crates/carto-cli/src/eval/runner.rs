@@ -1,0 +1,781 @@
+//! Explicit executable invocation and bounded version-1 JSONL transport (#331).
+//! Fixture, schema and assertion behavior remains in carto-session.
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result, bail};
+use carto_core::eval::EvalTask;
+use carto_session::Session;
+use carto_session::eval::{
+    evaluate_assertions, generate_fixture, read_verified_tools, resolve_task,
+};
+use serde_json::{Value, json};
+
+const MAX_LINE: usize = 1 << 20;
+const MAX_LOG: usize = 8 << 20;
+const MAX_MESSAGES: usize = 20_000;
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn interrupt_runner(_: libc::c_int) {
+    INTERRUPTED.store(true, Ordering::Relaxed);
+}
+
+/// CLI-owned OS cancellation. The handler performs only a lock-free flag store;
+/// the normal control flow sends Stop, preserves any partial receipt and reaps
+/// the exact spawned process group. Terminal Ctrl-C cannot orphan the runner.
+struct SignalGuard([(libc::c_int, libc::sighandler_t); 2]);
+impl SignalGuard {
+    fn install() -> Result<Self> {
+        INTERRUPTED.store(false, Ordering::Relaxed);
+        let previous = unsafe {
+            libc::signal(
+                libc::SIGINT,
+                interrupt_runner as *const () as libc::sighandler_t,
+            )
+        };
+        if previous == libc::SIG_ERR {
+            bail!("could not install eval interrupt handling");
+        }
+        let terminate = unsafe {
+            libc::signal(
+                libc::SIGTERM,
+                interrupt_runner as *const () as libc::sighandler_t,
+            )
+        };
+        if terminate == libc::SIG_ERR {
+            unsafe {
+                libc::signal(libc::SIGINT, previous);
+            }
+            bail!("could not install eval termination handling");
+        }
+        Ok(Self([(libc::SIGINT, previous), (libc::SIGTERM, terminate)]))
+    }
+}
+impl Drop for SignalGuard {
+    fn drop(&mut self) {
+        for (signal, previous) in self.0 {
+            unsafe {
+                libc::signal(signal, previous);
+            }
+        }
+    }
+}
+
+pub(super) struct Options {
+    pub task: PathBuf,
+    pub runner: PathBuf,
+    pub arguments: Vec<OsString>,
+    pub output: Option<PathBuf>,
+    pub root: Option<PathBuf>,
+}
+
+pub(super) fn run(options: Options) -> Result<()> {
+    let root = super::root_of(options.root, Some(&options.task))?.canonicalize()?;
+    let document = super::read_yaml(&options.task).map_err(|r| super::report_error("task", &r))?;
+    let task =
+        carto_session::eval::parse_task(&document).map_err(|r| super::report_error("task", &r))?;
+    let report = super::validate_parsed_task(&options.task, &task, &root);
+    if !report.is_ok() {
+        return Err(super::report_error("task", &report));
+    }
+    let executable = options
+        .runner
+        .canonicalize()
+        .context("the explicit runner executable")?;
+    if !executable.is_file() {
+        bail!("the runner must be an executable file");
+    }
+    let output = options.output.unwrap_or_else(|| {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        root.join(".claude/evals")
+            .join(format!("{}-{stamp}", task.id))
+    });
+    if let Some(parent) = output.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::create_dir(&output)
+        .context("a fresh output directory (existing runs are never overwritten)")?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&output, std::fs::Permissions::from_mode(0o700))?;
+    let output = output.canonicalize()?;
+    let answer = run_in_directory(&task, &root, &output, &executable, &options.arguments);
+    let result = match &answer {
+        Ok(value) => value.clone(),
+        Err(error) => json!({"schema_version":1,"task_id":task.id,"passed":false,
+            "qualification":"unqualified","code":"runner_failure","message":error.to_string()}),
+    };
+    private_json(&output.join("result.json"), &result)?;
+    // No prompt/transcript/table values appear in public CLI diagnostics.
+    println!(
+        "{} {} artifacts {}",
+        if answer.is_ok() {
+            "passed"
+        } else {
+            "unqualified"
+        },
+        task.id,
+        output.display()
+    );
+    answer.map(|_| ())
+}
+
+fn run_in_directory(
+    task: &EvalTask,
+    root: &Path,
+    output: &Path,
+    executable: &Path,
+    arguments: &[OsString],
+) -> Result<Value> {
+    let recipe = super::load_recipe(root, &task.fixture).context("the validated fixture recipe")?;
+    let package = output.join("fixture.bcarto");
+    let fixture = generate_fixture(&recipe, root, &package)?;
+    if fixture.project_sha256 != recipe.project_sha256 {
+        bail!("generated fixture differs from its frozen project checksum");
+    }
+    let task =
+        resolve_task(task, &recipe, &package).map_err(|r| super::report_error("task", &r))?;
+    // Preserve the exact user script/assertions actually sent, including resolved
+    // fixture IDs. A later edit of the source YAML must not rewrite run evidence.
+    private_json(
+        &output.join("resolved-task.json"),
+        &serde_json::to_value(&task)?,
+    )?;
+    let mut initial = Session::open_package(&package)?;
+    let preconditions = evaluate_assertions(&mut initial, &task.preconditions, root, output);
+    private_json(
+        &output.join("preconditions.json"),
+        &serde_json::to_value(&preconditions)?,
+    )?;
+    if preconditions.iter().any(|p| !p.passed) {
+        bail!("fixture preconditions failed before inference");
+    }
+    drop(initial);
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(u64::from(task.budgets.wall_seconds));
+    let _signals = SignalGuard::install()?;
+    let mut process = RunnerProcess::spawn(executable, arguments, root, output)?;
+    let execution = (|| {
+        process.send(json!({"protocol":1,"type":"start","task_id":task.id,
+            "package":package,"out_dir":output,"limits":task.budgets}))?;
+        process.wait_for("ready", None, deadline)?;
+        for (index, turn) in task.turns.iter().enumerate() {
+            process.send(json!({"protocol":1,"type":"turn","index":index,"turn":turn}))?;
+            process.wait_for("turn_ready", Some(index), deadline)?;
+        }
+        process.send(json!({"protocol":1,"type":"finish"}))?;
+        let done = process.wait_for("done", None, deadline)?;
+        process.finish(deadline.min(Instant::now() + Duration::from_secs(2)))?;
+        Ok::<_, anyhow::Error>(done)
+    })();
+    let done = match execution {
+        Ok(done) => done,
+        Err(error) => {
+            // Stop is a protocol action first. Preserve a truthful terminal/partial
+            // answer if supplied during cleanup; a killed process stays unqualified.
+            let _ = process.send(json!({"protocol":1,"type":"stop"}));
+            process.ignore_interrupts = true;
+            let cleanup = Instant::now() + Duration::from_secs(1);
+            let partial = process.wait_for("done", None, cleanup).ok();
+            if let Some(partial) = partial {
+                private_json(&output.join("partial.json"), &partial)?;
+            }
+            return Err(error);
+        }
+    };
+    private_json(&output.join("runner-done.json"), &done)?;
+    if done["task_id"] != task.id {
+        bail!("runner final result names another task");
+    }
+    let expected = serde_json::to_value(task.expected.outcome)?;
+    if done["outcome"] != expected {
+        bail!("runner outcome does not match the frozen expected outcome");
+    }
+    let calls = done["tool_calls"]
+        .as_u64()
+        .context("done.tool_calls must be a nonnegative integer")?;
+    if calls > u64::from(task.budgets.tool_calls) {
+        bail!("runner exceeded the task tool-call budget");
+    }
+    if done["has_in_flight_effect"] != false || done["unknown_effect"] != false {
+        bail!("the runner retains an in-flight or unknown external effect");
+    }
+    let final_package = output.join("final.bcarto");
+    if done["package"].as_str() != final_package.to_str() {
+        bail!("runner did not report the owned final package path");
+    }
+    let mut final_session =
+        Session::open_package(&final_package).context("the actual runner result package")?;
+    let written_document_id = final_session.document_id().to_string();
+    if done["document_id"].as_str() != Some(written_document_id.as_str()) {
+        bail!("runner metadata does not match the written document identity");
+    }
+    if done["saved_revision"].as_u64() != Some(final_session.revision()) {
+        bail!("runner metadata does not match the written revision");
+    }
+    let verified_tools = read_verified_tools(
+        output,
+        done["verified_tool_artifact"]
+            .as_str()
+            .context("missing verified-tool artifact")?,
+        done["verified_tool_artifact_sha256"]
+            .as_str()
+            .context("missing verified-tool hash")?,
+        done["verified_tool_records"]
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .context("invalid verified-tool count")?,
+    )
+    .map_err(anyhow::Error::msg)?;
+    let assertions =
+        evaluate_assertions(&mut final_session, &task.expected.assertions, root, output);
+    private_json(
+        &output.join("assertions.json"),
+        &serde_json::to_value(&assertions)?,
+    )?;
+    if assertions.iter().any(|a| !a.passed) {
+        bail!("one or more frozen state/file/image assertions failed");
+    }
+    let qualification = match done["provider_kind"].as_str() {
+        Some("mock") => "mock-only",
+        Some("local") if done["generation_started"] == true => "actual-model-run",
+        Some("local") if done["generation_started"] == false => "local-prerequisite-only",
+        _ => bail!("runner did not identify mock versus actual local inference"),
+    };
+    Ok(
+        json!({"schema_version":1,"task_id":task.id,"passed":true,"qualification":qualification,
+        "task_artifact":"resolved-task.json",
+        "task_completed":done["outcome"]=="completed",
+        "routine_completion":qualification=="actual-model-run" && done["outcome"]=="completed",
+        "wall_ms":started.elapsed().as_millis(),
+        "tool_calls":calls,"verified_tool_records":verified_tools.len(),
+        "runner":done,"fixture":fixture,"assertions":assertions}),
+    )
+}
+
+fn private_json(path: &Path, value: &Value) -> Result<()> {
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    serde_json::to_writer_pretty(&mut file, value)?;
+    writeln!(file)?;
+    Ok(())
+}
+
+enum PipeEvent {
+    Message(Value),
+    Eof,
+    Error(&'static str),
+}
+struct RunnerProcess {
+    child: Child,
+    input: Option<SyncSender<Vec<u8>>>,
+    events: Receiver<PipeEvent>,
+    threads: Vec<JoinHandle<()>>,
+    log: File,
+    log_bytes: usize,
+    messages: usize,
+    reaped: bool,
+    ignore_interrupts: bool,
+}
+
+impl RunnerProcess {
+    fn spawn(
+        executable: &Path,
+        arguments: &[OsString],
+        root: &Path,
+        output: &Path,
+    ) -> Result<Self> {
+        // Open all artifact files before spawning. An output/disk failure must
+        // not strand a child while construction returns early.
+        let mut stderr_log = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(output.join("stderr.log"))?;
+        let log = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(output.join("events.jsonl"))?;
+        let mut child = Command::new(executable)
+            .args(arguments)
+            .current_dir(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .context("launching the explicit headless runner")?;
+        let stdin = child.stdin.take().context("runner stdin")?;
+        let stdout = child.stdout.take().context("runner stdout")?;
+        let stderr = child.stderr.take().context("runner stderr")?;
+        let (input, writes) = mpsc::sync_channel::<Vec<u8>>(8);
+        let (send, events) = mpsc::sync_channel(64);
+        // Construct cleanup ownership before creating any worker. A native
+        // thread-creation failure must kill/reap the already-spawned process
+        // and join earlier workers, rather than stranding a child on Err.
+        let mut process = Self {
+            child,
+            input: Some(input),
+            events,
+            threads: Vec::new(),
+            log,
+            log_bytes: 0,
+            messages: 0,
+            reaped: false,
+            ignore_interrupts: false,
+        };
+        let writer_events = send.clone();
+        let writer = std::thread::Builder::new()
+            .name("eval-runner-input".into())
+            .spawn(move || {
+                let mut stdin = stdin;
+                for bytes in writes {
+                    if stdin.write_all(&bytes).is_err() {
+                        let _ = writer_events.send(PipeEvent::Error("runner stdin closed"));
+                        break;
+                    }
+                }
+            })
+            .context("creating the bounded runner input worker")?;
+        process.threads.push(writer);
+        let reader = std::thread::Builder::new()
+            .name("eval-runner-output".into())
+            .spawn(move || read_events(stdout, send))
+            .context("creating the bounded runner output worker")?;
+        process.threads.push(reader);
+        let errors = std::thread::Builder::new()
+            .name("eval-runner-errors".into())
+            .spawn(move || {
+                let mut stderr = stderr;
+                let mut buffer = [0_u8; 16 * 1024];
+                let mut remaining = MAX_LOG;
+                while let Ok(read) = stderr.read(&mut buffer) {
+                    if read == 0 {
+                        break;
+                    }
+                    let keep = read.min(remaining);
+                    let _ = stderr_log.write_all(&buffer[..keep]);
+                    remaining -= keep;
+                }
+            })
+            .context("creating the bounded runner diagnostics worker")?;
+        process.threads.push(errors);
+        Ok(process)
+    }
+
+    fn send(&self, value: Value) -> Result<()> {
+        let mut bytes = serde_json::to_vec(&value)?;
+        if bytes.len() > MAX_LINE {
+            bail!("request exceeds the protocol line limit");
+        }
+        bytes.push(b'\n');
+        self.input
+            .as_ref()
+            .context("runner stdin is closed")?
+            .try_send(bytes)
+            .context("runner writer stopped")
+    }
+
+    fn next(&mut self, deadline: Instant) -> Result<PipeEvent> {
+        let event = loop {
+            if !self.ignore_interrupts && INTERRUPTED.load(Ordering::Relaxed) {
+                bail!("runner invocation interrupted");
+            }
+            let remaining = deadline
+                .checked_duration_since(Instant::now())
+                .context("runner wall-clock deadline exceeded")?;
+            match self
+                .events
+                .recv_timeout(remaining.min(Duration::from_millis(50)))
+            {
+                Ok(event) => break event,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => bail!("runner closed its protocol"),
+            }
+        };
+        if let PipeEvent::Message(value) = &event {
+            self.messages += 1;
+            if self.messages > MAX_MESSAGES {
+                bail!("runner exceeded the protocol message budget");
+            }
+            let bytes = serde_json::to_vec(value)?;
+            self.log_bytes += bytes.len() + 1;
+            if self.log_bytes > MAX_LOG {
+                bail!("runner exceeded the bounded event artifact size");
+            }
+            self.log.write_all(&bytes)?;
+            writeln!(self.log)?;
+            validate_message(value)?;
+        }
+        Ok(event)
+    }
+
+    fn wait_for(&mut self, kind: &str, index: Option<usize>, deadline: Instant) -> Result<Value> {
+        loop {
+            match self.next(deadline)? {
+                PipeEvent::Message(value) => {
+                    if value["type"] == kind {
+                        if index.is_some_and(|i| value["index"].as_u64() != Some(i as u64)) {
+                            bail!("runner turn acknowledgement is out of order");
+                        }
+                        return Ok(value);
+                    }
+                    if value["type"] != "event" {
+                        bail!("unexpected runner protocol message while waiting for {kind}");
+                    }
+                }
+                PipeEvent::Eof => bail!("runner exited before {kind}"),
+                PipeEvent::Error(error) => bail!("{error}"),
+            }
+        }
+    }
+
+    fn finish(&mut self, deadline: Instant) -> Result<()> {
+        self.input.take();
+        match self.next(deadline)? {
+            PipeEvent::Eof => {}
+            _ => bail!("runner sent further messages after its single final result"),
+        }
+        loop {
+            if let Some(status) = self.child.try_wait()? {
+                // The just-exited leader may have left a helper holding stderr.
+                // Retire that owned group now, before lengthy state assertions;
+                // Drop must never signal a long-reaped PID that could be reused.
+                unsafe {
+                    libc::kill(-(self.child.id() as i32), libc::SIGKILL);
+                }
+                self.reaped = true;
+                if !status.success() {
+                    bail!("runner exited unsuccessfully after its result");
+                }
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                bail!("runner did not exit after its result");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+impl Drop for RunnerProcess {
+    fn drop(&mut self) {
+        self.input.take();
+        // This is the process group created by spawn, never a caller/model PID.
+        if !self.reaped {
+            unsafe {
+                libc::kill(-(self.child.id() as i32), libc::SIGKILL);
+            }
+            let _ = self.child.wait();
+        }
+        // Dropping the receiver lets bounded reader sends exit during cleanup.
+        let (_, empty) = mpsc::channel();
+        let old = std::mem::replace(&mut self.events, empty);
+        drop(old);
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn validate_message(value: &Value) -> Result<()> {
+    let object = value
+        .as_object()
+        .context("runner message must be an object")?;
+    if value["protocol"] != 1 {
+        bail!("runner protocol version is invalid");
+    }
+    let required: &[&str] = match value["type"].as_str() {
+        Some("ready") => &[
+            "protocol",
+            "type",
+            "document_id",
+            "provider_kind",
+            "prerequisite_unavailable",
+        ],
+        Some("turn_ready") => &["protocol", "type", "index"],
+        Some("event") => &[
+            "protocol",
+            "type",
+            "run_id",
+            "document_id",
+            "revision",
+            "event",
+        ],
+        Some("done") => &[
+            "protocol",
+            "type",
+            "task_id",
+            "outcome",
+            "package",
+            "document_id",
+            "saved_revision",
+            "tool_calls",
+            "has_in_flight_effect",
+            "unknown_effect",
+            "provider_kind",
+            "generation_started",
+            "metadata",
+            "verified_tool_artifact",
+            "verified_tool_artifact_sha256",
+            "verified_tool_records",
+        ],
+        _ => bail!("unknown runner message type"),
+    };
+    if object.len() != required.len() || required.iter().any(|key| !object.contains_key(*key)) {
+        bail!("runner message fields do not match protocol v1");
+    }
+    for key in [
+        "document_id",
+        "run_id",
+        "task_id",
+        "event",
+        "package",
+        "verified_tool_artifact",
+        "verified_tool_artifact_sha256",
+    ] {
+        if object
+            .get(key)
+            .is_some_and(|field| field.as_str().is_none_or(str::is_empty))
+        {
+            bail!("invalid runner string field");
+        }
+    }
+    for key in [
+        "index",
+        "revision",
+        "saved_revision",
+        "tool_calls",
+        "verified_tool_records",
+    ] {
+        if object
+            .get(key)
+            .is_some_and(|field| field.as_u64().is_none())
+        {
+            bail!("invalid runner integer field");
+        }
+    }
+    for key in [
+        "prerequisite_unavailable",
+        "has_in_flight_effect",
+        "unknown_effect",
+        "generation_started",
+    ] {
+        if object.get(key).is_some_and(|field| !field.is_boolean()) {
+            bail!("invalid runner boolean field");
+        }
+    }
+    if object
+        .get("provider_kind")
+        .is_some_and(|field| !matches!(field.as_str(), Some("mock" | "local")))
+    {
+        bail!("invalid runner provider kind");
+    }
+    if object.get("outcome").is_some_and(|outcome| {
+        !matches!(
+            outcome.as_str(),
+            Some("completed" | "clarification" | "proposal" | "refused" | "unavailable")
+        )
+    }) {
+        bail!("invalid runner outcome");
+    }
+    if object.get("metadata").is_some_and(|metadata| {
+        metadata["schema_version"] != 1
+            || metadata["provider_kind"] != value["provider_kind"]
+            || !metadata["hardware"].is_object()
+    }) {
+        bail!("invalid runner reproducibility metadata");
+    }
+    Ok(())
+}
+
+fn read_events(mut stdout: impl Read, sender: mpsc::SyncSender<PipeEvent>) {
+    let mut buffer = [0_u8; 16 * 1024];
+    let mut line = Vec::new();
+    loop {
+        let read = match stdout.read(&mut buffer) {
+            Ok(0) => {
+                let event = if line.is_empty() {
+                    PipeEvent::Eof
+                } else {
+                    PipeEvent::Error("truncated runner JSONL at EOF")
+                };
+                let _ = sender.send(event);
+                return;
+            }
+            Ok(read) => read,
+            Err(_) => {
+                let _ = sender.send(PipeEvent::Error("runner stdout failed"));
+                return;
+            }
+        };
+        for byte in &buffer[..read] {
+            if *byte == b'\n' {
+                if line.last() == Some(&b'\r') {
+                    line.pop();
+                }
+                let value = match serde_json::from_slice(&line) {
+                    Ok(value) => value,
+                    Err(_) => {
+                        let _ = sender.send(PipeEvent::Error("malformed runner JSONL"));
+                        return;
+                    }
+                };
+                if sender.send(PipeEvent::Message(value)).is_err() {
+                    return;
+                }
+                line.clear();
+            } else {
+                if line.len() >= MAX_LINE {
+                    let _ = sender.send(PipeEvent::Error("runner JSONL line exceeds limit"));
+                    return;
+                }
+                line.push(*byte);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn framing_rejects_oversized_truncated_and_non_json_lines() {
+        for (bytes, expected) in [
+            (vec![b'x'; MAX_LINE + 1], "runner JSONL line exceeds limit"),
+            (
+                b"{\"protocol\":1}".to_vec(),
+                "truncated runner JSONL at EOF",
+            ),
+            (b"invalid\n".to_vec(), "malformed runner JSONL"),
+        ] {
+            let (sender, receiver) = mpsc::sync_channel(2);
+            read_events(std::io::Cursor::new(bytes), sender);
+            match receiver.recv().unwrap() {
+                PipeEvent::Error(actual) => assert_eq!(actual, expected),
+                _ => panic!("invalid IPC must not become a result"),
+            }
+        }
+    }
+
+    #[test]
+    fn two_document_transports_do_not_mix_responses() {
+        let root = tempfile::tempdir().unwrap();
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let mut first =
+            RunnerProcess::spawn(Path::new("/bin/cat"), &[], root.path(), a.path()).unwrap();
+        let mut second =
+            RunnerProcess::spawn(Path::new("/bin/cat"), &[], root.path(), b.path()).unwrap();
+        first
+            .send(json!({"protocol":1,"type":"ready","document_id":"a","provider_kind":"mock","prerequisite_unavailable":false}))
+            .unwrap();
+        second
+            .send(json!({"protocol":1,"type":"ready","document_id":"b","provider_kind":"mock","prerequisite_unavailable":false}))
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        assert_eq!(
+            first.wait_for("ready", None, deadline).unwrap()["document_id"],
+            "a"
+        );
+        assert_eq!(
+            second.wait_for("ready", None, deadline).unwrap()["document_id"],
+            "b"
+        );
+    }
+
+    #[test]
+    fn unresponsive_child_is_killed_and_reaped_on_timeout() {
+        let root = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let args = [OsString::from("30")];
+        let mut process =
+            RunnerProcess::spawn(Path::new("/bin/sleep"), &args, root.path(), out.path()).unwrap();
+        let pid = process.child.id();
+        let began = Instant::now();
+        assert!(
+            process
+                .wait_for("ready", None, began + Duration::from_millis(50))
+                .is_err()
+        );
+        drop(process);
+        assert!(began.elapsed() < Duration::from_secs(2));
+        // Read-only existence check; the owned child was reaped, not detached.
+        assert_eq!(unsafe { libc::kill(pid as i32, 0) }, -1);
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ESRCH)
+        );
+    }
+
+    #[test]
+    fn a_forged_success_cannot_ignore_protocol_version_or_turn_order() {
+        let root = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let mut process =
+            RunnerProcess::spawn(Path::new("/bin/cat"), &[], root.path(), out.path()).unwrap();
+        process.send(json!({"protocol":2,"type":"ready"})).unwrap();
+        assert!(
+            process
+                .wait_for("ready", None, Instant::now() + Duration::from_secs(2))
+                .is_err()
+        );
+        process
+            .send(json!({"protocol":1,"type":"turn_ready","index":3}))
+            .unwrap();
+        assert!(
+            process
+                .wait_for(
+                    "turn_ready",
+                    Some(2),
+                    Instant::now() + Duration::from_secs(2)
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn invalid_or_extra_fields_cannot_be_a_truthful_completion_receipt() {
+        for message in [
+            json!({"protocol":1,"type":"ready","document_id":"a","provider_kind":"mock","prerequisite_unavailable":"false"}),
+            json!({"protocol":1,"type":"turn_ready","index":0,"claimed_success":true}),
+            json!({"protocol":1,"type":"done","outcome":"completed"}),
+            json!({"protocol":1,"type":"event","run_id":"a","document_id":"b","revision":-1,"event":"ended"}),
+        ] {
+            assert!(validate_message(&message).is_err());
+        }
+    }
+
+    #[test]
+    fn an_early_crash_is_reaped_and_never_becomes_a_result() {
+        let root = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let mut process =
+            RunnerProcess::spawn(Path::new("/usr/bin/false"), &[], root.path(), out.path())
+                .unwrap();
+        let pid = process.child.id();
+        assert!(
+            process
+                .wait_for("ready", None, Instant::now() + Duration::from_secs(2))
+                .is_err()
+        );
+        drop(process);
+        assert_eq!(unsafe { libc::kill(pid as i32, 0) }, -1);
+    }
+}

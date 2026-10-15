@@ -21,8 +21,27 @@ use carto_session::eval::{
 use clap::Subcommand;
 use serde_json::{Value, json};
 
+mod runner;
+
 #[derive(Subcommand)]
 pub enum EvalAction {
+    /// Run a task through an explicitly selected production macOS executable,
+    /// then check its actual saved package and output artifacts. Mock results
+    /// remain mock-only; missing prerequisites never qualify a model.
+    Run {
+        #[arg(long)]
+        task: PathBuf,
+        #[arg(long)]
+        runner: PathBuf,
+        /// Explicit host arguments, repeated; never interpreted by a shell.
+        #[arg(long = "runner-arg", allow_hyphen_values = true)]
+        runner_arguments: Vec<std::ffi::OsString>,
+        /// A fresh output directory; existing results are never overwritten.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        root: Option<PathBuf>,
+    },
     /// Check eval tasks and fixture recipes against their schema, the
     /// capability manifest (assertions use implemented inspections only) and
     /// the files they name, and each task's layer references
@@ -276,6 +295,21 @@ fn check_file(
 
 pub fn run(action: EvalAction) -> Result<()> {
     match action {
+        EvalAction::Run {
+            task,
+            runner,
+            runner_arguments,
+            out,
+            root,
+        } => {
+            runner::run(runner::Options {
+                task,
+                runner,
+                arguments: runner_arguments,
+                output: out,
+                root,
+            })?;
+        }
         EvalAction::Check { paths, json, root } => {
             let root = root_of(root, paths.first().map(PathBuf::as_path))?;
             let files = if paths.is_empty() {

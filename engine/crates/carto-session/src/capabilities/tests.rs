@@ -17,6 +17,14 @@ use super::*;
 /// needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "evaluate_assertions",
+        "#331 trusted eval harness checks final state/files, never a model tool or self-qualification grant",
+    ),
+    (
+        "read_verified_tools",
+        "#331 trusted eval evidence reader verifies producer artifacts; never model-authored evidence or authority",
+    ),
+    (
         "Session.set_native_host_context_for_lifecycle",
         "#504 native UI selection bound to captured lifecycle, no model authority; ADR0013",
     ),

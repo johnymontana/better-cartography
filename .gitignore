@@ -102,6 +102,8 @@ __pycache__/
 # ---------------------------------------------------------------- Agent worktrees (Claude Code)
 .claude/worktrees/
 .claude/cache/
+# Private headless eval runs (prompts, tool results, local conversations/packages).
+.claude/evals/
 
 # ---------------------------------------------------------------- Offline model bundles (#503)
 # Weights are never committed; scripts/package-preview.py --model-bundle writes them under dist/.

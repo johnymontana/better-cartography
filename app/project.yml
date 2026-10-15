@@ -38,6 +38,22 @@ packages:
     url: https://github.com/huggingface/swift-transformers
     from: "1.3.0"
 targets:
+  # Standalone eval transport over the same production runner (#331). This adds
+  # an explicit tool and leaves Better Cartography's app identity unchanged.
+  CartoAgentRunner:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Headless
+    dependencies:
+      - package: CartoEngine
+        product: CartoEngine
+      - package: CartoAgent
+        product: CartoAgent
+    settings:
+      base:
+        PRODUCT_NAME: carto-agent-runner
+        PRODUCT_BUNDLE_IDENTIFIER: com.bettercartography.agent-runner
   BetterCartography:
     type: application
     platform: macOS
@@ -106,6 +122,10 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.bettercartography.app.tests
         SWIFT_OBJC_BRIDGING_HEADER: Sources/Document/DocumentCloseDecision.h
 schemes:
+  CartoAgentRunner:
+    build:
+      targets:
+        CartoAgentRunner: all
   BetterCartography:
     build:
       targets:

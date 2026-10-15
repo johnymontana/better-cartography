@@ -334,6 +334,23 @@ jobs:
           xcodebuild -project BetterCartography.xcodeproj -scheme BetterCartography \
             -destination 'platform=macOS' -configuration Debug -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO build
+      - name: Build headless agent runner
+        working-directory: app
+        run: |
+          xcodebuild -project BetterCartography.xcodeproj -scheme CartoAgentRunner \
+            -destination 'platform=macOS' -configuration Debug -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Production headless eval bridge (explicit mock)
+        working-directory: engine
+        run: |
+          cargo run -p carto-cli -- eval run \
+            --root "$PWD/.." --task ../evals/smoke/headless-reproject.yaml \
+            --runner "$PWD/../app/build/Build/Products/Debug/carto-agent-runner" \
+            --runner-arg=--configuration \
+            --runner-arg="$PWD/../evals/smoke/headless-reproject.mock.json"
+          python3 ../scripts/test-headless-runner.py \
+            --root "$PWD/.." --carto "$PWD/target/debug/carto" \
+            --runner "$PWD/../app/build/Build/Products/Debug/carto-agent-runner"
       # Hostless: the test bundle compiles the app files it tests, no app is launched.
       - name: App unit tests
         working-directory: app

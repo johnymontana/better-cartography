@@ -66,6 +66,11 @@
 
 use std::path::{Path, PathBuf};
 
+mod assertions;
+pub use assertions::{AssertionResult, evaluate_assertions};
+mod verified_tools;
+pub use verified_tools::{VerifiedToolRecord, read_verified_tools};
+
 use carto_core::eval::{
     Assertion, EVAL_TASK_SCHEMA_VERSION, EvalTask, FixtureRecipe, HostContextRecord, RecipeStep,
     Turn,

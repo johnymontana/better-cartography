@@ -1,0 +1,118 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import Foundation
+import CryptoKit
+
+/// Explicit host configuration, read before IPC or model execution. The model
+/// cannot change providers, executable locations, or the local model directory.
+public struct HeadlessConfiguration: Sendable {
+    public enum Provider: Sendable {
+        case local(profileID: String, modelsDirectory: URL)
+        case mock([FakeTurn])
+    }
+    public let provider: Provider
+    public let resourceProfile: ResourceProfile
+    public let capabilityScope: AgentCapabilityScope
+    public let configurationSHA256: String
+
+    public static func decode(_ data: Data, physicalMemoryBytes: Int64 = Int64(clamping: ProcessInfo.processInfo.physicalMemory)) throws -> Self {
+        guard data.count <= HeadlessRequest.maxLineBytes,
+              let text = String(data: data, encoding: .utf8),
+              let object = try JSONValue.parse(text).objectValue else { throw HeadlessConfigurationError.invalid }
+        guard object["schema_version"] == .integer(1),
+              Set(object.keys).isSubset(of: ["schema_version", "provider", "profile_id", "models_directory", "resource_profile", "capability_scope", "script"]) else {
+            throw HeadlessConfigurationError.invalid
+        }
+        let scope: AgentCapabilityScope
+        switch object["capability_scope"]?.stringValue {
+        case nil where object["capability_scope"] == nil: scope = .interactivePreview
+        case "interactive-preview": scope = .interactivePreview
+        case "full": scope = .full
+        default: throw HeadlessConfigurationError.invalid
+        }
+        let resources: ResourceProfile
+        if let requested = object["resource_profile"] {
+            guard let id = requested.stringValue,
+                  let profile = ResourceProfile.builtIn.first(where: { $0.id == id }) else { throw HeadlessConfigurationError.invalid }
+            resources = profile
+        } else { resources = .select(physicalMemoryBytes: physicalMemoryBytes) }
+        let provider: Provider
+        switch object["provider"]?.stringValue {
+        case "local":
+            guard object["script"] == nil, let id = object["profile_id"]?.stringValue,
+                  !id.isEmpty, id.utf8.count <= 128 else { throw HeadlessConfigurationError.invalid }
+            let directory: URL
+            if let path = object["models_directory"] {
+                guard let value = path.stringValue, value.hasPrefix("/"), value.utf8.count <= 4_096,
+                      !value.utf8.contains(0) else { throw HeadlessConfigurationError.invalid }
+                directory = URL(fileURLWithPath: value, isDirectory: true)
+            } else { directory = LocalModelStore.defaultRoot }
+            provider = .local(profileID: id, modelsDirectory: directory)
+        case "mock":
+            guard object["profile_id"] == nil, object["models_directory"] == nil,
+                  let turns = object["script"]?.arrayValue, turns.count <= 128 else { throw HeadlessConfigurationError.invalid }
+            var count = 0
+            provider = .mock(try turns.map { turn in
+                guard let steps = turn.arrayValue else { throw HeadlessConfigurationError.invalid }
+                return FakeTurn(steps: try steps.map { step in
+                    count += 1
+                    guard count <= 1_024, let fields = step.objectValue else { throw HeadlessConfigurationError.invalid }
+                    if Set(fields.keys) == ["text"], let value = fields["text"]?.stringValue {
+                        return .text(value)
+                    }
+                    if Set(fields.keys) == ["tool", "arguments"], let tool = fields["tool"]?.stringValue,
+                       !tool.isEmpty, tool.utf8.count <= 128, let arguments = fields["arguments"], arguments.objectValue != nil {
+                        return .toolCall(name: tool, argumentsJSON: arguments.jsonText)
+                    }
+                    if Set(fields.keys) == ["delay_ms"], case .integer(let milliseconds) = fields["delay_ms"],
+                       milliseconds >= 0, milliseconds <= 120_000 {
+                        return .delay(.milliseconds(milliseconds))
+                    }
+                    throw HeadlessConfigurationError.invalid
+                })
+            })
+        default: throw HeadlessConfigurationError.invalid
+        }
+        return Self(provider: provider, resourceProfile: resources, capabilityScope: scope,
+            configurationSHA256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+    }
+
+    public var providerKind: String {
+        switch provider { case .local: "local"; case .mock: "mock" }
+    }
+
+    /// Register the same production providers the native app uses. Local MLX
+    /// snapshots must have the shipped catalog's verified install record. This
+    /// path never creates an installer, downloads weights, or changes selection.
+    public func prepare(on coordinator: ResourceCoordinator, catalog: ModelCatalog) async throws -> ModelProfile {
+        switch provider {
+        case .mock(let script):
+            let reference = ModelReference(kind: .mlx, repo: "headless/mock")
+            let identity = ModelIdentity(reference: reference, runtime: "explicit-headless-mock")
+            let provider = FakeModelProvider(model: FakeLanguageModel(script: script, capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
+            await coordinator.register(provider, role: .text)
+            return ModelProfile(id: "headless-mock", name: "Explicit test script", text: reference, vision: nil)
+        case .local(let id, let directory):
+            guard catalog.validate().isEmpty, let profile = catalog.profile(id: id) else {
+                throw HeadlessConfigurationError.unknownProfile
+            }
+            let store = LocalModelStore(rootDirectory: directory)
+            // Validate the entire pairing before registering either role.
+            for (_, reference) in profile.references where reference.kind == .mlx {
+                guard let entry = catalog.entry(repo: reference.repo), entry.reference == reference,
+                      case .verified = store.installState(for: entry) else {
+                    throw HeadlessConfigurationError.modelNotVerified
+                }
+                _ = try store.installedSnapshot(for: reference)
+            }
+            for (role, reference) in profile.references {
+                if reference.kind == .system { await coordinator.register(SystemModelProvider(), role: role) }
+                else { await coordinator.register(MLXModelProvider(reference: reference, role: role, store: store), role: role) }
+            }
+            return profile
+        }
+    }
+}
+
+public enum HeadlessConfigurationError: Error, Sendable, Equatable {
+    case invalid, unknownProfile, modelNotVerified
+}
