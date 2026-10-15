@@ -28,7 +28,7 @@ final class ConversationFixtureScope: Sendable {
         let coordinator: ResourceCoordinator
         let model: ModelReference
     }
-    private struct State {
+    private struct State: Sendable {
         var directories: [URL] = []
         var stores: [Store] = []
         var runners: [Runner] = []
@@ -59,6 +59,8 @@ final class ConversationFixtureScope: Sendable {
     func whenQuiescent(_ action: @escaping @Sendable () -> Void) { state.withLock { $0.whenQuiescent.append(action) } }
     func own(_ directory: URL) { state.withLock { $0.directories.append(directory) } }
     func track(_ store: ConversationStore) { state.withLock { $0.stores.append(Store(store)) } }
+    /// Register a fixture-private coordinator, never the app's shared coordinator.
+    /// Its whole provider lifetime belongs to this scope and is retired at cleanup.
     func track(_ runner: AgentRunner, coordinator: ResourceCoordinator, model: ModelReference) {
         state.withLock {
             guard !$0.runners.contains(where: { $0.value === runner }) else { return }

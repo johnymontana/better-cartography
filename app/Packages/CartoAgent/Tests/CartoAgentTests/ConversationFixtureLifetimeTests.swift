@@ -4,7 +4,7 @@ import Synchronization
 import Testing
 @testable import CartoAgent
 
-@Suite(.timeLimit(.minutes(1)), .serialized)
+@Suite(ConversationFixtureLifetime(), .timeLimit(.minutes(1)), .serialized)
 struct ConversationFixtureLifetimeTests {
     enum BodyFailure: Error, Equatable { case expected }
 
@@ -58,6 +58,7 @@ struct ConversationFixtureLifetimeTests {
         let captured = Mutex<Witness?>(nil)
         let callbackWasRetained = Mutex(false)
         let cleaning = Task {
+            defer { cleanupStarted.open() }
             try await ConversationFixtureScope.withScope {
                 let fixture = try await AgentRunnerTests.harness([
                     FakeTurn(steps: [.toolCall(name: "document_package_save", argumentsJSON: #"{"path":"/tmp/fixture-owned-native.bcarto"}"#)]),
@@ -81,6 +82,7 @@ struct ConversationFixtureLifetimeTests {
                 ConversationFixtureScope.current?.beforeStop { cleanupStarted.open() }
             }
         }
+        ConversationFixtureScope.current?.settle(cleaning)
         await cleanupStarted.wait()
         let witness = try #require(captured.withLock { $0 })
         // The issued callback is deliberately still held. Cleanup may revoke new
@@ -108,6 +110,7 @@ struct ConversationFixtureLifetimeTests {
             withUnsafeCurrentTask { $0?.cancel() }
             await #expect(throws: CancellationError.self) { try await scope.cleanUp() }
         }
+        ConversationFixtureScope.current?.settle(cancelled)
         try await cancelled.value
         let store = try #require(retained.withLock { $0 })
         let directory = try #require(path.withLock { $0 })
@@ -125,6 +128,7 @@ struct ConversationFixtureLifetimeTests {
         defer { releaseA.open(); releaseB.open() }
         let capturedA = Mutex<Witness?>(nil), capturedB = Mutex<Witness?>(nil)
         let first = Task {
+            defer { readyA.open() }
             try await ConversationFixtureScope.withScope {
                 let witness = try await Self.paused()
                 capturedA.withLock { $0 = witness }; readyA.open()
@@ -132,12 +136,15 @@ struct ConversationFixtureLifetimeTests {
             }
         }
         let second = Task {
+            defer { readyB.open() }
             try await ConversationFixtureScope.withScope {
                 let witness = try await Self.paused()
                 capturedB.withLock { $0 = witness }; readyB.open()
                 await releaseB.wait()
             }
         }
+        ConversationFixtureScope.current?.settle(first)
+        ConversationFixtureScope.current?.settle(second)
         await readyA.wait(); await readyB.wait()
         let a = try #require(capturedA.withLock { $0 }), b = try #require(capturedB.withLock { $0 })
         #expect(a.store.documentID != b.store.documentID && a.directory != b.directory)

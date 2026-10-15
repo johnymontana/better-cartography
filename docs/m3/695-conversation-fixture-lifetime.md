@@ -33,7 +33,9 @@ There is no global cross-test store or runner registry.
 - Runner/coordinator registration is explicit. Cleanup subscribes before Stop,
   joins tracked preparation/transition/native-callback tasks, observes actual
   terminal persistence and waits for provider retirement. Existing cancellation,
-  failure and late-result assertions are retained.
+  failure and late-result assertions are retained. The affected harnesses create
+  private coordinators; this owner never registers or unloads the application's
+  process-wide coordinator or another test's provider.
 - Entered native callback gates also release in test defers so a thrown assertion
   cannot strand issued work. Joining the callback remains mandatory before close.
 - Native Chat uses a test-only forwarding backend to track actual preparation and
@@ -54,7 +56,7 @@ errors are not suppressed, and no user history paths are inspected or removed.
 1. Two retained connections opened through different services close before the
    owned directory disappears; subsequent writes fail on both handles.
 2. A body that throws while paused on a real SDK `ask_user` turn still cancels,
-   retires the provider and closes the store, preserving the original error.
+   retires the private fixture provider and closes the store, preserving the original error.
 3. An issued native callback held by a latch keeps its SQLite file/connection
    usable throughout cleanup; its actual result is recorded before close.
 4. Cancelled cleanup retains its usable database and directory for diagnosis;
