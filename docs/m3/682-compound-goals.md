@@ -62,7 +62,12 @@ territory; a new export destination need not exist before its authorized write.
 Finish witnesses reference actual run-local keys after admission. The latest factual
 resolution for a key wins, including approval/native replays and later failures. An
 inspection cannot witness an edit; extra style fields cannot silently match a width-only
-plan. Verification follows its intended effect and is fresh for the final revision.
+plan at completion. The current pre-effect prerequisite requires an admitted plan;
+it does not yet compare every actual invocation with that plan before dispatch. An
+unplanned extra style argument can therefore produce a real partial effect before
+completion is rejected. The width-only/preserve-color actual-model diagnostic must
+inspect final engine state; an honest failed run is not functional success.
+Verification follows its intended effect and is fresh for the final revision.
 Inspection provenance records its as-of revision and must be current when a bound ID is
 consumed. A native trusted producer key cannot witness a model-declared action.
 

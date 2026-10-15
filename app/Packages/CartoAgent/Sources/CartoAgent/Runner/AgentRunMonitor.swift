@@ -398,7 +398,11 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
             revisionAdvancedOnFailure = host.currentRevision() != expectedRevision
         } else { revisionAdvancedOnFailure = false }
         let repeatedInspection = state.withLock { value -> Bool in
-            if row?.kind == "inspect", case .success(let revision, let result, _) = outcome {
+            // Discovery reuses one internal registry fetch before locally
+            // applying different query/state filters. Its engine-level result is
+            // not the model-visible answer, so it cannot identify a repeated read.
+            if row?.kind == "inspect", row?.id != "capability.registry.list",
+               case .success(let revision, let result, _) = outcome {
                 let fingerprint = InspectionFingerprint(operationID: row?.id ?? operationID, arguments: resolvedInvocation?.arguments ?? args, revision: revision, result: result)
                 value.inspections[fingerprint, default: 0] += 1
                 if value.inspections[fingerprint, default: 0] >= 3 {
