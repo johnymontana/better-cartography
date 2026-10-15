@@ -92,7 +92,7 @@ struct TokenizerLiteralNullTests {
             FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "literal_read", argumentsJSON: #"{"sample":{"null":null,"false":false,"zero":0,"string":"null","nested":[null]}}"#)]),
             FakeTurn(steps: [.observeRequest(capture), .text("Actual literal result retained")]),
         ])
-        let handle = provider.generate(GenerationRequest(prompt: "Read literal JSON", tools: [LiteralReadTool()], profile: GenerationProfile()))
+        let handle = provider.generate(GenerationRequest(prompt: FoundationModels.Prompt("Read literal JSON"), tools: [LiteralReadTool()], profile: GenerationProfile()))
         _ = try await handle.result()
         let actual = requests.withLock { $0 }
         #expect(actual.count == 2 && provider.model.turnsPlayed == 2)
@@ -102,7 +102,7 @@ struct TokenizerLiteralNullTests {
     }
 }
 
-private struct LiteralReadTool: Tool {
+private struct LiteralReadTool: FoundationModels.Tool {
     typealias Arguments = GeneratedContent
     let name = "literal_read"
     let description = "Return the literal probe without effects."
