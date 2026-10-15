@@ -48,3 +48,47 @@ Stop and missing-tool reachability. Mechanism fixtures remain explicitly roomy;
 actual default-profile request fit and functional success require later measured
 execution. Neither a successful read nor this guard proves answer correctness or
 that the model covered the user's intent. #682 remains open.
+
+## Design baseline and integration
+
+The clean candidate `8060a1231cba8bde13a4cc991259d3bcb94c7cb3` was preserved
+on `codex/682-before-design-integration-8060a123` before rebasing onto main
+`53e036144a91db120dba10add3801f994f047d5e`. All 33 ongoing commits were
+retained; the resulting application and engine source trees were unchanged.
+The consolidated [design baseline v0.2](../design/baseline.md) and package
+registry describe accepted direction separately from prototype/native evidence.
+
+This bounded implementation uses the following pinned requirements:
+
+- `docs/design/reviews/700-collaboration-review.md` at
+  `776db5a9103bcd3ba92658ca899d9c6c1b81c788`: COLLAB-002 for originating
+  document/incarnation and current context, COLLAB-004 for Stop and factual
+  retained effects, COLLAB-006 for actual history without restored authority.
+- `docs/design/reviews/699-shell-review.md` at
+  `22210969de10183873343c42f7314fa442f64aed`: SH-03 and SH-06 for truthful
+  completion/cancellation and document-bound recovery. SH-04 and COLLAB-007
+  preserve editor versus document Undo; no responder or keyboard change is made.
+
+No new permission prompt, proposal UI or shell layout is introduced. The #507
+versus #726 Escape discrepancy must be resolved explicitly before implementing
+that interaction; #507/#508 keep their existing keyboard/proposal ownership.
+#726/#727 and later catalog, processing and vector capabilities stay separate.
+The design-only CI exception does not cover this implementation. The preceding
+test/model receipts remain evidence for their named older sources; current-main
+implementation CI and fresh native validation are still required.
+
+Concrete native follow-up after the candidate builds:
+
+1. In an owned map, submit the ordinary layer-list request, then continue with a
+   supported rename and current-read verification. Compare actual receipts and
+   displayed answers; an unanswered read remains an unsuccessful task.
+2. Repeat with a manual edit during inference, and with close/reopen or a
+   same-UUID replacement. Preserve the manual value and original document owner;
+   an obsolete run must not complete against replacement context.
+3. Request Stop after a read and during preparation/finalization. Check actual
+   terminal and pending-effect states. Retain any earlier committed change;
+   neither a model sentence nor the prototype proves cancellation or rollback.
+4. Keep an unsent Chat draft while changing focus, exercise text Undo separately
+   from canvas-focused document Undo/Redo, then save/close/reopen. Verify actual
+   history without automatic execution. These are pending candidate checks;
+   the earlier native10 slice qualifies only its recorded build.
