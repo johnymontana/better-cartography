@@ -1,0 +1,113 @@
+# #682 compound goals: execution evidence and retained qualification
+
+This branch is an unqualified implementation draft. #682 remains open. Source-only
+work does not establish model quality, a working native integration, full CI, actual
+16 GB qualification or M3.1 acceptance.
+
+## Preserved native preflight
+
+[682-native-preflight.json](682-native-preflight.json) is the complete sanitized
+25-run owned-document preflight captured on October 15, 2026. Its original SHA-256 is
+`c1c3a6d75f70b9afebb050449487f9c853daa1f3e172edcc3118f2d1039dfbdf`.
+It preserves exact goals, current-run tool outcomes, summaries, actual finish payloads,
+source/executable/OS/model identities, observed failures and evidence limitations.
+Raw SQLite and raw exports remain local; only owned QA documents were inspected.
+
+The Release app source was `940232163c5c45764d82c2aa8a2235756b032cbb`; reviewed
+main was `5169e9786e9fc5894e7238b43f3af2c89ccb712b`. The Mac was an M3 Max with 64 GiB,
+macOS 27.0.1 (`26A434`). There were 20 FoundationModels and 5 installed MLX runs.
+Stored run states included 17 completed, 4 failed and 4 cancelled; those states are not
+semantic task-success results. This is diagnostic preflight, not #511 qualification.
+
+The compound stroke+opacity System run repeatedly listed identical layer facts 13 times
+and never switched to the inspected style tool. A separate read→rename request asked
+for known UUID/name facts and ended completed without renaming. The MLX compound run
+`680d8999-84ba-430b-94d3-3f91c010409a` performed only opacity but finish(done) claimed
+stroke/width as well. Direct later edits succeeding do not qualify those original
+compound goals. An excluded export request offered a fabricated workaround without
+creating a file. Newer manual width edits survived failed/cancelled work.
+
+Substantive finish-summary presentation is independently fixed by #692/PR #693;
+[692-native-evidence.json](692-native-evidence.json) retains its six additional actual
+native trials. Ordinary generated prose and actual finish.summary payloads are distinct.
+Legacy transcript history is never counted as newly executed per-run calls.
+
+## Shared execution draft
+
+The five existing controls remain present with at most five domain tools. Inspection
+reports whether the exact tool is currently callable and schedules an exact next-turn
+window for an in-scope implemented or conditional native tool crowded out of that
+window. This does not invoke a tool or widen immutable scope.
+
+Three identical successful reads with the same normalized arguments, actual result and
+revision trigger one recovery. Continued repetition fails clearly. Real pending own jobs
+enter the existing observation relay instead of spending inference on rapid polling.
+A prose ending or no-plan done gets one completion recovery, then incomplete status.
+Actual questions use ask_user; stored prose is not parsed into invented questions.
+
+A model supplies a bounded plan on switch_phase before effects. The runner binds it to
+this exact run and actual-user goal epoch. A model cannot retroactively explain an effect
+or drop/redefine unmet steps. A missing-plan mutation is refused before host invocation;
+read-only facts and controls remain available to submit the plan. Tool/compute/repair
+budgets, Stop, locks, constraints, expected revision and Rust policy remain authoritative.
+
+Plans contain effect, inspection, final verification and model-authored answer steps.
+Literal current-read target grounding and frozen earlier-step ID/ID-array bindings retain
+stable identity through renames/imports/creation. Bindings only compare actual supplied
+IDs with actual prior results; they never rewrite or execute an invocation. They cannot
+interpolate strings, resources, SQL or arbitrary payloads. Typed ID arrays preserve the
+manifest's recursive `of` descriptor. Paths/URLs remain actual engine/native approval
+territory; a new export destination need not exist before its authorized write.
+
+Finish witnesses reference actual run-local keys after admission. The latest factual
+resolution for a key wins, including approval/native replays and later failures. An
+inspection cannot witness an edit; extra style fields cannot silently match a width-only
+plan. Verification follows its intended effect and is fresh for the final revision.
+Inspection provenance records its as-of revision and must be current when a bound ID is
+consumed. A native trusted producer key cannot witness a model-declared action.
+
+Project edits/imported state require final-state inspection. Explicit receipt proof is
+limited to reviewed manifest file/native effects and typed cancel/retry acknowledgements,
+with non-null literal checks on the real latest result. Receipt, acknowledgement and
+physically completed job remain separate facts. job_started alone is incomplete; its
+exact job must settle completed with an authoritative result. Unknown effects/publication,
+late failures and cancelled jobs remain unresolved. A cancel acknowledgement never proves
+physical cancellation.
+
+The plan remains a model interpretation. These checks do not prove that the model included
+every part of the user's natural-language request or interpreted it correctly. Such omissions
+remain actual-model quality failures, preserved in the corpus. No lexical phase hint, plan,
+prose summary or done declaration creates permission or semantic proof.
+
+## Native/external receipt inventory
+
+| Operation | Actual available evidence | Limits |
+|---|---|---|
+| document.package.save | Written PackageManifest | Receipt describes written package; no invented independent file query. |
+| host.document.save/save_as | Actual native writer receipt: document_id, written_revision, path | Save As may retire the originating run; preserve lifecycle truth. |
+| host.document.open/open_blank | Actual document_id, already_open where applicable | No automatic retargeting of the originating runner. |
+| host.document.close | closed boolean, possibly saved=true/closed=false | A saved receipt cannot prove close; close may retire the run. |
+| host.clipboard.set_svg | copied=true | Proves actual adapter copy result, no permanent clipboard-state promise. |
+| host.projection_picker.open | opened=true | Proves picker opened, not that a projection was chosen. |
+| host.view.toggle_* | Currently null result only | Cannot prove requested visible state; #629 owns structured state receipts. |
+| job/export/terrain cancel or retry | Actual boolean or {job_id,acknowledged} | Acknowledgement only; physical terminal state requires real registry observation. |
+| export raster/SVG | #506 authoritative publication/job result | Pending until integrated; job start/unknown output is not completion. |
+| asset.file.import | Actual asset name; asset.file.list | Imported-state inspection can verify the named asset. |
+| data.database.import | Actual table/rows/geometry_column; table inspections | Imported-state inspection remains required. |
+| agent.eval_fixture.run | FixtureReceipt(package,project_sha256,revision,steps) | Only the actual verified recipe receipt supports those fields. |
+
+## Validation and actual-model handoff
+
+No build, test, model or GUI run has yet been performed for this draft. CI windows are
+exclusive. Deterministic SDK fakes establish mechanisms only; they do not qualify an
+actual model, hardware, native app or goal success.
+
+After integrating the accepted #694 headless foundation, first compile and run focused
+mechanism checks, then run short actual installed-Qwen diagnostics before migrating a
+large fixture set. Preserve every failure. Root owns native GUI and final model trials.
+Repeat at least: simple read; direct rename; read→edit→read; compound stroke/width/opacity;
+import→style; create→edit; renamed target; width-only preservation; correction after failure;
+manual edit/Stop; stale/deleted target; excluded export; fresh and continued histories;
+both initial phase orderings. Run actual System and installed MLX profiles separately,
+freeze app/engine/runtime/model/tokenizer identifiers and record newly executed calls,
+actual results, revisions, final values, generated prose and finish payloads separately.

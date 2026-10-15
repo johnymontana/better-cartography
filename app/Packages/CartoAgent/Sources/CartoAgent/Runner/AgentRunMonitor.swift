@@ -37,6 +37,8 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         let pendingJobIDs: [String]
         let reconcilingJobIDs: Set<String>
         let recovery: String?
+        let planRecovery: String?
+        let trustedKeys: Set<OperationKey>
     }
 
     /// Equality includes the actual returned data, not only a successful call or a
@@ -76,6 +78,10 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         var inspections: [InspectionFingerprint: Int] = [:]
         var pendingRecovery: String?
         var inspectionRecoveryUsed = false
+        var hasGoalPlan = false
+        var pendingPlanRecovery: String?
+        var planRecoveryUsed = false
+        var trustedKeys = Set<OperationKey>()
     }
 
     init(host: any AgentRunBinding, scope: AgentCapabilityScope, documentID: String, runID: UUID, limits: AgentRunLimits,
@@ -101,6 +107,12 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
     }
 
     private func row(id: String) -> CapabilityRow? { metadata.withLock { $0?.manifest.row(id: id) } }
+    private func effective(operationID: String, arguments: JSONValue) -> EffectiveInvocation? {
+        metadata.withLock { value in
+            guard let manifest = value?.manifest else { return nil }
+            return EffectiveInvocation.resolve(operationID: operationID, arguments: arguments, manifest: manifest)
+        }
+    }
 
     var snapshot: Snapshot {
         state.withLock { value in
@@ -110,7 +122,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
                      activeSeconds: value.activeSeconds + Self.elapsed(value.computingSince),
                      jobs: value.latestJobs.values.map(\.job).sorted { $0.id < $1.id },
                      pendingJobIDs: value.jobCalls.keys.filter { value.latestJobs[$0]?.job.state.isTerminal != true }.sorted(),
-                     reconcilingJobIDs: value.reconcilingJobIDs, recovery: value.pendingRecovery)
+                     reconcilingJobIDs: value.reconcilingJobIDs, recovery: value.pendingRecovery, planRecovery: value.pendingPlanRecovery, trustedKeys: value.trustedKeys)
         }
     }
 
@@ -169,6 +181,16 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
     }
 
     func clearPending() { state.withLock { $0.pending = nil } }
+    func admitGoalPlan() { state.withLock { $0.hasGoalPlan = true } }
+    func beginGoalEpoch() { state.withLock { $0.hasGoalPlan = false; $0.pendingPlanRecovery = nil; $0.planRecoveryUsed = false } }
+    func takePlanRecovery() -> String? {
+        state.withLock { value in
+            defer { value.pendingPlanRecovery = nil }
+            guard let diagnostic = value.pendingPlanRecovery else { return nil }
+            value.planRecoveryUsed = true
+            return diagnostic
+        }
+    }
 
     /// At most one automatic no-progress recovery per run. This neither resets
     /// budgets nor revives an invocation, authority, approval or completed effect.
@@ -263,7 +285,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         }
         if let refusal { return refusal }
         do {
-            if row(id: pending.operationID)?.kind != "inspect" {
+            if effective(operationID: pending.operationID, arguments: pending.arguments)?.row.kind != "inspect" {
                 try store.setEffect(pending.key, status: .prepared, jobID: nil,
                                     revisionBefore: pending.expectedRevision, revisionAfter: nil, flags: [], capabilityID: pending.operationID)
             }
@@ -288,11 +310,29 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
 
     func beforeInvocation(operationID: String, argumentsJSON: String,
                           expectedRevision: UInt64?, key: String) -> Outcome? {
+        beforeInvocation(operationID: operationID, argumentsJSON: argumentsJSON,
+                         expectedRevision: expectedRevision, key: key, requiresGoalPlan: true)
+    }
+
+    /// Only dispatchTrusted, after checking the actual private native source,
+    /// enters here. No model field, saved context or transcript selects this path.
+    func beforeTrustedInvocation(operationID: String, argumentsJSON: String,
+                                 expectedRevision: UInt64?, key: String) -> Outcome? {
+        guard let operationKey = OperationKey(string: key), operationKey.runID == runID else {
+            return .denied(reasonCode: "runner.operation_key", scope: operationID)
+        }
+        _ = state.withLock { $0.trustedKeys.insert(operationKey) }
+        return beforeInvocation(operationID: operationID, argumentsJSON: argumentsJSON,
+                                expectedRevision: expectedRevision, key: key, requiresGoalPlan: false)
+    }
+
+    private func beforeInvocation(operationID: String, argumentsJSON: String,
+                                  expectedRevision: UInt64?, key: String, requiresGoalPlan: Bool) -> Outcome? {
         guard host.documentID() == documentID else {
             stop(reason: "The document identity changed. Start a new run for the copied document.", kind: .documentChanged)
             return .denied(reasonCode: "runner.document_changed", scope: documentID)
         }
-        let row = row(id: operationID)
+        let row = effective(operationID: operationID, arguments: (try? JSONValue.parse(argumentsJSON)) ?? .null)?.row
         let external = isExternal(row, operationID: operationID, argumentsJSON: argumentsJSON)
         let signature = operationID + "\n" + argumentsJSON
         let refusal = state.withLock { value -> Outcome? in
@@ -304,6 +344,12 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
             if value.validations[operationID, default: 0] > limits.repairsPerOperation {
                 value.reason = "The repair budget for \(operationID) was exhausted."
                 return .denied(reasonCode: "runner.repair_budget", scope: operationID)
+            }
+            if requiresGoalPlan, row?.kind != "inspect", !value.hasGoalPlan {
+                let diagnostic = "Submit a complete goal_plan_json through switch_phase before effects. This attempt was not invoked; inspections remain available to ground targets."
+                value.pendingPlanRecovery = diagnostic
+                if value.planRecoveryUsed { value.reason = "The model attempted an effect without an admitted plan after the bounded recovery. No such effect was invoked." }
+                return .denied(reasonCode: "runner.goal_plan_required", scope: operationID)
             }
             if row?.kind != "inspect", !value.unknownMutations.isEmpty {
                 return .needsInput(field: "unknown_effect", question: "Inspect the earlier partial mutation before committing more work.")
@@ -343,7 +389,8 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         let args = (try? JSONValue.parse(argumentsJSON)) ?? .string(argumentsJSON)
         let completion = AgentToolCompletion(key: key, operationID: operationID, arguments: args,
                                             expectedRevision: expectedRevision, outcome: outcome)
-        let row = row(id: operationID)
+        let resolvedInvocation = effective(operationID: operationID, arguments: args)
+        let row = resolvedInvocation?.row
         let external = isExternal(row, operationID: operationID, argumentsJSON: argumentsJSON)
         let signature = operationID + "\n" + argumentsJSON
         let revisionAdvancedOnFailure: Bool
@@ -352,7 +399,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         } else { revisionAdvancedOnFailure = false }
         let repeatedInspection = state.withLock { value -> Bool in
             if row?.kind == "inspect", case .success(let revision, let result, _) = outcome {
-                let fingerprint = InspectionFingerprint(operationID: operationID, arguments: args, revision: revision, result: result)
+                let fingerprint = InspectionFingerprint(operationID: row?.id ?? operationID, arguments: resolvedInvocation?.arguments ?? args, revision: revision, result: result)
                 value.inspections[fingerprint, default: 0] += 1
                 if value.inspections[fingerprint, default: 0] >= 3 {
                     if value.inspectionRecoveryUsed { return true }
