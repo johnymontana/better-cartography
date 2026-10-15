@@ -57,6 +57,22 @@ struct AgentCapabilityScopeTests {
         #expect(!constrained.isFull && constrained.refuseConstrainedMutations)
     }
 
+    @Test func retainedFactsDeriveOnlyActualSelectedInspectorsWithoutGrantingOrExpanding() {
+        let manifest = CapabilityManifest(rows: [
+            CapabilityRow(id: "layer.tree.list", domain: "layer", kind: "inspect", summary: "Actual inspector"),
+            CapabilityRow(id: "style.simple.set", domain: "style", kind: "action", summary: "Actual edit"),
+            CapabilityRow(id: "terrain.layer.get", domain: "terrain", kind: "inspect", summary: "Excluded inspector"),
+        ])
+        let readOnly = scope.inspectionOnly(using: manifest)
+        #expect(readOnly.allowedOperationIDs == ["layer.tree.list"])
+        #expect(readOnly.refuseConstrainedMutations && !readOnly.isFull)
+        #expect(readOnly.refusal(for: "style.simple.set") == .unavailable(state: "preview-retained-constraints", owner: "#554", milestone: "M3.1 Full Agent"))
+        #expect(readOnly.refusal(for: "terrain.layer.get") == scope.refusal(for: "terrain.layer.get"))
+        #expect(readOnly.inspectionOnly(using: manifest).allowedOperationIDs == readOnly.allowedOperationIDs)
+        #expect(readOnly.inspectionOnly(using: manifest).refusal(for: "style.simple.set") == readOnly.refusal(for: "style.simple.set"))
+        #expect(scope.allows("style.simple.set"), "Reduction does not mutate the original host scope")
+    }
+
     @Test func previewExcludesAllIndirectAndDeferredMutationPaths() {
         for id in ["capability.registry.run", "agent.changeset.begin", "agent.changeset.commit", "agent.changeset.revert",
                    "document.history.undo", "document.history.redo", "document.package.save", "document.package.open",

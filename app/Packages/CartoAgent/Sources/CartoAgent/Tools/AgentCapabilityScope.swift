@@ -13,11 +13,21 @@ public struct AgentCapabilityScope: Sendable, Equatable {
     /// The engine checks its actual current constraints atomically with a
     /// controlled mutation; this flag is never inferred from model text.
     public let refuseConstrainedMutations: Bool
+    private let retainedConstraintMutationIDs: Set<String>
 
     public init(name: String, allowedOperationIDs: Set<String>?, refuseConstrainedMutations: Bool = false) {
         self.name = name
         self.allowedOperationIDs = allowedOperationIDs
         self.refuseConstrainedMutations = refuseConstrainedMutations
+        retainedConstraintMutationIDs = []
+    }
+
+    private init(name: String, allowedOperationIDs: Set<String>, refuseConstrainedMutations: Bool,
+                 retainedConstraintMutationIDs: Set<String>) {
+        self.name = name
+        self.allowedOperationIDs = allowedOperationIDs
+        self.refuseConstrainedMutations = refuseConstrainedMutations
+        self.retainedConstraintMutationIDs = retainedConstraintMutationIDs
     }
 
     public var isFull: Bool { allowedOperationIDs == nil && !refuseConstrainedMutations }
@@ -44,7 +54,22 @@ public struct AgentCapabilityScope: Sendable, Equatable {
 
     public func refusal(for operationID: String) -> Outcome? {
         guard !allows(operationID) else { return nil }
+        if retainedConstraintMutationIDs.contains(operationID) {
+            return .unavailable(state: "preview-retained-constraints", owner: "#554", milestone: "M3.1 Full Agent")
+        }
         return .unavailable(state: "outside-interactive-preview", owner: nil, milestone: "M3.1 Full Agent")
+    }
+
+    /// The host can conservatively reduce a preview with retained facts. Classify
+    /// only actual selected registry rows; never parse their constraint text or
+    /// restore permission. The returned IDs are minted into the engine control.
+    public func inspectionOnly(using manifest: CapabilityManifest) -> AgentCapabilityScope {
+        let selected = manifest.rows.filter { allows($0.id) }
+        return AgentCapabilityScope(name: "Read-only \(name)",
+            allowedOperationIDs: Set(selected.filter { $0.kind == "inspect" }.map(\.id)),
+            refuseConstrainedMutations: refuseConstrainedMutations,
+            retainedConstraintMutationIDs: retainedConstraintMutationIDs.union(
+                selected.filter { $0.kind != "inspect" }.map(\.id)))
     }
 
     /// Keep each retained Rust row, schema/evidence/bindings and unknown fields

@@ -701,6 +701,15 @@ public final class ConversationStore: Sendable {
         constraints(where: "conversation_id = ? AND active = 1", [.text(conversationID.key)])
     }
 
+    /// One bounded existence result across this UUID-bound document store, so a
+    /// new conversation cannot evade retained confirmed facts. A failed read is
+    /// an error, never proof of absence. This restores no constraint or authority.
+    public func documentHasActiveConstraints() throws(ConversationStoreError) -> Bool {
+        try withConnection { (db) throws(ConversationStoreError) -> Bool in
+            !db.query("SELECT 1 AS present FROM constraints WHERE active = 1 LIMIT 1").isEmpty
+        }
+    }
+
     func constraints(where clause: String, _ values: [SQLValue] = []) -> [ConstraintRecord] {
         (try? withConnection { (db) throws(ConversationStoreError) -> [ConstraintRecord] in
             try db.query("SELECT * FROM constraints WHERE \(clause) ORDER BY rowid", values).compactMap { row in
