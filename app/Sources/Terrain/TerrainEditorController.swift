@@ -222,6 +222,14 @@ final class TerrainEditorController {
     }
 
     private func discardCandidate() {
+        if document?.terrainRequests.isClosed == true {
+            token = nil
+            baseline = nil
+            activationError = nil
+            comparing = false
+            rows = []; parameters = []; ports = []; effectiveDetails = []
+            return
+        }
         if let document {
             if let token { try? document.engine.cancelTerrainEdit(edit: token) }
             if let baseline { _ = try? document.engine.setTerrainCompareOriginal(baseline: baseline, enabled: false) }
