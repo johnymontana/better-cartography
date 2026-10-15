@@ -2,7 +2,14 @@
 
 This source-only candidate follows the actual checkpoint10 read failure. The two
 actual ordinary reads across checkpoints09/10 remain **0/2 tasks achieved**. No
-new test, processor run or generated model turn has executed this candidate.
+generated model turn has executed this candidate. The first focused run compiled
+and executed 99 tests but failed two fixture expectations in the same-UUID
+reopen case: the existing engine deliberately advances its revision on replacement.
+The failed receipt/log remain at `/private/tmp/m31-682-cycle11-focused-attempt01`
+(log SHA-256 `cc26835308aa4d27c951de9a4d5bb5f137ad4aff76e45976eff029dc13d61af9`).
+The corrected fixture expects that established revision behavior and separately
+uses actual `DocumentLifecycleControl.invalidate()` to retire a binding while
+keeping the same document ID and revision. This correction changes no product gate.
 [Checkpoint10 evidence](682-actual-read-checkpoint10.md) preserves the real names
 reaching the model intact, redundant same-phase calls, exact budget refusal,
 startup failure and all preceding failed compilation receipts.
@@ -20,7 +27,8 @@ The guard checks latest factual results per key, pending input/approval,
 unresolved failures/validation, in-flight work, jobs/reconciliation and Stop. It
 rechecks the facts and final revision during closure. A real binding check reads
 revision then the original binding's document ID in the pre-close action slot;
-same-UUID/same-revision reopening retires that binding and interrupts completion.
+same-UUID reopening retires that binding and interrupts completion. Host close
+also retires the binding without requiring a revision change.
 This is the originating-binding validation barrier, not an atomic incarnation
 check through terminal persistence: after internal self-closure the binding is
 retired and cannot supply a later liveness check. No new lifecycle protocol is
@@ -70,8 +78,10 @@ This bounded implementation uses the following pinned requirements:
   preserve editor versus document Undo; no responder or keyboard change is made.
 
 No new permission prompt, proposal UI or shell layout is introduced. The #507
-versus #726 Escape discrepancy must be resolved explicitly before implementing
-that interaction; #507/#508 keep their existing keyboard/proposal ownership.
+versus #726 Escape discrepancy is reconciled in their live issue contracts:
+Escape dismisses the relevant editor/transient and retains command-bar state;
+agent Stop remains explicit. No Escape interaction is implemented here.
+#507/#508 keep their existing keyboard/proposal ownership.
 #726/#727 and later catalog, processing and vector capabilities stay separate.
 The design-only CI exception does not cover this implementation. The preceding
 test/model receipts remain evidence for their named older sources; current-main
