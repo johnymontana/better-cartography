@@ -25,6 +25,50 @@ private final class ChatPresentationBackend: AgentChatBackend {
 
 @MainActor
 struct AgentChatModelTests {
+    @Test func finishOnlyAnswerIsGeneratedInTheOriginalTurnAndReopenedHistoryOnce() async throws {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
+        let answer = "The selected layer is MLX Rivers. Its current stroke color is #1D4ED8, stroke width is 2 points, and opacity is 60 percent."
+        let terminal = AgentRunEvent(runID: run, documentID: backend.documentID, revision: 27,
+            value: .ended(.init(goal: "Inspect", stage: .completed, toolCompletions: [], message: "Recorded results retained.",
+                                finalRevision: 27, completion: .done, finishSummary: answer)))
+        model.consume(terminal); model.consume(terminal)
+        #expect(model.rows.filter { $0.kind == .generated }.map(\.text) == [answer])
+        #expect(model.rows.filter { $0.kind == .verified }.isEmpty)
+        #expect(model.rows.filter { $0.kind == .status }.count == 1)
+        model.consume(.init(runID: run, documentID: backend.documentID, revision: 27, value: .modelText("Late duplicate")))
+        #expect(model.rows.filter { $0.kind == .generated }.map(\.text) == [answer])
+        let conversation = UUID()
+        backend.immediateHistory = .init(selected: conversation, events: [
+            .init(conversationID: conversation, runID: run, kind: .agentResponse, text: answer)
+        ])
+        let reopened = AgentChatModel(backend: backend); reopened.reload()
+        for _ in 0..<1_000 where reopened.loadingHistory { await Task.yield() }
+        #expect(reopened.rows.map(\.kind) == [.generated] && reopened.rows.map(\.text) == [answer])
+    }
+
+    @Test func stoppedFailedAndForeignFinishCannotBecomeAVisibleSuccessfulAnswer() {
+        for stage in [AgentRunStage.cancelled, .failed, .interrupted] {
+            let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
+            model.consume(.init(runID: run, documentID: backend.documentID, revision: 0,
+                value: .ended(.init(goal: "Edit", stage: stage, toolCompletions: [], message: "Actual partial outcomes retained.",
+                                    finalRevision: 0, completion: .done, finishSummary: "Done successfully."))))
+            #expect(model.rows.map(\.kind) == [.status] && model.stage == stage)
+        }
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
+        model.consume(.init(runID: run, documentID: backend.documentID, revision: 0, value: .stage(.planning)))
+        model.consume(.init(runID: run, documentID: backend.documentID, revision: 0, value: .modelText("Accepted partial prose")))
+        model.stop()
+        model.consume(.init(runID: run, documentID: backend.documentID, revision: 0, value: .modelText("Late after Stop")))
+        model.consume(.init(runID: UUID(), documentID: UUID().uuidString, revision: 0,
+            value: .ended(.init(goal: "Foreign", stage: .completed, toolCompletions: [], message: "Foreign status", finalRevision: 0,
+                                completion: .done, finishSummary: "Foreign answer"))))
+        #expect(model.rows.map(\.text) == ["Accepted partial prose"] && model.stopping)
+        model.consume(.init(runID: run, documentID: backend.documentID, revision: 0,
+            value: .ended(.init(goal: "Edit", stage: .cancelled, toolCompletions: [], message: "Stopped", finalRevision: 0,
+                                completion: .done, finishSummary: "Done successfully."))))
+        #expect(model.rows.filter { $0.kind == .generated }.map(\.text) == ["Accepted partial prose"])
+    }
+
     @Test func heldHistorySelectionCannotResumeThePreviousConversation() async throws {
         let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend)
         let root = FileManager.default.temporaryDirectory.appending(path: "Resume45-\(UUID())", directoryHint: .isDirectory)

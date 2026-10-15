@@ -733,15 +733,21 @@ public actor AgentRunner {
             let generation = try await coordinator.generate(request, lease: acquired)
             monitor.track(generation)
             var generationError: ProviderError?
+            var visibleResponse = ""
             for await event in generation.events {
                 guard context?.id == runID, context?.epoch == epoch else { generation.cancel(); break }
                 switch event {
                 case .progress(let value): send(.generation(value), runID: runID)
-                case .partialText(let text): send(.modelText(text), runID: runID)
+                case .partialText(let text):
+                    guard !monitor.snapshot.stopped else { continue }
+                    visibleResponse = text
+                    send(.modelText(text), runID: runID)
                 case .completed(let result):
                     context?.transcript = result.transcript
-                    try store.record(ConversationEvent(conversationID: conversationID, runID: runID,
-                                                       kind: .agentResponse, text: result.text))
+                    if !monitor.snapshot.stopped, !result.text.isEmpty, result.text != visibleResponse {
+                        visibleResponse = result.text
+                        send(.modelText(result.text), runID: runID)
+                    }
                 case .canceled:
                     context?.transcript = generation.partialTranscript ?? current.transcript
                     if !monitor.snapshot.stopped { generationError = .generationFailed("The provider cancelled the generation.") }
@@ -753,6 +759,13 @@ public actor AgentRunner {
                 }
             }
             _ = try? await generation.result()
+            // A finish/ask_user boundary can end the SDK stream with .failed even
+            // after visible prose. Keep accepted prose once for reopen, including
+            // partial/recovery text before Stop; never adopt later provider output.
+            if !visibleResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                try store.record(ConversationEvent(conversationID: conversationID, runID: runID,
+                                                   kind: .agentResponse, text: visibleResponse))
+            }
             if let reservation { await coordinator.release(reservation) }
             await coordinator.release(acquired)
             reservation = nil; lease = nil
@@ -840,12 +853,18 @@ public actor AgentRunner {
         let closingMonitor = current.monitor
         let revision = await current.bridge.turn.withActionSlot { _ in closingMonitor.currentRevision() }
         let finalSnapshot = current.monitor.snapshot
-        let summary = AgentRunSummary(goal: current.goal, stage: stage, toolCompletions: finalSnapshot.completions,
-                                      message: message, finalRevision: revision, hasInFlightEffect: !finalSnapshot.inFlight.isEmpty,
-                                      jobs: finalSnapshot.jobs, toolCalls: finalSnapshot.calls,
-                                      completion: current.bridge.controls.completion?.outcome)
-        let storedState: RunState = stage == .completed ? .completed : stage == .cancelled ? .cancelled : stage == .interrupted ? .interrupted : .failed
-        do { try store.endRun(current.id, state: storedState, finalRevision: revision, transcript: current.transcript) }
+        // A Stop accepted before terminal closure takes precedence over a
+        // previously selected successful finish.
+        let terminalStage = finalSnapshot.haltKind == .closed ? stage : Self.haltedStage(finalSnapshot)
+        let terminalMessage = finalSnapshot.haltKind == .closed ? message : finalSnapshot.reason ?? message
+        let completion = current.bridge.controls.completion
+        let candidate = terminalStage == .completed && completion?.outcome == .done ? completion?.summary : nil
+        let storedState: RunState = terminalStage == .completed ? .completed : terminalStage == .cancelled ? .cancelled : terminalStage == .interrupted ? .interrupted : .failed
+        let finishSummary: String?
+        do {
+            finishSummary = try store.endRun(current.id, state: storedState, finalRevision: revision,
+                                             transcript: current.transcript, finishSummary: candidate)
+        }
         catch {
             self.lifecycleStage = .failed
             send(.ended(AgentRunSummary(goal: current.goal, stage: .failed, toolCompletions: finalSnapshot.completions,
@@ -855,8 +874,12 @@ public actor AgentRunner {
                                         completion: current.bridge.controls.completion?.outcome)), runID: current.id)
             context = nil; activeMonitor.withLock { $0 = nil }; return
         }
+        let summary = AgentRunSummary(goal: current.goal, stage: terminalStage, toolCompletions: finalSnapshot.completions,
+                                      message: terminalMessage, finalRevision: revision, hasInFlightEffect: !finalSnapshot.inFlight.isEmpty,
+                                      jobs: finalSnapshot.jobs, toolCalls: finalSnapshot.calls,
+                                      completion: completion?.outcome, finishSummary: finishSummary)
         jobRelay.retireIfQuiescent(current.monitor)
-        self.lifecycleStage = stage
+        self.lifecycleStage = terminalStage
         lastSummary = summary
         send(.ended(summary), runID: current.id)
         context = nil
