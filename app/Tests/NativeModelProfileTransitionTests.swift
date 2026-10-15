@@ -97,9 +97,10 @@ extension NativeAgentChatTests {
         #expect(document.installChatPresentationForTesting(chat))
         chat.composer = "Inspect this map"; chat.send()
         let deadline = ContinuousClock.now + .seconds(10)
-        while !chat.rows.contains(where: { $0.kind == .generated && $0.text == "Holding the old reply" }), ContinuousClock.now < deadline {
+        while provider.lastInstructions == nil, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
+        #expect(provider.lastInstructions != nil, "The actual provider generation entry must be reached before the Models action")
         #expect(chat.busy)
         let binding = try #require(host.binding)
         #expect(Outcome.decode(try binding.invokeForDocument(documentID: id, operationID: "layer.tree.list", argumentsJSON: "{}",
