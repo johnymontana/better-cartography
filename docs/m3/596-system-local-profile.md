@@ -1,80 +1,110 @@
 # Selectable system-local model profile
 
 The shipped catalog previously contained only the MLX pair. The first-run system
-button recorded setup.system without selecting a profile; the runner consequently
-kept the MLX default candidate. Add an explicit text-only apple-system-local profile
-and select it through the existing ModelManagement/ProfileStore path before recording
-setup success. No weights, download, fallback, recommendation or qualified-default
-claim is added. The pair's pinned files/default candidate remain unchanged.
+button recorded setup.system without selecting a profile, leaving the MLX default
+candidate. An explicit text-only `apple-system-local` profile now uses the existing
+ModelManagement/ProfileStore path before setup success. OS availability controls
+selectability. No model download, fallback or qualified-default claim is added.
 
-The actual adapter maps each OS availability prerequisite to profile selectability.
-The first-run system button and profile picker use that same catalog record. Duplicate
-system buttons are removed; other first-run/profile choices wait while the explicit
-system selection is being persisted. Missing catalog/failed selection leaves setup
-unanswered and reports the actual failure, rather than claiming a selected model.
+Each explicit profile, System or no-model choice advances a main-actor generation.
+Older installations may finish but cannot select or record setup after a newer
+choice. Already issued writes settle before the newest choice writes its result;
+older refresh responses cannot replace it. Missing catalog/failed selection leaves
+setup unanswered and reports the actual error. The skipped-model status does not
+assert that no weights exist, because an issued installation may still finish.
 
-Each explicit profile, system or no-model choice advances a main-actor generation.
-Older installations may finish but cannot select their profile or record setup after
-a newer choice. An already issued profile write is allowed to settle; the newest
-choice waits for it before writing and recording its own result. Older refresh
-responses cannot overwrite the current choice. Independent source review found and
-then confirmed the correction of the stale-install/profile-write race.
+Native Models selection/deletion acquires the shared preparation hold, stops every
+open Chat through its cached Core document control, awaits actual model-management
+completion, and releases its exact hold. Maps remain open. The hold grants no tool
+authority. The Models window explains that active replies stop on profile changes.
 
-Integration review also found that the Models controller previously changed only the
-ProfileStore, leaving an existing Chat's engine control admitted. Actual native profile
-selection and deletion now acquire the shared app preparation hold, Stop every open
-Chat through its cached document mirror, and wait for real model-management completion
-before releasing their exact hold. Maps remain open. The window explains that model
-changes stop active replies. This uses the existing core admission boundary; the UI
-hold grants no invocation authority.
+The actual controller, ModelManagement/ProfileStore, Runner and Engine binding are
+covered by native transition cases with an explicitly labelled SDK fake. Success
+and unknown-profile failure revoke the old binding, reject a later otherwise
+allowed opacity call, preserve the map and release the hold. The tests wait for
+actual provider entry rather than assuming an early streaming text fragment.
 
-Draft native tests extend the serialized Chat suite and use the actual Models
-controller, ModelManagement/ProfileStore, Runner and production Engine binding. An
-explicit SDK fake holds the old reply; both successful System selection and a real
-unknown-profile failure must revoke the minted binding, reject a later otherwise
-allowed opacity call, preserve the map and release the hold. They remain unexecuted
-until the integration build window. They do not claim an entered-Rust-apply hook or
-actual-model inference. The fixture backend keeps its document weak to avoid retaining
-the document/engine through a presentation cycle.
+## Validation
 
-Validation so far: offline catalog regeneration/check, Swift frontend parsing and
-diff checks pass. A lightweight Foundation/Observation Swift package compiled the
-actual `ModelManagerModel.swift` and its actual tests (only a testable import was
-added): all 21 tests passed with no warnings. Gated tests cover an older waiting
-installation followed by System or None, and an already issued older profile write
-followed by System. The local harness receipt records source/test SHA-256 values at
-`/private/tmp/bcarto-596-native-model-state/source-receipt.json`; its final log is
-`/tmp/bcarto-596-model-state-final.log`.
-The rerun after transition wording changes failed one old inactive-model deletion
-wording assertion; its log is `/tmp/bcarto-596-model-state-transition.log`. This draft
-initially recorded that rerun as passing before its exit status was inspected; that
-claim is corrected here. The assertion now reflects the actual preserved history and
-stopped reply behavior. The corrected rerun passed all 21 tests with exit 0; its log is
-`/tmp/bcarto-596-model-state-transition-corrected.log`. Controller/helper/native tests are
-separate pending checks, not part of the lightweight result.
+- Offline catalog regeneration/check, Swift parsing and diff guards passed.
+- The actual ModelManagerModel and actual tests compiled in the lightweight
+  Foundation/Observation harness: 21 tests passed. The final corrected log is
+  `/tmp/bcarto-596-model-state-neutral-skip-permitted.log`; source hashes are in
+  `/private/tmp/bcarto-596-native-model-state/source-receipt.json`.
+- Combined source `ebf15c1d1873eb049b6e63961461163a9a5ad60d` passed all 219 native
+  app tests in 32 suites (11.915 s), `xcodebuild` exit 0, in
+  `/tmp/bcarto-m3-preview-combined-xcode-4.log`. This includes the actual native
+  model transition cases and the final queued-Undo admission regression.
+- The preceding combined run passed all 425 CartoAgent tests. Subsequent changes
+  were native app code/tests and documentation; the final exact merge train still
+  gates both packages. Live Hub interruption remains an opt-in skipped test.
+- Engine tree `095d46a323c52f1c9dfb1c4dc8d53b9e565732ec` has GPU-required Rust
+  qualification. The consumed generated Swift SHA-256 is `82cf72bcda95f1ef19ad5733d88d9f28a6cd6cd35a70ba958655d05b2ddbf059`;
+  archive SHA-256 is `3a9caea0daf0431272cdbcab24d5562d6116395f588856bf14c0cfbc9b9d0e8f`.
 
-The skip-model status now describes continued map editing without asserting that
-no weights exist: a previously issued installation can still finish. The actual
-21-test lightweight suite passed again with exit 0 after this wording correction
-(`/tmp/bcarto-596-model-state-neutral-skip-permitted.log`). Its first sandboxed
-attempt could not write the Swift compiler cache and did not run tests; that log
-is retained at `/tmp/bcarto-596-model-state-neutral-skip.log`. The permitted rerun
-used normal Swift cache access. Full native validation remains pending.
+Earlier attempts are retained: Xcode1 failed on an incorrect test API name;
+Xcode2 had six issues in four Chat fixtures/timing assumptions while all 425
+CartoAgent tests passed. Corrected native runs passed 218 then 219 tests. The
+lightweight transition rerun initially failed one outdated wording assertion and
+was corrected before its successful final run. None is recorded as a passing gate.
 
-Additional tests cover real catalog/profile persistence without installing weights
-and the actual native catalog/availability mapping, but their full CartoAgent/native
-execution remains pending. Full actual bindings/Swift/Xcode/local CI and running-app
-model selection remain pending. The lightweight backend tests do not establish
-actual-model inference or M3 preview acceptance.
+## Real local-model app session
 
-Native steps after integration: launch Better Cartography with its existing identity;
-open Better Cartography > Models; select Apple's on-device model in Profile (or the
-first-run choice if shown). Verify it is selected and needs no MLX installation. Open
-an owned map's Chat, send a read-only request, then a simple stroke edit; record actual
-SDK/model/build/hardware and verify the visible engine result, Undo and Save/reopen.
-If the OS model is unavailable, its prerequisite remains visible and the runner must
-refuse; explicitly select a verified local MLX profile instead. No automatic switch.
+[Machine-readable session](596-preview-real-model-session.json) indexes 18 actual
+FoundationModels-started runs, a separate pre-inference Stop, exact build hashes,
+profile, OS model assets, project snapshots, operation keys and stored outcomes.
+The owned models/conversations QA stores contain no fake profile or provider. The
+app identity remains Better Cartography / `com.bettercartography.app`. This Mac is
+an Apple M3 Max with 64 GiB, macOS 27.0.1 (26A434).
 
-Formal hardware/model/corpus qualification remains M3.1 #509/#511. Actual 16 GB
-qualification is unmet. This change is required by M3 preview #670; it does not change
-the name Better Cartography or bundle com.bettercartography.app.
+The first request without a chosen profile refused before inference. Choosing
+Apple's on-device profile in the actual Models picker persisted `profile.json`.
+The real model then listed layers, set river stroke to #1d4ed8/2 pt, changed lake
+opacity, renamed a layer, fitted the view and hid/showed a layer. These have actual
+Core outcomes/revisions, distinct from generated explanations.
+
+Manual lake opacity 0.8 interleaved with an Agent opacity 0.6 edit; canvas Undo
+reversed manual 0.8→0.6 then Agent 0.6→1, and Redo restored 0.6→0.8. Actual Save,
+quit/relaunch and reopen retained the map and conversation. Another manual edit
+while a new request was preparing committed revision 5; that run inspected the
+current revision 5. This GUI observation is separate from deterministic Core
+publication/admission tests; it does not claim a GUI hook inside Rust preparation.
+
+Actual provider run `7f4baea5-37b2-47c9-9dc9-f70eb09be07f` was stopped after three
+inspection results: stored state cancelled, revision 12→12, and no late edit. A
+separate immediate Stop retired the request before inference. Fresh subsequent
+requests hid/showed the layer at revisions 13/14. Terrain hillshading was reported
+unavailable with no mutation. The invalid 200% opacity proposal produced the real
+`/opacity: 2 is greater than the maximum of 1` error, retained revision 5 and a
+failed run; the next valid 50% request succeeded at revision 6.
+
+Map B kept its original style/identity while A changed. A later B rename/opacity
+edit left A unchanged. Save As made copy `c46f505f-41ae-4d1e-9b48-5b48eba98b61`,
+parent A, revision 15, cleared old Chat authority, and placed a fresh inspection
+only in the copy's store. The rendered copy header was correct; stale/truncated
+CUA accessibility text was checked against screenshots and package/SQLite data
+before concluding a defect. No speculative header patch was made.
+
+An owned terrain package was inspected by the actual local model while manual
+pan/scroll committed revisions 16/17. Fit committed revision 18. The rendered
+inspector showed final relief rendering; closing that terrain window returned to
+a responsive vector document. This is a scheduling coexistence/close smoke, not
+a new terrain Final-completion, latency, stress or hardware qualification.
+
+M3.1 [#682](https://github.com/johnymontana/better-cartography/issues/682) retains
+observed semantic quality limits: one long explanation request ended with a
+model-authored task paraphrase in finish and no substantive answer; a compound
+list-and-rename request only listed, while a direct follow-up rename succeeded.
+The underlying outcomes remain visible. Use direct requests for the preview.
+Full Agent, MLX/default/corpus/vision/stress qualification remain in M3.1;
+actual 16 GiB qualification is **UNMET** (#509/#511).
+
+## User check
+
+Open Better Cartography, choose Models → Apple's on-device model if available,
+open an owned map, and open its Chat toolbar button. Try “List the layers”, then
+“Set [exact layer name] opacity to 60 percent” or a simple fill/stroke change.
+Compare the Engine result with the canvas. Click the canvas before document
+Undo/Redo; a focused text editor uses normal text Undo. Save/reopen from File.
+Use Stop during a request, then send a fresh direct request. Unavailable OS model
+prerequisites remain visible; there is no automatic provider switch.
