@@ -297,6 +297,11 @@ pub struct History {
 }
 
 impl History {
+    /// Retain only native caller-group exclusion across a host document
+    /// replacement. Receipt queues and Undo identities remain this History's.
+    pub fn inherit_native_ordering(&mut self, previous: &NativeHistoryControl) {
+        self.native_history = self.native_history.with_ordering_of(previous);
+    }
     pub fn native_history_control(&self) -> NativeHistoryControl {
         self.native_history.clone()
     }

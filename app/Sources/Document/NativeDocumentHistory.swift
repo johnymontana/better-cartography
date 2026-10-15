@@ -70,16 +70,34 @@ final class NativeDocumentHistory: NativeHistoryObserver, @unchecked Sendable {
         }
     }
 
+    nonisolated func didRead() {
+        guard let document else { return }
+        let current = document.engine.documentLifecycleControl()
+        lock.withLock {
+            control = current
+            pending.removeAll()
+            transitions.removeAll()
+            registered.removeAll()
+            lastSequence = 0
+        }
+        Task { @MainActor [weak document] in
+            guard let document, !current.isClosed(),
+                  current.incarnationId() == document.engine.documentLifecycleControl().incarnationId() else { return }
+            document.nativeHistoryDidReplace()
+        }
+    }
+
     @MainActor func consume(manualActionName: String? = nil, changesSchema: Bool = false) {
         guard let document else { return }
         let current = document.engine.documentLifecycleControl()
-        let batch = lock.withLock { () -> [NativeHistoryReceipt] in
+        let (source, batch) = lock.withLock { () -> (DocumentLifecycleControl?, [NativeHistoryReceipt]) in
             let batch = pending
             pending.removeAll(keepingCapacity: true)
-            return batch
+            return (control, batch)
         }
+        guard let source, source.sharesHistoryWith(other: current), !current.isClosed() else { return }
         for receipt in batch {
-            guard !current.isClosed(), lock.withLock({ control?.sharesHistoryWith(other: current) == true }) else { continue }
+            guard !current.isClosed() else { continue }
             if receipt.stackChange == .added, let step = receipt.stepId {
                 let fresh = lock.withLock { registered.insert(step).inserted }
                 if fresh {
@@ -92,6 +110,7 @@ final class NativeDocumentHistory: NativeHistoryObserver, @unchecked Sendable {
             }
             // Undo/Redo are registered by the actual native callback. A failed
             // traversal adds no replacement native Undo unit.
+            document.nativeHistoryDidReconcile(receipt)
             if receipt.integrityFailure { document.nativeHistoryIntegrityFailed(receipt) }
         }
         if !batch.isEmpty { document.refreshAfterNativeHistory() }
@@ -130,4 +149,18 @@ final class NativeDocumentUndoManager: UndoManager {
         ownsAgentGroup = false
     }
     func closeAdmissions() { groupAdmission?.finish(); groupAdmission = nil }
+}
+
+@MainActor
+final class NativeHistoryUndoTarget: NSObject {
+    weak var document: MapDocument?
+    let step: String
+    let actionName: String
+    let changesSchema: Bool
+    init(document: MapDocument, step: String, actionName: String, changesSchema: Bool) {
+        self.document = document; self.step = step; self.actionName = actionName; self.changesSchema = changesSchema
+    }
+    func invoke(undo: Bool) {
+        document?.traverseNativeHistory(step, actionName: actionName, changesSchema: changesSchema, undo: undo)
+    }
 }

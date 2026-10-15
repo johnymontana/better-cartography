@@ -51,7 +51,6 @@ impl Drop for PreparedNativeReceipt {
 struct State {
     incarnation: uuid::Uuid,
     sequence: u64,
-    native_edits: std::collections::BTreeSet<uuid::Uuid>,
     receipts: Option<Arc<PreparedNativeReceipt>>,
 }
 
@@ -60,7 +59,6 @@ impl Default for State {
         Self {
             incarnation: uuid::Uuid::new_v4(),
             sequence: 0,
-            native_edits: Default::default(),
             receipts: None,
         }
     }
@@ -69,24 +67,36 @@ impl Default for State {
 /// Cached host-only publication mirror. It carries no engine/session lock or
 /// serialized model authority. Each History owns a separate mirror.
 #[derive(Debug, Default, Clone)]
-pub struct NativeHistoryControl(Arc<Mutex<State>>);
+pub struct NativeHistoryControl {
+    queue: Arc<Mutex<State>>,
+    edits: Arc<Mutex<std::collections::BTreeSet<uuid::Uuid>>>,
+}
 
-pub(super) struct NativePublication<'a>(MutexGuard<'a, State>);
+pub(super) struct NativePublication<'a> {
+    state: MutexGuard<'a, State>,
+    _edits: MutexGuard<'a, std::collections::BTreeSet<uuid::Uuid>>,
+}
 
 impl NativeHistoryControl {
+    pub(super) fn with_ordering_of(&self, other: &Self) -> Self {
+        Self {
+            queue: self.queue.clone(),
+            edits: other.edits.clone(),
+        }
+    }
     pub fn same_history(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.queue, &other.queue)
     }
     pub fn publication_sequence(&self, incarnation: uuid::Uuid) -> Option<u64> {
         let state = self
-            .0
+            .queue
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         (state.incarnation == incarnation).then_some(state.sequence)
     }
     pub fn set_incarnation(&self, incarnation: uuid::Uuid) {
         let mut state = self
-            .0
+            .queue
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.incarnation != incarnation {
@@ -100,7 +110,7 @@ impl NativeHistoryControl {
     pub fn take_receipts(&self, incarnation: uuid::Uuid) -> Vec<NativeHistoryReceipt> {
         let detached = {
             let state = self
-                .0
+                .queue
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.incarnation != incarnation {
@@ -119,21 +129,25 @@ impl NativeHistoryControl {
     ) -> Result<NativeEditLease, CommandError> {
         let scope = uuid::Uuid::new_v4();
         let prior = {
-            let mut state = self
-                .0
+            let mut edits = self
+                .edits
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = self
+                .queue
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.incarnation != incarnation {
                 return Err(CommandError::NativeDocumentReplaced);
             }
-            if state.native_edits.len() >= 64 {
+            if edits.len() >= 64 {
                 return Err(CommandError::Other("Too many native edit scopes".into()));
             }
-            state.native_edits.insert(scope);
+            edits.insert(scope);
             state.receipts.clone()
         };
         Ok(NativeEditLease {
-            control: self.clone(),
+            edits: self.edits.clone(),
             scope,
             prior: Mutex::new(prior),
             active: true,
@@ -157,7 +171,7 @@ impl NativeHistoryControl {
     pub fn acknowledge(&self, incarnation: uuid::Uuid, sequence: u64) {
         let displaced = {
             let mut state = self
-                .0
+                .queue
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.incarnation != incarnation {
@@ -199,19 +213,36 @@ impl NativeHistoryControl {
         &self,
         origin: HistoryOrigin,
     ) -> Result<NativePublication<'_>, CommandError> {
-        let state = self.0.lock().map_err(|_| CommandError::NativeEditActive)?;
-        if origin == HistoryOrigin::Agent && !state.native_edits.is_empty() {
+        let edits = self
+            .edits
+            .lock()
+            .map_err(|_| CommandError::NativeEditActive)?;
+        if origin == HistoryOrigin::Agent && !edits.is_empty() {
             return Err(CommandError::NativeEditActive);
         }
-        Ok(NativePublication(state))
+        let state = self
+            .queue
+            .lock()
+            .map_err(|_| CommandError::NativeEditActive)?;
+        Ok(NativePublication {
+            state,
+            _edits: edits,
+        })
     }
 
     pub(super) fn integrity_publication(&self) -> NativePublication<'_> {
-        NativePublication(
-            self.0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
+        let edits = self
+            .edits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = self
+            .queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        NativePublication {
+            state,
+            _edits: edits,
+        }
     }
 }
 
@@ -221,13 +252,13 @@ impl NativePublication<'_> {
         document_id: DocumentId,
         mut node: Arc<PreparedNativeReceipt>,
     ) {
-        self.0.sequence = self.0.sequence.saturating_add(1);
+        self.state.sequence = self.state.sequence.saturating_add(1);
         let prepared = Arc::get_mut(&mut node).expect("unpublished receipt has one owner");
         prepared.receipt.document_id = document_id;
-        prepared.receipt.incarnation = self.0.incarnation;
-        prepared.receipt.sequence = self.0.sequence;
-        prepared.next = self.0.receipts.take();
-        self.0.receipts = Some(node);
+        prepared.receipt.incarnation = self.state.incarnation;
+        prepared.receipt.sequence = self.state.sequence;
+        prepared.next = self.state.receipts.take();
+        self.state.receipts = Some(node);
     }
 }
 
@@ -235,7 +266,7 @@ impl NativePublication<'_> {
 /// registration/group closure; neither Stop nor model JSON can mint this lease.
 #[derive(Debug)]
 pub struct NativeEditLease {
-    control: NativeHistoryControl,
+    edits: Arc<Mutex<std::collections::BTreeSet<uuid::Uuid>>>,
     scope: uuid::Uuid,
     prior: Mutex<Option<Arc<PreparedNativeReceipt>>>,
     active: bool,
@@ -255,12 +286,11 @@ impl NativeEditLease {
 impl Drop for NativeEditLease {
     fn drop(&mut self) {
         if self.active {
-            let mut state = self
-                .control
-                .0
+            let mut edits = self
+                .edits
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.native_edits.remove(&self.scope);
+            edits.remove(&self.scope);
             self.active = false;
         }
     }
@@ -355,6 +385,38 @@ mod tests {
             .unwrap();
         assert_eq!(project.revision, 1);
         assert_eq!(control.take_receipts(incarnation).len(), 1);
+    }
+
+    #[test]
+    fn a_fresh_history_inherits_only_the_old_native_ordering_gate() {
+        let (old_history, old_control, old_incarnation) = fixture();
+        let group = old_control.begin_native_edit(old_incarnation).unwrap();
+        let mut fresh = History::new();
+        fresh.inherit_native_ordering(&old_history.native_history_control());
+        let current = fresh.native_history_control();
+        let incarnation = uuid::Uuid::new_v4();
+        current.set_incarnation(incarnation);
+        assert!(!current.same_history(&old_control));
+        let mut project = Project::new("New document");
+        fresh.set_origin(HistoryOrigin::Agent);
+        assert!(matches!(
+            fresh.execute(
+                &mut project,
+                Box::new(SetCrs::new(Crs::Epsg { code: 4326 }))
+            ),
+            Err(CommandError::NativeEditActive)
+        ));
+        assert_eq!(project.revision, 0);
+        assert!(current.take_receipts(incarnation).is_empty());
+        drop(group);
+        fresh
+            .execute(
+                &mut project,
+                Box::new(SetCrs::new(Crs::Epsg { code: 4326 })),
+            )
+            .unwrap();
+        assert_eq!(current.take_receipts(incarnation).len(), 1);
+        assert!(old_control.take_receipts(old_incarnation).is_empty());
     }
 
     #[test]

@@ -17,8 +17,12 @@ extension UTType {
 /// engine works on a copy in a per-document temporary directory and exports
 /// it into the package on every save (ADR 0003).
 final class MapDocument: DraftAwareDocument {
-    let engine = Engine()
+    let engine: Engine
     nonisolated private let nativeHistory = NativeDocumentHistory()
+    @MainActor private var nativeUndoTargets: [String: NativeHistoryUndoTarget] = [:]
+    @MainActor private var nativeRedoSteps: Set<String> = []
+    @MainActor private var nativeRefreshTask: Task<Void, Never>?
+    @MainActor private var nativeRefreshGeneration: UInt64 = 0
     @MainActor private lazy var nativeUndoManager: NativeDocumentUndoManager = {
         let manager = NativeDocumentUndoManager()
         manager.document = self
@@ -66,6 +70,9 @@ final class MapDocument: DraftAwareDocument {
     // on its opening queue. An implicit Swift initializer acquires MainActor
     // isolation and traps there, even when read(from:) is nonisolated.
     nonisolated override init() {
+        let documentEngine = Engine()
+        engine = documentEngine
+        conversationSession = DocumentConversationSession(service: .app, jobs: EngineJobOutcomeSource(engine: documentEngine))
         // macOS 27's SDK annotates NSDocument's class MainActor but documents
         // this initializer on the concurrent opening queue (NSDocument.h).
         // Keep this audited boundary nonisolated despite its SDK warning.
@@ -140,6 +147,7 @@ final class MapDocument: DraftAwareDocument {
         conversationSession.documentOpened(documentID: engine.documentId(), revision: engine.revision(),
                                            packagePath: url.path)
         documentModelDidRead()
+        nativeHistory.didRead()
     }
 
     private nonisolated let nativeSaveOwnership = NativeDocumentSaveOwnership()
@@ -313,17 +321,17 @@ final class MapDocument: DraftAwareDocument {
     }
 
     func registerNativeHistoryStep(_ step: String, actionName: String, changesSchema: Bool, agent: Bool) {
+        let target = NativeHistoryUndoTarget(document: self, step: step, actionName: actionName, changesSchema: changesSchema)
+        nativeUndoTargets[step] = target
         let register = {
             self.registerDocumentUndo(actionName: actionName) { manager in
-                manager.registerUndo(withTarget: self) { doc in
-                    doc.traverseNativeHistory(step, actionName: actionName, changesSchema: changesSchema, undo: true)
-                }
+                manager.registerUndo(withTarget: target) { target in target.invoke(undo: true) }
             }
         }
         if agent { nativeUndoManager.registerAgentUnit(register) } else { register() }
     }
 
-    private func traverseNativeHistory(_ step: String, actionName: String, changesSchema: Bool, undo: Bool) {
+    func traverseNativeHistory(_ step: String, actionName: String, changesSchema: Bool, undo: Bool) {
         do {
             let admission = try beginNativeEngineEdit()
             defer { admission.finish() }
@@ -331,9 +339,9 @@ final class MapDocument: DraftAwareDocument {
             let result = undo ? try engine.undoNativeStep(admission: admission, stepId: step)
                               : try engine.redoNativeStep(admission: admission, stepId: step)
             guard result != nil else { return }
-            registerDocumentUndo(actionName: actionName) { manager in
-                manager.registerUndo(withTarget: self) { doc in
-                    doc.traverseNativeHistory(step, actionName: actionName, changesSchema: changesSchema, undo: !undo)
+            if let target = nativeUndoTargets[step] {
+                registerDocumentUndo(actionName: actionName) { manager in
+                    manager.registerUndo(withTarget: target) { target in target.invoke(undo: !undo) }
                 }
             }
             if changesSchema { state.schemas.reset() }
@@ -343,24 +351,60 @@ final class MapDocument: DraftAwareDocument {
         }
     }
 
+    func nativeHistoryDidReconcile(_ receipt: NativeHistoryReceipt) {
+        if receipt.document.contains(.tree) || receipt.layers.contains(where: { $0.facets.contains(.data) }) { state.schemas.reset() }
+        switch receipt.stackChange {
+        case .added:
+            for step in nativeRedoSteps {
+                if let target = nativeUndoTargets.removeValue(forKey: step) { undoManager?.removeAllActions(withTarget: target) }
+            }
+            nativeRedoSteps.removeAll()
+        case .undone:
+            if let step = receipt.stepId { nativeRedoSteps.insert(step) }
+        case .redone:
+            if let step = receipt.stepId { nativeRedoSteps.remove(step) }
+        case .removedUndo, .removedRedo:
+            if let step = receipt.stepId, let target = nativeUndoTargets.removeValue(forKey: step) { undoManager?.removeAllActions(withTarget: target) }
+        case .unchanged: break
+        }
+    }
+
+    func nativeHistoryDidReplace() {
+        for target in nativeUndoTargets.values { undoManager?.removeAllActions(withTarget: target) }
+        nativeUndoTargets.removeAll()
+        nativeRedoSteps.removeAll()
+        state.schemas.reset()
+        refreshAfterNativeHistory()
+    }
+
     func nativeHistoryIntegrityFailed(_ receipt: NativeHistoryReceipt) {
-        // Core reports the actual removed stack entry and changed model; no new
-        // native Undo unit is invented for a failed compensation/traversal.
-        undoManager?.removeAllActions(withTarget: self)
+        // A failed traversal removes its exact native target; older valid Undo
+        // steps stay intact. Core also clears Redo on an integrity failure.
+        for step in nativeRedoSteps {
+            if let target = nativeUndoTargets.removeValue(forKey: step) { undoManager?.removeAllActions(withTarget: target) }
+        }
+        nativeRedoSteps.removeAll()
         state.schemas.reset()
     }
 
     func refreshAfterNativeHistory() {
-        let engine = engine
-        let current = engine.documentLifecycleControl()
-        let size = state.canvasSize
-        Task { [weak self] in
-            let snapshot = await Task.detached(priority: .userInitiated) {
-                DocumentStateSnapshot.capture(engine: engine, size: size)
-            }.value
-            guard let self, let snapshot, !current.isClosed(),
-                  current.incarnationId() == self.engine.documentLifecycleControl().incarnationId() else { return }
-            self.state.apply(snapshot)
+        nativeRefreshGeneration &+= 1
+        guard nativeRefreshTask == nil else { return }
+        nativeRefreshTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.nativeRefreshTask = nil }
+            repeat {
+                let generation = self.nativeRefreshGeneration
+                let engine = self.engine
+                let current = engine.documentLifecycleControl()
+                let size = self.state.canvasSize
+                let snapshot = await Task.detached(priority: .userInitiated) {
+                    DocumentStateSnapshot.capture(engine: engine, size: size)
+                }.value
+                guard !current.isClosed(), current.incarnationId() == engine.documentLifecycleControl().incarnationId() else { return }
+                if let snapshot { self.state.apply(snapshot) }
+                if self.nativeRefreshGeneration == generation { return }
+            } while !Task.isCancelled
         }
     }
 
@@ -405,7 +449,7 @@ final class MapDocument: DraftAwareDocument {
     /// ask it for the store before reading approvals or run states (reconciliation
     /// happens on that first call). `read(from:)` records the revision the map was
     /// opened at, which reconciliation compares effects with.
-    nonisolated let conversationSession = DocumentConversationSession(service: .app, jobs: NoJobOutcomes())
+    nonisolated let conversationSession: DocumentConversationSession
 
     /// Map › Conversation History…: the map's local conversation records, with
     /// delete, export, diagnostics, retention and import-from-original (#324).

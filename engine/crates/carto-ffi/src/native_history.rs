@@ -211,3 +211,237 @@ impl Engine {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Barrier, Weak};
+
+    struct GatedObserver {
+        engine: Weak<Engine>,
+        entered: Arc<Barrier>,
+        release: Arc<Barrier>,
+        receipts: Mutex<Vec<NativeHistoryReceipt>>,
+    }
+    impl NativeHistoryObserver for GatedObserver {
+        fn history_available(&self, control: Arc<DocumentLifecycleControl>) {
+            let receipts = control.take_history_receipts();
+            if self.receipts.lock().unwrap().is_empty() {
+                self.entered.wait();
+                self.release.wait();
+            }
+            let _ = self.engine.upgrade().unwrap().revision();
+            if let Some(last) = receipts.last() {
+                control.acknowledge_history_receipts(last.sequence);
+            }
+            self.receipts.lock().unwrap().extend(receipts);
+        }
+    }
+
+    #[test]
+    fn native_barrier_can_adopt_a_prefix_while_observer_delivery_is_paused() {
+        let engine = Engine::new();
+        let entered = Arc::new(Barrier::new(2));
+        let release = Arc::new(Barrier::new(2));
+        let observer = Arc::new(GatedObserver {
+            engine: Arc::downgrade(&engine),
+            entered: entered.clone(),
+            release: release.clone(),
+            receipts: Default::default(),
+        });
+        engine.set_native_history_observer(Some(observer.clone()));
+        let worker = {
+            let engine = engine.clone();
+            std::thread::spawn(move || engine.set_crs("EPSG:4326".into()).unwrap())
+        };
+        entered.wait();
+        let current = engine.document_lifecycle_control();
+        let admission = current.begin_native_edit().unwrap();
+        let prior = admission.take_prior_receipts();
+        assert_eq!(
+            prior.len(),
+            1,
+            "observer decode cannot steal the earlier native Undo step"
+        );
+        assert_eq!(prior[0].stack_change, NativeHistoryStackChange::Added);
+        let step = prior[0].step_id.clone().unwrap();
+        assert_eq!(engine.revision(), 1);
+        current.acknowledge_history_receipts(prior[0].sequence);
+        engine.set_crs("EPSG:32612".into()).unwrap();
+        assert_eq!(current.take_history_receipts().len(), 1);
+        release.wait();
+        assert!(worker.join().unwrap());
+        admission.finish();
+        assert!(
+            observer
+                .receipts
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|receipt| receipt.step_id.as_ref() == Some(&step))
+        );
+    }
+
+    #[test]
+    fn native_close_rejects_an_entered_mutation_before_revision_or_undo_publication() {
+        let engine = Engine::new();
+        let current = engine.document_lifecycle_control();
+        let admission = current.begin_native_edit().unwrap();
+        let entered = Arc::new(Barrier::new(2));
+        let release = Arc::new(Barrier::new(2));
+        let worker = {
+            let engine = engine.clone();
+            let entered = entered.clone();
+            let release = release.clone();
+            std::thread::spawn(move || {
+                engine.with_native_edit(&admission, |session| {
+                    entered.wait();
+                    release.wait();
+                    session.set_crs("EPSG:4326")
+                })
+            })
+        };
+        entered.wait();
+        current.invalidate();
+        release.wait();
+        assert!(worker.join().unwrap().is_err());
+        assert_eq!(engine.revision(), 0);
+        assert_eq!(engine.crs(), "EPSG:3857");
+        assert!(!engine.can_undo());
+        assert!(current.take_history_receipts().is_empty());
+    }
+
+    #[test]
+    fn prepared_raster_native_binding_preserves_ticket_on_replacement_and_allows_same_epoch_edits()
+    {
+        let engine = Engine::new();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("rgb.tif");
+        carto_data::raster::test_rasters::write_rgb(&path);
+        let original = engine
+            .document_lifecycle_control()
+            .begin_native_edit()
+            .unwrap();
+        let prepared = engine
+            .prepare_raster_import(path.to_string_lossy().into())
+            .unwrap();
+        let saved = engine.project_json().unwrap();
+        engine.load_project_json(saved).unwrap();
+        let before = engine.revision();
+        assert!(
+            engine
+                .import_prepared_raster_native(original.clone(), prepared.clone(), None)
+                .is_err()
+        );
+        assert_eq!(engine.revision(), before);
+        assert!(engine.list_layers().is_empty());
+        original.finish();
+        let current = engine
+            .document_lifecycle_control()
+            .begin_native_edit()
+            .unwrap();
+        engine.set_crs("EPSG:4326".into()).unwrap();
+        let layer = engine
+            .import_prepared_raster_native(current.clone(), prepared, Some("Native RGB".into()))
+            .unwrap();
+        assert_eq!(layer.name, "Native RGB");
+        assert_eq!(engine.list_layers().len(), 1);
+        assert!(engine.can_undo());
+        current.finish();
+    }
+
+    #[test]
+    fn actual_replacement_keeps_only_native_group_ordering_until_exact_finish() {
+        let engine = Engine::new();
+        let old = engine.document_lifecycle_control();
+        let group = old.begin_native_edit().unwrap();
+        let json = engine.project_json().unwrap();
+        engine.load_project_json(json).unwrap();
+        let current = engine.document_lifecycle_control();
+        assert!(!old.shares_history_with(current.clone()));
+        assert!(old.is_closed());
+        let before = engine.revision();
+        let control = engine.begin_agent_run(engine.document_id()).unwrap();
+        let invoke = |key: &str| {
+            engine
+                .invoke_agent_controlled(
+                    control.clone(),
+                    "projection.crs.set".into(),
+                    r#"{"crs":"EPSG:4326"}"#.into(),
+                    Some(before),
+                    Some(key.into()),
+                )
+                .unwrap()
+        };
+        let refused: serde_json::Value =
+            serde_json::from_str(&invoke("open-caller-group")).unwrap();
+        assert_eq!(refused["outcome"], "failed");
+        assert_eq!(engine.revision(), before);
+        assert!(!engine.can_undo());
+        assert!(
+            engine
+                .with_native_edit(&group, |s| s.set_crs("EPSG:4326"))
+                .is_err()
+        );
+        group.finish();
+        let committed: serde_json::Value =
+            serde_json::from_str(&invoke("closed-caller-group")).unwrap();
+        assert_eq!(committed["outcome"], "success");
+        assert_eq!(engine.revision(), before + 1);
+        assert!(engine.can_undo());
+    }
+
+    #[test]
+    fn native_target_rejects_same_uuid_replacement_and_wrong_stack_step() {
+        let engine = Engine::new();
+        let old = engine.document_lifecycle_control();
+        let admission = old.begin_native_edit().unwrap();
+        let json = engine.project_json().unwrap();
+        engine.load_project_json(json).unwrap();
+        assert_eq!(engine.document_id(), old.document_id());
+        let before = engine.revision();
+        assert!(
+            engine
+                .with_native_edit(&admission, |s| s.set_crs("EPSG:4326"))
+                .is_err()
+        );
+        assert_eq!(engine.revision(), before);
+        assert_eq!(engine.crs(), "EPSG:3857");
+        let current = engine.document_lifecycle_control();
+        let current_admission = current.begin_native_edit().unwrap();
+        engine
+            .with_native_edit(&current_admission, |s| s.set_crs("EPSG:4326"))
+            .unwrap();
+        let first = current
+            .take_history_receipts()
+            .last()
+            .unwrap()
+            .step_id
+            .clone()
+            .unwrap();
+        engine
+            .with_native_edit(&current_admission, |s| s.set_crs("EPSG:32612"))
+            .unwrap();
+        let second = current
+            .take_history_receipts()
+            .last()
+            .unwrap()
+            .step_id
+            .clone()
+            .unwrap();
+        let before = engine.revision();
+        assert!(
+            engine
+                .undo_native_step(current_admission.clone(), first)
+                .is_err()
+        );
+        assert_eq!(engine.revision(), before);
+        assert!(
+            engine
+                .undo_native_step(current_admission, second)
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(engine.crs(), "EPSG:4326");
+    }
+}

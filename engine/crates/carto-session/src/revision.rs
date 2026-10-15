@@ -277,7 +277,11 @@ impl Session {
         }
         let base = self.project.revision.max(revision);
         self.project.revision = base;
+        let previous_ordering = self.history.native_history_control();
+        let origin = self.change_origin();
         self.history = carto_core::command::History::new_at(base + 1);
+        self.history.inherit_native_ordering(&previous_ordering);
+        self.set_change_origin(origin);
         self.history.note_external_change(
             &mut self.project,
             "Replace document",

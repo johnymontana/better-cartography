@@ -1671,6 +1671,9 @@ impl Session {
         let journal_root = self.job_journal_root.clone();
         replacement.set_change_origin(self.change_origin());
         replacement.continue_revision(self.document_id(), self.revision());
+        replacement
+            .history
+            .inherit_native_ordering(&self.history.native_history_control());
         #[cfg(test)]
         if let Some(gate) = self.native_replacement_before_publication.take() {
             gate.wait();
@@ -1862,6 +1865,7 @@ impl Session {
                 carto_core::command::ChangeSet::whole_document(),
             );
         }
+        history.inherit_native_ordering(&self.history.native_history_control());
         let next_epoch = std::sync::Arc::new(agent_control::AgentEpoch::default());
         let publication = epoch.publication();
         if epoch.is_invalidated() {
