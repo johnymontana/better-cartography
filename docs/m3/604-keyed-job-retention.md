@@ -1,5 +1,17 @@
 # #604 — bounded keyed job retention
 
+## Combined development check — 2026-10-15
+
+[The preserved combined record](604-combined-development01.json) captures the exact
+604 → 683 → 605 → 602 → 611 composition, both attempts and verified step-log hashes.
+Formatting, strict workspace/all-target Clippy, canonical schemas and GPU/terrain-required
+`cargo test --workspace` passed: **2,026 passed, six existing test ignores and two
+ignored doctests**. The first attempt stopped at the old adapter-owner allowlist;
+the reviewed test-only correction recognizes the retained #629 native adapter owner.
+This is a historical development result. Later source changes, including the separate
+#605 Swift numeric-carrier correction, require their own checks. Full exact-current-main
+CI and app/native/model/hardware acceptance remain separate gates.
+
 Source-only checkpoint, 2026-10-15. Base: `309747ffff55a3fb44821b1ade03ee5d45ea2989`.
 Branch: `codex/604-keyed-job-retention`.
 
