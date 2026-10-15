@@ -39,9 +39,12 @@ impl Drop for PreparedNativeReceipt {
         // that ownership iteratively, never recursively through a long chain.
         let mut next = self.next.take();
         while let Some(node) = next {
-            match Arc::try_unwrap(node) {
-                Ok(mut node) => next = node.next.take(),
-                Err(_) => break,
+            // into_inner consumes a failed shared owner without dropping an
+            // Err(Arc). A concurrent reader releasing its last owner therefore
+            // cannot make that failed attempt recurse into the next node.
+            match Arc::into_inner(node) {
+                Some(mut node) => next = node.next.take(),
+                None => break,
             }
         }
     }
@@ -385,6 +388,53 @@ mod tests {
             .unwrap();
         assert_eq!(project.revision, 1);
         assert_eq!(control.take_receipts(incarnation).len(), 1);
+    }
+
+    #[test]
+    fn concurrent_queue_acknowledgement_and_snapshot_decode_release_a_long_chain_on_small_stack() {
+        let (mut history, control, incarnation) = fixture();
+        let mut project = Project::new("Long suspended native history");
+        for index in 0..20_000 {
+            history
+                .execute(
+                    &mut project,
+                    Box::new(SetCrs::new(Crs::Epsg {
+                        code: if index % 2 == 0 { 4326 } else { 3857 },
+                    })),
+                )
+                .unwrap();
+        }
+        let snapshot = control.queue.lock().unwrap().receipts.clone();
+        let head = Arc::downgrade(snapshot.as_ref().unwrap());
+        let mut tail = snapshot.as_ref().unwrap().clone();
+        while let Some(next) = &tail.next {
+            tail = next.clone();
+        }
+        let tail_owner = Arc::downgrade(&tail);
+        drop(tail);
+        let start = Arc::new(Barrier::new(2));
+        let reader = {
+            let start = start.clone();
+            std::thread::Builder::new()
+                .name("native-receipt-small-stack".into())
+                .stack_size(64 * 1024)
+                .spawn(move || {
+                    start.wait();
+                    NativeHistoryControl::decode(snapshot)
+                })
+                .unwrap()
+        };
+        start.wait();
+        // These real queue owners can be the last owner at each successive
+        // node while the other thread advances its independently held snapshot.
+        control.acknowledge(incarnation, project.revision);
+        let decoded = reader.join().unwrap();
+        assert_eq!(decoded.len(), 20_000);
+        assert_eq!(decoded.first().unwrap().sequence, 1);
+        assert_eq!(decoded.last().unwrap().sequence, 20_000);
+        assert!(head.upgrade().is_none());
+        assert!(tail_owner.upgrade().is_none());
+        assert!(control.take_receipts(incarnation).is_empty());
     }
 
     #[test]
