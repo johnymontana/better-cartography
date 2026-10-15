@@ -61,6 +61,9 @@ struct AgentChatPanel: View {
             if let unavailable = model.unavailable {
                 Label(unavailable, systemImage: "exclamationmark.triangle").font(.callout).textSelection(.enabled)
             }
+            if let preparationHold = model.preparationHoldMessage {
+                Text(preparationHold).font(.callout).foregroundStyle(.secondary)
+            }
             if !model.recoveryRuns.isEmpty && !model.busy {
                 VStack(alignment: .leading) {
                     Text("Interrupted runs do not restart automatically. Inspect History and the map before resuming.").font(.caption)

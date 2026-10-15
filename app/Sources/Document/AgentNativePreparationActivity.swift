@@ -8,6 +8,7 @@ import Observation
 @MainActor @Observable
 final class AgentNativePreparationActivity {
     static let shared = AgentNativePreparationActivity()
+    static let holdMessage = "Wait for the Models or History action to finish before starting a new run."
     private var imports: [String: Set<UUID>] = [:]
     private var modelTransitions: Set<UUID> = []
 

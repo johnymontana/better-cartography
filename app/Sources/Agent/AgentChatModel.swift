@@ -83,6 +83,9 @@ final class AgentChatModel {
     }
     var documentName: String { backend.documentName }
     var documentID: String { boundDocumentID }
+    var preparationHoldMessage: String? {
+        backend.nativePreparationInFlight ? AgentNativePreparationActivity.holdMessage : nil
+    }
     var capabilityScopeText: String {
         retainedConstraints ? "Interactive preview · inspection only" : "Interactive preview · layer appearance and view edits"
     }

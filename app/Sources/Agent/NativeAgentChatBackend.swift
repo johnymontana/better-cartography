@@ -99,7 +99,7 @@ final class NativeAgentChatBackend: AgentChatBackend {
 
     private static func nativePreparationError() -> NSError {
         NSError(domain: "BetterCartography.History", code: 1, userInfo: [NSLocalizedDescriptionKey:
-            "Models or conversation history are changing. Wait for this action to finish, then start a fresh run."])
+            AgentNativePreparationActivity.holdMessage])
     }
 
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool {
