@@ -1885,9 +1885,8 @@ fn mirror(record: &mut JobRecord, status: &TerrainRenderStatus) {
 /// ([`JobHandle::start_unless_cancelled`]).
 pub const HELD_CANCEL_POLL: std::time::Duration = std::time::Duration::from_millis(5);
 
-/// A job, as its runner holds it: reports progress and the outcome. One
-/// per job; dropped before [`finish`](Self::finish) it records `cancelled`
-/// when cancel was requested, else `failed`.
+/// Owns the registry's physical-work marker. Dropped last by [`JobHandle`],
+/// after its callback and journal owners.
 struct PhysicalJobLease {
     shared: Arc<Shared>,
     id: JobId,
@@ -1913,6 +1912,9 @@ impl Drop for PhysicalJobLease {
     }
 }
 
+/// A job, as its runner holds it: reports progress and the outcome. One
+/// per job; dropped before [`finish`](Self::finish) it records `cancelled`
+/// when cancel was requested, else `failed`.
 pub struct JobHandle {
     shared: Arc<Shared>,
     id: JobId,

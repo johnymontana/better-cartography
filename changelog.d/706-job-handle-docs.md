@@ -1,0 +1,1 @@
+- Restore the job runner's existing `JobHandle` documentation to its intended type so its `finish` link resolves against `JobHandle`, and document the physical lease's actual marker ownership and drop order.
