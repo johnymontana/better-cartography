@@ -1,9 +1,10 @@
 # #682 headless plan-protocol fixture compatibility
 
-Checkpoint08 compiled and passed headless unit equivalence and the actual mock
-smoke eval, but its first executable Stop/SIGTERM readiness assertions failed.
-The correction below is source-only pending review and process rerun. Existing
-failures remain; no model quality or cancellation qualification is claimed.
+Checkpoint08 passes headless unit equivalence, the actual mock smoke eval and
+all six executable process cases after the independently reviewed readiness
+correction. The first failed Stop/SIGTERM assertions remain retained. These are
+explicit-mock mechanisms, not generated-model or hardware qualification; see
+[682-context-checkpoint08.md](682-context-checkpoint08.md).
 
 ## Shared mock transport ownership
 
@@ -72,6 +73,8 @@ verified models and existing bounded process-group cleanup assertions remain.
 Every Python read-only SQLite connection closes before the next action or fixture
 removal; raw SQLite is not copied or committed.
 
-The actual smoke and four other executable IPC tests passed at9ede57a9. Both
-Stop/SIGTERM entry tests remain failed until the corrected source passes the
-unchanged final assertions. Source assertions alone establish no runtime claim.
+The actual smoke and four other executable IPC tests passed at9ede57a9. The
+reviewed process-only correction at8dc035fb then passed all six cases, including
+the unchanged Stop/SIGTERM final assertions. App/engine subtrees and both binary
+hashes were verified identical before that rerun. All failed attempts remain in
+the checkpoint08 receipt; raw SQLite stays local.

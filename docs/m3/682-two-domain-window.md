@@ -1,13 +1,18 @@
 # #682 two-domain presentation and default-counter candidate
 
+Checkpoint08 passes the corrected mechanisms and exact offline processor identity:
+all 12 production-default requests fit the unchanged 4096/512 limits, with a
+minimum observed 104-token input margin. See
+[682-context-checkpoint08.md](682-context-checkpoint08.md) and its full receipt.
+No generated-model quality, fullCI or16GB qualification is claimed.
+
 The initial candidate compiled and ran at f08a1de5, with five failed tests and
 16 assertion issues across84 declared tests. The full failed receipt is retained
 in [682-schema-checkpoint07.json](682-schema-checkpoint07.json). Initial default
 read requests fit this exact tokenizer trial (2855/3138/2421 tokens), and the
 first rename committed once, but continued history failed before its read. The
-source-only fixture correction below has not compiled or run. Earlier checkpoint06
-read3626/3905 and rename final3595 failures remain retained. No generated-model
-quality, processor parity for this candidate, fullCI or16GB qualification is claimed.
+fixture correction below then passed checkpoint08. Earlier checkpoint06
+read3626/3905 and rename final3595 failures remain retained.
 
 ## Immutable host setting
 
@@ -92,7 +97,8 @@ one-host-effect/fresh-verification assertion remains. Default request captures
 and counts are emitted before terminal `#require` can abort a failed scenario.
 No production routing, ranking, host window, schema, budget or authority changes.
 
-This fixture correction is source-only and needs independent review and a new
-scheduled runtime window. Actual process Stop/SIGTERM compatibility still must
-enter after plan admission and before its real delayed effect. Earlier actual-Qwen
-ordinary failures and the16GB gate remain open.
+The fixture correction was independently reviewed and passed the scheduled
+checkpoint08 runtime. Actual process Stop/SIGTERM compatibility passes after its
+separately retained readiness fix, entering after plan admission and before the
+real delayed effect. Earlier actual-Qwen ordinary failures and the16GB gate
+remain open. Measured fit is not generated-model or arbitrary-history success.
