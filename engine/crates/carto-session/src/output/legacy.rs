@@ -304,7 +304,10 @@ mod tests {
                 result.publication
             );
             assert!(std::fs::metadata(path).unwrap().len() > 0);
-            assert_eq!(session.job_record(&id).unwrap().state, JobState::Completed);
+            assert_eq!(
+                session.job_record(&id.to_string()).unwrap().state,
+                JobState::Completed
+            );
             drop(result); // Actual publication metadata can retain its own grant.
             assert_eq!(
                 budget.used_bytes(),
