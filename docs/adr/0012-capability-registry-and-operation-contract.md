@@ -718,6 +718,71 @@ FFI, the CLI and the `job.registry.*` rows are unchanged.
   app's own list has it.
 - Unchanged: cross-process cancel is refused, naming the pid; it is not transported.
 
+**Amendment source draft 2026-10-15 (#683; acceptance pending):** an explicit CLI
+host command may deliver exact-owner cancellation over a bounded local Unix
+socket. This supersedes the cross-process refusal above only for
+`carto job cancel <package> <job-id> [--json]`. Controlled capability invocation,
+`Session::cancel_job` and FFI cancellation retain their existing policy and
+process-local authority; neither journal metadata nor a tool argument grants
+cross-process permission.
+
+- The authentication boundary is the local OS account: both connected peers must
+  have the same kernel-reported effective UID. A fresh `/tmp/carto-job-<random>`
+  directory is 0700 and its `cancel.sock` is 0600. The short random path avoids
+  macOS `sockaddr_un` limits without a shared fixed socket or reliance on long
+  `TMPDIR` paths. Client checks reject symlinks, nonprivate ownership/modes and
+  device/inode replacement across connect. This boundary trusts same-UID code;
+  it does not claim isolation from malicious code already running as that user.
+- An optional `JournalHeader.cancel` supplies protocol-v1 address facts: endpoint,
+  original document/session incarnation, registry UUID and journal owner nonce.
+  Legacy headers remain readable. A bounded inspect-target roundtrip obtains the
+  owner's immutable registration UUID and fresh entry nonce. The cancel roundtrip
+  repeats that exact target, including the job UUID. Owner validation and the
+  existing registry cancellation transition share one critical section; original
+  controller/observer hooks run after releasing the lock. A UUID collision across
+  journal owners is refused instead of selecting another registry. PIDs are
+  diagnostics, never authority or signal targets.
+- There is at most one listener per existing registry, reused by Save As journal
+  generations; it owns no second job registry or agent loop. At most 64 listeners
+  per process, each with a 256 KiB stack, kernel backlog 8 and one sequential active
+  connection. Frames are strict JSON, at most 4 KiB, with version and echoed request
+  UUID. Connect/read/write use nonblocking sockets and an absolute two-second
+  roundtrip deadline (at most two roundtrips per CLI request). Descriptors are
+  close-on-exec; macOS uses `SO_NOSIGPIPE`, Linux `MSG_NOSIGNAL`. There are no
+  per-request worker threads, arbitrary invocation, start/retry operations or
+  file destinations in this protocol.
+- Save As keeps the old job bound to its original journal/nonce and preserves the
+  shared physical owner. Close may record `unknown_effect` while work remains
+  physically owned. The actual physical lease retains the original journal,
+  writer `flock` and endpoint until settlement. `--json` reports acknowledgement,
+  logical state and actual physical `pending|settled|unknown` separately. It never
+  calls an unknown effect finished. Published output remains an external effect
+  and cancellation does not promise to rewind it.
+- A timeout or lost reply after cancellation may mean acknowledgement is unknown;
+  the client never retargets another owner, restarts/retries the effect, or writes
+  a terminal journal event. Dead owners retain the existing unknown-effect/key
+  inspection contract. Known terminal legacy records may report physical unknown.
+  Normal endpoint cleanup checks its pinned directory/socket identities and never
+  recursively removes replacement contents. Process death may leave private
+  endpoint/staging artifacts; these are not clean-cancel evidence.
+- Endpoint creation or capacity failure leaves ordinary jobs and their journal
+  functional, with no advertised cancellation endpoint. The existing deny-network
+  confinement profile is unchanged. If it denies Unix socket creation/connect,
+  cross-process cancellation is unavailable; existing owned pipe Stop and exports
+  retain their contracts. Actual sandbox compatibility and different-UID tests must
+  be recorded explicitly; source presence or a same-UID mock does not qualify them.
+- The distinct `job.owner.cancel` row records this implemented CLI/shared-host
+  behavior but remains `pending-adapter`, owner #629. Controlled dispatch cannot
+  call it. #629 owns typed native authorization and actual owner-fact capture,
+  #326 the full capability inventory, and #691 full native activation. The model
+  supplies only the existing job UUID; hidden incarnation/registration values are
+  obtained and validated by the host client. #683 does not complete that exposure
+  gap or the overall full-agent capability gate.
+
+The source design and pending exact two-process/CI evidence are in
+[`docs/m3/683-owner-bound-cancel.md`](../m3/683-owner-bound-cancel.md). This amendment
+does not claim #683, #497's retained cancellation acceptance, or #50 passed.
+
 ### Registry ownership and `invoke`
 
 The registry and the dispatcher are Rust-owned, in `carto-session`, so that `cargo

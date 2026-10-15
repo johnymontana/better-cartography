@@ -11074,7 +11074,12 @@ pub use jobs::{
 };
 pub use native_resources::*;
 
+mod job_cancel;
 mod job_journal;
+pub use job_cancel::{
+    JobCancelAddress, JobCancelTarget, JobCancellationReceipt, JobPhysicalCompletion,
+    cancel_job_from_local_host,
+};
 pub use job_journal::{
     JOB_JOURNAL_DIR_ENV, JOURNAL_VERSION, JobJournal, JournalHeader, default_job_journal_directory,
 };
@@ -11101,6 +11106,10 @@ impl Session {
                 Some(current) if current.is_at(root, document) => current,
                 _ => JobJournal::open(root, document),
             });
+        if let Some(journal) = &journal {
+            self.jobs
+                .bind_cancel_journal(journal, self.agent_document_control());
+        }
         self.jobs.set_journal(journal);
     }
 }

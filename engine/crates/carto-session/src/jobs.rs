@@ -49,8 +49,35 @@ pub const TERMINAL_RECORDS: usize = 64;
 #[serde(transparent)]
 pub struct JobId(String);
 
+#[cfg(test)]
+thread_local! {
+    /// Deterministic UUID-collision input only. Production allocation has no
+    /// environment variable, CLI flag, public setter or alternate authority.
+    static NEXT_TEST_JOB_ID: std::cell::RefCell<Option<JobId>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn with_test_job_id<T>(id: JobId, body: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            NEXT_TEST_JOB_ID.with(|next| *next.borrow_mut() = None);
+        }
+    }
+    NEXT_TEST_JOB_ID.with(|next| {
+        assert!(next.borrow().is_none());
+        *next.borrow_mut() = Some(id);
+    });
+    let _reset = Reset;
+    body()
+}
+
 impl JobId {
     fn new() -> Self {
+        #[cfg(test)]
+        if let Some(id) = NEXT_TEST_JOB_ID.with(|next| next.borrow_mut().take()) {
+            return id;
+        }
         JobId(uuid::Uuid::new_v4().to_string())
     }
 
@@ -601,6 +628,9 @@ struct Entry {
     /// The (layer, request id) a mirrored terrain render is.
     terrain: Option<(LayerId, String)>,
     registration_id: Option<uuid::Uuid>,
+    /// Original immutable journal/session/registration binding. This is never
+    /// resolved from whichever journal or native hook happens to be current.
+    cancel_target: Option<crate::job_cancel::JobCancelTarget>,
 }
 
 #[derive(Default)]
@@ -823,6 +853,10 @@ impl Table {
         self.jobs.insert(
             id.clone(),
             Entry {
+                cancel_target: self.journal.as_ref().and_then(|journal| {
+                    journal
+                        .cancel_target(&id, self.hook_registration.as_ref().map(|owner| owner.id))
+                }),
                 record,
                 on_cancel: entry.0,
                 held: entry.1,
@@ -849,12 +883,16 @@ impl Table {
         self.jobs.reserve(1);
         self.live.reserve(1);
         self.physical_live.reserve(1);
+        let cancel_target = self.journal.as_ref().and_then(|journal| {
+            journal.cancel_target(&id, self.hook_registration.as_ref().map(|owner| owner.id))
+        });
         PreparedRegistration {
             map_id: id.clone(),
             live_id: id.clone(),
             physical_id: id.clone(),
             id,
             entry: Entry {
+                cancel_target,
                 record,
                 on_cancel,
                 held,
@@ -920,18 +958,140 @@ impl Table {
     }
 }
 
-struct Shared {
+pub(crate) struct Shared {
     /// Stable for this registry, including when an engine replaces its session.
     registry_id: String,
     table: Mutex<Table>,
     /// Wakes `start` when a held job is released or cancelled.
     changed: Condvar,
     pending_registration: std::sync::atomic::AtomicUsize,
+    /// Journals/physical leases own the one listener; the registry mirror is
+    /// weak so it cannot keep a dead document or endpoint alive by itself.
+    cancel_endpoint: Mutex<std::sync::Weak<crate::job_cancel::Endpoint>>,
+}
+
+/// The one local state transition used by ordinary and exact-owner transport
+/// cancellation. Caller validates ownership while holding Table; effects/hooks
+/// run only after that lock is released.
+fn request_cancel(table: &mut Table, id: &JobId) -> (bool, Option<CancelHook>) {
+    let entry = &table.jobs[id];
+    let hook = entry.on_cancel.clone();
+    match entry.record.state {
+        JobState::Queued => {
+            table.update(id, |record| {
+                record.cancel_requested = true;
+                record.state = JobState::Cancelled;
+            });
+        }
+        JobState::Running => {
+            table.update(id, |record| {
+                record.cancel_requested = true;
+                record.state = JobState::Cancelling;
+            });
+        }
+        JobState::Cancelling => return (true, None),
+        _ => return (false, None),
+    }
+    (true, hook)
+}
+
+fn cancellation_receipt(
+    record: &JobRecord,
+    target: Option<crate::job_cancel::JobCancelTarget>,
+    acknowledged: bool,
+    physical: bool,
+) -> crate::job_cancel::JobCancellationReceipt {
+    crate::job_cancel::JobCancellationReceipt {
+        job_id: record.id.clone(),
+        target,
+        acknowledged,
+        state: record.state,
+        physical_completion: if physical {
+            crate::job_cancel::JobPhysicalCompletion::Pending
+        } else {
+            crate::job_cancel::JobPhysicalCompletion::Settled
+        },
+    }
 }
 
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, Table> {
         self.table.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn cancel_endpoint(
+        self: &Arc<Self>,
+    ) -> std::io::Result<Arc<crate::job_cancel::Endpoint>> {
+        let mut endpoint = self
+            .cancel_endpoint
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(current) = endpoint.upgrade() {
+            return Ok(current);
+        }
+        let current = crate::job_cancel::Endpoint::start(Arc::downgrade(self))?;
+        *endpoint = Arc::downgrade(&current);
+        Ok(current)
+    }
+
+    pub(crate) fn inspect_cancel_target(
+        &self,
+        address: &crate::job_cancel::JobCancelAddress,
+        id: &str,
+    ) -> Result<crate::job_cancel::JobCancelTarget, crate::job_cancel::Refusal> {
+        let table = self.lock();
+        let target = table
+            .jobs
+            .get(&JobId::from_raw(id))
+            .and_then(|entry| entry.cancel_target.as_ref())
+            .ok_or(crate::job_cancel::Refusal::StaleTarget)?;
+        if address.protocol != crate::job_cancel::PROTOCOL
+            || address.registry_id != self.registry_id
+            || address.document_id != target.document_id
+            || address.incarnation_id != target.incarnation_id
+            || address.owner_nonce != target.owner_nonce
+        {
+            return Err(crate::job_cancel::Refusal::StaleTarget);
+        }
+        Ok(target.clone())
+    }
+
+    pub(crate) fn cancel_exact(
+        &self,
+        target: &crate::job_cancel::JobCancelTarget,
+    ) -> Result<crate::job_cancel::JobCancellationReceipt, crate::job_cancel::Refusal> {
+        let (receipt, hook) = {
+            let mut table = self.lock();
+            let entry = table
+                .jobs
+                .get(&target.job_id)
+                .ok_or(crate::job_cancel::Refusal::StaleTarget)?;
+            if target.registry_id != self.registry_id
+                || entry.cancel_target.as_ref() != Some(target)
+            {
+                return Err(crate::job_cancel::Refusal::StaleTarget);
+            }
+            if entry.terrain.is_some() {
+                return Err(crate::job_cancel::Refusal::Unsupported);
+            }
+            // Target validation and logical cancellation share this critical
+            // section. No lookup can retarget a new registration between them.
+            let (acknowledged, hook) = request_cancel(&mut table, &target.job_id);
+            let record = &table.jobs[&target.job_id].record;
+            let receipt = cancellation_receipt(
+                record,
+                Some(target.clone()),
+                acknowledged,
+                table.physical_live.contains_key(&target.job_id),
+            );
+            (receipt, hook)
+        };
+        self.changed.notify_all();
+        self.deliver();
+        if let Some(hook) = hook {
+            hook();
+        }
+        Ok(receipt)
     }
 
     /// Deliver queued events in sequence order, unless another thread is
@@ -993,6 +1153,7 @@ impl Default for JobRegistry {
                 table: Mutex::new(Table::default()),
                 changed: Condvar::new(),
                 pending_registration: Default::default(),
+                cancel_endpoint: Default::default(),
             }),
         }
     }
@@ -1101,6 +1262,33 @@ impl JobRegistry {
             latest_sequence: table.sequence,
             gap: after_sequence < table.observations_dropped_through,
         }
+    }
+
+    pub(crate) fn bind_cancel_journal(
+        &self,
+        journal: &JobJournal,
+        lifecycle: crate::AgentDocumentControl,
+    ) {
+        journal.bind_cancel_owner(
+            Arc::downgrade(&self.shared),
+            self.shared.registry_id.clone(),
+            lifecycle,
+        );
+    }
+
+    pub(crate) fn own_cancellation_receipt(
+        &self,
+        id: &str,
+    ) -> Option<crate::job_cancel::JobCancellationReceipt> {
+        let table = self.shared.lock();
+        let id = JobId::from_raw(id);
+        let entry = table.jobs.get(&id)?;
+        Some(cancellation_receipt(
+            &entry.record,
+            entry.cancel_target.clone(),
+            false,
+            table.physical_live.contains_key(&id),
+        ))
     }
 
     /// Register a job: `queued`, or the existing job of the same
@@ -1310,6 +1498,7 @@ impl JobRegistry {
                     physical: PhysicalJobLease {
                         shared: self.shared.clone(),
                         id: id.clone(),
+                        _journal: table.journal.clone(),
                     },
                     shared: self.shared.clone(),
                     id,
@@ -1449,22 +1638,9 @@ impl JobRegistry {
                     "a terrain render job is cancelled through the session".into(),
                 ));
             }
-            let hook = entry.on_cancel.clone();
-            match entry.record.state {
-                JobState::Queued => {
-                    table.update(&id, |r| {
-                        r.cancel_requested = true;
-                        r.state = JobState::Cancelled;
-                    });
-                }
-                JobState::Running => {
-                    table.update(&id, |r| {
-                        r.cancel_requested = true;
-                        r.state = JobState::Cancelling;
-                    });
-                }
-                JobState::Cancelling => return Ok(true),
-                _ => return Ok(false),
+            let (acknowledged, hook) = request_cancel(&mut table, &id);
+            if !acknowledged {
+                return Ok(false);
             }
             hook
         };
@@ -1901,6 +2077,7 @@ impl JobRegistry {
                         table.jobs.insert(
                             id.clone(),
                             Entry {
+                                cancel_target: None,
                                 record,
                                 on_cancel: None,
                                 held: false,
@@ -1971,6 +2148,8 @@ impl JobRegistry {
         generator.subschema_for::<JobInspectionPage>();
         generator.subschema_for::<JobObservationPage>();
         generator.subschema_for::<JournalHeader>();
+        generator.subschema_for::<crate::job_cancel::JobCancellationReceipt>();
+        generator.subschema_for::<crate::job_cancel::JobCancelTarget>();
         let mut defs = serde_json::Map::new();
         for (name, schema) in generator.take_definitions(true) {
             defs.insert(name, schema);
@@ -2122,6 +2301,9 @@ pub const HELD_CANCEL_POLL: std::time::Duration = std::time::Duration::from_mill
 struct PhysicalJobLease {
     shared: Arc<Shared>,
     id: JobId,
+    /// Retains the original endpoint even after Close/logical terminal state.
+    /// Fields drop only after Drop removes this exact physical lease.
+    _journal: Option<Arc<JobJournal>>,
 }
 impl Drop for PhysicalJobLease {
     fn drop(&mut self) {

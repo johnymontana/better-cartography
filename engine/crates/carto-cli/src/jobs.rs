@@ -2,8 +2,8 @@
 //! prints (#497). The registry is the session's (`Session::job_list`,
 //! `Session::cancel_job`); a CLI process has its own session, which reads
 //! every other process's jobs of the same document from the job journal
-//! (#538, `carto_session::JobJournal`). Cancel stays with the process that
-//! runs a job: cancelling another process's live job is refused.
+//! (#538, `carto_session::JobJournal`). The explicit CLI host command uses
+//! #683's authenticated local owner transport. Agent/FFI policy is unchanged.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -26,11 +26,17 @@ pub(crate) enum JobAction {
         json: bool,
     },
     /// Ask a job to stop; prints `acknowledged` or `already finished`.
-    /// Cancel stays in the process that runs the job: a running job of
-    /// another process (the app's, another `carto`) is not cancelled from
-    /// here (cross-process cancel is not supported, #538): the command fails
-    /// naming that process's pid, so cancel it where it runs. A finished one prints `already finished`.
-    Cancel { package: PathBuf, job_id: String },
+    /// For another process, use its exact owner/registry/registration over a
+    /// private local socket authenticated to this OS account. An unreachable or
+    /// stale owner is an error, never an effect retry. Acknowledgement does not
+    /// mean physical teardown or undo a published file. --json reports those
+    /// facts separately; a logical unknown-effect outcome is never called done.
+    Cancel {
+        package: PathBuf,
+        job_id: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 pub(crate) fn run(action: JobAction) -> Result<()> {
@@ -41,9 +47,24 @@ pub(crate) fn run(action: JobAction) -> Result<()> {
                 println!("{line}");
             }
         }
-        JobAction::Cancel { package, job_id } => {
+        JobAction::Cancel {
+            package,
+            job_id,
+            json,
+        } => {
             let mut s = crate::open_cli_session(&package)?;
-            println!("{}", cancel(&mut s, &job_id)?);
+            let receipt = carto_session::cancel_job_from_local_host(&mut s, &job_id)
+                .with_context(|| format!("cancelling job {job_id}"))?;
+            if json {
+                println!("{}", serde_json::to_string(&receipt)?);
+            } else {
+                println!("{}", cancellation_message(&receipt)?);
+            }
+            if receipt.state == JobState::UnknownEffect {
+                anyhow::bail!(
+                    "job outcome remains unknown; inspect the original job before any retry"
+                );
+            }
         }
     }
     Ok(())
@@ -76,11 +97,25 @@ fn line(r: &JobRecord) -> String {
     out
 }
 
+#[cfg(test)]
 pub(crate) fn cancel(s: &mut Session, job_id: &str) -> Result<&'static str> {
     let acknowledged = s
         .cancel_job(job_id)
         .with_context(|| format!("cancelling job {job_id}"))?;
     Ok(if acknowledged {
+        "acknowledged"
+    } else {
+        "already finished"
+    })
+}
+
+fn cancellation_message(receipt: &carto_session::JobCancellationReceipt) -> Result<&'static str> {
+    if receipt.state == JobState::UnknownEffect {
+        anyhow::bail!(
+            "job outcome remains unknown; cancellation was not acknowledged; inspect the original job"
+        );
+    }
+    Ok(if receipt.acknowledged {
         "acknowledged"
     } else {
         "already finished"
