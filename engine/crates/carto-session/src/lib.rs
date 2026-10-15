@@ -1859,6 +1859,11 @@ impl Session {
             let base = project.revision.max(self.revision());
             project.revision = base;
             history = History::new_at(base + 1);
+            history.set_origin(match self.change_origin() {
+                ChangeOrigin::Manual => carto_core::command::HistoryOrigin::Manual,
+                ChangeOrigin::Agent => carto_core::command::HistoryOrigin::Agent,
+                ChangeOrigin::Cli => carto_core::command::HistoryOrigin::Cli,
+            });
             history.note_external_change(
                 &mut project,
                 "Replace document",

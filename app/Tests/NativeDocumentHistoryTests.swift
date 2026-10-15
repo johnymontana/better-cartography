@@ -20,8 +20,8 @@ struct NativeDocumentHistoryTests {
         return (document, try #require(document.engine.listLayers().first), directory)
     }
 
-    private func opacity(_ document: MapDocument, layer: String) throws -> Double {
-        Double(try #require(document.engine.listLayers().first(where: { $0.id == layer })?.opacity))
+    private func opacity(_ document: MapDocument, layer: String) throws -> Float {
+        try #require(document.engine.listLayers().first(where: { $0.id == layer })?.opacity)
     }
 
     private func agentOpacity(_ document: MapDocument, layer: String, opacity: Double, key: String) throws -> Outcome {

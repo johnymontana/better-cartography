@@ -312,6 +312,67 @@ mod tests {
     }
 
     #[test]
+    fn prepared_pmtiles_native_binding_preserves_ticket_when_replacement_or_close_wins() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("native.pmtiles");
+        std::fs::write(
+            &path,
+            carto_data::pmtiles::test_archives::archive(
+                carto_data::pmtiles::TileType::Png,
+                &[(0, 0, 0, carto_testkit::tiles::png(0, 0, 0, 256))],
+                serde_json::json!({}),
+            ),
+        )
+        .unwrap();
+        let spec = || crate::tiles::PmtilesSpec {
+            name: "Native tiles".into(),
+            source_layer: None,
+            all_layers: false,
+            min_zoom: None,
+            max_zoom: None,
+            attribution: None,
+        };
+        let engine = Engine::new();
+        let original = engine.document_lifecycle_control();
+        let admission = original.begin_native_edit().unwrap();
+        let prepared = engine
+            .prepare_pmtiles_import(path.to_string_lossy().into())
+            .unwrap();
+        let json = engine.project_json().unwrap();
+        engine.load_project_json(json).unwrap();
+        assert!(
+            engine
+                .add_prepared_pmtiles_native(admission.clone(), prepared.clone(), spec())
+                .is_err()
+        );
+        assert!(engine.list_layers().is_empty());
+        admission.finish();
+        let current = engine.document_lifecycle_control();
+        let admission = current.begin_native_edit().unwrap();
+        current.invalidate();
+        assert!(
+            engine
+                .add_prepared_pmtiles_native(admission.clone(), prepared.clone(), spec())
+                .is_err()
+        );
+        assert!(engine.list_layers().is_empty());
+        admission.finish();
+        // Source-only metadata was never consumed by either rejected target.
+        // A fresh explicit host edit can legitimately import into another map.
+        let other = Engine::new();
+        let current = other
+            .document_lifecycle_control()
+            .begin_native_edit()
+            .unwrap();
+        let layer = other
+            .add_prepared_pmtiles_native(current.clone(), prepared, spec())
+            .unwrap();
+        assert_eq!(layer.name, "Native tiles");
+        assert_eq!(other.list_layers().len(), 1);
+        current.finish();
+    }
+
+    #[test]
     fn prepared_raster_native_binding_preserves_ticket_on_replacement_and_allows_same_epoch_edits()
     {
         let engine = Engine::new();
