@@ -95,11 +95,19 @@ ownership handoff must be linked from #502/#329 before #612 closes.
 
 ## Pending validation and native handoff
 
+Independent source review of checkpoint `6d3b9369` found no P1/P2 findings, with
+compilation explicitly pending. The first combined pre-PR run then stopped in
+strict Clippy: the new actual cancellation test needed a mutable `Session` for
+`cancel_job`. That test declaration is corrected; the failed run is retained at
+`/tmp/m31-prepr-train-20261015/clippy.log` (merge `fa3dff40`). No passing runtime
+result is claimed from that run.
+
 Required before opening a PR: Rust formatting, strict workspace Clippy and full
 workspace tests; regenerate and check affected schemas; current engine bindings
 and Swift package/native checks. Full local CI must test the exact PR head merged
 with then-current main, with GPU and pinned terrain fixtures required and no
-competing builds or renders. Independent review is still required.
+competing builds or renders. Review and passing validation of the final source
+remain required.
 
 Native behavior handoff, after building the reviewed source:
 

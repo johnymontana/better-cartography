@@ -105,7 +105,7 @@ fn generated_vectors_use_terrain_jobs_for_worker_and_inline_admission() {
             crate::Admission::Admit
         }
     }
-    let (_directory, session, source) = session();
+    let (_directory, mut session, source) = session();
     let revision = session.revision();
     let recorder = std::sync::Arc::new(Recorder::default());
     session.set_job_admission(Some(recorder.clone()));
