@@ -69,11 +69,41 @@ struct GoalControlArgumentsTests {
         #expect(step["arguments"]?["omitted"] == nil)
         #expect(step["arguments"]?["nested"] == .array([.bool(false), .object(["value": .null])]))
         #expect(step["result_checks"]?.arrayValue?.first?["equals"] == .null)
+        #expect(throws: GoalLiteralDecodingProblem.self) {
+            try GoalResultCheckInput(GeneratedContent(json: #"{"pointer":"/parent_id"}"#))
+        }
         #expect(throws: GoalControlSchema.Problem.self) { try GoalControlSchema.includingLiteralNull(in: .object([:])) }
         var changed = try #require(original.objectValue)
         var changedDefs = try #require(changed["$defs"]?.objectValue)
         changedDefs["GeneratedContent"] = .object(["title": .string("GeneratedContent"), "anyOf": .array([.object(["type": .string("string")])])])
         changed["$defs"] = .object(changedDefs)
         #expect(throws: GoalControlSchema.Problem.self) { try GoalControlSchema.includingLiteralNull(in: .object(changed)) }
+    }
+
+    @Test func actualSDKCallableDecoderRetainsRequiredLiteralNullAndRejectsOmission() async throws {
+        for includeLiteral in [true, false] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let tool = try #require(bridge.generationTools(phase: .documentData, request: RoutingRequest(text: "List layers")).first { $0.name == "switch_phase" })
+            let check: JSONValue = includeLiteral ? .object(["pointer": .string("/parent_id"), "equals": .null]) : .object(["pointer": .string("/parent_id")])
+            let arguments = JSONValue.object(["phase": .string("document_data"), "reason": .string("Read actual facts"), "goal_plan": .object([
+                "version": .integer(1), "steps": .array([.object(["id": .string("read"), "description": .string("Literal transport probe"),
+                    "kind": .string("inspection"), "operation_id": .string("layer.tree.list"), "arguments": .object(["nested": .array([.null])]),
+                    "result_checks": .array([check])])])])])
+            let provider = Fixtures.textProvider([FakeTurn(steps: [.toolCall(name: "switch_phase", argumentsJSON: arguments.jsonText)]), FakeTurn(steps: [.text("Transport probe")])])
+            let handle = provider.generate(GenerationRequest(prompt: "Probe literal decoding", tools: [tool]))
+            if includeLiteral {
+                _ = try await handle.result()
+                let plan = try #require(bridge.controls.takeProposedPlan())
+                let actual = try JSONValue.parse(plan)
+                #expect(actual["steps"]?.arrayValue?.first?["result_checks"]?.arrayValue?.first?["equals"] == .null)
+                #expect(actual["steps"]?.arrayValue?.first?["arguments"]?["nested"] == .array([.null]))
+            } else {
+                // The SDK may report argument decoding failure or offer its
+                // own repair. Either way the incomplete control never runs.
+                _ = try? await handle.result()
+                #expect(provider.model.turnsPlayed >= 1)
+                #expect(bridge.controls.pendingPhaseSwitch == nil && bridge.controls.takeProposedPlan() == nil)
+            }
+        }
     }
 }

@@ -211,16 +211,12 @@ uses its Codable serializer once; the artifact's aggregate retained schema budge
 16 KiB, text fields are bounded at 8 KiB, and tool descriptions at 1 KiB. Truncated
 prefixes cannot be reconstructed or presented as full input evidence.
 
-The SDK previously could request another model continuation after an ordinary tool
-result without returning to runner accounting. The draft now ends that SDK stream
-after each delivered output, restores only delivered outputs with their actual call IDs,
-and resumes through a separately classified ordinary-progress boundary. This boundary
-does not spend natural-prose completion recovery. Existing approval/input/native/job
-waits and repair/tool/compute limits remain authoritative. Delayed real job settlement
-returns through the same accounting path; job start and acknowledgements remain
-insufficient proof of physical completion. Source tests capture actual SDK first/next
-requests, compare newly admitted definitions, and propose an additional batch mutation
-to check that an undelivered proposal neither executes nor survives handoff.
+The SDK could request another model continuation after an ordinary tool
+result without returning to runner accounting. The checkpoint 03 draft attempted to
+end that SDK stream after each delivered output and resume through ordinary-progress
+classification. Its tests captured actual first/next requests and proposed a batch
+mutation to test whether an undelivered proposal executes or survives handoff. The
+failures below disproved that boundary assumption; it has since been replaced.
 
 This follow-up required a new compile and independent boundary review. Before inference,
 the exclusive checkpoint must verify null-schema acceptance, literal round trips,
@@ -243,3 +239,60 @@ post-output routing drops the tool needed for a repair. These are open mechanism
 failures; the default complete-input cost and provider acceptance remain unmeasured.
 The runtime window was released for source correction and independent review. New
 fixture lifetime warnings also remain pending the parent's #695 integration.
+
+## Source replacement after checkpoint 03 (uncompiled)
+
+The public macOS 27 LanguageModel/LanguageModelExecutor seam supports a smaller
+correction than forcing ordinary tool boundaries. InputAdmittedLanguageModel wraps
+each selected Base model and constructs its underlying Executor with the identical
+configuration. Before every actual respond request, including internal SDK tool-result
+continuations, it awaits runner-owned admission, then forwards the same request, Base
+model and streaming channel unchanged. Ordinary SDK batches and repair tool windows
+remain intact. The failed per-output boundary extension has been reverted; existing
+finish/phase/input/approval/loop boundaries remain. No actual executed call is hidden
+or pruned. An internal request over budget or a counting failure stops before forwarding
+to the underlying executor and retains earlier actual tool results as partial evidence.
+
+The counter now receives the actual typed executor request. Its enabled definitions
+replace embedded copies only in the measurement projection, once; the forwarded request
+is unchanged. Output schema is counted separately when present. Public system component
+counts and unsupported MLX schema/reasoning/media framing remain explicitly estimated,
+rather than complete-input claims. Actual maximum-response options can increase the
+required reserve; the configured 4096/512 profile ceilings are unchanged. Current verbose
+instructions and control descriptions remain intact for a measured before baseline.
+Offline evidence will identify whole actual SDK input/template costs plus separate
+instruction/prompt/schema components, with component counts explicitly non-additive.
+
+The required result-check literal decoder uses public GeneratedContent.kind.structure
+property presence, so equals:null remains a literal value while omitted equals throws.
+Its public GenerationSchema retains the typed field descriptions. Callable SDK tests
+probe both cases, alongside the checked recursive-null schema overlay. Prefix artifacts
+now use ordered valid 2 KiB text chunk events with whole byte count/SHA-256, part count
+and explicit prefix truncation. A unique input ID distinguishes repeated SDK request
+IDs. This respects the store's existing 16 KiB limit; no result limit was raised.
+
+The production tokenizer correction is at the existing TokenizerBridge.applyChatTemplate
+seam, used by actual MLX processor preparation and accounting. It recursively visits only
+supported message/tool/context arrays and string-keyed dictionaries, replacing only
+Foundation NSNull with the public Jinja.Value.null. Keys, omitted properties, array order,
+false, zero, the string "null", other types and nil context are preserved. No model weights,
+template, capability, argument normalizer or policy changes. The actual upstream failure
+is retained in checkpoint 03; an accounting-only null substitution would not establish
+functional support.
+
+Provenance: mlx-swift-lm 3.32.3's ToolCall.function.argumentsObject emits NSNull and
+DefaultMessageGenerator places it in the template input. swift-jinja 2.5.1's Value(any:)
+accepts its own Value.null but lacks an NSNull branch. The direct Jinja product is pinned
+to the already-resolved version 2.5.1 / commit
+4588064a20f3fc093c95f2f7d3359999bf30cae5, under its [Apache-2.0 license](https://github.com/huggingface/swift-jinja/blob/4588064a20f3fc093c95f2f7d3359999bf30cae5/LICENSE).
+No upstream code is copied or vendored and no resolved version is changed.
+
+New source tests cover identical actual executor requests/configuration, actual batch
+retention, refusal before the second base executor request, repair in a fixed tool window,
+schema/options/reserve accounting, bounded chunk reconstruction and actual literal null
+SDK continuations. Installed-tokenizer tests compare unchanged non-null token IDs and
+raw upstream failure versus literal-null production rendering. Public loaded-processor
+parity is opt-in with CARTO_AGENT_PROCESSOR_PARITY=1 for an explicitly scheduled window;
+it loads existing weights and prepares input without a forward pass. All new source is
+uncompiled and pending independent review/runtime. No actual provider acceptance,
+default fit, semantic quality or hardware qualification follows from these declarations.

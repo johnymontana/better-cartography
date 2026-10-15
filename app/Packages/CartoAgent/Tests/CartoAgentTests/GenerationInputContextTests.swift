@@ -10,21 +10,22 @@ import Testing
 struct GenerationInputContextTests {
     @Test func mlxTextAndToolAdapterMatchesPublicMessagesAndInstalledTemplateWithoutInference() async throws {
         let definition = Transcript.ToolDefinition(tool: CountingTool())
-        let arguments = #"{"flag":false,"values":[null,2,"x"]}"#
+        let arguments = #"{"flag":false,"values":[2,"x"]}"#
+        let output = try GeneratedContent(json: #"{"count":2}"#)
         let transcript = Transcript(entries: [
             .instructions(Transcript.Instructions(id: "instructions", segments: [Fixtures.text("i", "Use actual tools")], toolDefinitions: [definition])),
             .prompt(Transcript.Prompt(id: "prompt", segments: [Fixtures.text("p", "Read the map")])),
             .response(Transcript.Response(id: "response", segments: [Fixtures.text("r", "I will inspect it")])),
             .toolCalls(Transcript.ToolCalls(id: "calls", [Transcript.ToolCall(id: "actual-call", toolName: "countLayers", arguments: try GeneratedContent(json: arguments))])),
             .toolOutput(Transcript.ToolOutput(id: "actual-call", toolName: "countLayers", segments: [
-                .structure(Transcript.StructuredSegment(id: "value", schemaName: "Count", content: try GeneratedContent(json: #"{"count":2}"#)))
+                .structure(Transcript.StructuredSegment(id: "value", schemaName: "Count", content: output))
             ])),
         ])
         let actual = try #require(try MLXInputAccounting.input(transcript))
         let literal = try JSONDecoder().decode([String: MLXLMCommon.JSONValue].self, from: Data(arguments.utf8))
         let messages: [Chat.Message] = [.system("Use actual tools"), .user("Read the map"), .assistant("I will inspect it"),
             .assistant("", toolCalls: [MLXLMCommon.ToolCall(function: .init(name: "countLayers", arguments: literal), id: "actual-call")]),
-            .tool(#"{"count":2}"#, id: "actual-call")]
+            .tool(output.jsonString, id: "actual-call")]
         let expected = DefaultMessageGenerator().generate(messages: messages)
         #expect(NSDictionary(dictionary: actual.messages[3]).isEqual(to: expected[3]))
         #expect(NSDictionary(dictionary: actual.messages[4]).isEqual(to: expected[4]))
@@ -86,19 +87,47 @@ struct GenerationInputContextTests {
             }
             let audit = try #require(records.compactMap { $0["input_context"] }.first)
             #expect(audit["history_payload_retained"] == .bool(false) && audit["input"] == nil)
-            let prefix = try #require(records.compactMap { $0["input_context_prefix"] }.first)
+            let prefixes = try Self.prefixes(in: records)
+            let prefix = try #require(prefixes.first?.value)
             let transcript = try Self.transcript(from: prefix)
-            let converted = try #require(try MLXInputAccounting.input(transcript))
+            let live = try ToolBridge(invoker: Engine(), runID: UUID()).generationTools(phase: .documentData, request: RoutingRequest(text: goal))
+            let instruction = try #require(prefix["instructions"]?["text"]?.stringValue)
+            let prompt = try #require(prefix["prompt"]?["text"]?.stringValue)
+            let captured = Locked<LanguageModelExecutorGenerationRequest?>(nil)
+            let probe = Fixtures.textProvider([])
+            let handle = probe.generate(GenerationRequest(instructions: instruction, prompt: Prompt(prompt), tools: live,
+                profile: GenerationProfile(willGenerate: { request in
+                    captured.withLock { $0 = request }; throw ProviderError.contextExceeded
+                })))
+            do { _ = try await handle.result(); Issue.record("The transport probe must stop before its base executor") }
+            catch { }
+            #expect(probe.model.turnsPlayed == 0)
+            let actual = try #require(captured.withLock { $0 })
+            let counting = GenerationInputContext.countingTranscript(actual)
+            let converted = try #require(try MLXInputAccounting.input(counting))
+            let definitions = transcript.compactMap { if case .instructions(let value) = $0 { value.toolDefinitions } else { nil } }.flatMap { $0 }
+            #expect(definitions == actual.enabledToolDefinitions, "Actual SDK first request preserves the measured live schema")
             var result: [String: CartoAgent.JSONValue] = ["goal": .string(goal), "actual_sdk_prefix": prefix,
                 "diagnostic_only": .bool(true), "default_context": .integer(4096), "default_reserved_output": .integer(512),
-                "generation_started": .bool(false)]
+                "generation_started": .bool(false), "sdk_request_captured_before_base_executor": .bool(true)]
             if let tokenizer, let installed {
                 let count = try tokenizer.applyChatTemplate(messages: converted.messages, tools: converted.tools, additionalContext: nil).count
                 result["installed_mlx_template_tokens"] = .integer(Int64(count)); result["fits_default_budget"] = .bool(count <= 3584)
                 result["model"] = .string(installed.reference.repo); result["model_commit"] = .string(installed.commit)
+                let withoutTools = try tokenizer.applyChatTemplate(messages: converted.messages, tools: nil, additionalContext: nil).count
+                result["components_non_additive"] = .object([
+                    "instructions_literal_tokens": .integer(Int64(tokenizer.encode(text: instruction).count)),
+                    "prompt_literal_tokens": .integer(Int64(tokenizer.encode(text: prompt).count)),
+                    "template_without_tools_tokens": .integer(Int64(withoutTools)),
+                    "tools_template_delta_tokens": .integer(Int64(count - withoutTools)),
+                    "tools": .array(try actual.enabledToolDefinitions.map { tool in .object([
+                        "name": .string(tool.name), "description_literal_tokens": .integer(Int64(tokenizer.encode(text: tool.description).count)),
+                        "schema_literal_tokens": .integer(Int64(tokenizer.encode(text: try SchemaBridgeTests.encoded(tool.parameters).jsonText).count)),
+                    ]) }),
+                ])
             }
             if SystemLanguageModel.default.availability == .available {
-                do { result["system_provider_tokens"] = .integer(Int64(try await SystemLanguageModel.default.tokenCount(for: Array(transcript)))) }
+                do { result["system_provider_tokens"] = .integer(Int64(try await SystemLanguageModel.default.tokenCount(for: Array(counting)))) }
                 catch { result["system_provider_count_error"] = .string(String(describing: error)) }
             }
             print("GENERATION_INPUT_CONTEXT_AUDIT " + CartoAgent.JSONValue.object(result).jsonText)
@@ -122,6 +151,24 @@ struct GenerationInputContextTests {
         ])
     }
 
+    static func prefixes(in records: [CartoAgent.JSONValue]) throws -> [String: CartoAgent.JSONValue] {
+        let chunks = records.compactMap { $0["input_context_prefix_chunk"] }
+        let grouped = Dictionary(grouping: chunks) { $0["id"]?.stringValue ?? "missing" }
+        return try grouped.mapValues { parts in
+            let first = try #require(parts.first)
+            #expect(first["count"] == .integer(Int64(parts.count)) && !parts.isEmpty)
+            var text = ""
+            for (index, part) in parts.enumerated() {
+                #expect(part["index"] == .integer(Int64(index)), "Missing/reordered chunks cannot establish a complete prefix")
+                #expect(part["sha256"] == first["sha256"] && part["count"] == first["count"])
+                text += try #require(part["text"]?.stringValue)
+            }
+            #expect(first["bytes"] == .integer(Int64(text.utf8.count)))
+            #expect(first["sha256"] == .string(BoundedJSON.sha256(Data(text.utf8))))
+            return try CartoAgent.JSONValue.parse(text)
+        }
+    }
+
     @Test func measurementFailureAndMediaFallbackRemainExplicit() async throws {
         let failed = try await GenerationInputContext.prepare(history: Transcript(entries: []), instructions: "Use actual tools", prompt: "Read",
             tools: [CountingTool()], provider: AccountingProvider(fail: true), contextTokens: 4096, reservedOutputTokens: 512)
@@ -134,6 +181,29 @@ struct GenerationInputContextTests {
         #expect(try #require(media.estimate).method == .tokenizerEstimate)
         #expect(try CartoAgent.JSONValue.parse(media.auditJSON())["fit_basis"] == .string("estimate_only"))
         #expect(try MLXInputAccounting.input(media.input).map { _ in false } ?? true)
+    }
+
+    @Test func actualRequestCountsEnabledDefinitionsAndOutputSchemaOnceAndUsesActualOutputReserve() async throws {
+        let old = Transcript.ToolDefinition(name: "old", description: "Stale definition", parameters: CountingTool.Arguments.generationSchema)
+        let enabled = Transcript.ToolDefinition(name: "actual", description: "Enabled definition", parameters: CountingTool.Arguments.generationSchema)
+        let transcript = Transcript(entries: [.instructions(Transcript.Instructions(id: "i", segments: [Fixtures.text("is", "Read")], toolDefinitions: [old])),
+            .prompt(Transcript.Prompt(id: "p", segments: [Fixtures.text("ps", "Count")]))])
+        let options = GenerationOptions(temperature: 0.4, maximumResponseTokens: 1024, toolCallingMode: .allowed)
+        var request = LanguageModelExecutorGenerationRequest(id: UUID(), transcript: transcript, enabledTools: [enabled],
+            generationOptions: options, contextOptions: ContextOptions(), metadata: [:])
+        let baseline = try await GenerationInputContext.actual(request, provider: AccountingProvider(fail: false), contextTokens: 4096, reservedOutputTokens: 512)
+        request.schema = Bool.generationSchema
+        let withSchema = try await GenerationInputContext.actual(request, provider: AccountingProvider(fail: false), contextTokens: 4096, reservedOutputTokens: 512)
+        let actualDefinitions = withSchema.input.compactMap { if case .instructions(let value) = $0 { value.toolDefinitions } else { nil } }.flatMap { $0 }
+        #expect(actualDefinitions == [enabled] && request.enabledToolDefinitions == [enabled])
+        #expect(request.generationOptions == options && withSchema.reservedOutputTokens == 1024)
+        let schemaBytes = try JSONEncoder().encode(Bool.generationSchema).count
+        #expect((try #require(withSchema.estimate)).tokens - (try #require(baseline.estimate)).tokens == schemaBytes)
+        #expect(withSchema.estimate?.method == .tokenizerEstimate)
+        request.generationOptions.toolCallingMode = .disallowed
+        let disallowed = GenerationInputContext.countingTranscript(request)
+        #expect(disallowed.compactMap { if case .instructions(let value) = $0 { value.toolDefinitions } else { nil } }.flatMap { $0 }.isEmpty)
+        #expect(request.enabledToolDefinitions == [enabled], "Counting projection never rewrites the actual forwarded request")
     }
 
     @Test func auditBoundsLiveTextAndNeverSerializesRetainedPayloads() async throws {
@@ -152,6 +222,10 @@ struct GenerationInputContextTests {
         #expect(bounded["instructions"]?["bytes"] == .integer(Int64(large.utf8.count)))
         #expect(bounded.jsonText.utf8.count < 16 * 1024)
         #expect(bounded["instructions"]?["sha256"]?.stringValue?.count == 64)
+        let chunks = try InputContextPrefixAudit.chunks(hugePrefix, id: UUID())
+        #expect(chunks.allSatisfy { $0.jsonText.utf8.count < BoundedJSON.resultLimit })
+        let roundtrip = try Self.prefixes(in: chunks)
+        #expect(roundtrip.values.first == bounded, "Unicode survives valid, bounded, ordered chunk events")
     }
 }
 
@@ -169,7 +243,7 @@ private struct AccountingProvider: AgentModelProvider, InputTokenCountingProvide
     func generate(_ request: GenerationRequest) -> GenerationHandle { base.generate(request) }
     var lifecycleEvents: AsyncStream<ProviderLifecycleEvent> { base.lifecycleEvents }
     func tokenCounter() -> (@Sendable (String) -> Int)? { { $0.utf8.count } }
-    func inputTokenEstimate(_ transcript: Transcript) async throws -> TokenEstimate? {
+    func inputTokenEstimate(_ request: LanguageModelExecutorGenerationRequest) async throws -> TokenEstimate? {
         if fail { throw MeasurementFailure() }
         return nil
     }
