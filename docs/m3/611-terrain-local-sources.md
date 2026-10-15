@@ -1,5 +1,66 @@
 # #611 — local terrain source authority and bounded benchmarks
 
+## Coordinated development checks — 2026-10-15
+
+The fourth coordinated development run passed formatting, strict workspace/all-target
+Clippy, core and capability schema generation/checks, and all five selected runtime
+commands. The logs record **156 passing test executions**, with zero failed or
+ignored tests in the nonempty harnesses: 62 terrain adapters, seven terrain dependency
+integration tests, 16 output tests, four render adapters, and `map_export::`'s six
+FFI plus 61 Session tests. Zero-test/filtered-out workspace harnesses are excluded
+from these counts. GPU and terrain fixtures were required; this is a focused
+engineering result, not a full workspace/CI or native qualification run.
+
+[The durable development record](611-development-check01.json) embeds all four
+original receipts, verifies every referenced step-log hash, preserves the full
+failure logs and records actual named test outcomes and nonempty harness results.
+The successful tuple is:
+
+- Base: `b8010812e2c3680884c518378902b9b0b9d91082`.
+- Executed source: `9f4c2c7636461ad71c3e4cf3875cc8587ad65df0`.
+- Canonical-schema head: `7504b34ad7846e692a8236a68c92d2f9c570e533`;
+  its only change after the executed source is generated `schemas/capabilities.json`.
+- Tested merge: `7f624421e31780da162e027a861a7a11b5175f69`.
+- Tested tree: `cf3c2ed8cc7715dfaf709b1c35278d181df43fac`.
+- Original successful receipt SHA-256:
+  `968601009455f1a17411274700225f899bd1a68ebd9529b9bce94d0a60222b31`.
+
+The successful runtime step logs have these SHA-256 hashes:
+
+| Selected command | Actual passing tests | Log SHA-256 |
+|---|---:|---|
+| Terrain adapter filter | 62 | `85bd891dade014eb2821e91b2825947a8b9dafcf050fd7e0cddff91c4d14bdf1` |
+| `--test terrain_dependencies` | 7 | `1edd28722721194496e603cc6478e233373a52344c55809a4b83b344694fb192` |
+| `output::` | 16 | `1972b90a44231f33ae438ae900511f352dc459d363b9e5420b6f66ac2dfc3af6` |
+| Render adapter filter | 4 | `4778acb1209e759f6cc6bd274cd35d3ad367cf83bf4d74372fb29ad80fbccb28` |
+| `map_export::` | 6 FFI + 61 Session | `e30596d701ac9639cc1164aca35250b7e022fa04c7eb395b7a292dbcf9f26142` |
+
+The earlier failures remain failed. Attempt 01 did not compile because output and
+race-test callers still referenced removed helpers/constants and a schema test used
+an inaccessible path. Attempt 02 stopped at strict Clippy's `err().expect()` test
+expression. Attempt 03 passed lint and canonical checks, then recorded 60 terrain
+adapter passes and one held-fixture timeout; no remaining configured runtime step
+ran. That fixture wrongly assumed a terrain Job could enter controlled dispatch.
+The correction preserved the preflight mechanism in an explicitly private unit and
+added an actual public-dispatch refusal control, as detailed below.
+
+The passing private preflight Stop unit proves cancellation of the exact leased
+read token while the first native/host reservation remains held, no later read,
+and accounting settlement after explicit callback return. It calls no authorized
+domain handler, job registration or publisher. Separately, the actual controlled
+public entry point refuses all four tested local terrain Job rows as
+`unavailable pending-adapter`, owner `#44`, before acquisition or admission. The
+retained `SAFE_JOBS` gate has not been widened. Individual controlled Terrain v1
+publication and Stop coverage remain unmet under [#720](https://github.com/johnymontana/better-cartography/issues/720),
+now a dependency of #328 and #691; neither a private unit nor a manifest entry
+satisfies that gate.
+
+Full `cargo test --workspace`, exact-current-main local CI, paired bindings/app and
+native integration checks remain pending for this branch. No model execution,
+actual 16 GB qualification, human acceptance or full-agent activation is claimed.
+The historical pending statements below retain their original checkpoint meaning;
+the selected results above supersede them only for the commands actually run.
+
 This supplements the historical #328 evidence in `328-terrain-adapters.md`. Its
 manifest-based `terrain_remote_input` guard and uncancellable 100M-cell agent
 benchmark description are superseded by this change. No M3.1 activation, model,
