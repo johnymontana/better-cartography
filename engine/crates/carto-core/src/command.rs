@@ -24,6 +24,7 @@
 //! a read, a failed transaction and a rejected command change nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -243,7 +244,7 @@ pub struct PreparedExternalChange(PreparedCommit);
 struct PreparedCommit {
     record: Committed,
     layer_revisions: BTreeMap<LayerId, u64>,
-    native: Box<native::PreparedNativeReceipt>,
+    native: Arc<native::PreparedNativeReceipt>,
 }
 
 #[derive(Debug)]

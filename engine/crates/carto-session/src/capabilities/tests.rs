@@ -17,6 +17,22 @@ use super::*;
 /// needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Session.set_native_host_context_for_lifecycle",
+        "#504 native UI selection bound to captured lifecycle, no model authority; ADR0013",
+    ),
+    (
+        "Session.undo_native_step",
+        "#504 host-only exact native history forwarding; no model authority; ADR0013",
+    ),
+    (
+        "Session.redo_native_step",
+        "#504 host-only exact native history forwarding; no model authority; ADR0013",
+    ),
+    (
+        "Session.with_native_edit",
+        "#504 host-only captured native document/Close commit forwarding; no model authority; ADR0013",
+    ),
+    (
         "Session.begin_agent_run_scoped",
         "#672 host-only immutable client tool/constraint scope; never model JSON authority; ADR0013",
     ),

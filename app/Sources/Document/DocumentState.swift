@@ -93,6 +93,19 @@ final class DocumentState {
         refreshGeneration &+= 1
     }
 
+    func apply(_ snapshot: DocumentStateSnapshot) {
+        guard snapshot.revision >= revision else { return }
+        if Set(snapshot.layers.map(\.id)) != Set(layers.map(\.id)) { schemas.reset() }
+        layers = snapshot.layers
+        let ids = Set(layers.map(\.id))
+        selectedLayerIDs.formIntersection(ids)
+        if let layer = selectedFeatureLayerID, !ids.contains(layer) { selectedFeatureLayerID = nil; selectedFeatureIDs = [] }
+        if let label = selectedLabel, !ids.contains(label.layerID) { selectedLabel = nil }
+        extent = snapshot.extent; crs = snapshot.crs; revision = snapshot.revision
+        scaleDenominator = snapshot.scale; hiddenByScale = snapshot.hidden
+        refreshGeneration &+= 1
+    }
+
     /// The canvas was laid out at `size` (points): recheck scale ranges.
     func setCanvasSize(_ size: CGSize, engine: Engine) {
         guard size.width >= 1, size.height >= 1, size != canvasSize else { return }
@@ -125,4 +138,31 @@ final class DocumentState {
 struct SelectedLabel: Equatable, Sendable {
     let layerID: String
     let featureID: Int64
+}
+
+/// Worker-read values only; no observer or UI authority crosses this boundary.
+struct DocumentStateSnapshot: Sendable {
+    let layers: [LayerSummary]
+    let extent: ViewExtent
+    let crs: String
+    let revision: Int
+    let scale: Double
+    let hidden: [String: String]
+    static func capture(engine: Engine, size: CGSize) -> Self? {
+        for _ in 0..<3 {
+            let control = engine.documentLifecycleControl()
+            let revision = engine.revision()
+            let snapshot = Self(engine: engine, size: size)
+            let current = engine.documentLifecycleControl()
+            if !control.isClosed(), current.incarnationId() == control.incarnationId(),
+               revision == snapshot.revision, engine.revision() == revision { return snapshot }
+        }
+        return nil
+    }
+    private init(engine: Engine, size: CGSize) {
+        layers = engine.listLayers(); extent = engine.viewExtent(); crs = engine.crs()
+        scale = engine.viewScaleDenominator(width: UInt32(size.width.rounded()), height: UInt32(size.height.rounded()))
+        hidden = Dictionary(engine.layersHiddenByScale(width: UInt32(size.width.rounded()), height: UInt32(size.height.rounded())).map { ($0.id, $0.hiddenBy) }, uniquingKeysWith: { first, _ in first })
+        revision = Int(clamping: engine.revision())
+    }
 }

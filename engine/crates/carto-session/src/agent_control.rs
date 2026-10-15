@@ -13,6 +13,7 @@ use crate::jobs::JobTicket;
 use crate::{InvokeRequest, Outcome, Session, SessionError};
 
 mod native;
+mod native_context;
 pub use native::NativeSaveEffectPreparation;
 mod scope;
 use scope::AgentDispatchScope;
@@ -21,6 +22,7 @@ use scope::AgentDispatchScope;
 pub(crate) struct AgentEpoch {
     incarnation: uuid::Uuid,
     controls: Mutex<Vec<Weak<RunState>>>,
+    native_commits: Mutex<Vec<Weak<CommitControl>>>,
     publication: Mutex<()>,
     invalidated: AtomicBool,
 }
@@ -30,6 +32,7 @@ impl Default for AgentEpoch {
         Self {
             incarnation: uuid::Uuid::new_v4(),
             controls: Default::default(),
+            native_commits: Default::default(),
             publication: Default::default(),
             invalidated: Default::default(),
         }
@@ -47,6 +50,28 @@ pub struct AgentDocumentControl {
 impl AgentDocumentControl {
     pub fn native_history_control(&self) -> carto_core::command::NativeHistoryControl {
         self.history.clone()
+    }
+    /// Host-only native Close admission; never model arguments or Engine.session.
+    pub fn native_commit_control(&self) -> Result<Arc<CommitControl>, SessionError> {
+        let mut controls = self
+            .epoch
+            .native_commits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.is_closed() {
+            return Err(SessionError::Other(
+                "Native document was closed or replaced".into(),
+            ));
+        }
+        controls.retain(|weak| weak.strong_count() != 0);
+        if controls.len() >= 64 {
+            return Err(SessionError::Other(
+                "Too many active native edit admissions".into(),
+            ));
+        }
+        let control = Arc::new(CommitControl::default());
+        controls.push(Arc::downgrade(&control));
+        Ok(control)
     }
     pub fn document_id(&self) -> carto_core::DocumentId {
         self.document_id
@@ -413,6 +438,15 @@ impl AgentEpoch {
         self.finish_invalidation();
     }
     pub(crate) fn finish_invalidation(&self) {
+        let native = std::mem::take(
+            &mut *self
+                .native_commits
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        for control in native.into_iter().filter_map(|weak| weak.upgrade()) {
+            control.stop();
+        }
         let controls = std::mem::take(
             &mut *self
                 .controls
@@ -428,6 +462,44 @@ impl AgentEpoch {
 }
 
 impl Session {
+    /// Final native prepared-operation dispatch. Validate the captured incarnation
+    /// under Session, then use the same core commit boundary to reject entered Close.
+    /// I/O, application and compensation never hold a native/cancellation gate.
+    pub fn with_native_edit<T>(
+        &mut self,
+        document: &AgentDocumentControl,
+        commit: &CommitControl,
+        apply: impl FnOnce(&mut Session) -> Result<T, SessionError>,
+    ) -> Result<T, SessionError> {
+        if document.is_closed() || !document.same_document(&self.agent_document_control()) {
+            return Err(SessionError::Other(
+                "Native document was closed or replaced".into(),
+            ));
+        }
+        commit.check()?;
+        let previous = self.history.set_commit_control(Some(commit.clone()));
+        let result = apply(self);
+        self.history.set_commit_control(previous);
+        result
+    }
+    /// Exact native stack target; a delayed AppKit callback cannot undo a
+    /// newer engine step. The wrapper holds Session across check and traversal.
+    pub fn undo_native_step(&mut self, step: uuid::Uuid) -> Result<Option<String>, SessionError> {
+        if self.history.undo_step_id() != Some(step) {
+            return Err(SessionError::Other(
+                "The native Undo step is no longer at the top of this document's history".into(),
+            ));
+        }
+        self.undo()
+    }
+    pub fn redo_native_step(&mut self, step: uuid::Uuid) -> Result<Option<String>, SessionError> {
+        if self.history.redo_step_id() != Some(step) {
+            return Err(SessionError::Other(
+                "The native Redo step is no longer at the top of this document's history".into(),
+            ));
+        }
+        self.redo()
+    }
     pub(crate) fn active_agent_run(&self) -> Option<AgentRunControl> {
         self.active_agent_control.clone()
     }

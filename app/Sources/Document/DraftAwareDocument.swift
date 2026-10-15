@@ -27,10 +27,15 @@ class DraftAwareDocument: NSDocument {
     /// Call once after an actual accepted engine command, before registering
     /// its Undo callback. Undo/Redo restore this transition rather than advance
     /// a monotonic edit counter, so Undo to the saved state is exactly clean.
-    func recordDocumentModelCommand() -> DocumentModelTransition { modelChanges.recordCommand() }
+    nonisolated func recordDocumentModelCommand() -> DocumentModelTransition { modelChanges.recordCommand() }
+    nonisolated func captureDocumentModelIncarnation() -> UUID { modelChanges.current.incarnation }
+    nonisolated func recordNativeModelCommand(incarnation: UUID) -> DocumentModelTransition? {
+        modelChanges.recordCommand(ifIncarnation: incarnation)
+    }
+    nonisolated func recordNativeIntegrityChange(incarnation: UUID) { modelChanges.recordNonUndoableChange(ifIncarnation: incarnation) }
 
     /// Invoke only after the corresponding engine Undo/Redo succeeded.
-    func restoreDocumentModelState(_ transition: DocumentModelTransition, undo: Bool) {
+    nonisolated func restoreDocumentModelState(_ transition: DocumentModelTransition, undo: Bool) {
         modelChanges.restore(transition, undo: undo)
     }
 
@@ -211,6 +216,17 @@ private final class DocumentModelCheckpoints: @unchecked Sendable {
             state.undoState = UUID()
             return DocumentModelTransition(incarnation: state.incarnation, before: before, after: state.undoState)
         }
+    }
+    func recordCommand(ifIncarnation incarnation: UUID) -> DocumentModelTransition? {
+        lock.withLock {
+            guard state.incarnation == incarnation else { return nil }
+            let before = state.undoState
+            state.undoState = UUID()
+            return DocumentModelTransition(incarnation: state.incarnation, before: before, after: state.undoState)
+        }
+    }
+    func recordNonUndoableChange(ifIncarnation incarnation: UUID) {
+        lock.withLock { if state.incarnation == incarnation { state.nonUndoable = UUID() } }
     }
     func restore(_ transition: DocumentModelTransition, undo: Bool) {
         lock.withLock {

@@ -18,6 +18,17 @@ extension UTType {
 /// it into the package on every save (ADR 0003).
 final class MapDocument: DraftAwareDocument {
     let engine = Engine()
+    nonisolated private let nativeHistory = NativeDocumentHistory()
+    @MainActor private lazy var nativeUndoManager: NativeDocumentUndoManager = {
+        let manager = NativeDocumentUndoManager()
+        manager.document = self
+        return manager
+    }()
+    override var undoManager: UndoManager? {
+        get { nativeUndoManager }
+        set { super.undoManager = newValue }
+    }
+
     /// The identity each save writes (#496).
     private let identitySaves = DocumentIdentitySaves()
     @MainActor lazy var state = DocumentState()
@@ -63,6 +74,8 @@ final class MapDocument: DraftAwareDocument {
         // Journal this document's jobs where `carto job list` reads them
         // (#538): the engine's default root, kept for every later session.
         engine.setJobJournalDirectory(path: nil)
+        nativeHistory.attach(self)
+        engine.setNativeHistoryObserver(observer: nativeHistory)
     }
 
     nonisolated override class func canConcurrentlyReadDocuments(ofType typeName: String) -> Bool {
@@ -82,6 +95,9 @@ final class MapDocument: DraftAwareDocument {
     }
 
     override func finishPendingDocumentEditPreflight() throws {
+        let current = engine.documentLifecycleControl()
+        nativeHistory.adopt(current.takeHistoryReceipts(), from: current)
+        nativeHistory.consume()
         if try engine.endTerrainComparisons() { state.refresh(from: engine) }
     }
 
@@ -90,6 +106,7 @@ final class MapDocument: DraftAwareDocument {
     }
     func close(using lifecycle:DocumentLifecycleControl) {
         lifecycle.invalidate()
+        nativeUndoManager.closeAdmissions()
         nativeHostClosed = true
         nativeHostAdapter?.close()
         terrainRequests.close()
@@ -263,6 +280,8 @@ final class MapDocument: DraftAwareDocument {
     /// by its path) from vector data (copied into the project database).
     func importFile(at url: URL) {
         do {
+            let admission = try beginNativeEngineEdit()
+            defer { admission.finish() }
             let layer = try engine.importFile(path: url.path, name: nil)
             registerEngineUndo(actionName: "Import “\(layer.name)”")
             changed()
@@ -273,40 +292,75 @@ final class MapDocument: DraftAwareDocument {
 
     /// Mirror one engine history step into `NSUndoManager`, so Edit › Undo,
     /// the dirty dot and autosave all work.
-    func registerEngineUndo(actionName: String, changesSchema: Bool = false) {
-        let transition = recordDocumentModelCommand()
-        registerEngineUndo(actionName: actionName, changesSchema: changesSchema, transition: transition)
+    /// Begin before any native engine edit and retain through its actual Undo
+    /// registration. This cached admission never acquires Engine.session.
+    func beginNativeEngineEdit() throws -> NativeEditAdmission {
+        let current = engine.documentLifecycleControl()
+        let admission = try current.beginNativeEdit()
+        nativeHistory.adopt(admission.takePriorReceipts(), from: current)
+        nativeHistory.consume()
+        return admission
     }
 
-    private func registerEngineUndo(actionName: String, changesSchema: Bool,
-                                    transition: DocumentModelTransition) {
-        registerDocumentUndo(actionName: actionName) { manager in
-            manager.registerUndo(withTarget: self) { doc in
-                do {
-                    try doc.engine.setTerrainWritable(writable: !doc.isLocked)
-                    guard try doc.engine.undo() != nil else { return }
-                    doc.restoreDocumentModelState(transition, undo: true)
-                    doc.registerEngineRedo(actionName: actionName, changesSchema: changesSchema, transition: transition)
-                    if changesSchema { doc.state.schemas.reset() }
-                    doc.changed()
-                } catch { doc.presentEngineError(error, title: "The edit couldn’t be undone.") }
+    func synchronizeAgentContext() async throws { try await hostContextSync.flush() }
+
+    func consumeNativeHistory() { nativeHistory.consume() }
+
+    func registerEngineUndo(actionName: String, changesSchema: Bool = false) {
+        let current = engine.documentLifecycleControl()
+        nativeHistory.adopt(current.takeHistoryReceipts(), from: current)
+        nativeHistory.consume(manualActionName: actionName, changesSchema: changesSchema)
+    }
+
+    func registerNativeHistoryStep(_ step: String, actionName: String, changesSchema: Bool, agent: Bool) {
+        let register = {
+            self.registerDocumentUndo(actionName: actionName) { manager in
+                manager.registerUndo(withTarget: self) { doc in
+                    doc.traverseNativeHistory(step, actionName: actionName, changesSchema: changesSchema, undo: true)
+                }
             }
+        }
+        if agent { nativeUndoManager.registerAgentUnit(register) } else { register() }
+    }
+
+    private func traverseNativeHistory(_ step: String, actionName: String, changesSchema: Bool, undo: Bool) {
+        do {
+            let admission = try beginNativeEngineEdit()
+            defer { admission.finish() }
+            try engine.setTerrainWritable(writable: !isLocked)
+            let result = undo ? try engine.undoNativeStep(admission: admission, stepId: step)
+                              : try engine.redoNativeStep(admission: admission, stepId: step)
+            guard result != nil else { return }
+            registerDocumentUndo(actionName: actionName) { manager in
+                manager.registerUndo(withTarget: self) { doc in
+                    doc.traverseNativeHistory(step, actionName: actionName, changesSchema: changesSchema, undo: !undo)
+                }
+            }
+            if changesSchema { state.schemas.reset() }
+            changed()
+        } catch {
+            presentEngineError(error, title: undo ? "The edit couldn’t be undone." : "The edit couldn’t be redone.")
         }
     }
 
-    private func registerEngineRedo(actionName: String, changesSchema: Bool,
-                                    transition: DocumentModelTransition) {
-        registerDocumentUndo(actionName: actionName) { manager in
-            manager.registerUndo(withTarget: self) { doc in
-                do {
-                    try doc.engine.setTerrainWritable(writable: !doc.isLocked)
-                    guard try doc.engine.redo() != nil else { return }
-                    doc.restoreDocumentModelState(transition, undo: false)
-                    doc.registerEngineUndo(actionName: actionName, changesSchema: changesSchema, transition: transition)
-                    if changesSchema { doc.state.schemas.reset() }
-                    doc.changed()
-                } catch { doc.presentEngineError(error, title: "The edit couldn’t be redone.") }
-            }
+    func nativeHistoryIntegrityFailed(_ receipt: NativeHistoryReceipt) {
+        // Core reports the actual removed stack entry and changed model; no new
+        // native Undo unit is invented for a failed compensation/traversal.
+        undoManager?.removeAllActions(withTarget: self)
+        state.schemas.reset()
+    }
+
+    func refreshAfterNativeHistory() {
+        let engine = engine
+        let current = engine.documentLifecycleControl()
+        let size = state.canvasSize
+        Task { [weak self] in
+            let snapshot = await Task.detached(priority: .userInitiated) {
+                DocumentStateSnapshot.capture(engine: engine, size: size)
+            }.value
+            guard let self, let snapshot, !current.isClosed(),
+                  current.incarnationId() == self.engine.documentLifecycleControl().incarnationId() else { return }
+            self.state.apply(snapshot)
         }
     }
 
@@ -326,6 +380,8 @@ final class MapDocument: DraftAwareDocument {
     func performEngineEdit(_ actionName: String, changesSchema: Bool = false,
                            onError: ((Error) -> Void)? = nil, _ edit: (Engine) throws -> Bool) -> Bool {
         do {
+            let admission = try beginNativeEngineEdit()
+            defer { admission.finish() }
             try engine.setTerrainWritable(writable: !isLocked)
             guard try edit(engine) else { return false }
             registerEngineUndo(actionName: actionName, changesSchema: changesSchema)
