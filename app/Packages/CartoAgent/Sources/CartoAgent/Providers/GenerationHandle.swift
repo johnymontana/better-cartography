@@ -76,6 +76,19 @@ public final class GenerationHandle: Sendable {
         return CommittedToolCall.committed(in: Transcript(entries: Array(transcript.dropFirst(turnStart))))
     }
 
+    /// Called only with this handle's successful SDK result. Earlier history,
+    /// pre-tool prose, tool-output endings and empty/structured responses are
+    /// not a fresh terminal answer. The text remains model-authored, not proof
+    /// of answer correctness or requested effects.
+    func terminalResponseText(in result: GenerationResult) -> String? {
+        let turnStart = state.withLock { $0.turnStart }
+        guard result.transcript.count > turnStart, let last = result.transcript.last, case .response(let response) = last else { return nil }
+        let text = response.segments.compactMap { segment -> String? in
+            if case .text(let value) = segment { return value.content }; return nil
+        }.joined(separator: "\n")
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+    }
+
     /// Record the session's transcript and where this turn's entries start; the
     /// runner calls it before the turn ends.
     func recordTranscript(_ transcript: Transcript, turnStart: Int) {

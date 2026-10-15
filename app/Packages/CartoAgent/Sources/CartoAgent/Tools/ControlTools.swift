@@ -231,7 +231,7 @@ public struct SwitchPhaseTool: Tool, Sendable {
     private let fullParameters: GenerationSchema
     private let presentation: GoalPlanPresentation
     public let description = """
-        Change windows only for needed tools. Read then finish with your answer; no plan for observations. Submit goal_plan before effects; it freezes, never grants permission.
+        Change windows for missing tools. Observations read then answer directly. Submit goal_plan before effects; it freezes, never grants permission.
         """
 
     @Generable
@@ -325,7 +325,7 @@ public struct SwitchPhaseTool: Tool, Sendable {
                 !active.names.contains(CapabilityManifest.toolName(for: $0))
             }
             if !missing {
-                return "This phase is already active; no transition was made. Use the current tools, or finish with the answer after reading. To reach a missing tool, inspect its exact name. Current tools: " + active.names.sorted().joined(separator: ", ")
+                return "This phase is already active; no transition was made. Use the current tools, or answer directly after reading. To reach a missing tool, inspect its exact name. Current tools: " + active.names.sorted().joined(separator: ", ")
             }
         }
         // Ranked once: the answer and the next turn's tools come from the same request
@@ -374,7 +374,7 @@ public struct AskUserTool: Tool, Sendable {
 /// Ends the run with a summary.
 public struct FinishTool: Tool, Sendable {
     public let name = ControlToolName.finish
-    public let description = "Finish with your actual answer. For observations: read current facts, then done; no plan/witnesses. For planned work: every step needs its witness. blocked/refused names unfinished work. A read cannot prove an edit."
+    public let description = "End with actual outcomes. Observations can answer directly after reading, without finish. Planned done needs every step's witness. blocked/refused names unfinished work. A read cannot prove an edit."
 
     @Generable
     public struct Arguments {

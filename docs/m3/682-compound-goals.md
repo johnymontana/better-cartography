@@ -1,6 +1,19 @@
 # #682 compound goals: execution evidence and retained qualification
 
 This branch remains an unqualified implementation draft and #682 stays open.
+[Checkpoint11](682-actual-read-checkpoint11.md) failed its actual ordinary read,
+making the retained checkpoint09–11 total **0/3 tasks achieved**. A real successful
+layer read was followed by an actual terminal SDK response naming both layers,
+but no finish tool call. Required completion recovery then exceeded context:
+4080 tokens against3584 allowed. Revision38 and map state remained unchanged.
+The previous candidate passed99 focused tests in14 suites after two failed
+fixture expectations were corrected; both receipts remain preserved.
+
+The next source-only correction accepts a new terminal typed SDK response after
+that actual read without requiring finish. It does not parse JSON-looking prose
+as authority, reuse pre-read text, or synthesize completion/goalEvidence. It is
+uncompiled and unexecuted; no later actual success is claimed.
+
 [Checkpoint10](682-actual-read-checkpoint10.md) retains two actual installed-Qwen
 ordinary-read failures across checkpoints09/10: **0/2 tasks achieved**. The latest
 read returned the actual layer names intact, then two redundant same-phase controls
@@ -91,8 +104,9 @@ window. This does not invoke a tool or widen immutable scope.
 Three identical successful reads with the same normalized arguments, actual result and
 revision trigger one recovery. Continued repetition fails clearly. Real pending own jobs
 enter the existing observation relay instead of spending inference on rapid polling.
-A prose ending, or a no-plan done without a fresh substantive read and nonempty
-finish answer, gets one completion recovery, then incomplete status.
+A prose ending without a fresh substantive read and new terminal SDK answer,
+or a no-plan done without that read and nonempty finish answer, gets one
+completion recovery, then incomplete status.
 Actual questions use ask_user; stored prose is not parsed into invented questions.
 
 A model supplies a bounded structured `goal_plan` on switch_phase before effects. The runner binds it to

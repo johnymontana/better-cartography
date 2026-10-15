@@ -47,6 +47,24 @@ struct FakeGenerationTests {
         #expect(result.structured == nil)
     }
 
+    @Test func terminalAnswerRequiresANewTypedResponseRatherThanResultTextOrEarlierHistory() async throws {
+        let provider = Fixtures.textProvider(Self.script)
+        let handle = provider.generate(GenerationRequest(prompt: Prompt("How many layers?"), tools: [CountingTool()]))
+        let result = try await handle.result()
+        #expect(handle.terminalResponseText(in: result) == "There are three layers.")
+        let throughOutput = Transcript(entries: Array(result.transcript.dropLast()))
+        let toolEnding = GenerationResult(transcript: throughOutput, text: "Earlier prose must not be a fallback", total: .zero)
+        #expect(throughOutput.last?.kindName == "toolOutput")
+        #expect(handle.terminalResponseText(in: toolEnding) == nil)
+        let emptyEnding = GenerationResult(transcript: Transcript(entries: Array(throughOutput) + [
+            .response(Transcript.Response(segments: [Fixtures.text("empty", " \n\t ")]))]), text: result.text, total: .zero)
+        #expect(handle.terminalResponseText(in: emptyEnding) == nil)
+        // The existing handle metadata marks all of this transcript as history.
+        // Its formerly valid terminal response is no new response for that turn.
+        handle.recordTranscript(result.transcript, turnStart: result.transcript.count)
+        #expect(handle.terminalResponseText(in: result) == nil)
+    }
+
     @Test func cancelEndsTheStreamWithinFiftyMilliseconds() async throws {
         let fragments = (0..<200).map { FakeTurn.Step.text("word\($0) ") }
         let provider = Fixtures.textProvider([FakeTurn(steps: fragments)], fragmentDelay: .milliseconds(10))
