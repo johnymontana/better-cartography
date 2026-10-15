@@ -37,17 +37,28 @@ model qualification is claimed by this branch.
 
 ## Verification state
 
-Qualified with the #579 foundation's engine tree
-`e24be6a4cca1bd75f2547dfe1ecb429e7d403714`: formatting and strict workspace Clippy
-pass, GPU-required workspace tests pass **1,861 top-level plus one isolated child
-test**, and all six focused scope tests pass (`/tmp/m3-579-scope.log`). Fresh actual
-Debug bindings contain `beginAgentRunScoped`; the full hostless Xcode suite passes
-**165 native and 355 CartoAgent tests** using them (`/tmp/m3-579-xcode.log`).
-
-The five Session and one actual FFI regressions cover
+Implemented during the external-effects lane's exclusive build window. Formatting
+and diff checks pass. Six Session and one actual FFI regression are added for
 direct/nested/prepared/discovery boundaries, live/expired/inactive constraints,
 approval replay/native preparation, exact trusted-context exception, Stop and
-same-UUID replacement, plus actual allowed-wrapper/excluded-child checks. Exact
-local CI and #637/#45 production consumption remain pending; a Swift catalog
-filter alone does not satisfy this issue. This does not claim local model, human
-or hardware qualification.
+same-UUID replacement, including a permitted change-set wrapper containing an
+excluded child step. The six actual Session regressions pass on the integrated
+#579 source, zero failures in 0.15 seconds (`/tmp/m3-579-scope.log`). Its tested
+scope module is byte-identical to this branch (SHA-256
+`42e65fa28c5e2f8d7814c5216afa8068f80960b718ffe15b9d8c18741cb4cd53`).
+The integrated #579 source at `9d55adbf` (engine tree
+`e24be6a4cca1bd75f2547dfe1ecb429e7d403714`) also passed strict workspace Clippy,
+formatting and 1,861 GPU-required workspace tests plus one subprocess test, with
+no failures. Those include the actual FFI scope regression. Debug bindings were
+generated from implementation-identical engine source at `88cf1b74`; their
+provenance is `/tmp/m3-579-bindings-provenance.json`. The static library SHA-256 is
+`2f08fa2ddeccfdeccf83b0b860bb7b949e32ed9d8472d4e908dd3c45b7e9a85b`;
+the generated Swift SHA-256 is
+`a0223d5213143e8c21e4cc817831a74a723f158a6c936589f21b60d54488fe36`.
+Its full hostless Xcode run passed 165 native and 355 CartoAgent tests, with one
+opt-in interrupted-download test skipped (`/tmp/m3-579-xcode.log`).
+
+These are integrated receipts, not a separate build of this narrower branch.
+The exact current-main merge train remains required. The actual #637 Runner and
+#45 native preview consuming this endpoint are still being verified; a Swift
+catalog filter alone does not satisfy their acceptance.

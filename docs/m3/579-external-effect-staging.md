@@ -182,3 +182,12 @@ actual build/hardware and observed results; these steps are not a claim that the
 checks have run. The broader native picker/batch/save checkpoint automation tests
 remain retained for M3.1 UI consumption and are covered here by automated scoped
 adapter, actual writer, journal and cancellation regressions.
+
+## Foundation train alignment
+
+Before the exact current-main train, #676 (`c80015e3`) was merged into this branch.
+Its overlapping run-state allocation/native-save export and change-set ledger fixture
+were resolved to the already-qualified #579 source: the engine and app trees are
+byte-identical to `9d55adbf`. The scope evidence takes #676's fuller integrated
+receipts. This ancestry/documents alignment adds no implementation or native
+qualification; the exact train remains required before merge.
