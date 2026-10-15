@@ -127,6 +127,17 @@ public struct InspectTool: Tool, Sendable {
     let invoker: any CapabilityInvoker
     let manifest: CapabilityManifest
     let turn: TurnContext
+    private let ranking: PhaseRanking?
+    private let controls: ControlState?
+
+    init(invoker: any CapabilityInvoker, manifest: CapabilityManifest, turn: TurnContext,
+         ranking: PhaseRanking? = nil, controls: ControlState? = nil) {
+        self.invoker = invoker
+        self.manifest = manifest
+        self.turn = turn
+        self.ranking = ranking
+        self.controls = controls
+    }
 
     /// Runs in the run's action slot, like every engine call of the run (#564).
     public func call(arguments: Arguments) async throws -> String {
@@ -189,6 +200,26 @@ public struct InspectTool: Tool, Sendable {
                 }
                 if !argument.doc.isEmpty { text += " — \(argument.doc)" }
                 lines.append(text)
+            }
+        }
+        if let active = controls?.activeTools {
+            lines.append("callable_in_current_turn: \(active.names.contains(row.toolName))")
+            if row.isImplemented, !active.names.contains(row.toolName), let ranking, let controls {
+                // An inspected row must be reachable, including one crowded out of
+                // its own phase's five domain slots. Carry the original goal and
+                // pin the exact inspected operation; do not treat discovery as an
+                // invocation or infer permission from a natural-language phase hint.
+                let phase = ranking.candidates(for: active.phase).contains(where: { $0.id == row.id })
+                    ? active.phase : ToolPhase.phase(forDomain: row.domain)
+                var request = active.request
+                request.requestedOperationIDs = [row.id]
+                let names = ControlToolName.all + ranking.domainTools(for: phase, request: request).map(\.name)
+                if names.contains(row.toolName) {
+                    controls.record(PhaseSwitch(phase: phase, reason: "Present the inspected tool \(row.toolName)",
+                                                request: request, toolNames: names))
+                    lines.append("Next turn presents the inspected tool; phase \(phase.rawValue); tools: " + names.joined(separator: ", "))
+                    lines.append("Continue the whole user goal from verified results. This transition has made no map change.")
+                }
             }
         }
         return lines.joined(separator: "\n")

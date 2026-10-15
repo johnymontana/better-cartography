@@ -25,7 +25,7 @@ public struct ToolBridge: Sendable {
         let ranking = PhaseRanking(catalog: catalog)
         let controlTools: [any Tool] = [
             DiscoverCapabilitiesTool(invoker: invoker, turn: turn),
-            InspectTool(invoker: invoker, manifest: manifest, turn: turn),
+            InspectTool(invoker: invoker, manifest: manifest, turn: turn, ranking: ranking, controls: controls),
             SwitchPhaseTool(ranking: ranking, state: controls, turn: turn),
             AskUserTool(state: controls, turn: turn),
             FinishTool(state: controls, turn: turn),
@@ -44,13 +44,15 @@ public struct ToolBridge: Sendable {
 
     /// The tools of one turn: the five control tools and the phase's ranked domain tools.
     public func generationTools(phase: ToolPhase, request: RoutingRequest) -> [any Tool] {
-        router.tools(for: phase, request: request)
+        let tools = router.tools(for: phase, request: request)
+        controls.configure(phase: phase, request: request, toolNames: tools.map(\.name))
+        return tools
     }
 
     /// The tools a `switch_phase` answer promised: their names equal
     /// `phaseSwitch.toolNames`, ranked for the same request (#564).
     public func generationTools(for phaseSwitch: PhaseSwitch) -> [any Tool] {
-        router.tools(for: phaseSwitch.phase, request: phaseSwitch.request)
+        generationTools(phase: phaseSwitch.phase, request: phaseSwitch.request)
     }
 
     /// The next turn's tools: a pending `switch_phase` wins (taken, so it applies once),
