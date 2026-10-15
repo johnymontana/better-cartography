@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "issue": 48,
+  "scope": "authoring/schema/deterministic fixture check only; no model, no task-success qualification",
+  "task_source_head": "e4148cad6660aa313103c727116a60e52bc3cabe",
+  "cli_sha256": "aa3c064868cd0e6991f0e65e2fb4611723e628efcd358676f7534a6b57ffe6be",
+  "cli_tested_source": "0f128ce360de4a7f6a4d8eee3a15025d12430d03",
+  "cli_tested_merge": "99a6e318629e7455c6bb798f963e034600ada41e",
+  "cli_tested_tree": "e9d090a25093fb66d70e6f264000f57176f53d56",
+  "original_receipt": {
+    "path": "/private/tmp/m31-48-authoring-check01/receipt.json",
+    "sha256": "80a3736eb6910be072b00c68d767d67e08b63b60d71598767fed2af43418cacb",
+    "bytes": 5443
+  },
+  "fixture_root": "/Users/lyonwj/github/johnymontana/better-cartography",
+  "task_paths_root": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-48-fast-feedback-regressions/evals/regressions/fast-feedback",
+  "invocation": {
+    "executable": "/private/tmp/m31-666-scoring-attempt01/carto",
+    "commands": [
+      "eval validate --root <fixture_root> --json <six explicit task paths>",
+      "eval check --root <fixture_root> --json <six explicit task paths>"
+    ],
+    "full_exact_argv_in_original_receipt": true
+  },
+  "steps": [
+    {
+      "action": "validate",
+      "exit_code": 0,
+      "seconds": 0.2175035830005072,
+      "original_output": {
+        "path": "/private/tmp/m31-48-authoring-check01/validate.json",
+        "sha256": "bc30f649e2fc412cb6c3514c7fe1fd0524a1a2837fb322056da37b38eeedebbe",
+        "bytes": 925
+      },
+      "output_hash_matches_receipt": true,
+      "tasks": [
+        {
+          "file": "ff01-list.yaml",
+          "problems": []
+        },
+        {
+          "file": "ff02-direct-rename.yaml",
+          "problems": []
+        },
+        {
+          "file": "ff03-inspect-rename-verify.yaml",
+          "problems": []
+        },
+        {
+          "file": "ff04-compound-style.yaml",
+          "problems": []
+        },
+        {
+          "file": "ff05-width-only.yaml",
+          "problems": []
+        },
+        {
+          "file": "ff06-continued-read-rename-read.yaml",
+          "problems": []
+        }
+      ]
+    },
+    {
+      "action": "check",
+      "exit_code": 0,
+      "seconds": 0.6407337079981517,
+      "original_output": {
+        "path": "/private/tmp/m31-48-authoring-check01/check.json",
+        "sha256": "312aa94335c3764a4e291df9b8462b50f8ef4b6532b1066751547204141d6c7e",
+        "bytes": 24461
+      },
+      "output_hash_matches_receipt": true,
+      "tasks": [
+        {
+          "file": "ff01-list.yaml",
+          "problems": [],
+          "resolved_task_present": true
+        },
+        {
+          "file": "ff02-direct-rename.yaml",
+          "problems": [],
+          "resolved_task_present": true
+        },
+        {
+          "file": "ff03-inspect-rename-verify.yaml",
+          "problems": [],
+          "resolved_task_present": true
+        },
+        {
+          "file": "ff04-compound-style.yaml",
+          "problems": [],
+          "resolved_task_present": true
+        },
+        {
+          "file": "ff05-width-only.yaml",
+          "problems": [],
+          "resolved_task_present": true
+        },
+        {
+          "file": "ff06-continued-read-rename-read.yaml",
+          "problems": [],
+          "resolved_task_present": true
+        }
+      ]
+    }
+  ],
+  "model_or_scenario_turns_executed": false,
+  "preconditions_and_expected_postconditions_executed": false,
+  "task_successes_established": 0,
+  "qualification": "unqualified",
+  "limits": [
+    "schema/input/fixture/reference authoring checks only",
+    "no local-model attempt or answer-quality scoring",
+    "expected state oracles still require scenario-level runtime checks and human validation before freeze",
+    "#666 v2 attribution and #730 model-visible delivery remain pending",
+    "full >=100-task, three actual >=95% runs and all critical/native/human/hardware gates unchanged"
+  ]
+}

@@ -46,3 +46,23 @@ strategy can currently trigger a one-path scorer false negative; preserve its
 trace and resolve the scorer authoring gap instead of labelling it an agent task
 failure. No prompt or assertion is tailored to make discovery/orchestration look
 successful, and no runtime/freeze claim accompanies this adjustment.
+
+## Narrow authoring check01
+
+The [archived small summary](48-fast-feedback-authoring-check01.json) identifies
+the original receipt and raw-output hashes. Root checked task source `e4148cad`
+using the frozen #666 CLI `aa3c0648…`, built/tested at source `0f128ce3`, merge
+`99a6e318629e7455c6bb798f963e034600ada41e`, tree
+`e9d090a25093fb66d70e6f264000f57176f53d56`. Both validate and check exited0;
+each reported six files and zero problems. Exact argv and original outputs remain
+under `/private/tmp/m31-48-authoring-check01`. The original repository was the
+fixture/input root, while all six task paths explicitly selected this worktree.
+
+This establishes schema/input/fixture/reference authoring checks, including
+regeneration and reference resolution. It executes no model/scenario turns,
+precondition/expected-state oracle or final-answer assessment and establishes
+zero agent task successes. The tasks remain **UNQUALIFIED**, outside the frozen
+corpus, with human/oracle review and actual v2/delivery/model qualification
+pending. This archival edit only read/hash/serialized existing evidence and
+checked its diff; no further engine, test, build, model, GUI or GitHub operation
+was run. Full thresholds and all separately retained gates remain unchanged.
