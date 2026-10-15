@@ -267,3 +267,32 @@ Actual #682 local-model read delivery and overall task/answer quality are separa
 evidence, not inferred from these mock controls; #730 remains the delivery/answer
 qualification owner. Full corpus, three actual >=95% runs, integrity/native/human
 and actual16GB gates remain unchanged and unmet where separately recorded.
+
+## Design-baseline integration — 2026-10-15
+
+The clean published checkpoint `e0457a3e80530786c6111266f6dbb44dd74f360b` is
+preserved by `codex/666-before-design-integration-e0457a3e`; this branch was rebased
+without conflicts onto `53e036144a91db120dba10add3801f994f047d5e`.
+The `app/`, `engine/` and `evals/` tree IDs are identical before and after the
+rebase. The [consolidated baseline v0.2](../design/baseline.md), DB-07/DB-12, and
+registry-pinned
+[shell v0.1](https://github.com/johnymontana/better-cartography/blob/22210969de10183873343c42f7314fa442f64aed/docs/design/reviews/699-shell-review.md),
+SH-03/SH-06, require factual results and preserved document context. The pinned
+[collaboration v0.1](https://github.com/johnymontana/better-cartography/blob/776db5a9103bcd3ba92658ca899d9c6c1b81c788/docs/design/reviews/700-collaboration-review.md),
+COLLAB-004/006, requires actual effect/history records and truthful partial,
+canceled and unknown outcomes. The verified-read archive remains evidence of
+actual engine results; it does not establish what reached the model or whether
+the answer was correct. #730 retains that separate delivery/answer boundary.
+No scorer or protocol behavior changed, and no design/issue-contract conflict
+was found in this bounded source review.
+
+The focused development receipt and six explicit-mock controls above remain
+historical evidence for the exact b8010812-based merge, evaluator and retained
+#682 runner they name. Rebasing does not turn them into current-main CI, actual
+model quality, v2 continued-turn evidence or native acceptance. This integration
+ran no tests, builds, model or GUI actions. The
+[native readiness review](../design/reviews/698-native-readiness.md) expressly
+separates source/fixture evidence from running-app proof. Current-main full CI,
+the default v2 process controls and applicable actual-model/native qualification
+remain pending. The one-time design-PR CI exception does not apply here; #50's
+full corpus, three >=95% runs and actual16GB gates remain unchanged.
