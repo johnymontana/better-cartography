@@ -55,7 +55,7 @@ is still rejected by the runner.
 
 ## Verification status
 
-The draft compiles against accepted CI12's frozen generated CartoEngine package
+The pre-scope draft compiled against accepted CI12's frozen generated CartoEngine package
 (tested merge `d035b258f6571b54daca828ed33a10fb33f92d86`, tree
 `5f9444c335d87ae4d9f9d83ea25f8f506888b4ff`) and the published Runner prerequisite.
 Full Xcode verification at `327ee9ca` passed **174 native tests and 382 Agent
@@ -78,6 +78,22 @@ reference reuse and different-reference refusal. Native boundary tests use the
 actual Engine/router/runner/SwiftUI hosting controller and SDK fake provider, with
 isolated temporary history. They are deterministic engineering checks, not local
 model or hardware qualification.
+
+The current source-only preview integration stacks the actual #579 native host
+source `88cf1b74`, #637's private scoped runner and document-wide fact checks, and
+its persistence-failure binding revocation correction. The generated package was
+APFS-cloned from #579 after generation stopped; all five artifact hashes match
+`/private/tmp/carto-45-bindings-provenance.json`. Updated code passes Swift source
+parsing and diff checks only. Updated runtime tests have **not run**; the older
+174/382 baseline does not qualify the scoped stack or new async host factory.
+
+Chat presents the actual selected-scope event, including a retained-constraint
+inspection-only reason. Cached identity/incarnation checks use the engine's shared
+accepted lifecycle mirror. Actual coherent `documentInfo` reads remain off-main.
+New source regressions exercise concurrent native host preparation, actual
+same-UUID engine/package reopen and replacement host liveness. The shared producer's
+async host-context flush and Agent-origin native Undo/dirty observer remain #504
+integration requirements before the full native chat run.
 
 Production acceptance is **pending #44/#579 invocation guards and #504 native
 change-observer/Undo integration**, accepted merge CI, actual local-model native
@@ -133,8 +149,9 @@ controlled fake test does not satisfy these steps.
    profile switch, cloud path or invented success occurs.
 
 Record exact accepted build, observed revisions/keys, actual callbacks and any
-unmet step. GUI, real-model ten-turn responsiveness, VoiceOver and 16 GB hardware
-qualification remain pending until their actual receipts are attached.
+unmet step. GUI and real-model ten-turn responsiveness remain pending until their
+actual preview receipts are attached. Full-agent VoiceOver and 16 GB hardware
+qualification remain separate retained M3.1 gates.
 
 For the preview's coarse constraint guard, use an owned fixture with an actual
 active engine constraint. Confirm inspection succeeds while each requested preview
