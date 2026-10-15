@@ -15,6 +15,10 @@ public struct FakeTurn: Sendable {
         case text(String)
         /// A tool call; the session runs the tool and asks the model again.
         case toolCall(name: String, argumentsJSON: String)
+        /// Test scripts may consume actual prior tool-result keys/IDs. This keeps
+        /// evidence-sensitive fixtures on the real SDK path without guessing a
+        /// run UUID or bypassing the production runner's plan/witness checks.
+        case toolCallWithArguments(name: String, arguments: @Sendable (Transcript) throws -> String)
         case delay(Duration)
     }
 
@@ -82,6 +86,11 @@ public struct FakeExecutor: LanguageModelExecutor {
             case .text(let text):
                 await channel.send(.response(action: .appendText(text, tokenCount: 1)))
             case .toolCall(let name, let json):
+                await channel.send(.toolCalls(action: .toolCall(
+                    id: "fake-call-\(index)-\(call)", name: name, action: .appendArguments(json, tokenCount: 1))))
+                call += 1
+            case .toolCallWithArguments(let name, let arguments):
+                let json = try arguments(request.transcript)
                 await channel.send(.toolCalls(action: .toolCall(
                     id: "fake-call-\(index)-\(call)", name: name, action: .appendArguments(json, tokenCount: 1))))
                 call += 1
