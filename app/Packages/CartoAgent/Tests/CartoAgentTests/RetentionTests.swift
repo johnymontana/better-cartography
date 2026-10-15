@@ -4,6 +4,7 @@ import FoundationModels
 import Testing
 @testable import CartoAgent
 
+@Suite(ConversationFixtureLifetime())
 struct RetentionTests {
     static let kib = 1024
 

@@ -7,6 +7,7 @@ import Testing
 /// What is stored is the user's text (only credential syntax is redacted), and a
 /// committed effect counts as in the document only when the store can prove it
 /// (#324 review round 3).
+@Suite(ConversationFixtureLifetime())
 struct StoreReviewRound3Tests {
     // MARK: - Finding 1: redaction never damages prose
 

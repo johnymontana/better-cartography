@@ -3,6 +3,7 @@ import Foundation
 import Testing
 @testable import CartoAgent
 
+@Suite(ConversationFixtureLifetime())
 struct DocumentConstraintPresenceTests {
     @Test func retainedFactsRemainVisibleAcrossReopenAndManyOtherConversations() throws {
         let directory = try TemporaryDirectory()

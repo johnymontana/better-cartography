@@ -3,6 +3,7 @@ import Foundation
 import Testing
 @testable import CartoAgent
 
+@Suite(ConversationFixtureLifetime())
 struct FinishSummaryStoreTests {
     @Test func terminalSummaryIsRecordedOnceWithConservativeDedupAndRunIsolation() throws {
         let directory = try TemporaryDirectory()

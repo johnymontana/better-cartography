@@ -3,6 +3,7 @@ import Foundation
 import Testing
 @testable import CartoAgent
 
+@Suite(ConversationFixtureLifetime())
 struct SharedProviderTests {
     @Test func verifiedDefaultCandidateNeedsAnExplicitChoiceBeforeProviderPreparation() async throws {
         let setup = try ModelManagementTests.Setup()

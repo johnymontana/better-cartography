@@ -7,6 +7,7 @@ import Testing
 /// What is written to the SQLite file itself (not only what is exported), the
 /// once-per-session open, import provenance and the read-only open paths (#324
 /// review round 1).
+@Suite(ConversationFixtureLifetime())
 struct StoreReviewFixTests {
     static let bearer = "Bearer abcdefghijklmnop1234"
     static let bearerSecret = "abcdefghijklmnop1234"
@@ -83,6 +84,7 @@ struct StoreReviewFixTests {
         #expect(!service.hasStore(documentID: id), "viewing created a store")
         let store = try #require(try session.store(documentID: id, parentDocumentID: nil, currentRevision: 0,
                                                    packagePath: nil, create: true))
+        ConversationFixtureScope.current?.track(store)
         // A live run waiting on an approval.
         let seeded = try ConversationFixtures.seed(store)
         let approval = ApprovalRecord(runID: seeded.run, key: OperationKey(runID: seeded.run, index: 1),
@@ -93,6 +95,7 @@ struct StoreReviewFixTests {
         for _ in 0..<3 {
             let again = try #require(try session.store(documentID: id, parentDocumentID: nil, currentRevision: 3,
                                                        packagePath: "/Volumes/W/Map.bcarto"))
+            ConversationFixtureScope.current?.track(again)
             #expect(again === store)
         }
         #expect(store.pendingApprovals().map(\.id) == [approval.id])
@@ -108,6 +111,7 @@ struct StoreReviewFixTests {
                                                jobs: FakeJobOutcomeSource())
         let reopened = try #require(try next.store(documentID: id, parentDocumentID: nil, currentRevision: 3,
                                                    packagePath: nil))
+        ConversationFixtureScope.current?.track(reopened)
         #expect(next.report?.interruptedRuns == [seeded.run])
         #expect(next.report?.expiredApprovals == [approval.id])
         #expect(reopened.pendingApprovals().isEmpty)
@@ -121,11 +125,13 @@ struct StoreReviewFixTests {
         let session = DocumentConversationSession(service: service, jobs: FakeJobOutcomeSource())
         let first = try #require(try session.store(documentID: id, parentDocumentID: nil, currentRevision: 0,
                                                    packagePath: nil, create: true))
+        ConversationFixtureScope.current?.track(first)
         _ = try ConversationFixtures.seed(first)
         try service.remove(documentID: id)
         #expect(try session.store(documentID: id, parentDocumentID: nil, currentRevision: 0, packagePath: nil) == nil)
         let second = try #require(try session.store(documentID: id, parentDocumentID: nil, currentRevision: 0,
                                                     packagePath: nil, create: true))
+        ConversationFixtureScope.current?.track(second)
         #expect(second !== first)
         #expect(second.conversations().isEmpty)
     }
@@ -142,6 +148,7 @@ struct StoreReviewFixTests {
         #expect(try service.importHistory(from: parentID, into: childID) == 1)
 
         let meta = try service.open(childID, create: false)
+        ConversationFixtureScope.current?.track(meta)
         #expect(meta.parentDocumentID == parentID)
         let recorded = try meta.withConnection { (db) throws(ConversationStoreError) in
             ConversationSchema.meta("parent_document_id", on: db)

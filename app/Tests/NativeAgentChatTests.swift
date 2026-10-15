@@ -1,6 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
-import CartoAgent
+@testable import CartoAgent
 import CartoEngine
 import FoundationModels
 import SwiftUI
@@ -8,11 +8,12 @@ import Testing
 
 /// Actual Engine + native router + Runner + SDK fake provider. These deterministic
 /// boundary checks are not real-model or hardware qualification.
-@MainActor @Suite(.serialized, .timeLimit(.minutes(1)))
+@MainActor @Suite(ConversationFixtureLifetime(), .serialized, .timeLimit(.minutes(1)))
 struct NativeAgentChatTests {
     private func directory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Chat45-\(UUID())")
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try #require(ConversationFixtureScope.current).own(url)
         return url
     }
     private func eventually(model: AgentChatModel? = nil, _ check: @MainActor () -> Bool) async throws {
@@ -39,7 +40,12 @@ struct NativeAgentChatTests {
                                               prepareProfile: { coordinator in
             try await coordinator.ensureProvider(provider, role: .text); return profile
         })
-        return AgentChatModel(backend: backend)
+        let scope = try #require(ConversationFixtureScope.current)
+        let tracked = FixtureBackend(backend: backend, session: session, coordinator: coordinator, scope: scope)
+        let model = AgentChatModel(backend: tracked)
+        scope.beforeStop { await MainActor.run { tracked.closed = true; model.invalidate(closing: true) } }
+        scope.whenQuiescent { session.forget() }
+        return model
     }
 
     private func lineFixture(document: MapDocument, root: URL) throws -> String {
@@ -62,7 +68,7 @@ struct NativeAgentChatTests {
     }
 
     @Test func nativeHistoryImportStopsBothSameUUIDChatsBeforeRetainingConstraints() async throws {
-        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let root = try directory()
         let history = root.appendingPathComponent("history")
         let document = MapDocument(); let duplicate = MapDocument()
         let controller = NSDocumentController.shared
@@ -76,6 +82,7 @@ struct NativeAgentChatTests {
         let parent = document.engine.documentLifecycleControl().documentId()
         let (originalStore, _) = try service.store(for: parent, parentDocumentID: nil,
             currentRevision: document.engine.revision(), jobs: NoJobOutcomes(), packagePath: nil)
+        ConversationFixtureScope.current?.track(originalStore)
         let originalConversation = try originalStore.createConversation(title: "Original constraints")
         let event = try originalStore.record(.init(conversationID: originalConversation, kind: .userPrompt, text: "Keep my labels"))
         _ = try originalStore.setConstraint(conversationID: originalConversation, text: "Keep my labels", sourceEventID: event)
@@ -119,7 +126,7 @@ struct NativeAgentChatTests {
     /// #504 must deliver the actual Agent-origin commit to dirty/Undo state;
     /// Chat's verified-result reducer deliberately does not call changed/registerUndo.
     @Test func actualPreviewSimpleEditMirrorsNativeUndoAndSaveWithoutTouchingAnotherMap() async throws {
-        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let root = try directory()
         let document = MapDocument(); let other = MapDocument(); defer { document.close(); other.close() }
         let layer = try lineFixture(document: document, root: root)
         // Imported defaults may contain SQL. This constant-style edit/Undo check
@@ -157,7 +164,7 @@ struct NativeAgentChatTests {
     }
 
     @Test func firstNativeChatToolReadsTheFlushedActualSelection() async throws {
-        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let root = try directory()
         let document = MapDocument(); let other = MapDocument(); defer { document.close(); other.close() }
         let layer = try lineFixture(document: document, root: root)
         document.state.selectedLayerIDs = [layer]
@@ -174,6 +181,7 @@ struct NativeAgentChatTests {
         let (store, _) = try ConversationService(rootDirectory: historyRoot).store(
             for: document.engine.documentLifecycleControl().documentId(), parentDocumentID: nil,
             currentRevision: revision, jobs: NoJobOutcomes(), packagePath: nil)
+        ConversationFixtureScope.current?.track(store)
         let recorded = try #require(store.recentEvents(conversationID: conversation).first {
             $0.kind == .toolResult && $0.capabilityID == "host.selection.get"
         })
@@ -191,7 +199,7 @@ struct NativeAgentChatTests {
     }
 
     @Test func excludedModelWrapperCannotIssueAnEditThroughTheActualSDKCatalog() async throws {
-        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let root = try directory()
         let document = MapDocument(); defer { document.close() }
         let layer = try lineFixture(document: document, root: root)
         let before = try document.engine.projectJson(); let revision = document.engine.revision()
@@ -209,7 +217,7 @@ struct NativeAgentChatTests {
     }
 
     @Test func actualActiveConstraintKeepsPreviewChatReadOnly() async throws {
-        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let root = try directory()
         let document = MapDocument(); defer { document.close() }
         let layer = try lineFixture(document: document, root: root)
         // A deterministic trusted-host fixture event, never a model argument or
@@ -254,7 +262,7 @@ struct NativeAgentChatTests {
     }
 
     @Test func actualDocumentRunnerAndHostingPanelStreamVerifiedReadAndReopenHistoryWithoutRunning() async throws {
-        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let root = try directory()
         let first = MapDocument(); let other = MapDocument(); defer { first.close(); other.close() }
         try first.engine.newProject(name: "Same map"); try other.engine.newProject(name: "Same map")
         first.state.refresh(from: first.engine)
@@ -282,7 +290,7 @@ struct NativeAgentChatTests {
     }
 
     @Test func stopDuringSDKGenerationKeepsTheRealCancelledRunAndManualEditsRemainIndependent() async throws {
-        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let root = try directory()
         let document = MapDocument(); defer { document.close() }
         let probe = GenerationProbe()
         let model = try await model(document: document, root: root,
@@ -301,7 +309,7 @@ struct NativeAgentChatTests {
     }
 
     @Test func tenDeterministicTurnsRetainManualEditAndScopedSavedHistory() async throws {
-        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let root = try directory()
         let document = MapDocument(); let other = MapDocument(); defer { document.close(); other.close() }
         try document.engine.newProject(name: "Duplicate name"); try other.engine.newProject(name: "Duplicate name")
         var script: [FakeTurn] = []
@@ -334,6 +342,7 @@ struct NativeAgentChatTests {
         let service = ConversationService(rootDirectory: historyRoot)
         let (store, _) = try service.store(for: reopened.documentId(), parentDocumentID: reopened.parentDocumentId(),
                                           currentRevision: reopened.revision(), jobs: NoJobOutcomes(), packagePath: package.path)
+        ConversationFixtureScope.current?.track(store)
         let conversation = try #require(model.conversationID)
         #expect(store.runs(conversationID: conversation).count == 10)
         #expect(store.runs(conversationID: conversation).allSatisfy { $0.state == .completed })
@@ -341,7 +350,7 @@ struct NativeAgentChatTests {
     }
 
     @Test func revisedGoalUsesTheSameActualRunnerAfterQuiescingAPausedQuestion() async throws {
-        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let root = try directory()
         let document = MapDocument(); defer { document.close() }
         let model = try await model(document: document, root: root, script: [
             FakeTurn(steps: [.toolCall(name: "ask_user", argumentsJSON: #"{"question":"Which layer?","options":[]}"#)]),
@@ -378,7 +387,7 @@ struct NativeAgentChatTests {
     }
 
     @Test func actualSameUUIDPackageReadRetiresRunningChatWithoutAdoptingLateOutput() async throws {
-        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let root = try directory()
         let document = MapDocument(); defer { document.close() }
         _ = try lineFixture(document: document, root: root)
         let package = root.appendingPathComponent("same-identity.bcarto")
@@ -406,5 +415,56 @@ struct NativeAgentChatTests {
         try await eventually(model: model) { !model.loadingHistory }
         #expect(model.stage == .idle && !model.busy)
         #expect(!model.rows.contains { $0.text.contains("Late old answer") }, "Reopening may load recorded history, but cannot adopt a late old SDK response")
+    }
+}
+
+/// Test-only wrapper: drain entered backend reads/preparations and record the
+/// actual returned runner/store. It never fabricates a response or starts a run.
+@MainActor
+private final class FixtureBackend: AgentChatBackend {
+    let backend: NativeAgentChatBackend
+    let session: DocumentConversationSession
+    let coordinator: ResourceCoordinator
+    let scope: ConversationFixtureScope
+    var closed = false
+    init(backend: NativeAgentChatBackend, session: DocumentConversationSession,
+         coordinator: ResourceCoordinator, scope: ConversationFixtureScope) {
+        self.backend = backend; self.session = session; self.coordinator = coordinator; self.scope = scope
+    }
+    var documentID: String { backend.documentID }
+    var documentName: String { backend.documentName }
+    var incarnation: UUID? { backend.incarnation }
+    var nativePreparationInFlight: Bool { backend.nativePreparationInFlight }
+    func history(conversationID: UUID?) async throws -> AgentChatHistory {
+        guard !closed else { throw CancellationError() }
+        let id = documentID
+        let task = Task {
+            let history = try await backend.history(conversationID: conversationID)
+            try trackStore(id)
+            return history
+        }
+        scope.settle(task)
+        return try await task.value
+    }
+    func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
+        guard !closed else { throw CancellationError() }
+        let id = documentID
+        let task = Task {
+            let prepared = try await backend.prepare(conversationID: conversationID, title: title)
+            scope.track(prepared.0, coordinator: coordinator, model: prepared.2.text)
+            try trackStore(id)
+            return prepared
+        }
+        scope.settle(task)
+        return try await task.value
+    }
+    private func trackStore(_ id: String) throws {
+        if let store = try session.store(documentID: id, parentDocumentID: nil, currentRevision: 0, packagePath: nil) {
+            scope.track(store)
+        }
+    }
+    func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool { backend.hasNativeRequest(completion) }
+    func nativeHandler(_ completion: AgentToolCompletion) throws -> (@Sendable (NativeHostContinuation) async throws -> Outcome)? {
+        try backend.nativeHandler(completion)
     }
 }

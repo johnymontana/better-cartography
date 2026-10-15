@@ -4,6 +4,7 @@ import Foundation
 import Testing
 @testable import CartoAgent
 
+@Suite(ConversationFixtureLifetime())
 struct ConversationStoreTests {
     @Test func aNewStoreHasTheSchemaAndPrivateModes() throws {
         let directory = try TemporaryDirectory()

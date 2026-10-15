@@ -6,6 +6,7 @@ import Testing
 /// Every reopen proves committed effects again, a re-read while the history is held
 /// starts a new session, and a file from an earlier development build is migrated
 /// (#324 review round 4).
+@Suite(ConversationFixtureLifetime())
 struct StoreReviewRound4Tests {
     static func sessionRows(_ store: ConversationStore) throws -> [[UInt64?]] {
         try store.withConnection { (db) throws(ConversationStoreError) in
@@ -82,6 +83,7 @@ struct StoreReviewRound4Tests {
             b.documentOpened(documentID: id, revision: 11)
             let held = try #require(try b.store(documentID: id, parentDocumentID: nil, currentRevision: 11,
                                                 packagePath: nil))
+            ConversationFixtureScope.current?.track(held)
             #expect(b.report?.inDocument == [key])
             let firstSession = held.sessionID
             b.documentOpened(documentID: id, revision: 9, packagePath: "/tmp/B.bcarto")
@@ -114,6 +116,7 @@ struct StoreReviewRound4Tests {
         session.documentOpened(documentID: id, revision: 5)
         let store = try #require(try session.store(documentID: id, parentDocumentID: nil, currentRevision: 8,
                                                    packagePath: nil))
+        ConversationFixtureScope.current?.track(store)
         #expect(try Self.sessionRows(store) == [[4, nil], [5, nil]])
     }
 
@@ -129,6 +132,7 @@ struct StoreReviewRound4Tests {
         let conversation: UUID
         do {
             let store = try ConversationFixtures.service(directory).open(id, create: true)
+            ConversationFixtureScope.current?.track(store)
             let seeded = try ConversationFixtures.seed(store)
             conversation = seeded.conversation
             key = try StoreReviewRound3Tests.committed(store, run: seeded.run, index: 1, before: 10, after: 11)

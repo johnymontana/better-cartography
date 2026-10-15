@@ -4,6 +4,7 @@ import Foundation
 import Testing
 @testable import CartoAgent
 
+@Suite(ConversationFixtureLifetime())
 struct HistoryIsolationTests {
     @Test func twoDocumentsKeepSeparateFilesAndNothingLeaks() throws {
         let directory = try TemporaryDirectory()

@@ -6,7 +6,7 @@ import Testing
 
 /// Real SDK/runner/store paths with scripted model turns. These establish the
 /// presentation contract, not local-model quality or hardware qualification.
-@Suite(.timeLimit(.minutes(1)), .serialized)
+@Suite(ConversationFixtureLifetime(), .timeLimit(.minutes(1)), .serialized)
 struct AgentFinishSummaryTests {
     static let answer = "The selected layer is MLX Rivers. Its current stroke color is #1D4ED8, stroke width is 2 points, and opacity is 60 percent."
 
@@ -79,13 +79,13 @@ struct AgentFinishSummaryTests {
         let directory = try TemporaryDirectory()
         let host = RunnerHost()
         let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), host.documentID())
-        defer { store.close() }
         let conversation = try store.createConversation(title: "Stop with late output")
         let provider = LateSummaryProvider(partial: partial)
         defer { provider.release.open() }
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         await coordinator.register(provider, role: .text)
         let runner = AgentRunner(documentID: host.documentID(), host: host, coordinator: coordinator, store: store, conversationID: conversation)
+        ConversationFixtureScope.current?.track(runner, coordinator: coordinator, model: AgentRunnerTests.profile.text)
         let events = runner.subscribe()
         let run = try await runner.start(goal: "Inspect the map", profile: AgentRunnerTests.profile)
         var terminal: AgentRunSummary?

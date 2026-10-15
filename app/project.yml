@@ -101,6 +101,8 @@ targets:
     platform: macOS
     sources:
       - path: Tests
+      # Share the awaited SQLite/runner fixture owner with package tests.
+      - path: Packages/CartoAgent/Tests/CartoAgentTests/ConversationFixtureScope.swift
       # Native boundary tests instantiate MapDocument and its typed adapter, but
       # never launch the app. Compile its actual dependencies in this bundle;
       # exclude the explicit application entry point and generated app Info.plist.

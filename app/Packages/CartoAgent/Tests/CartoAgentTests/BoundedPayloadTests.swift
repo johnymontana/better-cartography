@@ -3,6 +3,7 @@ import Foundation
 import Testing
 @testable import CartoAgent
 
+@Suite(ConversationFixtureLifetime())
 struct BoundedPayloadTests {
     @Test func aSmallPayloadIsKeptWhole() {
         let json = #"{"layer_id":"l1","opacity":0.5}"#
