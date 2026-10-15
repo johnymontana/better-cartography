@@ -138,3 +138,65 @@ the script was not imported or executed. No test, executable, tokenizer/processo
 GUI or model process was run. Canonical
 Rust schema generation, strict Rust/Swift checks, the new fixture controls, all
 actual headless processes and exact-current-main serial CI remain pending.
+
+## Six single-prompt scoring controls and artifact retention
+
+Source-only follow-up preserves `b9d893f6dcc9b98d18248fae2493983c6434b73a`
+under local ref `backup/666-scoring-smoke-b9d893f6`. The only executable source
+changed is `scripts/test-headless-assertions.py`; no runner, provider, control
+tool, archive writer, assertion schema or mock-transport implementation changes.
+Coordination with #682 confirmed its existing v1 runner, structured plan/witness
+and observed-key fixture contract remains unchanged at `4ae095a1`; its separate
+pending diagnostic sidecar does not change this script or protocol.
+
+`--single-prompt-scoring` selects exactly six production-runner/explicit-mock
+controls: actual requested read; valid completed answer-only plan plus forged
+prose claiming a read; wrong operation; wrong arguments; wrong expected value;
+and an actual read attempt whose Network approval is denied. Every negative
+requires an actual `runner-done.json`, the intended assertion diagnostic and
+retained native completion records. Startup/protocol failures cannot supply a
+passing negative. The answer-only case specifically requires runner completion
+and zero actual reads. These are scorer mechanisms, not actual-model quality.
+
+The selected tasks have one prompt (the denied case also answers an approval).
+Their assertions omit `turn_index` and `read_only_turns`, accepting actual v1 or
+v2 unscoped archives already supported by the evaluator. Native archives are
+never rewritten. All original cases and comparisons remain; default selection
+still runs `AssertionProcessTests`, with its v2 attribution requirements and
+multi-prompt/clarification cases. This narrow compatibility mode cannot establish
+continued-history read attribution.
+
+`--artifacts-dir` retains all inputs, configuration, raw CLI logs, native runner
+archives, saved packages and scoring receipts in a new private directory. An
+existing path is refused. The six-case mode always retains artifacts, including
+without that option (it prints its generated path). Unexpected harness failures
+or incomplete work also retain their repro directory; ordinary successful default
+runs keep their previous cleanup behavior. Directory mode is 0700, and directly
+written configuration, task and log files are 0600. Raw failed records and native
+results are preserved rather than replaced by a synthetic success.
+
+After a coordinated runtime allocation and building the required #666 evaluator
+and compatible #682 runner, the exact command from this worktree is:
+
+```sh
+python3 scripts/test-headless-assertions.py \
+  --root /Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-666-verified-tool-results \
+  --carto /Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-666-verified-tool-results/engine/target/debug/carto \
+  --runner /Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Products/Debug/carto-agent-runner \
+  --single-prompt-scoring \
+  --artifacts-dir /tmp/m31-666-single-prompt-scoring-attempt01 -v
+```
+
+The artifact path must be fresh for each attempt. Use the exact paired executable
+locations actually built/hashed by the runtime owner if they differ; do not build
+or copy a live artifact to satisfy the example paths. Omit
+`--single-prompt-scoring` to run the unchanged original v2 suite with the same
+retention option. Single-prompt legacy compatibility is not an assertion that a
+stale/unbuilt evaluator supports #666.
+
+Only `git diff --check` was run for this source-only follow-up. Python syntax
+execution/import, tests, compilers, model inference, GUI, generators, GitHub and
+CI were not run. Six controls passing would establish only scorer behavior under
+an explicit mock. #730 delivered-result/final-answer evidence, actual #682 task
+success, >=100 tasks, three >=95% runs, integrity/native/human and actual16GB
+qualification remain separate and unchanged.

@@ -5,3 +5,7 @@ unsuccessful or foreign evidence without repeating the query.
 Explicit mock process fixtures use structured plans/witnesses and can copy observed
 current-run receipt keys only into finish witnesses; they cannot interpolate other
 arguments or create evaluator evidence.
+An optional six-case single-prompt process scoring mode accepts genuine legacy
+unscoped archives without changing attribution requirements for the original
+suite. Private raw repro artifacts can be retained explicitly and are retained
+for scoring controls and unexpected failures.
