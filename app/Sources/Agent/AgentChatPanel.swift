@@ -102,8 +102,9 @@ struct AgentChatPanel: View {
             }
             Divider()
             HStack {
-                if model.busy { ProgressView().controlSize(.small) }
-                Text(model.activity).font(.caption).accessibilityLabel("Run activity: \(model.activity)")
+                if model.busy || model.loadingHistory { ProgressView().controlSize(.small) }
+                Text(model.loadingHistory ? "Loading conversation history" : model.activity)
+                    .font(.caption).accessibilityLabel("Run activity: \(model.loadingHistory ? "Loading conversation history" : model.activity)")
                 Spacer()
                 Button("Stop") { model.stop() }.disabled(!model.canStop).accessibilityHint("Stops this map's run immediately; actual issued results remain visible.")
             }

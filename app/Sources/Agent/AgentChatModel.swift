@@ -60,6 +60,7 @@ final class AgentChatModel {
     private(set) var busy = false
     private(set) var stopping = false
     private(set) var hasInFlightEffect = false
+    private(set) var loadingHistory = false
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
     var composer = ""
@@ -89,7 +90,7 @@ final class AgentChatModel {
     var capabilityScopeText: String {
         retainedConstraints ? "Interactive preview · inspection only" : "Interactive preview · layer appearance and view edits"
     }
-    var canSend: Bool { !closed && !busy && !hasInFlightEffect && !backend.nativePreparationInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canSend: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var canStop: Bool { busy && !stopping }
     var canContinueNative: Bool { nativeInput != nil && stage == .waitingForInput && !stopping }
     var canSteer: Bool { busy && runReadyForCorrections && runner != nil && !stopping && !transitioning && !backend.nativePreparationInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -99,8 +100,10 @@ final class AgentChatModel {
         refreshBinding()
         let session = sessionID
         let request = UUID(); historyGeneration = request
+        loadingHistory = true
         actionTask = Task { [weak self] in
             guard let self else { return }
+            defer { if session == sessionID, historyGeneration == request { loadingHistory = false } }
             do {
                 let history = try await backend.history(conversationID: selected ?? conversationID)
                 guard session == sessionID, historyGeneration == request, !closed, !busy else { return }
@@ -115,6 +118,7 @@ final class AgentChatModel {
     func newConversation() {
         guard !busy, !hasInFlightEffect else { return }
         sessionID = UUID(); historyGeneration = UUID(); currentRunID = nil; streamingRowID = nil
+        loadingHistory = false
         detachRunner(); conversationID = nil; rows = []; recoveryRuns = []
         runReadyForCorrections = false
         selectedCapabilityScopeName = nil; retainedConstraints = false
@@ -135,6 +139,7 @@ final class AgentChatModel {
     private func beginAction(goal: String, recovery: UUID?) {
         refreshBinding()
         historyGeneration = UUID()
+        loadingHistory = false
         currentRunID = nil; streamingRowID = nil
         runReadyForCorrections = false
         selectedCapabilityScopeName = nil; retainedConstraints = false
@@ -238,6 +243,7 @@ final class AgentChatModel {
     func invalidate(closing: Bool = false) {
         runner?.stop(); detachRunner(); sessionID = UUID(); closed = closing
         historyGeneration = UUID()
+        loadingHistory = false
         busy = false; stopping = false; transitioning = false; currentRunID = nil; question = nil; approval = nil; nativeInput = nil
         hasInFlightEffect = false; conversationID = nil; rows = []; recoveryRuns = []; stage = .idle
         runReadyForCorrections = false

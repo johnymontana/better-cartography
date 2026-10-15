@@ -27,10 +27,13 @@ struct AgentChatModelTests {
     @Test func lateHistoryReadCannotRetargetANewChat() async throws {
         let backend = ChatPresentationBackend(); backend.holdHistory = true
         let model = AgentChatModel(backend: backend); let previous = UUID()
+        model.composer = "A fresh question"
         model.reload(conversationID: previous)
+        #expect(model.loadingHistory && !model.canSend)
         for _ in 0..<1_000 where backend.heldHistory.isEmpty { await Task.yield() }
         let pending = try #require(backend.heldHistory.first)
         model.newConversation()
+        #expect(!model.loadingHistory && model.canSend)
         pending.resume(returning: AgentChatHistory(selected: previous, events: [
             .init(conversationID: previous, kind: .userPrompt, text: "Old conversation")
         ]))
@@ -41,10 +44,12 @@ struct AgentChatModelTests {
     @Test func olderHistorySelectionCannotOverrideTheLatestSelection() async throws {
         let backend = ChatPresentationBackend(); backend.holdHistory = true
         let model = AgentChatModel(backend: backend); let older = UUID(); let newest = UUID()
+        model.composer = "Send to the selected conversation"
         model.reload(conversationID: older)
         for _ in 0..<1_000 where backend.heldHistory.count < 1 { await Task.yield() }
         let first = try #require(backend.heldHistory.first)
         model.reload(conversationID: newest)
+        #expect(!model.canSend, "A pending selection cannot send through the previous conversation")
         for _ in 0..<1_000 where backend.heldHistory.count < 2 { await Task.yield() }
         try #require(backend.heldHistory.count == 2)
         let second = try #require(backend.heldHistory.last)
@@ -54,7 +59,7 @@ struct AgentChatModelTests {
             .init(conversationID: older, kind: .userPrompt, text: "Late old selection")
         ]))
         for _ in 0..<100 { await Task.yield() }
-        #expect(model.conversationID == newest && model.rows.isEmpty)
+        #expect(model.conversationID == newest && model.rows.isEmpty && model.canSend && !model.loadingHistory)
     }
 
     @Test func anActualNativeHistoryImportHoldsNewUIStarts() {
