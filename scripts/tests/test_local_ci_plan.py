@@ -2,9 +2,11 @@
 import importlib.util
 import os
 from pathlib import Path
+import selectors
 import subprocess
 import tempfile
 import textwrap
+import time
 import unittest
 
 SPEC = importlib.util.spec_from_file_location(
@@ -57,6 +59,176 @@ class AppJobNeeded(unittest.TestCase):
                      "scripts/build-engine.sh", "Makefile", ".github/workflows/ci.yml",
                      "scripts/local-ci.sh", "deps/build.sh", "vendor/skia-bindings/build.rs"]:
             self.assertTrue(plan.app_job_needed(["docs/x.md", path]), path)
+
+
+class JobScheduling(unittest.TestCase):
+    def test_checkout_changes_serialize_every_source_reader(self):
+        for path in ["engine/crates/carto-session/src/lib.rs", "vendor/a file\nwith newline.rs"]:
+            self.assertEqual(plan.scheduling_mode(["app/NewView.swift", path], ["engine", "app"]), "serial")
+
+    def test_app_only_changes_keep_concurrency_and_explicit_override_is_retained(self):
+        paths = ["app/NewView.swift", "docs/change.md"]
+        self.assertEqual(plan.scheduling_mode(paths, ["engine", "app"]), "concurrent")
+        self.assertEqual(plan.scheduling_mode(paths, ["engine", "app"], force_serial=True), "serial")
+        self.assertEqual(plan.scheduling_mode(paths, ["engine"]), "serial")
+
+    def test_cli_consumes_nul_separated_whole_train_paths(self):
+        command = ["python3", str(Path(__file__).parents[1] / "local_ci_plan.py"), "job-mode", "engine", "app"]
+        # A checkout-affecting first PR remains relevant even when the last PR is docs-only.
+        result = subprocess.check_output(command, input=b"engine/crates/x/with\nnewline.rs\0docs/last-pr.md\0")
+        self.assertEqual(result, b"serial\n")
+        result = subprocess.check_output(command, input=b"app/NewView.swift\0")
+        self.assertEqual(result, b"concurrent\n")
+
+    def test_renamed_out_app_source_still_requires_the_app_job(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+            git("init", "-q", "-b", "main")
+            git("config", "user.name", "CI fixture")
+            git("config", "user.email", "ci-fixture@example.invalid")
+            (root / "app").mkdir()
+            (root / "app/Old.swift").write_text("existing app source\n")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            (root / "docs").mkdir()
+            git("mv", "app/Old.swift", "docs/retired.txt")
+            git("commit", "-qm", "move app source out")
+            self.assertEqual(git("diff", "--name-only", base, "HEAD"), "docs/retired.txt")
+            inventory = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", base, "HEAD"], cwd=root)
+            result = subprocess.check_output(["python3", str(Path(__file__).parents[1] / "local_ci_plan.py"),
+                                              "app-needed", "--null"], input=inventory)
+            self.assertEqual(result, b"yes\n")
+
+
+class CheckoutSourceReader(unittest.TestCase):
+    """Run the real dispatcher with a held source reader and real Git checkout.
+
+    The deliberately concurrent negative control waits until base is checked out
+    before releasing the reader. The safe schedule lets the reader finish first.
+    Deadlines are independent hang ceilings; event ordering is the assertion.
+    """
+
+    def exercise(self, unsafe_control, rename_out=False):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+            git("init", "-q", "-b", "main")
+            git("config", "user.name", "CI fixture")
+            git("config", "user.email", "ci-fixture@example.invalid")
+            (root / "engine").mkdir()
+            (root / "app").mkdir()
+            (root / "engine/value").write_text("base\n")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            if rename_out:
+                (root / "docs").mkdir()
+                git("mv", "engine/value", "docs/retired.txt")
+            else:
+                (root / "engine/value").write_text("candidate\n")
+            (root / "app/NewView.swift").write_text("candidate source\n")
+            git("add", ".")
+            git("commit", "-qm", "new engine and app source")
+            candidate = git("rev-parse", "HEAD")
+            if rename_out:
+                self.assertNotIn("engine/", git("diff", "--name-only", base, candidate))
+                self.assertEqual(subprocess.run(["git", "diff", "--quiet", base, candidate, "--", "engine", "vendor"], cwd=root).returncode, 1)
+
+            source = (Path(__file__).parents[1] / "local-ci.sh").read_text()
+            scheduling = source.split("mode_args=(job-mode)", 1)[1].split('echo "LOCAL CI plan:', 1)[0]
+            scheduling = "mode_args=(job-mode)" + scheduling
+            dispatch = "status=0\n" + source.split("\nstatus=0\n", 1)[1].split('\nretried=""', 1)[0]
+            (root / "steps-app.sh").write_text(textwrap.dedent('''\
+                python3 - <<'PY'
+                from pathlib import Path
+                root = Path.cwd()
+                source = root / "app/NewView.swift"
+                original = source.read_text()
+                print("reader-held", flush=True)
+                try:
+                    with (root / "release-reader").open("rb") as gate:
+                        gate.read(1)
+                    assert source.read_text() == original
+                    print("reader-finished", flush=True)
+                finally:
+                    (root / "reader-finished").touch()
+                PY
+                '''))
+            (root / "steps-engine.sh").write_text(textwrap.dedent('''\
+                python3 - <<'PY'
+                import os, subprocess, time
+                from pathlib import Path
+                root = Path.cwd()
+                def wait(path):
+                    deadline = time.monotonic() + 10
+                    while not path.exists():
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("independent fixture hang ceiling")
+                        time.sleep(0.001)
+                wait(root / "allow-checkout")
+                subprocess.run(["git", "checkout", "--quiet", "--detach", os.environ["FIXTURE_BASE"]], check=True)
+                print("checkout-entered-base", flush=True)
+                try:
+                    wait(root / "reader-finished")
+                finally:
+                    subprocess.run(["git", "checkout", "--quiet", "--detach", os.environ["FIXTURE_CANDIDATE"]], check=True)
+                print("checkout-restored-candidate", flush=True)
+                PY
+                '''))
+            gate = root / "release-reader"
+            os.mkfifo(gate)
+            gate_fd = os.open(gate, os.O_RDWR)
+            self.addCleanup(os.close, gate_fd)
+            env = {**os.environ, "PLAN_TOOL": str(Path(__file__).parents[1] / "local_ci_plan.py"),
+                   "FIXTURE_BASE": base, "FIXTURE_CANDIDATE": candidate}
+            env.pop("CARTO_LOCAL_CI_SERIAL", None)
+            prefix = 'set -euo pipefail\nbase="$FIXTURE_BASE"\nmerge="$FIXTURE_CANDIDATE"\nrun_jobs=(app engine)\nRUNNER_TEMP="$PWD"\n'
+            override = "mode=concurrent\n" if unsafe_control else ""
+            process = subprocess.Popen(["bash", "-c", prefix + scheduling + override + dispatch],
+                                       cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.addCleanup(lambda: process.poll() is None and process.kill())
+            observed = bytearray()
+            selector = selectors.DefaultSelector()
+            self.addCleanup(selector.close)
+            selector.register(process.stdout, selectors.EVENT_READ)
+            def event(value):
+                deadline = time.monotonic() + 15
+                while value not in observed:
+                    remaining = deadline - time.monotonic()
+                    self.assertGreater(remaining, 0, observed.decode(errors="replace"))
+                    self.assertTrue(selector.select(remaining), observed.decode(errors="replace"))
+                    chunk = os.read(process.stdout.fileno(), 65536)
+                    self.assertTrue(chunk, observed.decode(errors="replace"))
+                    observed.extend(chunk)
+            event(b"reader-held")
+            (root / "allow-checkout").touch()
+            if unsafe_control:
+                event(b"checkout-entered-base")
+            os.write(gate_fd, b"1")
+            rest, _ = process.communicate(timeout=15)
+            observed.extend(rest)
+            self.assertEqual(git("rev-parse", "HEAD"), candidate)
+            self.assertEqual((root / "app/NewView.swift").read_text(), "candidate source\n")
+            text = observed.decode(errors="replace")
+            if unsafe_control:
+                self.assertNotEqual(process.returncode, 0, text)
+                self.assertIn("FileNotFoundError", text)
+            else:
+                self.assertEqual(process.returncode, 0, text)
+                self.assertLess(text.index("reader-finished"), text.index("checkout-entered-base"))
+
+    def test_actual_default_dispatch_finishes_source_reader_before_checkout(self):
+        self.exercise(unsafe_control=False)
+
+    def test_concurrent_negative_control_detects_missing_candidate_source(self):
+        self.exercise(unsafe_control=True)
+
+    def test_renamed_out_engine_source_still_excludes_checkout_from_reader(self):
+        self.exercise(unsafe_control=False, rename_out=True)
 
 
 class GeneratedSteps(unittest.TestCase):

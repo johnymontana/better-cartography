@@ -3,7 +3,9 @@
 needs the app job, and the job scripts generated from .github/workflows/ci.yml.
 
 Usage (from local-ci.sh):
-  local_ci_plan.py app-needed            # paths on stdin; prints "yes" or "no"
+  local_ci_plan.py app-needed [--null]   # paths on stdin; prints "yes" or "no"
+  local_ci_plan.py job-mode [--serial] JOB...
+                                        # NUL-separated paths on stdin
   local_ci_plan.py steps CI_YML OUT_DIR [--nextest]
                                          # writes OUT_DIR/steps-<job>.sh per job
 """
@@ -27,6 +29,17 @@ APP_PATHS = re.compile(
 
 def app_job_needed(paths):
     return any(APP_PATHS.match(p.strip()) for p in paths if p.strip())
+
+
+def scheduling_mode(paths, jobs, force_serial=False):
+    """Scene A/B checks out base in place; no other job may read then.
+
+    Compare the whole train to original main, just like the gate. Conservatively
+    serialize engine/vendor changes even if a particular workflow skips the
+    benchmark. App-only changes retain concurrent engine/app execution.
+    """
+    checkout = any(path.startswith(("engine/", "vendor/")) for path in paths)
+    return "serial" if force_serial or len(jobs) <= 1 or checkout else "concurrent"
 
 
 # Shell functions prepended to every generated job script. wait_for_quiet blocks
@@ -117,7 +130,15 @@ def generate_steps(ci_yml, out_dir, nextest=False):
 
 def main(argv):
     if len(argv) >= 2 and argv[1] == "app-needed":
-        print("yes" if app_job_needed(sys.stdin.read().splitlines()) else "no")
+        paths = sys.stdin.read()
+        changed = paths.split("\0") if "--null" in argv[2:] else paths.splitlines()
+        print("yes" if app_job_needed(changed) else "no")
+        return 0
+    if len(argv) >= 3 and argv[1] == "job-mode":
+        arguments = argv[2:]
+        force_serial = "--serial" in arguments
+        jobs = [argument for argument in arguments if argument != "--serial"]
+        print(scheduling_mode(sys.stdin.read().split("\0"), jobs, force_serial))
         return 0
     if len(argv) >= 4 and argv[1] == "steps":
         jobs = generate_steps(argv[2], argv[3], nextest="--nextest" in argv[4:])
