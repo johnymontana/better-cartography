@@ -295,7 +295,13 @@ public struct SwitchPhaseTool: Tool, Sendable {
             // decode/ignore it under the smaller schema or alter the frozen plan.
             return switchPhase(to: arguments.phase, reason: arguments.reason, goalPlanJSON: "supplied", includeKey: true)
         }
-        let plan = try arguments.rawPlan.map { try GoalPlanInput($0).generatedContent.jsonString }
+        let plan = try arguments.rawPlan.flatMap { raw -> String? in
+            // Before admission, retain the old optional transport behavior:
+            // explicit null is no plan. The frozen presence guard above must
+            // run first, even for null, and no other literal is coerced.
+            if case .null = raw.kind { return nil }
+            return try GoalPlanInput(raw).generatedContent.jsonString
+        }
         return switchPhase(to: arguments.phase, reason: arguments.reason, goalPlanJSON: plan, includeKey: true)
     }
 

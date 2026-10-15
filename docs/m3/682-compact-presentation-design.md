@@ -24,8 +24,10 @@ The public pinned SDK separates `Tool.parameters` from its argument type's
 `init(GeneratedContent)`. The manual switch argument decoder preserves raw
 property presence, so a supplied frozen `goal_plan` (including null or malformed
 data) is refused before changing phase or proposing a plan. Before admission,
-an explicit null is rejected as an invalid supplied object, distinct from
-omission. The FoundationModels internal dispatcher is closed: actual SDK tests
+explicit null retains the former optional transport behavior and means no plan,
+with routing identical to omission. This compatibility applies only after the
+frozen raw-presence guard; malformed non-null objects are refused without routing
+or proposing a plan. The FoundationModels internal dispatcher is closed: actual SDK tests
 must prove it neither silently strips the extra property nor bypasses that
 decoder. Direct DTO round trips cannot establish this behavior.
 
@@ -56,7 +58,8 @@ and Stop retain their existing separate paths.
 ## Required next checkpoint
 
 Unexecuted source assertions cover frozen raw null/malformed plans through the
-actual SDK callable, unchanged phase/proposal state, fixed first/internal request
+actual SDK callable, pre-admission omission/null routing equivalence and malformed
+object refusal without plans/effects, unchanged phase/proposal state, fixed first/internal request
 schemas, a preserved two-read batch, and full-schema restoration after an actual
 user clarification. Existing validation repair, Stop, no-forward-on-second-request,
 literal-null and engine/effect tests remain required.
