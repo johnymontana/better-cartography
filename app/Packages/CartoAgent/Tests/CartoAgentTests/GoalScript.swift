@@ -2,6 +2,7 @@
 import CartoEngine
 import Foundation
 import FoundationModels
+import Testing
 @testable import CartoAgent
 
 /// Explicit test scripts consume real SDK tool outputs to obtain their actual
@@ -58,6 +59,51 @@ enum GoalScript {
         #"{"version":1,"steps":[{"id":"answer","description":"Provide the requested model-authored explanation","kind":"answer"}]}"#
     }
 
+    /// Assert against the actual SDK request, rather than assuming a tool is in
+    /// the host's smaller window. An inspection promise must match the next
+    /// request exactly; it is still neither a map read nor permission.
+    static func requireCallable(_ name: String, in request: LanguageModelExecutorGenerationRequest) throws {
+        let names = request.enabledToolDefinitions.map(\.name)
+        print("GOAL_SCRIPT_ACTUAL_WINDOW " + JSONValue.object([
+            "intended_tool": .string(name), "enabled_tools": .array(names.map(JSONValue.string)),
+        ]).jsonText)
+        try #require(names.contains(name), Comment(rawValue: "Actual SDK window does not present \(name): \(names)"))
+        if let inspected = outputs(request.transcript).last, inspected.name == "inspect",
+           inspected.text.contains("tool: \(name)\n"), inspected.text.contains("callable_in_current_turn: false") {
+            #expect(inspected.text.contains("tools: " + names.joined(separator: ", ")),
+                "The actual inspection's promised window must equal the next actual SDK request")
+        }
+    }
+
+    static func inspect(_ name: String,
+                        capture: @escaping @Sendable (LanguageModelExecutorGenerationRequest) throws -> Void = { _ in }) -> FakeTurn {
+        FakeTurn(steps: [.observeRequest { request in
+            try capture(request)
+            try requireCallable("inspect", in: request)
+        }, .toolCall(name: "inspect", argumentsJSON: JSONValue.object(["tool_name": .string(name)]).jsonText)])
+    }
+
+    static func readNames(inspectFirst: Bool = false,
+                          capture: @escaping @Sendable (LanguageModelExecutorGenerationRequest) throws -> Void) throws -> [FakeTurn] {
+        let plan = #"{"version":1,"steps":[{"id":"read","description":"Read actual names","kind":"inspection","operation_id":"layer.tree.list","arguments":{}},{"id":"answer","description":"Report actual names","kind":"answer"}]}"#
+        let read = [
+            FakeTurn(steps: [.observeRequest { request in
+                try capture(request)
+                try requireCallable("layer_tree_list", in: request)
+            }, .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "switch_phase", argumentsJSON: JSONValue.object([
+                "phase": .string("document_data"), "reason": .string("layer_tree_list"), "goal_plan": try JSONValue.parse(plan)]).jsonText)]),
+            FakeTurn(steps: [.observeRequest(capture), .toolCallWithArguments(name: "finish", arguments: { transcript in
+                let names = try result("layer_tree_list", in: transcript).arrayValue?.compactMap { $0["name"]?.stringValue } ?? []
+                return JSONValue.object(["summary": .string("Actual layers: " + names.joined(separator: ", ")), "outcome": .string("done"), "witnesses": .array([
+                    .object(["step_id": .string("read"), "operation_key": .string(try key(inspectFirst ? 2 : 1, in: transcript))]),
+                    .object(["step_id": .string("answer")]),
+                ])]).jsonText
+            })]),
+        ]
+        return (inspectFirst ? [inspect("layer_tree_list", capture: capture)] : []) + read
+    }
+
     /// A deliberately scripted populated-map path for request/counter and
     /// admission mechanisms. IDs and grounding pointers come from actual output.
     static func inspectedRename(capture: @escaping @Sendable (LanguageModelExecutorGenerationRequest) throws -> Void) -> [FakeTurn] {
@@ -69,7 +115,9 @@ enum GoalScript {
             return (id, "/\(index)/id")
         }
         return [
-            FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.observeRequest { request in
+                try capture(request); try requireCallable("layer_tree_list", in: request)
+            }, .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
             FakeTurn(steps: [.observeRequest(capture), .toolCallWithArguments(name: "switch_phase", arguments: { transcript in
                 let actual = try target(transcript)
                 let parent = String(actual.pointer.dropLast(3))
@@ -86,11 +134,15 @@ enum GoalScript {
                 ])])
                 return JSONValue.object(["phase": .string("document_data"), "reason": .string("layer_name_set layer_tree_list"), "goal_plan": plan]).jsonText
             })]),
-            FakeTurn(steps: [.observeRequest(capture), .toolCallWithArguments(name: "layer_name_set", arguments: { transcript in
+            FakeTurn(steps: [.observeRequest { request in
+                try capture(request); try requireCallable("layer_name_set", in: request)
+            }, .toolCallWithArguments(name: "layer_name_set", arguments: { transcript in
                 let actual = try target(transcript)
                 return JSONValue.object(["layer_id": actual.id, "name": .string("Diagnostic Rivers")]).jsonText
             })]),
-            FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.observeRequest { request in
+                try capture(request); try requireCallable("layer_tree_list", in: request)
+            }, .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
             FakeTurn(steps: [.observeRequest(capture), .toolCallWithArguments(name: "finish", arguments: { transcript in
                 JSONValue.object(["summary": .string("Verified Diagnostic Rivers."), "outcome": .string("done"), "witnesses": .array([
                     .object(["step_id": .string("read"), "operation_key": .string(try key(1, in: transcript))]),

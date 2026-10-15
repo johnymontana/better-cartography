@@ -97,9 +97,11 @@ struct CompoundGoalRecoveryTests {
     @Test func readThenStructuredPlanAndAnswerUsesOneActualInspection() async throws {
         let plan = #"{"version":1,"steps":[{"id":"read","description":"Read actual layers","kind":"inspection","operation_id":"layer_tree_list","arguments":{}},{"id":"answer","description":"Report actual names","kind":"answer"}]}"#
         let fixture = try await AgentRunnerTests.harness([
-            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            GoalScript.inspect("layer_tree_list"),
+            FakeTurn(steps: [.observeRequest { try GoalScript.requireCallable("layer_tree_list", in: $0) },
+                .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
             GoalScript.plan(plan, reason: "Report the actual layer list"),
-            GoalScript.finish("The map has no layers.", witnesses: [("read", 1)], answers: ["answer"]),
+            GoalScript.finish("The map has no layers.", witnesses: [("read", 2)], answers: ["answer"]),
         ], outcomes: ["layer.tree.list": [.success(revision: 0, result: .array([]), summary: "Actual empty layer tree")]])
         let events = fixture.runner.subscribe()
         _ = try await fixture.runner.start(goal: "List actual layer names", profile: AgentRunnerTests.profile, limits: Self.limits)
