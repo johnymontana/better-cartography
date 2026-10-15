@@ -1,8 +1,9 @@
 # #682 compound goals: execution evidence and retained qualification
 
-This branch is an unqualified implementation draft. #682 remains open. Source-only
-work does not establish model quality, a working native integration, full CI, actual
-16 GB qualification or M3.1 acceptance.
+This branch is an unqualified implementation draft. #682 remains open. Focused
+mechanism tests pass, but both first actual-Qwen ordinary diagnostics fail. This does
+not establish model quality, native integration, full CI, actual 16 GB qualification
+or M3.1 acceptance.
 
 ## Preserved native preflight
 
@@ -103,9 +104,45 @@ prose summary or done declaration creates permission or semantic proof.
 
 ## Validation and actual-model handoff
 
-No build, test, model or GUI run has yet been performed for this draft. CI windows are
-exclusive. Deterministic SDK fakes establish mechanisms only; they do not qualify an
-actual model, hardware, native app or goal success.
+The October 15 bounded runtime checkpoint used source `9580527d604eb49e38f4eb29fd2bf01dfde6eb23`
+rebased onto accepted #694 main `309747ffff55a3fb44821b1ade03ee5d45ea2989`. Paired engine
+bindings and the headless executable built successfully. Thirty-one focused tests
+in five suites passed, including actual engine import→style and group→rename paths,
+plan admission, literal witness controls, loop recovery and #693 finish-summary cases.
+The fixture teardown logged SQLite warnings about unlinking live WAL files; these
+are retained in the local test log. Deterministic SDK fakes establish mechanisms only.
+No full CI, GUI test, hardware qualification or actual task-quality acceptance is claimed.
+
+[682-qwen-checkpoint01.json](682-qwen-checkpoint01.json) preserves both actual installed
+Qwen failures, including prompts, model/source/runtime/hardware identities, complete
+new-run transcripts and factual events, final engine state, launch confinement and limits.
+The executable SHA-256 is `1553c87dff552d8d17f66399a37fe74976efd8a05fd85e55b4be973890f74e64`.
+Its app and engine source trees are `c9f5c8062f0e755a1bdb3157f9cf95a96c633056` and
+`68953cc6775b1bd139a9c782b2f12c98ac6a7bb3`. Both used fresh owned map copies with trusted
+fixture preparation separated from inference, the installed Qwen3 4B profile, 20 tool
+calls / 180 seconds / two repairs, and full scope explicitly selected by the headless host.
+The recorded same-PID socket-denial probe followed by executable-path verification
+established OS deny-network confinement in both processes. This is offline diagnostic
+evidence, not native preview, quality, latency, cancellation-path or 16 GB qualification.
+
+The simple-read run failed/refused after three control calls: the model supplied a
+malformed, over-escaped JSON-text plan without a version, used tool names as operation
+IDs, misclassified the read as an effect and invented a Layer 1 check. It repeated the
+plan after one bounded recovery and a schema inspection; it never read the layer state.
+The direct-rename run ended cancelled/clarification after four controls: it inspected
+the read schema, supplied another malformed plan with a guessed UUID, inspected the
+schema again and asked for the already-specified Waterways name. Neither performed a
+model mutation. Both final engine packages retained revision 38 and Waterways/red/4pt/60%.
+An honest unsuccessful outcome is not functional success. No forced termination, Stop
+or budget exhaustion occurred. The four remaining compound/preservation/import cases
+were deliberately held after these ordinary failures, and no fixture migration followed.
+
+The JSON-inside-string plan protocol imposes a demonstrated model-quality burden.
+The next source checkpoint will assess structured control arguments, precise diagnostics
+and concise actual-schema examples while preserving frozen intent interpretations,
+real-ID provenance, exact effects and fresh final verification. Pure reads must be able
+to inspect actual unknown values and answer without invented expected values or a
+redundant read. CI/model windows remain exclusive.
 
 After integrating the accepted #694 headless foundation, first compile and run focused
 mechanism checks, then run short actual installed-Qwen diagnostics before migrating a
