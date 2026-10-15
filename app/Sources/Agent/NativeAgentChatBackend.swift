@@ -77,7 +77,8 @@ final class NativeAgentChatBackend: AgentChatBackend {
         let profile: ModelProfile
         if let prepareProfile { profile = try await prepareProfile(coordinator) }
         else { profile = try await management().prepareSelectedProviders(on: coordinator) }
-        guard let accepted = acceptedIdentity, accepted.id == id, accepted.incarnation == incarnation else { throw AgentRunnerError.wrongDocument }
+        guard let currentIdentity = acceptedIdentity, currentIdentity.id == id,
+              currentIdentity.incarnation == incarnation else { throw AgentRunnerError.wrongDocument }
         // Existing native host-context producer supplies actual current selection/view.
         // No model-authored source/event_id is interpreted as a user constraint.
         document.synchronizeAgentContext()
@@ -85,7 +86,7 @@ final class NativeAgentChatBackend: AgentChatBackend {
             return (current.runner, conversation, profile, try await current.runner.continuationTranscript())
         }
         current?.runner.stop()
-        let adapter = try document.nativeAgentHost()
+        let adapter = try await document.prepareNativeAgentHost(expectedIncarnation: incarnation.uuidString.lowercased())
         let runner = AgentRunner(documentID: id, host: adapter.router, coordinator: coordinator,
                                  store: store, conversationID: conversation, jobBridge: document.agentJobBridge,
                                  capabilityScope: .interactivePreview)

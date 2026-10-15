@@ -18,9 +18,13 @@ final class DocumentNativeHostAdapter {
     let router: NativeHostRouter
     private var closed = false
 
-    init(document: MapDocument) throws {
+    convenience init(document: MapDocument) throws {
+        self.init(document: document, router: try NativeHostRouter(engine: document.engine))
+    }
+    /// The router may be prepared on a worker before this UI adapter is adopted.
+    init(document: MapDocument, router: NativeHostRouter) {
         self.document = document
-        router = try NativeHostRouter(engine: document.engine)
+        self.router = router
     }
     func close() { closed = true; router.close() }
 

@@ -251,17 +251,23 @@ struct NativeAgentChatTests {
         #expect(model.rows.contains { $0.kind == .generated && $0.text.contains("explicit revised goal") })
     }
 
-    @Test func sameUUIDReadRefreshesActualNativeHostAndChat() throws {
+    @Test func concurrentNativeHostPreparationReusesOneActualRouter() async throws {
         let document = MapDocument(); defer { document.close() }
-        let original = try document.nativeAgentHost(); let id = document.engine.documentId()
-        let incarnation = document.documentModelIncarnation
-        let unchanged = try document.nativeAgentHost()
-        #expect(unchanged === original)
-        document.documentModelDidRead() // Same path called only after an accepted read.
-        #expect(document.engine.documentId() == id && document.documentModelIncarnation != incarnation)
-        let fresh = try document.nativeAgentHost()
+        let incarnation = document.engine.documentLifecycleControl().incarnationId()
+        let first = Task { try await document.prepareNativeAgentHost(expectedIncarnation: incarnation) }
+        let second = Task { try await document.prepareNativeAgentHost(expectedIncarnation: incarnation) }
+        let original = try await first.value; let concurrent = try await second.value
+        #expect(original === concurrent && original.router === concurrent.router)
+        #expect(try document.nativeAgentHost() === original)
+        let id = document.engine.documentLifecycleControl().documentId()
+        let project = try document.engine.projectJson()
+        try document.engine.openProjectJson(json: project)
+        let reopened = document.engine.documentLifecycleControl()
+        #expect(reopened.documentId() == id && reopened.incarnationId() != incarnation)
+        let fresh = try await document.prepareNativeAgentHost(expectedIncarnation: reopened.incarnationId())
         #expect(fresh !== original && fresh.router !== original.router)
         #expect(original.router.documentID().isEmpty)
+        #expect(!reopened.isClosed(), "Retiring the original adapter must not invalidate the replacement")
     }
 
     @Test func actualSameUUIDPackageReadRetiresRunningChatWithoutAdoptingLateOutput() async throws {
@@ -271,7 +277,8 @@ struct NativeAgentChatTests {
         let package = root.appendingPathComponent("same-identity.bcarto")
         try await save(document, to: package)
         let original = try document.nativeAgentHost()
-        let documentID = document.engine.documentId(); let incarnation = document.documentModelIncarnation
+        let lifecycle = document.engine.documentLifecycleControl()
+        let documentID = lifecycle.documentId(); let incarnation = lifecycle.incarnationId()
         let model = try await model(document: document, root: root.appendingPathComponent("history"), script: [
             FakeTurn(steps: [.text("Starting old work"), .delay(.seconds(30)), .text("Late old answer")]),
         ])
@@ -280,7 +287,7 @@ struct NativeAgentChatTests {
         try document.read(from: package, ofType: "com.bettercartography.bcarto.project")
         model.refreshBinding()
         #expect(document.engine.documentId() == documentID)
-        #expect(document.documentModelIncarnation != incarnation)
+        #expect(document.engine.documentLifecycleControl().incarnationId() != incarnation)
         #expect(model.stage == .idle && !model.busy && model.rows.isEmpty)
         let replacement = try document.nativeAgentHost()
         #expect(replacement !== original && replacement.router !== original.router)

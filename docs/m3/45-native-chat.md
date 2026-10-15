@@ -29,9 +29,11 @@ a fresh constraint grant; constraints/proposals/comparison remain #508.
 
 Stop calls the existing immediate nonisolated runner admission path. The event
 reader stays alive to show actual already-issued callbacks and incomplete effects.
-Revised goals use the runner's quiesce/new-run semantics. The existing locked
-DocumentModelCheckpoint incarnation is a readonly presentation/cache invalidator
-on same-UUID reads. It is not commit authority; #44's engine control is that gate.
+Revised goals use the runner's quiesce/new-run semantics. The engine's accepted
+native lifecycle mirror supplies readonly identity/incarnation/cache checks without
+waiting on Session from MainActor. The actual opaque per-run control remains the
+commit gate. A single off-main router preparation per map keeps first-run host
+construction from blocking UI events, and adoption rechecks the exact incarnation.
 A close retires chat; replacement refreshes its host and history binding.
 
 History opens and reconciles through the document session off MainActor. Viewing

@@ -48,6 +48,7 @@ final class MapDocument: DraftAwareDocument {
     @MainActor private var jobBridge: EngineJobBridge?
     @MainActor private var nativeHostAdapter: DocumentNativeHostAdapter?
     @MainActor private var nativeHostIncarnation: String?
+    @MainActor private var nativeHostPreparation: (id: UUID, incarnation: String, task: Task<NativeHostRouter, Error>)?
     @MainActor private var nativeHostClosed = false
     @MainActor private var agentChat: AgentChatModel?
     @MainActor var chatModel: AgentChatModel {
@@ -68,11 +69,55 @@ final class MapDocument: DraftAwareDocument {
         guard !lifecycle.isClosed() else { throw CocoaError(.fileNoSuchFile) }
         if let nativeHostAdapter, nativeHostIncarnation == lifecycle.incarnationId(),
            nativeHostAdapter.router.boundDocumentID == lifecycle.documentId() { return nativeHostAdapter }
+        // The production chat waits asynchronously. A synchronous native caller
+        // cannot construct a second router while that same preparation is active.
+        guard nativeHostPreparation == nil else { throw AgentRunnerError.busy }
         nativeHostAdapter?.close()
         let adapter = try DocumentNativeHostAdapter(document: self)
         nativeHostAdapter = adapter
         nativeHostIncarnation = lifecycle.incarnationId()
         return adapter
+    }
+
+    /// Session-backed router construction runs off MainActor. One pending task
+    /// per document prevents redundant default bindings and keeps Stop available.
+    @MainActor func prepareNativeAgentHost(expectedIncarnation: String) async throws -> DocumentNativeHostAdapter {
+        while true {
+            let lifecycle = engine.documentLifecycleControl()
+            guard !nativeHostClosed, !lifecycle.isClosed(),
+                  lifecycle.incarnationId() == expectedIncarnation else { throw AgentRunnerError.wrongDocument }
+            if let nativeHostAdapter, nativeHostIncarnation == expectedIncarnation,
+               nativeHostAdapter.router.boundDocumentID == lifecycle.documentId() { return nativeHostAdapter }
+            let pending: (id: UUID, incarnation: String, task: Task<NativeHostRouter, Error>)
+            if let existing = nativeHostPreparation { pending = existing }
+            else {
+                nativeHostAdapter?.close(); nativeHostAdapter = nil
+                let preparingEngine = engine
+                pending = (UUID(), expectedIncarnation, Task.detached(priority: .userInitiated) {
+                    try NativeHostRouter(engine: preparingEngine)
+                })
+                nativeHostPreparation = pending
+            }
+            let router: NativeHostRouter
+            do { router = try await pending.task.value }
+            catch {
+                if nativeHostPreparation?.id == pending.id { nativeHostPreparation = nil }
+                throw error
+            }
+            if nativeHostPreparation?.id == pending.id { nativeHostPreparation = nil }
+            let current = engine.documentLifecycleControl()
+            guard !nativeHostClosed, !current.isClosed(), current.incarnationId() == expectedIncarnation else {
+                // No request was issued through this unadopted router. Drop it;
+                // close() would invalidate whichever incarnation it captured.
+                throw AgentRunnerError.wrongDocument
+            }
+            if pending.incarnation != expectedIncarnation { continue }
+            if let nativeHostAdapter, nativeHostIncarnation == expectedIncarnation { return nativeHostAdapter }
+            guard router.boundDocumentID == current.documentId() else { throw AgentRunnerError.wrongDocument }
+            let adapter = DocumentNativeHostAdapter(document: self, router: router)
+            nativeHostAdapter = adapter; nativeHostIncarnation = expectedIncarnation
+            return adapter
+        }
     }
     nonisolated override var fileURL: URL? {
         get { super.fileURL }
