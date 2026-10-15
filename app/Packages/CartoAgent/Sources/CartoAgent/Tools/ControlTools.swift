@@ -244,7 +244,7 @@ public struct SwitchPhaseTool: Tool, Sendable {
     }
 
     @Generable
-    private struct PhaseInput {
+    struct PhaseInput {
         @Guide(description: "Next tool phase", .anyOf(ToolPhase.allCases.map(\.rawValue)))
         var phase: String
         @Guide(description: "Needed tools/work")
