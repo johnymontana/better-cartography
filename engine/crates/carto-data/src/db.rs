@@ -54,6 +54,60 @@ pub struct Database {
 /// keeps its format when opened, and its columns their plain type.
 pub const STORAGE_VERSION: &str = "v1.5.0";
 
+/// A guarded JSON query's input refusal, separate from an operational failure.
+/// The legacy [`Database::query_json`] API keeps returning the inner [`DataError`].
+#[derive(Debug, thiserror::Error)]
+pub enum QueryJsonError {
+    #[error(transparent)]
+    Input(DataError),
+    #[error(transparent)]
+    Failed(DataError),
+}
+
+impl QueryJsonError {
+    fn into_inner(self) -> DataError {
+        match self {
+            Self::Input(error) | Self::Failed(error) => error,
+        }
+    }
+
+    fn guard(error: DataError) -> Self {
+        let refused = match &error {
+            DataError::Db(duckdb::Error::MultipleStatement) => true,
+            DataError::Db(error) => {
+                let message = error.to_string();
+                [NOT_A_SELECT, NO_STATEMENT, NO_PARAMETERS].contains(&message.as_str())
+                    || message.starts_with(UNINSPECTABLE)
+                    || message.starts_with("SQL can only read the layer's own tables: it reads ")
+                    || query_input_class(&message)
+            }
+            _ => false,
+        };
+        if refused {
+            Self::Input(error)
+        } else {
+            Self::Failed(error)
+        }
+    }
+
+    fn prepare(error: duckdb::Error) -> Self {
+        if query_input_class(&error.to_string()) {
+            Self::Input(error.into())
+        } else {
+            Self::Failed(error.into())
+        }
+    }
+}
+
+/// The pinned duckdb-rs prepare API exposes a generic failure code and message,
+/// not DuckDB's error class. Recognize only these trusted top-level classes;
+/// unknown/resource/execution errors are never guessed to be malformed SQL.
+fn query_input_class(message: &str) -> bool {
+    ["Parser Error:", "Binder Error:", "Catalog Error:"]
+        .iter()
+        .any(|prefix| message.starts_with(prefix))
+}
+
 /// The configuration of every project connection: databases it creates are
 /// written in [`STORAGE_VERSION`].
 fn config() -> Result<duckdb::Config, DataError> {
@@ -153,6 +207,18 @@ impl Database {
             conn.execute_batch("INSTALL spatial;")
                 .map_err(spatial_error)?;
         }
+        Self::init(conn, DATABASES_OPENED.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+
+    /// Open an existing database without write capability or a writer's file lock.
+    /// Load the already-installed signed spatial extension and TEMP helper macros
+    /// through the same initialization as project connections. Never install or
+    /// automatically download an extension for an inspection.
+    pub fn open_read_only(path: &Path) -> Result<Self, DataError> {
+        let flags = config()?
+            .access_mode(duckdb::AccessMode::ReadOnly)?
+            .enable_autoload_extension(false)?;
+        let conn = Connection::open_with_flags(path, flags)?;
         Self::init(conn, DATABASES_OPENED.fetch_add(1, Ordering::Relaxed) + 1)
     }
 
@@ -722,25 +788,53 @@ impl Database {
     /// `FROM '/etc/passwd'`), a URL or another database is refused before
     /// anything runs (#322).
     pub fn query_json(&self, sql: &str) -> Result<Vec<String>, DataError> {
+        self.query_json_classified(sql)
+            .map_err(QueryJsonError::into_inner)
+    }
+
+    /// The same guarded query as [`Self::query_json`], retaining the distinction
+    /// between guard/parse/bind refusals and database/execution failures (#615).
+    pub fn query_json_classified(&self, sql: &str) -> Result<Vec<String>, QueryJsonError> {
         let inner = sql.trim().trim_end_matches(';');
         let wrapped = format!("SELECT to_json(q) FROM ({inner}) q");
         // The project's tables and the engine's generalized copies of them
         // (#11): rows of the document, never a file or another database.
-        let tables: Vec<String> = self.run(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT table_name FROM duckdb_tables() \
+        let tables: Vec<String> = self
+            .run(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT table_name FROM duckdb_tables() \
                  WHERE NOT internal AND database_name = current_database()",
-            )?;
-            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-            rows.collect()
-        })?;
+                )?;
+                let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+                rows.collect()
+            })
+            .map_err(QueryJsonError::Failed)?;
         let names: Vec<&str> = tables.iter().map(String::as_str).collect();
-        one_select(self.parser()?, &wrapped, 0, &names)?;
-        self.run(|conn| {
-            let mut stmt = conn.prepare(&wrapped)?;
-            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-            rows.collect()
-        })
+        one_select(
+            self.parser().map_err(QueryJsonError::Failed)?,
+            &wrapped,
+            0,
+            &names,
+        )
+        .map_err(QueryJsonError::guard)?;
+        // Keep preparation distinct from execution: user data returned by error()
+        // may contain parser-looking words, but cannot turn an execution failure
+        // into an input refusal. Drop the statement before connection recovery.
+        let result = (|| {
+            let mut stmt = self
+                .conn
+                .prepare(&wrapped)
+                .map_err(QueryJsonError::prepare)?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|error| QueryJsonError::Failed(error.into()))?;
+            rows.collect::<duckdb::Result<Vec<_>>>()
+                .map_err(|error| QueryJsonError::Failed(error.into()))
+        })();
+        if result.is_err() {
+            self.recover();
+        }
+        result
     }
 
     /// Validate one read-only query of `tables` before preparing user SQL

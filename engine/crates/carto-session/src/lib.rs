@@ -208,6 +208,14 @@ pub enum SessionError {
     Package(#[from] PackageError),
     #[error(transparent)]
     Data(#[from] DataError),
+    /// Opening/initializing an inspected standalone database failed before user
+    /// SQL ran. Preserve the path and cause instead of blaming `/query`.
+    #[error("opening database {} read-only: {error}", path.display())]
+    DatabaseOpen {
+        path: PathBuf,
+        #[source]
+        error: DataError,
+    },
     #[error(transparent)]
     Render(#[from] RenderError),
     #[error(transparent)]

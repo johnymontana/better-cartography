@@ -321,15 +321,7 @@ fn database_import(s: &mut Session, args: &mut Arguments) -> Result<Reply, Sessi
 fn database_query(_: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let database = args.local_path("database")?;
     let query = args.str("query")?;
-    let lines = match crate::query_database(Path::new(&database), &query) {
-        Ok(lines) => lines,
-        Err(SessionError::Data(carto_data::DataError::Db(e))) => {
-            let message = e.to_string();
-            let first = message.lines().next().unwrap_or_default().trim_end();
-            return Err(args.refuse("query", "format", first.to_string()));
-        }
-        Err(e) => return Err(e),
-    };
+    let lines = crate::query_database(Path::new(&database), &query)?;
     let rows = lines
         .iter()
         .map(|line| serde_json::from_str(line))
