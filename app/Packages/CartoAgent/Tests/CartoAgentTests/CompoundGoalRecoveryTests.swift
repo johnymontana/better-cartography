@@ -9,6 +9,9 @@ import Testing
 /// state-machine behavior only; actual System/MLX compound quality remains open.
 @Suite(ConversationFixtureLifetime(), .timeLimit(.minutes(1)), .serialized)
 struct CompoundGoalRecoveryTests {
+    // Mechanism fixtures only; actual default4096/512 admission is measured separately.
+    static let limits = AgentRunLimits(contextTokens: 65_536, reservedOutputTokens: 512)
+
     @Test func inspectionPresentsAnImplementedToolOutsideTheCurrentWindow() throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let request = RoutingRequest(text: "Set river stroke color, width and opacity")
@@ -62,7 +65,7 @@ struct CompoundGoalRecoveryTests {
             FakeTurn(steps: [.text("Unreachable fabricated success")]),
         ], capabilityScope: .interactivePreview)
         let events = fixture.runner.subscribe()
-        _ = try await fixture.runner.start(goal: "Set layer opacity to60%", profile: AgentRunnerTests.profile)
+        _ = try await fixture.runner.start(goal: "Set layer opacity to60%", profile: AgentRunnerTests.profile, limits: Self.limits)
         let (summary, _) = try await AgentRunnerTests.ended(events)
         #expect(fixture.host.calls.isEmpty)
         #expect(fixture.host.engine.revision() == 0 && summary.finalRevision == 0)
@@ -80,7 +83,7 @@ struct CompoundGoalRecoveryTests {
             FakeTurn(steps: [.text("I still cannot establish completion.")]),
         ])
         let events = fixture.runner.subscribe()
-        let id = try await fixture.runner.start(goal: "List layers then rename QA Rivers to Waterways", profile: AgentRunnerTests.profile)
+        let id = try await fixture.runner.start(goal: "List layers then rename QA Rivers to Waterways", profile: AgentRunnerTests.profile, limits: Self.limits)
         let (summary, _) = try await AgentRunnerTests.ended(events)
         #expect(summary.stage == .failed && summary.completion == nil)
         #expect(summary.toolCompletions.isEmpty && summary.finalRevision == 0)
@@ -99,7 +102,7 @@ struct CompoundGoalRecoveryTests {
             GoalScript.finish("The map has no layers.", witnesses: [("read", 1)], answers: ["answer"]),
         ], outcomes: ["layer.tree.list": [.success(revision: 0, result: .array([]), summary: "Actual empty layer tree")]])
         let events = fixture.runner.subscribe()
-        _ = try await fixture.runner.start(goal: "List actual layer names", profile: AgentRunnerTests.profile)
+        _ = try await fixture.runner.start(goal: "List actual layer names", profile: AgentRunnerTests.profile, limits: Self.limits)
         let (summary, _) = try await AgentRunnerTests.ended(events)
         #expect(summary.stage == .completed && summary.completion == .done)
         #expect(fixture.host.calls.filter { $0.operationID == "layer.tree.list" }.count == 1)
@@ -113,7 +116,7 @@ struct CompoundGoalRecoveryTests {
         let reads = (0..<13).map { _ in FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]) }
         let fixture = try await AgentRunnerTests.harness(reads)
         let events = fixture.runner.subscribe()
-        _ = try await fixture.runner.start(goal: "List layers", profile: AgentRunnerTests.profile)
+        _ = try await fixture.runner.start(goal: "List layers", profile: AgentRunnerTests.profile, limits: Self.limits)
         let (summary, _) = try await AgentRunnerTests.ended(events)
         #expect(summary.stage == .failed)
         #expect(summary.toolCalls == 4 && fixture.host.calls.count == 4)
@@ -127,7 +130,7 @@ struct CompoundGoalRecoveryTests {
         let outcomes = (0..<4).map { n in Outcome.success(revision: 0, result: .integer(Int64(n)), summary: "Changed native facts") }
         let fixture = try await AgentRunnerTests.harness(reads + [FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Stopped after changed facts","outcome":"blocked"}"#)])], outcomes: ["layer.tree.list": outcomes])
         let events = fixture.runner.subscribe()
-        _ = try await fixture.runner.start(goal: "List layers", profile: AgentRunnerTests.profile)
+        _ = try await fixture.runner.start(goal: "List layers", profile: AgentRunnerTests.profile, limits: Self.limits)
         let (summary, _) = try await AgentRunnerTests.ended(events)
         #expect(summary.message == "Stopped after changed facts")
         #expect(fixture.host.calls.count == 4 && summary.toolCalls == 5)
@@ -140,7 +143,7 @@ struct CompoundGoalRecoveryTests {
         } + [FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Stopped after distinct discovery requests","outcome":"blocked"}"#)])]
         let fixture = try await AgentRunnerTests.harness(script)
         let events = fixture.runner.subscribe()
-        let run = try await fixture.runner.start(goal: "Discover relevant tools", profile: AgentRunnerTests.profile)
+        let run = try await fixture.runner.start(goal: "Discover relevant tools", profile: AgentRunnerTests.profile, limits: Self.limits)
         let (summary, _) = try await AgentRunnerTests.ended(events)
         #expect(summary.message == "Stopped after distinct discovery requests")
         #expect(summary.toolCalls == 5)

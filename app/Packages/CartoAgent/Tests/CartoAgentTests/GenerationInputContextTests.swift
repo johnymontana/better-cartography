@@ -95,7 +95,7 @@ struct GenerationInputContextTests {
             let prompt = try #require(prefix["prompt"]?["text"]?.stringValue)
             let captured = Locked<LanguageModelExecutorGenerationRequest?>(nil)
             let probe = Fixtures.textProvider([])
-            let handle = probe.generate(GenerationRequest(instructions: instruction, prompt: Prompt(prompt), tools: live,
+            let handle = probe.generate(GenerationRequest(instructions: instruction, prompt: Prompt(prompt), tools: live, options: GenerationOptions(maximumResponseTokens: 512),
                 profile: GenerationProfile(willGenerate: { request in
                     captured.withLock { $0 = request }; throw ProviderError.contextExceeded
                 })))
@@ -103,15 +103,40 @@ struct GenerationInputContextTests {
             catch { }
             #expect(probe.model.turnsPlayed == 0)
             let actual = try #require(captured.withLock { $0 })
+            #expect(actual.generationOptions.maximumResponseTokens == 512)
             let counting = GenerationInputContext.countingTranscript(actual)
             let converted = try #require(try MLXInputAccounting.input(counting))
             let definitions = transcript.compactMap { if case .instructions(let value) = $0 { value.toolDefinitions } else { nil } }.flatMap { $0 }
             #expect(definitions == actual.enabledToolDefinitions, "Actual SDK first request preserves the measured live schema")
             var result: [String: CartoAgent.JSONValue] = ["goal": .string(goal), "actual_sdk_prefix": prefix,
                 "diagnostic_only": .bool(true), "default_context": .integer(4096), "default_reserved_output": .integer(512),
-                "generation_started": .bool(false), "sdk_request_captured_before_base_executor": .bool(true)]
+                "generation_started": .bool(false), "sdk_request_captured_before_base_executor": .bool(true),
+                "request_maximum_response_tokens": .integer(Int64(actual.generationOptions.maximumResponseTokens ?? -1)),
+                "prefix_sha256": .string(BoundedJSON.sha256(Data(prefix.jsonText.utf8))),
+                "history_entry_count": .integer(0)]
             if let tokenizer, let installed {
-                let count = try tokenizer.applyChatTemplate(messages: converted.messages, tools: converted.tools, additionalContext: nil).count
+                var files: [String: CartoAgent.JSONValue] = [:]
+                for name in ["config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json"] {
+                    let url = installed.directory.appending(path: name)
+                    guard FileManager.default.fileExists(atPath: url.path) else { continue }
+                    let data = try Data(contentsOf: url)
+                    files[name] = .object(["sha256": .string(BoundedJSON.sha256(data)), "bytes": .integer(Int64(data.count))])
+                    if name == "tokenizer_config.json", let config = try? CartoAgent.JSONValue.parse(String(decoding: data, as: UTF8.self)),
+                       let template = config["chat_template"] {
+                        result["chat_template_value_sha256"] = .string(BoundedJSON.sha256(Data(template.jsonText.utf8)))
+                    }
+                }
+                result["local_model_file_hashes"] = .object(files)
+                let tokens = try tokenizer.applyChatTemplate(messages: converted.messages, tools: converted.tools, additionalContext: nil)
+                let count = tokens.count
+                result["template_token_ids_sha256"] = .string(BoundedJSON.sha256(try JSONEncoder().encode(tokens)))
+                if ProcessInfo.processInfo.environment["CARTO_AGENT_PROCESSOR_PARITY"] == "1" {
+                    let actualTokens = try await Self.actualProcessorTokens(actual)
+                    #expect(actualTokens == tokens, "The actual loaded processor must preserve the entire full request, not only a short probe")
+                    result["actual_processor_tokens"] = .integer(Int64(actualTokens.count))
+                    result["actual_processor_token_ids_sha256"] = .string(BoundedJSON.sha256(try JSONEncoder().encode(actualTokens)))
+                    result["actual_processor_token_identity"] = .bool(actualTokens == tokens)
+                }
                 result["installed_mlx_template_tokens"] = .integer(Int64(count)); result["fits_default_budget"] = .bool(count <= 3584)
                 result["model"] = .string(installed.reference.repo); result["model_commit"] = .string(installed.commit)
                 let withoutTools = try tokenizer.applyChatTemplate(messages: converted.messages, tools: nil, additionalContext: nil).count
@@ -131,6 +156,34 @@ struct GenerationInputContextTests {
                 catch { result["system_provider_count_error"] = .string(String(describing: error)) }
             }
             print("GENERATION_INPUT_CONTEXT_AUDIT " + CartoAgent.JSONValue.object(result).jsonText)
+        }
+    }
+
+    /// Explicitly scheduled processor preparation only: local weights, no forward
+    /// pass or generated model response, normal resource-coordinator retirement.
+    static func actualProcessorTokens(_ request: LanguageModelExecutorGenerationRequest) async throws -> [Int] {
+        let input = try #require(try MLXInputAccounting.input(GenerationInputContext.countingTranscript(request)))
+        let provider = MLXModelProvider(reference: TestSubjects.text, role: .text, store: LocalModelStore())
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+        await coordinator.register(provider, role: .text)
+        let lease = try await coordinator.acquireModel(role: .text, priority: .userRequest)
+        do {
+            let container = try await provider.model.loadContainer()
+            let tools = input.tools
+            let tokens = try await container.perform(nonSendable: input.chat) { context, chat in
+                let prepared = try await context.processor.prepare(input: UserInput(chat: chat, tools: tools, additionalContext: nil))
+                return prepared.text.tokens.asArray(Int.self)
+            }
+            let estimate = try await provider.inputTokenEstimate(request)
+            let measured = try #require(estimate)
+            #expect(measured.tokens == tokens.count && measured.method == .modelTemplate)
+            await coordinator.release(lease)
+            await coordinator.unload(reference: TestSubjects.text)
+            return tokens
+        } catch {
+            await coordinator.release(lease)
+            await coordinator.unload(reference: TestSubjects.text)
+            throw error
         }
     }
 
