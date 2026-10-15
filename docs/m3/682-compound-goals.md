@@ -161,3 +161,24 @@ manual edit/Stop; stale/deleted target; excluded export; fresh and continued his
 both initial phase orderings. Run actual System and installed MLX profiles separately,
 freeze app/engine/runtime/model/tokenizer identifiers and record newly executed calls,
 actual results, revisions, final values, generated prose and finish payloads separately.
+
+## Structured-schema checkpoint 02
+
+[682-schema-checkpoint02.json](682-schema-checkpoint02.json) retains the next
+focused check: structured declarations compiled and 35 of 36 tests passed, but the
+command exited 65. The added nested-diagnostic test incorrectly expected decodePlan
+to reject a JSONValue string before later admission checks the required argument
+object shape; no engine invocation or authority was admitted by this failure. The
+next source fix will make that early diagnostic explicit. The tested app source tree
+was `3e0ad2417b24591b8d0a24d56c2680a960787c83`, based on `43aad8d2` plus
+the retained numeric-index diagnostic/test/schema-dump additions.
+
+The actual ten-tool SDK schema dump supports recursive nonempty objects, arrays,
+booleans, numbers and strings, but the GeneratedContent union omits explicit null.
+This is a real schema coverage gap for nullable literal arguments/checks, distinct
+from omitting optional fields. Constructor round trips do not qualify generated
+provider behavior. Full schema/context accounting also remains unresolved. No
+actual model inference occurred in checkpoint 02; the runtime window was released
+for the other issue's focused work. An independent source review found no P1/P2
+regression, identified the numeric diagnostic-index P3, and called out the schema
+assertion's insufficient proof. No broader fixture migration or PR followed.
