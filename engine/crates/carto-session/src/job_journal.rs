@@ -228,20 +228,30 @@ impl JobJournal {
             &mut cache,
             |record, _, _| record.id.clone(),
         );
-        let mut skip_terminal = if job_id.is_some() {
-            0
-        } else {
-            files
-                .iter()
-                .map(|file| file.terminal.len())
-                .sum::<usize>()
-                .saturating_sub(TERMINAL_RECORDS)
-        };
+        let mut counts = [0usize; TerminalClass::COUNT];
+        if job_id.is_none() {
+            for file in &files {
+                let parsed = &cache.files[&file.path];
+                for id in &file.terminal {
+                    counts[parsed.jobs[id].3.terminal_class() as usize] += 1;
+                }
+            }
+        }
+        let mut skip_terminal = counts.map(|count| count.saturating_sub(TERMINAL_RECORDS));
         let mut page = std::collections::BTreeMap::new();
         for file in &files {
-            let dropped = skip_terminal.min(file.terminal.len());
-            skip_terminal -= dropped;
-            for id in file.live.iter().chain(file.terminal.iter().skip(dropped)) {
+            let parsed = &cache.files[&file.path];
+            let retained_terminal = file.terminal.iter().filter(|id| {
+                let class = parsed.jobs[*id].3.terminal_class() as usize;
+                let remaining = &mut skip_terminal[class];
+                if *remaining == 0 {
+                    true
+                } else {
+                    *remaining -= 1;
+                    false
+                }
+            });
+            for id in file.live.iter().chain(retained_terminal) {
                 if own.contains(id)
                     || job_id.is_some_and(|wanted| id.as_str() != wanted)
                     || after_job_id.is_some_and(|after| id.as_str() <= after)
@@ -250,7 +260,6 @@ impl JobJournal {
                 {
                     continue;
                 }
-                let parsed = &cache.files[&file.path];
                 let record = &parsed.jobs[id].3;
                 let mut inspection = JobInspection::capture(record);
                 // The metadata projection already classified a disappeared

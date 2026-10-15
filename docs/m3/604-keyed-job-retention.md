@@ -68,3 +68,21 @@ when combining branches later.
 
 No actual-model quality, full-agent acceptance or actual 16 GB qualification
 is claimed by this change.
+
+## Source integration with accepted bounded registry adapters
+
+Rebased onto accepted main `b8010812e2c3680884c518378902b9b0b9d91082`;
+`codex/604-pre-b801-2d80cca1` preserves the independently reviewed checkpoint.
+The only rebase conflict combined JobInspection and TerminalClass imports.
+The new #506 borrowed journal inspection projection now applies the same
+independent keyed/unkeyed/canvas windows before UUID paging, rather than its
+older combined64 window. It still captures only the bounded candidates and
+keeps the existing 1..32 page/16KiB detail limits; exact-job inspection does
+not use the displayed history window. No full payload cloning or broader
+model authority was added.
+
+The actual128-import journal regression now also traverses unchanged bounded
+registry pages and requires exactly the retained native-list IDs, including
+both original keyed outcomes. Root source review of the original checkpoint
+found no concrete P1/P2; this new projection/test delta still needs independent
+review, compilation and runtime checks. All executable gates remain UNRUN.

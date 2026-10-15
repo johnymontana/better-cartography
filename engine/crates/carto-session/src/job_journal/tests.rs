@@ -357,6 +357,33 @@ fn unkeyed_import_churn_keeps_keyed_journal_listings_and_public_retries() {
     assert_eq!(displayed.len(), TERMINAL_RECORDS + 2);
     assert_eq!(displayed[0], export);
     assert_eq!(displayed[1], import);
+    // The bounded capability projection must use the same independent windows
+    // as the native list. Traverse stable UUID pages without cloning the full
+    // journal payloads or increasing the existing per-page bound.
+    let registry = b.jobs();
+    let mut cursor = None;
+    let mut inspected = std::collections::HashSet::new();
+    let mut complete = false;
+    for _ in 0..16 {
+        let page = registry
+            .inspection_page(b.document_id().to_string(), None, cursor.as_deref(), 16)
+            .unwrap();
+        assert!(page.jobs.len() <= 16);
+        for inspection in page.jobs {
+            assert!(inspected.insert(inspection.record.id));
+        }
+        cursor = page.next_after_job_id;
+        if cursor.is_none() {
+            complete = true;
+            break;
+        }
+    }
+    assert!(complete, "the finite unchanged registry pages terminate");
+    assert_eq!(
+        inspected,
+        displayed.iter().map(|record| record.id.clone()).collect(),
+        "bounded foreign inspection preserves keyed outcomes through unkeyed churn"
+    );
     assert_eq!(
         journal.parses(),
         before_parses + 1,
