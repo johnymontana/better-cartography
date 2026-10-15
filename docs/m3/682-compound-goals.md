@@ -1,12 +1,18 @@
 # #682 compound goals: execution evidence and retained qualification
 
-This branch is an unqualified implementation draft. #682 remains open. Checkpoint05's
-focused mechanisms and actual installed processor parity pass, but both ordinary full
-requests fail the unchanged 4096/512 context budget: 4380 input tokens for read, 3963 for
-rename, against 3584 allowed. Both first actual-Qwen generated diagnostics also remain
-failed. No new generated model turns were run. This does
-not establish model quality, native integration, full CI, actual 16 GB qualification
-or M3.1 acceptance.
+This branch remains an unqualified implementation draft and #682 stays open.
+[Checkpoint08](682-context-checkpoint08.md) passes 83 executed focused tests with
+one explicit processor skip, 13 separately executed processor/null tests and six
+actual explicit-mock process regressions. All 12 captured production-default
+read/rename/continued-history requests match the actual installed processor and
+fit the unchanged 4096/512 budget, with a minimum observed input margin of 104
+tokens. Both first actual-Qwen generated diagnostics remain failed; no new model
+response was generated. Model quality, native user acceptance, full CI, actual
+16 GB qualification and M3.1 acceptance remain unmet.
+
+Checkpoint05's earlier full requests needed 4380 read / 3963 rename tokens,
+against 3584 allowed. Its failed counts remain preserved with its exact source;
+the later two-domain presentation and compact controls do not erase them.
 
 Checkpoint06's compact control candidate passes the focused mechanisms and actual
 SDK nullable/frozen-plan decoding. Actual processor parity still confirms default
@@ -27,8 +33,9 @@ one rename committed at revision4. The continued scripted read emitted a tool ab
 from its actual window and failed SDK decoding. Full failed requests, state, logs,
 source/binary hashes and limits are preserved in
 [682-schema-checkpoint07.json](682-schema-checkpoint07.json). A reviewed test-only
-inspection/reachability correction is source-only pending new runtime; no production
-window widening, context/reserve change or actual processor/model-quality claim.
+inspection/reachability correction passes checkpoint08 without production window
+widening or a context/reserve change. Both failed cancellation-readiness tests and
+the failed diagnostic remain retained alongside the reviewed passing rerun.
 
 ## Preserved native preflight
 
