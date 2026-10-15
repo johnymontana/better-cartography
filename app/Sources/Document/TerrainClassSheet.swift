@@ -109,9 +109,10 @@ struct TerrainClassSheet: View {
             let control = try TerrainOperationControl()
             self.control = control
             guard document.terrainRequests.register(request) else { return }
+            let admission = try document.beginNativeEngineEdit()
             try document.engine.setTerrainWritable(writable: !document.isLocked)
             let operation = try document.engine.beginClasses(options: options, control: control)
-            request.start(cancelPreparation: { control.cancel() }, prepare: { try operation.prepare() }, apply: { prepared in
+            request.start(nativeAdmission: admission, cancelPreparation: { control.cancel() }, prepare: { try operation.prepare() }, apply: { prepared in
                 do {
                     guard !document.terrainRequests.isClosed else { return }
                     try document.engine.setTerrainWritable(writable: !document.isLocked)

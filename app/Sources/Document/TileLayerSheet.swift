@@ -140,7 +140,7 @@ struct TileLayerSheet: View {
     }
 
     private func addArchive() {
-        guard let info = pmtilesInfo else { return }
+        guard let info = pmtilesInfo, !document.terrainRequests.isClosed else { return }
         error = nil
         let engine = document.engine
         let address = url.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -149,13 +149,18 @@ struct TileLayerSheet: View {
                               sourceLayer: info.tileType == .mvt && !allLayers ? sourceLayer : nil,
                               allLayers: info.tileType == .mvt && allLayers,
                               minZoom: nil, maxZoom: nil, attribution: credits.isEmpty ? nil : credits)
-        request.start(prepare: { try engine.preparePmtilesImport(pathOrUrl: address) }, apply: { prepared in
-            let layer = try engine.addPreparedPmtiles(prepared: prepared, spec: spec)
-            document.registerEngineUndo(actionName: "Add “\(layer.name)”")
-            document.state.selectedLayerIDs = [layer.id]
-            document.changed()
-            close()
-        }, failure: { error = tableErrorMessage($0) })
+        do {
+            guard document.terrainRequests.register(request) else { return }
+            let admission = try document.beginNativeEngineEdit()
+            request.start(nativeAdmission: admission, prepare: { try engine.preparePmtilesImport(pathOrUrl: address) }, apply: { prepared in
+                guard !document.terrainRequests.isClosed else { return }
+                let layer = try engine.addPreparedPmtilesNative(admission: admission, prepared: prepared, spec: spec)
+                document.registerEngineUndo(actionName: "Add “\(layer.name)”")
+                document.state.selectedLayerIDs = [layer.id]
+                document.changed()
+                close()
+            }, failure: { error = tableErrorMessage($0) })
+        } catch { self.error = tableErrorMessage(error) }
     }
 
     private func add() {

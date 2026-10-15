@@ -184,6 +184,8 @@ struct LayerListView: View {
 
     private func toggle(_ layer: LayerSummary) {
         do {
+            let admission = try document.beginNativeEngineEdit()
+            defer { admission.finish() }
             try document.engine.setLayerVisibility(id: layer.id, visible: !layer.visible)
             document.registerEngineUndo(actionName: layer.visible ? "Hide Layer" : "Show Layer")
             document.changed()

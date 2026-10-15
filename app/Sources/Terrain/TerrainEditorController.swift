@@ -206,6 +206,8 @@ final class TerrainEditorController {
 
     private func commitCandidate() throws {
         let document = try permission()
+        let admission = try document.beginNativeEngineEdit()
+        defer { admission.finish() }
         try previewCandidate()
         guard let token else { return }
         if try document.engine.commitTerrainEdit(edit: token) {
@@ -539,6 +541,8 @@ final class TerrainEditorController {
         guard flush() else { return false }
         do {
             let document = try permission()
+            let admission = try document.beginNativeEngineEdit()
+            defer { admission.finish() }
             if try action(document.engine) {
                 document.registerEngineUndo(actionName: title)
                 document.changed()

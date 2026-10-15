@@ -48,15 +48,21 @@ struct RasterURLSheet: View {
     }
 
     private func add() {
+        guard !document.terrainRequests.isClosed else { return }
         error = nil
         let engine = document.engine
         let path = address
-        request.start(prepare: { try engine.prepareRasterImport(path: path) }, apply: { prepared in
-            let layer = try engine.importPreparedRaster(prepared: prepared, name: nil)
-            document.registerEngineUndo(actionName: "Import “\(layer.name)”")
-            document.changed()
-            close()
-        }, failure: { error = $0.localizedDescription })
+        do {
+            guard document.terrainRequests.register(request) else { return }
+            let admission = try document.beginNativeEngineEdit()
+            request.start(nativeAdmission: admission, prepare: { try engine.prepareRasterImport(path: path) }, apply: { prepared in
+                guard !document.terrainRequests.isClosed else { return }
+                let layer = try engine.importPreparedRasterNative(admission: admission, prepared: prepared, name: nil)
+                document.registerEngineUndo(actionName: "Import “\(layer.name)”")
+                document.changed()
+                close()
+            }, failure: { error = $0.localizedDescription })
+        } catch { self.error = error.localizedDescription }
     }
 }
 
