@@ -85,7 +85,7 @@ final class NativeDocumentHistory: NativeHistoryObserver, @unchecked Sendable {
         Task { @MainActor [weak document] in
             guard let document, !current.isClosed(),
                   current.incarnationId() == document.engine.documentLifecycleControl().incarnationId() else { return }
-            document.nativeHistoryDidReplace()
+            document.nativeHistoryDidReplace(current)
         }
     }
 
@@ -107,7 +107,7 @@ final class NativeDocumentHistory: NativeHistoryObserver, @unchecked Sendable {
                     document.registerNativeHistoryStep(step, actionName: label,
                         changesSchema: changesSchema || receipt.document.contains(.tree)
                             || receipt.layers.contains(where: { $0.facets.contains(.data) }),
-                        agent: receipt.origin == .agent)
+                        agent: receipt.origin == .agent, history: source)
                 }
             }
             // Undo/Redo are registered by the actual native callback. A failed
@@ -159,10 +159,12 @@ final class NativeHistoryUndoTarget: NSObject {
     let step: String
     let actionName: String
     let changesSchema: Bool
-    init(document: MapDocument, step: String, actionName: String, changesSchema: Bool) {
+    let history: DocumentLifecycleControl
+    init(document: MapDocument, step: String, actionName: String, changesSchema: Bool, history: DocumentLifecycleControl) {
         self.document = document; self.step = step; self.actionName = actionName; self.changesSchema = changesSchema
+        self.history = history
     }
     func invoke(undo: Bool) {
-        document?.traverseNativeHistory(step, actionName: actionName, changesSchema: changesSchema, undo: undo)
+        document?.traverseNativeHistory(step, actionName: actionName, changesSchema: changesSchema, undo: undo, history: history)
     }
 }

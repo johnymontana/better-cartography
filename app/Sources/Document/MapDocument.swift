@@ -302,8 +302,11 @@ final class MapDocument: DraftAwareDocument {
     /// the dirty dot and autosave all work.
     /// Begin before any native engine edit and retain through its actual Undo
     /// registration. This cached admission never acquires Engine.session.
-    func beginNativeEngineEdit() throws -> NativeEditAdmission {
+    func beginNativeEngineEdit(expectedHistory: DocumentLifecycleControl? = nil) throws -> NativeEditAdmission {
         let current = engine.documentLifecycleControl()
+        if let expectedHistory, !current.sharesHistoryWith(other: expectedHistory) {
+            throw EngineError.Failed(message: "This native Undo step belongs to a replaced map")
+        }
         let admission = try current.beginNativeEdit()
         nativeHistory.adopt(admission.takePriorReceipts(), from: current)
         nativeHistory.consume()
@@ -327,8 +330,8 @@ final class MapDocument: DraftAwareDocument {
         nativeHistory.consume(manualActionName: actionName, changesSchema: changesSchema)
     }
 
-    func registerNativeHistoryStep(_ step: String, actionName: String, changesSchema: Bool, agent: Bool) {
-        let target = NativeHistoryUndoTarget(document: self, step: step, actionName: actionName, changesSchema: changesSchema)
+    func registerNativeHistoryStep(_ step: String, actionName: String, changesSchema: Bool, agent: Bool, history: DocumentLifecycleControl) {
+        let target = NativeHistoryUndoTarget(document: self, step: step, actionName: actionName, changesSchema: changesSchema, history: history)
         nativeUndoTargets[step] = target
         let register = {
             self.registerDocumentUndo(actionName: actionName) { manager in
@@ -338,9 +341,9 @@ final class MapDocument: DraftAwareDocument {
         if agent { nativeUndoManager.registerAgentUnit(register) } else { register() }
     }
 
-    func traverseNativeHistory(_ step: String, actionName: String, changesSchema: Bool, undo: Bool) {
+    func traverseNativeHistory(_ step: String, actionName: String, changesSchema: Bool, undo: Bool, history: DocumentLifecycleControl) {
         do {
-            let admission = try beginNativeEngineEdit()
+            let admission = try beginNativeEngineEdit(expectedHistory: history)
             defer { admission.finish() }
             try engine.setTerrainWritable(writable: !isLocked)
             let result = undo ? try engine.undoNativeStep(admission: admission, stepId: step)
@@ -376,10 +379,13 @@ final class MapDocument: DraftAwareDocument {
         }
     }
 
-    func nativeHistoryDidReplace() {
-        for target in nativeUndoTargets.values { undoManager?.removeAllActions(withTarget: target) }
-        nativeUndoTargets.removeAll()
-        nativeRedoSteps.removeAll()
+    func nativeHistoryDidReplace(_ current: DocumentLifecycleControl) {
+        let removed = nativeUndoTargets.filter { !$0.value.history.sharesHistoryWith(other: current) }
+        for (step, target) in removed {
+            undoManager?.removeAllActions(withTarget: target)
+            nativeUndoTargets.removeValue(forKey: step)
+            nativeRedoSteps.remove(step)
+        }
         state.schemas.reset()
         refreshAfterNativeHistory()
     }

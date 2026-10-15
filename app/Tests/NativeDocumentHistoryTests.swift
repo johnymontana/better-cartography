@@ -119,7 +119,7 @@ struct NativeDocumentHistoryTests {
         #expect(document.isDocumentEdited)
     }
 
-    @Test func aReadInsideAnOpenCallerGroupKeepsFreshAgentPublicationExcludedUntilEnd() throws {
+    @Test func aReadInsideAnOpenCallerGroupKeepsFreshAgentPublicationExcludedUntilEnd() async throws {
         let (document, layer, directory) = try fixture()
         defer { document.close(); try? FileManager.default.removeItem(at: directory) }
         let location = directory.appendingPathComponent("original.bcarto")
@@ -140,6 +140,10 @@ struct NativeDocumentHistoryTests {
         manager.endUndoGrouping()
         #expect(try agentOpacity(document, layer: layer.id, opacity: 0.2, key: "after-read-group").tag == "success")
         document.consumeNativeHistory()
+        // The read's queued MainActor cleanup must remove only old-History
+        // targets, never this newly registered current-History agent unit.
+        for _ in 0..<10 { await Task.yield() }
+        #expect(manager.canUndo)
         manager.undo()
         #expect(try opacity(document, layer: layer.id) == 1)
     }
