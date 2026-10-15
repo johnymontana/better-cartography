@@ -191,6 +191,28 @@ pub enum CommitKind {
     Redo,
 }
 
+/// Actual history movement, for native Undo adapters. An integrity revision is
+/// not automatically a newly-added undo step. This metadata is never a Command.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryStackChange {
+    Added,
+    Undone,
+    Redone,
+    RemovedUndo,
+    RemovedRedo,
+    #[default]
+    Unchanged,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryStackEffect {
+    pub change: HistoryStackChange,
+    pub step_id: Option<uuid::Uuid>,
+    pub undo_depth: usize,
+    pub redo_depth: usize,
+    pub integrity_failure: bool,
+}
+
 /// One commit: the project revision it produced and what it changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Committed {
@@ -202,6 +224,8 @@ pub struct Committed {
     /// ([`History::transaction_for`]); `None` for a manual edit. Undo and
     /// redo of a tagged transaction carry its id.
     pub operation_id: Option<String>,
+    /// Prepared before final admission, reflecting the actual resulting stacks.
+    pub history: HistoryStackEffect,
 }
 
 /// Variable-sized metadata and container growth are prepared before final Stop
@@ -217,6 +241,7 @@ struct PreparedCommit {
 
 #[derive(Debug)]
 struct Transaction {
+    id: uuid::Uuid,
     label: String,
     operation_id: Option<String>,
     commands: Vec<Box<dyn Command>>,
@@ -227,6 +252,7 @@ struct Transaction {
 impl Transaction {
     fn new(label: String, operation_id: Option<String>) -> Self {
         Transaction {
+            id: uuid::Uuid::new_v4(),
             label,
             operation_id,
             commands: Vec::new(),
@@ -305,7 +331,7 @@ impl History {
             .open
             .as_ref()
             .filter(|t| !t.commands.is_empty())
-            .map(|t| Self::commit_record(project, CommitKind::Apply, t));
+            .map(|t| self.commit_record(project, CommitKind::Apply, t, false));
         let prepared = record.map(|record| self.prepare_record(record));
         let control = self.commit_control.clone();
         let mut admission = control.as_ref().map(CommitControl::admit).transpose()?;
@@ -335,18 +361,48 @@ impl History {
 
     /// Bump the project revision for one commit of `t`.
     fn commit(&mut self, project: &mut Project, kind: CommitKind, t: &Transaction) {
-        let record = Self::commit_record(project, kind, t);
+        // This helper is used only for actual integrity revisions. A failing
+        // traverse has already removed its step; a failing Apply adds none.
+        let record = self.commit_record(project, kind, t, true);
         let prepared = self.prepare_record(record);
         drop(self.publish_record(project, prepared));
     }
 
-    fn commit_record(project: &Project, kind: CommitKind, t: &Transaction) -> Committed {
+    fn commit_record(
+        &self,
+        project: &Project,
+        kind: CommitKind,
+        t: &Transaction,
+        integrity_failure: bool,
+    ) -> Committed {
+        let change = match (kind, integrity_failure) {
+            (CommitKind::Apply, false) => HistoryStackChange::Added,
+            (CommitKind::Undo, false) => HistoryStackChange::Undone,
+            (CommitKind::Redo, false) => HistoryStackChange::Redone,
+            (CommitKind::Apply, true) => HistoryStackChange::Unchanged,
+            (CommitKind::Undo, true) => HistoryStackChange::RemovedUndo,
+            (CommitKind::Redo, true) => HistoryStackChange::RemovedRedo,
+        };
+        let (undo_depth, redo_depth) = match change {
+            HistoryStackChange::Added => (self.undo.len() + 1, 0),
+            HistoryStackChange::Undone => (self.undo.len(), self.redo.len() + 1),
+            HistoryStackChange::Redone => (self.undo.len() + 1, self.redo.len()),
+            HistoryStackChange::Unchanged if integrity_failure => (self.undo.len(), 0),
+            _ => (self.undo.len(), self.redo.len()),
+        };
         Committed {
             kind,
             label: t.label.clone(),
             revision: project.revision + 1,
             changes: t.changes.clone(),
             operation_id: t.operation_id.clone(),
+            history: HistoryStackEffect {
+                change,
+                step_id: Some(t.id),
+                undo_depth,
+                redo_depth,
+                integrity_failure,
+            },
         }
     }
 
@@ -543,7 +599,8 @@ impl History {
         } else {
             let mut t = Transaction::new(cmd.label(), None);
             t.push(cmd);
-            let prepared = self.prepare_record(Self::commit_record(project, CommitKind::Apply, &t));
+            let record = self.commit_record(project, CommitKind::Apply, &t, false);
+            let prepared = self.prepare_record(record);
             let control = self.commit_control.clone();
             let admission = control.as_ref().map(CommitControl::admit).transpose();
             let mut admission = match admission {
@@ -637,7 +694,8 @@ impl History {
             self.commit(project, kind, &t);
             return result.map(|_| None);
         }
-        let prepared = self.prepare_record(Self::commit_record(project, kind, &t));
+        let record = self.commit_record(project, kind, &t, false);
+        let prepared = self.prepare_record(record);
         let label = t.label.clone();
         let control = self.commit_control.clone();
         let admission = if result.is_err() {
@@ -704,6 +762,13 @@ impl History {
             revision: project.revision + 1,
             changes,
             operation_id: None,
+            history: HistoryStackEffect {
+                change: HistoryStackChange::Unchanged,
+                step_id: None,
+                undo_depth: self.undo.len(),
+                redo_depth: self.redo.len(),
+                integrity_failure: false,
+            },
         }))
     }
 
@@ -1670,6 +1735,7 @@ mod tests {
             revision: 1,
             changes,
             operation_id: Some("large operation".repeat(256 * 1024)),
+            history: HistoryStackEffect::default(),
         };
         let prepared = history.prepare_record(record);
         let label = prepared.record.label.as_ptr();
@@ -1920,6 +1986,39 @@ mod tests {
             ]
         );
         assert_eq!(committed[1].revision, 2, "one transaction, one commit");
+        assert_eq!(committed[0].history.change, HistoryStackChange::Added);
+        let step = committed[1].history.step_id.unwrap();
+        assert_ne!(committed[0].history.step_id, Some(step));
+        assert_eq!(
+            (
+                committed[1].history.undo_depth,
+                committed[1].history.redo_depth
+            ),
+            (2, 0)
+        );
+        assert_eq!(committed[2].history.step_id, Some(step));
+        assert_eq!(committed[2].history.change, HistoryStackChange::Undone);
+        assert_eq!(
+            (
+                committed[2].history.undo_depth,
+                committed[2].history.redo_depth
+            ),
+            (1, 1)
+        );
+        assert_eq!(committed[3].history.step_id, Some(step));
+        assert_eq!(committed[3].history.change, HistoryStackChange::Redone);
+        assert_eq!(
+            (
+                committed[3].history.undo_depth,
+                committed[3].history.redo_depth
+            ),
+            (2, 0)
+        );
+        assert!(
+            committed
+                .iter()
+                .all(|event| !event.history.integrity_failure)
+        );
         // A plain transaction is untagged.
         h.transaction(&mut p, "Manual", |h, p| {
             h.execute(p, Box::new(RenameLayer::new(a_id, "Manual")))
@@ -2085,6 +2184,15 @@ mod tests {
             (CommitKind::Apply, "Half")
         );
         assert_eq!(committed[0].changes, ChangeSet::layer(a, ChangeFacet::Tree));
+        assert_eq!(committed[0].history.change, HistoryStackChange::Unchanged);
+        assert!(committed[0].history.integrity_failure);
+        assert_eq!(
+            (
+                committed[0].history.undo_depth,
+                committed[0].history.redo_depth
+            ),
+            (1, 0)
+        );
         assert_eq!(h.undo_label().map(str::to_owned), undo, "no undo step");
 
         // A transaction that reverts cleanly is still no commit.

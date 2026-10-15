@@ -77,6 +77,14 @@ pub struct ChangeEvent {
     pub operation_id: Option<String>,
 }
 
+/// Host-only publication bookkeeping accompanies the unchanged model/CLI event.
+/// A JSON-decoded ChangeEvent cannot supply or reconstruct a native undo step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeChangeEvent {
+    pub event: ChangeEvent,
+    pub history: carto_core::command::HistoryStackEffect,
+}
+
 impl ChangeEvent {
     fn new(
         revision: u64,
@@ -191,24 +199,35 @@ impl Session {
     /// The change events of the commits since the last call, in commit
     /// order, stamped with the origin declared now.
     pub fn take_change_events(&mut self) -> Vec<ChangeEvent> {
+        self.take_native_change_events()
+            .into_iter()
+            .map(|entry| entry.event)
+            .collect()
+    }
+
+    /// Native consumers preserve actual stack movement without extending any
+    /// model argument/result schema. The origin is declared by the caller.
+    pub fn take_native_change_events(&mut self) -> Vec<NativeChangeEvent> {
         let origin = self.change_origin;
-        let events: Vec<ChangeEvent> = self
+        let events: Vec<NativeChangeEvent> = self
             .history
             .take_committed()
             .into_iter()
-            .map(|c| {
-                ChangeEvent::new(
+            .map(|c| NativeChangeEvent {
+                event: ChangeEvent::new(
                     c.revision,
                     origin,
                     c.kind.into(),
                     c.label,
                     c.changes,
                     c.operation_id,
-                )
+                ),
+                history: c.history,
             })
             .collect();
         // #323: the recent-changes ring and stale-selection marking.
-        self.context.observe(&events, &self.project);
+        self.context
+            .observe(events.iter().map(|entry| &entry.event), &self.project);
         events
     }
 

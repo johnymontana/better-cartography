@@ -148,6 +148,10 @@ const EXCLUDED: &[(&str, &str)] = &[
         "reads the origin set_change_origin declared; events carry it (document.changes.observe)",
     ),
     (
+        "Session.take_native_change_events",
+        "host-only actual Undo stack publication metadata accompanies unchanged public change events; no model-supplied native step (#504)",
+    ),
+    (
         "Session.history_is_open",
         "the FFI's debug assertion that no transaction stays open between calls",
     ),

@@ -10937,6 +10937,7 @@ mod tests {
 mod revision;
 pub use revision::{
     ChangeEvent, ChangeFacet, ChangeKind, ChangeOrigin, ChangedLayer, DocumentInfo, LayerRevision,
+    NativeChangeEvent,
 };
 mod agent_control;
 mod asset_import;
