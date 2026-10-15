@@ -12,12 +12,14 @@ struct AgentFinishSummaryTests {
 
     static func finish(_ text: String, outcome: CompletionKind = .done) -> FakeTurn {
         FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: JSONValue.object([
-            "summary": .string(text), "outcome": .string(outcome.rawValue)
+            "summary": .string(text), "outcome": .string(outcome.rawValue),
+            "witnesses_json": .string(#"[{"step_id":"answer"}]"#)
         ]).jsonText)])
     }
 
     @Test func substantiveFinishOnlyAnswerIsGeneratedTextAndSurvivesStoreReopenOnce() async throws {
         let fixture = try await AgentRunnerTests.harness([
+            GoalScript.plan(GoalScript.answerPlan(), reason: "layer_tree_list"),
             FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
             Self.finish(Self.answer),
         ], capabilityScope: .interactivePreview)
@@ -44,17 +46,21 @@ struct AgentFinishSummaryTests {
 
     @Test(arguments: ["", " \n\t "])
     func emptyFinishDoesNotCreateAnEmptyResponse(text: String) async throws {
-        let fixture = try await AgentRunnerTests.harness([Self.finish(text)])
+        let fixture = try await AgentRunnerTests.harness([
+            GoalScript.plan(GoalScript.answerPlan(), reason: "Give the requested explanation"), Self.finish(text)])
         let events = fixture.runner.subscribe()
         let run = try await fixture.runner.start(goal: "Inspect", profile: AgentRunnerTests.profile)
         let (summary, _) = try await AgentRunnerTests.ended(events)
         let conversation = try #require(fixture.store.run(run)?.conversationID)
-        #expect(summary.stage == .completed && summary.finishSummary == nil)
+        #expect(summary.stage == .failed && summary.finishSummary == nil, "An empty answer cannot satisfy the declared answer step")
         #expect(fixture.store.events(conversationID: conversation).filter { $0.kind == .agentResponse }.isEmpty)
     }
 
     @Test func failedToolAndFalseDoneSummaryRetainActualFailureAndPartialEvidence() async throws {
         let fixture = try await AgentRunnerTests.harness([
+            // The deliberately incomplete declared plan cannot hide either real
+            // partial effect or the subsequent actual failure.
+            GoalScript.plan(GoalScript.answerPlan(), reason: "layer_opacity_set"),
             FakeTurn(steps: [.toolCall(name: "layer_opacity_set", argumentsJSON: #"{"layer_id":"layer","opacity":0.6}"#)]),
             FakeTurn(steps: [.toolCall(name: "layer_opacity_set", argumentsJSON: #"{"layer_id":"layer","opacity":0.8}"#)]),
             Self.finish("All requested edits succeeded."),
@@ -112,6 +118,7 @@ struct AgentFinishSummaryTests {
         let prose = "The layer list is empty."
         let detail = duplicate ? " \nThe layer\tlist is empty. " : "There are no layers to edit; import a layer before changing its style."
         let fixture = try await AgentRunnerTests.harness([
+            GoalScript.plan(GoalScript.answerPlan(), reason: "layer_tree_list"),
             FakeTurn(steps: [.text(prose), .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
             Self.finish(detail),
         ])

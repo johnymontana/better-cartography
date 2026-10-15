@@ -70,6 +70,7 @@ public struct AgentRunSummary: Sendable {
     /// Nil for unsuccessful/stopped runs, empty summaries, or text already recorded
     /// as the generation's visible response. Distinct paraphrases are retained.
     public let finishSummary: String?
+    public let goalEvidence: GoalEvidenceReport?
     public let message: String
     public let finalRevision: UInt64
     public let hasInFlightEffect: Bool
@@ -77,13 +78,15 @@ public struct AgentRunSummary: Sendable {
 
     public init(goal: String, stage: AgentRunStage, toolCompletions: [AgentToolCompletion],
                 message: String, finalRevision: UInt64, hasInFlightEffect: Bool = false, jobs: [JobRecord] = [],
-                toolCalls: Int = 0, completion: CompletionKind? = nil, finishSummary: String? = nil) {
+                toolCalls: Int = 0, completion: CompletionKind? = nil, finishSummary: String? = nil,
+                goalEvidence: GoalEvidenceReport? = nil) {
         self.goal = goal
         self.stage = stage
         self.toolCompletions = toolCompletions
         self.toolCalls = toolCalls
         self.completion = completion
         self.finishSummary = finishSummary
+        self.goalEvidence = goalEvidence
         self.message = message
         self.finalRevision = finalRevision
         self.hasInFlightEffect = hasInFlightEffect

@@ -41,10 +41,12 @@ public enum CompletionKind: String, Sendable, CaseIterable {
 public struct Completion: Sendable, Equatable {
     public let summary: String
     public let outcome: CompletionKind
+    public let witnessesJSON: String?
 
-    public init(summary: String, outcome: CompletionKind) {
+    public init(summary: String, outcome: CompletionKind, witnessesJSON: String? = nil) {
         self.summary = summary
         self.outcome = outcome
+        self.witnessesJSON = witnessesJSON
     }
 }
 
@@ -65,6 +67,7 @@ public final class ControlState: Sendable {
         var phaseSwitch: PhaseSwitch?
         var pendingQuestion: PendingQuestion?
         var completion: Completion?
+        var pendingPlanJSON: String?
     }
 
     public init() {}
@@ -95,6 +98,14 @@ public final class ControlState: Sendable {
     }
 
     public var completion: Completion? { state.withLock { $0.completion } }
+
+    func proposePlan(_ json: String) { state.withLock { $0.pendingPlanJSON = json } }
+    func takeProposedPlan() -> String? {
+        state.withLock { value in defer { value.pendingPlanJSON = nil }; return value.pendingPlanJSON }
+    }
+    func takeCompletion() -> Completion? {
+        state.withLock { value in defer { value.completion = nil }; return value.completion }
+    }
 
     func record(_ phaseSwitch: PhaseSwitch) { state.withLock { $0.phaseSwitch = phaseSwitch } }
     func record(_ question: PendingQuestion) { state.withLock { $0.pendingQuestion = question } }

@@ -16,13 +16,17 @@ public struct ParameterRow: Decodable, Sendable, Equatable {
     public let unit: String
     public let required: Bool
     public let doc: String
+    /// Preserve the registry's recursive array element descriptor, including ID
+    /// arrays; goal grounding must not silently discard this manifest fact.
+    public let of: JSONValue?
 
-    public init(name: String, type: String, unit: String = "none", required: Bool, doc: String = "") {
+    public init(name: String, type: String, unit: String = "none", required: Bool, doc: String = "", of: JSONValue? = nil) {
         self.name = name
         self.type = type
         self.unit = unit
         self.required = required
         self.doc = doc
+        self.of = of
     }
 
     public init(from decoder: any Decoder) throws {
@@ -32,9 +36,10 @@ public struct ParameterRow: Decodable, Sendable, Equatable {
         unit = try c.decodeIfPresent(String.self, forKey: .unit) ?? "none"
         required = try c.decodeIfPresent(Bool.self, forKey: .required) ?? false
         doc = try c.decodeIfPresent(String.self, forKey: .doc) ?? ""
+        of = try c.decodeIfPresent(JSONValue.self, forKey: .of)
     }
 
-    enum CodingKeys: String, CodingKey { case name, type, unit, required, doc }
+    enum CodingKeys: String, CodingKey { case name, type, unit, required, doc, of }
 }
 
 /// One operation of the manifest.

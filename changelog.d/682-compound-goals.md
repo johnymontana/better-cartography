@@ -1,0 +1,1 @@
+- Draft shared-agent compound-goal routing, bounded repeated-read recovery and explicit goal evidence. Completion now distinguishes actual state checks, native receipts, acknowledgements and model-authored answers; actual-model qualification remains open under #682.
