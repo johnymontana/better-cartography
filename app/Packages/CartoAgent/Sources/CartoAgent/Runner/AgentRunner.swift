@@ -207,7 +207,13 @@ public actor AgentRunner {
         let model = ModelIdentity(reference: reference, runtime: "awaiting local provider")
         let id: UUID
         do { id = try store.beginRun(conversationID: conversationID, model: model, goal: goal, baseRevision: revision) }
-        catch { lifecycleStage = .failed; throw error }
+        catch {
+            // Persistence can fail after the actual host control was minted.
+            // Revoke that admission before dropping preparation bookkeeping.
+            preparation.stop()
+            lifecycleStage = .failed
+            throw error
+        }
         let broadcaster = broadcaster
         let monitor = AgentRunMonitor(host: binding, scope: effectiveScope, documentID: documentID, runID: id, limits: limits,
                                       store: store, conversationID: conversationID, initialRevision: revision) { value, knownRevision in

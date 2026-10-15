@@ -260,6 +260,25 @@ struct AgentRunnerTests {
         #expect(await fixture.runner.stage == .cancelled)
     }
 
+    @Test func failureToPersistTheRunRevokesTheAlreadyMintedHostControl() async throws {
+        let gate = RunnerManifestGate()
+        let fixture = try await Self.harness([FakeTurn(steps: [.text("Must not infer without a persisted run.")])], bindingGate: gate)
+        let starting = Task { try await fixture.runner.start(goal: "Inspect the map", profile: Self.profile) }
+        await gate.entered.wait()
+        let binding = try #require(fixture.host.createdBindings.first)
+        #expect(!binding.isStopped)
+        // The document-wide checks already passed; the real control is minted,
+        // but store.beginRun has not run. Fail exactly that persistence step.
+        fixture.store.close()
+        gate.release()
+        await #expect(throws: ConversationStoreError.self) { _ = try await starting.value }
+        #expect(binding.isStopped)
+        #expect(fixture.host.calls.isEmpty && fixture.provider.model.turnsPlayed == 0)
+        #expect(fixture.host.engine.revision() == 0 && !fixture.host.engine.canUndo())
+        #expect(fixture.host.engine.pendingApprovalsJson() == "[]")
+        #expect(await fixture.runner.stage == .failed)
+    }
+
     @Test func trustedConstraintsRequireTheLatestActualPromptOfTheCurrentRun() async throws {
         let fixture = try await Self.harness([
             FakeTurn(steps: [.toolCall(name: "ask_user", argumentsJSON: #"{"question":"State a constraint.","options":[]}"#)]),
