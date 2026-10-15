@@ -6,6 +6,7 @@ import Testing
 
 /// Reconciliation against the opening revision, scheduled retention, what an import
 /// brings over, bounded transcripts and eviction order (#324 review round 2).
+@Suite(ConversationFixtureLifetime())
 struct StoreReviewRound2Tests {
     static let kib = 1024
 

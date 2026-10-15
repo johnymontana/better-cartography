@@ -5,16 +5,20 @@ import FoundationModels
 import Synchronization
 @testable import CartoAgent
 
-/// A temporary directory removed when the value is released.
-final class TemporaryDirectory {
+/// A temporary directory removed by the awaited conversation scope, when present.
+/// Other tests keep ordinary value-lifetime cleanup.
+final class TemporaryDirectory: Sendable {
     let url: URL
+    private let scoped: Bool
 
     init() throws {
         url = FileManager.default.temporaryDirectory.appending(path: "CartoAgentTests-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        scoped = ConversationFixtureScope.current != nil
+        ConversationFixtureScope.current?.own(url)
     }
 
-    deinit { try? FileManager.default.removeItem(at: url) }
+    deinit { if !scoped { try? FileManager.default.removeItem(at: url) } }
 }
 
 /// A read-only tool that counts its calls.

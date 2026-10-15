@@ -4,6 +4,7 @@ import FoundationModels
 import Testing
 @testable import CartoAgent
 
+@Suite(ConversationFixtureLifetime())
 struct RedactionTests {
     @Test func everyPatternCompiles() {
         #expect(DiagnosticsRedactor.patternsCompile)

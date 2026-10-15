@@ -1,0 +1,1 @@
+- Give agent conversation tests an awaited fixture lifetime: stop and settle owned runner/provider work, close original and reopened SQLite handles, then remove temporary files. Native Chat tests share the same cleanup owner; cancelled or failed cleanup retains files for diagnosis.

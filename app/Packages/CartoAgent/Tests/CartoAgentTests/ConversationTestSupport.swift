@@ -1,6 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import Foundation
 import Synchronization
+import Testing
 @testable import CartoAgent
 
 /// A clock tests move by hand.
@@ -28,8 +29,11 @@ enum ConversationFixtures {
     static func open(_ service: ConversationService, _ documentID: String, parent: String? = nil,
                      revision: UInt64 = 0, jobs: any JobOutcomeSource = FakeJobOutcomeSource(),
                      packagePath: String? = nil) throws -> (ConversationStore, ReconciliationReport) {
-        try service.store(for: documentID, parentDocumentID: parent, currentRevision: revision, jobs: jobs,
-                          packagePath: packagePath)
+        let scope = try #require(ConversationFixtureScope.current, "Conversation tests require ConversationFixtureLifetime")
+        let opened = try service.store(for: documentID, parentDocumentID: parent, currentRevision: revision, jobs: jobs,
+                                       packagePath: packagePath)
+        scope.track(opened.0)
+        return opened
     }
 
     /// A conversation with one run, one prompt and one tool call; returns the ids.

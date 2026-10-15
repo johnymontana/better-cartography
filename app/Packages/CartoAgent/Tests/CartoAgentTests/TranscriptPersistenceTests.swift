@@ -4,6 +4,7 @@ import FoundationModels
 import Testing
 @testable import CartoAgent
 
+@Suite(ConversationFixtureLifetime())
 struct TranscriptPersistenceTests {
     @Test func aStoredTranscriptIsEquivalentWithoutItsReasoning() throws {
         let directory = try TemporaryDirectory()

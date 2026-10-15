@@ -4,7 +4,7 @@ import FoundationModels
 import Testing
 @testable import CartoAgent
 
-@Suite(.serialized, .timeLimit(.minutes(1)))
+@Suite(ConversationFixtureLifetime(), .serialized, .timeLimit(.minutes(1)))
 struct AgentContinuationTests {
     @Test func capturedCompletedTranscriptDoesNotResumeAndExplicitNextPromptPreservesPriorResponse() async throws {
         let fixture = try await AgentRunnerTests.harness([

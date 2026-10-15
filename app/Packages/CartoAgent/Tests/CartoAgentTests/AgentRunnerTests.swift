@@ -9,7 +9,7 @@ import Testing
 // Schema catalogs are synchronous/CPU intensive; one fixture at a time avoids
 // starving the other suites' cooperative cancellation tests. The two-document test
 // still runs both documents through their own runners.
-@Suite(.timeLimit(.minutes(1)), .serialized)
+@Suite(ConversationFixtureLifetime(), .timeLimit(.minutes(1)), .serialized)
 struct AgentRunnerTests {
     static let profile = ModelProfile(id: "fake", name: "Protocol fake", text: Fixtures.textIdentity.reference, vision: nil)
 
@@ -35,6 +35,7 @@ struct AgentRunnerTests {
         await coordinator.register(provider, role: .text)
         let runner = AgentRunner(documentID: host.documentID(), host: host, coordinator: coordinator,
                                  store: store, conversationID: conversation, capabilityScope: capabilityScope)
+        ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
         return Harness(directory: directory, host: host, store: store, coordinator: coordinator, runner: runner, provider: provider)
     }
 
@@ -211,6 +212,7 @@ struct AgentRunnerTests {
         ], manifestGate: gate)
         let stream = fixture.runner.subscribe()
         let starting = Task { try await fixture.runner.start(goal: "List layers", profile: Self.profile) }
+        ConversationFixtureScope.current?.settle(starting)
         await gate.entered.wait()
         // The first manifest read is still blocked. Stop must revoke admission now;
         // releasing that host read later cannot resurrect the prepared run.
@@ -243,8 +245,10 @@ struct AgentRunnerTests {
 
     @Test func stopDuringTheActualRunBindingFactoryRevokesItsLateControlBeforeInference() async throws {
         let gate = RunnerManifestGate()
+        defer { gate.release() }
         let fixture = try await Self.harness([FakeTurn(steps: [.toolCall(name: "projection_crs_set", argumentsJSON: #"{"crs":"EPSG:3857"}"#)])], bindingGate: gate)
         let starting = Task { [runner = fixture.runner] in try await runner.start(goal: "Set CRS", profile: Self.profile) }
+        ConversationFixtureScope.current?.settle(starting)
         await gate.entered.wait()
         fixture.runner.stop()
         #expect(await fixture.runner.stage == .cancelling)
@@ -262,8 +266,10 @@ struct AgentRunnerTests {
 
     @Test func failureToPersistTheRunRevokesTheAlreadyMintedHostControl() async throws {
         let gate = RunnerManifestGate()
+        defer { gate.release() }
         let fixture = try await Self.harness([FakeTurn(steps: [.text("Must not infer without a persisted run.")])], bindingGate: gate)
         let starting = Task { [runner = fixture.runner] in try await runner.start(goal: "Inspect the map", profile: Self.profile) }
+        ConversationFixtureScope.current?.settle(starting)
         await gate.entered.wait()
         let binding = try #require(fixture.host.createdBindings.first)
         #expect(!binding.isStopped)
@@ -701,6 +707,7 @@ struct AgentRunnerTests {
         try fixture.store.endRun(id, state: .interrupted, finalRevision: 0, transcript: nil)
         let runner = AgentRunner(documentID: fixture.host.documentID(), host: fixture.host, coordinator: fixture.coordinator,
                                  store: fixture.store, conversationID: conversation)
+        ConversationFixtureScope.current?.track(runner, coordinator: fixture.coordinator)
         await #expect(throws: AgentRunnerError.explicitResumeRequired) {
             _ = try await runner.resume(interruptedRunID: id, profile: Self.profile, explicitlyRequested: false)
         }
@@ -721,6 +728,7 @@ struct AgentRunnerTests {
         ]), role: .text)
         let runner = AgentRunner(documentID: engine.documentId(), host: engine, coordinator: coordinator,
                                  store: store, conversationID: conversation)
+        ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
         let stream = runner.subscribe()
         _ = try await runner.start(goal: "Select the layer", profile: Self.profile)
         _ = try await Self.wait(stream) { if case .question = $0.value { true } else { false } }
@@ -806,6 +814,7 @@ struct AgentRunnerTests {
         _ = try await Self.wait(waiting) { if case .question = $0.value { true } else { false } }
         let entered = Latch()
         let completed = Latch()
+        defer { completed.open() }
         let terminal = fixture.runner.subscribe()
         let resuming = Task {
             try await fixture.runner.resumeHostInputAsync { continuation in
@@ -816,6 +825,7 @@ struct AgentRunnerTests {
                 return .success(revision: 0, result: .null, summary: "Issued native callback actually completed")
             }
         }
+        ConversationFixtureScope.current?.settle(resuming)
         await entered.wait()
         #expect(fixture.store.effects(runID: id).first?.status == .prepared)
         fixture.runner.stop()
@@ -847,6 +857,7 @@ struct AgentRunnerTests {
         let id = try await fixture.runner.start(goal: "Save the document", profile: Self.profile)
         _ = try await Self.wait(waiting) { if case .question = $0.value { true } else { false } }
         let entered = Latch(), completed = Latch()
+        defer { completed.open() }
         let resuming = Task { [runner = fixture.runner] in
             try await runner.resumeHostInputAsync { _ in
                 entered.open()
@@ -854,12 +865,14 @@ struct AgentRunnerTests {
                 return .success(revision: 0, result: .null, summary: "Actual issued callback completed")
             }
         }
+        ConversationFixtureScope.current?.settle(resuming)
         await entered.wait()
         let cancelling = fixture.runner.subscribe()
         let transition = Task { [runner = fixture.runner] in
             if modelSwitch { try await runner.switchModel(profile: Self.profile) }
             else { try await runner.steer(goal: "Change projection") }
         }
+        ConversationFixtureScope.current?.settle(transition)
         // This event is emitted by the transition's old monitor before it awaits
         // the real native callback. It gates Stop at the actual vulnerable point.
         _ = try await Self.wait(cancelling) { if case .stage(.cancelling) = $0.value { true } else { false } }

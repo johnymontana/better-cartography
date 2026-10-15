@@ -3,6 +3,7 @@ import Foundation
 import Testing
 @testable import CartoAgent
 
+@Suite(ConversationFixtureLifetime())
 struct ReopenReconciliationTests {
     @Test func reopeningInterruptsRunsAndExpiresApprovalsWithoutResumingThem() throws {
         let directory = try TemporaryDirectory()
