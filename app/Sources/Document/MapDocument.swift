@@ -68,10 +68,10 @@ final class MapDocument: DraftAwareDocument {
     #endif
     /// Stop every native panel sharing the actual history UUID before a write.
     /// Same-package windows have distinct controls but share this history store.
-    @MainActor static func stopChatsForHistoryImport(documentID: String) {
+    @MainActor static func stopChatsForNativeActivity(documentID: String? = nil) {
         for case let document as MapDocument in NSDocumentController.shared.documents {
             let accepted = document.engine.documentLifecycleControl()
-            guard !accepted.isClosed(), accepted.documentId() == documentID else { continue }
+            guard !accepted.isClosed(), documentID == nil || accepted.documentId() == documentID else { continue }
             document.agentChat?.stop()
         }
     }

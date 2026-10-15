@@ -191,10 +191,10 @@ final class ConversationHistoryController: ConversationHistoryBackend {
         let captured = engine.documentLifecycleControl()
         guard !captured.isClosed() else { throw CocoaError(.fileNoSuchFile) }
         let target = captured.documentId(); let incarnation = captured.incarnationId()
-        let activity = DocumentHistoryActivity.shared
-        let ticket = activity.beginImport(documentID: target)
-        defer { activity.finishImport(documentID: target, id: ticket) }
-        MapDocument.stopChatsForHistoryImport(documentID: target)
+        let activity = AgentNativePreparationActivity.shared
+        let ticket = activity.beginHistoryImport(documentID: target)
+        defer { activity.finishHistoryImport(documentID: target, id: ticket) }
+        MapDocument.stopChatsForNativeActivity(documentID: target)
         let engine = engine; let service = service
         return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {

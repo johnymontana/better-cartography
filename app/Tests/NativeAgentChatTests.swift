@@ -95,7 +95,7 @@ struct NativeAgentChatTests {
         #expect(try await historyController.importFromParent() == 1)
         try await eventually { !firstChat.busy && !secondChat.busy }
         #expect(firstChat.stage == .cancelled && secondChat.stage == .cancelled)
-        #expect(!DocumentHistoryActivity.shared.isImporting(documentID: id))
+        #expect(!AgentNativePreparationActivity.shared.isPreparing(documentID: id))
         #expect(document.engine.revision() == firstRevision && duplicate.engine.revision() == secondRevision)
         firstChat.newConversation(); secondChat.newConversation()
         firstChat.composer = "List this map's layers"; firstChat.send()

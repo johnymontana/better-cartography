@@ -10,7 +10,7 @@ private final class ChatPresentationBackend: AgentChatBackend {
     var documentName = "Same map"
     var incarnation: UUID? = UUID()
     var nativePending = false
-    var historyImportInFlight = false
+    var nativePreparationInFlight = false
     var holdHistory = false
     var heldHistory: [CheckedContinuation<AgentChatHistory, any Error>] = []
     func history(conversationID: UUID?) async throws -> AgentChatHistory {
@@ -61,11 +61,11 @@ struct AgentChatModelTests {
         let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend)
         model.composer = "Inspect this map"
         #expect(model.canSend)
-        backend.historyImportInFlight = true
+        backend.nativePreparationInFlight = true
         #expect(!model.canSend)
         model.send()
         #expect(!model.busy && model.rows.isEmpty)
-        backend.historyImportInFlight = false
+        backend.nativePreparationInFlight = false
         #expect(model.canSend)
     }
     @Test func stopBeforePreparationReturnsShowsStoppedAndCannotBecomeAStartFailure() async {

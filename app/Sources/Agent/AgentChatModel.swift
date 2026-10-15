@@ -31,7 +31,7 @@ protocol AgentChatBackend: AnyObject, Sendable {
     var documentID: String { get }
     var documentName: String { get }
     var incarnation: UUID? { get }
-    var historyImportInFlight: Bool { get }
+    var nativePreparationInFlight: Bool { get }
     func history(conversationID: UUID?) async throws -> AgentChatHistory
     func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?)
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool
@@ -39,7 +39,7 @@ protocol AgentChatBackend: AnyObject, Sendable {
 }
 
 extension AgentChatBackend {
-    var historyImportInFlight: Bool { false }
+    var nativePreparationInFlight: Bool { false }
 }
 
 @MainActor @Observable
@@ -86,10 +86,10 @@ final class AgentChatModel {
     var capabilityScopeText: String {
         retainedConstraints ? "Interactive preview · inspection only" : "Interactive preview · layer appearance and view edits"
     }
-    var canSend: Bool { !closed && !busy && !hasInFlightEffect && !backend.historyImportInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canSend: Bool { !closed && !busy && !hasInFlightEffect && !backend.nativePreparationInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var canStop: Bool { busy && !stopping }
     var canContinueNative: Bool { nativeInput != nil && stage == .waitingForInput && !stopping }
-    var canSteer: Bool { busy && runReadyForCorrections && runner != nil && !stopping && !transitioning && !backend.historyImportInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canSteer: Bool { busy && runReadyForCorrections && runner != nil && !stopping && !transitioning && !backend.nativePreparationInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     func reload(conversationID selected: UUID? = nil) {
         guard !busy, !closed, !hasInFlightEffect else { return }
@@ -125,7 +125,7 @@ final class AgentChatModel {
     }
 
     func resume(_ run: RunRecord) {
-        guard !busy, !backend.historyImportInFlight, recoveryRuns.contains(where: { $0.id == run.id }) else { return }
+        guard !busy, !backend.nativePreparationInFlight, recoveryRuns.contains(where: { $0.id == run.id }) else { return }
         beginAction(goal: run.goal ?? "Resume interrupted run", recovery: run.id)
     }
 
