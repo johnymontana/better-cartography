@@ -58,6 +58,22 @@ struct PendingTerrainEditsTests {
         #expect(commits == 30)
     }
 
+    @Test func closedDocumentRetiresDraftWithoutEnteringNativeDiscardOrLateCallbacks() {
+        let terrain = PendingTerrainEdits()
+        let edit = PendingTerrainEdit()
+        var calls = 0
+        edit.set(in: terrain, validate: { calls += 100 }, commit: { calls += 1000 }, discard: { calls += 1 })
+        terrain.cancelAll(discardNative: false)
+        #expect(!terrain.hasPendingEdits)
+        #expect(!edit.isPending)
+        edit.cancel()
+        #expect(calls == 0)
+        // An explicit open-document cancel continues to discard its preview.
+        edit.set(in: terrain, validate: {}, commit: {}, discard: { calls += 1 })
+        terrain.cancelAll()
+        #expect(calls == 1)
+    }
+
     @Test func failedAcceptanceKeepsTheDraftForCorrectionOrEscape() throws {
         let terrain = PendingTerrainEdits()
         let edit = PendingTerrainEdit()

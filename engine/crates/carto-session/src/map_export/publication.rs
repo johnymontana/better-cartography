@@ -3,30 +3,9 @@
 //! not crash-atomic; a failed rollback retains recovery files and says so.
 use carto_terrain::{TerrainMemoryReservation, TerrainReadControl};
 use std::{
-    io::{self, Read, Write},
+    io,
     path::{Path, PathBuf},
 };
-
-fn publication_lock(
-    cancelled: &mut impl FnMut() -> bool,
-) -> io::Result<std::sync::MutexGuard<'static, ()>> {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    loop {
-        if cancelled() {
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "export cancelled before commit",
-            ));
-        }
-        match LOCK.try_lock() {
-            Ok(guard) => return Ok(guard),
-            Err(std::sync::TryLockError::Poisoned(error)) => return Ok(error.into_inner()),
-            Err(std::sync::TryLockError::WouldBlock) => {
-                std::thread::sleep(std::time::Duration::from_millis(10))
-            }
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportCommitState {
@@ -45,15 +24,46 @@ pub struct ExportPublication {
     pub(super) _leases: Vec<TerrainMemoryReservation>,
 }
 
+// Unverified issued publication must not delete its recorded recovery files.
+// The flag is set only by the bounded final claim; completion/known rollback
+// clears the ownership obligation outside that permit.
+struct StageDirectory {
+    directory: Option<tempfile::TempDir>,
+    issued: bool,
+    finished: bool,
+}
+impl StageDirectory {
+    fn path(&self) -> &Path {
+        self.directory.as_ref().expect("owned export stage").path()
+    }
+    fn keep(mut self) -> PathBuf {
+        self.finished = true;
+        self.directory.take().expect("owned export stage").keep()
+    }
+}
+impl Drop for StageDirectory {
+    fn drop(&mut self) {
+        if self.issued
+            && !self.finished
+            && let Some(directory) = self.directory.take()
+        {
+            let _ = directory.keep();
+        }
+    }
+}
+
 struct Artifact {
     staged: PathBuf,
     target: PathBuf,
     backup: Option<PathBuf>,
     installed: bool,
+    observed: Option<crate::publication::DestinationBasis>,
+    installed_basis: Option<crate::publication::DestinationBasis>,
 }
 
-pub(super) struct StagedExport {
-    directory: tempfile::TempDir,
+pub(crate) struct StagedExport {
+    directory: StageDirectory,
+    parent: crate::publication::PinnedDirectory,
     artifacts: Vec<Artifact>,
     control: TerrainReadControl,
     leases: Vec<TerrainMemoryReservation>,
@@ -72,9 +82,10 @@ impl StagedExport {
         if main.file_name().is_none() {
             return Err(io::Error::other("export destination has no file name"));
         }
+        let parent = crate::publication::PinnedDirectory::open(parent).map_err(io::Error::other)?;
         let directory = tempfile::Builder::new()
             .prefix(".carto-export-")
-            .tempdir_in(parent)?;
+            .tempdir_in(parent.canonical())?;
         std::fs::create_dir(directory.path().join("payload"))?;
         std::fs::create_dir(directory.path().join("backup"))?;
         let staged = directory
@@ -82,12 +93,19 @@ impl StagedExport {
             .join("payload")
             .join(main.file_name().unwrap());
         Ok(Self {
-            directory,
+            directory: StageDirectory {
+                directory: Some(directory),
+                issued: false,
+                finished: false,
+            },
+            parent,
             artifacts: vec![Artifact {
                 staged,
                 target: main.to_owned(),
                 backup: None,
                 installed: false,
+                observed: crate::publication::basis(main).map_err(io::Error::other)?,
+                installed_basis: None,
             }],
             control: control.clone(),
             leases: vec![root_lease],
@@ -111,6 +129,7 @@ impl StagedExport {
     }
 
     pub fn companion(&mut self, target: PathBuf) -> io::Result<PathBuf> {
+        self.parent.verify().map_err(io::Error::other)?;
         if self.artifacts.len() >= 65_536 {
             return Err(io::Error::other("export artifact count exceeds 65,536"));
         }
@@ -157,28 +176,49 @@ impl StagedExport {
             .join("payload")
             .join(target.file_name().unwrap());
         self.leases.push(lease);
+        let observed = crate::publication::basis(&target).map_err(io::Error::other)?;
         self.artifacts.push(Artifact {
             staged: staged.clone(),
             target,
             backup: None,
             installed: false,
+            observed,
+            installed_basis: None,
         });
         Ok(staged)
     }
 
+    #[cfg(test)]
     pub fn publish(self, cancelled: impl FnMut() -> bool) -> ExportPublication {
         self.publish_with(cancelled, |_, _, _| Ok(()))
     }
 
+    #[cfg(test)]
     fn publish_with(
+        self,
+        cancelled: impl FnMut() -> bool,
+        before_rename: impl FnMut(bool, usize, &Path) -> io::Result<()>,
+    ) -> ExportPublication {
+        self.publish_with_issue(cancelled, before_rename, false, |_, _, _| Ok(()))
+    }
+    pub(crate) fn publish_issued(
+        self,
+        cancelled: impl FnMut() -> bool,
+        issue: impl FnOnce(Vec<crate::JobOutput>, PathBuf, &mut bool) -> io::Result<()>,
+    ) -> ExportPublication {
+        self.publish_with_issue(cancelled, |_, _, _| Ok(()), true, issue)
+    }
+    fn publish_with_issue(
         mut self,
         mut cancelled: impl FnMut() -> bool,
         mut before_rename: impl FnMut(bool, usize, &Path) -> io::Result<()>,
+        issued_checkpoint: bool,
+        issue: impl FnOnce(Vec<crate::JobOutput>, PathBuf, &mut bool) -> io::Result<()>,
     ) -> ExportPublication {
         // Only file publication is serialized. Preparation/rendering are fully
         // outside this guard. It covers backup/install/rollback as one process
         // transaction so another document cannot interleave overlapping names.
-        let _guard = match publication_lock(&mut cancelled) {
+        let _guard = match crate::publication::publication_lock(&mut cancelled) {
             Ok(guard) => guard,
             Err(error) => {
                 return ExportPublication {
@@ -190,7 +230,23 @@ impl StagedExport {
                 };
             }
         };
+        let source =
+            match crate::publication::PinnedDirectory::open(&self.directory.path().join("payload"))
+            {
+                Ok(value) => value,
+                Err(error) => {
+                    return ExportPublication {
+                        state: ExportCommitState::Uncommitted,
+                        files: Vec::new(),
+                        diagnostic: Some(error.to_string()),
+                        recovery_directory: None,
+                        _leases: std::mem::take(&mut self.leases),
+                    };
+                }
+            };
+        let mut uncertain = false;
         let result = (|| -> io::Result<()> {
+            self.parent.verify().map_err(io::Error::other)?;
             // Validate and close/sync every staged artifact before changing any
             // destination. A symlink or directory is never a valid encoder output.
             for artifact in &self.artifacts {
@@ -207,45 +263,46 @@ impl StagedExport {
                 }
                 std::fs::File::open(&artifact.staged)?.sync_all()?;
             }
-            // Backups are copies, not hard links: later writes through the old
-            // destination must not change the retained rollback bytes.
-            for (index, artifact) in self.artifacts.iter_mut().enumerate().skip(1) {
-                match artifact.target.symlink_metadata() {
-                    Ok(metadata) => {
-                        if !metadata.file_type().is_file() {
-                            return Err(io::Error::other(
-                                "existing export companion is not a regular file",
-                            ));
-                        }
-                        let backup = self.directory.path().join("backup").join(index.to_string());
-                        let mut source = std::fs::File::open(&artifact.target)?;
-                        let mut destination = std::fs::File::create(&backup)?;
-                        let mut buffer = [0u8; 64 * 1024];
-                        loop {
-                            if cancelled() {
-                                return Err(io::Error::new(
-                                    io::ErrorKind::Interrupted,
-                                    "export cancelled before commit",
-                                ));
-                            }
-                            let count = source.read(&mut buffer)?;
-                            if count == 0 {
-                                break;
-                            }
-                            destination.write_all(&buffer[..count])?;
-                        }
-                        destination.sync_all()?;
-                        artifact.backup = Some(backup);
-                    }
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-                    Err(e) => return Err(e),
+            for artifact in &mut self.artifacts {
+                self.parent.verify().map_err(io::Error::other)?;
+                if crate::publication::basis(&artifact.target).map_err(io::Error::other)?
+                    != artifact.observed
+                {
+                    return Err(io::Error::other(
+                        "Export destination changed while preparing; inspect it before a new operation",
+                    ));
                 }
+                if artifact.target.is_dir() {
+                    return Err(io::Error::other(
+                        "Export destination must be a regular file",
+                    ));
+                }
+                artifact.installed_basis =
+                    crate::publication::basis(&artifact.staged).map_err(io::Error::other)?;
             }
             if self.artifacts[0].target.is_dir() {
                 return Err(io::Error::other("export destination is a directory"));
             }
+            if cancelled() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "export cancelled before issue",
+                ));
+            }
+            let outputs = self
+                .artifacts
+                .iter()
+                .map(|a| crate::JobOutput {
+                    path: a.target.clone(),
+                    published: false,
+                })
+                .collect();
+            let recovery = self.directory.path().to_path_buf();
+            issue(outputs, recovery, &mut self.directory.issued)?;
+            // The whole companion/main checkpoint is now issued. Stop must
+            // not turn its later authoritative completion into a clean cancel.
             for index in (1..self.artifacts.len()).chain(std::iter::once(0)) {
-                if cancelled() {
+                if !issued_checkpoint && cancelled() {
                     return Err(io::Error::new(
                         io::ErrorKind::Interrupted,
                         "export cancelled before commit",
@@ -253,14 +310,55 @@ impl StagedExport {
                 }
                 let artifact = &mut self.artifacts[index];
                 before_rename(false, index, &artifact.target)?;
-                std::fs::rename(&artifact.staged, &artifact.target)?;
+                if artifact.observed.is_some() {
+                    crate::publication::rename_pinned(
+                        &artifact.staged,
+                        &source,
+                        &artifact.target,
+                        &self.parent,
+                        true,
+                    )
+                    .map_err(io::Error::other)?;
+                    artifact.backup = Some(artifact.staged.clone());
+                } else {
+                    crate::publication::rename_pinned(
+                        &artifact.staged,
+                        &source,
+                        &artifact.target,
+                        &self.parent,
+                        false,
+                    )
+                    .map_err(io::Error::other)?;
+                }
                 artifact.installed = true;
+                uncertain = true;
+                self.parent.verify().map_err(io::Error::other)?;
+                source.verify().map_err(io::Error::other)?;
+                if artifact.observed.is_some()
+                    && crate::publication::basis(&artifact.staged).map_err(io::Error::other)?
+                        != artifact.observed
+                {
+                    uncertain = true;
+                    return Err(io::Error::other(
+                        "Export destination changed between proof and exchange; displaced owner retained",
+                    ));
+                }
+                uncertain = false;
+                if artifact.backup.is_some() {
+                    let backup = self.directory.path().join("backup").join(index.to_string());
+                    std::fs::rename(&artifact.staged, &backup)?;
+                    artifact.backup = Some(backup);
+                }
             }
-            // Main rename committed the generation. Cancellation after this
-            // boundary cannot turn success into "nothing was written".
+            // Sync failure after publication is uncertainty, not clean rollback.
+            uncertain = true;
+            self.parent.sync().map_err(io::Error::other)?;
+            self.parent.verify().map_err(io::Error::other)?;
+            uncertain = false;
             Ok(())
         })();
         if result.is_ok() {
+            self.directory.finished = true;
             return ExportPublication {
                 state: ExportCommitState::Committed,
                 files: self.artifacts.iter().map(|a| a.target.clone()).collect(),
@@ -270,16 +368,38 @@ impl StagedExport {
             };
         }
         let failure = result.unwrap_err();
+        if uncertain {
+            return ExportPublication {
+                state: ExportCommitState::RecoveryRequired,
+                files: self
+                    .artifacts
+                    .iter()
+                    .filter(|a| a.installed)
+                    .map(|a| a.target.clone())
+                    .collect(),
+                diagnostic: Some(failure.to_string()),
+                recovery_directory: Some(self.directory.keep()),
+                _leases: self.leases,
+            };
+        }
         let mut rollback_errors = Vec::new();
-        for (index, artifact) in self.artifacts.iter_mut().enumerate().skip(1).rev() {
+        for (index, artifact) in self.artifacts.iter_mut().enumerate().rev() {
             if !artifact.installed {
                 continue;
             }
             let rollback = before_rename(true, index, &artifact.target).and_then(|()| {
-                match &artifact.backup {
-                    Some(backup) => std::fs::rename(backup, &artifact.target),
-                    None => std::fs::remove_file(&artifact.target),
+                self.parent.verify().map_err(io::Error::other)?;
+                if crate::publication::basis(&artifact.target).map_err(io::Error::other)?!=artifact.installed_basis {
+                    return Err(io::Error::other("Published export changed before rollback; retain recovery instead of overwriting it"));
                 }
+                let displaced=match &artifact.backup {
+                    Some(backup)=> {let backup_parent=crate::publication::PinnedDirectory::open(backup.parent().expect("private backup parent")).map_err(io::Error::other)?;crate::publication::rename_pinned(backup,&backup_parent,&artifact.target,&self.parent,true).map_err(io::Error::other)?;backup},
+                    None=> {crate::publication::rename_pinned(&artifact.target,&self.parent,&artifact.staged,&source,false).map_err(io::Error::other)?;&artifact.staged},
+                };
+                if crate::publication::basis(displaced).map_err(io::Error::other)?!=artifact.installed_basis {
+                    return Err(io::Error::other("Export changed during rollback exchange; displaced owner retained"));
+                }
+                Ok(())
             });
             if let Err(e) = rollback {
                 rollback_errors.push(format!("{}: {e}", artifact.target.display()));
@@ -288,6 +408,7 @@ impl StagedExport {
             }
         }
         if rollback_errors.is_empty() {
+            self.directory.finished = true;
             ExportPublication {
                 state: ExportCommitState::Uncommitted,
                 files: Vec::new(),
@@ -515,5 +636,57 @@ mod tests {
             b"new image"
         );
         assert_eq!(result.files.len(), 3);
+    }
+    #[test]
+    fn external_edit_between_proof_and_exchange_retains_displaced_export_owner() {
+        let directory = tempfile::tempdir().unwrap();
+        for name in ["map.png", "map.pgw", "map.prj"] {
+            std::fs::write(directory.path().join(name), b"old").unwrap();
+        }
+        let done = staged(directory.path()).publish_with(
+            || false,
+            |rollback, index, target| {
+                if !rollback && index == 1 {
+                    std::fs::write(target, b"NEW").unwrap();
+                }
+                Ok(())
+            },
+        );
+        assert_eq!(done.state, ExportCommitState::RecoveryRequired);
+        let recovery = done.recovery_directory.unwrap();
+        assert_eq!(
+            std::fs::read(recovery.join("payload/map.pgw")).unwrap(),
+            b"NEW"
+        );
+        assert_eq!(
+            std::fs::read(directory.path().join("map.png")).unwrap(),
+            b"old"
+        );
+        std::fs::remove_dir_all(recovery).unwrap();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn export_parent_alias_change_does_not_publish_into_the_new_target_directory() {
+        use std::os::unix::fs::symlink;
+        let directory = tempfile::tempdir().unwrap();
+        let first = directory.path().join("first");
+        let second = directory.path().join("second");
+        let alias = directory.path().join("selected");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        symlink(&first, &alias).unwrap();
+        let done = staged(&alias).publish_with(
+            || false,
+            |rollback, index, _| {
+                if !rollback && index == 1 {
+                    std::fs::remove_file(&alias).unwrap();
+                    symlink(&second, &alias).unwrap();
+                }
+                Ok(())
+            },
+        );
+        assert_eq!(done.state, ExportCommitState::Uncommitted);
+        assert_eq!(std::fs::read_dir(&first).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(&second).unwrap().count(), 0);
     }
 }

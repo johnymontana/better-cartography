@@ -29,6 +29,30 @@ const EXCLUDED: &[(&str, &str)] = &[
         "#44/#556 exact host-built context lease, opaque run scope; never model authority; ADR0013",
     ),
     (
+        "Session.agent_document_control",
+        "#579 opaque captured lifecycle mirror; no model authority or current-window routing; ADR0013",
+    ),
+    (
+        "Session.close_agent_document_resources",
+        "#579 background cleanup only for captured epoch/UUID; no model callable authority; ADR0013",
+    ),
+    (
+        "Session.prepare_native_save_effect",
+        "#579 off-main exact run-owned native save checkpoint/proof; no model-callable authority; ADR0013",
+    ),
+    (
+        "Session.snapshot_package_write_for_native_effect",
+        "#579 actual native writer consumes exact issued epoch proof; no model-selectable authority; ADR0013",
+    ),
+    (
+        "Session.apply_native_document_effect",
+        "#579 exact issued native proof forwards existing document handlers; never a model operation; ADR0013",
+    ),
+    (
+        "Session.set_native_host_context_for_effect",
+        "#579 exact issued native selection proof; no model-selected authority; ADR0013",
+    ),
+    (
         "Session.begin_agent_run",
         "#44 host-only opaque run identity/commit revocation; never a model tool; ADR0013",
     ),
@@ -83,6 +107,14 @@ const EXCLUDED: &[(&str, &str)] = &[
     (
         "Session.prepare_native_host_request",
         "native adapter schema/policy preparation only; not an agent tool or host consent grant",
+    ),
+    (
+        "Session.snapshot_vector_import",
+        "owned preparation split for the existing import operation; not a separate model action",
+    ),
+    (
+        "Session.commit_vector_import",
+        "final publication split for the existing import operation; same policy and undo contract",
     ),
     (
         "default_job_journal_directory",

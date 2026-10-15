@@ -89,13 +89,16 @@ final class DocumentNativeHostAdapter {
         if document.pendingEdits.hasPendingEdits || document.terrainEdits.hasPendingEdits {
             return .denied(reason: "host.finish_pending_edits_first")
         }
-        guard handle.beginEffect() else { return .cancelled }
         let replacing = ["host.document.revert","document.package.open","document.project.open_blank"].contains(request.operationID)
         if replacing, !document.beginNativeDocumentReplacement() { return .denied(reason:"host.native_save_in_flight") }
         defer { if replacing { document.finishNativeDocumentReplacement() } }
         do {
+            let issuance: NativeHostEffectHandle?
+            if ["host.file.pick_import", "host.file.pick_symbol"].contains(request.operationID) { issuance = nil }
+            else { issuance = try await handle.prepareEffect(key: "primary") }
             switch request.operationID {
             case "host.document.open_blank":
+                guard issuance?.beginEffect() == true else { return .cancelled }
                 let created = try NSDocumentController.shared.makeUntitledDocument(ofType: "com.bettercartography.bcarto.project")
                 NSDocumentController.shared.addDocument(created)
                 created.makeWindowControllers(); created.showWindows()
@@ -103,6 +106,7 @@ final class DocumentNativeHostAdapter {
                 return .completed(result: .object(["document_id":.string(map.engine.documentId())]), summary: "Opened a new map window")
             case "host.document.open":
                 guard case .files(let files) = decision, files.count == 1, let file = files.first else { return .denied(reason: "host.file_decision_required") }
+                guard issuance?.beginEffect() == true else { return .cancelled }
                 return await withCheckedContinuation { continuation in
                     NSDocumentController.shared.openDocument(withContentsOf: file, display: true) { opened, alreadyOpen, error in
                         if let error { continuation.resume(returning: .failed(message: error.localizedDescription)) }
@@ -115,10 +119,22 @@ final class DocumentNativeHostAdapter {
                 guard case .destination(let destination) = decision else { return .denied(reason: "host.destination_decision_required") }
                 if let exact = request.arguments["path"]?.stringValue, exact != destination.path { return .denied(reason: "host.destination_mismatch") }
                 let operation: NSDocument.SaveOperationType = request.operationID == "host.document.save_as" ? .saveAsOperation : .saveOperation
-                return await save(document, request:request, destination: destination, operation: operation)
+                let saveIssue: NativeHostEffectHandle
+                switch try await handle.prepareSaveEffect(key:"save",destination:destination.path) {
+                case .existingOutcome(let text): return .engineOutcome(text)
+                case .prepared(let prepared): saveIssue=prepared
+                }
+                guard saveIssue.beginEffect() else { return .engineOutcome(await saveIssue.finishSave(result:nil,diagnostic:"Stop or a changed target prevented native save issuance")) }
+                return await save(document, request:request, destination: destination, operation: operation, issuance:saveIssue)
             case "host.document.close":
                 if case .saveThenClose(let destination) = decision {
-                    let saved = await save(document, request:request, destination: destination, operation: document.fileURL == nil ? .saveAsOperation : .saveOperation)
+                    let saveIssue: NativeHostEffectHandle
+                    switch try await handle.prepareSaveEffect(key:"save",destination:destination.path) {
+                    case .existingOutcome(let text): return .engineOutcome(text)
+                    case .prepared(let prepared): saveIssue=prepared
+                    }
+                    guard saveIssue.beginEffect() else { return .engineOutcome(await saveIssue.finishSave(result:nil,diagnostic:"Stop prevented native save issuance")) }
+                    let saved = await save(document, request:request, destination: destination, operation: document.fileURL == nil ? .saveAsOperation : .saveOperation, issuance:saveIssue)
                     guard case .completed(let receipt, _) = saved else { return saved }
                     if document.isDocumentEdited || receipt["document_id"]?.stringValue != document.engine.documentId() || receipt["written_revision"]?.stringValue != String(document.engine.revision()) {
                         return .completed(result: .object(["saved":.bool(true),"closed":.bool(false),"path":.string(destination.path)]), summary: "Saved package; newer unsaved edits kept the document open")
@@ -127,20 +143,16 @@ final class DocumentNativeHostAdapter {
                     return .denied(reason: "host.unsaved_decision_required")
                 }
                 guard !hasLiveJobs(document) else { return .denied(reason: "host.jobs_not_quiescent") }
-                guard handle.beginEffect() else { return .completed(result:.object(["closed":.bool(false)]),summary:"Stop kept the target document open; any completed save remains written") }
-                document.close()
+                let closeIssue = try? await handle.prepareEffect(key: "close")
+                guard closeIssue?.beginEffect() == true else { return .completed(result:.object(["closed":.bool(false)]),summary:"Stop kept the target document open; any completed save remains written") }
+                let lifecycle=document.engine.documentLifecycleControl()
+                guard closeIssue?.closeDocument(control:lifecycle) == true else {return .completed(result:.object(["closed":.bool(false)]),summary:"Changed native target stayed open; any completed save remains written")}
+                document.close(using:lifecycle)
                 return .completed(result: .object(["closed":.bool(true)]), summary: "Closed the target map document")
             case "host.document.revert":
                 guard case .revertFrom(let file) = decision, document.fileURL == file else { return .denied(reason: "host.saved_package_and_discard_decision_required") }
-                let args = JSONValue.object(["path":.string(file.path)])
-                let key = "\(request.operationKey):revert"
-                var text = try document.engine.invokeAgentForDocument(documentId:request.documentID,operationId:"document.package.open",argumentsJson:args.jsonText,expectedRevision:request.revision,idempotencyKey:key)
-                if case .needsApproval(let approval,_,_) = Outcome.decode(text) {
-                    _ = try document.engine.grantApproval(approvalId:approval)
-                    struct Approved:Encodable { let operation_id = "document.package.open"; let arguments:JSONValue; let expected_revision:UInt64; let idempotency_key:String; let approval_id:String }
-                    let replay=Approved(arguments:args,expected_revision:request.revision,idempotency_key:key,approval_id:approval)
-                    text=try document.engine.invokeAgentRequestForDocument(documentId:request.documentID,requestJson:String(decoding:try JSONEncoder().encode(replay),as:UTF8.self))
-                }
+                guard let issuance, issuance.beginEffect() else { return .cancelled }
+                let text = try await issuance.applyDocumentEffect(path: file.path)
                 guard case .success = Outcome.decode(text) else { return .engineOutcome(text) }
                 document.conversationSession.documentOpened(documentID:document.engine.documentId(),revision:document.engine.revision(),packagePath:file.path)
                 document.documentModelDidRead();document.discardPendingDocumentEdits();document.undoManager?.removeAllActions();document.changed()
@@ -149,7 +161,8 @@ final class DocumentNativeHostAdapter {
             case "document.package.open":
                 guard decision == .discardUnsavedWork, let path = request.arguments["path"]?.stringValue, path.hasPrefix("/") else { return .denied(reason: "host.package_decision_required") }
                 let file = URL(fileURLWithPath:path)
-                let text = try document.engine.invokeAgentRequestForDocument(documentId:request.documentID,requestJson: request.requestJSON)
+                guard let issuance, issuance.beginEffect() else { return .cancelled }
+                let text = try await issuance.applyDocumentEffect()
                 guard case .success = Outcome.decode(text) else { return .engineOutcome(text) }
                 document.conversationSession.documentOpened(documentID:document.engine.documentId(),revision:document.engine.revision(),packagePath:path)
                 document.documentModelDidRead()
@@ -157,7 +170,12 @@ final class DocumentNativeHostAdapter {
                 return .engineOutcome(text)
             case "document.project.open_blank":
                 guard decision == .discardUnsavedWork else { return .denied(reason: "host.unsaved_decision_required") }
-                let text = try document.engine.invokeAgentRequestForDocument(documentId:request.documentID,requestJson: request.requestJSON)
+                guard let issuance else { return .cancelled }
+                guard issuance.beginEffect() else {
+                    if request.arguments["package_path"]?.stringValue != nil { return .engineOutcome(await issuance.finishSave(result:nil,diagnostic:"Stop prevented initial package issuance")) }
+                    return .cancelled
+                }
+                let text = try await issuance.applyDocumentEffect()
                 switch Outcome.decode(text) {
                 case .success(_, let result, let summary):
                     document.discardPendingDocumentEdits();document.undoManager?.removeAllActions()
@@ -171,18 +189,24 @@ final class DocumentNativeHostAdapter {
                 guard case .files(let files) = decision else { return .denied(reason: "host.file_decision_required") }
                 var results:[JSONValue] = [];var expected=request.revision
                 for (index,file) in files.enumerated() {
-                    guard handle.beginEffect() else { return .completed(result:.object(["outcomes":.array(results),"complete":.bool(false)]),summary:"Stop ended the remaining native imports; earlier actual results remain") }
                     let operation = request.operationID == "host.file.pick_symbol" ? "asset.file.import" : "data.file.import"
                     let arguments=JSONValue.object(["path":.string(file.path)]).jsonText
                     let key="\(request.operationKey):file:\(index)"
-                    var text=try document.engine.invokeAgentForDocument(documentId:request.documentID,operationId:operation,argumentsJson:arguments,expectedRevision:expected,idempotencyKey:key)
+                    var text=try await handle.invokeChild(operationID:operation,argumentsJSON:arguments,expectedRevision:expected,idempotencyKey:key)
                     if case .needsApproval(let approval,_,_) = Outcome.decode(text) {
                         // The concrete file was selected by the actual native
                         // user, so approve precisely this native-built child.
-                        _ = try document.engine.grantApproval(approvalId:approval)
+                        do {
+                        try await handle.approveChild(approvalID:approval)
                         struct Approved:Encodable { let operation_id:String;let arguments:JSONValue;let expected_revision:UInt64;let idempotency_key:String;let approval_id:String }
                         let approved=Approved(operation_id:operation,arguments:.object(["path":.string(file.path)]),expected_revision:expected,idempotency_key:key,approval_id:approval)
-                        text=try document.engine.invokeAgentRequestForDocument(documentId:request.documentID,requestJson:String(decoding:try JSONEncoder().encode(approved),as:UTF8.self))
+                        text=try await handle.invokeAuthorizedChild(requestJSON:String(decoding:try JSONEncoder().encode(approved),as:UTF8.self))
+                        await handle.revokeChild(approvalID:approval)
+                        } catch {
+                            await handle.revokeChild(approvalID:approval)
+                            results.append(.object(["outcome":.string("failed"),"message":.string(error.localizedDescription)]))
+                            return .completed(result:.object(["outcomes":.array(results),"complete":.bool(false)]),summary:"The native child did not complete; earlier actual imports remain recorded")
+                        }
                     }
                     results.append(try JSONValue.parse(text))
                     guard case .success(let revision,let childResult,_) = Outcome.decode(text) else {
@@ -193,6 +217,8 @@ final class DocumentNativeHostAdapter {
                        !document.engine.listLayers().contains(where: { $0.id == layer }) {
                         return .completed(result:.object(["outcomes":.array(results),"complete":.bool(false)]),summary:"The recorded import no longer has a layer in this document; no file was imported again")
                     }
+                    // Compatibility until #504 owns the actual Agent event
+                    // mirror; that integration removes this exact callback.
                     if operation == "data.file.import", revision != expected { document.registerEngineUndo(actionName:"Import “\(file.lastPathComponent)”") }
                     else if operation == "asset.file.import" { document.markDocumentNonUndoableChange() }
                     expected=revision
@@ -206,17 +232,20 @@ final class DocumentNativeHostAdapter {
                     try engine.renderSvg(width:UInt32(max(1,size.width.rounded())),height:UInt32(max(1,size.height.rounded())),options:options).svg
                 }.value
                 guard current(document, request) else { return .denied(reason:"host.document_closed_or_changed") }
-                guard handle.beginEffect() else { return .cancelled }
+                let copyIssue = try await handle.prepareEffect(key: "clipboard")
+                guard copyIssue.beginEffect() else { return .cancelled }
                 let svg=ExportOptions.pasteboardSvg(rendered);let board=NSPasteboard.general
                 board.clearContents()
                 let image=board.setData(Data(svg.utf8),forType:NSPasteboard.PasteboardType(UTType.svg.identifier));let text=board.setString(svg,forType:.string)
                 return image && text ? .completed(result:.object(["copied":.bool(true)]),summary:"Copied target view as SVG") : .failed(message:"The pasteboard refused the SVG data")
             case "host.view.toggle_labels_tool", "host.view.toggle_layers_sidebar", "host.view.toggle_attribute_table":
+                guard issuance?.beginEffect() == true else { return .cancelled }
                 guard let controller=document.windowControllers.compactMap({$0 as? MapWindowController}).first,
                       controller.performNativeViewAction(request.operationID) else { return .failed(message:"The target document has no corresponding native view") }
                 return .completed(result:.null,summary:"Updated the target document view")
             case "host.projection_picker.open":
                 guard document.windowForSheet?.contentViewController != nil else { return .failed(message:"The target document has no projection picker presenter") }
+                guard issuance?.beginEffect() == true else { return .cancelled }
                 document.chooseProjection(nil)
                 return .completed(result:.object(["opened":.bool(true)]),summary:"Opened projection picker for target map")
             case "host.selection.set":
@@ -225,7 +254,8 @@ final class DocumentNativeHostAdapter {
                 let featureLayer = request.arguments["feature_ids"] != nil ? layers.sorted().first : document.state.selectedFeatureLayerID.flatMap { layers.contains($0) ? $0 : nil }
                 let existing = HostContextSync.payload(state:document.state,engine:document.engine)
                 let payload = HostContextPayload(documentID:request.documentID,revision:request.revision,selectedLayerIDs:layers.sorted(),selectedFeatureIDs:featureLayer.map { layer in featureIDs.sorted().map { .init(layerID:layer,featureID:$0) } } ?? [],selectedLabelIDs:existing.selectedLabelIDs,viewExtent:existing.viewExtent,canvasSize:existing.canvasSize)
-                let text = try document.engine.setNativeHostContext(json:payload.json(),expectedRevision:request.revision)
+                guard let issuance, issuance.beginEffect() else { return .cancelled }
+                let text = try await issuance.setHostContext(json:payload.json())
                 guard case .success = Outcome.decode(text) else { return .engineOutcome(text) }
                 guard current(document,request) else { return .denied(reason:"host.document_closed_or_changed") }
                 document.state.selectedLayerIDs=layers;document.state.selectedFeatureIDs=featureLayer == nil ? [] : featureIDs;document.state.selectedFeatureLayerID=featureLayer
@@ -238,9 +268,10 @@ final class DocumentNativeHostAdapter {
     private func hasLiveJobs(_ document: MapDocument) -> Bool {
         document.engine.jobList().contains { [.queued,.running,.cancelling].contains($0.state) }
     }
-    private func save(_ document: MapDocument, request: NativeHostRequest, destination: URL, operation: NSDocument.SaveOperationType) async -> NativeHostResult {
-        await withCheckedContinuation { continuation in
-            document.saveWithReceipt(to:destination,ofType:"com.bettercartography.bcarto.project",for:operation,nativeBinding:.init(documentID:request.documentID,revision:request.revision,operation:operation)) { receipt, error in
+    private func save(_ document: MapDocument, request: NativeHostRequest, destination: URL, operation: NSDocument.SaveOperationType, issuance:NativeHostEffectHandle?) async -> NativeHostResult {
+        guard let issuance else { return .denied(reason:"host.native_writer_proof_required") }
+        let actual:NativeHostResult = await withCheckedContinuation { continuation in
+            document.saveWithReceipt(to:destination,ofType:"com.bettercartography.bcarto.project",for:operation,nativeBinding:.init(documentID:request.documentID,revision:request.revision,operation:operation,prepareIssued:{ try issuance.preparePackageWrite() })) { receipt, error in
                 if let error { continuation.resume(returning:.failed(message:error.localizedDescription)) }
                 else if let receipt {
                     struct Saved: Encodable { let path: String; let saved = true; let document_id: String; let written_revision: String }
@@ -251,6 +282,16 @@ final class DocumentNativeHostAdapter {
                     } catch { continuation.resume(returning:.failed(message:"The save completed but its written receipt could not be encoded")) }
                 } else { continuation.resume(returning:.failed(message:"The native save callback has no written document receipt; do not retry blindly")) }
             }
+        }
+        switch actual {
+        case .completed(let result,_):
+            let evidence = await issuance.finishSave(result:result,diagnostic:nil)
+            guard case .success = Outcome.decode(evidence) else { return .engineOutcome(evidence) }
+            return actual
+        case .failed(let message): return .engineOutcome(await issuance.finishSave(result:nil,diagnostic:message))
+        case .denied(let reason): return .engineOutcome(await issuance.finishSave(result:nil,diagnostic:reason))
+        case .cancelled: return .engineOutcome(await issuance.finishSave(result:nil,diagnostic:"Native callback reported cancellation after issuance"))
+        case .engineOutcome(let text): return .engineOutcome(await issuance.finishSave(result:nil,diagnostic:text))
         }
     }
     private func saveDestination(_ document: MapDocument) -> URL? {

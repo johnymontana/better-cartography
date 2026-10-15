@@ -206,6 +206,10 @@ pub struct Committed {
 
 /// Variable-sized metadata and container growth are prepared before final Stop
 /// admission. Publishing moves pointers and scalars; displaced owners drop later.
+/// Prepared commandless commit metadata. The host prepares this outside its
+/// lifecycle gate and publishes only owned metadata moves in the final section.
+pub struct PreparedExternalChange(PreparedCommit);
+
 struct PreparedCommit {
     record: Committed,
     layer_revisions: BTreeMap<LayerId, u64>,
@@ -374,24 +378,6 @@ impl History {
         displaced
     }
 
-    fn record(
-        &mut self,
-        project: &mut Project,
-        kind: CommitKind,
-        label: String,
-        changes: ChangeSet,
-        operation_id: Option<String>,
-    ) {
-        let prepared = self.prepare_record(Committed {
-            kind,
-            label,
-            revision: project.revision + 1,
-            changes,
-            operation_id,
-        });
-        drop(self.publish_record(project, prepared));
-    }
-
     /// Revert and drop the commands of the open transaction, if any, so a
     /// transaction that failed part way leaves neither the project, its
     /// revision nor the undo stack changed.
@@ -407,6 +393,10 @@ impl History {
             for cmd in t.commands.iter_mut().rev() {
                 if let Err(error) = cmd.revert(project) {
                     self.commit(project, CommitKind::Apply, &t);
+                    // The actual state diverged from the saved redo basis.
+                    // The unused publication closure has already released its
+                    // DataLink slot; destructors run outside any commit permit.
+                    self.redo.clear();
                     return Err(error);
                 }
             }
@@ -697,8 +687,34 @@ impl History {
     /// identity on Save As): the revision is bumped and the change logged,
     /// with no undo step.
     pub fn note_external_change(&mut self, project: &mut Project, label: &str, changes: ChangeSet) {
+        let prepared = self.prepare_external_change(project, label, changes);
+        drop(self.publish_external_change(project, prepared));
+    }
+
+    pub fn prepare_external_change(
+        &mut self,
+        project: &Project,
+        label: &str,
+        changes: ChangeSet,
+    ) -> PreparedExternalChange {
         debug_assert!(!self.is_open());
-        self.record(project, CommitKind::Apply, label.to_string(), changes, None);
+        PreparedExternalChange(self.prepare_record(Committed {
+            kind: CommitKind::Apply,
+            label: label.to_string(),
+            revision: project.revision + 1,
+            changes,
+            operation_id: None,
+        }))
+    }
+
+    /// Only prepared metadata moves; retain returned owners until the caller's
+    /// lifecycle/publication gate is released. No I/O or callbacks occur here.
+    pub fn publish_external_change(
+        &mut self,
+        project: &mut Project,
+        prepared: PreparedExternalChange,
+    ) -> BTreeMap<LayerId, u64> {
+        self.publish_record(project, prepared.0)
     }
 
     /// The commits since the last call, in commit order.
@@ -2078,6 +2094,28 @@ mod tests {
         });
         assert_eq!(p.revision, 2);
         assert!(h.take_committed().is_empty());
+    }
+
+    #[test]
+    fn failed_transaction_compensation_invalidates_the_old_redo_basis() {
+        let mut project = Project::new("Integrity");
+        let mut history = History::new();
+        let id = add(&mut history, &mut project, "A");
+        history
+            .execute(&mut project, Box::new(RenameLayer::new(id, "Redo")))
+            .unwrap();
+        history.undo(&mut project).unwrap();
+        assert!(history.can_redo());
+        let before = project.revision;
+        let result =
+            history.transaction(&mut project, "Failed compensation", |history, project| {
+                history.execute(project, Box::new(RenameStuck(id)))?;
+                history.execute(project, Box::new(Fails))
+            });
+        assert!(result.is_err());
+        assert_eq!(project.revision, before + 1);
+        assert_eq!(project.layer(id).unwrap().name, "Stuck");
+        assert!(!history.can_redo());
     }
 
     /// Moving a layer into or out of a group bumps that group's revision,

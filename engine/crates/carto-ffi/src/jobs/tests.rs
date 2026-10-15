@@ -645,3 +645,131 @@ fn a_held_map_export_is_cancelled_through_its_control() {
         [JobState::Queued, JobState::Cancelled]
     );
 }
+
+#[test]
+fn retired_native_registration_cannot_clear_or_cancel_newer_same_registry_owner() {
+    let engine = Engine::new();
+    let old_observer = Arc::new(Recorder::default());
+    let old = engine.attach_job_registration(Some(old_observer), None);
+    old.retire();
+    let new_observer = Arc::new(Recorder::default());
+    let new = engine.attach_job_registration(Some(new_observer.clone()), None);
+    let registry = engine.job_registry();
+    let handle = match registry
+        .register(core::JobSpec::export(
+            "export.raster.run",
+            core::JobRequest::default(),
+        ))
+        .unwrap()
+    {
+        core::JobTicket::New(handle) => handle,
+        core::JobTicket::Existing(_) => panic!("new fixture job"),
+    };
+    let id = handle.id().to_string();
+    let old_snapshot = old.job_retirement_snapshots();
+    assert!(old_snapshot.iter().all(|snapshot| snapshot.jobs.is_empty()
+        && snapshot.physical_live_job_ids.is_empty()
+        && snapshot.settled));
+    assert!(
+        old.clear_hooks(),
+        "unrelated new owner must not retain old ledger"
+    );
+    assert!(old.cancel_job(id.clone()).is_err());
+    assert!(!old.release_job(id.clone()));
+    assert_eq!(
+        new.job_retirement_snapshots()[0].physical_live_job_ids,
+        vec![id.clone()]
+    );
+    handle.start().unwrap();
+    handle.finish(Ok(()), vec![], None).unwrap();
+    assert_eq!(
+        new_observer.states(&id),
+        vec![JobState::Queued, JobState::Running, JobState::Completed]
+    );
+    new.retire();
+    assert!(new.clear_hooks());
+    assert!(matches!(
+        registry.register(core::JobSpec::export(
+            "export.raster.run",
+            core::JobRequest::default()
+        )),
+        Err(core::SessionError::JobRefused { .. })
+    ));
+}
+
+#[test]
+fn native_registration_retains_prior_registry_and_close_never_waits_for_entered_session() {
+    let engine = Engine::new();
+    let receipt = engine.attach_job_registration(None, None);
+    let first = receipt.job_admission_snapshot().registry_id;
+    let project = engine.project_json().unwrap();
+    engine.new_project("Real replacement".into()).unwrap();
+    let before_close = receipt.job_retirement_snapshots();
+    assert_eq!(before_close.len(), 1);
+    assert_ne!(before_close[0].registry_id, first);
+    let (entered, reached) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    let worker_engine = engine.clone();
+    let worker = std::thread::spawn(move || {
+        worker_engine.with_infallible(|session| {
+            entered.send(()).unwrap();
+            gate.recv_timeout(Duration::from_secs(10)).unwrap();
+            session.load_project_json(&project).unwrap();
+        })
+    });
+    reached.recv_timeout(Duration::from_secs(10)).unwrap();
+    let closing = receipt.clone();
+    let (closed, ack) = mpsc::channel();
+    let close = std::thread::spawn(move || {
+        closing.retire();
+        closed.send(()).unwrap();
+    });
+    let immediate = ack.recv_timeout(Duration::from_secs(2)).is_ok();
+    release.send(()).unwrap();
+    close.join().unwrap();
+    worker.join().unwrap();
+    assert!(
+        immediate,
+        "close must not wait for an entered Session worker"
+    );
+    assert_eq!(
+        receipt.job_retirement_snapshots().len(),
+        1,
+        "retired receipt cannot follow late equal-UUID replacement"
+    );
+    assert!(receipt.clear_hooks());
+    // Even the late replacement inherited the retired owner tombstone.
+    assert!(matches!(
+        engine.job_registry().register(core::JobSpec::export(
+            "export.raster.run",
+            core::JobRequest::default()
+        )),
+        Err(core::SessionError::JobRefused { .. })
+    ));
+    let fresh = engine.attach_job_registration(None, None);
+    assert_ne!(fresh.job_admission_snapshot().registry_id, first);
+    assert_eq!(fresh.job_retirement_snapshots().len(), 1);
+}
+
+#[test]
+fn native_registration_metadata_stays_bounded_across_many_same_uuid_and_new_replacements() {
+    let engine = Engine::new();
+    let receipt = engine.attach_job_registration(Some(Arc::new(Recorder::default())), None);
+    let project = engine.project_json().unwrap();
+    for index in 0..48 {
+        if index % 2 == 0 {
+            engine.load_project_json(project.clone()).unwrap();
+        } else {
+            engine.new_project(format!("Replacement {index}")).unwrap();
+        }
+        let snapshots = receipt.job_retirement_snapshots();
+        assert_eq!(
+            snapshots.len(),
+            1,
+            "quiescent old metadata must not accumulate"
+        );
+        assert!(snapshots[0].settled && snapshots[0].physical_live_job_ids.is_empty());
+    }
+    receipt.retire();
+    assert!(receipt.clear_hooks());
+}

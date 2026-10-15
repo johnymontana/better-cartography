@@ -1,0 +1,453 @@
+//! Privately prepared vector data, published with its document commit (#579).
+//! Preparation never mutates the live database or opens a History transaction.
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use carto_core::{
+    Crs, Layer, VectorSource, View,
+    command::{AddLayer, SetView},
+};
+use carto_data::{Database, ImportSummary, sanitize_table_name};
+
+use crate::{DataVersion, LayerSummary, Session, SessionError};
+
+/// Owned read basis for an import. The cloned source connection keeps its
+/// original private file lease; preparing can run without a Session/Engine lock.
+pub struct VectorImportSnapshot {
+    document_id: String,
+    instance: u64,
+    version: Option<DataVersion>,
+    database: Option<Database>,
+    source: PathBuf,
+    name: Option<String>,
+    crs: Crs,
+    view: View,
+    empty: bool,
+}
+
+/// A complete candidate database and model edit. Every connection retains its
+/// staging directory. Discarding this value publishes neither tables nor layers.
+pub struct PreparedVectorImport {
+    basis: VectorImportSnapshot,
+    database: Database,
+    linked: Database,
+    layer: Layer,
+    view: Option<View>,
+    imported: ImportSummary,
+    staging_path: PathBuf,
+}
+
+impl VectorImportSnapshot {
+    pub fn prepare(self) -> Result<PreparedVectorImport, SessionError> {
+        let directory = Arc::new(
+            tempfile::Builder::new()
+                .prefix("carto-vector-stage-")
+                .tempdir()
+                .map_err(|e| SessionError::Other(format!("staging vector import: {e}")))?,
+        );
+        let staging_path = directory.path().to_path_buf();
+        let path = directory.path().join("candidate.duckdb");
+        let recovery = staging_path.clone();
+        let result = (|| {
+            if let Some(database) = &self.database {
+                database.copy_to_file(&path)?;
+            }
+            let mut database = Database::open(&path)?;
+            database.retain_directory(directory);
+            let stem = self
+                .source
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "layer".into());
+            let display_name = self.name.clone().unwrap_or_else(|| stem.clone());
+            let base = sanitize_table_name(&stem);
+            let tables: std::collections::HashSet<_> = database
+                .list_tables()?
+                .into_iter()
+                .map(|table| table.name)
+                .collect();
+            let table = if tables.contains(&base) {
+                (2_u64..)
+                    .map(|n| format!("{base}_{n}"))
+                    .find(|name| !tables.contains(name))
+                    .expect("unused table suffix")
+            } else {
+                base
+            };
+            // Import never rewrites data used by a pre-existing layer. Its History
+            // command owns only the added layer; an unreferenced new table is safe
+            // after Undo, whereas overwriting an old table was not reversible.
+            let imported = database.import_vector(&self.source, &table)?;
+            let crs = imported
+                .crs
+                .as_deref()
+                .map(Crs::parse_auth_string)
+                .or_else(|| carto_data::vector_crs(&self.source))
+                .unwrap_or(Crs::WGS84);
+            let geometry_column = imported.geometry_column.clone().ok_or_else(|| {
+                SessionError::Other(format!("{} has no geometry column", self.source.display()))
+            })?;
+            let columns = database.describe(&table)?;
+            let columns: Vec<&str> = columns.iter().map(|c| c.name.as_str()).collect();
+            let geometry_types = database.geometry_types(&table, &geometry_column)?;
+            let geometry_types: Vec<&str> = geometry_types.iter().map(String::as_str).collect();
+            let style = crate::library::default_style_for(
+                &format!("{display_name} {stem}"),
+                &geometry_types,
+                &geometry_column,
+                &columns,
+            );
+            let extent = database.extent_transformed(
+                &table,
+                &geometry_column,
+                &crs.to_auth_string(),
+                &self.crs.to_auth_string(),
+            )?;
+            let layer = Layer::vector(
+                display_name,
+                VectorSource::Table {
+                    table,
+                    geometry_column,
+                    crs,
+                    derived: None,
+                },
+                style,
+            );
+            let view = extent
+                .filter(|extent| self.empty && extent.is_valid())
+                .map(|extent| View {
+                    extent: extent.padded(0.05),
+                    ..self.view.clone()
+                });
+            // All connection setup/SQL happens before the final publication permit.
+            let linked = database.try_clone()?;
+            Ok(PreparedVectorImport {
+                basis: self,
+                database,
+                linked,
+                layer,
+                view,
+                imported,
+                staging_path,
+            })
+        })();
+        result.map_err(|error| crate::prepared_data::preparation_failure(error, &recovery))
+    }
+}
+
+impl Session {
+    /// Capture only metadata and an independent read connection; no import runs.
+    pub fn snapshot_vector_import(
+        &self,
+        path: &Path,
+        name: Option<&str>,
+    ) -> Result<VectorImportSnapshot, SessionError> {
+        Ok(VectorImportSnapshot {
+            document_id: self.document_id().to_string(),
+            instance: self.terrain_instance(),
+            version: self.vector_import_version(),
+            database: self.db.as_ref().map(Database::try_clone).transpose()?,
+            source: path.to_path_buf(),
+            name: name.map(str::to_owned),
+            crs: self.project.crs.clone(),
+            view: self.project.view.clone(),
+            empty: self.project.layers.is_empty(),
+        })
+    }
+
+    fn vector_import_version(&self) -> Option<DataVersion> {
+        self.db.as_ref().map(|database| DataVersion {
+            database_id: database.id(),
+            revision: self.data_revision,
+        })
+    }
+
+    /// Atomically publish the prepared database, shared DataLink and project/
+    /// History revision. A Stop before final publication compensates only model
+    /// commands, because no live data was modified during their application.
+    pub fn commit_vector_import(
+        &mut self,
+        prepared: PreparedVectorImport,
+    ) -> Result<LayerSummary, SessionError> {
+        if prepared.basis.document_id != self.document_id().to_string()
+            || prepared.basis.instance != self.terrain_instance()
+            || prepared.basis.version != self.vector_import_version()
+            || prepared.basis.crs != self.project.crs
+            || prepared.basis.empty != self.project.layers.is_empty()
+            || (prepared.basis.empty && prepared.basis.view != self.project.view)
+        {
+            let path = prepared.staging_path.clone();
+            drop(prepared);
+            return Err(crate::prepared_data::preparation_failure(SessionError::Other("Document or relevant data/view changed while preparing the vector import; prepare again".into()),&path));
+        }
+        let PreparedVectorImport {
+            basis: _,
+            database,
+            linked,
+            layer,
+            view,
+            imported,
+            staging_path,
+        } = prepared;
+        let id = layer.id;
+        let label = format!("Import “{}”", layer.name);
+        #[cfg(test)]
+        let injected = self.import_failure.take();
+        // Acquire this before History takes the tiny cancellation permit. A
+        // cleanup holder may run SQL; no such wait belongs inside the permit.
+        let mut link = self.data.publication_slot();
+        let slot = &mut self.db;
+        let revision = &mut self.data_revision;
+        let publication = self.history.transaction_for_with_publication(
+            &mut self.project,
+            label,
+            None,
+            |history, project| {
+                history.execute(project, Box::new(AddLayer { layer, index: None }))?;
+                if let Some(view) = view {
+                    history.execute(project, Box::new(SetView::new(view)))?;
+                }
+                #[cfg(test)]
+                if let Some(command) = injected {
+                    history.execute(project, command)?;
+                }
+                Ok::<_, SessionError>(())
+            },
+            || {
+                let old_database = slot.replace(database);
+                let old_link = link.replace(linked);
+                *revision = revision.wrapping_add(1);
+                // Unlock only the metadata guard. Native owners remain in the
+                // return value. Core may then clean discarded redo commands,
+                // whose backup destructors must be able to acquire DataLink.
+                drop(link);
+                (old_database, old_link)
+            },
+        );
+        let (_, displaced) = match publication {
+            Ok(published) => published,
+            Err(error) => {
+                if staging_path.exists() {
+                    return Err(SessionError::PrivatePreparation {
+                        message: error.to_string(),
+                        recovery_directory: staging_path,
+                    });
+                }
+                return Err(error);
+            }
+        };
+        // Retired connections/temp directories and their possible I/O are
+        // destroyed only after History has released its publication permit.
+        drop(displaced);
+        self.terrain_model_changed();
+        self.scene.invalidate();
+        tracing::info!(table=%id,rows=imported.rows,"imported vector layer");
+        self.layer_summary(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::changeset::{ChangeSetOutcome, ChangeSetSpec, ChangeStep};
+    use carto_core::command::{Command, CommandError};
+    use serde_json::json;
+    const ROWS: &str = r#"{"type":"FeatureCollection","features":[
+        {"type":"Feature","properties":{"name":"first"},"geometry":{"type":"Point","coordinates":[0,0]}},
+        {"type":"Feature","properties":{"name":null},"geometry":{"type":"Point","coordinates":[1,0]}},
+        {"type":"Feature","properties":{"name":"third — café"},"geometry":{"type":"Point","coordinates":[2,0]}}
+    ]}"#;
+    fn rows(session: &Session) -> Vec<String> {
+        session
+            .database()
+            .unwrap()
+            .query_json("SELECT rowid AS fid,name FROM first ORDER BY rowid")
+            .unwrap()
+    }
+    fn fixture() -> (Session, tempfile::TempDir, PathBuf, String) {
+        let directory = tempfile::tempdir().unwrap();
+        let first = directory.path().join("first.geojson");
+        std::fs::write(&first, ROWS).unwrap();
+        let second = directory.path().join("second.geojson");
+        std::fs::write(&second, ROWS).unwrap();
+        let mut session = Session::new("Private data publication");
+        let layer = session.import_vector(&first, None).unwrap().id;
+        (session, directory, second, layer)
+    }
+    #[derive(Debug)]
+    struct StopDuringApply(crate::AgentRunControl);
+    impl Command for StopDuringApply {
+        fn label(&self) -> String {
+            "Stop interposer".into()
+        }
+        fn apply(&mut self, _: &mut carto_core::Project) -> Result<(), CommandError> {
+            self.0.stop();
+            Ok(())
+        }
+        fn revert(&mut self, _: &mut carto_core::Project) -> Result<(), CommandError> {
+            Ok(())
+        }
+    }
+    #[test]
+    fn preparation_and_stop_leave_live_data_model_and_events_untouched() {
+        let (mut session, _directory, path, _layer) = fixture();
+        let before = session.project_json().unwrap();
+        let data = rows(&session);
+        let database = session.database().unwrap().id();
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let prepared = session
+            .snapshot_vector_import(&path, None)
+            .unwrap()
+            .prepare()
+            .unwrap();
+        let private = prepared.database.id();
+        assert_ne!(private, database);
+        assert_eq!(rows(&session), data);
+        assert_eq!(session.project_json().unwrap(), before);
+        session.take_change_events();
+        session.active_agent_control = Some(control.clone());
+        session.history.set_commit_control(Some(control.commit()));
+        session.import_failure = Some(Box::new(StopDuringApply(control)));
+        assert!(session.commit_vector_import(prepared).is_err());
+        session.history.set_commit_control(None);
+        session.active_agent_control = None;
+        assert_eq!(session.project_json().unwrap(), before);
+        assert_eq!(session.database().unwrap().id(), database);
+        assert_eq!(rows(&session), data);
+        assert!(session.take_change_events().is_empty());
+        assert!(!session.history.is_open());
+
+        assert!(
+            !session
+                .database()
+                .unwrap()
+                .list_tables()
+                .unwrap()
+                .iter()
+                .any(|t| t.name == "second")
+        );
+    }
+    #[test]
+    fn failed_import_never_replaces_a_live_table_with_same_source_stem() {
+        let (mut session, directory, _path, _layer) = fixture();
+        let before = rows(&session);
+        let database = session.database().unwrap().id();
+        let path = directory.path().join("first.geojson");
+        std::fs::write(&path, ROWS.replace("first", "replacement")).unwrap();
+        let prepared = session
+            .snapshot_vector_import(&path, None)
+            .unwrap()
+            .prepare()
+            .unwrap();
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        session.history.set_commit_control(Some(control.commit()));
+        session.import_failure = Some(Box::new(StopDuringApply(control)));
+        assert!(session.commit_vector_import(prepared).is_err());
+        session.history.set_commit_control(None);
+        assert_eq!(rows(&session), before);
+        assert_eq!(session.database().unwrap().id(), database);
+    }
+    #[test]
+    fn database_swap_preserves_old_undo_redo_and_retained_column_snapshots() {
+        let (mut session, _directory, path, layer) = fixture();
+        let before = rows(&session);
+        assert_eq!(
+            before,
+            [
+                r#"{"fid":0,"name":"first"}"#,
+                r#"{"fid":1,"name":null}"#,
+                r#"{"fid":2,"name":"third — café"}"#
+            ]
+        );
+        session
+            .begin_change_set(ChangeSetSpec {
+                operation_id: "columns-before-import".into(),
+                label: "Remember old values".into(),
+                expected_revision: Some(session.revision()),
+                reads: Vec::new(),
+                steps: vec![ChangeStep {
+                    operation: "data.column.set".into(),
+                    arguments: json!({"layer_id":layer,"name":"name","expression":"'replacement'"}),
+                }],
+            })
+            .unwrap();
+        session.commit_change_set("columns-before-import").unwrap();
+        let after = rows(&session);
+        let old_database = session.database().unwrap().id();
+        session.import_vector(&path, None).unwrap();
+        assert_ne!(session.database().unwrap().id(), old_database);
+        assert_eq!(rows(&session), after);
+        session.undo().unwrap(); // Imported layer is removed, candidate DB remains.
+        session.undo().unwrap();
+        assert_eq!(rows(&session), before);
+        session.redo().unwrap();
+        assert_eq!(rows(&session), after);
+        session.redo().unwrap();
+        assert_eq!(rows(&session), after);
+        assert!(matches!(
+            session.revert_change_set("columns-before-import").unwrap(),
+            ChangeSetOutcome::Committed(_)
+        ));
+        assert_eq!(rows(&session), before);
+        session.undo().unwrap();
+        assert_eq!(rows(&session), after);
+        session.redo().unwrap();
+        assert_eq!(rows(&session), before);
+    }
+    #[test]
+    fn repeated_source_stem_never_rewrites_the_existing_layers_data() {
+        let (mut session, directory, _path, layer) = fixture();
+        let before = rows(&session);
+        let path = directory.path().join("first.geojson");
+        std::fs::write(&path, ROWS.replace("first", "replacement")).unwrap();
+        let added = session.import_vector(&path, None).unwrap();
+        assert_eq!(rows(&session), before);
+        assert_ne!(
+            session.describe_layer(&layer).unwrap().table,
+            session.describe_layer(&added.id).unwrap().table
+        );
+        session.undo().unwrap();
+        assert_eq!(rows(&session), before);
+        session.redo().unwrap();
+        assert_eq!(rows(&session), before);
+    }
+
+    #[test]
+    fn publishing_after_undo_releases_data_slot_before_discarded_redo_cleanup() {
+        let (mut session, _directory, path, layer) = fixture();
+        let before = rows(&session);
+        session.set_column(&layer, "name", "'changed'").unwrap();
+        session.undo().unwrap();
+        assert!(session.can_redo());
+        session.import_vector(&path, None).unwrap();
+        assert!(!session.can_redo());
+        assert_eq!(rows(&session), before);
+    }
+    #[test]
+    fn prepared_import_refuses_later_data_edits_or_session_replacement() {
+        let (mut session, _directory, path, layer) = fixture();
+        let prepared = session
+            .snapshot_vector_import(&path, None)
+            .unwrap()
+            .prepare()
+            .unwrap();
+        session.set_column(&layer, "name", "'manual'").unwrap();
+        let manual = rows(&session);
+        assert!(session.commit_vector_import(prepared).is_err());
+        assert_eq!(rows(&session), manual);
+        let prepared = session
+            .snapshot_vector_import(&path, None)
+            .unwrap()
+            .prepare()
+            .unwrap();
+        let json = session.project_json().unwrap();
+        session.load_project_json(&json).unwrap();
+        assert!(session.commit_vector_import(prepared).is_err());
+    }
+}

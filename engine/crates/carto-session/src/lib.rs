@@ -17,7 +17,7 @@ use carto_core::display_list::{
     BlendMode, DisplayList, FeatureRef as DrawnFeature, Group, Item, TextItem,
 };
 use carto_core::library;
-use carto_core::package::{self, Manifest, PackageError};
+use carto_core::package::{Manifest, PackageError};
 use carto_core::{
     Asset, Assets, Crs, Layer, LayerId, LayerKind, Project, RasterSource, RasterStyle,
     VectorSource, VectorStyle, View,
@@ -32,6 +32,9 @@ use carto_render::{
     map_scale_denominator, render_tiled, write_jpeg, write_svg,
 };
 use serde::{Deserialize, Serialize};
+
+mod vector_import;
+pub use vector_import::{PreparedVectorImport, VectorImportSnapshot};
 
 pub mod capabilities;
 mod data_commands;
@@ -51,6 +54,8 @@ pub use terrain_assets::{
     TerrainSourceVerification,
 };
 mod package_io;
+mod prepared_data;
+mod publication;
 pub use package_io::{
     PackageContents, PackageWriteSnapshot, PreparedPackageRead, PreparedPackageWrite,
 };
@@ -235,6 +240,11 @@ pub enum SessionError {
     Write {
         path: PathBuf,
         error: std::io::Error,
+    },
+    #[error("{message}; private preparation remains at {} for recovery", recovery_directory.display())]
+    PrivatePreparation {
+        message: String,
+        recovery_directory: PathBuf,
     },
     /// An export stopped by its progress callback; it left no file.
     #[error("the export was cancelled")]
@@ -522,6 +532,7 @@ pub struct DataVersion {
 /// an owned project and assets plus an independent database read connection.
 /// [`prepare`](Self::prepare) needs no session or engine lock.
 pub struct SvgSceneSnapshot {
+    agent: Option<publication::AgentExportBinding>,
     db: Database,
     version: DataVersion,
     project: Project,
@@ -543,10 +554,25 @@ impl SvgSceneSnapshot {
     /// exposing the result, call [`Session::complete_svg_export`] to refuse
     /// a build whose data changed while it was running.
     pub fn prepare(self) -> Result<SvgExportJob, SessionError> {
+        if self
+            .agent
+            .as_ref()
+            .is_some_and(publication::AgentExportBinding::stopped)
+        {
+            return Err(SessionError::Cancelled);
+        }
         let extent = self.options.extent.unwrap_or(self.project.view.extent);
         let viewport = Viewport::fit(extent, self.width, self.height);
         let dl = build_scene_with(&self.db, &self.project, &viewport, self.scene)?;
+        if self
+            .agent
+            .as_ref()
+            .is_some_and(publication::AgentExportBinding::stopped)
+        {
+            return Err(SessionError::Cancelled);
+        }
         Ok(SvgExportJob {
+            agent: self.agent,
             dl,
             width: self.width,
             height: self.height,
@@ -561,6 +587,7 @@ impl SvgSceneSnapshot {
 /// [`Session::prepare_svg_export`].
 #[derive(Debug, Clone)]
 pub struct SvgExportJob {
+    agent: Option<publication::AgentExportBinding>,
     dl: DisplayList,
     width: u32,
     height: u32,
@@ -591,21 +618,99 @@ impl SvgExportJob {
     /// before the SVG, so it never references a file that is not there
     /// yet. Progress counts steps: the document written in memory, each
     /// linked image, then the SVG file. `false` from `progress` after a
-    /// step cancels: the files this run wrote are deleted and the result is
-    /// [`SessionError::Cancelled`]. A failure deletes them too.
+    /// step cancels before issuance: private output is discarded and the result is
+    /// [`SessionError::Cancelled`]. Existing destinations remain untouched.
+    /// Issued publication reports its actual completion or retained recovery.
     pub fn run(
         &self,
         path: &Path,
         progress: &mut dyn FnMut(ExportProgress) -> bool,
     ) -> Result<SvgExport, SessionError> {
-        let mut written = Vec::new();
-        let result = self.write(path, progress, &mut written);
-        if result.is_err() {
-            for file in &written {
-                let _ = std::fs::remove_file(file);
+        self.run_staged(path, progress, None).0
+    }
+
+    fn run_staged(
+        &self,
+        path: &Path,
+        progress: &mut dyn FnMut(ExportProgress) -> bool,
+        handle: Option<&JobHandle>,
+    ) -> (
+        Result<SvgExport, SessionError>,
+        Option<map_export::ExportPublication>,
+    ) {
+        let mut publication = None;
+        let result = (|| {
+            if self
+                .agent
+                .as_ref()
+                .is_some_and(publication::AgentExportBinding::stopped)
+            {
+                return Err(SessionError::Cancelled);
             }
-        }
-        result
+            let control = carto_terrain::TerrainReadControl::new(128 << 20)?;
+            let mut staging = map_export::StagedExport::new(path, &control).map_err(|error| {
+                SessionError::Write {
+                    path: path.to_path_buf(),
+                    error,
+                }
+            })?;
+            let mut written = Vec::new();
+            let generated = self.write(
+                staging.main(),
+                &mut |p| {
+                    if let Some(handle) = handle {
+                        handle.progress("files", p.done_rows.into(), Some(p.total_rows.into()));
+                    }
+                    progress(p)
+                        && !handle.is_some_and(JobHandle::cancel_requested)
+                        && !self
+                            .agent
+                            .as_ref()
+                            .is_some_and(publication::AgentExportBinding::stopped)
+                },
+                &mut written,
+            )?;
+            let images: Vec<_> = generated
+                .images
+                .iter()
+                .map(|image| {
+                    path.parent()
+                        .unwrap_or(Path::new(""))
+                        .join(image.file_name().expect("private image name"))
+                })
+                .collect();
+            for target in &images {
+                staging
+                    .companion(target.clone())
+                    .map_err(|e| SessionError::Other(e.to_string()))?;
+            }
+            let done = staging.publish_issued(
+                || {
+                    handle.is_some_and(JobHandle::cancel_requested)
+                        || self
+                            .agent
+                            .as_ref()
+                            .is_some_and(publication::AgentExportBinding::stopped)
+                },
+                |outputs, recovery, issued| {
+                    publication::issue_export(
+                        self.agent.as_ref(),
+                        handle,
+                        outputs,
+                        recovery,
+                        issued,
+                    )
+                },
+            );
+            let result = publication::export_publication_result(&done, self.agent.as_ref(), handle)
+                .map(|()| SvgExport {
+                    svg: path.to_path_buf(),
+                    images,
+                });
+            publication = Some(done);
+            result
+        })();
+        (result, publication)
     }
 
     /// [`run`](Self::run) as the job of `handle` (#497): it starts the job,
@@ -618,22 +723,12 @@ impl SvgExportJob {
         path: &Path,
         listener: &mut dyn FnMut(ExportProgress) -> bool,
     ) -> Result<SvgExport, SessionError> {
+        if let Some(agent) = &self.agent {
+            agent.validate_handle(&handle)?;
+        }
         handle.start()?;
-        let result = self.run(path, &mut |p| {
-            // Recorded first, so the registry is current while the listener
-            // runs; a cancel acknowledged meanwhile still stops this step.
-            handle.progress("files", p.done_rows.into(), Some(p.total_rows.into()));
-            listener(p) && !handle.cancel_requested()
-        });
-        let outputs = match &result {
-            Ok(export) => jobs::published(
-                &std::iter::once(export.svg.clone())
-                    .chain(export.images.iter().cloned())
-                    .collect::<Vec<_>>(),
-            ),
-            Err(_) => Vec::new(),
-        };
-        handle.finish(result, outputs, None)
+        let (result, published) = self.run_staged(path, listener, Some(&handle));
+        publication::finish_legacy_export(handle, result, published)
     }
 
     /// Register this export in `jobs` (`export.svg.run`, labelled after
@@ -662,7 +757,15 @@ impl SvgExportJob {
         listener: &mut dyn FnMut(ExportProgress) -> bool,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Started<SvgExport>, SessionError> {
-        match jobs.register_export("export.svg.run", path, request)? {
+        if let Some(agent) = &self.agent {
+            agent.validate_registry(jobs)?;
+        }
+        let spec = JobSpec::export_to("export.svg.run", path, request);
+        let ticket = match &self.agent {
+            Some(agent) => agent.register(jobs, spec)?,
+            None => jobs.register(spec)?,
+        };
+        match ticket {
             JobTicket::New(handle) => {
                 handle.start_unless_cancelled(cancelled)?;
                 self.run_job(handle, path, listener).map(Started::New)
@@ -898,6 +1001,7 @@ pub struct RasterExport {
 /// engine lock) is free; see [`Session::prepare_raster_export`].
 #[derive(Debug, Clone)]
 pub struct RasterExportJob {
+    agent: Option<publication::AgentExportBinding>,
     dl: DisplayList,
     options: RasterExportOptions,
     width: u32,
@@ -955,27 +1059,95 @@ impl RasterExportJob {
     /// Render and write the image to `path`, strip by strip, replacing a
     /// file there, then the world file and `.prj` when asked for. After
     /// each strip `progress` hears how many are done; `false` from it
-    /// cancels: the partial image is deleted and the result is
-    /// [`SessionError::Cancelled`]. A failure deletes the partial image too.
+    /// cancels before issuance: the private image is discarded and the result is
+    /// [`SessionError::Cancelled`]. Existing output and companion files remain
+    /// untouched until the complete checkpoint is issued.
     pub fn run(
         &self,
         path: &Path,
         progress: &mut dyn FnMut(ExportProgress) -> bool,
     ) -> Result<RasterExport, SessionError> {
-        let written = self.write_image(path, progress);
-        if written.is_err() {
-            let _ = std::fs::remove_file(path);
-        }
-        written?;
-        let mut files = vec![path.to_path_buf()];
-        if self.options.world_file {
-            files.extend(self.write_world_file(path)?);
-        }
-        Ok(RasterExport {
-            files,
-            width: self.width,
-            height: self.height,
-        })
+        self.run_staged(path, progress, None).0
+    }
+
+    fn run_staged(
+        &self,
+        path: &Path,
+        progress: &mut dyn FnMut(ExportProgress) -> bool,
+        handle: Option<&JobHandle>,
+    ) -> (
+        Result<RasterExport, SessionError>,
+        Option<map_export::ExportPublication>,
+    ) {
+        let mut publication = None;
+        let result = (|| {
+            if self
+                .agent
+                .as_ref()
+                .is_some_and(publication::AgentExportBinding::stopped)
+            {
+                return Err(SessionError::Cancelled);
+            }
+            let control = carto_terrain::TerrainReadControl::new(128 << 20)?;
+            let mut staging = map_export::StagedExport::new(path, &control).map_err(|error| {
+                SessionError::Write {
+                    path: path.to_path_buf(),
+                    error,
+                }
+            })?;
+            self.write_image(staging.main(), &mut |p| {
+                if let Some(handle) = handle {
+                    handle.progress("strips", p.done_rows.into(), Some(p.total_rows.into()));
+                }
+                progress(p)
+                    && !handle.is_some_and(JobHandle::cancel_requested)
+                    && !self
+                        .agent
+                        .as_ref()
+                        .is_some_and(publication::AgentExportBinding::stopped)
+            })?;
+            let mut files = vec![path.to_path_buf()];
+            if self.options.world_file {
+                let private = self.write_world_file(staging.main())?;
+                for file in private {
+                    let target = path
+                        .parent()
+                        .unwrap_or(Path::new(""))
+                        .join(file.file_name().expect("private companion name"));
+                    staging
+                        .companion(target.clone())
+                        .map_err(|e| SessionError::Other(e.to_string()))?;
+                    files.push(target);
+                }
+            }
+            let done = staging.publish_issued(
+                || {
+                    handle.is_some_and(JobHandle::cancel_requested)
+                        || self
+                            .agent
+                            .as_ref()
+                            .is_some_and(publication::AgentExportBinding::stopped)
+                },
+                |outputs, recovery, issued| {
+                    publication::issue_export(
+                        self.agent.as_ref(),
+                        handle,
+                        outputs,
+                        recovery,
+                        issued,
+                    )
+                },
+            );
+            let result = publication::export_publication_result(&done, self.agent.as_ref(), handle)
+                .map(|()| RasterExport {
+                    files,
+                    width: self.width,
+                    height: self.height,
+                });
+            publication = Some(done);
+            result
+        })();
+        (result, publication)
     }
 
     /// [`run`](Self::run) as the job of `handle` (#497): it starts the job,
@@ -989,20 +1161,12 @@ impl RasterExportJob {
         path: &Path,
         listener: &mut dyn FnMut(ExportProgress) -> bool,
     ) -> Result<RasterExport, SessionError> {
+        if let Some(agent) = &self.agent {
+            agent.validate_handle(&handle)?;
+        }
         handle.start()?;
-        let result = self.run(path, &mut |p| {
-            // Recorded first, so the registry is current while the listener
-            // runs; a cancel acknowledged meanwhile still stops this step.
-            handle.progress("strips", p.done_rows.into(), Some(p.total_rows.into()));
-            listener(p) && !handle.cancel_requested()
-        });
-        let outputs = match &result {
-            Ok(export) => jobs::published(&export.files),
-            // A world file that failed after the image leaves the image.
-            Err(_) if path.exists() => jobs::published(&[path.to_path_buf()]),
-            Err(_) => Vec::new(),
-        };
-        handle.finish(result, outputs, None)
+        let (result, published) = self.run_staged(path, listener, Some(&handle));
+        publication::finish_legacy_export(handle, result, published)
     }
 
     /// Register this export in `jobs` (`export.raster.run`, labelled after
@@ -1031,7 +1195,15 @@ impl RasterExportJob {
         listener: &mut dyn FnMut(ExportProgress) -> bool,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Started<RasterExport>, SessionError> {
-        match jobs.register_export("export.raster.run", path, request)? {
+        if let Some(agent) = &self.agent {
+            agent.validate_registry(jobs)?;
+        }
+        let spec = JobSpec::export_to("export.raster.run", path, request);
+        let ticket = match &self.agent {
+            Some(agent) => agent.register(jobs, spec)?,
+            None => jobs.register(spec)?,
+        };
+        match ticket {
             JobTicket::New(handle) => {
                 handle.start_unless_cancelled(cancelled)?;
                 self.run_job(handle, path, listener).map(Started::New)
@@ -1305,6 +1477,17 @@ fn check_not_feature_id(name: &str) -> Result<(), SessionError> {
 pub struct Session {
     agent_epoch: std::sync::Arc<agent_control::AgentEpoch>,
     active_agent_control: Option<AgentRunControl>,
+    active_native_document_effect: Option<AgentNativeEffectProof>,
+    #[cfg(test)]
+    native_replacement_before_publication: Option<std::sync::Arc<std::sync::Barrier>>,
+    #[cfg(test)]
+    native_context_before_publication: Option<std::sync::Arc<std::sync::Barrier>>,
+    #[cfg(test)]
+    package_snapshot_before_publication: Option<std::sync::Arc<std::sync::Barrier>>,
+    #[cfg(test)]
+    native_identity_before_publication: Option<std::sync::Arc<std::sync::Barrier>>,
+    #[cfg(test)]
+    native_initial_package_before_issuance: Option<std::sync::Arc<std::sync::Barrier>>,
     terrain_assets: TerrainAssetStore,
     terrain_scene: Option<std::sync::Arc<terrain_render::TerrainSceneController>>,
     terrain_authoring: terrain::TerrainAuthoringState,
@@ -1331,6 +1514,7 @@ pub struct Session {
     canvas_labels: CanvasLabels,
     /// The database connection of the data commands in the history.
     data: DataLink,
+    preparing_data_link: Option<DataLink>,
     /// Backup tables named so far, for the next one's name.
     undo_tables: u64,
     /// A command the next [`import_vector`](Self::import_vector) runs last
@@ -1363,6 +1547,17 @@ impl Session {
         Session {
             agent_epoch: std::sync::Arc::new(agent_control::AgentEpoch::default()),
             active_agent_control: None,
+            active_native_document_effect: None,
+            #[cfg(test)]
+            native_replacement_before_publication: None,
+            #[cfg(test)]
+            native_context_before_publication: None,
+            #[cfg(test)]
+            package_snapshot_before_publication: None,
+            #[cfg(test)]
+            native_identity_before_publication: None,
+            #[cfg(test)]
+            native_initial_package_before_issuance: None,
             terrain_assets: TerrainAssetStore::default(),
             terrain_scene: None,
             terrain_authoring: terrain::TerrainAuthoringState::default(),
@@ -1378,6 +1573,7 @@ impl Session {
             last_warnings: RefCell::default(),
             canvas_labels: CanvasLabels::default(),
             data: DataLink::default(),
+            preparing_data_link: None,
             undo_tables: 0,
             #[cfg(test)]
             import_failure: None,
@@ -1454,26 +1650,67 @@ impl Session {
         // Candidate loading/validation happens before this call. Refusal keeps
         // the old document and admission active; successful retirement forbids
         // an already-prepared export from registering against the old session.
-        self.jobs.retire_if_quiescent()?;
-        if let Some(destination) = destination
-            && let Err(error) = replacement.save_package(destination)
-        {
-            // No old document was discarded and no queued/running job existed;
-            // restore its admission before reporting the failed initial save.
-            self.jobs.resume_after_failed_replacement();
-            return Err(error);
+        if let Some(destination) = destination {
+            self.jobs
+                .require_quiescent_except(self.initial_package_checkpoint_job_id().as_deref())?;
+            if !self.write_native_initial_package(&mut replacement, destination)? {
+                let saved = self.run_inline_staged(JobSpec::export("document.project.open_blank",JobRequest::default()), |_| {
+                    let contents = replacement.complete_package_write(replacement.snapshot_package_write()?.prepare()?)?;
+                    let stage=publication::PublicationStage::new(destination)?;
+                    let manifest=contents.write_contents(stage.candidate(),destination.exists().then_some(destination))?;
+                    Ok((stage,(contents,manifest)))
+                }, |(contents,manifest)|serde_json::json!({"manifest":manifest,"document_id":contents.project().document_id,"written_revision":contents.project().revision,"path":destination,"rollback_scope":"document-only"}), |_,_|{})?;
+                if let Started::New((contents, _)) = saved {
+                    replacement.record_package_write(&contents, destination.to_path_buf());
+                }
+            }
         }
+        self.jobs.retire_if_quiescent()?;
         let scene_observer = self.scene.observer();
-        let (observer, admission) = self.jobs.host_hooks();
+        let hooks = self.jobs.host_hooks();
         let journal_root = self.job_journal_root.clone();
         replacement.set_change_origin(self.change_origin());
         replacement.continue_revision(self.document_id(), self.revision());
-        *self = replacement;
+        #[cfg(test)]
+        if let Some(gate) = self.native_replacement_before_publication.take() {
+            gate.wait();
+            gate.wait();
+        }
+        let proof = self.active_native_document_effect.clone();
+        let epoch = self.agent_epoch.clone();
+        let publication = epoch.publication();
+        if epoch.is_invalidated() {
+            drop(publication);
+            self.jobs.resume_after_failed_replacement();
+            let message = proof.as_ref().map_or_else(
+                || "Document incarnation closed before replacement publication".into(),
+                |proof| {
+                    Outcome::Denied {
+                        reason_code: "host.document_closed_or_replaced".into(),
+                        scope: proof.operation_id().into(),
+                    }
+                    .to_json()
+                },
+            );
+            return Err(SessionError::Other(message));
+        }
+        if let Some(proof) = &proof
+            && let Err(refusal) = self.probe_native_effect(proof, proof.operation_id())
+        {
+            drop(publication);
+            self.jobs.resume_after_failed_replacement();
+            return Err(SessionError::Other(
+                refusal.outcome(proof.operation_id()).to_json(),
+            ));
+        }
+        // Only prepared owner moves belong under the epoch publication gate.
+        let previous = std::mem::replace(self, replacement);
+        drop(publication);
+        drop(previous);
         // Drop the old session (and release its journal lock) before opening
         // the journal of a reloaded package with the same document identity.
         self.set_scene_observer(scene_observer);
-        self.set_job_observer(observer);
-        self.set_job_admission(admission);
+        self.jobs.set_host_hooks(hooks);
         self.set_job_journal_directory(journal_root);
         Ok(())
     }
@@ -1502,34 +1739,16 @@ impl Session {
     /// are not part of the project model, and one no style uses is
     /// harmless.
     pub fn import_asset(&mut self, path: &Path) -> Result<String, SessionError> {
-        let file_name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| SessionError::Other(format!("{} names no file", path.display())))?;
-        let bytes = std::fs::read(path)
-            .map_err(|e| SessionError::Other(format!("reading {}: {e}", path.display())))?;
-        self.add_asset(file_name, bytes)
+        self.import_asset_job(path, JobRequest::default())?
+            .into_new()
     }
 
     /// [`import_asset`](Self::import_asset) of `bytes` named `file_name`
     /// (de-duplicated likewise), for callers that hold the file's contents
     /// (the app's document reading, a drop).
     pub fn add_asset(&mut self, file_name: &str, bytes: Vec<u8>) -> Result<String, SessionError> {
-        let mut assets = self.assets.clone();
-        let name = assets
-            .add(file_name, bytes)
-            .map_err(|e| SessionError::Other(e.to_string()))?;
-        if let (Some(dir), Some(asset)) = (&self.package_dir, assets.get(&name)) {
-            let dir = dir.join(package::ASSETS_DIR);
-            std::fs::create_dir_all(&dir)
-                .and_then(|()| std::fs::write(dir.join(&name), &asset.bytes))
-                .map_err(|error| SessionError::Write {
-                    path: dir.join(&name),
-                    error,
-                })?;
-        }
-        self.assets = assets;
-        Ok(name)
+        self.add_asset_job(file_name, bytes, JobRequest::default())?
+            .into_new()
     }
 
     /// Replace every asset with `files` (name and bytes), as when the app
@@ -1621,15 +1840,48 @@ impl Session {
     /// Replace the project model (used by the app's document loading). The
     /// undo history is cleared.
     pub fn load_project_json(&mut self, json: &str) -> Result<(), SessionError> {
-        let project = Project::from_json(json)?;
+        let mut project = Project::from_json(json)?;
+        let epoch = self.agent_epoch.clone();
+        if epoch.is_invalidated() {
+            return Err(SessionError::Other("Document incarnation is closed".into()));
+        }
+        // All validation, authoring teardown and metadata copies precede the
+        // bounded owner move. Close acknowledgement never waits for this work.
         self.approvals.invalidate_trusted();
         self.close_terrain_authoring();
-        self.terrain_authoring = terrain::TerrainAuthoringState::default();
-        self.terrain_assets = TerrainAssetStore::default();
-        let (document, revision) = (self.project.document_id, self.project.revision);
-        self.history = History::new_at(project.revision);
-        self.project = project;
-        self.continue_revision(document, revision);
+        let authoring = terrain::TerrainAuthoringState::default();
+        let assets = TerrainAssetStore::default();
+        let mut history = History::new_at(project.revision);
+        if project.document_id == self.document_id() {
+            let base = project.revision.max(self.revision());
+            project.revision = base;
+            history = History::new_at(base + 1);
+            history.note_external_change(
+                &mut project,
+                "Replace document",
+                carto_core::command::ChangeSet::whole_document(),
+            );
+        }
+        let next_epoch = std::sync::Arc::new(agent_control::AgentEpoch::default());
+        let publication = epoch.publication();
+        if epoch.is_invalidated() {
+            drop(publication);
+            return Err(SessionError::Other(
+                "Document incarnation closed before JSON publication".into(),
+            ));
+        }
+        let displaced = (
+            std::mem::replace(&mut self.history, history),
+            std::mem::replace(&mut self.project, project),
+            std::mem::replace(&mut self.terrain_authoring, authoring),
+            std::mem::replace(&mut self.terrain_assets, assets),
+            std::mem::replace(&mut self.agent_epoch, next_epoch),
+        );
+        epoch.mark_invalidated();
+        drop(publication);
+        epoch.finish_invalidation();
+        self.changesets.document_replaced();
+        drop(displaced);
         self.scene.invalidate();
         self.sync_job_journal();
         Ok(())
@@ -1666,7 +1918,11 @@ impl Session {
         if self.data.database_id() != Some(db.id()) {
             self.data.set(db.try_clone()?);
         }
-        Ok(self.data.clone())
+        Ok(self
+            .preparing_data_link
+            .as_ref()
+            .unwrap_or(&self.data)
+            .clone())
     }
 
     pub fn database(&self) -> Option<&Database> {
@@ -2140,82 +2396,8 @@ impl Session {
         path: &Path,
         name: Option<&str>,
     ) -> Result<LayerSummary, SessionError> {
-        let stem = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "layer".into());
-        let display_name = name.map(str::to_string).unwrap_or_else(|| stem.clone());
-        let table = sanitize_table_name(&stem);
-
-        if self.db.is_none() {
-            self.db = Some(Database::open_in_memory()?);
-        }
-        let target_crs = self.project.crs.to_auth_string();
-        // A replacement can succeed before a later import step fails.
-        // Invalidate before running it so concurrent exports also notice.
-        self.invalidate_data();
-        let db = self.db.as_ref().expect("database was just created");
-        let summary = db.import_vector(path, &table)?;
-        let crs = summary
-            .crs
-            .as_deref()
-            .map(Crs::parse_auth_string)
-            .or_else(|| carto_data::vector_crs(path))
-            .unwrap_or(Crs::WGS84);
-        let geometry_column = summary.geometry_column.clone().ok_or_else(|| {
-            SessionError::Other(format!("{} has no geometry column", path.display()))
-        })?;
-        // The style library's preset for the layer's geometry and name
-        // (its display name and file name both count), fitted to its
-        // columns: for every kind of geometry in the table, not only the
-        // first feature's, so that a table of points and polygons draws both.
-        let columns = db.describe(&table)?;
-        let columns: Vec<&str> = columns.iter().map(|c| c.name.as_str()).collect();
-        let geometry_types = db.geometry_types(&table, &geometry_column)?;
-        let geometry_types: Vec<&str> = geometry_types.iter().map(String::as_str).collect();
-        let style = library::default_style_for(
-            &format!("{display_name} {stem}"),
-            &geometry_types,
-            &geometry_column,
-            &columns,
-        );
-        let extent =
-            db.extent_transformed(&table, &geometry_column, &crs.to_auth_string(), &target_crs)?;
-
-        let layer = Layer::vector(
-            display_name,
-            VectorSource::Table {
-                table,
-                geometry_column,
-                crs,
-                derived: None,
-            },
-            style,
-        );
-        let id = layer.id;
-        // The first layer also frames the view on its data.
-        let view = extent
-            .filter(|ext| self.project.layers.is_empty() && ext.is_valid())
-            .map(|ext| View {
-                extent: ext.padded(0.05),
-                ..self.project.view.clone()
-            });
-        #[cfg(test)]
-        let injected = self.import_failure.take();
-        let label = format!("Import “{}”", layer.name);
-        self.history.transaction(&mut self.project, label, |h, p| {
-            h.execute(p, Box::new(AddLayer { layer, index: None }))?;
-            if let Some(view) = view {
-                h.execute(p, Box::new(SetView::new(view)))?;
-            }
-            #[cfg(test)]
-            if let Some(cmd) = injected {
-                h.execute(p, cmd)?;
-            }
-            Ok::<_, SessionError>(())
-        })?;
-        tracing::info!(table = %id, rows = summary.rows, "imported vector layer");
-        self.layer_summary(id)
+        let prepared = self.snapshot_vector_import(path, name)?.prepare()?;
+        self.commit_vector_import(prepared)
     }
 
     /// Add a raster layer for the GDAL raster at `path` (a local file, or an
@@ -2694,7 +2876,8 @@ impl Session {
         options: &RasterExportOptions,
     ) -> Result<RasterExportJob, SessionError> {
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
-        let job = raster_job(db, &self.project, options, self.export_scene_options())?;
+        let mut job = raster_job(db, &self.project, options, self.export_scene_options())?;
+        job.agent = self.agent_export_binding();
         self.last_warnings.replace(job.dl.warnings.clone());
         Ok(job)
     }
@@ -2749,6 +2932,7 @@ fn raster_job(
         None
     };
     Ok(RasterExportJob {
+        agent: None,
         dl,
         options,
         width,
@@ -2815,6 +2999,7 @@ impl Session {
         options.check_page(width, height)?;
         let dl = self.export_scene(width, height, options.extent)?;
         Ok(SvgExportJob {
+            agent: self.agent_export_binding(),
             dl,
             width,
             height,
@@ -2844,6 +3029,7 @@ impl Session {
             revision: self.data_revision,
         };
         Ok(SvgSceneSnapshot {
+            agent: self.agent_export_binding(),
             db,
             version,
             project: self.project.clone(),
@@ -4696,7 +4882,7 @@ mod tests {
 
         let package = dir.path().join("Map.bcarto");
         s.save_package(&package).unwrap();
-        let assets = package.join(package::ASSETS_DIR);
+        let assets = package.join(carto_core::package::ASSETS_DIR);
         assert_eq!(
             std::fs::read(assets.join("pin-2.svg")).unwrap(),
             PIN.as_bytes()
@@ -5140,6 +5326,7 @@ mod tests {
             }));
         }
         let job = SvgExportJob {
+            agent: None,
             dl: DisplayList {
                 root,
                 ..Default::default()
@@ -10515,9 +10702,15 @@ pub use revision::{
     ChangeEvent, ChangeFacet, ChangeKind, ChangeOrigin, ChangedLayer, DocumentInfo, LayerRevision,
 };
 mod agent_control;
+mod asset_import;
+#[cfg(test)]
+mod external_export_tests;
 mod invoke;
 mod native_host;
-pub use agent_control::{AgentNativeEffectProof, AgentRunControl, NativeEffectAdmission};
+pub use agent_control::{
+    AgentDocumentControl, AgentNativeEffectProof, AgentRunControl, NativeEffectAdmission,
+    NativeSaveEffectPreparation,
+};
 pub use invoke::{InvokeRequest, Outcome, ValidationProblem};
 pub use native_host::NativeHostPreparation;
 
@@ -10529,8 +10722,9 @@ mod jobs;
 mod native_resources;
 pub use jobs::{
     Admission, JobAdmission, JobAdmissionEntry, JobAdmissionIdentity, JobAdmissionSnapshot,
-    JobEvent, JobHandle, JobId, JobKind, JobObserver, JobOutput, JobProgress, JobRecord,
-    JobRegistry, JobRequest, JobSpec, JobState, JobTicket, Started,
+    JobEvent, JobHandle, JobHookPublication, JobHookRegistration, JobId, JobKind, JobObserver,
+    JobOutput, JobProgress, JobRecord, JobRegistry, JobRequest, JobRetirementSnapshot, JobSpec,
+    JobState, JobTicket, NativeJobHooks, Started,
 };
 pub use native_resources::*;
 

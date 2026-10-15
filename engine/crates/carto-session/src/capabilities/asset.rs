@@ -23,7 +23,11 @@ pub(super) const ROWS: &[Capability] = &[
             "path_arguments_refuse_remote_locations",
         ],
         bindings: Bindings {
-            session: &["Session.import_asset", "Session.add_asset"],
+            session: &[
+                "Session.import_asset",
+                "Session.import_asset_job",
+                "Session.add_asset",
+            ],
             ffi: &["Engine.import_asset"],
             cli: &["asset add"],
             native: &["MapDocument"],

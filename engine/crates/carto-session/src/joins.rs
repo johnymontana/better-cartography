@@ -6,8 +6,8 @@ use crate::{
     sanitize_table_name,
 };
 use carto_core::command::Command;
+use carto_data::JoinSummary;
 use carto_data::join::JOIN_SNAPSHOT_PREFIX;
-use carto_data::{JoinSummary, quote_ident};
 
 impl Session {
     pub fn table_columns(&self, path: &Path) -> Result<Vec<ColumnInfo>, SessionError> {
@@ -30,44 +30,64 @@ impl Session {
         columns: Option<&[String]>,
         prefix: Option<&str>,
     ) -> Result<JoinSummary, SessionError> {
-        let other_table = {
-            let db = self.db.as_ref().ok_or(SessionError::NoDatabase);
-            // The layer's checks come first; the name needs the database.
-            match db {
-                Ok(db) => next_snapshot_name(db)?,
-                Err(_) => String::new(),
-            }
+        self.join_table_job(
+            id,
+            path,
+            key,
+            other_key,
+            columns,
+            prefix,
+            crate::JobRequest::default(),
+        )?
+        .into_new()
+    }
+
+    /// Keyed private join preparation. Snapshot/SQL are owned by a candidate
+    /// database; final History publication alone exposes its columns and source
+    /// snapshot. A retry reads neither the source nor the live database again.
+    #[allow(clippy::too_many_arguments)]
+    pub fn join_table_job(
+        &mut self,
+        id: &str,
+        path: &Path,
+        key: &str,
+        other_key: &str,
+        columns: Option<&[String]>,
+        prefix: Option<&str>,
+        request: crate::JobRequest,
+    ) -> Result<crate::Started<JoinSummary>, SessionError> {
+        let handle = match self
+            .register_job(crate::JobSpec::import("data.join.apply", request).run_inline())?
+        {
+            crate::JobTicket::Existing(record) => return Ok(crate::Started::Existing(record)),
+            crate::JobTicket::New(handle) => handle,
         };
-        let command = self.join_command(id, path, key, other_key, columns, prefix, other_table)?;
-        // Importing the snapshot is already a database write, even if a
-        // later key check rejects the join and removes it again.
-        self.invalidate_data();
-        self.db
-            .as_ref()
-            .ok_or(SessionError::NoDatabase)?
-            .import_join_snapshot(path, &command.other_table)?;
-        let other_table = command.other_table.clone();
+        handle.start()?;
+        handle.progress("prepare-private-join", 0, None);
         let result = (|| {
-            let summary = self
-                .db
-                .as_ref()
-                .ok_or(SessionError::NoDatabase)?
-                .join_summary(
-                    &command.table,
-                    &command.key,
-                    &command.other_table,
-                    &command.other_key,
-                )?;
-            self.execute_data(Box::new(command))?;
+            let prepared = self.prepare_data_publication()?;
+            let other_table =
+                next_snapshot_name(self.db.as_ref().ok_or(SessionError::NoDatabase)?)?;
+            let command = self.with_preparing_data(prepared.link.clone(), |session| {
+                session.join_command(id, path, key, other_key, columns, prefix, other_table)
+            })?;
+            prepared
+                .database
+                .import_join_snapshot(path, &command.other_table)?;
+            let summary = prepared.database.join_summary(
+                &command.table,
+                &command.key,
+                &command.other_table,
+                &command.other_key,
+            )?;
+            let label = command.label();
+            self.commit_prepared_data(prepared, label, None, vec![Box::new(command)])?;
             Ok(summary)
         })();
-        if result.is_err() {
-            // Failed joins do not leave an untracked import behind.
-            if let Some(db) = &self.db {
-                db.execute_batch(&format!("DROP TABLE {};", quote_ident(&other_table)))?;
-            }
-        }
-        result
+        let value=result.as_ref().ok().map(|summary|serde_json::json!({"layer_id":id,"join":summary,"rollback_scope":"document-only"}));
+        handle
+            .finish(result, Vec::new(), value)
+            .map(crate::Started::New)
     }
 
     /// [`join_table`](Self::join_table)'s checks and command, for the
@@ -94,7 +114,14 @@ impl Session {
             .as_ref()
             .ok_or(SessionError::NoDatabase)?
             .check_join_file_keys(&command.table, &command.key, path, &command.other_key)?;
-        command.source = Some(path.to_path_buf());
+        if let Some(link) = &self.preparing_data_link {
+            // Commit preparation owns a private database. Copy source bytes
+            // before History opens; apply only joins already-owned tables.
+            link.prepare_join_snapshot(path, &command.other_table)?;
+            command.source = None;
+        } else {
+            command.source = Some(path.to_path_buf());
+        }
         Ok(Some(Box::new(command)))
     }
 
@@ -111,10 +138,9 @@ impl Session {
         columns: Option<&[String]>,
         prefix: Option<&str>,
     ) -> Result<Vec<(String, String)>, SessionError> {
-        let command =
+        let mut command =
             self.join_command(id, path, key, other_key, columns, prefix, String::new())?;
-        Ok(command
-            .columns
+        Ok(std::mem::take(&mut command.columns)
             .into_iter()
             .map(|(source, target, _)| (source, target))
             .collect())
@@ -544,7 +570,7 @@ mod tests {
     }
 
     #[test]
-    fn successful_and_rejected_joins_invalidate_export_snapshots() {
+    fn committed_joins_invalidate_snapshots_and_rejected_private_candidates_preserve_them() {
         let Some((mut session, id, dir)) = project() else {
             return;
         };
@@ -565,13 +591,15 @@ mod tests {
                 succeeds
             );
             let stale = Err(SessionError::Other("stale column binding".into()));
-            assert_eq!(
-                session
-                    .complete_svg_export(version, &stale)
-                    .unwrap_err()
-                    .to_string(),
-                "Map data changed during export; try again"
-            );
+            let validation = session.complete_svg_export(version, &stale);
+            if succeeds {
+                assert_eq!(
+                    validation.unwrap_err().to_string(),
+                    "Map data changed during export; try again"
+                );
+            } else {
+                validation.unwrap();
+            }
         }
     }
 

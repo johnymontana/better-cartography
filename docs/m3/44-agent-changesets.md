@@ -162,6 +162,13 @@ The `spec.json` used: steps `layer.opacity.set` 0.6, `layer.blend.set` multiply,
 
 ## Deferred
 
+- #579 supplies Task 6’s external-effect boundary: change-set records explicitly
+  report `rollback_scope: "document-only"`; external files/downloads are separately
+  keyed jobs with staged outputs and unknown-effect inspection. The implementation
+  and verification state are in [`579-external-effect-staging.md`](579-external-effect-staging.md).
+  That branch must pass its own gates before this deferred work is accepted; the
+  original #44 verification above does not qualify its staging/native changes.
+
 - #504: NSUndoManager mirroring of agent commits and reverts (`registerEngineUndo`), the
   in-app agreement of `NSUndoManager` with session history, and the native blue → red →
   green check. The FFI `ChangeEvent` record gains `operation_id` there.

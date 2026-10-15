@@ -10,6 +10,7 @@ public protocol NativeHostRunInvoker: Sendable {
     var isStopped: Bool { get }
     /// Immediate commit revocation; never acquire Engine.session here.
     func stop()
+    func invalidateDocument()
     /// Actual cancellation on this run's owned registry, including after Stop.
     func cancel(jobID: String) throws -> Bool
     func invoke(operationID: String, argumentsJSON: String,
@@ -22,15 +23,36 @@ public protocol NativeHostRunInvoker: Sendable {
     func prepareNativeHostRequest(requestJSON: String) throws -> String
     /// Prepare off MainActor. The proof's claim takes only tiny admission locks.
     func prepareEffect(requestJSON: String, effectKey: String) throws -> any NativeHostEffectClaim
+    func prepareSaveEffect(requestJSON:String,effectKey:String,destination:String) throws -> NativeHostSavePreparation
     func approve(approvalID: String) throws
     /// Removes only this binding's unused approval, including after Stop.
     func revoke(approvalID: String)
 }
 
+public enum NativeHostSavePreparation: Sendable {
+    case prepared(any NativeHostEffectClaim)
+    case existingOutcome(String)
+}
+
 public protocol NativeHostEffectClaim: Sendable {
     func claim() -> NativeEffectAdmission
+    func closeDocument(control:DocumentLifecycleControl)->NativeEffectAdmission
+    func applyDocumentEffect(path: String?) throws -> String
+    func setHostContext(json: String) throws -> String
+    func preparePackageWrite() throws -> PreparedPackageContents
+    func finishSave(result:JSONValue?,diagnostic:String?)->String
 }
-extension NativeEffectProof: NativeHostEffectClaim {}
+
+private struct EngineNativeEffectClaim: NativeHostEffectClaim {
+    let engine: Engine
+    let proof: NativeEffectProof
+    func claim() -> NativeEffectAdmission { proof.claim() }
+    func closeDocument(control:DocumentLifecycleControl)->NativeEffectAdmission {proof.closeDocument(control:control)}
+    func applyDocumentEffect(path: String?) throws -> String { try engine.applyNativeDocumentEffect(proof: proof, path: path) }
+    func setHostContext(json: String) throws -> String { try engine.setNativeHostContextForEffect(proof: proof, json: json) }
+    func preparePackageWrite() throws -> PreparedPackageContents { try engine.preparePackageWriteForNativeEffect(proof:proof) }
+    func finishSave(result:JSONValue?,diagnostic:String?)->String { proof.finishNativeSave(resultJson:result?.jsonText,diagnostic:diagnostic) }
+}
 
 public extension Engine {
     /// Called by the runner's private host factory for a fresh explicit run.
@@ -58,6 +80,7 @@ private final class EngineNativeHostRunInvoker: NativeHostRunInvoker, Sendable {
     var documentID: String { control.documentId() }
     var isStopped: Bool { control.isStopped() }
     func cancel(jobID: String) throws -> Bool { try control.cancelJob(jobId: jobID) }
+    func invalidateDocument() { control.invalidateDocument() }
     func stop() {
         guard control.stop() else { return }
         let engine = engine, control = control
@@ -87,7 +110,13 @@ private final class EngineNativeHostRunInvoker: NativeHostRunInvoker, Sendable {
         try engine.prepareNativeHostRequestControlled(control: control, requestJson: requestJSON)
     }
     func prepareEffect(requestJSON: String, effectKey: String) throws -> any NativeHostEffectClaim {
-        try engine.prepareNativeEffect(control: control, requestJson: requestJSON, effectKey: effectKey)
+        EngineNativeEffectClaim(engine:engine,proof:try engine.prepareNativeEffect(control: control, requestJson: requestJSON, effectKey: effectKey))
+    }
+    func prepareSaveEffect(requestJSON:String,effectKey:String,destination:String) throws -> NativeHostSavePreparation {
+        switch try engine.prepareNativeSaveEffect(control:control,requestJson:requestJSON,effectKey:effectKey,destination:destination) {
+        case .prepared(let proof): return .prepared(EngineNativeEffectClaim(engine:engine,proof:proof))
+        case .existing(let outcomeJSON): return .existingOutcome(outcomeJSON)
+        }
     }
     func approve(approvalID: String) throws {
         _ = try engine.grantAgentApproval(control: control, approvalId: approvalID)

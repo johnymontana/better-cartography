@@ -115,6 +115,66 @@ fn ffi_exports() -> BTreeSet<String> {
 /// reason; every other export needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Engine.attach_job_registration",
+        "#579 native atomic callback attachment with captured private ownership; ADR0013",
+    ),
+    (
+        "JobRegistrationControl.retire",
+        "#579 lock-only captured registration seal; no model authority; ADR0013",
+    ),
+    (
+        "JobRegistrationControl.clear_hooks",
+        "#579 exact-owner background callback cleanup after physical quiescence; ADR0013",
+    ),
+    (
+        "JobRegistrationControl.job_admission_snapshot",
+        "#579 captured registry-only admission evidence; no model authority; ADR0013",
+    ),
+    (
+        "JobRegistrationControl.job_retirement_snapshots",
+        "#579 physical runner and provisional registration ownership; ADR0013",
+    ),
+    (
+        "JobRegistrationControl.release_job",
+        "#579 native captured-registry held job release; ADR0013",
+    ),
+    (
+        "JobRegistrationControl.cancel_job",
+        "#579 native captured-registry cancel without retargeting; ADR0013",
+    ),
+    (
+        "DocumentLifecycleControl.document_id",
+        "#504/#579 immutable captured document identity; no model authority; ADR0013",
+    ),
+    (
+        "DocumentLifecycleControl.incarnation_id",
+        "#504/#579 captured epoch identity shared with event publication; ADR0013",
+    ),
+    (
+        "DocumentLifecycleControl.is_closed",
+        "#504/#579 captured epoch close evidence; no model authority; ADR0013",
+    ),
+    (
+        "NativeEffectProof.close_document",
+        "#579 exact issued native Close token/revision gate without Engine.session; model cannot choose authority; ADR0013",
+    ),
+    (
+        "Engine.document_lifecycle_control",
+        "#579 cached native close token without engine lock; no model selectable scope; ADR0013",
+    ),
+    (
+        "Engine.close_agent_document_resources",
+        "#579 exact captured epoch cleanup off MainActor; old close cannot retarget; ADR0013",
+    ),
+    (
+        "DocumentLifecycleControl.invalidate",
+        "#579 actual captured native document-close epoch gate without Engine.session; never a model tool; ADR0013",
+    ),
+    (
+        "NativeEffectProof.finish_native_save",
+        "#579 actual NSDocument checkpoint callback reconciliation off-main, no model callable authority; ADR0013",
+    ),
+    (
         "AgentRunControl.cancel_job",
         "#44 host cleanup selects only this run's captured registry/job identity; no model-selected owner; ADR0013",
     ),
@@ -157,6 +217,26 @@ const EXCLUDED: &[(&str, &str)] = &[
     (
         "Engine.invoke_agent_request_controlled",
         "#44 exact authorized replay through the same run, no new tool; ADR0013",
+    ),
+    (
+        "Engine.prepare_package_write_for_native_effect",
+        "#579 actual native writer epoch proof forwarding; no model authority; ADR0013",
+    ),
+    (
+        "AgentRunControl.invalidate_document",
+        "#579 actual native close epoch forwarding; never a model capability; ADR0013",
+    ),
+    (
+        "Engine.prepare_native_save_effect",
+        "#579 host-only exact native callback checkpoint/proof; no model authority; ADR0013",
+    ),
+    (
+        "Engine.apply_native_document_effect",
+        "#579 host-only actual issued document proof forwarding; no model-callable authority; ADR0013",
+    ),
+    (
+        "Engine.set_native_host_context_for_effect",
+        "#579 exact issued native selection proof forwarding; no model-callable authority; ADR0013",
     ),
     (
         "Engine.prepare_native_effect",

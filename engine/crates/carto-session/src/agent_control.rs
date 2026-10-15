@@ -13,11 +13,82 @@ use crate::jobs::JobTicket;
 use crate::{InvokeRequest, Outcome, Session, SessionError};
 
 mod native;
+pub use native::NativeSaveEffectPreparation;
 mod scope;
 use scope::AgentDispatchScope;
 
-#[derive(Debug, Default)]
-pub(crate) struct AgentEpoch(Mutex<Vec<Weak<RunState>>>);
+#[derive(Debug)]
+pub(crate) struct AgentEpoch {
+    incarnation: uuid::Uuid,
+    controls: Mutex<Vec<Weak<RunState>>>,
+    publication: Mutex<()>,
+    invalidated: AtomicBool,
+}
+
+impl Default for AgentEpoch {
+    fn default() -> Self {
+        Self {
+            incarnation: uuid::Uuid::new_v4(),
+            controls: Default::default(),
+            publication: Default::default(),
+            invalidated: Default::default(),
+        }
+    }
+}
+
+/// Captured native document lifecycle, independent of Engine.session. It carries
+/// no model authority and cannot select or invalidate a replacement incarnation.
+#[derive(Debug, Clone)]
+pub struct AgentDocumentControl {
+    epoch: Arc<AgentEpoch>,
+    document_id: carto_core::DocumentId,
+}
+impl AgentDocumentControl {
+    pub fn document_id(&self) -> carto_core::DocumentId {
+        self.document_id
+    }
+    pub fn incarnation_id(&self) -> uuid::Uuid {
+        self.epoch.incarnation
+    }
+    pub fn is_closed(&self) -> bool {
+        self.epoch.invalidated.load(Ordering::Acquire)
+    }
+    pub fn invalidate(&self) {
+        self.epoch.invalidate();
+    }
+    pub fn same_document(&self, other: &Self) -> bool {
+        self.document_id == other.document_id && Arc::ptr_eq(&self.epoch, &other.epoch)
+    }
+}
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum NativeEffectRefusal {
+    Replaced,
+    NotIssued,
+    Scope,
+    StateChanged,
+    Stale { expected: u64, actual: u64 },
+}
+impl NativeEffectRefusal {
+    pub(crate) fn outcome(self, scope: &str) -> Outcome {
+        match self {
+            Self::Stale { expected, actual } => Outcome::StaleRevision { expected, actual },
+            Self::StateChanged => Outcome::Denied {
+                reason_code: "host.native_effect_state_changed".into(),
+                scope: scope.into(),
+            },
+            other => Outcome::Denied {
+                reason_code: match other {
+                    Self::Replaced => "host.document_closed_or_replaced",
+                    Self::NotIssued => "host.native_effect_not_issued",
+                    Self::Scope => "host.native_effect_scope_mismatch",
+                    Self::Stale { .. } | Self::StateChanged => unreachable!(),
+                }
+                .into(),
+                scope: scope.into(),
+            },
+        }
+    }
+}
 
 #[derive(Debug)]
 struct RunState {
@@ -96,6 +167,8 @@ struct NativeEffectState {
     request: String,
     operation_id: String,
     issued: AtomicBool,
+    applied: AtomicBool,
+    checkpoint: std::sync::OnceLock<Arc<native::NativeSaveCheckpoint>>,
 }
 
 /// Native-only proof prepared away from MainActor. Issuance is a one-use logical
@@ -119,9 +192,56 @@ pub enum NativeEffectAdmission {
 }
 
 impl AgentNativeEffectProof {
+    /// Final native Close binds its receiver token and revision without the
+    /// engine lock. Only this captured epoch is revoked; cleanup is separate.
+    pub fn close_document(&self, control: &AgentDocumentControl) -> NativeEffectAdmission {
+        let publication = self.control.epoch.publication();
+        if self.state.operation_id != "host.document.close"
+            || !self.state.issued.load(Ordering::Acquire)
+            || control.document_id != self.control.document_uuid
+            || !Arc::ptr_eq(&control.epoch, &self.control.epoch)
+            || self.control.epoch.invalidated.load(Ordering::Acquire)
+        {
+            return NativeEffectAdmission::Replaced;
+        }
+        let actual = self.clock.version();
+        if actual.revision != self.version.revision {
+            return NativeEffectAdmission::StaleRevision {
+                expected: self.version.revision,
+                actual: actual.revision,
+            };
+        }
+        if actual != self.version {
+            return NativeEffectAdmission::StateChanged {
+                revision: actual.revision,
+            };
+        }
+        if self
+            .state
+            .applied
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return NativeEffectAdmission::AlreadyIssued;
+        }
+        self.control
+            .epoch
+            .invalidated
+            .store(true, Ordering::Release);
+        drop(publication);
+        self.control.epoch.finish_invalidation();
+        NativeEffectAdmission::Issued
+    }
+    pub(crate) fn operation_id(&self) -> &str {
+        &self.state.operation_id
+    }
     /// Only tiny run/clock locks, no Engine.session. The clock linearizes this
     /// claim against actual manual publication, before delayed observers.
     pub fn claim(&self) -> NativeEffectAdmission {
+        let _epoch = self.control.epoch.publication();
+        if self.control.epoch.invalidated.load(Ordering::Acquire) {
+            return NativeEffectAdmission::Replaced;
+        }
         let mut permit = match self.control.state.commit.admit() {
             Ok(permit) => permit,
             Err(_) => {
@@ -137,6 +257,11 @@ impl AgentNativeEffectProof {
         }
         match self.clock.claim_once(self.version, &self.state.issued) {
             Ok(true) => {
+                if let Some(checkpoint) = self.state.checkpoint.get()
+                    && !checkpoint.initial_package
+                {
+                    checkpoint.mark_issued();
+                }
                 permit.published();
                 NativeEffectAdmission::Issued
             }
@@ -172,6 +297,7 @@ impl AgentApprovalOwner {
 #[derive(Debug, Clone)]
 pub struct AgentRunControl {
     document_id: String,
+    document_uuid: carto_core::DocumentId,
     epoch: Arc<AgentEpoch>,
     state: Arc<RunState>,
 }
@@ -183,6 +309,12 @@ impl AgentRunControl {
         // The pre-created worker owns delivery; acknowledgement never waits for
         // a journal or observer callback. It consumes exactly this first batch.
         self.state.stop(false)
+    }
+
+    /// Host document close revokes only this captured incarnation, never a
+    /// replacement engine session. No Engine.session lock is acquired.
+    pub fn invalidate_document(&self) {
+        self.epoch.invalidate();
     }
 
     pub fn is_stopped(&self) -> bool {
@@ -216,12 +348,11 @@ impl AgentRunControl {
         AgentApprovalOwner(Arc::downgrade(&self.state))
     }
 
-    pub(crate) fn publish_owned_job<T>(
-        &self,
+    pub(crate) fn prepare_owned_job<'a>(
+        &'a self,
         registry: &Arc<JobRegistry>,
         id: &str,
-        publish: impl FnOnce() -> T,
-    ) -> Result<T, SessionError> {
+    ) -> Result<PreparedOwnedJob<'a>, SessionError> {
         let ownership = (Arc::downgrade(registry), id.to_string());
         let mut jobs = self
             .state
@@ -234,21 +365,53 @@ impl AgentRunControl {
             ));
         }
         jobs.reserve(1);
-        // The registry table and this metadata slot are already acquired. The
-        // callback performs only prepared queue insertion, never admission/I/O.
-        let mut permit = self.state.commit.admit()?;
+        Ok(PreparedOwnedJob {
+            control: &self.state.commit,
+            jobs,
+            ownership,
+        })
+    }
+}
+
+pub(crate) struct PreparedOwnedJob<'a> {
+    control: &'a CommitControl,
+    jobs: std::sync::MutexGuard<'a, Vec<(Weak<JobRegistry>, String)>>,
+    ownership: (Weak<JobRegistry>, String),
+}
+impl PreparedOwnedJob<'_> {
+    pub(crate) fn publish<T>(mut self, publish: impl FnOnce() -> T) -> Result<T, SessionError> {
+        let mut permit = self.control.admit()?;
         let result = publish();
-        jobs.push(ownership);
+        self.jobs.push(self.ownership);
         permit.published();
         Ok(result)
     }
 }
 
 impl AgentEpoch {
+    pub(crate) fn mark_invalidated(&self) {
+        self.invalidated.store(true, Ordering::Release);
+    }
+    pub(crate) fn is_invalidated(&self) -> bool {
+        self.invalidated.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn publication(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.publication
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
     pub(crate) fn invalidate(&self) {
+        {
+            let _publication = self.publication();
+            self.invalidated.store(true, Ordering::Release);
+        }
+        self.finish_invalidation();
+    }
+    pub(crate) fn finish_invalidation(&self) {
         let controls = std::mem::take(
             &mut *self
-                .0
+                .controls
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
@@ -270,7 +433,8 @@ impl Session {
         control: &AgentRunControl,
         scope: &str,
     ) -> Result<(), Outcome> {
-        if !Arc::ptr_eq(&self.agent_epoch, &control.epoch)
+        if self.agent_epoch.invalidated.load(Ordering::Acquire)
+            || !Arc::ptr_eq(&self.agent_epoch, &control.epoch)
             || control.document_id != self.document_id().to_string()
         {
             return Err(Outcome::Denied {
@@ -294,6 +458,8 @@ impl Session {
         scope: &str,
         mark_owned_issued: impl FnOnce(&mut Self) -> T,
     ) -> Result<T, Outcome> {
+        let epoch = self.agent_epoch.clone();
+        let _epoch = epoch.publication();
         self.check_agent_control(control, scope)?;
         let previous = self.active_agent_control.replace(control.clone());
         let result = self
@@ -301,6 +467,17 @@ impl Session {
             .map_err(|_| Outcome::Cancelled { job_id: None });
         self.active_agent_control = previous;
         result
+    }
+
+    pub(crate) fn claim_manual_external_effect<T>(
+        &self,
+        publish: impl FnOnce() -> T,
+    ) -> Result<T, SessionError> {
+        let _epoch = self.agent_epoch.publication();
+        if self.agent_epoch.invalidated.load(Ordering::Acquire) {
+            return Err(SessionError::Cancelled);
+        }
+        Ok(publish())
     }
 
     /// Exact native decision, bound atomically to the run's session incarnation.
@@ -375,21 +552,29 @@ impl Session {
                 "Agent run target was closed or replaced".into(),
             ));
         }
+        // Thread/worker creation must not hold epoch metadata; actual close
+        // acknowledgement cannot wait for this OS operation.
+        let state = Arc::new(RunState::new(dispatch_scope)?);
         let mut controls = self
             .agent_epoch
-            .0
+            .controls
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.agent_epoch.invalidated.load(Ordering::Acquire) {
+            return Err(SessionError::Other(
+                "Agent document incarnation is closed".into(),
+            ));
+        }
         controls.retain(|weak| weak.strong_count() != 0);
         if controls.len() >= 64 {
             return Err(SessionError::Other(
                 "Too many live agent run controls for this document".into(),
             ));
         }
-        let state = Arc::new(RunState::new(dispatch_scope)?);
         controls.push(Arc::downgrade(&state));
         Ok(AgentRunControl {
             document_id: document_id.into(),
+            document_uuid: self.document_id(),
             epoch: self.agent_epoch.clone(),
             state,
         })
@@ -457,34 +642,57 @@ impl Session {
         proof: &AgentNativeEffectProof,
         scope: &str,
     ) -> Result<(), Outcome> {
-        if !Arc::ptr_eq(&self.agent_epoch, &proof.control.epoch)
-            || proof.control.document_id != self.document_id().to_string()
+        self.check_agent_scope_for_control(&proof.control, &proof.state.operation_id)?;
+        self.probe_native_effect(proof, scope)
+            .map_err(|refusal| refusal.outcome(scope))
+    }
+    /// Typed/scalar probe for the bounded epoch publication section. Format
+    /// user diagnostics only after releasing that section.
+    pub(crate) fn probe_native_effect(
+        &self,
+        proof: &AgentNativeEffectProof,
+        scope: &str,
+    ) -> Result<(), NativeEffectRefusal> {
+        if self.agent_epoch.invalidated.load(Ordering::Acquire)
+            || !Arc::ptr_eq(&self.agent_epoch, &proof.control.epoch)
+            || proof.control.document_uuid != self.document_id()
         {
-            return Err(Outcome::Denied {
-                reason_code: "host.document_closed_or_replaced".into(),
-                scope: scope.into(),
-            });
+            return Err(NativeEffectRefusal::Replaced);
         }
         if !proof.state.issued.load(Ordering::Acquire) {
-            return Err(Outcome::Denied {
-                reason_code: "host.native_effect_not_issued".into(),
-                scope: scope.into(),
-            });
+            return Err(NativeEffectRefusal::NotIssued);
         }
-        self.check_agent_scope_for_control(&proof.control, &proof.state.operation_id)?;
         if proof.state.operation_id != scope {
-            return Err(Outcome::Denied {
-                reason_code: "host.native_effect_scope_mismatch".into(),
-                scope: scope.into(),
-            });
+            return Err(NativeEffectRefusal::Scope);
         }
         if self.revision() != proof.version.revision {
-            return Err(Outcome::StaleRevision {
+            return Err(NativeEffectRefusal::Stale {
                 expected: proof.version.revision,
                 actual: self.revision(),
             });
         }
+        let actual = proof.clock.version();
+        if actual != proof.version {
+            return Err(NativeEffectRefusal::StateChanged);
+        }
         Ok(())
+    }
+    pub fn agent_document_control(&self) -> AgentDocumentControl {
+        AgentDocumentControl {
+            epoch: self.agent_epoch.clone(),
+            document_id: self.document_id(),
+        }
+    }
+    /// Background cleanup may touch only the captured closed incarnation.
+    pub fn close_agent_document_resources(&mut self, control: &AgentDocumentControl) -> bool {
+        if control.document_id != self.document_id()
+            || !Arc::ptr_eq(&control.epoch, &self.agent_epoch)
+            || !control.epoch.invalidated.load(Ordering::Acquire)
+        {
+            return false;
+        }
+        self.close_terrain_authoring();
+        true
     }
 
     pub(crate) fn guard_agent_dispatch(&self, row: &Capability) -> Result<(), Outcome> {
@@ -528,6 +736,12 @@ const SAFE_ACTIONS: &[&str] = &[
     "agent.constraint.remove",
     "agent.constraint.set",
     "capability.registry.run",
+    "asset.file.import",
+    "data.database.import",
+    "data.file.import",
+    "data.join.apply",
+    "data.vector.import",
+    "document.package.save",
     "data.column.add",
     "data.column.remove",
     "data.column.set",
@@ -978,7 +1192,7 @@ mod tests {
     }
 
     #[test]
-    fn unaudited_external_rows_are_refused_before_policy_staging_or_any_file_effect() {
+    fn remaining_unaudited_external_rows_are_refused_before_policy_staging_or_any_file_effect() {
         let mut session = Session::new("External");
         let control = session
             .begin_agent_run(&session.document_id().to_string())
@@ -986,11 +1200,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("must-not-exist");
         let request = InvokeRequest::new(
-            "data.database.import",
-            json!({"path":missing,"database":missing}),
+            "terrain.source.verify",
+            json!({"layer_id":uuid::Uuid::new_v4().to_string()}),
         );
         assert!(
-            matches!(session.invoke_agent_controlled(&control,request),Outcome::Unavailable {ref owner,..} if owner.as_deref()==Some("#579"))
+            matches!(session.invoke_agent_controlled(&control,request),Outcome::Unavailable {ref owner,..} if owner.as_deref()==Some("#44"))
         );
         assert!(session.pending_approvals().is_empty());
         assert!(!missing.exists());

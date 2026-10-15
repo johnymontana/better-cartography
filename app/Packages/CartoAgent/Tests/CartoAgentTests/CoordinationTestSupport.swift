@@ -161,6 +161,8 @@ final class FakeJobControl: JobControl {
         var notHeld: Set<String> = []
         var snapshot = JobAdmissionSnapshot(registryId: "test-registry", sequence: 0, closed: false, jobs: [])
         var snapshotReader: (@Sendable () -> JobAdmissionSnapshot)?
+        var registrationOwner: UUID?
+        var registrations: [FakeJobRegistration] = []
     }
 
     private let state = Mutex(State())
@@ -169,6 +171,7 @@ final class FakeJobControl: JobControl {
     var admission: (any JobAdmission)? { state.withLock { $0.admission } }
     var released: [String] { state.withLock { $0.released } }
     var cancelled: [String] { state.withLock { $0.cancelled } }
+    var registrations: [FakeJobRegistration] { state.withLock { $0.registrations } }
     func setAdmissionSnapshot(_ snapshot: JobAdmissionSnapshot) { state.withLock { $0.snapshot = snapshot } }
     func setSnapshotReader(_ reader: @escaping @Sendable () -> JobAdmissionSnapshot) { state.withLock { $0.snapshotReader = reader } }
     func jobAdmissionSnapshot() -> JobAdmissionSnapshot {
@@ -183,6 +186,29 @@ final class FakeJobControl: JobControl {
 
     func setJobAdmission(admission: (any JobAdmission)?) { state.withLock { $0.admission = admission } }
 
+    func attachJobBridge(observer: any JobObserver, admission: any JobAdmission) -> any JobRegistration {
+        let registration = FakeJobRegistration(control: self)
+        state.withLock { state in
+            state.registrationOwner = registration.id
+            state.observer = observer
+            state.admission = admission
+            state.registrations.append(registration)
+        }
+        return registration
+    }
+
+    fileprivate func clearRegistration(_ id: UUID) {
+        let callbacks = state.withLock { state -> ((any JobObserver)?, (any JobAdmission)?)? in
+            guard state.registrationOwner == id else { return nil }
+            state.registrationOwner = nil
+            let callbacks = (state.observer, state.admission)
+            state.observer = nil
+            state.admission = nil
+            return callbacks
+        }
+        withExtendedLifetime(callbacks) {}
+    }
+
     func releaseJob(jobId: String) -> Bool {
         state.withLock { state in
             guard !state.notHeld.contains(jobId) else { return false }
@@ -195,6 +221,46 @@ final class FakeJobControl: JobControl {
         state.withLock { $0.cancelled.append(jobId) }
         return true
     }
+}
+
+/// Explicit physical-ownership evidence, separate from the fake's logical job
+/// snapshots. No real worker exists unless a test deliberately supplies one.
+/// The weak control is assigned only during initialization; mutable evidence is
+/// protected by Mutex, including reads from the bridge's background proof worker.
+final class FakeJobRegistration: JobRegistration, @unchecked Sendable {
+    private struct State {
+        var retired = false
+        var cleared = false
+        var snapshots = [JobRetirementSnapshot(registryId: "test-registry", jobs: [], sequence: .max,
+                                               physicalLiveJobIds: [], settled: true)]
+        var reader: (@Sendable () -> [JobRetirementSnapshot])?
+    }
+
+    let id = UUID()
+    private weak var control: FakeJobControl?
+    private let state = Mutex(State())
+
+    init(control: FakeJobControl) { self.control = control }
+    var retired: Bool { state.withLock { $0.retired } }
+    var cleared: Bool { state.withLock { $0.cleared } }
+    func setSnapshots(_ snapshots: [JobRetirementSnapshot]) { state.withLock { $0.snapshots = snapshots } }
+    func setReader(_ reader: @escaping @Sendable () -> [JobRetirementSnapshot]) { state.withLock { $0.reader = reader } }
+    func retire() { state.withLock { $0.retired = true } }
+    func clearHooks() -> Bool {
+        guard jobRetirementSnapshots().allSatisfy({ $0.settled && $0.physicalLiveJobIds.isEmpty }) else { return false }
+        state.withLock { $0.cleared = true }
+        control?.clearRegistration(id)
+        return true
+    }
+    func jobRetirementSnapshots() -> [JobRetirementSnapshot] {
+        let (reader, snapshots) = state.withLock { ($0.reader, $0.snapshots) }
+        return reader?() ?? snapshots
+    }
+    func jobAdmissionSnapshot() -> JobAdmissionSnapshot {
+        control?.jobAdmissionSnapshot() ?? JobAdmissionSnapshot(registryId: "test-registry", sequence: 0, closed: true, jobs: [])
+    }
+    func releaseJob(jobId: String) -> Bool { control?.releaseJob(jobId: jobId) ?? false }
+    func cancelJob(jobId: String) throws -> Bool { try control?.cancelJob(jobId: jobId) ?? false }
 }
 
 /// Every event of one coordinator, in order.

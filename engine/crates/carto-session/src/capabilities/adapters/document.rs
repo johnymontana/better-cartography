@@ -126,7 +126,12 @@ fn blank(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
 }
 fn save(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let path = absolute_package(args, "path")?;
-    let manifest = s.save_package(&path)?;
+    let manifest = match s.save_package_job(&path, super::data::job_request(args))? {
+        crate::Started::New(manifest) => manifest,
+        crate::Started::Existing(record) => {
+            return Ok(Reply::Outcome(super::data::existing(s, &record)));
+        }
+    };
     Ok(Reply::Outcome(crate::invoke::Outcome::Success {
         revision: s.revision(),
         result: serde_json::from_str::<serde_json::Value>(&manifest.to_json()?)?,

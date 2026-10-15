@@ -71,6 +71,19 @@ impl Engine {
         Ok(Arc::new(PreparedPackageContents { contents }))
     }
 
+    /// Actual native writer retains the opaque epoch-bound issuance proof until
+    /// this snapshot. The database export and AppKit write happen off lock.
+    pub fn prepare_package_write_for_native_effect(
+        &self,
+        proof: Arc<crate::agent_control::NativeEffectProof>,
+    ) -> Result<Arc<PreparedPackageContents>, EngineError> {
+        let snapshot =
+            self.with(|session| session.snapshot_package_write_for_native_effect(&proof.proof))?;
+        let prepared = snapshot.prepare()?;
+        let contents = self.with(|session| session.complete_package_write(prepared))?;
+        Ok(Arc::new(PreparedPackageContents { contents }))
+    }
+
     /// Call on a worker: short capture, independent DB export, short coherence
     /// check. The returned snapshot can outlive document close and Save As.
     pub fn prepare_package_write(&self) -> Result<Arc<PreparedPackageContents>, EngineError> {

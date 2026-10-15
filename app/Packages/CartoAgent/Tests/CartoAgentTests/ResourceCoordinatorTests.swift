@@ -433,7 +433,7 @@ struct ResourceCoordinatorTests {
         bridge.detach()
     }
 
-    @Test func bridgeRefusesAtCriticalAndDetachIgnoresLaterEvents() async throws {
+    @Test func bridgeRefusesAtCriticalAndIgnoresEventsAfterActualRetirement() async throws {
         let pressure = FakeMemoryPressureSource(.critical)
         let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: pressure, thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
@@ -449,11 +449,11 @@ struct ResourceCoordinatorTests {
         observer.jobChanged(event: JobEvent(sequence: 1, job: Coordination.job("x", state: .running)))
         #expect(await Coordination.eventually { await coordinator.snapshot().liveJobIDs == ["x"] })
         bridge.detach()
-        #expect(engine.observer == nil && engine.admission == nil)
+        #expect(await Coordination.eventually { engine.observer == nil && engine.admission == nil })
         #expect(await Coordination.eventually { await coordinator.snapshot().liveJobIDs.isEmpty })
         // A late callback (the engine was delivering) changes nothing.
         observer.jobChanged(event: JobEvent(sequence: 2, job: Coordination.job("late", state: .running)))
-        #expect(admission.admit(request: inline, live: []) == .admit)
+        #expect(admission.admit(request: inline, live: []) == .refuse(reason: "document closed: no new job admission"))
         try await Task.sleep(for: .milliseconds(50))
         #expect(await coordinator.snapshot().liveJobIDs.isEmpty)
     }

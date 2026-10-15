@@ -412,6 +412,69 @@ pub struct JobAdmissionEntry {
     pub held: bool,
 }
 
+/// Physical runner ownership is distinct from a terminal/unknown job record.
+/// `settled` includes entered registration and its initial callback delivery.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JobRetirementSnapshot {
+    pub registry_id: String,
+    pub jobs: Vec<JobAdmissionEntry>,
+    pub sequence: u64,
+    pub physical_live_job_ids: Vec<String>,
+    pub settled: bool,
+}
+
+/// Native registration identity. Retirement never takes the registry mutex.
+#[derive(Debug)]
+pub struct JobHookRegistration {
+    id: uuid::Uuid,
+    retired: std::sync::atomic::AtomicBool,
+    publication: Mutex<()>,
+    pending: std::sync::atomic::AtomicUsize,
+}
+impl Default for JobHookRegistration {
+    fn default() -> Self {
+        Self {
+            id: uuid::Uuid::new_v4(),
+            retired: Default::default(),
+            publication: Mutex::new(()),
+            pending: Default::default(),
+        }
+    }
+}
+pub struct JobHookPublication<'a>(#[allow(dead_code)] MutexGuard<'a, ()>);
+impl JobHookRegistration {
+    /// Prepared registry-owner moves only; no IO/callback/Drop in this section.
+    pub fn admit_publication(&self) -> Option<JobHookPublication<'_>> {
+        let permit = self
+            .publication
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if self.is_retired() {
+            None
+        } else {
+            Some(JobHookPublication(permit))
+        }
+    }
+    pub fn retire(&self) {
+        let _publication = self
+            .publication
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.retired
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+    pub fn is_retired(&self) -> bool {
+        self.retired.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+#[derive(Clone)]
+pub struct NativeJobHooks {
+    pub registration: Option<Arc<JobHookRegistration>>,
+    pub observer: Option<Arc<dyn JobObserver>>,
+    pub admission: Option<Arc<dyn JobAdmission>>,
+}
+
 /// Hears every job change.
 ///
 /// Called on the thread that changed the job (an export worker, or the
@@ -445,6 +508,7 @@ struct Entry {
     held: bool,
     /// The (layer, request id) a mirrored terrain render is.
     terrain: Option<(LayerId, String)>,
+    registration_id: Option<uuid::Uuid>,
 }
 
 #[derive(Default)]
@@ -459,6 +523,10 @@ struct Table {
     /// so canvas churn never evicts an export's or import's record (and the
     /// idempotency key it answers).
     terrain_terminal: VecDeque<(u64, JobId)>,
+    // Ring eviction cannot discard the original record of an issued callback
+    // which is still physically owned. Its final result is reconciled once;
+    // the actual handle Drop removes this exceptional retention.
+    physically_retained_terminal: VecDeque<(u64, JobId)>,
     sequence: u64,
     /// Mirrored terrain renders by (layer, request id).
     terrain: HashMap<(LayerId, String), JobId>,
@@ -471,6 +539,8 @@ struct Table {
     /// there, and an entry is dropped once its last job ended.
     retired: Vec<(Arc<JobJournal>, HashSet<JobId>)>,
     admission: Option<Arc<dyn JobAdmission>>,
+    hook_registration: Option<Arc<JobHookRegistration>>,
+    physical_live: HashMap<JobId, Option<uuid::Uuid>>,
     outbox: VecDeque<(Arc<dyn JobObserver>, JobEvent)>,
     delivering: bool,
     /// The session closed: no job registers, no terrain render is mirrored
@@ -484,6 +554,7 @@ struct PreparedRegistration {
     id: JobId,
     map_id: JobId,
     live_id: JobId,
+    physical_id: JobId,
     entry: Entry,
     event: PreparedJobEvent,
 }
@@ -568,8 +639,12 @@ impl Table {
                 None
             };
             self.live.retain(|live| live != id);
-            if let Some((_, old)) = evicted {
-                self.jobs.remove(&old);
+            if let Some((sequence, old)) = evicted {
+                if self.physical_live.contains_key(&old) {
+                    self.physically_retained_terminal.push_back((sequence, old));
+                } else {
+                    self.jobs.remove(&old);
+                }
             }
         }
         self.emit(id);
@@ -604,6 +679,7 @@ impl Table {
             .terminal
             .iter()
             .chain(self.terrain_terminal.iter())
+            .chain(self.physically_retained_terminal.iter())
             .collect();
         ended.sort_by_key(|(sequence, _)| *sequence);
         ended
@@ -619,6 +695,7 @@ impl Table {
             .collect()
     }
 
+    #[cfg(test)]
     fn insert(&mut self, record: JobRecord, entry: (Option<CancelHook>, bool)) -> JobId {
         let id = record.id.clone();
         self.jobs.insert(
@@ -628,6 +705,7 @@ impl Table {
                 on_cancel: entry.0,
                 held: entry.1,
                 terrain: None,
+                registration_id: self.hook_registration.as_ref().map(|owner| owner.id),
             },
         );
         self.live.push(id.clone());
@@ -648,15 +726,18 @@ impl Table {
         let event = self.prepare_job_event(record.clone());
         self.jobs.reserve(1);
         self.live.reserve(1);
+        self.physical_live.reserve(1);
         PreparedRegistration {
             map_id: id.clone(),
             live_id: id.clone(),
+            physical_id: id.clone(),
             id,
             entry: Entry {
                 record,
                 on_cancel,
                 held,
                 terrain: None,
+                registration_id: self.hook_registration.as_ref().map(|owner| owner.id),
             },
             event,
         }
@@ -700,8 +781,11 @@ impl Table {
         // The id was checked while this same table lock was held. No displaced
         // record, string copy, callback, journal I/O or allocation runs here.
         debug_assert!(!self.jobs.contains_key(&prepared.map_id));
+        let registration_id = prepared.entry.registration_id;
         self.jobs.insert(prepared.map_id, prepared.entry);
         self.live.push(prepared.live_id);
+        self.physical_live
+            .insert(prepared.physical_id, registration_id);
         self.publish_job_event(prepared.event);
         prepared.id
     }
@@ -713,6 +797,7 @@ struct Shared {
     table: Mutex<Table>,
     /// Wakes `start` when a held job is released or cancelled.
     changed: Condvar,
+    pending_registration: std::sync::atomic::AtomicUsize,
 }
 
 impl Shared {
@@ -763,6 +848,14 @@ pub struct JobRegistry {
     shared: Arc<Shared>,
 }
 
+impl std::fmt::Debug for JobRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JobRegistry")
+            .field("registry_id", &self.shared.registry_id)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for JobRegistry {
     fn default() -> Self {
         JobRegistry {
@@ -770,12 +863,11 @@ impl Default for JobRegistry {
                 registry_id: uuid::Uuid::new_v4().to_string(),
                 table: Mutex::new(Table::default()),
                 changed: Condvar::new(),
+                pending_registration: Default::default(),
             }),
         }
     }
 }
-
-type NativeJobHooks = (Option<Arc<dyn JobObserver>>, Option<Arc<dyn JobAdmission>>);
 
 impl JobRegistry {
     pub fn new() -> Self {
@@ -784,6 +876,10 @@ impl JobRegistry {
 
     /// Register a job: `queued`, or the existing job of the same
     /// idempotency key. `Err(JobRefused)` when the admission hook refuses.
+    pub(crate) fn same_registry(&self, other: &JobRegistry) -> bool {
+        Arc::ptr_eq(&self.shared, &other.shared)
+    }
+
     pub fn register(&self, spec: JobSpec) -> Result<JobTicket, SessionError> {
         self.register_in(spec, None)
     }
@@ -802,6 +898,18 @@ impl JobRegistry {
         spec: JobSpec,
         owner: Option<(&Arc<Self>, &crate::AgentRunControl)>,
     ) -> Result<JobTicket, SessionError> {
+        // Includes provisional admission and first observer delivery, even on
+        // unwind: retirement cannot mistake an entered grant for absence.
+        struct RegistrationLease<'a>(&'a std::sync::atomic::AtomicUsize);
+        impl Drop for RegistrationLease<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+            }
+        }
+        self.shared
+            .pending_registration
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        let _registration = RegistrationLease(&self.shared.pending_registration);
         if let Some(key) = &spec.request.idempotency_key
             && let Some(record) = self.journaled_key(key)
         {
@@ -809,7 +917,12 @@ impl JobRegistry {
         }
         let ticket = {
             let mut table = self.shared.lock();
-            if table.closed {
+            if table.closed
+                || table
+                    .hook_registration
+                    .as_ref()
+                    .is_some_and(|owner| owner.is_retired())
+            {
                 return Err(SessionError::JobRefused {
                     reason: "session closed".into(),
                 });
@@ -822,6 +935,24 @@ impl JobRegistry {
             {
                 return Ok(JobTicket::Existing(entry.record.clone()));
             }
+            struct OwnerLease(Option<Arc<JobHookRegistration>>);
+            impl Drop for OwnerLease {
+                fn drop(&mut self) {
+                    if let Some(owner) = &self.0 {
+                        owner
+                            .pending
+                            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                    }
+                }
+            }
+            let callback_owner = table.hook_registration.clone();
+            if let Some(owner) = &callback_owner {
+                owner
+                    .pending
+                    .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            }
+            // Move the lease out with the new handle; it spans initial delivery.
+            let owner_lease = OwnerLease(callback_owner);
             let mut identity = JobAdmissionIdentity {
                 registry_id: self.shared.registry_id.clone(),
                 job_id: JobId::new(),
@@ -852,6 +983,19 @@ impl JobRegistry {
                     }
                 },
             };
+            if table
+                .hook_registration
+                .as_ref()
+                .is_some_and(|owner| owner.is_retired())
+            {
+                drop(table);
+                if let Some((hook, spec, identity)) = abort {
+                    hook.registration_aborted(&spec, &identity);
+                }
+                return Err(SessionError::JobRefused {
+                    reason: "native registration retired".into(),
+                });
+            }
             let record = JobRecord {
                 id: identity.job_id,
                 kind: spec.kind,
@@ -866,16 +1010,15 @@ impl JobRegistry {
                 diagnostic: None,
                 recovery_directory: None,
             };
-            let id = match owner {
+            let id_string = record.id.to_string();
+            let mut prepared = Some(table.prepare_registration(record, spec.on_cancel, held));
+            let owned_job = match owner {
                 Some((registry, control)) => {
-                    let id = record.id.to_string();
-                    let prepared = table.prepare_registration(record, spec.on_cancel, held);
-                    match control
-                        .publish_owned_job(registry, &id, || table.publish_registration(prepared))
-                    {
-                        Ok(id) => id,
+                    match control.prepare_owned_job(registry, &id_string) {
+                        Ok(prepared) => Some(prepared),
                         Err(error) => {
                             drop(table);
+                            drop(prepared);
                             if let Some((hook, spec, identity)) = abort {
                                 hook.registration_aborted(&spec, &identity);
                             }
@@ -883,17 +1026,77 @@ impl JobRegistry {
                         }
                     }
                 }
-                None => table.insert(record, (spec.on_cancel, held)),
+                None => None,
             };
-            JobTicket::New(JobHandle {
-                shared: self.shared.clone(),
-                id,
-                finished: false,
-                agent_control: owner.map(|(_, control)| control.commit()),
-            })
+            let registration_owner = table.hook_registration.clone();
+            let registration_permit = registration_owner.as_ref().map(|owner| {
+                owner
+                    .publication
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+            });
+            if registration_owner
+                .as_ref()
+                .is_some_and(|owner| owner.is_retired())
+            {
+                drop(registration_permit);
+                drop(table);
+                drop(owned_job);
+                drop(prepared);
+                if let Some((hook, spec, identity)) = abort {
+                    hook.registration_aborted(&spec, &identity);
+                }
+                return Err(SessionError::JobRefused {
+                    reason: "native registration retired".into(),
+                });
+            }
+            let published = match owned_job {
+                Some(owned_job) => owned_job.publish(|| {
+                    table.publish_registration(
+                        prepared
+                            .take()
+                            .expect("prepared registration is published once"),
+                    )
+                }),
+                None => Ok(table.publish_registration(
+                    prepared
+                        .take()
+                        .expect("prepared registration is published once"),
+                )),
+            };
+            drop(registration_permit);
+            let id = match published {
+                Ok(id) => id,
+                Err(error) => {
+                    drop(table);
+                    drop(prepared);
+                    if let Some((hook, spec, identity)) = abort {
+                        hook.registration_aborted(&spec, &identity);
+                    }
+                    return Err(error);
+                }
+            };
+            (
+                JobTicket::New(JobHandle {
+                    physical: PhysicalJobLease {
+                        shared: self.shared.clone(),
+                        id: id.clone(),
+                    },
+                    shared: self.shared.clone(),
+                    id,
+                    finished: false,
+                    external_issued: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                    agent_control: owner.map(|(_, control)| control.commit()),
+                    hook_owner: registration_owner,
+                    original_journal: table.journal.clone(),
+                    original_observer: table.observer.clone(),
+                    publication_progress: Mutex::new(None),
+                }),
+                owner_lease,
+            )
         };
         self.shared.deliver();
-        Ok(ticket)
+        Ok(ticket.0)
     }
 
     /// Live jobs in registration order, then the terminal ones in the
@@ -1063,10 +1266,188 @@ impl JobRegistry {
         released
     }
 
-    /// Native hooks survive replacement of the document, not the old jobs.
+    /// Native hooks retain their private registration owner on replacement.
     pub(crate) fn host_hooks(&self) -> NativeJobHooks {
         let table = self.shared.lock();
-        (table.observer.clone(), table.admission.clone())
+        NativeJobHooks {
+            registration: table.hook_registration.clone(),
+            observer: table.observer.clone(),
+            admission: table.admission.clone(),
+        }
+    }
+
+    /// Install a prepared pair together; callback owners drop after Table.
+    /// A retired inherited owner remains an admission tombstone.
+    pub fn set_host_hooks(&self, hooks: NativeJobHooks) {
+        let displaced = {
+            let mut table = self.shared.lock();
+            let retired = hooks
+                .registration
+                .as_ref()
+                .is_some_and(|owner| owner.is_retired());
+            let observer = if table.closed || retired {
+                None
+            } else {
+                hooks.observer.clone()
+            };
+            let admission = if retired {
+                None
+            } else {
+                hooks.admission.clone()
+            };
+            (
+                std::mem::replace(&mut table.hook_registration, hooks.registration.clone()),
+                std::mem::replace(&mut table.observer, observer),
+                std::mem::replace(&mut table.admission, admission),
+            )
+        };
+        drop(displaced);
+    }
+
+    /// Compare owner identity before clearing; never clear a newer attachment.
+    /// Call off MainActor: admission may be entered while holding Table.
+    pub fn clear_host_hooks(&self, owner: &JobHookRegistration) {
+        let displaced = {
+            let mut table = self.shared.lock();
+            if !table
+                .hook_registration
+                .as_ref()
+                .is_some_and(|current| current.id == owner.id)
+            {
+                return;
+            }
+            // Retain the retired tombstone; late registration still refuses.
+            (table.observer.take(), table.admission.take())
+        };
+        drop(displaced);
+    }
+
+    /// Late replacement must not keep callbacks from a retired inherited pair.
+    pub fn clear_retired_host_hooks(&self) {
+        let displaced = {
+            let mut table = self.shared.lock();
+            if !table
+                .hook_registration
+                .as_ref()
+                .is_some_and(|owner| owner.is_retired())
+            {
+                return;
+            }
+            (table.observer.take(), table.admission.take())
+        };
+        drop(displaced);
+    }
+
+    pub fn retirement_snapshot(&self) -> JobRetirementSnapshot {
+        self.retirement_snapshot_in(None)
+    }
+    pub fn retirement_snapshot_for(&self, owner: &JobHookRegistration) -> JobRetirementSnapshot {
+        self.retirement_snapshot_in(Some(owner))
+    }
+    pub fn admission_snapshot_for(&self, owner: &JobHookRegistration) -> JobAdmissionSnapshot {
+        let table = self.shared.lock();
+        let jobs = table
+            .live_records()
+            .into_iter()
+            .chain(table.terminal_records())
+            .filter(|job| {
+                table
+                    .jobs
+                    .get(&job.id)
+                    .is_some_and(|entry| entry.registration_id == Some(owner.id))
+            })
+            .map(|job| {
+                let held = table
+                    .jobs
+                    .get(&job.id)
+                    .is_some_and(|entry| entry.held && entry.record.state == JobState::Queued);
+                JobAdmissionEntry { job, held }
+            })
+            .collect();
+        JobAdmissionSnapshot {
+            registry_id: self.shared.registry_id.clone(),
+            sequence: table.sequence,
+            jobs,
+            closed: table.closed,
+        }
+    }
+    pub fn owns_job(&self, owner: &JobHookRegistration, id: &str) -> bool {
+        self.shared
+            .lock()
+            .jobs
+            .get(&JobId(id.into()))
+            .is_some_and(|entry| entry.registration_id == Some(owner.id))
+    }
+    fn retirement_snapshot_in(&self, owner: Option<&JobHookRegistration>) -> JobRetirementSnapshot {
+        let table = self.shared.lock();
+        let jobs = table
+            .live_records()
+            .into_iter()
+            .chain(table.terminal_records())
+            .filter(|job| {
+                owner.is_none_or(|owner| {
+                    table
+                        .jobs
+                        .get(&job.id)
+                        .is_some_and(|entry| entry.registration_id == Some(owner.id))
+                })
+            })
+            .map(|job| {
+                let held = table
+                    .jobs
+                    .get(&job.id)
+                    .is_some_and(|entry| entry.held && entry.record.state == JobState::Queued);
+                JobAdmissionEntry { job, held }
+            })
+            .collect();
+        let mut physical_live_job_ids: Vec<_> = table
+            .physical_live
+            .iter()
+            .filter(|(_, registration)| owner.is_none_or(|owner| **registration == Some(owner.id)))
+            .map(|(id, _)| id.to_string())
+            .collect();
+        physical_live_job_ids.sort();
+        JobRetirementSnapshot {
+            registry_id: self.shared.registry_id.clone(),
+            jobs,
+            sequence: table.sequence,
+            physical_live_job_ids,
+            settled: owner.map_or_else(
+                || {
+                    self.shared
+                        .pending_registration
+                        .load(std::sync::atomic::Ordering::Acquire)
+                },
+                |owner| owner.pending.load(std::sync::atomic::Ordering::Acquire),
+            ) == 0,
+        }
+    }
+
+    pub(crate) fn require_quiescent_except(
+        &self,
+        owned_checkpoint: Option<&str>,
+    ) -> Result<(), SessionError> {
+        let table = self.shared.lock();
+        if table
+            .live
+            .iter()
+            .any(|id| Some(id.as_str()) != owned_checkpoint)
+            || table
+                .physical_live
+                .keys()
+                .any(|id| Some(id.as_str()) != owned_checkpoint)
+            || self
+                .shared
+                .pending_registration
+                .load(std::sync::atomic::Ordering::Acquire)
+                != 0
+        {
+            return Err(SessionError::JobRefused {
+                reason: "document replacement needs other jobs to finish before initial output"
+                    .into(),
+            });
+        }
+        Ok(())
     }
 
     /// Replacement may retire this registry only when no work remains live.
@@ -1074,7 +1455,14 @@ impl JobRegistry {
     /// prepared earlier cannot register after the check and escape accounting.
     pub(crate) fn retire_if_quiescent(&self) -> Result<(), SessionError> {
         let mut table = self.shared.lock();
-        if !table.live.is_empty() {
+        if !table.live.is_empty()
+            || !table.physical_live.is_empty()
+            || self
+                .shared
+                .pending_registration
+                .load(std::sync::atomic::Ordering::Acquire)
+                != 0
+        {
             return Err(SessionError::JobRefused {
                 reason:
                     "document replacement needs all queued, running and cancelling jobs to finish"
@@ -1091,17 +1479,31 @@ impl JobRegistry {
         self.shared.lock().closed = false;
     }
 
-    /// `None` stops the events. A closed registry keeps none.
+    /// Legacy native setters supersede a scoped registration.
     pub fn set_observer(&self, observer: Option<Arc<dyn JobObserver>>) {
-        let mut table = self.shared.lock();
-        if !table.closed {
-            table.observer = observer;
+        let displaced = {
+            let mut table = self.shared.lock();
+            let owner = table.hook_registration.take();
+            let observer = if table.closed { None } else { observer };
+            (owner, std::mem::replace(&mut table.observer, observer))
+        };
+        if let Some(owner) = &displaced.0 {
+            owner.retire();
         }
+        drop(displaced);
     }
-
-    /// `None` admits every job.
     pub fn set_admission(&self, admission: Option<Arc<dyn JobAdmission>>) {
-        self.shared.lock().admission = admission;
+        let displaced = {
+            let mut table = self.shared.lock();
+            (
+                table.hook_registration.take(),
+                std::mem::replace(&mut table.admission, admission),
+            )
+        };
+        if let Some(owner) = &displaced.0 {
+            owner.retire();
+        }
+        drop(displaced);
     }
 
     /// The session is closing or being replaced: every job it still knows
@@ -1111,7 +1513,7 @@ impl JobRegistry {
     /// write nothing, are `cancelled`. The work itself is not stopped: an
     /// export already published from a session outlives it, as before.
     pub(crate) fn close(&self) {
-        {
+        let displaced = {
             let mut table = self.shared.lock();
             for id in table.live.clone() {
                 let Some(entry) = table.jobs.get_mut(&id) else {
@@ -1133,14 +1535,18 @@ impl JobRegistry {
             // go to; after them this registry, unreachable from the engine
             // once its session is replaced, emits nothing more.
             table.closed = true;
-            table.observer = None;
+            let observer = table.observer.take();
             // The outbox keeps the journal (and its file lock) until the
             // close events above are written; retired journals too, the
             // events above having gone to the one each job started in.
-            table.journal = None;
-            table.retired.clear();
-            table.admission = None;
-        }
+            (
+                observer,
+                table.journal.take(),
+                std::mem::take(&mut table.retired),
+                table.admission.take(),
+            )
+        };
+        drop(displaced);
         self.shared.changed.notify_all();
         self.shared.deliver();
     }
@@ -1261,6 +1667,8 @@ impl JobRegistry {
                         };
                         mirror(&mut record, status);
                         let id = record.id.clone();
+                        let registration_id =
+                            table.hook_registration.as_ref().map(|owner| owner.id);
                         table.jobs.insert(
                             id.clone(),
                             Entry {
@@ -1268,6 +1676,7 @@ impl JobRegistry {
                                 on_cancel: None,
                                 held: false,
                                 terrain: Some(key.clone()),
+                                registration_id,
                             },
                         );
                         table.live.push(id.clone());
@@ -1479,11 +1888,44 @@ pub const HELD_CANCEL_POLL: std::time::Duration = std::time::Duration::from_mill
 /// A job, as its runner holds it: reports progress and the outcome. One
 /// per job; dropped before [`finish`](Self::finish) it records `cancelled`
 /// when cancel was requested, else `failed`.
+struct PhysicalJobLease {
+    shared: Arc<Shared>,
+    id: JobId,
+}
+impl Drop for PhysicalJobLease {
+    fn drop(&mut self) {
+        let mut table = self.shared.lock();
+        table.physical_live.remove(&self.id);
+        let retained = table
+            .physically_retained_terminal
+            .iter()
+            .any(|(_, id)| id == &self.id);
+        let displaced = if retained {
+            table
+                .physically_retained_terminal
+                .retain(|(_, id)| id != &self.id);
+            table.jobs.remove(&self.id)
+        } else {
+            None
+        };
+        drop(table);
+        drop(displaced);
+    }
+}
+
 pub struct JobHandle {
     shared: Arc<Shared>,
     id: JobId,
     finished: bool,
+    external_issued: Arc<std::sync::atomic::AtomicBool>,
     agent_control: Option<carto_core::command::CommitControl>,
+    hook_owner: Option<Arc<JobHookRegistration>>,
+    original_journal: Option<Arc<JobJournal>>,
+    original_observer: Option<Arc<dyn JobObserver>>,
+    publication_progress: Mutex<Option<JobProgress>>,
+    // Drop last, after callback/journal owners; also runs during unwinding.
+    #[allow(dead_code)]
+    physical: PhysicalJobLease,
 }
 
 impl std::fmt::Debug for JobHandle {
@@ -1495,6 +1937,14 @@ impl std::fmt::Debug for JobHandle {
 impl JobHandle {
     pub fn id(&self) -> &JobId {
         &self.id
+    }
+    pub(crate) fn belongs_to(&self, registry: &JobRegistry) -> bool {
+        Arc::ptr_eq(&self.shared, &registry.shared)
+    }
+    pub(crate) fn owned_by_agent(&self, control: &crate::AgentRunControl) -> bool {
+        self.agent_control
+            .as_ref()
+            .is_some_and(|owner| owner.same_control(&control.commit()))
     }
 
     /// Queued → running. Blocks while the admission hook holds the job;
@@ -1518,9 +1968,13 @@ impl JobHandle {
     fn start_held(&self, cancelled: Option<&dyn Fn() -> bool>) -> Result<(), SessionError> {
         loop {
             if self
-                .agent_control
+                .hook_owner
                 .as_ref()
-                .is_some_and(|control| control.is_stopped())
+                .is_some_and(|owner| owner.is_retired())
+                || self
+                    .agent_control
+                    .as_ref()
+                    .is_some_and(|control| control.is_stopped())
             {
                 let _ = JobRegistry {
                     shared: self.shared.clone(),
@@ -1535,7 +1989,7 @@ impl JobHandle {
             match entry.record.state {
                 JobState::Queued if entry.held => match cancelled {
                     None => {
-                        if self.agent_control.is_some() {
+                        if self.agent_control.is_some() || self.hook_owner.is_some() {
                             drop(
                                 self.shared
                                     .changed
@@ -1584,6 +2038,26 @@ impl JobHandle {
                     let mut running = entry.record.clone();
                     running.state = JobState::Running;
                     let event = table.prepare_job_event(running);
+                    let registration_permit = self.hook_owner.as_ref().map(|owner| {
+                        owner
+                            .publication
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                    });
+                    if self
+                        .hook_owner
+                        .as_ref()
+                        .is_some_and(|owner| owner.is_retired())
+                    {
+                        drop(registration_permit);
+                        drop(table);
+                        drop(event);
+                        let _ = JobRegistry {
+                            shared: self.shared.clone(),
+                        }
+                        .cancel(&self.id.0);
+                        return Err(SessionError::Cancelled);
+                    }
                     let mut permit = match self
                         .agent_control
                         .as_ref()
@@ -1592,6 +2066,7 @@ impl JobHandle {
                     {
                         Ok(permit) => permit,
                         Err(_) => {
+                            drop(registration_permit);
                             drop(table);
                             let _ = JobRegistry {
                                 shared: self.shared.clone(),
@@ -1608,6 +2083,7 @@ impl JobHandle {
                         permit.published();
                     }
                     drop(permit);
+                    drop(registration_permit);
                     break;
                 }
                 JobState::Running | JobState::Cancelling => return Ok(()),
@@ -1662,6 +2138,72 @@ impl JobHandle {
         go_on
     }
 
+    pub(crate) fn external_issued_flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        self.external_issued.clone()
+    }
+    pub(crate) fn record_native_prepared(
+        &self,
+        outputs: Vec<JobOutput>,
+        binding: serde_json::Value,
+    ) {
+        self.shared.lock().advance(&self.id, |record| {
+            record.outputs = outputs;
+            record.result = Some(serde_json::json!({"native_binding":binding}));
+            record.progress = Some(JobProgress {
+                stage: "native-save-prepared".into(),
+                done: 0,
+                total: None,
+            });
+        });
+        self.shared.deliver();
+    }
+
+    pub(crate) fn record_native_callback(
+        &self,
+        binding: serde_json::Value,
+        result: Option<serde_json::Value>,
+    ) {
+        self.end(|record| {
+            record.result =
+                Some(serde_json::json!({"native_binding":binding,"native_callback":result}));
+        });
+    }
+
+    /// Bounded in-memory issuance mark. The owner sets this under its commit
+    /// permit, then records the evidence outside that permit before any I/O.
+    pub(crate) fn mark_external_issued(&self) {
+        self.external_issued
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Journal/observer work is deliberately outside cancellation admission.
+    pub(crate) fn record_external_issued(
+        &self,
+        outputs: Vec<JobOutput>,
+        recovery_directory: Option<PathBuf>,
+    ) {
+        let mut table = self.shared.lock();
+        let previous = table
+            .jobs
+            .get(&self.id)
+            .and_then(|entry| entry.record.progress.clone());
+        *self
+            .publication_progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = previous;
+        table.advance(&self.id, |record| {
+            record.progress = Some(JobProgress {
+                stage: "external-effect-issued".into(),
+                done: 0,
+                total: None,
+            });
+            record.outputs = outputs;
+            record.recovery_directory = recovery_directory;
+        });
+        drop(table);
+        self.shared.deliver();
+    }
+
     /// End the job with `result`, which is returned. `Ok` → completed with
     /// `outputs` and `value`; a cancellation error (`Err(Cancelled)` or a
     /// cancelled terrain read) → cancelled, with no diagnostic; any other
@@ -1690,11 +2232,26 @@ impl JobHandle {
             }
             Err(error) => (JobState::Failed, Some(error.to_string())),
         };
+        let recovery_directory = match &result {
+            Err(SessionError::PrivatePreparation {
+                recovery_directory, ..
+            }) => Some(recovery_directory.clone()),
+            _ => None,
+        };
+        let prior_progress = self
+            .publication_progress
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         self.end(|r| {
             r.state = state;
+            if state == JobState::Completed && prior_progress.is_some() {
+                r.progress = prior_progress;
+            }
             r.diagnostic = diagnostic;
             r.outputs = outputs;
             r.result = value;
+            r.recovery_directory = recovery_directory;
         });
         result
     }
@@ -1716,24 +2273,58 @@ impl JobHandle {
     }
 
     fn end(&self, change: impl FnOnce(&mut JobRecord)) {
-        self.shared.lock().advance(&self.id, change);
+        let mut table = self.shared.lock();
+        let reconcile_issued = table.closed
+            && self
+                .external_issued
+                .load(std::sync::atomic::Ordering::Acquire)
+            && table.physical_live.contains_key(&self.id)
+            && table
+                .jobs
+                .get(&self.id)
+                .is_some_and(|entry| entry.record.state == JobState::UnknownEffect);
+        if reconcile_issued {
+            if let Some(entry) = table.jobs.get_mut(&self.id) {
+                change(&mut entry.record);
+            }
+            table.sequence += 1;
+            if let Some(entry) = table.jobs.get(&self.id) {
+                let event = JobEvent {
+                    sequence: table.sequence,
+                    job: entry.record.clone(),
+                };
+                if let Some(observer) = &self.original_observer {
+                    table.outbox.push_back((observer.clone(), event.clone()));
+                }
+                if let Some(journal) = &self.original_journal {
+                    table
+                        .outbox
+                        .push_back((journal.clone() as Arc<dyn JobObserver>, event));
+                }
+            }
+        } else {
+            table.advance(&self.id, change);
+        }
+        drop(table);
         self.shared.deliver();
     }
 }
 
 impl Drop for JobHandle {
     fn drop(&mut self) {
-        if self.finished {
-            return;
-        }
-        self.end(|r| {
-            if r.cancel_requested {
+        if !self.finished {
+            self.end(|r| {
+            if self.external_issued.load(std::sync::atomic::Ordering::Acquire) {
+                r.state = JobState::UnknownEffect;
+                r.diagnostic = Some("issued external effect ended without a verified completion; inspect outputs/recovery before retrying with a new key".into());
+            } else if r.cancel_requested {
                 r.state = JobState::Cancelled;
             } else {
                 r.state = JobState::Failed;
                 r.diagnostic = Some("job handle dropped before completion".into());
             }
-        });
+            });
+        }
     }
 }
 

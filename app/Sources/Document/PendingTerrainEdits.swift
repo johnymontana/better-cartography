@@ -55,10 +55,10 @@ final class PendingTerrainEdits {
               }) else { throw PendingTerrainEditError.changedDuringFlush }
     }
 
-    func cancelAll() {
+    func cancelAll(discardNative: Bool = true) {
         let edits = entries.compactMap(\.edit)
         entries.removeAll()
-        for edit in edits { edit.cancel() }
+        for edit in edits { edit.cancel(discardNative: discardNative) }
     }
 }
 
@@ -121,10 +121,10 @@ final class PendingTerrainEdit {
         revision &+= 1
     }
 
-    func cancel() {
+    func cancel(discardNative: Bool = true) {
         let action = discard
         clear()
-        action?()
+        if discardNative { action?() }
     }
 
     fileprivate func prepare() -> Prepared? {

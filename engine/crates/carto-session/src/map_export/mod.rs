@@ -14,6 +14,7 @@ pub use context::{
 };
 pub use control::MapExportControl;
 pub use layout::ExportLayout;
+pub(crate) use publication::StagedExport;
 pub use publication::{ExportCommitState, ExportPublication};
 pub use raster::MapExportResult;
 #[cfg(test)]

@@ -732,7 +732,10 @@ impl Session {
     /// document. Selected ids whose layer no longer exists are kept as
     /// stale references, and a new selection of a kind supersedes that
     /// kind's stale ones. Commits nothing.
-    pub fn set_host_context(&mut self, context: HostContext) -> Result<(), SessionError> {
+    pub(crate) fn prepare_host_context(
+        &self,
+        context: HostContext,
+    ) -> Result<ContextState, SessionError> {
         let document = self.document_id().to_string();
         if context.document_id != document {
             return Err(SessionError::Other(format!(
@@ -754,6 +757,10 @@ impl Session {
         state.host = Some(context);
         let revision = self.project.revision;
         prepared.mark_removed(&self.project, revision);
+        Ok(prepared)
+    }
+    pub fn set_host_context(&mut self, context: HostContext) -> Result<(), SessionError> {
+        let prepared = self.prepare_host_context(context)?;
         let displaced =
             self.publish_agent_state(|session| std::mem::replace(&mut session.context, prepared))?;
         drop(displaced);

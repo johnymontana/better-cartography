@@ -123,6 +123,15 @@ pub const MAX_OPERATION_ID_CHARS: usize = 128;
 /// The most steps in one change-set.
 pub const MAX_STEPS: usize = 64;
 
+/// History/compensation restores document model and its working data. Issued
+/// filesystem effects are separate jobs/checkpoints and are never undone by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ChangeSetRollbackScope {
+    #[default]
+    DocumentOnly,
+}
+
 /// A change-set to prepare: the agent's edit as a bounded group of steps.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -316,6 +325,10 @@ pub struct StepRecord {
 /// A change-set: what was prepared and what happened to it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ChangeSetRecord {
+    #[serde(default)]
+    pub rollback_scope: ChangeSetRollbackScope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_directory: Option<std::path::PathBuf>,
     pub operation_id: String,
     pub label: String,
     pub document_id: String,
@@ -1366,12 +1379,23 @@ impl ChangeSetLedger {
     /// reverted, integrity error) follows it and can still be reverted; a
     /// prepared one stays prepared against `old` and is
     /// `document_replaced` at commit.
-    pub(crate) fn document_forked(&mut self, old: &str, new: &str) {
-        for entry in &mut self.entries {
-            if entry.record.state.applied() && entry.record.document_id == old {
-                entry.record.document_id = new.to_string();
-            }
+    pub(crate) fn prepare_document_fork(&self, old: &str, new: &str) -> Vec<(usize, String)> {
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.record.state.applied() && entry.record.document_id == old)
+            .map(|(index, _)| (index, new.to_string()))
+            .collect()
+    }
+    /// The returned vector owns displaced strings for Drop outside admission.
+    pub(crate) fn publish_document_fork(
+        &mut self,
+        mut prepared: Vec<(usize, String)>,
+    ) -> Vec<(usize, String)> {
+        for (index, document) in &mut prepared {
+            std::mem::swap(&mut self.entries[*index].record.document_id, document);
         }
+        prepared
     }
 
     fn index(&self, operation_id: &str) -> Option<usize> {
@@ -1651,6 +1675,8 @@ impl Session {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let record = ChangeSetRecord {
+            rollback_scope: ChangeSetRollbackScope::DocumentOnly,
+            recovery_directory: None,
             operation_id: spec.operation_id.clone(),
             label,
             document_id: self.document_id().to_string(),
@@ -1719,10 +1745,21 @@ impl Session {
         // Prepared again: the values are the ones prepared against, and a
         // lock taken since is refused as the direct call refuses it.
         let steps = self.changesets.entries[index].record.steps.clone();
+        let prepared_data = if steps.iter().any(|step| step.operation == "data.join.apply") {
+            Some(self.prepare_data_publication()?)
+        } else {
+            None
+        };
         let mut commands = Vec::new();
         let mut moved = Vec::new();
         for (i, step) in steps.iter().enumerate() {
-            let prepared = self.prepare_step(&step.operation, &step.arguments)?;
+            let prepared = if let Some(data) = &prepared_data {
+                self.with_preparing_data(data.link.clone(), |session| {
+                    session.prepare_step(&step.operation, &step.arguments)
+                })?
+            } else {
+                self.prepare_step(&step.operation, &step.arguments)?
+            };
             // A step that would now write another value than the one its
             // record names (a join whose columns would get other names)
             // is a conflict: its revert could not take back what it wrote.
@@ -1768,14 +1805,29 @@ impl Session {
                     SessionError::Other("a prepared column-set has no column name".into())
                 })?;
                 let (table, column, _) = self.editable_column(id, name)?;
-                Some(ColumnSnapshot::capture(self.data_link()?, &table, &column)?)
+                let link = prepared_data
+                    .as_ref()
+                    .map(|data| data.link.clone())
+                    .unwrap_or(self.data_link()?);
+                Some(ColumnSnapshot::capture(link, &table, &column)?)
             } else {
                 None
             };
             column_snapshots.push(snapshot);
         }
         let snapshots = self.join_snapshots();
-        let result = self.run_change_set(label, operation_id.to_string(), commands);
+        let private_directory = prepared_data
+            .as_ref()
+            .map(|data| data.directory_path.clone());
+        let mut result = if let Some(data) = prepared_data {
+            self.commit_prepared_data(data, label, Some(operation_id.to_string()), commands)
+                .map_err(|error| match error {
+                    SessionError::Command(error) => error,
+                    other => CommandError::Other(other.to_string()),
+                })
+        } else {
+            self.run_change_set(label, operation_id.to_string(), commands)
+        };
         if terrain && self.revision() != then {
             self.invalidate_terrain_edits();
         }
@@ -1787,9 +1839,17 @@ impl Session {
                 .iter_mut()
                 .for_each(|snapshot| *snapshot = None);
         }
+        let retained_private = private_directory.filter(|path| result.is_err() && path.exists());
+        if let (Some(path), Err(error)) = (&retained_private, &result) {
+            result = Err(CommandError::Other(format!(
+                "{error}; private candidate remains at {} for recovery",
+                path.display()
+            )));
+        }
         let after = self.values_after(index);
         let now = self.revision();
         let entry = &mut self.changesets.entries[index];
+        entry.record.recovery_directory = retained_private;
         entry.snapshots = column_snapshots;
         let record = &mut entry.record;
         for ((step, value), snapshot) in record.steps.iter_mut().zip(after).zip(&entry.snapshots) {
@@ -3389,6 +3449,8 @@ mod tests {
             record: ChangeSetRecord {
                 operation_id,
                 label: "Prepared ledger entry".into(),
+                rollback_scope: ChangeSetRollbackScope::DocumentOnly,
+                recovery_directory: None,
                 document_id: "document".into(),
                 prepared_revision: 0,
                 state,

@@ -62,7 +62,13 @@ fn keyed(key: &str) -> JobRequest {
 fn two_sessions(dir: &Path, root: &Path) -> (Session, Session) {
     let mut a = square_session(dir);
     let package = dir.join("journal.bcarto");
-    a.save_package(&package).unwrap();
+    // Create the saved fixture through the immutable trusted writer. Its
+    // preparation is outside the journal/export behavior under test.
+    let contents = a
+        .complete_package_write(a.snapshot_package_write().unwrap().prepare().unwrap())
+        .unwrap();
+    contents.write_atomic_new(&package).unwrap();
+    assert!(a.record_package_write(&contents, package.clone()));
     a.set_job_journal_directory(Some(root.to_path_buf()));
     let mut b = Session::open_package(&package).unwrap();
     assert_eq!(a.document_id(), b.document_id());
@@ -779,9 +785,16 @@ fn closing_a_session_ends_retired_journal_jobs_too() {
         seen[0].diagnostic.as_deref(),
         Some("the session closed before the job finished")
     );
-    assert!(writer_gone(&File::open(&old_files[0]).unwrap()));
+    assert!(
+        !writer_gone(&File::open(&old_files[0]).unwrap()),
+        "actual worker ownership retains its original journal after logical close"
+    );
     held.release.send(()).unwrap();
     let _ = held.finished.recv_timeout(WAIT).expect("the export ends");
+    assert!(
+        writer_gone(&File::open(&old_files[0]).unwrap()),
+        "the actual handle has now released its original journal"
+    );
 }
 
 #[test]

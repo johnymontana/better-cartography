@@ -11,6 +11,26 @@ pub struct AgentRunControl {
     control: carto_session::AgentRunControl,
 }
 
+#[derive(uniffi::Object)]
+pub struct DocumentLifecycleControl {
+    control: carto_session::AgentDocumentControl,
+}
+#[uniffi::export]
+impl DocumentLifecycleControl {
+    pub fn document_id(&self) -> String {
+        self.control.document_id().to_string()
+    }
+    pub fn incarnation_id(&self) -> String {
+        self.control.incarnation_id().to_string()
+    }
+    pub fn is_closed(&self) -> bool {
+        self.control.is_closed()
+    }
+    pub fn invalidate(&self) {
+        self.control.invalidate();
+    }
+}
+
 #[derive(uniffi::Enum)]
 pub enum NativeEffectAdmission {
     Issued,
@@ -21,6 +41,12 @@ pub enum NativeEffectAdmission {
     AlreadyIssued,
 }
 
+#[derive(uniffi::Enum)]
+pub enum NativeSaveEffectPreparation {
+    Prepared { proof: Arc<NativeEffectProof> },
+    Existing { outcome_json: String },
+}
+
 #[derive(uniffi::Object)]
 pub struct NativeEffectProof {
     pub(crate) proof: carto_session::AgentNativeEffectProof,
@@ -28,10 +54,29 @@ pub struct NativeEffectProof {
 
 #[uniffi::export]
 impl NativeEffectProof {
+    pub fn close_document(&self, control: Arc<DocumentLifecycleControl>) -> NativeEffectAdmission {
+        self.proof.close_document(&control.control).into()
+    }
+    /// Actual NSDocument callback evidence; invoke only off MainActor.
+    pub fn finish_native_save(
+        &self,
+        result_json: Option<String>,
+        diagnostic: Option<String>,
+    ) -> String {
+        let result = result_json.and_then(|text| serde_json::from_str(&text).ok());
+        self.proof.finish_native_save(result, diagnostic).to_json()
+    }
+
     /// No document engine lock: safe for the last native action admission on
     /// MainActor. Issued callbacks report actual completion after this returns.
     pub fn claim(&self) -> NativeEffectAdmission {
-        match self.proof.claim() {
+        self.proof.claim().into()
+    }
+}
+
+impl From<carto_session::NativeEffectAdmission> for NativeEffectAdmission {
+    fn from(value: carto_session::NativeEffectAdmission) -> Self {
+        match value {
             carto_session::NativeEffectAdmission::Issued => NativeEffectAdmission::Issued,
             carto_session::NativeEffectAdmission::Stopped => NativeEffectAdmission::Stopped,
             carto_session::NativeEffectAdmission::Replaced => NativeEffectAdmission::Replaced,
@@ -50,6 +95,10 @@ impl NativeEffectProof {
 
 #[uniffi::export]
 impl AgentRunControl {
+    /// Actual host close for the captured incarnation. Never Engine.session.
+    pub fn invalidate_document(&self) {
+        self.control.invalidate_document();
+    }
     /// Immediate commit revocation; never acquires the document engine lock.
     pub fn stop(&self) -> bool {
         self.control.stop()
@@ -102,6 +151,20 @@ impl Engine {
         serde_json::to_string(&receipt).map_err(|error| EngineError::Failed(error.to_string()))
     }
 
+    /// Cached current lifecycle token; no Engine.session acquisition on Close.
+    pub fn document_lifecycle_control(&self) -> Arc<DocumentLifecycleControl> {
+        let control = self
+            .native_document
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        Arc::new(DocumentLifecycleControl { control })
+    }
+    /// Off MainActor only. An old queued close cannot touch a replacement epoch.
+    pub fn close_agent_document_resources(&self, control: Arc<DocumentLifecycleControl>) -> bool {
+        self.with_infallible(|session| session.close_agent_document_resources(&control.control))
+    }
+
     pub fn prepare_native_host_request_controlled(
         &self,
         control: Arc<AgentRunControl>,
@@ -134,6 +197,71 @@ impl Engine {
             .map_err(|outcome| EngineError::Failed(outcome.to_json()))?;
         Ok(Arc::new(NativeEffectProof { proof }))
     }
+    pub fn prepare_native_save_effect(
+        &self,
+        control: Arc<AgentRunControl>,
+        request_json: String,
+        effect_key: String,
+        destination: String,
+    ) -> Result<NativeSaveEffectPreparation, EngineError> {
+        let request = match InvokeRequest::from_request_json(&request_json) {
+            Ok(request) => request,
+            Err(outcome) => {
+                return Ok(NativeSaveEffectPreparation::Existing {
+                    outcome_json: outcome.to_json(),
+                });
+            }
+        };
+        self.with(|session| {
+            Ok(
+                match session.prepare_native_save_effect(
+                    &control.control,
+                    request,
+                    &effect_key,
+                    std::path::Path::new(&destination),
+                ) {
+                    carto_session::NativeSaveEffectPreparation::Prepared(proof) => {
+                        NativeSaveEffectPreparation::Prepared {
+                            proof: Arc::new(NativeEffectProof { proof }),
+                        }
+                    }
+                    carto_session::NativeSaveEffectPreparation::Existing(outcome) => {
+                        NativeSaveEffectPreparation::Existing {
+                            outcome_json: outcome.to_json(),
+                        }
+                    }
+                },
+            )
+        })
+    }
+
+    pub fn apply_native_document_effect(
+        &self,
+        proof: Arc<NativeEffectProof>,
+        path: Option<String>,
+    ) -> Result<String, EngineError> {
+        self.with(|session| {
+            let previous = session.change_origin();
+            session.set_change_origin(carto_session::ChangeOrigin::Agent);
+            let outcome = session.apply_native_document_effect(&proof.proof, path.as_deref());
+            session.set_change_origin(previous);
+            Ok(outcome.to_json())
+        })
+    }
+    pub fn set_native_host_context_for_effect(
+        &self,
+        proof: Arc<NativeEffectProof>,
+        json: String,
+    ) -> Result<String, EngineError> {
+        let context =
+            serde_json::from_str(&json).map_err(|error| EngineError::Failed(error.to_string()))?;
+        self.with(|session| {
+            Ok(session
+                .set_native_host_context_for_effect(&proof.proof, context)
+                .to_json())
+        })
+    }
+
     pub fn revoke_agent_approval(
         &self,
         control: Arc<AgentRunControl>,
@@ -499,6 +627,74 @@ mod tests {
             engine
                 .authorize_agent_user_constraint_request(current, constraint.to_string(), 8)
                 .is_err()
+        );
+    }
+    #[test]
+    fn cached_close_token_acknowledges_while_session_is_entered_and_old_cleanup_cannot_retarget() {
+        let engine = Engine::new();
+        let original = engine.document_id();
+        let json = engine.project_json().unwrap();
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let worker = {
+            let engine = engine.clone();
+            let gate = gate.clone();
+            std::thread::spawn(move || {
+                engine.with(|session| {
+                    gate.wait();
+                    gate.wait();
+                    session.load_project_json(&json)
+                })
+            })
+        };
+        gate.wait();
+        let (ack, received) = std::sync::mpsc::channel();
+        let closer = {
+            let engine = engine.clone();
+            std::thread::spawn(move || {
+                let token = engine.document_lifecycle_control();
+                token.invalidate();
+                ack.send(token).unwrap();
+            })
+        };
+        let acknowledged = received.recv_timeout(std::time::Duration::from_secs(2));
+        // Always release entered work, even in a negative control that wrongly
+        // makes the cached accessor wait on Engine.session.
+        gate.wait();
+        let late_replacement = worker.join().unwrap();
+        closer.join().unwrap();
+        let old = acknowledged
+            .expect("Close token capture/revocation cannot wait for entered engine work");
+        assert!(
+            late_replacement.is_err(),
+            "entered legacy read cannot publish after close wins"
+        );
+        assert_eq!(engine.document_id(), original);
+        assert!(engine.close_agent_document_resources(old));
+        let engine = Engine::new();
+        let json = engine.project_json().unwrap();
+        let original = engine.document_id();
+        let old = engine.document_lifecycle_control();
+        engine.load_project_json(json).unwrap();
+        old.invalidate();
+        assert!(!engine.close_agent_document_resources(old.clone()));
+        let current = engine.document_lifecycle_control();
+        assert!(!old.control.same_document(&current.control));
+        let error = engine
+            .begin_terrain_edit(uuid::Uuid::new_v4().to_string())
+            .err()
+            .unwrap();
+        assert!(!error.to_string().contains("cancelled"));
+        let run = engine.begin_agent_run(original).unwrap();
+        assert!(!run.is_stopped());
+        current.invalidate();
+        assert!(engine.close_agent_document_resources(current));
+        assert!(
+            engine
+                .begin_terrain_edit(uuid::Uuid::new_v4().to_string())
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("cancelled")
         );
     }
 }

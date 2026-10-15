@@ -194,10 +194,10 @@ impl Engine {
     /// Kept when a new project is opened in this engine, like
     /// `set_change_observer`.
     pub fn set_job_observer(&self, observer: Option<Arc<dyn JobObserver>>) {
-        if let Ok(mut current) = self.job_observer.lock() {
-            current.clone_from(&observer);
-        }
-        self.with_infallible(|s| s.set_job_observer(relay(observer)));
+        self.with_infallible(|s| {
+            self.jobs.supersede_registration();
+            s.set_job_observer(relay(observer));
+        });
     }
 }
 
@@ -209,28 +209,347 @@ impl Engine {
     }
 }
 
-/// The engine's current session registry, shared with the export job
-/// objects so they resolve it when they run, not when they were prepared.
+/// Current registry and the active native hook registration. This mirror is
+/// only changed at Session's common replacement boundary; close never waits on
+/// that lock or retargets a captured registration.
 #[derive(Clone)]
-pub(crate) struct CurrentRegistry(Arc<std::sync::Mutex<Arc<core::JobRegistry>>>);
-
+pub(crate) struct CurrentRegistry(Arc<std::sync::Mutex<RegistryMirror>>);
+struct RegistryMirror {
+    current: Arc<core::JobRegistry>,
+    registration: Option<Arc<RegistrationState>>,
+}
+#[derive(Clone)]
+struct RegisteredRegistry {
+    registry: Arc<core::JobRegistry>,
+    lifecycle: core::AgentDocumentControl,
+}
+struct RegistrationState {
+    owner: Arc<core::JobHookRegistration>,
+    registries: std::sync::Mutex<Vec<RegisteredRegistry>>,
+    session: std::sync::Weak<std::sync::Mutex<core::Session>>,
+}
+impl RegistrationState {
+    fn registries(&self) -> Vec<RegisteredRegistry> {
+        self.registries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+    /// Probe outside the mirror/owner gates, then move proven quiescent old
+    /// registry owners out for Drop after the metadata mutex. Current survives.
+    fn prune_quiescent(&self) {
+        let captured = self.registries();
+        let obsolete: Vec<_> = captured
+            .iter()
+            .take(captured.len().saturating_sub(1))
+            .filter(|item| {
+                let snapshot = item.registry.retirement_snapshot_for(&self.owner);
+                snapshot.settled && snapshot.physical_live_job_ids.is_empty()
+            })
+            .map(|item| item.registry.clone())
+            .collect();
+        let mut displaced = Vec::with_capacity(obsolete.len());
+        {
+            let mut retained = self
+                .registries
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut index = 0;
+            while index + 1 < retained.len() {
+                if obsolete
+                    .iter()
+                    .any(|registry| Arc::ptr_eq(registry, &retained[index].registry))
+                {
+                    displaced.push(retained.remove(index));
+                } else {
+                    index += 1;
+                }
+            }
+        }
+        drop(displaced);
+    }
+    fn current(&self) -> Arc<core::JobRegistry> {
+        self.registries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .last()
+            .expect("registration retains its initial registry")
+            .registry
+            .clone()
+    }
+}
 impl CurrentRegistry {
     pub(crate) fn new(jobs: Arc<core::JobRegistry>) -> Self {
-        CurrentRegistry(Arc::new(std::sync::Mutex::new(jobs)))
+        Self(Arc::new(std::sync::Mutex::new(RegistryMirror {
+            current: jobs,
+            registration: None,
+        })))
     }
-
     pub(crate) fn get(&self) -> Arc<core::JobRegistry> {
-        match self.0.lock() {
-            Ok(jobs) => jobs.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .current
+            .clone()
+    }
+    pub(crate) fn set(&self, jobs: Arc<core::JobRegistry>, lifecycle: core::AgentDocumentControl) {
+        let registration = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .registration
+            .clone();
+        if let Some(registration) = registration {
+            registration.prune_quiescent();
+        }
+        let prepared_registry = RegisteredRegistry {
+            registry: jobs.clone(),
+            lifecycle,
+        };
+        let mut displaced_lifecycle = None;
+        let displaced = {
+            let mut mirror = self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(registration) = &mirror.registration {
+                let mut retained = registration
+                    .registries
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let missing = !retained
+                    .iter()
+                    .any(|registry| Arc::ptr_eq(&registry.registry, &jobs));
+                if missing {
+                    retained.reserve(1);
+                }
+                if let Some(_publication) = registration.owner.admit_publication() {
+                    if missing {
+                        retained.push(prepared_registry);
+                    } else if let Some(current) = retained
+                        .iter_mut()
+                        .find(|entry| Arc::ptr_eq(&entry.registry, &jobs))
+                    {
+                        displaced_lifecycle = Some(std::mem::replace(
+                            &mut current.lifecycle,
+                            prepared_registry.lifecycle,
+                        ));
+                    }
+                }
+            }
+            std::mem::replace(&mut mirror.current, jobs.clone())
+        };
+        // Even if retirement already cleared its mirror entry before this late
+        // replacement, the inherited private owner remains a refusal tombstone.
+        jobs.clear_retired_host_hooks();
+        drop(displaced);
+        drop(displaced_lifecycle);
+        let registration = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .registration
+            .clone();
+        if let Some(registration) = registration {
+            registration.prune_quiescent();
         }
     }
+    fn install(&self, registration: Arc<RegistrationState>) {
+        let displaced = {
+            let mut mirror = self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(previous) = &mirror.registration {
+                previous.owner.retire();
+            }
+            mirror.registration.replace(registration)
+        };
+        drop(displaced);
+    }
+    fn supersede_registration(&self) {
+        let displaced = {
+            let mut mirror = self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(previous) = &mirror.registration {
+                previous.owner.retire();
+            }
+            mirror.registration.take()
+        };
+        drop(displaced);
+    }
+    fn clear(&self, registration: &Arc<RegistrationState>) {
+        let displaced = {
+            let mut mirror = self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if mirror
+                .registration
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, registration))
+            {
+                mirror.registration.take()
+            } else {
+                None
+            }
+        };
+        drop(displaced);
+    }
+}
 
-    pub(crate) fn set(&self, jobs: Arc<core::JobRegistry>) {
-        match self.0.lock() {
-            Ok(mut current) => *current = jobs,
-            Err(poisoned) => *poisoned.into_inner() = jobs,
+/// Exact native observer/admission attachment. Retirement is a bounded gate,
+/// while snapshots and cleanup must run off MainActor. Prior registries remain
+/// accounted for until their actual runner/callback handles have dropped.
+#[derive(uniffi::Object)]
+pub struct JobRegistrationControl {
+    mirror: CurrentRegistry,
+    registration: Arc<RegistrationState>,
+}
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct JobRetirementSnapshot {
+    pub registry_id: String,
+    pub jobs: Vec<JobAdmissionEntry>,
+    pub sequence: u64,
+    pub physical_live_job_ids: Vec<String>,
+    pub settled: bool,
+}
+impl From<core::JobRetirementSnapshot> for JobRetirementSnapshot {
+    fn from(snapshot: core::JobRetirementSnapshot) -> Self {
+        Self {
+            registry_id: snapshot.registry_id,
+            sequence: snapshot.sequence,
+            jobs: snapshot
+                .jobs
+                .into_iter()
+                .map(|entry| JobAdmissionEntry {
+                    job: entry.job.into(),
+                    held: entry.held,
+                })
+                .collect(),
+            physical_live_job_ids: snapshot.physical_live_job_ids,
+            settled: snapshot.settled,
         }
+    }
+}
+#[uniffi::export]
+impl JobRegistrationControl {
+    /// Does not acquire Engine.session or registry Table, even during admission.
+    pub fn retire(&self) {
+        self.registration.owner.retire();
+    }
+    pub fn job_admission_snapshot(&self) -> JobAdmissionSnapshot {
+        self.registration
+            .current()
+            .admission_snapshot_for(&self.registration.owner)
+            .into()
+    }
+    pub fn job_retirement_snapshots(&self) -> Vec<JobRetirementSnapshot> {
+        self.registration
+            .registries()
+            .into_iter()
+            .map(|registry| {
+                registry
+                    .registry
+                    .retirement_snapshot_for(&self.registration.owner)
+                    .into()
+            })
+            .collect()
+    }
+    pub fn release_job(&self, job_id: String) -> bool {
+        self.registration.registries().iter().rev().any(|registry| {
+            registry
+                .registry
+                .owns_job(&self.registration.owner, &job_id)
+                && registry.registry.release(&job_id)
+        })
+    }
+    /// Never resolves a different registration or a replacement's new jobs.
+    /// Non-terrain jobs use their captured registry only. Terrain cancellation
+    /// reaches the actual original controller off MainActor, after rechecking
+    /// the captured registry and incarnation under that Session. No retargeting.
+    pub fn cancel_job(&self, job_id: String) -> Result<bool, EngineError> {
+        for captured in self.registration.registries().iter().rev() {
+            let registry = &captured.registry;
+            if !registry.owns_job(&self.registration.owner, &job_id) {
+                continue;
+            }
+            if registry.is_live_terrain_render(&job_id) {
+                let session = self
+                    .registration
+                    .session
+                    .upgrade()
+                    .ok_or_else(|| core::SessionError::JobNotFound(job_id.clone()))?;
+                let mut session = session
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if !captured
+                    .lifecycle
+                    .same_document(&session.agent_document_control())
+                    || !Arc::ptr_eq(registry, &session.jobs())
+                {
+                    return Err(core::SessionError::JobNotFound(job_id).into());
+                }
+                return session.cancel_job(&job_id).map_err(Into::into);
+            }
+            return registry.cancel(&job_id).map_err(Into::into);
+        }
+        Err(core::SessionError::JobNotFound(job_id).into())
+    }
+    /// Safe only after all captured snapshots are settled and physically empty.
+    /// An older cleanup cannot clear a newer same-registry attachment. Retired
+    /// owner tombstones continue refusing uncoordinated late registration.
+    pub fn clear_hooks(&self) -> bool {
+        self.retire();
+        let registries = self.registration.registries();
+        if registries.iter().any(|registry| {
+            let snapshot = registry
+                .registry
+                .retirement_snapshot_for(&self.registration.owner);
+            !snapshot.settled || !snapshot.physical_live_job_ids.is_empty()
+        }) {
+            return false;
+        }
+        self.mirror.clear(&self.registration);
+        for registry in registries {
+            registry.registry.clear_host_hooks(&self.registration.owner);
+        }
+        true
+    }
+}
+
+#[uniffi::export]
+impl Engine {
+    /// Native pair attachment is serialized with actual Session replacement.
+    /// The returned receipt is the only authority for late hook cleanup.
+    pub fn attach_job_registration(
+        &self,
+        observer: Option<Arc<dyn JobObserver>>,
+        admission: Option<Arc<dyn JobAdmission>>,
+    ) -> Arc<JobRegistrationControl> {
+        self.with_infallible(|session| {
+            let owner = Arc::new(core::JobHookRegistration::default());
+            let registration = Arc::new(RegistrationState {
+                owner: owner.clone(),
+                registries: std::sync::Mutex::new(vec![RegisteredRegistry {
+                    registry: session.jobs(),
+                    lifecycle: session.agent_document_control(),
+                }]),
+                session: Arc::downgrade(&self.session),
+            });
+            self.jobs.install(registration.clone());
+            session.jobs().set_host_hooks(core::NativeJobHooks {
+                registration: Some(owner),
+                observer: relay(observer),
+                admission: admission_relay(admission),
+            });
+            Arc::new(JobRegistrationControl {
+                mirror: self.jobs.clone(),
+                registration,
+            })
+        })
     }
 }
 
@@ -460,10 +779,10 @@ impl Engine {
     /// `set_job_observer`: open, new and revert install it on the new
     /// session's registry. Mirrored terrain renders never pass through it.
     pub fn set_job_admission(&self, admission: Option<Arc<dyn JobAdmission>>) {
-        if let Ok(mut current) = self.job_admission.lock() {
-            current.clone_from(&admission);
-        }
-        self.with_infallible(|s| s.set_job_admission(admission_relay(admission)));
+        self.with_infallible(|s| {
+            self.jobs.supersede_registration();
+            s.set_job_admission(admission_relay(admission));
+        });
     }
 
     /// Let a held job start; `true` when it was held. No engine lock: the

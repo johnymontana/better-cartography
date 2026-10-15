@@ -361,14 +361,11 @@ impl MapExportJob {
         path: &Path,
         progress: &mut dyn FnMut(ExportProgress) -> bool,
     ) -> MapExportResult {
-        let Some(job) = self.job.take() else {
-            return self.run_unrecorded(path, progress);
-        };
-        let result = self.run_unrecorded(path, &mut |p| {
-            job.progress("rows", p.done_rows.into(), Some(p.total_rows.into()));
-            progress(p) && !job.cancel_requested()
-        });
-        record_outcome(job, &result);
+        let job = self.job.take();
+        let result = self.run_unrecorded(path, progress, job.as_ref());
+        if let Some(job) = job {
+            record_outcome(job, &result);
+        }
         result
     }
 
@@ -376,17 +373,33 @@ impl MapExportJob {
         self,
         path: &Path,
         progress: &mut dyn FnMut(ExportProgress) -> bool,
+        job: Option<&crate::JobHandle>,
     ) -> MapExportResult {
+        let agent = self.agent.clone();
+        let listener = progress;
+        let mut progress = |p: ExportProgress| {
+            if let Some(job) = job {
+                job.progress("rows", p.done_rows.into(), Some(p.total_rows.into()));
+            }
+            listener(p)
+                && !job.is_some_and(crate::JobHandle::cancel_requested)
+                && !agent
+                    .as_ref()
+                    .is_some_and(crate::publication::AgentExportBinding::stopped)
+        };
         let measurement = self.measurement.clone();
         let run_span = measurement.phase(Phase::Run);
         let layout = self.layout;
         let warnings = self.scene.warnings.clone();
         let control = self.control.clone();
-        let result = match self.run_staged(path, progress) {
+        let result = match self.run_staged(path, &mut progress, job) {
             Ok(mut result) => {
                 result.cancelled = result.publication.state
                     == super::ExportCommitState::Uncommitted
-                    && control.check_cancelled().is_err();
+                    && (control.check_cancelled().is_err()
+                        || agent
+                            .as_ref()
+                            .is_some_and(crate::publication::AgentExportBinding::stopped));
                 result
             }
             // Every fallible render/encode operation precedes publication. A
@@ -418,7 +431,9 @@ impl MapExportJob {
         self,
         path: &Path,
         progress: &mut dyn FnMut(ExportProgress) -> bool,
+        job: Option<&crate::JobHandle>,
     ) -> Result<MapExportResult, SessionError> {
+        let agent = self.agent.clone();
         let MapExportFormat::Raster {
             format,
             bits,
@@ -426,7 +441,7 @@ impl MapExportJob {
             world_file,
         } = self.options.format
         else {
-            return self.run_svg(path, progress);
+            return self.run_svg(path, progress, job);
         };
         let measurement = self.measurement.clone();
         let crs = self.crs.to_auth_string();
@@ -526,7 +541,17 @@ impl MapExportJob {
         let warnings = std::mem::take(&mut strips.scene.warnings);
         drop(strips);
         let publication_span = measurement.phase(Phase::Publication);
-        let publication = staging.publish(|| control.check_cancelled().is_err());
+        let publication = staging.publish_issued(
+            || {
+                control.check_cancelled().is_err()
+                    || agent
+                        .as_ref()
+                        .is_some_and(crate::publication::AgentExportBinding::stopped)
+            },
+            |outputs, recovery, issued| {
+                crate::publication::issue_export(agent.as_ref(), job, outputs, recovery, issued)
+            },
+        );
         drop(publication_span);
         Ok(MapExportResult {
             publication,

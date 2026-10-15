@@ -33,8 +33,23 @@ pub(crate) const UNDO_TABLE_PREFIX: &str = "__carto_undo_";
 /// save of an unsaved project, Save As) the session puts a connection to the
 /// new one here, so that commands already in the history change the
 /// database the project now reads.
-#[derive(Clone, Default)]
-pub(crate) struct DataLink(Arc<Mutex<Option<Database>>>);
+#[derive(Clone)]
+pub(crate) struct DataLink(Arc<DataLinkState>);
+struct DataLinkState {
+    database: Mutex<Option<Database>>,
+    // A sealed candidate initially owns its private connection. Final commit
+    // switches this preallocated flag so every recorded command/snapshot uses
+    // the original shared link across subsequent database replacements.
+    redirect: Option<(DataLink, Arc<std::sync::atomic::AtomicBool>)>,
+}
+impl Default for DataLink {
+    fn default() -> Self {
+        Self(Arc::new(DataLinkState {
+            database: Mutex::new(None),
+            redirect: None,
+        }))
+    }
+}
 
 impl fmt::Debug for DataLink {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -43,12 +58,62 @@ impl fmt::Debug for DataLink {
 }
 
 impl DataLink {
+    fn active(&self) -> &Self {
+        match &self.0.redirect {
+            Some((actual, published)) if published.load(std::sync::atomic::Ordering::Acquire) => {
+                actual.active()
+            }
+            _ => self,
+        }
+    }
+    pub(crate) fn staged(
+        database: Database,
+        actual: DataLink,
+    ) -> (Self, Arc<std::sync::atomic::AtomicBool>) {
+        let published = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        (
+            Self(Arc::new(DataLinkState {
+                database: Mutex::new(Some(database)),
+                redirect: Some((actual, published.clone())),
+            })),
+            published,
+        )
+    }
+    pub(crate) fn prepare_join_snapshot(
+        &self,
+        path: &std::path::Path,
+        table: &str,
+    ) -> Result<(), CommandError> {
+        if !matches!(&self.0.redirect,Some((_,published)) if !published.load(std::sync::atomic::Ordering::Acquire))
+        {
+            return Err(CommandError::Other(
+                "Join preparation requires an unpublished private data link".into(),
+            ));
+        }
+        self.with(|database| database.import_join_snapshot(path, table))
+            .map(|_| ())
+    }
+    pub(crate) fn uniquely_owned_staging(&self) -> bool {
+        Arc::strong_count(&self.0) == 1
+    }
+    pub(crate) fn release_staging_connection(&self) -> Option<Database> {
+        self.0
+            .database
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
     /// Run `f` on the linked database.
     fn with<T>(
         &self,
         f: impl FnOnce(&Database) -> Result<T, DataError>,
     ) -> Result<T, CommandError> {
-        let db = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let db = self
+            .active()
+            .0
+            .database
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let db = db
             .as_ref()
             .ok_or_else(|| CommandError::Other("the project has no database".into()))?;
@@ -57,13 +122,34 @@ impl DataLink {
 
     /// The [id](Database::id) of the linked database, if any.
     pub(crate) fn database_id(&self) -> Option<u64> {
-        let db = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let db = self
+            .active()
+            .0
+            .database
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         db.as_ref().map(Database::id)
+    }
+
+    /// Acquire before a final commit permit. The caller moves only already
+    /// prepared connections through this slot, returning displaced owners for
+    /// destruction after the permit. Acquisition never waits under cancellation.
+    pub(crate) fn publication_slot(&self) -> std::sync::MutexGuard<'_, Option<Database>> {
+        self.active()
+            .0
+            .database
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Link `db`, a connection of the commands' own.
     pub(crate) fn set(&self, db: Database) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(db);
+        *self
+            .active()
+            .0
+            .database
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(db);
     }
 }
 
@@ -489,6 +575,14 @@ impl Command for JoinColumns {
     }
     fn touches_data(&self) -> bool {
         true
+    }
+}
+
+impl Drop for JoinColumns {
+    fn drop(&mut self) {
+        // The snapshot belongs to this command's exact Redo, follows the shared
+        // link across swaps, and is no longer needed when the command is gone.
+        drop_backup(&self.link, &self.other_table);
     }
 }
 

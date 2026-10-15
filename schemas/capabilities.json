@@ -1142,6 +1142,7 @@
       "bindings": {
         "session": [
           "Session.import_asset",
+          "Session.import_asset_job",
           "Session.add_asset"
         ],
         "ffi": [
@@ -1803,7 +1804,8 @@
       "bindings": {
         "session": [
           "import_into_database",
-          "default_table_name"
+          "default_table_name",
+          "Session.import_into_database_job"
         ],
         "ffi": [],
         "cli": [
@@ -2054,7 +2056,8 @@
       ],
       "bindings": {
         "session": [
-          "Session.join_table"
+          "Session.join_table",
+          "Session.join_table_job"
         ],
         "ffi": [
           "Engine.join_table"
@@ -2751,6 +2754,7 @@
       "bindings": {
         "session": [
           "Session.save_package",
+          "Session.save_package_job",
           "Session.snapshot_package_write",
           "Session.complete_package_write",
           "Session.record_package_write",

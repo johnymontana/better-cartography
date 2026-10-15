@@ -642,16 +642,12 @@ pub fn fit_view_extent(extent: ViewExtent, width: f64, height: f64) -> ViewExten
 
 #[derive(uniffi::Object)]
 pub struct Engine {
-    session: Mutex<Session>,
+    session: std::sync::Arc<Mutex<Session>>,
     /// What `set_scene_observer` set, for the sessions of projects opened
     /// later.
     observer: Mutex<Option<carto_session::SceneObserver>>,
     /// What `set_change_observer` set; kept across sessions like `observer`.
     change_observer: Mutex<Option<std::sync::Arc<dyn ChangeObserver>>>,
-    /// What `set_job_observer` set; kept across sessions like `observer`.
-    job_observer: Mutex<Option<std::sync::Arc<dyn JobObserver>>>,
-    /// What `set_job_admission` set; kept across sessions like `job_observer`.
-    job_admission: Mutex<Option<std::sync::Arc<dyn jobs::JobAdmission>>>,
     /// The current session's job registry, replaced with the session, so
     /// `cancel_job` and the export jobs reach it without the engine lock.
     jobs: jobs::CurrentRegistry,
@@ -663,6 +659,7 @@ pub struct Engine {
     job_journal_directory: Mutex<Option<std::path::PathBuf>>,
     native_frame_request: std::sync::atomic::AtomicU64,
     native_refusal: Mutex<Option<native_resources::NativeResourceRefusalReceipt>>,
+    native_document: Mutex<carto_session::AgentDocumentControl>,
 }
 
 /// Change events waiting for the observer. Events go in while the session
@@ -741,15 +738,30 @@ impl Engine {
         f: impl FnOnce(&mut Session) -> T,
     ) -> T {
         let previous_registry = s.jobs();
+        let previous_lifecycle = s.agent_document_control();
         let result = f(&mut s);
         let current_registry = s.jobs();
+        let lifecycle = s.agent_document_control();
         if !std::sync::Arc::ptr_eq(&previous_registry, &current_registry) {
             // Every replacement route, including shared JSON adapters and
             // same-UUID Revert, invalidates old frame completion and recovery.
             // A rejected replacement keeps both the registry and receipt.
             self.begin_native_frame();
-            self.jobs.set(current_registry);
         }
+        if !std::sync::Arc::ptr_eq(&previous_registry, &current_registry)
+            || !previous_lifecycle.same_document(&lifecycle)
+        {
+            self.jobs.set(current_registry, lifecycle.clone());
+        }
+        // All replacement routes and identity adoption update this tiny native
+        // close mirror before releasing Session; callers never select a session.
+        let mut mirror = self
+            .native_document
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let displaced = std::mem::replace(&mut *mirror, lifecycle);
+        drop(mirror);
+        drop(displaced);
         // No history transaction is ever open between two engine calls.
         debug_assert!(!s.history_is_open(), "a transaction outlived its call");
         self.queue_events(&mut s);
@@ -831,17 +843,17 @@ impl Engine {
     pub fn new() -> std::sync::Arc<Self> {
         let session = Session::new("Untitled Map");
         let jobs = session.jobs();
+        let native_document = session.agent_document_control();
         std::sync::Arc::new(Engine {
-            session: Mutex::new(session),
+            session: std::sync::Arc::new(Mutex::new(session)),
             observer: Mutex::new(None),
             change_observer: Mutex::new(None),
-            job_observer: Mutex::new(None),
-            job_admission: Mutex::new(None),
             jobs: jobs::CurrentRegistry::new(jobs),
             outbox: Mutex::new(Outbox::default()),
             job_journal_directory: Mutex::new(None),
             native_frame_request: std::sync::atomic::AtomicU64::new(0),
             native_refusal: Mutex::new(None),
+            native_document: Mutex::new(native_document),
         })
     }
 

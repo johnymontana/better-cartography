@@ -34,12 +34,54 @@ public struct NativeHostPermission: Sendable {
     public let decision: NativeHostDecision
 }
 
+public enum NativeHostSaveEffectPreparation: Sendable {
+    case prepared(NativeHostEffectHandle)
+    case existingOutcome(String)
+}
+
 /// Native-only ownership of an admitted async action. Call beginEffect on the
 /// main actor immediately before issuing each AppKit effect. Stop wins while the
 /// callback is still queued; after issue the actual callback remains authoritative.
 public struct NativeHostEffectHandle: Sendable {
     fileprivate let begin: @Sendable () -> Bool
+    fileprivate let prepare: @Sendable (String) async throws -> NativeHostEffectHandle
+    fileprivate let prepareSave: @Sendable (String,String) async throws -> NativeHostSaveEffectPreparation
+    fileprivate let invoker: any NativeHostRunInvoker
+    fileprivate let claim: (any NativeHostEffectClaim)?
     public func beginEffect() -> Bool { begin() }
+    public func closeDocument(control:DocumentLifecycleControl)->Bool { claim?.closeDocument(control:control) == .issued }
+    /// Prepare away from MainActor immediately before each native issuance.
+    public func prepareEffect(key: String) async throws -> NativeHostEffectHandle { try await prepare(key) }
+    public func prepareSaveEffect(key:String,destination:String) async throws -> NativeHostSaveEffectPreparation { try await prepareSave(key,destination) }
+    public func finishSave(result:JSONValue?,diagnostic:String?) async -> String {
+        guard let claim else { return "{\"outcome\":\"failed\",\"message\":\"Native save proof is missing\"}" }
+        return await Task.detached { claim.finishSave(result:result,diagnostic:diagnostic) }.value
+    }
+    public func invokeChild(operationID: String, argumentsJSON: String, expectedRevision: UInt64, idempotencyKey: String) async throws -> String {
+        try await Task.detached { [invoker] in
+            try invoker.invoke(operationID: operationID, argumentsJSON: argumentsJSON, expectedRevision: expectedRevision, idempotencyKey: idempotencyKey)
+        }.value
+    }
+    public func invokeAuthorizedChild(requestJSON: String) async throws -> String {
+        try await Task.detached { [invoker] in try invoker.invokeAuthorized(requestJSON: requestJSON) }.value
+    }
+    public func approveChild(approvalID: String) async throws {
+        try await Task.detached { [invoker] in try invoker.approve(approvalID: approvalID) }.value
+    }
+    public func revokeChild(approvalID: String) async {
+        await Task.detached { [invoker] in invoker.revoke(approvalID: approvalID) }.value
+    }
+    public func applyDocumentEffect(path: String? = nil) async throws -> String {
+        guard let claim else { throw CocoaError(.coderInvalidValue) }
+        return try await Task.detached { try claim.applyDocumentEffect(path: path) }.value
+    }
+    public func preparePackageWrite() throws -> PreparedPackageContents {
+        guard let claim else { throw CocoaError(.coderInvalidValue) };return try claim.preparePackageWrite()
+    }
+    public func setHostContext(json: String) async throws -> String {
+        guard let claim else { throw CocoaError(.coderInvalidValue) }
+        return try await Task.detached { try claim.setHostContext(json: json) }.value
+    }
 }
 
 public enum NativeHostResult: Sendable {
@@ -55,6 +97,8 @@ public enum NativeHostResult: Sendable {
 /// only the bound native adapter may stage the UI step and report its real result.
 /// Domain operations continue through the ordinary Rust agent invocation path.
 public protocol NativeHostEngine: Sendable {
+    func beginNativeAgentRun(documentID: String) throws -> any NativeHostRunInvoker
+    func beginNativeAgentRun(documentID: String, allowedOperationIDs: [String]?, refuseConstrainedMutations: Bool) throws -> any NativeHostRunInvoker
     func capabilitiesJson() -> String
     func describeCapability(id: String) throws -> String
     func documentId() -> String
@@ -67,6 +111,14 @@ public protocol NativeHostEngine: Sendable {
     func cancelJob(jobId: String) throws -> Bool
 }
 extension Engine: NativeHostEngine {}
+public extension NativeHostEngine {
+    func beginNativeAgentRun(documentID: String, allowedOperationIDs: [String]?, refuseConstrainedMutations: Bool) throws -> any NativeHostRunInvoker {
+        // Legacy full-mode fakes may provide their existing binding. A scoped
+        // client must supply actual scope enforcement; never silently downgrade.
+        guard allowedOperationIDs == nil, !refuseConstrainedMutations else { throw CocoaError(.fileReadNoPermission) }
+        return try beginNativeAgentRun(documentID: documentID)
+    }
+}
 
 public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
     private struct RequestWire: Codable, Equatable {
@@ -96,7 +148,12 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
         let expected: UInt64
         let actual: UInt64
     }
+    fileprivate struct RunOwner: Sendable {
+        let id = UUID()
+        let invoker: any NativeHostRunInvoker
+    }
     private struct Entry {
+        let owner: RunOwner
         let request: NativeHostRequest
         let original: RequestWire
         let pendingJSON: String
@@ -112,6 +169,7 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
         var entries: [String: Entry] = [:]
     }
     private let engine: any NativeHostEngine
+    private let defaultOwner: RunOwner
     private let target: String
     private let identity = UUID()
     private let state = Mutex(State())
@@ -121,16 +179,28 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
     public init(engine: any NativeHostEngine) throws {
         self.engine = engine
         target = engine.documentId()
+        defaultOwner = RunOwner(invoker: try engine.beginNativeAgentRun(documentID: target))
         let manifest = try CapabilityManifest(json: engine.capabilitiesJson())
         hostOperations = Set(manifest.rows.filter { $0.availability.state == "host-only" }.map(\.id)).union(["document.package.open", "document.package.save", "document.project.open_blank", "capability.registry.run"])
     }
 
     public var boundDocumentID: String { target }
+    public func bindAgentRun(documentID: String, allowedOperationIDs: [String]? = nil, refuseConstrainedMutations: Bool = false) throws -> NativeHostRouterRun {
+        guard documentID == target, isCurrent else { throw CocoaError(.fileNoSuchFile) }
+        return NativeHostRouterRun(router: self, owner: RunOwner(invoker: try engine.beginNativeAgentRun(documentID: documentID, allowedOperationIDs: allowedOperationIDs, refuseConstrainedMutations: refuseConstrainedMutations)))
+    }
     public func capabilitiesJSON() -> String { engine.capabilitiesJson() }
     public func describeCapability(id: String) throws -> String { try engine.describeCapability(id: id) }
     public func currentRevision() -> UInt64 { engine.revision() }
-    public func documentID() -> String { state.withLock { $0.closed } ? "" : engine.documentId() }
-    public func close() { state.withLock { $0.closed = true; for key in Array($0.entries.keys) { $0.entries[key]?.permission = nil } } }
+    public func documentID() -> String { state.withLock { $0.closed } || defaultOwner.invoker.isStopped ? "" : engine.documentId() }
+    public func close() {
+        let owners = state.withLock { state in
+            state.closed = true
+            for key in Array(state.entries.keys) { state.entries[key]?.permission = nil; state.entries[key]?.revoked = true }
+            return state.entries.values.map(\.owner)
+        }
+        defaultOwner.invoker.invalidateDocument(); for owner in owners { owner.invoker.stop() }
+    }
     /// Stop revokes new admissions; an already admitted callback keeps its
     /// ownership and reports what it really wrote/opened.
     public func revokeNativePermissions() {
@@ -143,32 +213,36 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
         }
     }
     public var pendingRequests: [NativeHostRequest] {
-        state.withLock { $0.entries.values.filter { $0.resultJSON == nil && !$0.running && !$0.revoked }.map(\.request).sorted { $0.operationKey < $1.operationKey } }
+        state.withLock { $0.entries.values.filter { $0.resultJSON == nil && !$0.running && !$0.revoked && !$0.owner.invoker.isStopped }.map(\.request).sorted { $0.operationKey < $1.operationKey } }
     }
 
     public func invoke(operationID: String, argumentsJSON: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
+        try invoke(owner: defaultOwner, operationID: operationID, argumentsJSON: argumentsJSON, expectedRevision: expectedRevision, idempotencyKey: idempotencyKey)
+    }
+    fileprivate func invoke(owner: RunOwner, operationID: String, argumentsJSON: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
         if !hostOperations.contains(operationID) {
             guard isCurrent else { return denied("host.document_closed_or_replaced", operationID) }
-            return try engine.invokeAgentForDocument(documentId: target, operationId: operationID, argumentsJson: argumentsJSON, expectedRevision: expectedRevision, idempotencyKey: idempotencyKey)
+            return try owner.invoker.invoke(operationID: operationID, argumentsJSON: argumentsJSON, expectedRevision: expectedRevision, idempotencyKey: idempotencyKey)
         }
         let arguments: JSONValue
         do { arguments = try JSONValue.parse(argumentsJSON) }
         catch { return JSONValue.object(["outcome": .string("validation_error"), "errors": .array([.object(["path":.string(""),"code":.string("invalid_json"),"message":.string("Arguments are not JSON")])])]).jsonText }
         let request = RequestWire(operation_id: operationID, arguments: arguments,
                                   expected_revision: expectedRevision, idempotency_key: idempotencyKey, approval_id: nil)
-        return try prepare(encode(request))
+        return try prepare(encode(request), owner: owner)
     }
 
-    public func invokeAuthorized(requestJSON: String) throws -> String {
+    public func invokeAuthorized(requestJSON: String) throws -> String { try invokeAuthorized(requestJSON: requestJSON, owner: defaultOwner) }
+    fileprivate func invokeAuthorized(requestJSON: String, owner: RunOwner) throws -> String {
         let request = try JSONValue.parse(requestJSON)
         guard isCurrent else { return denied("host.document_closed_or_replaced", target) }
-        guard let operation = request["operation_id"]?.stringValue else { return try engine.invokeAgentRequestForDocument(documentId: target, requestJson: requestJSON) }
-        if hostOperations.contains(operation) { return try prepare(requestJSON) }
+        guard let operation = request["operation_id"]?.stringValue else { return try owner.invoker.invokeAuthorized(requestJSON: requestJSON) }
+        if hostOperations.contains(operation) { return try prepare(requestJSON, owner: owner) }
         guard isCurrent else { return denied("host.document_closed_or_replaced", operation) }
-        return try engine.invokeAgentRequestForDocument(documentId: target, requestJson: requestJSON)
+        return try owner.invoker.invokeAuthorized(requestJSON: requestJSON)
     }
-    public func approve(approvalID: String) throws { guard isCurrent else { throw CocoaError(.fileNoSuchFile) }; _ = try engine.grantApproval(approvalId: approvalID) }
-    public func revoke(approvalID: String) { _ = engine.revokeApproval(approvalId: approvalID) }
+    public func approve(approvalID: String) throws { guard isCurrent else { throw CocoaError(.fileNoSuchFile) }; try defaultOwner.invoker.approve(approvalID: approvalID) }
+    public func revoke(approvalID: String) { defaultOwner.invoker.revoke(approvalID: approvalID) }
     public func cancel(jobID: String) throws -> Bool { guard isCurrent else { return false };return try engine.cancelJob(jobId: jobID) }
 
     /// Native UI only. A permission never changes the document or grants model
@@ -182,7 +256,7 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
         }
         return state.withLock { state in
             guard let key = state.entries.first(where: { $0.value.request.id == requestID })?.key,
-                  var entry = state.entries[key], entry.resultJSON == nil, !entry.running, !entry.revoked, entry.permission == nil else { return nil }
+                  var entry = state.entries[key], entry.resultJSON == nil, !entry.running, !entry.revoked, !entry.owner.invoker.isStopped, entry.permission == nil else { return nil }
             let nonce = UUID(); entry.permission = nonce; state.entries[key] = entry
             return NativeHostPermission(router: identity, request: requestID, nonce: nonce, decision: decision)
         }
@@ -194,7 +268,11 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
         case .finished(let result): return result
         case .ready(let key, let request):
             let result: NativeHostResult
-            do { result = claimEffect(key) ? try effect(request, permission.decision) : .cancelled }
+            do {
+                let handle = effectHandle(key: key, request: request)
+                let proof = try handle.invoker.prepareEffect(requestJSON: request.requestJSON, effectKey: "synchronous")
+                result = proof.claim() == .issued && claimEffect(key) ? try effect(request, permission.decision) : .cancelled
+            }
             catch { result = .failed(message: error.localizedDescription) }
             return finish(key: key, request: request, result: wire(result, request: request))
         }
@@ -209,13 +287,53 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
         case .finished(let result): return result
         case .ready(let key, let request):
             let result: NativeHostResult
-            let handle = NativeHostEffectHandle(begin: { [self] in claimEffect(key) })
+            let handle = effectHandle(key: key, request: request)
             do { result = try await effect(request, permission.decision, handle) }
             catch { result = .failed(message: error.localizedDescription) }
             return finish(key: key, request: request, result: wire(result, request: request))
         }
     }
 
+    private func effectHandle(key: String, request: NativeHostRequest) -> NativeHostEffectHandle {
+        let owner = state.withLock { $0.entries[key]?.owner } ?? defaultOwner
+        func prepared(_ proof: (any NativeHostEffectClaim)?) -> NativeHostEffectHandle {
+            NativeHostEffectHandle(begin: { [self] in
+                guard let proof, proof.claim() == .issued else { return false }
+                return claimEffect(key)
+            }, prepare: { [self] effectKey in
+                let proof = try await Task.detached {
+                    try owner.invoker.prepareEffect(requestJSON: request.requestJSON, effectKey: effectKey)
+                }.value
+                return effectHandle(key: key, request: request, owner: owner, proof: proof)
+            }, prepareSave: { [self] effectKey,destination in
+                try await saveEffectHandle(key:key,request:request,owner:owner,effectKey:effectKey,destination:destination)
+            }, invoker: owner.invoker, claim: proof)
+        }
+        return prepared(nil)
+    }
+    private func effectHandle(key: String, request: NativeHostRequest, owner: RunOwner, proof: any NativeHostEffectClaim) -> NativeHostEffectHandle {
+        NativeHostEffectHandle(begin: { [self] in proof.claim() == .issued && claimEffect(key) }, prepare: { [self] effectKey in
+            let next = try await Task.detached { try owner.invoker.prepareEffect(requestJSON: request.requestJSON, effectKey: effectKey) }.value
+            return effectHandle(key: key, request: request, owner: owner, proof: next)
+        }, prepareSave: { [self] effectKey,destination in
+            try await saveEffectHandle(key:key,request:request,owner:owner,effectKey:effectKey,destination:destination)
+        }, invoker: owner.invoker, claim: proof)
+    }
+    private func saveEffectHandle(key:String,request:NativeHostRequest,owner:RunOwner,effectKey:String,destination:String) async throws -> NativeHostSaveEffectPreparation {
+        let prepared=try await Task.detached { try owner.invoker.prepareSaveEffect(requestJSON:request.requestJSON,effectKey:effectKey,destination:destination) }.value
+        switch prepared {
+        case .prepared(let proof): return .prepared(effectHandle(key:key,request:request,owner:owner,proof:proof))
+        case .existingOutcome(let outcome): return .existingOutcome(outcome)
+        }
+    }
+    fileprivate func stop(owner: RunOwner) {
+        owner.invoker.stop()
+        state.withLock { state in
+            for key in Array(state.entries.keys) where state.entries[key]?.owner.id == owner.id {
+                state.entries[key]?.permission = nil; state.entries[key]?.revoked = true
+            }
+        }
+    }
     private enum Admission {
         case finished(String)
         case ready(String, NativeHostRequest)
@@ -249,14 +367,16 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
     }
     private func finish(key: String, request: NativeHostRequest, result: String) -> String {
         if let approval = try? JSONDecoder().decode(RequestWire.self, from: Data(request.requestJSON.utf8)).approval_id {
-            _ = engine.revokeApproval(approvalId: approval)
+            let owner = state.withLock { $0.entries[key]?.owner }
+            owner?.invoker.revoke(approvalID: approval)
         }
         state.withLock { $0.entries[key]?.resultJSON = result; $0.entries[key]?.running = false }
         return result
     }
 
-    private var isCurrent: Bool { !state.withLock { $0.closed } && engine.documentId() == target }
-    private func prepare(_ text: String) throws -> String {
+    private var isCurrent: Bool { !state.withLock { $0.closed } && !defaultOwner.invoker.isStopped && engine.documentId() == target }
+    private func prepare(_ text: String, owner: RunOwner) throws -> String {
+        guard !owner.invoker.isStopped else { return denied("host.native_permission_revoked", target) }
         guard isCurrent else { return denied("host.document_closed_or_replaced", target) }
         // Known completed calls are replayed before a now-stale revision or
         // consumed approval is checked. The exact original payload stays bound.
@@ -266,18 +386,18 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
         if let original, let key = original.idempotency_key {
             if let replay = state.withLock({ state -> String? in
                 guard let existing = state.entries[key] else { return nil }
-                guard existing.original.matches(original) else { return denied("host.operation_key_mismatch", original.operation_id) }
+                guard existing.owner.id == owner.id, existing.original.matches(original) else { return denied("host.operation_key_mismatch", original.operation_id) }
                 if existing.revoked && existing.resultJSON == nil { return denied("host.native_permission_revoked", original.operation_id) }
                 return existing.resultJSON
             }) { return replay }
         }
         let generation = state.withLock { $0.admissionGeneration }
-        let preparation = try JSONDecoder().decode(PreparationWire.self, from: Data(try engine.prepareNativeHostRequestForDocument(documentId: target, requestJson: text).utf8))
+        let preparation = try JSONDecoder().decode(PreparationWire.self, from: Data(try owner.invoker.prepareNativeHostRequest(requestJSON: text).utf8))
         let outcome = preparation.outcome
         // Rust resolved/validated the generic wrapper and classified its target;
         // domain calls continue through ordinary atomic agent invocation.
         if outcome["reason_code"]?.stringValue == "native.not_host_only" {
-            return try engine.invokeAgentRequestForDocument(documentId: target, requestJson: text)
+            return try owner.invoker.invokeAuthorized(requestJSON: text)
         }
         guard outcome["outcome"]?.stringValue == "needs_input", outcome["field"]?.stringValue == "native_host_action" else { return outcome.jsonText }
         guard let original, preparation.document_id == target,
@@ -285,16 +405,16 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
               let key = request.idempotency_key else { return denied("host.invalid_preparation", target) }
         return state.withLock { state in
             guard !state.closed else { return denied("host.document_closed_or_replaced", target) }
-            guard state.admissionGeneration == generation else { return denied("host.native_permission_revoked", request.operation_id) }
+            guard state.admissionGeneration == generation, !owner.invoker.isStopped else { return denied("host.native_permission_revoked", request.operation_id) }
             if let existing = state.entries[key] {
-                guard existing.original.matches(original), existing.request.revision == revision else { return denied("host.operation_key_mismatch", request.operation_id) }
+                guard existing.owner.id == owner.id, existing.original.matches(original), existing.request.revision == revision else { return denied("host.operation_key_mismatch", request.operation_id) }
                 if existing.revoked && existing.resultJSON == nil { return denied("host.native_permission_revoked", request.operation_id) }
                 return existing.resultJSON ?? existing.pendingJSON
             }
             guard state.entries.count < Self.capacity else { return denied("host.request_capacity", request.operation_id) }
             let item = NativeHostRequest(id: UUID(), documentID: target, revision: revision, operationID: request.operation_id,
                                          arguments: request.arguments ?? .object([:]), operationKey: key, requestJSON: encode(request))
-            state.entries[key] = Entry(request: item, original: original, pendingJSON: outcome.jsonText)
+            state.entries[key] = Entry(owner: owner, request: item, original: original, pendingJSON: outcome.jsonText)
             return outcome.jsonText
         }
     }
@@ -326,4 +446,40 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
         case .failed(let message): return JSONValue.object(["outcome":.string("failed"),"message":.string(message)]).jsonText
         }
     }
+}
+
+/// Run-private wrapper. UI sees the router's pending requests and permissions;
+/// only the runner owns this invocation binding and its Stop gate.
+public final class NativeHostRouterRun: CapabilityInvoker, Sendable {
+    private let router: NativeHostRouter
+    private let owner: NativeHostRouter.RunOwner
+    fileprivate init(router: NativeHostRouter, owner: NativeHostRouter.RunOwner) { self.router = router; self.owner = owner }
+    public var boundDocumentID: String { owner.invoker.documentID }
+    public func capabilitiesJSON() -> String { router.capabilitiesJSON() }
+    public func describeCapability(id: String) throws -> String { try router.describeCapability(id: id) }
+    public func currentRevision() -> UInt64 { router.currentRevision() }
+    public func documentID() -> String { owner.invoker.isStopped ? "" : router.documentID() }
+    public func stopCommitAdmission() { router.stop(owner: owner) }
+    public func revokeNativePermissions() { router.stop(owner: owner) }
+    public func invoke(operationID: String, argumentsJSON: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
+        try router.invoke(owner: owner, operationID: operationID, argumentsJSON: argumentsJSON, expectedRevision: expectedRevision, idempotencyKey: idempotencyKey)
+    }
+    public func invokeAuthorized(requestJSON: String) throws -> String { try router.invokeAuthorized(requestJSON: requestJSON, owner: owner) }
+    public func approve(approvalID: String) throws { try owner.invoker.approve(approvalID: approvalID) }
+    public func revoke(approvalID: String) { owner.invoker.revoke(approvalID: approvalID) }
+    public func authorizeUserConstraintRequest(requestJSON: String, userEventID: Int64) throws -> String {
+        try owner.invoker.authorizeUserConstraintRequest(requestJSON: requestJSON, userEventID: userEventID)
+    }
+    public func authorizeHostContextRequest(requestJSON: String) throws -> String {
+        try owner.invoker.authorizeHostContextRequest(requestJSON: requestJSON)
+    }
+    public func invokeForDocument(documentID: String, operationID: String, argumentsJSON: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
+        guard documentID == boundDocumentID else { throw CocoaError(.fileNoSuchFile) }
+        return try invoke(operationID:operationID,argumentsJSON:argumentsJSON,expectedRevision:expectedRevision,idempotencyKey:idempotencyKey)
+    }
+    public func invokeAuthorizedForDocument(documentID: String, requestJSON: String) throws -> String {
+        guard documentID == boundDocumentID else { throw CocoaError(.fileNoSuchFile) }
+        return try invokeAuthorized(requestJSON:requestJSON)
+    }
+    public func cancel(jobID: String) throws -> Bool { try owner.invoker.cancel(jobID: jobID) }
 }

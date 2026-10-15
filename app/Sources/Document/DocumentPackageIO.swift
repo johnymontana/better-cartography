@@ -23,6 +23,10 @@ struct NativeDocumentSaveBinding: Sendable {
     let documentID: String
     let revision: UInt64
     let operation: NSDocument.SaveOperationType
+    let prepareIssued: (@Sendable () throws -> PreparedPackageContents)?
+    init(documentID:String,revision:UInt64,operation:NSDocument.SaveOperationType,prepareIssued:(@Sendable () throws -> PreparedPackageContents)? = nil) {
+        self.documentID=documentID;self.revision=revision;self.operation=operation;self.prepareIssued=prepareIssued
+    }
 }
 final class NativeDocumentSaveOwnership: Sendable {
     private struct State: Sendable { var native: NativeDocumentSaveBinding?; var ordinary = 0; var replacing = false }
@@ -121,7 +125,8 @@ final class DocumentIdentitySaves: Sendable {
                   engine: Engine, nativeBinding: NativeDocumentSaveBinding? = nil) throws -> PreparedPackageContents {
         let contents: PreparedPackageContents
         if let nativeBinding {
-            contents = try engine.preparePackageWriteForDocument(documentId:nativeBinding.documentID,expectedRevision:nativeBinding.revision)
+            if let prepare=nativeBinding.prepareIssued { contents=try prepare() }
+            else { contents = try engine.preparePackageWriteForDocument(documentId:nativeBinding.documentID,expectedRevision:nativeBinding.revision) }
         } else { contents = try engine.preparePackageWrite() }
         switch operation {
         case .saveToOperation:
