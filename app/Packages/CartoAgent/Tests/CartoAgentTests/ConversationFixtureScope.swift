@@ -34,7 +34,7 @@ final class ConversationFixtureScope: Sendable {
         var runners: [Runner] = []
         var tasks: [@Sendable () async -> Void] = []
         var beforeStop: [@Sendable () async -> Void] = []
-        var whenQuiescent: [@Sendable () -> Void] = []
+        var whenQuiescent: [@Sendable () async throws -> Void] = []
     }
     private let state = Mutex(State())
 
@@ -56,7 +56,7 @@ final class ConversationFixtureScope: Sendable {
     }
 
     func beforeStop(_ action: @escaping @Sendable () async -> Void) { state.withLock { $0.beforeStop.append(action) } }
-    func whenQuiescent(_ action: @escaping @Sendable () -> Void) { state.withLock { $0.whenQuiescent.append(action) } }
+    func whenQuiescent(_ action: @escaping @Sendable () async throws -> Void) { state.withLock { $0.whenQuiescent.append(action) } }
     func own(_ directory: URL) { state.withLock { $0.directories.append(directory) } }
     func track(_ store: ConversationStore) { state.withLock { $0.stores.append(Store(store)) } }
     /// Register a fixture-private coordinator, never the app's shared coordinator.
@@ -123,7 +123,8 @@ final class ConversationFixtureScope: Sendable {
             }
         }
         try Task.checkCancellation()
-        for release in owned.whenQuiescent { release() }
+        for release in owned.whenQuiescent { try await release() }
+        try Task.checkCancellation()
         // All handles, including reopened handles from different services, close
         // before any database/WAL/SHM or parent directory is removed.
         for store in owned.stores { store.value?.close() }

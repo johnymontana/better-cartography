@@ -103,6 +103,39 @@ remain, and cleanup additionally requires no resident models. A sixth lifecycle
 regression covers an actual vision critique plus text replacement, and the
 concurrent-scope regression verifies another scope's vision resident survives.
 
-Repeat focused Xcode validation of this correction, the full hostless
-app/package bundle and exact current-main local CI remain pending. No claim of
-runtime completion is made until those results are recorded here.
+The next root-owned pre-PR run used integration merge
+`3c352f0fc6cabfb49a14bde83bbc419eb38c1b2c`, tree
+`79ef57b3aaa08bcd5bf0c5345b180a2c757933b1`, including the corrected branch head
+`0b049fc6`. Its receipt and logs are in `/tmp/m31-prepr-native04-20261015/`.
+Both focused runs passed 55 package tests in three suites and 12 native Chat
+tests, with no SQLite unlink/invalidation diagnostic in either focused log.
+
+The subsequent full bundle passed 221 native tests in 32 suites but failed the
+468-test package run in 75 suites with six issues. Three were newly merged
+`AgentContinuationTests` cases which called the shared runner harness without
+opting into `ConversationFixtureLifetime`. The other three were stale export-tool
+expectations owned by #506; this branch does not edit those assertions. The full
+run ended with exit 65, so the receipt remains failed.
+
+That full log also preserved one SQLite unlink diagnostic at line 1348 for the
+owned `native-conversations/*.sqlite-shm` fixture in
+`HeadlessRuntimeTests.productionRuntimeAndNativeRouterProduceTheSameActualEdit`.
+The native equivalence side created its own service/store/runner without scoped
+registration. Its passing assertions and terminal event did not own the
+connection through directory cleanup. This follow-up adds both missing suite
+traits and explicitly registers the actual native store, runner and private
+coordinator.
+
+The headless runtime intentionally owns its store privately. Its existing `done`
+path checks actual physical settlement before publication. The test now joins
+the runtime task on every cleanup path and uses a throwing async quiescence hook:
+require the actual no-in-flight/no-unknown completion and release of the weak
+runtime owner, then retire the private headless coordinator and require empty
+resources before any files are removed. Failed setup/settlement retains files;
+no substitute reopened connection or production close API is introduced.
+
+A source audit confirms all 19 conversation factory/shared-harness caller files
+opt into the lifetime trait. Parsing and diff checks pass for this follow-up;
+its repeated focused/full-bundle runtime validation and exact current-main local
+CI remain pending. The successful focused runs do not waive the failed full
+receipt or establish full-agent/model/hardware acceptance.

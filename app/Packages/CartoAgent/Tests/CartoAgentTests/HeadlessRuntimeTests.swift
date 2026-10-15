@@ -1,14 +1,16 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import CartoEngine
 import Foundation
+import Synchronization
 import Testing
 @testable import CartoAgent
 
-@Suite(.timeLimit(.minutes(1)), .serialized) struct HeadlessRuntimeTests {
+@Suite(ConversationFixtureLifetime(), .timeLimit(.minutes(1)), .serialized) struct HeadlessRuntimeTests {
     /// Exercise the actual SDK loop/coordinator and final package, then compare
     /// the same script through the app's NativeHostRouter/runner. Process-global
     /// startup installation is separately exercised by executable IPC tests.
     @Test func productionRuntimeAndNativeRouterProduceTheSameActualEdit() async throws {
+        let scope = try #require(ConversationFixtureScope.current)
         let directory = try TemporaryDirectory()
         let fixture = directory.url.appending(path: "fixture.bcarto")
         let initial = Engine()
@@ -26,7 +28,26 @@ import Testing
         let runtime = HeadlessRuntime(configuration: configuration, output: HeadlessOutput(file:file), catalog:catalog,
             coordinator:runtimeCoordinator)
         let (input, sender) = AsyncThrowingStream.makeStream(of:HeadlessRequest.self)
-        let run = Task { try await runtime.run(input: input) }
+        let run = Task { [weak runtime] in
+            guard let runtime else { throw CancellationError() }
+            try await runtime.run(input: input)
+        }
+        let completed = Mutex(false)
+        scope.settle(run)
+        scope.beforeStop { [weak runtime] in runtime?.stop(); run.cancel(); sender.finish() }
+        scope.whenQuiescent { [weak runtime] in
+            // Only the real done path proves physical engine settlement. A failed
+            // setup/run retains its files instead of closing a live private store.
+            try #require(completed.withLock { $0 }, "The actual headless run did not prove quiescent completion")
+            try #require(runtime == nil, "The private headless conversation owner must be released before fixture removal")
+            for model in await runtimeCoordinator.snapshot().residentModels.values {
+                await runtimeCoordinator.unload(reference: model.reference)
+            }
+            let resources = await runtimeCoordinator.snapshot()
+            try #require(resources.residentModels.isEmpty && resources.leases.isEmpty && resources.reservations.isEmpty
+                && resources.liveJobIDs.isEmpty && resources.heldJobIDs.isEmpty,
+                "The private headless coordinator must settle before fixture removal")
+        }
         defer { runtime.stop(); run.cancel(); sender.finish() }
         sender.yield(.start(taskID:"runtime-equivalence",package:fixture.path,outputDirectory:out.path,
             limits:.object(["wall_seconds":.integer(30),"tool_calls":.integer(4)])))
@@ -37,6 +58,7 @@ import Testing
         sender.yield(.finish)
         let done = try await Self.message("done",in:protocolFile)
         try await run.value
+        completed.withLock { $0 = done["has_in_flight_effect"] == .bool(false) && done["unknown_effect"] == .bool(false) }
         #expect(done["outcome"] == .string("completed"))
         #expect(done["provider_kind"] == .string("mock"))
         #expect(done["generation_started"] == .bool(true))
@@ -60,9 +82,11 @@ import Testing
         let service = ConversationService(rootDirectory:directory.url.appending(path:"native-conversations"))
         let (store,_) = try service.store(for:native.documentId(),parentDocumentID:nil,currentRevision:native.revision(),
             jobs:EngineJobOutcomeSource(engine:native),packagePath:fixture.path)
+        scope.track(store)
         let conversation = try store.createConversation(title:"Native equivalence")
         let runner = AgentRunner(documentID:native.documentId(),host:try NativeHostRouter(engine:native),
             coordinator:coordinator,store:store,conversationID:conversation,capabilityScope:.full)
+        scope.track(runner, coordinator: coordinator)
         let events = runner.subscribe()
         _ = try await runner.start(goal:goal,profile:profile)
         let (summary,_) = try await AgentRunnerTests.ended(events)
