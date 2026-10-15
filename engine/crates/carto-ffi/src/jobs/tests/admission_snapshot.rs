@@ -132,6 +132,7 @@ struct BlockAdmission {
 }
 
 impl JobAdmission for BlockAdmission {
+    fn registration_aborted(&self, _request: JobAdmissionRequest) {}
     fn admit(&self, request: JobAdmissionRequest, _live: Vec<JobRecord>) -> Admission {
         self.entered
             .lock()

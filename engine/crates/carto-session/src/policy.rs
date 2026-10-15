@@ -57,7 +57,7 @@
 //! an `approval_id` that matches a grant. Claimed constraint provenance never
 //! authorizes an invoke call; runner scopes give no ambient tool privilege.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -358,6 +358,8 @@ impl ScopeGrant {
 /// A refusal of [`Session::grant_approval`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PolicyError {
+    #[error("agent approval cancelled before grant")]
+    Cancelled,
     /// No call with this id is waiting for approval.
     #[error("no call with approval id {0} is waiting for approval")]
     UnknownApproval(String),
@@ -431,7 +433,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Untrusted<T> {
 
 /// The session's approvals: staged calls, granted ones and scope grants.
 /// In memory only.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Approvals {
     pending: VecDeque<PendingApproval>,
     granted: Vec<PendingApproval>,
@@ -440,6 +442,8 @@ pub struct Approvals {
     user_event_window: Option<UserEventWindow>,
     host_context_scope: Option<HostContextScope>,
     trusted_epoch: u64,
+    /// Host-only run identity, deliberately absent from every policy wire.
+    agent_owners: HashMap<String, crate::agent_control::AgentApprovalOwner>,
 }
 
 /// A one-use grant minted only by a trusted host, never by a manifest tool.
@@ -462,7 +466,7 @@ pub struct HostContextScope {
     pub document_id: String,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct TrustedRequestGrant {
     authorization: TrustedRequestAuthorization,
     binding_id: String,
@@ -474,7 +478,7 @@ struct TrustedRequestGrant {
 /// Only the latest host-attested user event retains request proofs. Older
 /// event ids stay refused by the watermark, so eviction cannot reauthorize
 /// an old event by changing a request or its retry key.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct UserEventWindow {
     event_id: i64,
     document_id: String,
@@ -490,17 +494,69 @@ impl Approvals {
         self.trusted_epoch = self.trusted_epoch.saturating_add(1);
         self.host_context_scope = None;
     }
-    fn stage(&mut self, approval: PendingApproval) {
-        self.pending
-            .retain(|p| p.approval_id != approval.approval_id);
-        while self.pending.len() >= MAX_PENDING {
-            self.pending.pop_front();
+    fn prepare_stage(
+        &self,
+        approval: PendingApproval,
+        owner: Option<crate::agent_control::AgentApprovalOwner>,
+    ) -> (
+        VecDeque<PendingApproval>,
+        Vec<PendingApproval>,
+        HashMap<String, crate::agent_control::AgentApprovalOwner>,
+    ) {
+        let mut pending = self.pending.clone();
+        let mut granted = self.granted.clone();
+        let mut owners = self.agent_owners.clone();
+        pending.retain(|p| p.approval_id != approval.approval_id);
+        // A fresh controlled stage cannot inherit an old unused grant merely
+        // because its payload hash and project revision are identical.
+        if owner.is_some() || owners.contains_key(&approval.approval_id) {
+            granted.retain(|grant| grant.approval_id != approval.approval_id);
         }
-        self.pending.push_back(approval);
+        owners.remove(&approval.approval_id);
+        if let Some(owner) = owner {
+            owners.insert(approval.approval_id.clone(), owner);
+        }
+        while pending.len() >= MAX_PENDING {
+            if let Some(evicted) = pending.pop_front()
+                && !granted.iter().any(|g| g.approval_id == evicted.approval_id)
+            {
+                owners.remove(&evicted.approval_id);
+            }
+        }
+        pending.push_back(approval);
+        (pending, granted, owners)
+    }
+
+    fn prune_agent_owners(&mut self) {
+        let pending = &self.pending;
+        let granted = &self.granted;
+        let trusted = &self.trusted;
+        self.agent_owners.retain(|id, _| {
+            pending.iter().any(|request| &request.approval_id == id)
+                || granted.iter().any(|request| &request.approval_id == id)
+                || trusted
+                    .iter()
+                    .any(|request| &request.authorization.approval_id == id)
+        });
+    }
+
+    pub(crate) fn owned_by(&self, id: &str, control: &crate::AgentRunControl) -> bool {
+        self.agent_owners
+            .get(id)
+            .is_some_and(|owner| owner.matches(control))
+    }
+
+    pub(crate) fn owned_ids(&self, control: &crate::AgentRunControl) -> Vec<String> {
+        self.agent_owners
+            .iter()
+            .filter(|(_, owner)| owner.matches(control))
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
     /// Ends a grant once its call did what was asked.
     pub(crate) fn consume(&mut self, approval_id: &str) {
+        self.agent_owners.remove(approval_id);
         self.granted.retain(|g| g.approval_id != approval_id);
         self.trusted
             .retain(|g| g.authorization.approval_id != approval_id);
@@ -565,6 +621,15 @@ fn decide(
     let id = binding.id();
     let revision = session.revision();
     if let Some(given) = request.approval_id.as_deref() {
+        if session.approvals.agent_owners.contains_key(given)
+            && !session
+                .active_agent_run()
+                .is_some_and(|control| session.approvals.owned_by(given, &control))
+        {
+            return Decision::Deny {
+                reason_code: "policy.approval_unknown".into(),
+            };
+        }
         return match session.approvals.verdict(
             given,
             &id,
@@ -605,7 +670,7 @@ fn decide(
             row.summary
         )
     };
-    session.approvals.stage(PendingApproval {
+    let pending = PendingApproval {
         approval_id: id.clone(),
         operation_id: row.id.to_string(),
         effect: row.effect,
@@ -615,7 +680,23 @@ fn decide(
         estimated_bytes: bytes,
         revision,
         summary,
+    };
+    let owner = session
+        .active_agent_run()
+        .map(|control| control.approval_owner());
+    let (pending, granted, owners) = session.approvals.prepare_stage(pending, owner);
+    let displaced = session.publish_agent_state(|session| {
+        (
+            std::mem::replace(&mut session.approvals.pending, pending),
+            std::mem::replace(&mut session.approvals.granted, granted),
+            std::mem::replace(&mut session.approvals.agent_owners, owners),
+        )
     });
+    if displaced.is_err() {
+        return Decision::Deny {
+            reason_code: "agent.cancelled".into(),
+        };
+    }
     Decision::NeedsApproval {
         approval_id: id,
         effect: row.effect,
@@ -642,6 +723,9 @@ pub(crate) fn gate(
     let values = Value::Object(arguments.values().clone());
     match decide(session, row, request, &values) {
         Decision::Allow => None,
+        Decision::Deny { reason_code } if reason_code == "agent.cancelled" => {
+            Some(Outcome::Cancelled { job_id: None })
+        }
         Decision::Deny { reason_code } => Some(Outcome::Denied {
             reason_code,
             scope: row.id.into(),
@@ -712,6 +796,13 @@ impl Session {
     /// revision and lets that exact call run once. Refused when no such
     /// call is waiting, or the project changed since it was staged.
     pub fn grant_approval(&mut self, approval_id: &str) -> Result<PendingApproval, PolicyError> {
+        if self.approvals.agent_owners.contains_key(approval_id)
+            && !self
+                .active_agent_run()
+                .is_some_and(|control| self.approvals.owned_by(approval_id, &control))
+        {
+            return Err(PolicyError::UnknownApproval(approval_id.into()));
+        }
         let revision = self.revision();
         if let Some(granted) = self
             .approvals
@@ -729,26 +820,50 @@ impl Session {
         else {
             return Err(PolicyError::UnknownApproval(approval_id.into()));
         };
-        let Some(mut approval) = self.approvals.pending.remove(at) else {
+        let Some(mut approval) = self.approvals.pending.get(at).cloned() else {
             return Err(PolicyError::UnknownApproval(approval_id.into()));
         };
         if approval.revision != revision {
+            self.approvals.pending.remove(at);
+            self.approvals.agent_owners.remove(approval_id);
             return Err(PolicyError::Stale {
                 expected: approval.revision,
                 actual: revision,
             });
         }
         approval.revision = revision;
-        self.approvals
-            .granted
-            .retain(|g| g.approval_id != approval_id);
-        self.approvals.granted.push(approval.clone());
+        let mut pending = self.approvals.pending.clone();
+        pending.remove(at);
+        let mut granted = self.approvals.granted.clone();
+        granted.retain(|grant| grant.approval_id != approval_id);
+        granted.push(approval.clone());
+        let mut owners = self.approvals.agent_owners.clone();
+        owners.remove(approval_id);
+        if let Some(control) = self.active_agent_run() {
+            owners.insert(approval_id.into(), control.approval_owner());
+        }
+        let publish = |session: &mut Session| {
+            (
+                std::mem::replace(&mut session.approvals.pending, pending),
+                std::mem::replace(&mut session.approvals.granted, granted),
+                std::mem::replace(&mut session.approvals.agent_owners, owners),
+            )
+        };
+        let displaced = if let Some(control) = self.active_agent_run() {
+            self.claim_agent_external_effect(&control, "policy.approval.grant", publish)
+                .map_err(|_| PolicyError::Cancelled)?
+        } else {
+            self.publish_agent_state(publish)
+                .map_err(|_| PolicyError::Cancelled)?
+        };
+        drop(displaced);
         Ok(approval)
     }
 
     /// Decline or cancel `approval_id`: it is no longer waiting or granted,
     /// so the call can never run with it. `false` when there was nothing.
     pub fn revoke_approval(&mut self, approval_id: &str) -> bool {
+        self.approvals.agent_owners.remove(approval_id);
         let before = self.approvals.pending.len()
             + self.approvals.granted.len()
             + self.approvals.trusted.len();
@@ -761,10 +876,14 @@ impl Session {
         self.approvals
             .trusted
             .retain(|g| g.authorization.approval_id != approval_id);
-        before
+        let removed = before
             != self.approvals.pending.len()
                 + self.approvals.granted.len()
-                + self.approvals.trusted.len()
+                + self.approvals.trusted.len();
+        if removed {
+            self.history.revision_clock().publish(self.revision());
+        }
+        removed
     }
 
     /// Authorise the exact constraint action the user just typed, without a
@@ -916,6 +1035,14 @@ impl Session {
                 scope: request.operation_id.clone(),
             });
         }
+        self.authorize_host_context_request_in(request, Some(scope_id.to_string()))
+    }
+
+    fn authorize_host_context_request_in(
+        &mut self,
+        request: &InvokeRequest,
+        scope_id: Option<String>,
+    ) -> Result<TrustedRequestAuthorization, Outcome> {
         if request.operation_id != "host.context.set" {
             return Err(Outcome::problem(
                 "/operation_id",
@@ -924,14 +1051,74 @@ impl Session {
             ));
         }
         let (row, values) = self.trusted_request_values(request)?;
-        if values["context"]["document_id"] != document_id {
+        if values["context"]["document_id"] != self.document_id().to_string() {
             return Err(Outcome::problem(
                 "/context/document_id",
                 "missing_target",
                 "the host context is for another document",
             ));
         }
-        self.mint_trusted_request(row, request, &values, None, Some(scope_id.to_string()))
+        self.mint_trusted_request(row, request, &values, None, scope_id)
+    }
+
+    /// The opaque run control is the host-context minting scope. It does not
+    /// replace the independent native synchronizer's scope or expose authority
+    /// through tool arguments. The resulting lease covers one exact request.
+    pub fn authorize_agent_host_context_request(
+        &mut self,
+        control: &crate::AgentRunControl,
+        request: &InvokeRequest,
+    ) -> Result<TrustedRequestAuthorization, Outcome> {
+        self.authorize_agent_trusted_request_with(
+            control,
+            &request.operation_id,
+            |session| session.authorize_host_context_request_in(request, None),
+            || {},
+        )
+    }
+
+    /// A fresh actual host user event remains required. Run ownership adds Stop
+    /// and incarnation admission to the same #556 request/provenance rules.
+    pub fn authorize_agent_user_constraint_request(
+        &mut self,
+        control: &crate::AgentRunControl,
+        request: &InvokeRequest,
+        user_event_id: i64,
+    ) -> Result<TrustedRequestAuthorization, Outcome> {
+        self.authorize_agent_trusted_request_with(
+            control,
+            &request.operation_id,
+            |session| session.authorize_user_constraint_request(request, user_event_id),
+            || {},
+        )
+    }
+
+    fn authorize_agent_trusted_request_with(
+        &mut self,
+        control: &crate::AgentRunControl,
+        scope: &str,
+        authorize: impl FnOnce(&mut Self) -> Result<TrustedRequestAuthorization, Outcome>,
+        before_publish: impl FnOnce(),
+    ) -> Result<TrustedRequestAuthorization, Outcome> {
+        self.check_agent_control(control, scope)?;
+        // Engine.session keeps this private candidate unobservable. Schema,
+        // hashes, strings, random lease identity and event proofs are prepared
+        // without the cancellation permit, using the existing policy rules.
+        let candidate = self.approvals.clone();
+        let original = std::mem::replace(&mut self.approvals, candidate);
+        let result = authorize(self);
+        let mut candidate = std::mem::replace(&mut self.approvals, original);
+        let authorization = result?;
+        candidate
+            .agent_owners
+            .insert(authorization.approval_id.clone(), control.approval_owner());
+        candidate.prune_agent_owners();
+        before_publish();
+        let displaced = self.claim_agent_external_effect(control, scope, |session| {
+            std::mem::replace(&mut session.approvals, candidate)
+        })?;
+        drop(displaced);
+        Ok(authorization)
     }
 
     /// End the runner scope and every context request it minted.
@@ -940,6 +1127,7 @@ impl Session {
         self.approvals
             .trusted
             .retain(|g| g.host_context_scope_id.is_none());
+        self.approvals.prune_agent_owners();
         revoked
     }
 
@@ -982,6 +1170,7 @@ impl Session {
                 && g.authorization.document_id == document_id
                 && g.authorization.revision == revision
         });
+        self.approvals.prune_agent_owners();
         if self.approvals.trusted.len() >= MAX_PENDING {
             return Err(Outcome::problem(
                 "/approval_id",

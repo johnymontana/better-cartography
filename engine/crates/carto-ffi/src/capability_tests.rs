@@ -115,6 +115,66 @@ fn ffi_exports() -> BTreeSet<String> {
 /// reason; every other export needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "AgentRunControl.cancel_job",
+        "#44 host cleanup selects only this run's captured registry/job identity; no model-selected owner; ADR0013",
+    ),
+    (
+        "Engine.authorize_agent_user_constraint_request",
+        "#44/#556 exact fresh host user-event lease, run/Stop bound; never model callable; ADR0013",
+    ),
+    (
+        "Engine.authorize_agent_host_context_request",
+        "#44/#556 exact host-built context lease, opaque run scope; never model authority; ADR0013",
+    ),
+    (
+        "AgentRunControl.document_id",
+        "#44 opaque host runtime identity, never a model argument; ADR0013",
+    ),
+    (
+        "AgentRunControl.is_stopped",
+        "#44 private runtime revocation status, never a model tool; ADR0013",
+    ),
+    (
+        "AgentRunControl.stop",
+        "#44 host-only commit revocation independent of Engine.session; ADR0013",
+    ),
+    (
+        "Engine.begin_agent_run",
+        "#44 host creates a run bound to exact document incarnation; no model authority; ADR0013",
+    ),
+    (
+        "Engine.grant_agent_approval",
+        "#44 actual host decision bound to the originating run; model cannot grant approvals; ADR0013",
+    ),
+    (
+        "Engine.invoke_agent_controlled",
+        "#44 private run-bound forwarding of ordinary invoke, no new tool; ADR0013",
+    ),
+    (
+        "Engine.invoke_agent_request_controlled",
+        "#44 exact authorized replay through the same run, no new tool; ADR0013",
+    ),
+    (
+        "Engine.prepare_native_effect",
+        "#44 opaque native issuance proof after actual host decision, never model callable; ADR0013",
+    ),
+    (
+        "Engine.prepare_native_host_request_controlled",
+        "#44 run-bound schema/policy preparation, no model consent or effect; ADR0013",
+    ),
+    (
+        "Engine.revoke_agent_approval",
+        "#44 exact-owner unused approval cleanup, never model callable; ADR0013",
+    ),
+    (
+        "Engine.revoke_agent_approvals",
+        "#44 stopped-run cleanup cannot revoke another run or incarnation; ADR0013",
+    ),
+    (
+        "NativeEffectProof.claim",
+        "#44 one-use native issuance point, no AppKit/I/O/model operation; ADR0013",
+    ),
+    (
         "Engine.last_native_resource_refusal",
         "#639 host-only canvas recovery receipt, revalidated for the newest frame; no model authority",
     ),

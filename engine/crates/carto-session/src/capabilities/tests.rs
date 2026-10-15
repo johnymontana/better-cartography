@@ -17,6 +17,46 @@ use super::*;
 /// needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Session.authorize_agent_user_constraint_request",
+        "#44/#556 exact fresh host user-event lease, run/Stop bound; never model callable; ADR0013",
+    ),
+    (
+        "Session.authorize_agent_host_context_request",
+        "#44/#556 exact host-built context lease, opaque run scope; never model authority; ADR0013",
+    ),
+    (
+        "Session.begin_agent_run",
+        "#44 host-only opaque run identity/commit revocation; never a model tool; ADR0013",
+    ),
+    (
+        "Session.invoke_agent_controlled",
+        "#44 run-bound forwarding of ordinary invoke; no model-selected authority; ADR0013",
+    ),
+    (
+        "Session.grant_agent_approval",
+        "#44 actual host approval bound to originating run; model cannot authorize itself; ADR0013",
+    ),
+    (
+        "Session.revoke_agent_approval",
+        "#44 exact-owner cleanup, never model callable; ADR0013",
+    ),
+    (
+        "Session.revoke_agent_approvals",
+        "#44 stopped-run cleanup isolated from newer identical requests; ADR0013",
+    ),
+    (
+        "Session.prepare_native_host_request_controlled",
+        "#44 run-bound schema/policy preparation without native effect; ADR0013",
+    ),
+    (
+        "Session.prepare_native_effect",
+        "#44 host-only opaque issuance proof, no model/JSON authority; ADR0013",
+    ),
+    (
+        "Session.validate_native_effect",
+        "#44 final actual native mutation guard for issued incarnation/revision; ADR0013",
+    ),
+    (
         "install_process_native_resources",
         "#639 host-only process startup installs shared native resource admission before engines or canvases; never model callable",
     ),

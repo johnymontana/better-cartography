@@ -378,12 +378,16 @@ pub trait JobAdmission: Send + Sync {
     /// `request.inline` must get Admit or Refuse (a Hold is refused by the
     /// registry). `live` is the registry's live jobs in registration order.
     fn admit(&self, request: JobAdmissionRequest, live: Vec<JobRecord>) -> Admission;
+    fn registration_aborted(&self, request: JobAdmissionRequest);
 }
 
 /// Adapts the Swift hook to the session's, like `Relay` for the observer.
 struct AdmissionRelay(Arc<dyn JobAdmission>);
 
 impl core::JobAdmission for AdmissionRelay {
+    fn registration_aborted(&self, spec: &core::JobSpec, identity: &core::JobAdmissionIdentity) {
+        self.0.registration_aborted((spec, identity).into());
+    }
     fn admit(
         &self,
         spec: &core::JobSpec,

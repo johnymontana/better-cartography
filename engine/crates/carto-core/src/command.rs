@@ -32,8 +32,15 @@ use crate::display_list::BlendMode;
 use crate::project::{LabelOverride, Layer, LayerId, LayerKind, Project, View};
 use crate::style::{RasterStyle, VectorStyle};
 
+mod control;
+pub use control::{CommitControl, CommitPermit, RevisionClock, RevisionVersion};
+#[cfg(test)]
+mod cancel_tests;
+
 #[derive(Debug, Error)]
 pub enum CommandError {
+    #[error("agent commit cancelled")]
+    Cancelled,
     #[error("layer not found: {0}")]
     LayerNotFound(LayerId),
     #[error("{0}")]
@@ -197,6 +204,13 @@ pub struct Committed {
     pub operation_id: Option<String>,
 }
 
+/// Variable-sized metadata and container growth are prepared before final Stop
+/// admission. Publishing moves pointers and scalars; displaced owners drop later.
+struct PreparedCommit {
+    record: Committed,
+    layer_revisions: BTreeMap<LayerId, u64>,
+}
+
 #[derive(Debug)]
 struct Transaction {
     label: String,
@@ -236,9 +250,25 @@ pub struct History {
     layer_revisions: BTreeMap<LayerId, u64>,
     /// Commits not yet taken by [`take_committed`](Self::take_committed).
     committed: Vec<Committed>,
+    /// Installed only for one host-bound agent invocation. Native and CLI edits
+    /// keep ordinary history behavior; this is never serialized into a project.
+    commit_control: Option<CommitControl>,
+    revision_clock: RevisionClock,
 }
 
 impl History {
+    pub fn revision_clock(&self) -> RevisionClock {
+        self.revision_clock.clone()
+    }
+    pub fn set_commit_control(&mut self, control: Option<CommitControl>) -> Option<CommitControl> {
+        std::mem::replace(&mut self.commit_control, control)
+    }
+
+    fn check_commit_control(&self) -> Result<(), CommandError> {
+        self.commit_control
+            .as_ref()
+            .map_or(Ok(()), CommitControl::check)
+    }
     pub fn new() -> Self {
         Self::new_at(0)
     }
@@ -248,6 +278,7 @@ impl History {
     pub fn new_at(revision: u64) -> Self {
         History {
             revision_baseline: revision,
+            revision_clock: RevisionClock::new(revision),
             ..Self::default()
         }
     }
@@ -261,25 +292,86 @@ impl History {
 
     /// Close the open transaction, if any. Empty transactions are dropped
     /// and commit nothing.
-    fn end(&mut self, project: &mut Project) {
-        if let Some(t) = self.open.take()
-            && !t.commands.is_empty()
-        {
-            self.commit(project, CommitKind::Apply, &t);
-            self.undo.push(t);
-            self.redo.clear();
+    fn end_with_publication<R>(
+        &mut self,
+        project: &mut Project,
+        publish: impl FnOnce() -> R,
+    ) -> Result<R, CommandError> {
+        let record = self
+            .open
+            .as_ref()
+            .filter(|t| !t.commands.is_empty())
+            .map(|t| Self::commit_record(project, CommitKind::Apply, t));
+        let prepared = record.map(|record| self.prepare_record(record));
+        let control = self.commit_control.clone();
+        let mut admission = control.as_ref().map(CommitControl::admit).transpose()?;
+        let published = publish();
+        let transaction = self.open.take();
+        let mut empty = None;
+        let mut displaced_revisions = None;
+        let mut discarded = None;
+        if let Some(t) = transaction {
+            if let Some(prepared) = prepared {
+                displaced_revisions = Some(self.publish_record(project, prepared));
+                if let Some(admission) = &mut admission {
+                    admission.published();
+                }
+                self.undo.push(t);
+                discarded = Some(std::mem::take(&mut self.redo));
+            } else {
+                empty = Some(t);
+            }
         }
+        drop(admission);
+        // Even an empty transaction can own caller-sized labels. Data redo
+        // commands may delete backup tables in Drop. Neither drops under a permit.
+        drop((empty, displaced_revisions, discarded));
+        Ok(published)
     }
 
     /// Bump the project revision for one commit of `t`.
     fn commit(&mut self, project: &mut Project, kind: CommitKind, t: &Transaction) {
-        self.record(
-            project,
+        let record = Self::commit_record(project, kind, t);
+        let prepared = self.prepare_record(record);
+        drop(self.publish_record(project, prepared));
+    }
+
+    fn commit_record(project: &Project, kind: CommitKind, t: &Transaction) -> Committed {
+        Committed {
             kind,
-            t.label.clone(),
-            t.changes.clone(),
-            t.operation_id.clone(),
-        );
+            label: t.label.clone(),
+            revision: project.revision + 1,
+            changes: t.changes.clone(),
+            operation_id: t.operation_id.clone(),
+        }
+    }
+
+    fn prepare_record(&mut self, record: Committed) -> PreparedCommit {
+        let mut layer_revisions = self.layer_revisions.clone();
+        for id in record.changes.layers.keys() {
+            layer_revisions.insert(*id, record.revision);
+        }
+        self.committed.reserve(1);
+        self.undo.reserve(1);
+        self.redo.reserve(1);
+        PreparedCommit {
+            record,
+            layer_revisions,
+        }
+    }
+
+    fn publish_record(
+        &mut self,
+        project: &mut Project,
+        prepared: PreparedCommit,
+    ) -> BTreeMap<LayerId, u64> {
+        project.revision = prepared.record.revision;
+        let displaced = std::mem::replace(&mut self.layer_revisions, prepared.layer_revisions);
+        self.committed.push(prepared.record);
+        // This is the actual publication point, before observer delivery. Only
+        // two integers move under the revision clock's own tiny metadata lock.
+        self.revision_clock.publish(project.revision);
+        displaced
     }
 
     fn record(
@@ -290,18 +382,14 @@ impl History {
         changes: ChangeSet,
         operation_id: Option<String>,
     ) {
-        project.revision += 1;
-        let revision = project.revision;
-        for id in changes.layers.keys() {
-            self.layer_revisions.insert(*id, revision);
-        }
-        self.committed.push(Committed {
+        let prepared = self.prepare_record(Committed {
             kind,
             label,
-            revision,
+            revision: project.revision + 1,
             changes,
             operation_id,
         });
+        drop(self.publish_record(project, prepared));
     }
 
     /// Revert and drop the commands of the open transaction, if any, so a
@@ -345,7 +433,7 @@ impl History {
     /// # Panics
     ///
     /// When a transaction is already open: transactions do not nest.
-    pub fn transaction<T, E>(
+    pub fn transaction<T, E: From<CommandError> + std::fmt::Display>(
         &mut self,
         project: &mut Project,
         label: impl Into<String>,
@@ -362,24 +450,87 @@ impl History {
     /// # Panics
     ///
     /// When a transaction is already open: transactions do not nest.
-    pub fn transaction_for<T, E>(
+    pub fn transaction_for<T, E: From<CommandError> + std::fmt::Display>(
         &mut self,
         project: &mut Project,
         label: impl Into<String>,
         operation_id: Option<String>,
         f: impl FnOnce(&mut History, &mut Project) -> Result<T, E>,
     ) -> Result<T, E> {
+        self.transaction_with_publication(project, label, operation_id, false, f, || ())
+            .map(|(value, ())| value)
+    }
+
+    /// Publish prepared database/DataLink pointer moves in the exact final
+    /// section that records this transaction's project revision, undo and event.
+    /// Source I/O, SQL, validation, try_clone and any slot-lock acquisition must
+    /// precede this call. `publish` is infallible bounded memory movement only;
+    /// return displaced owners so their destructors run after permit release.
+    /// Empty command groups are refused before publication: a database mutation
+    /// must have an actual history command describing its changes.
+    pub fn transaction_for_with_publication<T, E: From<CommandError> + std::fmt::Display, R>(
+        &mut self,
+        project: &mut Project,
+        label: impl Into<String>,
+        operation_id: Option<String>,
+        apply: impl FnOnce(&mut History, &mut Project) -> Result<T, E>,
+        publish: impl FnOnce() -> R,
+    ) -> Result<(T, R), E> {
+        self.transaction_with_publication(project, label, operation_id, true, apply, publish)
+    }
+
+    fn transaction_with_publication<T, E: From<CommandError> + std::fmt::Display, R>(
+        &mut self,
+        project: &mut Project,
+        label: impl Into<String>,
+        operation_id: Option<String>,
+        require_commands: bool,
+        f: impl FnOnce(&mut History, &mut Project) -> Result<T, E>,
+        publish: impl FnOnce() -> R,
+    ) -> Result<(T, R), E> {
         assert!(!self.is_open(), "History transactions do not nest");
+        self.check_commit_control().map_err(E::from)?;
         self.begin(label, operation_id);
         match f(self, project) {
             Ok(value) => {
-                self.end(project);
-                Ok(value)
+                let publication = if require_commands
+                    && self
+                        .open
+                        .as_ref()
+                        .is_none_or(|transaction| transaction.commands.is_empty())
+                {
+                    // A prepared publisher may own a pre-acquired DataLink
+                    // slot. Release it before compensation/command destruction.
+                    drop(publish);
+                    Err(CommandError::Other(
+                        "prepared publication needs at least one actual history command".into(),
+                    ))
+                } else {
+                    self.end_with_publication(project, publish)
+                };
+                match publication {
+                    Ok(published) => Ok((value, published)),
+                    Err(cancelled) => {
+                        // The cancellation mutex is already released. A failed
+                        // compensation publishes integrity evidence through abort.
+                        self.abort(project).map_err(E::from)?;
+                        Err(E::from(cancelled))
+                    }
+                }
             }
             Err(error) => {
+                // The unused publisher can own a metadata slot that data-command
+                // revert/Drop must acquire. No permit is held on this path.
+                drop(publish);
                 // `abort` takes the transaction before reverting, so it is
                 // closed even when a revert fails; `f`'s error is the cause.
-                let _ = self.abort(project);
+                if let Err(rollback) = self.abort(project)
+                    && self.commit_control.is_some()
+                {
+                    return Err(E::from(CommandError::Other(format!(
+                        "agent rollback failed after {error}: {rollback}; effects may remain"
+                    ))));
+                }
                 Err(error)
             }
         }
@@ -392,16 +543,41 @@ impl History {
         project: &mut Project,
         mut cmd: Box<dyn Command>,
     ) -> Result<(), CommandError> {
+        self.check_commit_control()?;
         self.touched_data = cmd.touches_data();
         cmd.apply(project)?;
         if let Some(t) = &mut self.open {
             t.push(cmd);
+            // An outer transaction owns compensation for this applied command.
+            self.check_commit_control()?;
         } else {
             let mut t = Transaction::new(cmd.label(), None);
             t.push(cmd);
-            self.commit(project, CommitKind::Apply, &t);
+            let prepared = self.prepare_record(Self::commit_record(project, CommitKind::Apply, &t));
+            let control = self.commit_control.clone();
+            let admission = control.as_ref().map(CommitControl::admit).transpose();
+            let mut admission = match admission {
+                Ok(admission) => admission,
+                Err(cancelled) => {
+                    if let Err(error) = t.commands[0].revert(project) {
+                        // Actual effects survived Stop: retain their revision and
+                        // event instead of reporting a clean cancellation.
+                        self.commit(project, CommitKind::Apply, &t);
+                        return Err(CommandError::Other(format!(
+                            "agent cancellation rollback failed; effects may remain: {error}"
+                        )));
+                    }
+                    return Err(cancelled);
+                }
+            };
+            let displaced_revisions = self.publish_record(project, prepared);
+            if let Some(admission) = &mut admission {
+                admission.published();
+            }
             self.undo.push(t);
-            self.redo.clear();
+            let discarded = std::mem::take(&mut self.redo);
+            drop(admission);
+            drop((discarded, displaced_revisions));
         }
         Ok(())
     }
@@ -411,44 +587,109 @@ impl History {
     /// The undo is a commit even when one of its commands fails to revert
     /// (the step is then dropped): the project may have changed part way.
     pub fn undo(&mut self, project: &mut Project) -> Result<Option<String>, CommandError> {
-        self.touched_data = false;
-        let Some(mut t) = self.undo.pop() else {
-            return Ok(None);
-        };
-        self.touched_data = touches_data(&t);
-        let mut result = Ok(());
-        for cmd in t.commands.iter_mut().rev() {
-            result = cmd.revert(project);
-            if result.is_err() {
-                break;
-            }
-        }
-        self.commit(project, CommitKind::Undo, &t);
-        result?;
-        let label = t.label.clone();
-        self.redo.push(t);
-        Ok(Some(label))
+        self.traverse(project, CommitKind::Undo)
     }
 
     /// Apply the most recently undone transaction again. Returns its label.
     /// A commit even when it fails part way, as [`undo`](Self::undo).
     pub fn redo(&mut self, project: &mut Project) -> Result<Option<String>, CommandError> {
+        self.traverse(project, CommitKind::Redo)
+    }
+
+    /// Undo/redo also apply before their short publication point. When Stop
+    /// wins, compensate just the commands actually traversed and put the exact
+    /// transaction back on its original stack. No cancellation lock is held
+    /// while applying either direction, including the compensation.
+    fn traverse(
+        &mut self,
+        project: &mut Project,
+        kind: CommitKind,
+    ) -> Result<Option<String>, CommandError> {
         self.touched_data = false;
-        let Some(mut t) = self.redo.pop() else {
+        self.check_commit_control()?;
+        let undo = kind == CommitKind::Undo;
+        let transaction = if undo {
+            self.undo.pop()
+        } else {
+            self.redo.pop()
+        };
+        let Some(mut t) = transaction else {
             return Ok(None);
         };
         self.touched_data = touches_data(&t);
+        let indices: Vec<_> = if undo {
+            (0..t.commands.len()).rev().collect()
+        } else {
+            (0..t.commands.len()).collect()
+        };
+        let mut completed = Vec::new();
         let mut result = Ok(());
-        for cmd in t.commands.iter_mut() {
-            result = cmd.apply(project);
+        for i in indices {
+            if let Err(cancelled) = self.check_commit_control() {
+                result = Err(cancelled);
+                break;
+            }
+            result = if undo {
+                t.commands[i].revert(project)
+            } else {
+                t.commands[i].apply(project)
+            };
             if result.is_err() {
                 break;
             }
+            completed.push(i);
         }
-        self.commit(project, CommitKind::Redo, &t);
-        result?;
+        // A real command failure may have changed state part way: preserve
+        // the established integrity behavior, even if Stop happened as well.
+        if let Err(ref error) = result
+            && !matches!(error, CommandError::Cancelled)
+        {
+            self.commit(project, kind, &t);
+            return result.map(|_| None);
+        }
+        let prepared = self.prepare_record(Self::commit_record(project, kind, &t));
         let label = t.label.clone();
-        self.undo.push(t);
+        let control = self.commit_control.clone();
+        let admission = if result.is_err() {
+            Err(CommandError::Cancelled)
+        } else {
+            control.as_ref().map(CommitControl::admit).transpose()
+        };
+        let mut admission = match admission {
+            Ok(admission) => admission,
+            Err(_) => {
+                for i in completed.into_iter().rev() {
+                    let restored = if undo {
+                        t.commands[i].apply(project)
+                    } else {
+                        t.commands[i].revert(project)
+                    };
+                    if let Err(error) = restored {
+                        self.commit(project, kind, &t);
+                        return Err(CommandError::Other(format!(
+                            "agent cancellation compensation failed; effects may remain: {error}"
+                        )));
+                    }
+                }
+                if undo {
+                    self.undo.push(t);
+                } else {
+                    self.redo.push(t);
+                }
+                return Err(CommandError::Cancelled);
+            }
+        };
+        let displaced_revisions = self.publish_record(project, prepared);
+        if let Some(admission) = &mut admission {
+            admission.published();
+        }
+        if undo {
+            self.redo.push(t);
+        } else {
+            self.undo.push(t);
+        }
+        drop(admission);
+        drop(displaced_revisions);
         Ok(Some(label))
     }
 
@@ -1398,6 +1639,61 @@ mod tests {
     use crate::geo::Crs;
     use crate::project::VectorSource;
     use crate::style::VectorStyle;
+
+    #[test]
+    fn final_publication_moves_large_prepared_metadata_without_copying_or_container_growth() {
+        let mut history = History::new();
+        let mut project = Project::new("Prepared publication");
+        let mut changes = ChangeSet::default();
+        for _ in 0..4096 {
+            changes.add_layer(LayerId::new(), ChangeFacet::Style);
+        }
+        let record = Committed {
+            kind: CommitKind::Apply,
+            label: "large label".repeat(256 * 1024),
+            revision: 1,
+            changes,
+            operation_id: Some("large operation".repeat(256 * 1024)),
+        };
+        let prepared = history.prepare_record(record);
+        let label = prepared.record.label.as_ptr();
+        let operation = prepared.record.operation_id.as_ref().unwrap().as_ptr();
+        let changed_layer =
+            prepared.record.changes.layers.first_key_value().unwrap().0 as *const LayerId;
+        let revision_layer =
+            prepared.layer_revisions.first_key_value().unwrap().0 as *const LayerId;
+        let committed_buffer = history.committed.as_ptr();
+        let undo_buffer = history.undo.as_ptr();
+        let redo_buffer = history.redo.as_ptr();
+        let control = CommitControl::default();
+        let mut permit = control.admit().unwrap();
+        let displaced = history.publish_record(&mut project, prepared);
+        permit.published();
+        drop(permit);
+        drop(displaced);
+        let actual = &history.committed[0];
+        assert_eq!(actual.label.as_ptr(), label);
+        assert_eq!(actual.operation_id.as_ref().unwrap().as_ptr(), operation);
+        assert_eq!(
+            actual.changes.layers.first_key_value().unwrap().0 as *const LayerId,
+            changed_layer
+        );
+        assert_eq!(
+            history.layer_revisions.first_key_value().unwrap().0 as *const LayerId,
+            revision_layer
+        );
+        assert_eq!(history.committed.as_ptr(), committed_buffer);
+        assert_eq!(history.undo.as_ptr(), undo_buffer);
+        assert_eq!(history.redo.as_ptr(), redo_buffer);
+        assert_eq!(project.revision, 1);
+        assert_eq!(history.revision_clock.version().revision, 1);
+        assert!(
+            history
+                .layer_revisions
+                .values()
+                .all(|revision| *revision == 1)
+        );
+    }
 
     /// `p` with its revision zeroed, to compare content across commits.
     fn content(p: &Project) -> Project {

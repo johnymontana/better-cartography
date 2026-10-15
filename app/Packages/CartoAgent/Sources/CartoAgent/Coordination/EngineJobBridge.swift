@@ -399,6 +399,19 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
         return decision
     }
 
+    /// Actual engine evidence that this exact provisional admission never
+    /// published. Runs without engine/registry locks and emits no terminal job.
+    public func registrationAborted(request: JobAdmissionRequest) {
+        let removed = state.withLock { state -> Bool in
+            guard state.attached, !state.live.contains(request.jobId), state.grants[request.jobId] == nil,
+                  let index = state.pendingAdmissions.firstIndex(where: { $0.request == request }) else { return false }
+            state.pendingAdmissions.remove(at: index)
+            publish(state)
+            return true
+        }
+        if removed { inbox.yield(.admissionsChanged) }
+    }
+
     private struct Candidate: Sendable {
         let grant: PendingAdmission
         let epoch: UInt64

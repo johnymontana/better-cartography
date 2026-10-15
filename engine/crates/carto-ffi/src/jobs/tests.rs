@@ -385,6 +385,7 @@ impl Policy {
 }
 
 impl JobAdmission for Policy {
+    fn registration_aborted(&self, _request: JobAdmissionRequest) {}
     fn admit(&self, request: JobAdmissionRequest, live: Vec<JobRecord>) -> Admission {
         self.asked.lock().unwrap().push((request, live.len()));
         self.answer.lock().unwrap().clone()

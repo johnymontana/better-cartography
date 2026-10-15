@@ -244,6 +244,7 @@ impl Session {
     /// own revision and is no event: an observer reads `document_id` and
     /// `revision` after opening one.
     pub fn continue_revision(&mut self, document: DocumentId, revision: u64) {
+        self.invalidate_agent_runs();
         // A change-set prepared against the replaced document never commits
         // onto its replacement (#44).
         self.changesets.document_replaced();
@@ -274,6 +275,7 @@ impl Session {
     /// commit [`fork_document_identity`](Self::fork_document_identity)
     /// and [`adopt_document_identity`](Self::adopt_document_identity) make.
     pub(crate) fn set_document_identity(&mut self, id: DocumentId) {
+        self.invalidate_agent_runs();
         // The history stays, so committed change-sets stay revertible
         // under the new identity (#44).
         self.changesets

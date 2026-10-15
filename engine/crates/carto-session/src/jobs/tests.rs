@@ -50,6 +50,141 @@ fn observed(session: &Session) -> Arc<Recorder> {
     recorder
 }
 
+#[test]
+fn run_owned_cancel_cannot_borrow_same_uuid_replacement_registry_with_a_colliding_job_id() {
+    let mut original = Session::new("Original owned work");
+    let project = original.project_json().unwrap();
+    let control = original
+        .begin_agent_run(&original.document_id().to_string())
+        .unwrap();
+    let registry = original.jobs();
+    let handle = new_handle(
+        registry
+            .register_for_agent(
+                JobSpec::import("data.raster.import", JobRequest::default()),
+                &control,
+            )
+            .unwrap(),
+    );
+    let id = handle.id().clone();
+    let mut replacement = Session::new("Replacement");
+    replacement.load_project_json(&project).unwrap();
+    assert_eq!(replacement.document_id(), original.document_id());
+    let new_registry = replacement.jobs();
+    assert!(!Arc::ptr_eq(&registry, &new_registry));
+    // A deterministic collision fixture proves routing uses registry ownership,
+    // rather than relying on UUID job IDs being unlikely to collide.
+    let mut record = registry.record(id.as_str()).unwrap();
+    record.label = "Replacement's independent job".into();
+    new_registry.shared.lock().insert(record, (None, false));
+    original.load_project_json(&project).unwrap();
+    assert!(
+        control.is_stopped(),
+        "actual same-UUID reload invalidates the old control"
+    );
+    // Stop's worker may already have cancelled the old queued job. Either way,
+    // the explicit cleanup reports its real terminal state and never the new one.
+    control.cancel_job(id.as_str()).unwrap();
+    assert_eq!(
+        registry.record(id.as_str()).unwrap().state,
+        JobState::Cancelled
+    );
+    assert!(!control.cancel_job(id.as_str()).unwrap());
+    assert_eq!(
+        new_registry.record(id.as_str()).unwrap().state,
+        JobState::Queued
+    );
+    assert!(matches!(
+        control.cancel_job("unowned"),
+        Err(SessionError::JobNotFound(_))
+    ));
+    assert!(
+        new_registry.cancel(id.as_str()).unwrap(),
+        "ordinary manual cancellation is unchanged"
+    );
+    assert_eq!(
+        new_registry.record(id.as_str()).unwrap().state,
+        JobState::Cancelled
+    );
+}
+
+#[test]
+fn prepared_registration_moves_large_metadata_and_events_without_copying_at_publication() {
+    let observer = Arc::new(Recorder::default());
+    let mut table = Table {
+        observer: Some(observer),
+        ..Default::default()
+    };
+    let label = "label".repeat(512 * 1024);
+    let key = "retry".repeat(512 * 1024);
+    let label_pointer = label.as_ptr();
+    let key_pointer = key.as_ptr();
+    let record = JobRecord {
+        id: JobId::new(),
+        kind: JobKind::Import,
+        operation_id: Some("data.raster.import".into()),
+        idempotency_key: Some(key),
+        label,
+        state: JobState::Queued,
+        cancel_requested: false,
+        progress: None,
+        outputs: Vec::new(),
+        result: None,
+        diagnostic: None,
+        recovery_directory: None,
+    };
+    let prepared = table.prepare_registration(record, None, false);
+    let event = &prepared.event.targets[0].as_ref().unwrap().1;
+    let event_label_pointer = event.job.label.as_ptr();
+    let event_key_pointer = event.job.idempotency_key.as_ref().unwrap().as_ptr();
+    let control = carto_core::command::CommitControl::default();
+    let mut permit = control.admit().unwrap();
+    let id = table.publish_registration(prepared);
+    permit.published();
+    drop(permit);
+    let actual = &table.jobs[&id].record;
+    assert_eq!(actual.label.as_ptr(), label_pointer);
+    assert_eq!(
+        actual.idempotency_key.as_ref().unwrap().as_ptr(),
+        key_pointer
+    );
+    let published = &table.outbox[0].1;
+    assert_eq!(published.job.label.as_ptr(), event_label_pointer);
+    assert_eq!(
+        published.job.idempotency_key.as_ref().unwrap().as_ptr(),
+        event_key_pointer
+    );
+    assert_eq!(published.sequence, table.sequence);
+    assert_eq!(published.job.label, actual.label);
+    assert_eq!(published.job.idempotency_key, actual.idempotency_key);
+    let mut running = actual.clone();
+    running.state = JobState::Running;
+    let event = table.prepare_job_event(running);
+    let event_label_pointer = event.targets[0].as_ref().unwrap().1.job.label.as_ptr();
+    let event_key_pointer = event.targets[0]
+        .as_ref()
+        .unwrap()
+        .1
+        .job
+        .idempotency_key
+        .as_ref()
+        .unwrap()
+        .as_ptr();
+    let mut permit = control.admit().unwrap();
+    table.jobs.get_mut(&id).unwrap().record.state = JobState::Running;
+    table.publish_job_event(event);
+    permit.published();
+    drop(permit);
+    let running = &table.outbox[1].1;
+    assert_eq!(running.job.label.as_ptr(), event_label_pointer);
+    assert_eq!(
+        running.job.idempotency_key.as_ref().unwrap().as_ptr(),
+        event_key_pointer
+    );
+    assert_eq!(running.sequence, table.sequence);
+    assert_eq!(running.job.state, table.jobs[&id].record.state);
+}
+
 fn square_session(dir: &Path) -> Session {
     let path = dir.join("square.geojson");
     std::fs::write(&path, SQUARE).unwrap();

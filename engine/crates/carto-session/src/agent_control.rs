@@ -1,0 +1,1035 @@
+//! Host-owned agent execution identity and revocable commit admission (#44).
+//! Neither run controls nor their replacement epoch are model arguments.
+
+use std::sync::{Arc, Mutex, Weak};
+
+use carto_core::command::{CommitControl, RevisionClock, RevisionVersion};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::capabilities::{Capability, Kind};
+use crate::jobs::JobRegistry;
+#[cfg(test)]
+use crate::jobs::JobTicket;
+use crate::{InvokeRequest, Outcome, Session, SessionError};
+
+mod native;
+
+#[derive(Debug, Default)]
+pub(crate) struct AgentEpoch(Mutex<Vec<Weak<RunState>>>);
+
+#[derive(Debug)]
+struct RunState {
+    commit: CommitControl,
+    jobs: Mutex<Vec<(Weak<JobRegistry>, String)>>,
+    cancel: std::sync::mpsc::Sender<Vec<(Weak<JobRegistry>, String)>>,
+    invalidated: AtomicBool,
+    native_effects: Mutex<std::collections::HashMap<[u8; 32], Arc<NativeEffectState>>>,
+}
+
+impl RunState {
+    fn new() -> Result<Self, SessionError> {
+        let (cancel, cancelled) = std::sync::mpsc::channel::<Vec<(Weak<JobRegistry>, String)>>();
+        // Prepare the cancellation worker before inference can start. Stop must
+        // not silently lose scheduling because native thread creation failed.
+        std::thread::Builder::new()
+            .name("agent-job-cancel".into())
+            .spawn(move || {
+                if let Ok(jobs) = cancelled.recv() {
+                    for (registry, id) in jobs {
+                        if let Some(registry) = registry.upgrade() {
+                            // One failing observer must not prevent requests to
+                            // the other owned jobs. Registry state stays actual.
+                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                let _ = registry.cancel(&id);
+                            }));
+                        }
+                    }
+                }
+            })
+            .map_err(|error| {
+                SessionError::Other(format!("Cannot create agent cancellation worker: {error}"))
+            })?;
+        Ok(Self {
+            commit: CommitControl::default(),
+            jobs: Mutex::new(Vec::new()),
+            cancel,
+            invalidated: AtomicBool::new(false),
+            native_effects: Mutex::new(Default::default()),
+        })
+    }
+    fn stop(&self, invalidated: bool) -> bool {
+        if invalidated {
+            self.invalidated.store(true, Ordering::Release);
+        }
+        let first = self.commit.stop();
+        if first {
+            let jobs = self
+                .jobs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            let _ = self.cancel.send(jobs);
+        }
+        first
+    }
+}
+
+impl Drop for RunState {
+    fn drop(&mut self) {
+        if self.commit.stop() {
+            let jobs = std::mem::take(
+                self.jobs
+                    .get_mut()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+            let _ = self.cancel.send(jobs);
+        }
+    }
+}
+
+#[derive(Debug)]
+struct NativeEffectState {
+    request: String,
+    operation_id: String,
+    issued: AtomicBool,
+}
+
+/// Native-only proof prepared away from MainActor. Issuance is a one-use logical
+/// ownership point; AppKit and actual completion are always outside its gate.
+#[derive(Debug, Clone)]
+pub struct AgentNativeEffectProof {
+    control: AgentRunControl,
+    state: Arc<NativeEffectState>,
+    clock: RevisionClock,
+    version: RevisionVersion,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeEffectAdmission {
+    Issued,
+    Stopped,
+    Replaced,
+    StaleRevision { expected: u64, actual: u64 },
+    StateChanged { revision: u64 },
+    AlreadyIssued,
+}
+
+impl AgentNativeEffectProof {
+    /// Only tiny run/clock locks, no Engine.session. The clock linearizes this
+    /// claim against actual manual publication, before delayed observers.
+    pub fn claim(&self) -> NativeEffectAdmission {
+        let mut permit = match self.control.state.commit.admit() {
+            Ok(permit) => permit,
+            Err(_) => {
+                return if self.control.state.invalidated.load(Ordering::Acquire) {
+                    NativeEffectAdmission::Replaced
+                } else {
+                    NativeEffectAdmission::Stopped
+                };
+            }
+        };
+        if self.control.state.invalidated.load(Ordering::Acquire) {
+            return NativeEffectAdmission::Replaced;
+        }
+        match self.clock.claim_once(self.version, &self.state.issued) {
+            Ok(true) => {
+                permit.published();
+                NativeEffectAdmission::Issued
+            }
+            Ok(false) => NativeEffectAdmission::AlreadyIssued,
+            Err(actual) if actual.revision != self.version.revision => {
+                NativeEffectAdmission::StaleRevision {
+                    expected: self.version.revision,
+                    actual: actual.revision,
+                }
+            }
+            Err(actual) => NativeEffectAdmission::StateChanged {
+                revision: actual.revision,
+            },
+        }
+    }
+}
+
+/// Private policy ownership. A stable payload hash cannot select or transfer a
+/// run owner, and keeping a pending approval does not keep a run alive.
+#[derive(Debug, Clone)]
+pub(crate) struct AgentApprovalOwner(Weak<RunState>);
+
+impl AgentApprovalOwner {
+    pub(crate) fn matches(&self, control: &AgentRunControl) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|state| Arc::ptr_eq(&state, &control.state))
+    }
+}
+
+/// An opaque native run, bound to one actual session incarnation. A reopened
+/// document's UUID and revision cannot resurrect this control.
+#[derive(Debug, Clone)]
+pub struct AgentRunControl {
+    document_id: String,
+    epoch: Arc<AgentEpoch>,
+    state: Arc<RunState>,
+}
+
+impl AgentRunControl {
+    /// Does not acquire Session/Engine. Only the tiny publication gate is shared
+    /// with commits; job cancellation/journal/observer callbacks happen after it.
+    pub fn stop(&self) -> bool {
+        // The pre-created worker owns delivery; acknowledgement never waits for
+        // a journal or observer callback. It consumes exactly this first batch.
+        self.state.stop(false)
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.state.commit.is_stopped()
+    }
+    pub fn document_id(&self) -> &str {
+        &self.document_id
+    }
+    /// Cancellation cleanup may outlive replacement/Stop, but selects only a
+    /// registry/identity this exact run actually published. No Session lookup or
+    /// fallback to a newer document's current registry is permitted.
+    pub fn cancel_job(&self, job_id: &str) -> Result<bool, SessionError> {
+        let registry = {
+            let jobs = self
+                .state
+                .jobs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            jobs.iter()
+                .find(|(_, id)| id == job_id)
+                .and_then(|(registry, _)| registry.upgrade())
+        };
+        let registry = registry.ok_or_else(|| SessionError::JobNotFound(job_id.into()))?;
+        // Actual journal/observer/cancellation callbacks run after metadata unlock.
+        registry.cancel(job_id)
+    }
+    pub(crate) fn commit(&self) -> CommitControl {
+        self.state.commit.clone()
+    }
+    pub(crate) fn approval_owner(&self) -> AgentApprovalOwner {
+        AgentApprovalOwner(Arc::downgrade(&self.state))
+    }
+
+    pub(crate) fn publish_owned_job<T>(
+        &self,
+        registry: &Arc<JobRegistry>,
+        id: &str,
+        publish: impl FnOnce() -> T,
+    ) -> Result<T, SessionError> {
+        let ownership = (Arc::downgrade(registry), id.to_string());
+        let mut jobs = self
+            .state
+            .jobs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if jobs.len() >= 256 {
+            return Err(SessionError::Other(
+                "Agent run reached its owned-job limit".into(),
+            ));
+        }
+        jobs.reserve(1);
+        // The registry table and this metadata slot are already acquired. The
+        // callback performs only prepared queue insertion, never admission/I/O.
+        let mut permit = self.state.commit.admit()?;
+        let result = publish();
+        jobs.push(ownership);
+        permit.published();
+        Ok(result)
+    }
+}
+
+impl AgentEpoch {
+    pub(crate) fn invalidate(&self) {
+        let controls = std::mem::take(
+            &mut *self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        for state in controls.into_iter().filter_map(|weak| weak.upgrade()) {
+            // Replacement may not wait on callbacks while holding Session.
+            // Revoke admission now and queue owned cancellation off that lock.
+            state.stop(true);
+        }
+    }
+}
+
+impl Session {
+    pub(crate) fn active_agent_run(&self) -> Option<AgentRunControl> {
+        self.active_agent_control.clone()
+    }
+
+    pub(crate) fn check_agent_control(
+        &self,
+        control: &AgentRunControl,
+        scope: &str,
+    ) -> Result<(), Outcome> {
+        if !Arc::ptr_eq(&self.agent_epoch, &control.epoch)
+            || control.document_id != self.document_id().to_string()
+        {
+            return Err(Outcome::Denied {
+                reason_code: "host.document_closed_or_replaced".into(),
+                scope: scope.into(),
+            });
+        }
+        if control.is_stopped() {
+            return Err(Outcome::Cancelled { job_id: None });
+        }
+        Ok(())
+    }
+
+    /// External work uses an owned issued-effect record, then performs its I/O
+    /// after this short section. The mark closure must only move in-memory state
+    /// and return displaced owners for later Drop. After issue, report the actual
+    /// completion even if Stop arrives; this is not a History rollback claim.
+    pub(crate) fn claim_agent_external_effect<T>(
+        &mut self,
+        control: &AgentRunControl,
+        scope: &str,
+        mark_owned_issued: impl FnOnce(&mut Self) -> T,
+    ) -> Result<T, Outcome> {
+        self.check_agent_control(control, scope)?;
+        let previous = self.active_agent_control.replace(control.clone());
+        let result = self
+            .publish_agent_state(mark_owned_issued)
+            .map_err(|_| Outcome::Cancelled { job_id: None });
+        self.active_agent_control = previous;
+        result
+    }
+
+    /// Exact native decision, bound atomically to the run's session incarnation.
+    /// A precheck followed by generic grant_approval could authorize a replacement.
+    pub fn grant_agent_approval(
+        &mut self,
+        control: &AgentRunControl,
+        approval_id: &str,
+    ) -> Result<crate::policy::PendingApproval, Outcome> {
+        self.check_agent_control(control, "policy.approval.grant")?;
+        if !self.approvals.owned_by(approval_id, control) {
+            return Err(Outcome::Denied {
+                reason_code: "policy.approval_unknown".into(),
+                scope: "policy.approval.grant".into(),
+            });
+        }
+        let previous = self.active_agent_control.replace(control.clone());
+        let result = self
+            .grant_approval(approval_id)
+            .map_err(|error| match error {
+                crate::policy::PolicyError::Cancelled => Outcome::Cancelled { job_id: None },
+                other => Outcome::Failed {
+                    message: other.to_string(),
+                },
+            });
+        self.active_agent_control = previous;
+        result
+    }
+
+    /// Cleanup remains allowed after Stop, but cannot touch a replacement's
+    /// approval or a newer run's identical payload at the same revision.
+    pub fn revoke_agent_approval(&mut self, control: &AgentRunControl, approval_id: &str) -> bool {
+        if !Arc::ptr_eq(&self.agent_epoch, &control.epoch)
+            || control.document_id != self.document_id().to_string()
+            || !self.approvals.owned_by(approval_id, control)
+        {
+            return false;
+        }
+        self.revoke_approval(approval_id)
+    }
+
+    pub fn revoke_agent_approvals(&mut self, control: &AgentRunControl) -> u64 {
+        if !Arc::ptr_eq(&self.agent_epoch, &control.epoch)
+            || control.document_id != self.document_id().to_string()
+        {
+            return 0;
+        }
+        let ids = self.approvals.owned_ids(control);
+        ids.into_iter()
+            .filter(|id| self.revoke_approval(id))
+            .count() as u64
+    }
+    /// Host-only, called once per explicit new run under the engine lock.
+    pub fn begin_agent_run(&self, document_id: &str) -> Result<AgentRunControl, SessionError> {
+        if document_id != self.document_id().to_string() {
+            return Err(SessionError::Other(
+                "Agent run target was closed or replaced".into(),
+            ));
+        }
+        let mut controls = self
+            .agent_epoch
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        controls.retain(|weak| weak.strong_count() != 0);
+        if controls.len() >= 64 {
+            return Err(SessionError::Other(
+                "Too many live agent run controls for this document".into(),
+            ));
+        }
+        let state = Arc::new(RunState::new()?);
+        controls.push(Arc::downgrade(&state));
+        Ok(AgentRunControl {
+            document_id: document_id.into(),
+            epoch: self.agent_epoch.clone(),
+            state,
+        })
+    }
+
+    pub(crate) fn invalidate_agent_runs(&mut self) {
+        self.agent_epoch.invalidate();
+        self.agent_epoch = Arc::new(AgentEpoch::default());
+    }
+
+    /// The actual dispatcher, with scoped History and commandless-state guards.
+    /// A caller must serialize this with the session, as the FFI does.
+    pub fn invoke_agent_controlled(
+        &mut self,
+        control: &AgentRunControl,
+        request: InvokeRequest,
+    ) -> Outcome {
+        if let Err(refused) = self.check_agent_control(control, &request.operation_id) {
+            return refused;
+        }
+        let previous = self.active_agent_control.replace(control.clone());
+        let previous_history = self.history.set_commit_control(Some(control.commit()));
+        let published = control.state.commit.publication_count();
+        let revision = self.revision();
+        let outcome = self.invoke(request);
+        self.history.set_commit_control(previous_history);
+        self.active_agent_control = previous;
+        // A late read/no-op has no committed evidence. Already recorded edits,
+        // state publications and real job identities keep their actual result.
+        if control.is_stopped()
+            && self.revision() == revision
+            && control.state.commit.publication_count() == published
+            && matches!(outcome, Outcome::Success { .. } | Outcome::Unchanged { .. })
+        {
+            Outcome::Cancelled { job_id: None }
+        } else {
+            outcome
+        }
+    }
+
+    /// Guard only a bounded in-memory publication. Construct/validate the value
+    /// first; return displaced values so expensive drops occur after the permit.
+    pub(crate) fn publish_agent_state<T>(
+        &mut self,
+        publish: impl FnOnce(&mut Self) -> T,
+    ) -> Result<T, SessionError> {
+        let control = self
+            .active_agent_control
+            .as_ref()
+            .map(AgentRunControl::commit);
+        let mut admission = control.as_ref().map(CommitControl::admit).transpose()?;
+        let value = publish(self);
+        self.history.revision_clock().publish(self.revision());
+        if let Some(admission) = &mut admission {
+            admission.published();
+        }
+        Ok(value)
+    }
+
+    /// Final native engine effects must revalidate under the engine lock even
+    /// after issuance. A manual edit after claim cannot be discarded by Open or
+    /// Revert. Stop after issuance does not invent rollback of an issued callback.
+    pub fn validate_native_effect(
+        &self,
+        proof: &AgentNativeEffectProof,
+        scope: &str,
+    ) -> Result<(), Outcome> {
+        if !Arc::ptr_eq(&self.agent_epoch, &proof.control.epoch)
+            || proof.control.document_id != self.document_id().to_string()
+        {
+            return Err(Outcome::Denied {
+                reason_code: "host.document_closed_or_replaced".into(),
+                scope: scope.into(),
+            });
+        }
+        if !proof.state.issued.load(Ordering::Acquire) {
+            return Err(Outcome::Denied {
+                reason_code: "host.native_effect_not_issued".into(),
+                scope: scope.into(),
+            });
+        }
+        if proof.state.operation_id != scope {
+            return Err(Outcome::Denied {
+                reason_code: "host.native_effect_scope_mismatch".into(),
+                scope: scope.into(),
+            });
+        }
+        if self.revision() != proof.version.revision {
+            return Err(Outcome::StaleRevision {
+                expected: proof.version.revision,
+                actual: self.revision(),
+            });
+        }
+        Ok(())
+    }
+
+    pub(crate) fn guard_agent_dispatch(&self, row: &Capability) -> Result<(), Outcome> {
+        let Some(control) = &self.active_agent_control else {
+            return Ok(());
+        };
+        if control.is_stopped() {
+            return Err(Outcome::Cancelled { job_id: None });
+        }
+        let audited = match row.kind {
+            Kind::Inspect => true,
+            Kind::Action => SAFE_ACTIONS.contains(&row.id),
+            Kind::Job => SAFE_JOBS.contains(&row.id),
+        };
+        if !audited {
+            // Temporary until staged/owned external (#579) and presentation/job
+            // (#44) effects acquire their own publication contract.
+            let owner = if row.id.starts_with("terrain.") || row.id.starts_with("host.settings.") {
+                "#44"
+            } else {
+                "#579"
+            };
+            return Err(Outcome::Unavailable {
+                state: "pending-adapter".into(),
+                owner: Some(owner.into()),
+                milestone: None,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Audited command/short-state paths. New action rows must explicitly acquire
+/// commit admission or an owned external-effect contract before joining this list.
+const SAFE_ACTIONS: &[&str] = &[
+    "agent.changeset.begin",
+    "agent.changeset.cancel",
+    "agent.changeset.commit",
+    "agent.changeset.revert",
+    "agent.constraint.add",
+    "agent.constraint.remove",
+    "agent.constraint.set",
+    "capability.registry.run",
+    "data.column.add",
+    "data.column.remove",
+    "data.column.set",
+    "data.raster.import",
+    "data.raster_url.import",
+    "document.history.redo",
+    "document.history.undo",
+    "host.context.set",
+    "label.layer_overrides.remove",
+    "label.override.remove",
+    "label.override.set",
+    "layer.blend.set",
+    "layer.lock.set",
+    "layer.name.set",
+    "layer.opacity.set",
+    "layer.scale_range.set",
+    "layer.style.set",
+    "layer.style.set_patch",
+    "layer.tree.group",
+    "layer.tree.move",
+    "layer.tree.remove",
+    "layer.tree.ungroup",
+    "layer.visibility.set",
+    "projection.crs.set",
+    "style.preset.apply",
+    "style.raster.set",
+    "style.simple.set",
+    "terrain.baseline.revert",
+    "terrain.builtin_preset.apply",
+    "terrain.lake_flattening.add",
+    "terrain.layer.remove",
+    "terrain.node.add",
+    "terrain.node.move",
+    "terrain.node.remove",
+    "terrain.node.set",
+    "terrain.node.set_enabled",
+    "terrain.node.set_parameter",
+    "terrain.node.set_port",
+    "terrain.output.set",
+    "terrain.pipeline.set",
+    "terrain.preset.add_copy",
+    "terrain.preset.apply",
+    "terrain.preset.import",
+    "terrain.preset.remove",
+    "terrain.preset.rename",
+    "terrain.preset.save",
+    "terrain.preset.set",
+    "terrain.scale.set",
+    "terrain.tint.add",
+    "terrain.tone.add",
+    "tile.mvt.add",
+    "tile.pmtiles.import",
+    "tile.xyz.add",
+    "view.extent.set",
+    "view.extent.set_to_data",
+    "view.extent.set_to_features",
+];
+
+/// External job completion needs its own staged/owned publication contract;
+/// queue/start admission by itself does not prove the filesystem effect safe.
+const SAFE_JOBS: &[&str] = &[];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use carto_core::command::CommandError;
+    use serde_json::json;
+
+    struct GatedJobObserver {
+        state: crate::jobs::JobState,
+        reached: std::sync::mpsc::Sender<String>,
+        released: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+    impl crate::jobs::JobObserver for GatedJobObserver {
+        fn job_event(&self, event: &crate::jobs::JobEvent) {
+            if event.job.state == self.state {
+                self.reached.send(event.job.id.to_string()).unwrap();
+                self.released
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(std::time::Duration::from_secs(30))
+                    .unwrap();
+            }
+        }
+    }
+
+    struct GatedJobAdmission {
+        gate: Arc<std::sync::Barrier>,
+        reserved: std::sync::mpsc::Sender<crate::jobs::JobAdmissionIdentity>,
+        aborted: std::sync::mpsc::Sender<()>,
+        provisional: AtomicBool,
+        registry: Weak<JobRegistry>,
+    }
+    impl crate::jobs::JobAdmission for GatedJobAdmission {
+        fn admit(
+            &self,
+            _spec: &crate::jobs::JobSpec,
+            _live: &[crate::jobs::JobRecord],
+            identity: &crate::jobs::JobAdmissionIdentity,
+        ) -> crate::jobs::Admission {
+            self.provisional.store(true, Ordering::Release);
+            self.reserved.send(identity.clone()).unwrap();
+            self.gate.wait();
+            crate::jobs::Admission::Admit
+        }
+        fn registration_aborted(
+            &self,
+            _spec: &crate::jobs::JobSpec,
+            identity: &crate::jobs::JobAdmissionIdentity,
+        ) {
+            // An actual registry read proves this callback holds no table lock.
+            assert!(
+                self.registry
+                    .upgrade()
+                    .unwrap()
+                    .record(identity.job_id.as_str())
+                    .is_none()
+            );
+            self.provisional.store(false, Ordering::Release);
+            self.aborted.send(()).unwrap();
+        }
+    }
+
+    #[test]
+    fn stop_during_actual_admission_publishes_no_job_and_releases_provisional_ownership() {
+        let mut session = Session::new("Final job admission");
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        session.active_agent_control = Some(control.clone());
+        let registry = session.jobs();
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let (reserved, identity) = std::sync::mpsc::channel();
+        let (aborted, cleanup) = std::sync::mpsc::channel();
+        let admission = Arc::new(GatedJobAdmission {
+            gate: gate.clone(),
+            reserved,
+            aborted,
+            provisional: AtomicBool::new(false),
+            registry: Arc::downgrade(&registry),
+        });
+        registry.set_admission(Some(admission.clone()));
+        let worker = std::thread::spawn(move || {
+            // Direct Rust requests can carry caller-sized metadata. Stop does
+            // not wait for any of its copying/cleanup under the commit permit.
+            let mut spec = crate::jobs::JobSpec::import(
+                "data.raster.import",
+                crate::jobs::JobRequest {
+                    idempotency_key: Some("retry".repeat(512 * 1024)),
+                    ..Default::default()
+                },
+            );
+            spec.label = "large metadata".repeat(256 * 1024);
+            let result = session.register_job(spec);
+            (session, result)
+        });
+        let identity = identity
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap();
+        assert!(admission.provisional.load(Ordering::Acquire));
+        assert!(control.stop());
+        gate.wait();
+        cleanup
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap();
+        let (_session, result) = worker.join().unwrap();
+        assert!(matches!(
+            result,
+            Err(SessionError::Command(CommandError::Cancelled))
+        ));
+        assert!(registry.record(identity.job_id.as_str()).is_none());
+        assert!(!admission.provisional.load(Ordering::Acquire));
+        assert!(control.state.jobs.lock().unwrap().is_empty());
+        assert_eq!(control.state.commit.publication_count(), 0);
+    }
+
+    #[test]
+    fn stop_during_registration_cancels_the_real_new_job_after_observer_returns() {
+        let mut session = Session::new("Registration race");
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        session.active_agent_control = Some(control.clone());
+        let registry = session.jobs();
+        let (reached, registered) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        registry.set_observer(Some(Arc::new(GatedJobObserver {
+            state: crate::jobs::JobState::Queued,
+            reached,
+            released: Mutex::new(released),
+        })));
+        let worker = std::thread::spawn(move || {
+            let result = session.register_job(crate::jobs::JobSpec::import(
+                "data.raster.import",
+                crate::jobs::JobRequest::default(),
+            ));
+            (session, result)
+        });
+        let id = registered
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap();
+        // Registration has published real ownership, but delivery is still gated.
+        // Stop must revoke the start gate independently of async cancellation.
+        assert!(control.stop());
+        assert!(control.is_stopped());
+        release.send(()).unwrap();
+        let (_session, result) = worker.join().unwrap();
+        let JobTicket::New(handle) = result.unwrap() else {
+            panic!("the already-published real job keeps its identity")
+        };
+        assert!(matches!(handle.start(), Err(SessionError::Cancelled)));
+        let actual = registry.record(&id).unwrap();
+        assert_eq!(actual.state, crate::jobs::JobState::Cancelled);
+        assert!(actual.cancel_requested);
+    }
+
+    #[test]
+    fn stop_acknowledges_before_running_job_observer_or_teardown_completes() {
+        let mut session = Session::new("Cancellation callback race");
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        session.active_agent_control = Some(control.clone());
+        let JobTicket::New(handle) = session
+            .register_job(crate::jobs::JobSpec::import(
+                "data.raster.import",
+                crate::jobs::JobRequest::default(),
+            ))
+            .unwrap()
+        else {
+            panic!("new owned job expected")
+        };
+        handle.start().unwrap();
+        let registry = session.jobs();
+        let (reached, cancelling) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        registry.set_observer(Some(Arc::new(GatedJobObserver {
+            state: crate::jobs::JobState::Cancelling,
+            reached,
+            released: Mutex::new(released),
+        })));
+        assert!(control.stop());
+        let id = cancelling
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap();
+        // A real cancel callback is now in flight. More Stop requests are local
+        // acknowledgements; no synthetic terminal event has been reported.
+        assert!(!control.stop());
+        assert_eq!(
+            registry.record(&id).unwrap().state,
+            crate::jobs::JobState::Cancelling
+        );
+        release.send(()).unwrap();
+        assert!(matches!(
+            handle.finish::<()>(Err(SessionError::Cancelled), Vec::new(), None),
+            Err(SessionError::Cancelled)
+        ));
+        assert_eq!(
+            registry.record(&id).unwrap().state,
+            crate::jobs::JobState::Cancelled
+        );
+    }
+
+    #[test]
+    fn old_cleanup_cannot_revoke_a_new_runs_identical_pending_or_granted_request() {
+        let mut session = Session::new("Run approval ownership");
+        let document = session.document_id().to_string();
+        let context = json!({"context": {
+            "document_id": document, "revision": 0,
+            "selected_layer_ids": [], "selected_feature_ids": [], "selected_label_ids": [],
+            "view_extent": {"min_x": 0, "min_y": 0, "max_x": 1, "max_y": 1}, "canvas_size": [800, 600],
+        }});
+        let request = InvokeRequest::new("host.context.set", context);
+        let old = session.begin_agent_run(&document).unwrap();
+        let Outcome::NeedsApproval { approval_id, .. } =
+            session.invoke_agent_controlled(&old, request.clone())
+        else {
+            panic!("old controlled request must stage")
+        };
+        session.grant_agent_approval(&old, &approval_id).unwrap();
+        old.stop();
+
+        let newer = session.begin_agent_run(&document).unwrap();
+        let Outcome::NeedsApproval {
+            approval_id: newer_id,
+            ..
+        } = session.invoke_agent_controlled(&newer, request.clone())
+        else {
+            panic!("new run needs its own actual user decision")
+        };
+        assert_eq!(
+            approval_id, newer_id,
+            "identical payload/revision must exercise the hash collision"
+        );
+        assert!(!session.revoke_agent_approval(&old, &approval_id));
+        assert_eq!(session.revoke_agent_approvals(&old), 0);
+        assert_eq!(session.pending_approvals().len(), 1);
+        session.grant_agent_approval(&newer, &newer_id).unwrap();
+        assert!(!session.revoke_agent_approval(&old, &approval_id));
+        assert_eq!(session.revoke_agent_approvals(&old), 0);
+
+        let mut replay = request;
+        replay.approval_id = Some(newer_id.clone());
+        let other = session.begin_agent_run(&document).unwrap();
+        assert!(
+            matches!(session.invoke_agent_controlled(&other, replay.clone()),
+            Outcome::Denied { ref reason_code, .. } if reason_code == "policy.approval_unknown")
+        );
+        assert!(session.invoke_agent_controlled(&newer, replay).is_ok());
+        assert!(session.host_context().is_some());
+        assert_eq!(session.revision(), 0);
+        assert_eq!(
+            session.revoke_agent_approvals(&newer),
+            0,
+            "successful replay consumes ownership"
+        );
+    }
+
+    #[test]
+    fn old_run_cannot_grant_an_identical_approval_in_a_same_uuid_replacement() {
+        let mut session = Session::new("Approval binding");
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let request = || {
+            InvokeRequest::new(
+                "asset.file.import",
+                json!({"path":"/tmp/never-owned-agent-symbol.svg"}),
+            )
+        };
+        let Outcome::NeedsApproval { approval_id, .. } = session.invoke(request()) else {
+            panic!("expected pending approval")
+        };
+        let project = session.project_json().unwrap();
+        session.load_project_json(&project).unwrap();
+        let Outcome::NeedsApproval {
+            approval_id: replacement_id,
+            ..
+        } = session.invoke(request())
+        else {
+            panic!("expected replacement approval")
+        };
+        assert_eq!(
+            approval_id, replacement_id,
+            "the regression must exercise identical old binding IDs"
+        );
+        assert_eq!(session.document_id().to_string(), control.document_id());
+        assert!(matches!(
+            session.grant_agent_approval(&control, &approval_id),
+            Err(Outcome::Denied { .. })
+        ));
+        assert!(
+            matches!(session.invoke(request()), Outcome::NeedsApproval { .. }),
+            "replacement must not inherit authorization"
+        );
+    }
+
+    #[test]
+    fn stop_at_real_approval_publication_preserves_the_pending_call_without_a_grant() {
+        let mut session = Session::new("Stopped approval");
+        let request = || {
+            InvokeRequest::new(
+                "asset.file.import",
+                json!({"path":"/tmp/never-owned-agent-symbol.svg"}),
+            )
+        };
+        let Outcome::NeedsApproval { approval_id, .. } = session.invoke(request()) else {
+            panic!("expected pending approval")
+        };
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        session.active_agent_control = Some(control.clone());
+        control.stop();
+        // Invoke the actual shared grant method with its active run installed:
+        // the final swap must refuse even after validation/preparation has run.
+        assert!(matches!(
+            session.grant_approval(&approval_id),
+            Err(crate::policy::PolicyError::Cancelled)
+        ));
+        session.active_agent_control = None;
+        assert!(matches!(
+            session.invoke(request()),
+            Outcome::NeedsApproval { .. }
+        ));
+        assert_eq!(session.pending_approvals().len(), 1);
+        assert_eq!(session.revision(), 0);
+    }
+
+    #[test]
+    fn old_controls_cannot_follow_reload_save_as_or_another_engine_with_the_same_uuid() {
+        let mut session = Session::new("Bound");
+        let document = session.document_id().to_string();
+        let reload = session.begin_agent_run(&document).unwrap();
+        let json = session.project_json().unwrap();
+        session.load_project_json(&json).unwrap();
+        assert_eq!(session.document_id().to_string(), document);
+        assert!(reload.is_stopped());
+        let request = || InvokeRequest::new("projection.crs.set", json!({"crs":"EPSG:4326"}));
+        assert!(matches!(
+            session.invoke_agent_controlled(&reload, request()),
+            Outcome::Denied { .. }
+        ));
+        let copy = session.begin_agent_run(&document).unwrap();
+        session.fork_document_identity();
+        assert!(copy.is_stopped());
+        assert!(matches!(
+            session.invoke_agent_controlled(&copy, request()),
+            Outcome::Denied { .. }
+        ));
+        let current = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let mut other = Session::new("Other");
+        other
+            .load_project_json(&session.project_json().unwrap())
+            .unwrap();
+        assert_eq!(other.document_id(), session.document_id());
+        assert!(matches!(
+            other.invoke_agent_controlled(&current, request()),
+            Outcome::Denied { .. }
+        ));
+        assert!(session.invoke_agent_controlled(&current, request()).is_ok());
+        let revision = session.revision();
+        current.stop();
+        assert!(matches!(
+            session.invoke_agent_controlled(
+                &current,
+                InvokeRequest::new("document.history.undo", json!({}))
+            ),
+            Outcome::Cancelled { .. }
+        ));
+        assert_eq!(session.revision(), revision);
+        session.undo().unwrap();
+        assert!(session.revision() > revision);
+    }
+
+    #[test]
+    fn live_controls_are_bounded_and_dropped_ones_do_not_leak_the_epoch() {
+        let session = Session::new("Controls");
+        let document = session.document_id().to_string();
+        let held: Vec<_> = (0..64)
+            .map(|_| session.begin_agent_run(&document).unwrap())
+            .collect();
+        assert!(session.begin_agent_run(&document).is_err());
+        drop(held);
+        assert!(session.begin_agent_run(&document).is_ok());
+    }
+
+    #[test]
+    fn unaudited_external_rows_are_refused_before_policy_staging_or_any_file_effect() {
+        let mut session = Session::new("External");
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("must-not-exist");
+        let request = InvokeRequest::new(
+            "data.database.import",
+            json!({"path":missing,"database":missing}),
+        );
+        assert!(
+            matches!(session.invoke_agent_controlled(&control,request),Outcome::Unavailable {ref owner,..} if owner.as_deref()==Some("#579"))
+        );
+        assert!(session.pending_approvals().is_empty());
+        assert!(!missing.exists());
+        assert_eq!(session.revision(), 0);
+        for id in SAFE_ACTIONS {
+            let row = crate::capabilities::find(id).unwrap();
+            assert_eq!(row.kind, Kind::Action, "{id}");
+            assert_eq!(
+                row.availability,
+                crate::capabilities::Availability::Implemented,
+                "{id}"
+            );
+        }
+        for row in crate::capabilities::manifest() {
+            if row.availability == crate::capabilities::Availability::Implemented {
+                match row.kind {
+                    Kind::Inspect => assert!(session.guard_agent_dispatch(row).is_ok()),
+                    Kind::Action | Kind::Job => {
+                        let allowed = SAFE_ACTIONS.contains(&row.id) || SAFE_JOBS.contains(&row.id);
+                        session.active_agent_control = Some(control.clone());
+                        assert_eq!(
+                            session.guard_agent_dispatch(row).is_ok(),
+                            allowed,
+                            "{}",
+                            row.id
+                        );
+                        session.active_agent_control = None;
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bounded_commandless_publication_checks_stop_at_the_actual_state_swap() {
+        let mut session = Session::new("Context");
+        let control = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        session.active_agent_control = Some(control.clone());
+        let context = crate::HostContext {
+            document_id: session.document_id().to_string(),
+            revision: session.revision(),
+            selected_layer_ids: vec![],
+            selected_feature_ids: vec![],
+            selected_label_ids: vec![],
+            view_extent: crate::Bbox::new(0., 0., 1., 1.),
+            canvas_size: (800, 600),
+        };
+        control.stop();
+        assert!(matches!(
+            session.set_host_context(context),
+            Err(SessionError::Command(
+                carto_core::command::CommandError::Cancelled
+            ))
+        ));
+        assert!(session.host_context().is_none());
+        session.active_agent_control = None;
+        assert_eq!(session.revision(), 0);
+        assert!(session.take_change_events().is_empty());
+    }
+}
