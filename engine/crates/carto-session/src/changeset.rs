@@ -529,6 +529,18 @@ impl StepTarget {
             StepTarget::View => None,
         }
     }
+
+    /// Bulk label removal writes every per-feature override on that layer.
+    /// Other layer values retain the existing exact-target/path rule.
+    fn overlaps(self, path: &str, other: Self, other_path: &str) -> bool {
+        (self == other && path == other_path)
+            || matches!((self, other),
+                (Self::Layer(layer), Self::Label { layer: other, .. })
+                    if layer == other && path == "/labels")
+            || matches!((self, other),
+                (Self::Label { layer, .. }, Self::Layer(other))
+                    if layer == other && other_path == "/labels")
+    }
 }
 
 /// A step prepared against the current state.
@@ -1628,19 +1640,23 @@ impl Session {
                     return Err(e.into());
                 }
             };
-            let repeated = targets
-                .iter()
-                .zip(&steps)
-                .any(|(t, s): (&StepTarget, &StepRecord)| {
-                    *t == prepared.target && s.path == prepared.path
-                });
-            if repeated {
+            let repeated =
+                targets
+                    .iter()
+                    .zip(&steps)
+                    .position(|(t, s): (&StepTarget, &StepRecord)| {
+                        t.overlaps(&s.path, prepared.target, &prepared.path)
+                    });
+            if let Some(previous) = repeated {
                 return Err(ChangeSetError::Invalid(vec![problem(
                     format!("/steps/{i}"),
                     "duplicate_target",
                     format!(
-                        "another step already writes {} of this target; one step per value",
-                        prepared.path
+                        "step {i} ({}) writes {} overlapping step {previous} ({}) at {}; one step per value",
+                        step.operation,
+                        prepared.path,
+                        steps[previous].operation,
+                        steps[previous].path
                     ),
                 )]));
             }
@@ -3323,6 +3339,137 @@ mod tests {
         let outcome = s.commit_change_set("op-noop").unwrap();
         assert!(matches!(outcome, ChangeSetOutcome::Unchanged(_)));
         assert_eq!(outcome.into_outcome(), Outcome::Unchanged { revision });
+    }
+
+    #[test]
+    fn begin_refuses_overlapping_bulk_and_feature_label_steps_without_effects() {
+        for operation in ["label.override.set", "label.override.remove"] {
+            for bulk_first in [false, true] {
+                for seeded in [false, true] {
+                    let (mut s, _dir, layer) = session_with_layer();
+                    let feature = s
+                        .query_table(&layer, &crate::TableQuery::default())
+                        .unwrap()
+                        .rows[0]
+                        .feature_id;
+                    if seeded {
+                        s.set_label_override(
+                            &layer,
+                            feature,
+                            LabelOverride {
+                                hidden: true,
+                                ..LabelOverride::default()
+                            },
+                        )
+                        .unwrap();
+                    }
+                    s.take_change_events();
+                    let before = s.label_overrides(&layer).unwrap();
+                    let revision = s.revision();
+                    let undo = s.undo_label().map(str::to_owned);
+                    let mut arguments = json!({"layer_id": layer, "feature_id": feature});
+                    if operation == "label.override.set" {
+                        arguments["override"] = json!({"rotation_deg": 15.0});
+                    }
+                    let mut steps = vec![
+                        (operation, arguments),
+                        ("label.layer_overrides.remove", json!({"layer_id": layer})),
+                    ];
+                    if bulk_first {
+                        steps.reverse();
+                    }
+                    let first = steps[0].0;
+                    let second = steps[1].0;
+                    let outcome = s.invoke(InvokeRequest::new(
+                        "agent.changeset.begin",
+                        serde_json::to_value(spec("overlap", "Label edits", steps)).unwrap(),
+                    ));
+                    let Outcome::ValidationError { problems } = outcome else {
+                        panic!(
+                            "accepted overlapping {operation}, bulk_first={bulk_first}, seeded={seeded}"
+                        );
+                    };
+                    assert_eq!(problems.len(), 1);
+                    assert_eq!(problems[0].path, "/steps/1");
+                    assert_eq!(problems[0].code, "duplicate_target");
+                    assert!(problems[0].message.contains(&format!("step 0 ({first})")));
+                    assert!(problems[0].message.contains(&format!("step 1 ({second})")));
+                    assert_eq!(s.label_overrides(&layer).unwrap(), before);
+                    assert_eq!(s.revision(), revision);
+                    assert_eq!(s.undo_label(), undo.as_deref());
+                    assert!(s.change_sets().is_empty());
+                    assert!(s.take_change_events().is_empty());
+                    assert!(!s.history_is_open());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bulk_and_feature_labels_on_different_layers_commit_and_revert() {
+        for operation in ["label.override.set", "label.override.remove"] {
+            for bulk_first in [false, true] {
+                let (mut s, dir, a) = session_with_layer();
+                let b = second_layer(&mut s, &dir);
+                let feature = |s: &Session, layer: &str| {
+                    s.query_table(layer, &crate::TableQuery::default())
+                        .unwrap()
+                        .rows[0]
+                        .feature_id
+                };
+                let fa = feature(&s, &a);
+                let fb = feature(&s, &b);
+                for (layer, fid) in [(&a, fa), (&b, fb)] {
+                    s.set_label_override(
+                        layer,
+                        fid,
+                        LabelOverride {
+                            hidden: true,
+                            ..LabelOverride::default()
+                        },
+                    )
+                    .unwrap();
+                }
+                s.take_change_events();
+                let before_a = s.label_overrides(&a).unwrap();
+                let before_b = s.label_overrides(&b).unwrap();
+                let revision = s.revision();
+                let mut arguments = json!({"layer_id": b, "feature_id": fb});
+                if operation == "label.override.set" {
+                    arguments["override"] = json!({"rotation_deg": 15.0});
+                }
+                let mut steps = vec![
+                    (operation, arguments),
+                    ("label.layer_overrides.remove", json!({"layer_id": a})),
+                ];
+                if bulk_first {
+                    steps.reverse();
+                }
+                // Sharing a layer with a different value is also allowed.
+                steps.push(("layer.opacity.set", json!({"layer_id": a, "opacity": 0.5})));
+                s.begin_change_set(spec("distinct", "Distinct label edits", steps))
+                    .unwrap();
+                assert_eq!(s.revision(), revision);
+                s.commit_change_set("distinct").unwrap();
+                assert_eq!(s.revision(), revision + 1);
+                assert!(s.label_overrides(&a).unwrap().is_empty());
+                let actual = s.label_overrides(&b).unwrap();
+                if operation == "label.override.set" {
+                    assert_eq!(actual.len(), 1);
+                    assert_eq!(actual[0].1.rotation_deg, Some(15.0));
+                } else {
+                    assert!(actual.is_empty());
+                }
+                assert_eq!(s.layer(&a).unwrap().opacity, 0.5);
+                assert_eq!(s.take_change_events().len(), 1);
+                s.revert_change_set("distinct").unwrap();
+                assert_eq!(s.label_overrides(&a).unwrap(), before_a);
+                assert_eq!(s.label_overrides(&b).unwrap(), before_b);
+                assert_eq!(s.layer(&a).unwrap().opacity, 1.0);
+                assert_eq!(s.revision(), revision + 2);
+                assert_eq!(s.take_change_events().len(), 1);
+            }
+        }
     }
 
     #[test]
