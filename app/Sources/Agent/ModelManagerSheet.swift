@@ -48,14 +48,14 @@ struct ModelManagerSheet: View {
                 }
                 HStack {
                     Button("Use Apple’s On-Device Model") { model.chooseSystemModel() }
-                    ForEach(model.profiles) { profile in
+                    ForEach(model.profiles.filter { $0.textEntryID != nil || $0.visionEntryID != nil }) { profile in
                         Button(profile.blockingEntryIDs.isEmpty ? "Use \(profile.name)" : "Install \(profile.name)…") {
                             controller.confirmProfile(profile)
                         }
                     }
                     Spacer()
                     Button("Continue Without a Model") { model.continueWithoutModel() }
-                }
+                }.disabled(model.selectingSystemProfile)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(4)
@@ -130,8 +130,9 @@ struct ModelManagerSheet: View {
                                                      set: { id in Task { await model.select(profile: id) } })) {
                     ForEach(model.profiles) { profile in
                         Text(profile.name + (profile.recommended ? " (recommended)" : "")).tag(profile.id)
+                            .disabled(!profile.selectable)
                     }
-                }
+                }.disabled(model.selectingSystemProfile)
                 .fixedSize()
                 if model.snapshot?.profileChosen == false {
                     Text("Default candidate; not chosen yet.").font(.caption).foregroundStyle(.secondary)
@@ -145,6 +146,8 @@ struct ModelManagerSheet: View {
             if let system = model.systemModel {
                 Text("Apple’s on-device model: \(ModelManagerModel.systemText(system))").font(.caption).foregroundStyle(.secondary)
             }
+            Text("Changing the profile or deleting a model stops active replies. Start a new reply after it finishes.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -211,23 +214,28 @@ final class ModelManagerController: ModelManagerBackend {
                             state: state(of: status))
         }
         let verified = Set(statuses.filter { $0.state.isVerified }.map(\.entry.id))
-        let profiles = catalog.profiles.map { candidate in
+        let system = Self.system(await SystemModelProvider().availability())
+        let profiles = Self.profileRows(catalog: catalog, verified: verified, system: system)
+        let chosen = (try? ProfileStore(url: store.profileURL).load()) != nil
+        // An unreadable setup record asks the first-run question again, visibly.
+        let setup = (try? ModelSetupStore(url: store.setupURL).load())?.kind
+        let choice = setup.map(Self.choice)
+        return ModelManagerSnapshot(rows: rows, profiles: profiles, selectedProfileID: profile.id, profileChosen: chosen,
+                                    systemModel: system, setupChoice: choice)
+    }
+
+    static func profileRows(catalog: ModelCatalog, verified: Set<String>, system: SystemModelStatus) -> [ProfileRow] {
+        catalog.profiles.map { candidate in
             let ids = candidate.references.map { reference -> String? in
                 reference.reference.kind == .system ? nil : catalog.entry(repo: reference.reference.repo)?.id
             }
             let text = ids.first ?? nil
             let vision = ids.count > 1 ? ids[1] : nil
             let blocking = [text, vision].compactMap(\.self).filter { !verified.contains($0) }
+            let systemAvailable = !candidate.references.contains { $0.reference.kind == .system } || system == .available
             return ProfileRow(id: candidate.id, name: candidate.name, textEntryID: text, visionEntryID: vision,
-                              recommended: candidate.recommended, selectable: blocking.isEmpty, blockingEntryIDs: blocking)
+                              recommended: candidate.recommended, selectable: blocking.isEmpty && systemAvailable, blockingEntryIDs: blocking)
         }
-        let chosen = (try? ProfileStore(url: store.profileURL).load()) != nil
-        // An unreadable setup record asks the first-run question again, visibly.
-        let setup = (try? ModelSetupStore(url: store.setupURL).load())?.kind
-        let choice = setup.map(Self.choice)
-        return ModelManagerSnapshot(rows: rows, profiles: profiles, selectedProfileID: profile.id, profileChosen: chosen,
-                                    systemModel: Self.system(await SystemModelProvider().availability()),
-                                    setupChoice: choice)
     }
 
     private func state(of status: ModelManagement.CatalogStatus) -> ModelRowState {
@@ -323,7 +331,12 @@ final class ModelManagerController: ModelManagerBackend {
     func remove(entryID: String, impact: DeletionImpact) async throws {
         let consent = DeleteConsent(entryID: impact.entryID, commit: impact.commit, bytesReclaimed: impact.bytesReclaimed,
                                     affectsActiveProfile: impact.affectsActiveProfile, supersededCommits: impact.supersededCommits)
-        try await management.remove(entryID: entryID, consent: consent)
+        // A cancelled SDK generation alone does not revoke an already entered
+        // engine tool. Retire actual Chat controls before changing model files,
+        // and hold new native starts until the real removal callback settles.
+        try await AgentNativePreparationActivity.shared.performModelTransition(
+            stopChats: { MapDocument.stopChatsForNativeActivity() },
+            operation: { try await self.management.remove(entryID: entryID, consent: consent) })
         let repo = try entry(entryID).repo
         for commit in [impact.commit] + impact.supersededCommits {
             try? store.removeMeasuredTimings(repo: repo, commit: commit)
@@ -332,7 +345,9 @@ final class ModelManagerController: ModelManagerBackend {
 
     func setProfile(id: String) async throws {
         do {
-            try await management.setProfile(id: id)
+            _ = try await AgentNativePreparationActivity.shared.performModelTransition(
+                stopChats: { MapDocument.stopChatsForNativeActivity() },
+                operation: { try await self.management.setProfile(id: id) })
         } catch let error as ModelManagement.ProfileError {
             switch error {
             case .unknownProfile(let id): throw ModelManagerMessage(text: "\(id) is not a profile in this app’s model catalog.")

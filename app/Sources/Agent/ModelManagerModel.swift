@@ -149,6 +149,10 @@ final class ModelManagerModel {
     }
 
     private(set) var snapshot: ModelManagerSnapshot?
+    private(set) var selectingSystemProfile = false
+    @ObservationIgnored private var profileChoiceGeneration = UUID()
+    @ObservationIgnored private var refreshGeneration = UUID()
+    @ObservationIgnored private var profileWriteTail: (id: UUID, task: Task<Void, Never>)?
     /// Set when the catalog or store cannot be read: maps are unaffected.
     private(set) var unavailable: String?
     /// The outcome of the last action, verbatim.
@@ -195,11 +199,17 @@ final class ModelManagerModel {
     }
 
     func refresh() async {
+        let request = UUID()
+        refreshGeneration = request
+        let choice = profileChoiceGeneration
         do {
-            snapshot = try await backend.load()
+            let result = try await backend.load()
+            guard refreshGeneration == request, profileChoiceGeneration == choice else { return }
+            snapshot = result
             unavailable = nil
             if let selection, !rows.contains(where: { $0.id == selection }) { self.selection = nil }
         } catch {
+            guard refreshGeneration == request, profileChoiceGeneration == choice else { return }
             snapshot = nil
             unavailable = Self.unavailableText(error)
         }
@@ -349,28 +359,43 @@ final class ModelManagerModel {
     // MARK: - Profiles and the first-run choice
 
     func select(profile id: String) async {
-        do {
-            try await backend.setProfile(id: id)
-            status = "Selected \(profiles.first { $0.id == id }?.name ?? id)."
-        } catch {
-            status = Self.message(error)
-        }
-        await refresh()
+        let generation = beginProfileChoice()
+        await persistProfileChoice(id: id, setup: nil,
+            done: "Selected \(profiles.first { $0.id == id }?.name ?? id).", generation: generation)
     }
 
-    func continueWithoutModel() {
-        record(.none, done: Self.withoutModelText)
+    @discardableResult
+    func continueWithoutModel() -> Task<Void, Never>? {
+        let generation = beginProfileChoice()
+        if profileWriteTail == nil {
+            record(.none, done: Self.withoutModelText)
+            return nil
+        }
+        return Task {
+            await persistProfileChoice(id: nil, setup: SetupChoice.none, done: Self.withoutModelText, generation: generation)
+        }
     }
 
     /// Apple's on-device model needs no install; when it is unavailable the precondition
     /// is shown and nothing is recorded (never retried on its own).
-    func chooseSystemModel() {
-        guard let system = snapshot?.systemModel else { return }
+    @discardableResult
+    func chooseSystemModel() -> Task<Void, Never>? {
+        let generation = beginProfileChoice()
+        guard let system = snapshot?.systemModel else { return nil }
         guard system == .available else {
             status = Self.systemText(system)
-            return
+            return nil
         }
-        record(.system, done: "Apple’s on-device model will be used. You can install a local model later in this window.")
+        guard let profile = profiles.first(where: { $0.textEntryID == nil && $0.visionEntryID == nil && $0.selectable }) else {
+            status = "Apple’s on-device model is missing from this app’s catalog."
+            return nil
+        }
+        selectingSystemProfile = true
+        return Task {
+            defer { if profileChoiceGeneration == generation { selectingSystemProfile = false } }
+            await persistProfileChoice(id: profile.id, setup: .system,
+                done: "Apple’s on-device model is selected. You can install a local model later in this window.", generation: generation)
+        }
     }
 
     /// Install every model the profile names that is not verified yet (the caller showed
@@ -378,24 +403,49 @@ final class ModelManagerModel {
     /// Stops at the first install that does not finish, leaving the profile unselected.
     @discardableResult
     func chooseProfile(_ id: String) -> Task<Void, Never> {
-        Task {
+        let generation = beginProfileChoice()
+        return Task {
             for entry in profiles.first(where: { $0.id == id })?.blockingEntryIDs ?? [] {
+                guard profileChoiceGeneration == generation else { return }
                 if let follow = install(entry) { await follow.value }
+                guard profileChoiceGeneration == generation else { return }
                 guard case .verified = rows.first(where: { $0.id == entry })?.state else {
                     status = notes[entry] ?? "\(entry) was not installed."
                     return
                 }
             }
+            await persistProfileChoice(id: id, setup: .profile(id: id),
+                done: "Selected \(profiles.first { $0.id == id }?.name ?? id).", generation: generation)
+        }
+    }
+
+    private func beginProfileChoice() -> UUID {
+        profileChoiceGeneration = UUID()
+        selectingSystemProfile = false
+        return profileChoiceGeneration
+    }
+
+    /// A newer choice retires waiting installs. An already issued profile write
+    /// may finish, so the newest write waits for it rather than being overwritten.
+    private func persistProfileChoice(id: String?, setup: SetupChoice?, done: String, generation: UUID) async {
+        let previous = profileWriteTail?.task
+        let writeID = UUID()
+        let task = Task {
+            await previous?.value
+            guard profileChoiceGeneration == generation else { return }
             do {
-                try await backend.setProfile(id: id)
+                if let id { try await backend.setProfile(id: id) }
+                guard profileChoiceGeneration == generation else { return }
+                if let setup { record(setup, done: done) } else { status = done }
             } catch {
+                guard profileChoiceGeneration == generation else { return }
                 status = Self.message(error)
-                await refresh()
-                return
             }
-            record(.profile(id: id), done: "Selected \(profiles.first { $0.id == id }?.name ?? id).")
             await refresh()
         }
+        profileWriteTail = (writeID, task)
+        await task.value
+        if profileWriteTail?.id == writeID { profileWriteTail = nil }
     }
 
     private func record(_ choice: SetupChoice, done: String) {
@@ -418,7 +468,7 @@ final class ModelManagerModel {
     static let firstRunTitle = "Choose a model for the agent"
     static let firstRunNotice = "You can use the app without a model; the agent features need one."
     static let withoutModelText =
-        "No model installed. Maps work as usual; open Better Cartography › Models… to install one later."
+        "Continue editing maps without starting the agent. Choose a model later in Better Cartography › Models…."
     static let deleteWhileActiveConsequence =
         "Any reply being generated with this model is cancelled; the map, its file, its undo history and the conversation are kept"
     static let profileKeptAfterDelete =
@@ -457,8 +507,9 @@ final class ModelManagerModel {
             parts.append(deleteWhileActiveConsequence + ".")
             parts.append(profileKeptAfterDelete)
         } else {
-            parts.append("The selected profile does not use it. Maps and conversations are not changed.")
+            parts.append("The selected profile does not use it. Maps and conversation history are kept.")
         }
+        parts.append("Active replies stop before model files are changed. Start a new reply after deletion finishes.")
         return parts.joined(separator: " ")
     }
 
