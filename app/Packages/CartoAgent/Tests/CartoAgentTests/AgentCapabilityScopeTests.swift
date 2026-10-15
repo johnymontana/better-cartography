@@ -97,7 +97,7 @@ struct AgentCapabilityScopeTests {
         let selected = manifest.rows.filter { scope.allows($0.id) }
         #expect(Set(selected.map(\.id)) == scope.allowedOperationIDs)
         #expect(Set(selected.filter { $0.kind != "inspect" }.map(\.id)) == edits)
-        #expect(selected.allSatisfy(\.isImplemented))
+        #expect(selected.allSatisfy { $0.isImplemented })
         #expect(selected.filter { $0.kind != "inspect" }.allSatisfy { $0.undoable && $0.effect == "reversible_edit" })
     }
 
