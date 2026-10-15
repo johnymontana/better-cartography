@@ -1,0 +1,25 @@
+{
+  "source_merge": "dd61b3e556585402a231338ebfa5e859e46991ab",
+  "source_tree": "0580db967dfeca80b8e297368643ab6c27967f3d",
+  "command": "cargo doc -p carto-session --no-deps --document-private-items",
+  "exit_code": 0,
+  "log": "/tmp/m31-prepr-native06-20261015/rustdoc-private.log",
+  "log_sha256": "122e96d77ee69e5bb10a39e12aa194e007308928082d9869526826835e5980f3",
+  "remaining_unrelated_warnings": 10,
+  "items": [
+    {
+      "item": "JobHandle",
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/target/doc/carto_session/jobs/struct.JobHandle.html",
+      "html_sha256": "c2045cbb3bce68d2a9224e25619c700b48240cff120621bef33e3a0cee43396c",
+      "first_docblock": "A job, as its runner holds it: reports progress and the outcome. One per job; dropped before finish it records cancelled when cancel was requested, else failed .",
+      "finish_link_resolves_to_own_method": true
+    },
+    {
+      "item": "PhysicalJobLease",
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/target/doc/carto_session/jobs/struct.PhysicalJobLease.html",
+      "html_sha256": "67b554e99a6d3cbe31b9eac308c25e1ebe5801ac9aa4921a63248e5fe3153d29",
+      "first_docblock": "Owns the registry\u2019s physical-work marker. Dropped last by JobHandle , after its callback and journal owners.",
+      "finish_link_resolves_to_own_method": null
+    }
+  ]
+}
