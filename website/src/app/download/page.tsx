@@ -1,0 +1,3 @@
+import type { Metadata } from 'next';
+export const metadata:Metadata={title:'Alpha availability',alternates:{canonical:'/download'}};
+export default function Download(){return <section className="reading"><p className="eyebrow">Early access</p><h1>A new mapmaking<br/>workspace is taking shape.</h1><p>Public alpha downloads are not available from this website yet.</p><p>When a build is ready, this page will list its version, Mac requirements, supported workflows, known limitations, installation instructions, and download verification details.</p><p>Early builds are for evaluation. Test with copies of your projects and review the release notes before using them for client work.</p><a className="button" href="/#beta">Explore beta participation ↗</a></section>}
