@@ -148,6 +148,31 @@ struct NativeDocumentHistoryTests {
         #expect(try opacity(document, layer: layer.id) == 1)
     }
 
+    @Test func readCleanupFollowsRetainedHistorySaveAsWithoutLeavingOldNativeActions() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let original = directory.appendingPathComponent("before-read.bcarto")
+        try DocumentPackageIO.write(contents: document.engine.preparePackageWrite(), to: original, original: nil)
+        try document.read(from: original, ofType: "com.bettercartography.bcarto.project")
+        let readHistory = document.engine.documentLifecycleControl()
+        #expect(try agentOpacity(document, layer: layer.id, opacity: 0.3, key: "after-read-before-copy").tag == "success")
+        let copy = try document.engine.preparePackageWrite().withNewDocumentIdentity()
+        try DocumentPackageIO.write(contents: copy, to: directory.appendingPathComponent("read-copy.bcarto"), original: nil)
+        #expect(document.engine.adoptDocumentIdentity(contents: copy))
+        #expect(readHistory.isClosed())
+        #expect(readHistory.sharesHistoryWith(other: document.engine.documentLifecycleControl()))
+        document.consumeNativeHistory()
+        for _ in 0..<10 { await Task.yield() }
+        let manager = try #require(document.undoManager)
+        #expect(manager.canUndo)
+        manager.undo()
+        #expect(try opacity(document, layer: layer.id) == 1)
+        #expect(!document.engine.canUndo())
+        #expect(!manager.canUndo, "The old pre-read import must not survive queued cleanup")
+        manager.redo()
+        #expect(try opacity(document, layer: layer.id) == 0.3)
+    }
+
     @Test func immediateNextPreparationWaitsForTheActualAgentRevisionBeforeContextFlush() async throws {
         let (document, layer, directory) = try fixture()
         defer { document.close(); try? FileManager.default.removeItem(at: directory) }

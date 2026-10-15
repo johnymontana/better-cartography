@@ -83,9 +83,10 @@ final class NativeDocumentHistory: NativeHistoryObserver, @unchecked Sendable {
             lastSequence = 0
         }
         Task { @MainActor [weak document] in
-            guard let document, !current.isClosed(),
-                  current.incarnationId() == document.engine.documentLifecycleControl().incarnationId() else { return }
-            document.nativeHistoryDidReplace(current)
+            guard let document else { return }
+            let actual = document.engine.documentLifecycleControl()
+            guard !actual.isClosed(), actual.sharesHistoryWith(other: current) else { return }
+            document.nativeHistoryDidReplace(actual)
         }
     }
 
