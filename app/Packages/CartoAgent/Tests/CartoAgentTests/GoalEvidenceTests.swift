@@ -181,4 +181,47 @@ struct GoalEvidenceTests {
         #expect(throws: (any Error).self) { try receiptPlan("host.view.toggle_layers_sidebar", pointer: "", equals: .null) }
     }
 
+    @Test func unknownReadValuesNeedNoInventedChecksAndCanPrecedeAdmissionWithinTheUserEpoch() throws {
+        let json = #"{"version":1,"steps":[{"id":"read","description":"Read actual unknown layer names","kind":"inspection","operation_id":"layer_tree_list","arguments":{}},{"id":"answer","description":"Report actual names","kind":"answer"}]}"#
+        let manifest = try CapabilityManifest.load(from: Engine())
+        let plan = try BoundGoalPlan.admit(json: json, runID: run, goalEpoch: 1, afterIndex: 3,
+            manifest: manifest, completions: [ground()], epochStartIndex: 0, revision: 1)
+        #expect(plan.draft.steps.first?.operationID == "layer.tree.list", "Only the immutable manifest canonicalizes an exact unambiguous tool name")
+        let witnesses = JSONValue.array([.object(["step_id": .string("read"), "operation_key": .string(key(1))]),
+                                         .object(["step_id": .string("answer")])]).jsonText
+        let report = plan.report(witnessJSON: witnesses, completions: [ground()], finalRevision: 1, hasModelAnswer: true)
+        #expect(report.isComplete && report.inspectionRevisions == ["read": 1])
+        #expect(!plan.report(witnessJSON: witnesses, completions: [ground()], finalRevision: 2, hasModelAnswer: true).isComplete,
+                "A manual edit invalidates the factual read-only final answer without replaying effects")
+        let nextEpoch = try BoundGoalPlan.admit(json: json, runID: run, goalEpoch: 2, afterIndex: 3,
+            manifest: manifest, completions: [ground()], epochStartIndex: 2, revision: 1)
+        #expect(!nextEpoch.report(witnessJSON: witnesses, completions: [ground()], finalRevision: 1, hasModelAnswer: true).isComplete,
+                "An earlier user epoch's key cannot witness this goal's inspection")
+        let verification = json.replacingOccurrences(of: "\"kind\":\"inspection\"", with: "\"kind\":\"verification\",\"result_checks\":[{\"pointer\":\"/0/name\",\"equals\":\"Rivers\"}]")
+        let finalPlan = try BoundGoalPlan.admit(json: verification, runID: run, goalEpoch: 1, afterIndex: 3,
+            manifest: manifest, completions: [ground()], epochStartIndex: 0, revision: 1)
+        #expect(!finalPlan.report(witnessJSON: witnesses, completions: [ground()], finalRevision: 1, hasModelAnswer: true).isComplete,
+                "Final verification cannot be retroactive even when a prior literal result matches")
+    }
+
+    @Test func planDiagnosticsRejectUnknownAmbiguousNamesAndExposeTheSpecificMissingField() throws {
+        let manifest = try CapabilityManifest.load(from: Engine())
+        do {
+            _ = try BoundGoalPlan.decodePlan(#"{"steps":[]}"#, manifest: manifest)
+            Issue.record("Missing version was accepted")
+        } catch let problem as BoundGoalPlan.Problem {
+            #expect(problem.code == "goal_plan.missing_field" && problem.field == "/version")
+            #expect(problem.diagnostic["code"] == .string("goal_plan.missing_field"))
+        }
+        let json = #"{"version":1,"steps":[{"id":"read","description":"Read","kind":"inspection","operation_id":"invented_tool","arguments":{}}]}"#
+        #expect(throws: BoundGoalPlan.Problem.self) { try BoundGoalPlan.decodePlan(json, manifest: manifest) }
+        let ambiguous = CapabilityManifest(rows: [
+            CapabilityRow(id: "a.b", domain: "layer", kind: "inspect", summary: "First"),
+            CapabilityRow(id: "a_b", domain: "layer", kind: "inspect", summary: "Second"),
+        ])
+        #expect(throws: BoundGoalPlan.Problem.self) {
+            try BoundGoalPlan.decodePlan(json.replacingOccurrences(of: "invented_tool", with: "a_b"), manifest: ambiguous)
+        }
+    }
+
 }

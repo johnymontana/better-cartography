@@ -7,6 +7,10 @@ import Foundation
 struct GoalPlanDraft: Codable, Sendable, Equatable {
     let version: Int
     let steps: [GoalStep]
+
+    func json() throws -> JSONValue {
+        try JSONValue.parse(String(decoding: JSONEncoder().encode(self), as: UTF8.self))
+    }
 }
 
 struct GoalStep: Codable, Sendable, Equatable {
@@ -83,6 +87,7 @@ struct BoundGoalPlan: Sendable {
     let draft: GoalPlanDraft
     let runID: UUID
     let goalEpoch: Int
+    let epochStartIndex: Int
     let admittedAfterIndex: Int
     let manifest: CapabilityManifest
     /// These rows return an acknowledgement, never physical cancellation or the
@@ -94,9 +99,9 @@ struct BoundGoalPlan: Sendable {
                       manifest: CapabilityManifest, completions: [AgentToolCompletion],
                       epochStartIndex: Int, revision: UInt64, trustedKeys: Set<OperationKey> = []) throws -> Self {
         guard json.utf8.count <= byteLimit else { throw Problem("The goal plan exceeds 12 KiB.") }
-        let plan = try JSONDecoder().decode(GoalPlanDraft.self, from: Data(json.utf8))
+        let plan = try decodePlan(json, manifest: manifest)
         guard plan.version == 1, (1...8).contains(plan.steps.count) else {
-            throw Problem("Use goal plan version 1 with one to eight steps.")
+            throw Problem("Use goal plan version 1 with one to eight steps.", code: "goal_plan.version_or_count")
         }
         let ids = plan.steps.map(\.id)
         guard Set(ids).count == ids.count, ids.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 64 }) else {
@@ -126,7 +131,7 @@ struct BoundGoalPlan: Sendable {
                 continue
             }
             guard let operationID = step.operationID, let row = manifest.row(id: operationID), row.isImplemented || row.availability.state == "host-only" else {
-                throw Problem("Step \(step.id) needs an implemented operation in this run's immutable scope.")
+                throw Problem("Use an implemented operation from this run's immutable manifest.", code: "goal_plan.operation_unavailable", stepID: step.id, field: "operation_id")
             }
             let bindings = step.bindings ?? []
             let boundNames = Set(bindings.map(\.argument))
@@ -151,17 +156,21 @@ struct BoundGoalPlan: Sendable {
                 }
             }) else { throw Problem("Step \(step.id) bindings may fill only omitted typed identifier/ID-array arguments, never text, SQL, resources or arbitrary JSON.") }
             guard (step.kind != .effect) == (resolved.row.kind == "inspect") else {
-                throw Problem("Step \(step.id) cannot use a read as an effect or an action as verification.")
+                throw Problem("A read is inspection or verification; an action is an effect. The actual manifest row is \(resolved.row.kind).", code: "goal_plan.operation_kind", stepID: step.id, field: "kind")
             }
             let checks = step.resultChecks ?? []
             let verifies = step.verifies ?? []
             let receipt = step.kind == .effect && step.proof == .receipt
+            let requiresChecks = step.kind == .verification || receipt
+            let permitsChecks = step.kind == .inspection || requiresChecks
+            guard checks.allSatisfy({ $0.pointer.utf8.count <= 512 && JSONPointer.isValid($0.pointer) }) else {
+                throw Problem("Use a literal RFC6901 pointer: empty for root, /0/name for an array row. Dot paths and queries are not supported.", code: "goal_plan.result_pointer", stepID: step.id, field: "result_checks.pointer")
+            }
             guard step.kind == .effect || step.proof == nil,
                   !receipt || ["file_overwrite", "host_mediated"].contains(resolved.row.effect) || acknowledgementIDs.contains(resolved.row.id),
-                  (step.kind != .effect || receipt) ? !checks.isEmpty : checks.isEmpty && verifies.isEmpty,
+                  !requiresChecks || !checks.isEmpty, permitsChecks || checks.isEmpty,
                   step.kind == .verification || verifies.isEmpty,
                   Set(verifies).count == verifies.count, Set(verifies).isSubset(of: effects),
-                  checks.allSatisfy({ $0.pointer.utf8.count <= 512 && JSONPointer.isValid($0.pointer) }),
                   !receipt || checks.allSatisfy({ Self.hasReceiptValue($0.equals) }) else {
                 throw Problem("Step \(step.id) needs literal result checks and valid effect references.")
             }
@@ -173,13 +182,13 @@ struct BoundGoalPlan: Sendable {
             for fact in grounding {
                 let path = fact.argument.hasPrefix("/") ? fact.argument : "/" + JSONPointer.escape(fact.argument)
                 guard let target = JSONPointer.value(at: path, in: resolved.arguments),
-                      let key = OperationKey(string: fact.operationKey), key.runID == runID,
+                      let key = OperationKey(string: fact.operationKey), key.runID == runID, key.index > epochStartIndex,
                       let completion = completions.last(where: { $0.key == key }),
                       EffectiveInvocation.resolve(operationID: completion.operationID, arguments: completion.arguments, manifest: manifest)?.row.kind == "inspect",
                       case .success(let inspectedRevision, let result, _) = completion.outcome,
                       inspectedRevision == revision,
                       JSONPointer.value(at: fact.pointer, in: result) == target else {
-                    throw Problem("Step \(step.id) target \(fact.argument) needs its literal value from an actual current-revision inspection.")
+                    throw Problem("Target needs its literal value from an actual current-revision inspection after this user goal epoch began.", code: "goal_plan.target_grounding", stepID: step.id, field: fact.argument)
                 }
                 groundedPaths.append(path)
             }
@@ -196,8 +205,45 @@ struct BoundGoalPlan: Sendable {
         for effect in stateEffects where !plan.steps.contains(where: { $0.kind == .verification && ($0.verifies ?? []).contains(effect) }) {
             throw Problem("Effect step \(effect) needs a later current-state verification step.")
         }
-        return Self(draft: plan, runID: runID, goalEpoch: goalEpoch, admittedAfterIndex: afterIndex,
+        return Self(draft: plan, runID: runID, goalEpoch: goalEpoch, epochStartIndex: epochStartIndex, admittedAfterIndex: afterIndex,
                     manifest: manifest)
+    }
+
+    /// Mechanical name resolution only: no invented argument, identifier, check
+    /// or semantic intent. Canonical frozen data is recorded separately from the
+    /// model's original tool payload, which remains in its actual transcript.
+    static func decodePlan(_ json: String, manifest: CapabilityManifest) throws -> GoalPlanDraft {
+        guard json.utf8.count <= byteLimit else { throw Problem("The goal plan exceeds 12 KiB.", code: "goal_plan.size") }
+        let raw: GoalPlanDraft
+        do { raw = try JSONDecoder().decode(GoalPlanDraft.self, from: Data(json.utf8)) }
+        catch DecodingError.keyNotFound(let key, let context) {
+            throw Problem("Required plan field is missing.", code: "goal_plan.missing_field",
+                          field: diagnosticPath(context.codingPath + [key]))
+        } catch DecodingError.typeMismatch(_, let context) {
+            throw Problem("Use the structured plan field's declared JSON type; do not put the plan or arguments in a JSON string.", code: "goal_plan.field_type", field: diagnosticPath(context.codingPath))
+        } catch DecodingError.valueNotFound(_, let context) {
+            throw Problem("Required plan field cannot be null.", code: "goal_plan.missing_value", field: diagnosticPath(context.codingPath))
+        } catch DecodingError.dataCorrupted(let context) where !context.codingPath.isEmpty {
+            throw Problem("Use a declared plan field value, including the documented kind/proof choices.", code: "goal_plan.field_value", field: diagnosticPath(context.codingPath))
+        } catch {
+            throw Problem("Use a structured version-1 goal_plan object with literal JSON arguments and values.", code: "goal_plan.invalid_json")
+        }
+        let steps = try raw.steps.map { step -> GoalStep in
+            guard let name = step.operationID else { return step }
+            let matches = manifest.rows.filter { $0.id == name || $0.toolName == name }
+            guard matches.count == 1, let id = matches.first?.id else {
+                throw Problem("Operation must be an exact unambiguous ID or tool name in this run's immutable manifest.",
+                              code: "goal_plan.unknown_operation", stepID: step.id, field: "operation_id")
+            }
+            return GoalStep(id: step.id, description: step.description, kind: step.kind, operationID: id,
+                            arguments: step.arguments, resultChecks: step.resultChecks, verifies: step.verifies,
+                            grounding: step.grounding, bindings: step.bindings, proof: step.proof)
+        }
+        return GoalPlanDraft(version: raw.version, steps: steps)
+    }
+
+    private static func diagnosticPath(_ keys: [any CodingKey]) -> String {
+        String(keys.map { "/" + JSONPointer.escape($0.stringValue) }.joined().prefix(512))
     }
 
     func report(witnessJSON: String?, completions: [AgentToolCompletion], finalRevision: UInt64,
@@ -207,10 +253,11 @@ struct BoundGoalPlan: Sendable {
               witnesses.count <= 8, Set(witnesses.map(\.stepID)).count == witnesses.count,
               Set(witnesses.map(\.stepID)).isSubset(of: Set(draft.steps.map(\.id))) else {
             return GoalEvidenceReport(verifiedStepIDs: [], modelAuthoredAnswerStepIDs: [],
-                                      unresolved: ["Supply at most eight unique plan-step witnesses as witnesses_json."])
+                                      unresolved: ["Supply at most eight unique structured plan-step witnesses."])
         }
         var verified: [String] = [], answers: [String] = [], unresolved: [String] = []
         var matches: [String: AgentToolCompletion] = [:]
+        let hasEffects = draft.steps.contains { $0.kind == .effect }
         var inspectionRevisions: [String: UInt64] = [:]
         var receipts: [String] = [], acknowledgements: [String] = [], completedJobs: [String] = []
         for step in draft.steps {
@@ -223,7 +270,8 @@ struct BoundGoalPlan: Sendable {
                 continue
             }
             guard let raw = witness.operationKey, let key = OperationKey(string: raw), key.runID == runID,
-                  key.index > admittedAfterIndex, step.kind != .effect || !trustedKeys.contains(key),
+                  key.index > (step.kind == .inspection ? epochStartIndex : admittedAfterIndex),
+                  step.kind != .effect || !trustedKeys.contains(key),
                   let completion = completions.last(where: { $0.key == key }),
                   completion.operationID == step.operationID,
                   let operationID = step.operationID, let template = step.arguments,
@@ -273,7 +321,7 @@ struct BoundGoalPlan: Sendable {
                     if case .jobStarted = completion.outcome { completedJobs.append(step.id) }
                 } else { unresolved.append("\(step.id): actual effect/receipt remains unverified (\(completion.outcome.tag))") }
             } else if case .success(let revision, let result, _) = completion.outcome,
-                      (step.kind == .inspection || revision == finalRevision),
+                      (step.kind == .inspection && hasEffects || revision == finalRevision),
                       (step.resultChecks ?? []).allSatisfy({ JSONPointer.value(at: $0.pointer, in: result) == $0.equals }) {
                 matches[step.id] = completion; verified.append(step.id)
                 if step.kind == .inspection { inspectionRevisions[step.id] = revision }
@@ -319,7 +367,23 @@ struct BoundGoalPlan: Sendable {
         return nil
     }
 
-    struct Problem: Error, LocalizedError { let message: String; init(_ message: String) { self.message = message }; var errorDescription: String? { message } }
+    struct Problem: Error, LocalizedError {
+        let message: String
+        let code: String
+        let stepID: String?
+        let field: String?
+        init(_ message: String, code: String = "goal_plan.invalid", stepID: String? = nil, field: String? = nil) {
+            self.message = String(message.prefix(1_024)); self.code = code
+            self.stepID = stepID.map { String($0.prefix(64)) }; self.field = field.map { String($0.prefix(512)) }
+        }
+        var diagnostic: JSONValue {
+            var object: [String: JSONValue] = ["code": .string(code), "message": .string(message)]
+            if let stepID { object["step_id"] = .string(stepID) }
+            if let field { object["field"] = .string(field) }
+            return .object(object)
+        }
+        var errorDescription: String? { diagnostic.jsonText }
+    }
 }
 
 /// RFC 6901 literal lookup only. No query, condition, coercion, tolerance, array

@@ -43,7 +43,7 @@ enum GoalScript {
     }
     static func plan(_ json: String, phase: String = "document_data", reason: String) -> FakeTurn {
         FakeTurn(steps: [.toolCall(name: "switch_phase", argumentsJSON: JSONValue.object([
-            "phase": .string(phase), "reason": .string(reason), "goal_plan_json": .string(json)]).jsonText)])
+            "phase": .string(phase), "reason": .string(reason), "goal_plan": (try? JSONValue.parse(json)) ?? .null]).jsonText)])
     }
     static func finish(_ text: String, witnesses: [(String, Int)], answers: [String] = []) -> FakeTurn {
         FakeTurn(steps: [.toolCallWithArguments(name: "finish", arguments: { transcript in
@@ -51,7 +51,7 @@ enum GoalScript {
                 JSONValue.object(["step_id": .string(id), "operation_key": .string(try key(index, in: transcript))])
             } + answers.map { .object(["step_id": .string($0)]) }
             return JSONValue.object(["summary": .string(text), "outcome": .string("done"),
-                                     "witnesses_json": .string(JSONValue.array(evidence).jsonText)]).jsonText
+                                     "witnesses": .array(evidence)]).jsonText
         })])
     }
     static func answerPlan() -> String {

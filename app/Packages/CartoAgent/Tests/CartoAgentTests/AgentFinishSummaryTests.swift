@@ -13,7 +13,7 @@ struct AgentFinishSummaryTests {
     static func finish(_ text: String, outcome: CompletionKind = .done) -> FakeTurn {
         FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: JSONValue.object([
             "summary": .string(text), "outcome": .string(outcome.rawValue),
-            "witnesses_json": .string(#"[{"step_id":"answer"}]"#)
+            "witnesses": .array([.object(["step_id": .string("answer")])])
         ]).jsonText)])
     }
 
