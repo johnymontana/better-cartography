@@ -415,6 +415,7 @@ impl Session {
         let mut job = JobSpec::import(operation, request)
             .labelled(label)
             .on_cancel(move || cancel.cancel());
+        job.kind = crate::JobKind::Terrain;
         if inline {
             job = job.run_inline();
         }

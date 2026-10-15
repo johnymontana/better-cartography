@@ -43,7 +43,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Job,
-        summary: "Prepare local elevation sources without mutation, then add one terrain layer (managed copy or linked file); never contacts the network: a remote source, or a VRT with an https:// or /vsicurl/ child, is validation_error enum at /sources, use terrain.layer_url.import.",
+        summary: "Prepare local elevation sources without mutation, then add one terrain layer (managed copy or linked file); never contacts the network: a remote source, or a VRT with an https:// or /vsicurl/ child, is validation_error enum at /sources, use terrain.layer_url.import. Runs inline; another invoke cannot interrupt it. Host Stop/Engine.cancel_job requests cancellation outside invoke; acknowledgement does not mean physical completion.",
         arguments: &[
             arg(
                 "sources",
@@ -399,7 +399,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Job,
-        summary: "Stream a typed terrain graph over a local DEM on an explicit grid and report tiles, a checksum and timings, without document edits or a raster output; a URL, or a VRT with a remote child, is validation_error at /dem.",
+        summary: "Stream a typed terrain graph over a local DEM on an explicit grid and report tiles, a checksum and timings, without document edits or a raster output; a URL, or a VRT with a remote child, is validation_error at /dem. Runs inline; another invoke cannot interrupt it. Host Stop/Engine.cancel_job requests cancellation outside invoke; acknowledgement does not mean physical completion.",
         arguments: &[
             arg("dem", ValueType::Path, Unit::None, "The local DEM file."),
             opt(
@@ -502,7 +502,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Job,
-        summary: "Stream a procedural classic workload (100M cells by default) and report stage timings.",
+        summary: "Stream a procedural classic workload (100M cells by default) and report stage timings. Runs inline and currently has no cancellation point; another invoke cannot interrupt it. The job ends after the workload returns.",
         arguments: &[
             opt(
                 "width",
@@ -1683,7 +1683,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Job,
-        summary: "Prepare a terrain layer's current mask dependencies (vector geometry in the grid) without changing it; a layer reading a remote source is denied prerequisite.network (local inputs only).",
+        summary: "Prepare a terrain layer's current mask dependencies (vector geometry in the grid) without changing it; a layer reading a remote source is denied prerequisite.network (local inputs only). Runs inline; another invoke cannot interrupt it. Host Stop/Engine.cancel_job requests cancellation outside invoke; acknowledgement does not mean physical completion.",
         arguments: &[LAYER],
         result: ValueType::Object {
             doc: "job_id and dependencies (an array of TerrainMaskDependency); a replayed idempotency key returns the job record.",
@@ -1717,7 +1717,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Job,
-        summary: "Hash and reopen the exact recorded local inputs of a terrain layer, without saving; a layer reading a remote source is denied prerequisite.network (local inputs only).",
+        summary: "Hash and reopen the exact recorded local inputs of a terrain layer, without saving; a layer reading a remote source is denied prerequisite.network (local inputs only). Runs inline; another invoke cannot interrupt it. Host Stop/Engine.cancel_job requests cancellation outside invoke; acknowledgement does not mean physical completion.",
         arguments: &[LAYER],
         result: ValueType::Object {
             doc: "job_id, ready and diagnostics (TerrainSourceVerification); a replayed idempotency key returns the job record.",
@@ -1842,7 +1842,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Action,
-        summary: "Cancel a job through the job registry by id. The terrain job rows run inline under the caller's lock, so a terrain job started through invoke has ended before another invoke can run: cancel it from outside invoke (Engine.cancel_job, job.registry.cancel, #502/#329).",
+        summary: "Request cancellation by job id; acknowledgement does not mean physical completion. Terrain job rows run inline: another invoke cannot interrupt them. Host Stop/Engine.cancel_job uses registry control outside invoke; foreign-process cancellation remains unavailable.",
         arguments: &[arg(
             "job_id",
             ValueType::String,
@@ -1875,7 +1875,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Job,
-        summary: "Generate contour lines from a terrain layer as a new (or replaced) vector layer; a source layer reading a remote source is denied prerequisite.network (local inputs only).",
+        summary: "Generate contour lines from a terrain layer as a new (or replaced) vector layer; a source layer reading a remote source is denied prerequisite.network (local inputs only). Runs inline; another invoke cannot interrupt it. Host Stop/Engine.cancel_job requests cancellation outside invoke; acknowledgement does not mean physical completion.",
         arguments: &[
             arg(
                 "source_layer_id",
@@ -2011,7 +2011,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Job,
-        summary: "Generate slope or aspect class polygons with exact cell boundaries as a new (or replaced) vector layer; a source layer reading a remote source is denied prerequisite.network (local inputs only).",
+        summary: "Generate slope or aspect class polygons with exact cell boundaries as a new (or replaced) vector layer; a source layer reading a remote source is denied prerequisite.network (local inputs only). Runs inline; another invoke cannot interrupt it. Host Stop/Engine.cancel_job requests cancellation outside invoke; acknowledgement does not mean physical completion.",
         arguments: &[
             arg(
                 "source_layer_id",
@@ -2203,7 +2203,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Job,
-        summary: "Prepare a remote elevation source (HTTPS COG or tile template) and add one terrain layer as a remote link; contacts the network. copy_into_map must be false (a managed copy needs a local numeric TIFF).",
+        summary: "Prepare a remote elevation source (HTTPS COG or tile template) and add one terrain layer as a remote link; contacts the network. copy_into_map must be false (a managed copy needs a local numeric TIFF). Runs inline; another invoke cannot interrupt it. Host Stop/Engine.cancel_job requests cancellation outside invoke; acknowledgement does not mean physical completion.",
         arguments: &[
             arg(
                 "url",

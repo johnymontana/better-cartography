@@ -85,6 +85,98 @@ fn class_spec(id: LayerId) -> ClassSpec {
     }
 }
 
+/// Both worker snapshots used by native sheets and inline capability snapshots
+/// reach admission as terrain computation, before preparation starts.
+#[test]
+fn generated_vectors_use_terrain_jobs_for_worker_and_inline_admission() {
+    #[derive(Default)]
+    struct Recorder(std::sync::Mutex<Vec<(crate::JobKind, bool, Option<&'static str>)>>);
+    impl crate::JobAdmission for Recorder {
+        fn admit(
+            &self,
+            spec: &JobSpec,
+            _live: &[crate::JobRecord],
+            _identity: &crate::JobAdmissionIdentity,
+        ) -> crate::Admission {
+            self.0
+                .lock()
+                .unwrap()
+                .push((spec.kind, spec.inline, spec.operation_id));
+            crate::Admission::Admit
+        }
+    }
+    let (_directory, session, source) = session();
+    let revision = session.revision();
+    let recorder = std::sync::Arc::new(Recorder::default());
+    session.set_job_admission(Some(recorder.clone()));
+    for inline in [false, true] {
+        let contour_control = control();
+        let contours = if inline {
+            session.snapshot_contours_registered(
+                spec(source),
+                contour_control.clone(),
+                JobRequest::default(),
+                true,
+            )
+        } else {
+            session.snapshot_contours_job(
+                spec(source),
+                contour_control.clone(),
+                JobRequest::default(),
+            )
+        }
+        .unwrap()
+        .into_new()
+        .unwrap();
+        let id = contours.job_id().unwrap().as_str();
+        assert_eq!(
+            session.job_record(id).unwrap().kind,
+            crate::JobKind::Terrain
+        );
+        assert!(session.cancel_job(id).unwrap());
+        assert!(contour_control.check_cancelled().is_err());
+        drop(contours);
+
+        let class_control = control();
+        let classes = if inline {
+            session.snapshot_classes_registered(
+                class_spec(source),
+                class_control.clone(),
+                JobRequest::default(),
+                true,
+            )
+        } else {
+            session.snapshot_classes_job(
+                class_spec(source),
+                class_control.clone(),
+                JobRequest::default(),
+            )
+        }
+        .unwrap()
+        .into_new()
+        .unwrap();
+        let id = classes.job_id().unwrap().as_str();
+        assert_eq!(
+            session.job_record(id).unwrap().kind,
+            crate::JobKind::Terrain
+        );
+        assert!(session.cancel_job(id).unwrap());
+        assert!(class_control.check_cancelled().is_err());
+        drop(classes);
+    }
+    assert_eq!(
+        *recorder.0.lock().unwrap(),
+        [false, true]
+            .into_iter()
+            .flat_map(|inline| {
+                ["terrain.contours.run", "terrain.classes.run"]
+                    .map(|id| (crate::JobKind::Terrain, inline, Some(id)))
+            })
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(session.revision(), revision);
+}
+
 #[test]
 fn classes_share_one_step_publication_and_keep_style_labels_and_retained_assets() {
     let (directory, mut session, id) = session();

@@ -41,7 +41,8 @@ pub enum JobKind {
     Export,
     TerrainRender,
     Import,
-    /// Terrain verification, pipeline runs and benchmarks (#328).
+    /// Contour/class generation, verification, pipeline runs and benchmarks.
+    /// Elevation-source imports remain `Import`; canvas rendering is `TerrainRender`.
     Terrain,
 }
 
@@ -177,9 +178,9 @@ impl Engine {
 
     /// Ask a job to stop: `true` once acknowledged (a queued job is then
     /// cancelled, a running one cancelling until its teardown ends),
-    /// `false` for a finished job; an error for an unknown id. Exports and
-    /// imports are cancelled through the registry alone, without the
-    /// engine lock, so the acknowledgement never waits behind a long
+    /// `false` for a finished job; an error for an unknown id. Exports,
+    /// imports and terrain computation are cancelled through the registry alone,
+    /// without the engine lock, so acknowledgement never waits behind a long
     /// engine call; only a live terrain render takes the lock, to reach
     /// its render controller.
     pub fn cancel_job(&self, job_id: String) -> Result<bool, EngineError> {

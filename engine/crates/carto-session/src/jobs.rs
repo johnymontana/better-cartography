@@ -88,8 +88,9 @@ pub enum JobKind {
     Export,
     TerrainRender,
     Import,
-    /// Terrain work that is neither an import nor a canvas render: mask and
-    /// source verification, pipeline runs and benchmarks (#328).
+    /// Contour/class generation, mask/source verification, pipeline runs and
+    /// benchmarks. Elevation-source imports remain `Import`, canvas terrain
+    /// renders remain `TerrainRender`, and map output remains `Export` (#612).
     Terrain,
 }
 
@@ -368,9 +369,9 @@ pub enum Admission {
 /// That is only safe for a job started off the engine lock (an export or
 /// terrain import worker). A job with [`JobSpec::inline`] set runs inside a
 /// `&mut Session` call, under the app's engine lock: holding it would block
-/// every engine call, `Engine.cancel_job` included, so the registry refuses
-/// it (`JobRefused`, naming the hold) rather than wait. #325 should decide
-/// such jobs with `Admit` or `Refuse`.
+/// ordinary session access, so the registry refuses it (`JobRefused`, naming
+/// the hold) rather than wait. Host registry cancellation remains available
+/// outside that lock. #325 should decide inline jobs with `Admit` or `Refuse`.
 ///
 /// `live` is this registry's live jobs only, never another process's
 /// journaled ones (#538).

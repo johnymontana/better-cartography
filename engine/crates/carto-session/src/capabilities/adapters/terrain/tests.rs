@@ -1454,6 +1454,7 @@ fn terrain_contours_run_matches_session() {
     assert_eq!(got["layer"]["kind"], "vector");
     let record = job(&s, &got["job_id"]);
     assert_eq!(record.state, JobState::Completed);
+    assert_eq!(record.kind, crate::JobKind::Terrain);
     assert_eq!(record.label, "Generate contours");
     assert_eq!(
         record.progress.as_ref().map(|p| p.stage.as_str()),
@@ -1579,6 +1580,7 @@ fn terrain_classes_run_matches_session() {
     assert_eq!(got["feature_count"], expected);
     let record = job(&s, &got["job_id"]);
     assert_eq!(record.state, JobState::Completed);
+    assert_eq!(record.kind, crate::JobKind::Terrain);
     assert_eq!(record.label, "Generate classes");
     let layer = got["layer"]["id"].as_str().unwrap().to_string();
     assert_eq!(
@@ -2084,4 +2086,47 @@ fn terrain_job_rows_cancel_from_the_registry_and_replay_their_key() {
         assert_eq!(s.revision(), revision, "{row}");
         assert_eq!(s.list_layers().len(), layers, "{row}");
     }
+}
+
+/// Discovery is what the model reads before calling the long-running rows. The
+/// cancellation contract must be on each row, rather than only the cancel tool.
+#[test]
+fn terrain_job_discovery_exposes_inline_cancel_limits() {
+    let mut session = Session::new("Cancellation contracts");
+    for id in [
+        "terrain.layer.import",
+        "terrain.layer_url.import",
+        "terrain.pipeline.run",
+        "terrain.mask.verify",
+        "terrain.source.verify",
+        "terrain.contours.run",
+        "terrain.classes.run",
+    ] {
+        let described = result(session.invoke(InvokeRequest::new(
+            "capability.registry.describe",
+            json!({"id": id}),
+        )));
+        let row = &described["capability"];
+        assert_eq!(row["cancellable"], true, "{id}");
+        let summary = row["summary"].as_str().unwrap();
+        for required in [
+            "Runs inline",
+            "another invoke cannot interrupt",
+            "Host Stop/Engine.cancel_job",
+            "acknowledgement does not mean physical completion",
+        ] {
+            assert!(summary.contains(required), "{id}: missing {required}");
+        }
+    }
+    let benchmark = result(session.invoke(InvokeRequest::new(
+        "capability.registry.describe",
+        json!({"id": "terrain.benchmark.run"}),
+    )));
+    assert_eq!(benchmark["capability"]["cancellable"], false);
+    assert!(
+        benchmark["capability"]["summary"]
+            .as_str()
+            .unwrap()
+            .contains("currently has no cancellation point")
+    );
 }

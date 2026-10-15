@@ -77,13 +77,15 @@ public struct AdmissionSnapshot: Sendable, Equatable {
     public var thermal: ThermalStateLevel
     public var declaredBytes: Int64
     public var budgetBytes: Int64
-    /// Exports and imports in flight in this process: admitted (or released) and not yet
-    /// ended, so also one that has not reported `running` yet.
+    /// Heavy jobs (export, import and terrain computation) in flight: admitted (or
+    /// released) and not physically settled, including one not yet reported `running`.
+    /// The original public field name is retained for source compatibility.
     public var runningExportOrImportCount: Int
     /// Mirrored terrain renders running (or cancelling) in this process.
     public var runningTerrainRenderCount: Int
-    /// Exports and imports the hook held and the coordinator has not released, process-wide,
+    /// Heavy jobs the hook held and the coordinator has not released, process-wide,
     /// including one whose `queued` event has not arrived yet (#565).
+    /// The original public field name is retained for source compatibility.
     public var heldExportOrImportCount: Int
 
     public init(pressure: MemoryPressureLevel, declaredBytes: Int64, budgetBytes: Int64, runningExportOrImportCount: Int,
@@ -105,15 +107,17 @@ public struct AdmissionSnapshot: Sendable, Equatable {
 ///
 /// - An inline job (it runs inside an engine call, under the engine lock) is admitted
 ///   unless pressure is critical, then refused; it is never held, since holding it would
-///   block every engine call (`Engine.cancelJob` included).
-/// - Other exports/imports refuse at critical pressure. At warning pressure or serious
-///   thermal state, they hold behind running exports/imports, visible terrain, or an
+///   block ordinary engine invocation. Host registry cancellation stays outside that lock.
+/// - Exports, imports and terrain computation are heavy. An admitted inline terrain
+///   job counts too: a later worker must wait until its physical owner settles.
+/// - Other heavy jobs refuse at critical pressure. At warning pressure or serious
+///   thermal state, they hold behind running heavy jobs, visible terrain, or an
 ///   earlier held admission. Global admission stamps preserve FIFO across documents
 ///   even when queued callbacks arrive out of order. Running visible terrain may hold
-///   the oldest export/import for at most one second; exports/imports remain serialized.
+///   the oldest heavy worker for at most one second; heavy workers remain serialized.
 ///
 /// Terrain render jobs are mirrored from the native controller and never reach this
-/// export/import hook. This policy never cancels the canvas or changes terrain quality.
+/// heavy-work hook. This policy never cancels the canvas or changes terrain quality.
 /// Native terrain/preview byte reservations are implemented separately under #639.
 /// Delayed registration evidence triggers an authoritative own-registry snapshot after
 /// five seconds; age alone cannot erase a granted or already-running job. Closed or
@@ -134,8 +138,14 @@ public enum AdmissionDecider {
 }
 
 extension JobKind {
-    /// Exports and imports: the jobs admission may hold.
-    var isHeavy: Bool { self == .export || self == .import }
+    /// Shared heavy-work accounting, independent of whether this invocation is inline.
+    /// Inline jobs cannot be held; they still block later workers until physical settlement.
+    var isHeavy: Bool {
+        switch self {
+        case .export, .import, .terrain: true
+        case .terrainRender: false
+        }
+    }
 }
 
 extension JobState {
@@ -154,7 +164,7 @@ final class AdmissionBox: Sendable {
     private struct Counts {
         var heavy: Int
         var terrain: Int
-        /// Held exports and imports, also those whose `queued` event has not arrived.
+        /// Held heavy jobs, also those whose `queued` event has not arrived.
         var held: Int
         var oldestHeldSequence: UInt64?
     }
@@ -298,9 +308,9 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
         var terminalOrder: [String] = []
         /// Live jobs this bridge has seen; terminal ones leave.
         var live: Set<String> = []
-        /// Exports and imports the hook held and the coordinator has not released.
+        /// Heavy jobs the hook held and the coordinator has not released.
         var held: Set<String> = []
-        /// Exports and imports in flight: admitted or released and not ended, whether or
+        /// Heavy jobs in flight: admitted or released and not physically settled, whether or
         /// not they reported `running` yet (a released job stays `queued` until its runner
         /// wakes, and counts from the release on).
         var inFlight: Set<String> = []
@@ -314,7 +324,7 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
             inFlight.count + pendingAdmissions.filter { !$0.held && $0.request.kind.isHeavy }.count
         }
 
-        /// Held exports and imports, also a held request whose `queued` event has not
+        /// Held heavy jobs, also a held request whose `queued` event has not
         /// arrived: otherwise a registration in that gap would pass it (#565).
         var heldCount: Int {
             held.count + pendingAdmissions.filter { $0.held && $0.request.kind.isHeavy }.count
@@ -417,8 +427,9 @@ public final class EngineJobBridge: JobObserver, JobAdmission, Sendable {
         withExtendedLifetime(detached?.1) {}
     }
 
-    /// Cancel a job at once, without the coordinator: exports and imports through the
+    /// Cancel a job at once, without the coordinator: heavy computation through the
     /// registry, a terrain render through its controller (`Engine.cancelJob`).
+    /// Acknowledgement alone never releases physical ownership or admission counts.
     public func cancel(jobID: String) throws -> Bool {
         guard let control = state.withLock({ $0.registration }) else { return false }
         return try control.cancelJob(jobId: jobID)
