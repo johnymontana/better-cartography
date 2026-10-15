@@ -86,3 +86,21 @@ registry pages and requires exactly the retained native-list IDs, including
 both original keyed outcomes. Root source review of the original checkpoint
 found no concrete P1/P2; this new projection/test delta still needs independent
 review, compilation and runtime checks. All executable gates remain UNRUN.
+
+## Actual focused development validation
+
+Source `0d4928e89d43b5460e415aa6e29777d642ccbe82` passed formatting, strict
+workspace/all-target Clippy and both canonical schema checks on merge
+`a9c35f80b596998c61c863c14508929e26a748e3`, based on accepted main `b8010812`.
+All34 job tests and17 journal tests passed, including the new actual128-import
+retry/listing cases, bounded mixed classes and foreign inspection pages.
+GPU and pinned terrain fixtures were required. Exact commands, durations and
+log hashes are in [604-development-check01.json](604-development-check01.json).
+The wrapper was first invoked with an extra bash argument and returned126
+before any checkout/build/test; the corrected invocation produced this receipt.
+
+Independent source integration review found no P1/P2 in bounded paging, exact
+lookup, gone-writer classification or retained payload limits. This is focused
+development evidence, not full current-main CI. Workspace/app, performance/CLI
+and final exact-head merge gates remain required; no model/native qualification
+is claimed. The following commit records evidence only.
