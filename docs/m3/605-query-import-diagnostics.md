@@ -1,3 +1,25 @@
+# Development validation — 2026-10-15
+
+The [development receipt](605-development-check01.json) supersedes the historical
+source-only checkpoints below. Source `5536362b`, based on accepted main
+`b8010812`, passed formatting, strict all-target workspace Clippy, canonical
+schemas, nine native bounded-query tests, the actual stored-empty diagnostic
+control, all 25 data-adapter checks and all three actual CLI query/import cases.
+The full GPU-required Rust workspace then passed **1976 tests**, with six existing
+test skips and two existing ignored doctests. No new test was skipped.
+
+Both earlier adapter failures remain in the receipt. Actual row-level evidence
+corrected the fixture assumption: this GeoJSON reader retains the input empty
+polygon as NULL. A separate actual stored `POLYGON EMPTY` control exercises the
+positive empty branch through the exact private production diagnostic helper.
+The parser refusal was already classified correctly; only its old expected
+message changed. No broad error-text classification or source-geometry repair
+was introduced. Independent review covered both corrections and the behavior-
+preserving private helper extraction.
+
+This is development evidence, not exact-merge full CI, running-app acceptance,
+actual-model quality or hardware qualification. Those remaining gates stay explicit.
+
 # #605 — bounded query replies and factual import diagnostics
 
 Initially a source-only checkpoint, rebased onto accepted main
