@@ -53,3 +53,23 @@ the active native validation window. Regenerating and inspecting private-item
 Rustdoc, the remaining required pre-PR checks, review and exact-current-main local
 CI remain pending before this change can be merged. No full-agent, real-model,
 hardware or human acceptance is established by this documentation correction.
+
+## Actual private-item Rustdoc verification
+
+The combined native continuation at merge
+`dd61b3e556585402a231338ebfa5e859e46991ab`, tree
+`0580db967dfeca80b8e297368643ab6c27967f3d`, ran
+`cargo doc -p carto-session --no-deps --document-private-items` successfully.
+The generated JobHandle docblock contains the original runner description and
+its `finish` link resolves to the actual public JobHandle method anchor. The
+private PhysicalJobLease docblock contains only its physical marker/drop-order
+description. The misplaced `Self::finish` warning is gone; ten unrelated
+private-item documentation warnings remain. Exact paths, HTML/log hashes and
+extracted docblocks are in [the inspection receipt](706-rustdoc-inspection.json).
+
+The earlier final05 combined pre-PR run passed format, strict workspace/all-target
+Clippy and both canonical schema checks, then failed an unrelated real remote
+preview test under the shared terrain-memory ledger. That failed run remains at
+`/tmp/m31-prepr-final05-20261015/receipt.json`; the independent native continuation
+is not a passing Rust/full-CI receipt. Required exact-current-main local CI remains
+pending. This documentation-only delta does not change runtime behavior.
