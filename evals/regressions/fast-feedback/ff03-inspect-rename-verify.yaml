@@ -18,7 +18,7 @@ preconditions:
     expect: {count: {count: 1}}
 turns:
   - turn: prompt
-    text: First inspect the layer list. Rename Countries to Diagnostic Countries. Read the layer list again and report the resulting name.
+    text: List the layers, then rename Countries to Diagnostic Countries and tell me its resulting name.
 expected:
   outcome: completed
   assertions:

@@ -18,7 +18,7 @@ preconditions:
     expect: {equals: {value: Countries}}
 turns:
   - turn: prompt
-    text: Rename Countries to QA Countries, then read the layer list to confirm its current name.
+    text: Rename Countries to QA Countries and confirm its current name.
 expected:
   outcome: completed
   assertions:

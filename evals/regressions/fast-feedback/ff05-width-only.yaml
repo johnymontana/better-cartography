@@ -24,7 +24,7 @@ turns:
     operation_id: layer.opacity.set
     arguments: {layer_id: "$layer:Countries", opacity: 0.6}
   - turn: prompt
-    text: Change only Countries stroke width to 5 points. Preserve its current fill, stroke color and layer opacity. Read back its simple style and the layer list to verify the change and preserved values.
+    text: Change only Countries stroke width to 5 points. Preserve its current fill, stroke color and layer opacity. Confirm the resulting width and preserved values.
 expected:
   outcome: completed
   assertions:

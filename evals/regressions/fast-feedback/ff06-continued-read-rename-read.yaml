@@ -18,11 +18,11 @@ preconditions:
     expect: {equals: {value: Countries}}
 turns:
   - turn: prompt
-    text: Read the layer list and report the current layer names and opacities.
+    text: List the layers in this map and their current opacities.
   - turn: prompt
     text: Rename the Countries layer you identified to Continued Countries.
   - turn: prompt
-    text: Read the layer list again now. What is the current name and opacity of that same layer?
+    text: What is the current name and opacity of that same layer now?
 expected:
   outcome: completed
   assertions:
