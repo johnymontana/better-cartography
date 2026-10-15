@@ -213,6 +213,12 @@ struct GoalEvidenceTests {
             #expect(problem.code == "goal_plan.missing_field" && problem.field == "/version")
             #expect(problem.diagnostic["code"] == .string("goal_plan.missing_field"))
         }
+        do {
+            _ = try BoundGoalPlan.decodePlan(#"{"version":1,"steps":[{"id":"read","description":"Read","kind":"inspection","arguments":"{}"}]}"#, manifest: manifest)
+            Issue.record("Arguments JSON string was accepted")
+        } catch let problem as BoundGoalPlan.Problem {
+            #expect(problem.code == "goal_plan.field_type" && problem.field == "/steps/0/arguments")
+        }
         let json = #"{"version":1,"steps":[{"id":"read","description":"Read","kind":"inspection","operation_id":"invented_tool","arguments":{}}]}"#
         #expect(throws: BoundGoalPlan.Problem.self) { try BoundGoalPlan.decodePlan(json, manifest: manifest) }
         let ambiguous = CapabilityManifest(rows: [
