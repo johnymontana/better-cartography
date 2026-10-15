@@ -2685,8 +2685,7 @@ fn terrain_local_worker_authority_is_retained_and_native_explicit_verification_w
         .unwrap()
         .with_url_resolver(refused())
         .verify(&big_control())
-        .err()
-        .expect("local verification refused");
+        .expect_err("local verification refused");
     assert!(
         matches!(
             error,
