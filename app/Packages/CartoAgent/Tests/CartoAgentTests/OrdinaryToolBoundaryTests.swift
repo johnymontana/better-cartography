@@ -7,7 +7,7 @@ import Testing
 
 /// Actual SDK sessions with scripted model requests. These isolate orchestration;
 /// their roomy test context is not evidence that the default model input fits.
-@Suite(.serialized, .timeLimit(.minutes(1)))
+@Suite(ConversationFixtureLifetime(), .serialized, .timeLimit(.minutes(1)))
 struct ActualModelInputAdmissionTests {
     static let limits = AgentRunLimits(contextTokens: 100_000, reservedOutputTokens: 512)
 

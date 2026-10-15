@@ -7,7 +7,7 @@ import Testing
 
 /// Production SDK/runner plus actual engine edits. The model is scripted, so this
 /// proves shared execution and evidence mechanisms, not System/MLX goal quality.
-@Suite(.timeLimit(.minutes(1)), .serialized)
+@Suite(ConversationFixtureLifetime(), .timeLimit(.minutes(1)), .serialized)
 struct CompoundGoalEngineTests {
     // Roomy scripted mechanism fixture only. This does not qualify the actual
     // installed model's unchanged 4096/512 default context/output budget.
@@ -62,11 +62,11 @@ struct CompoundGoalEngineTests {
             GoalScript.finish("Changed the stroke to blue; actual width remains4 points.", witnesses: [("stroke", 4), ("values", 5)], answers: ["answer"]),
         ]
         let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), engine.documentId())
-        defer { store.close() }
         let conversation = try store.createConversation(title: "Exact planned stroke, preserved manual width")
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         await coordinator.register(Fixtures.textProvider(script), role: .text)
         let runner = AgentRunner(documentID: engine.documentId(), host: host, coordinator: coordinator, store: store, conversationID: conversation)
+        ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
         let events = runner.subscribe()
         _ = try await runner.start(goal: "Change Manual Rivers stroke to #1D4ED8. Preserve its manual width and opacity.", profile: AgentRunnerTests.profile, limits: Self.limits)
         let (summary, _) = try await AgentRunnerTests.ended(events)
@@ -106,11 +106,11 @@ struct CompoundGoalEngineTests {
         ]
         let host = RunnerHost()
         let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), host.documentID())
-        defer { store.close() }
         let conversation = try store.createConversation(title: "Two explicit identical imports")
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         await coordinator.register(Fixtures.textProvider(script), role: .text)
         let runner = AgentRunner(documentID: host.documentID(), host: host, coordinator: coordinator, store: store, conversationID: conversation)
+        ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
         let events = runner.subscribe()
         _ = try await runner.start(goal: "Import \(source.path) twice, naming both copies Twice, then report both copies.", profile: AgentRunnerTests.profile, limits: Self.limits)
         let (summary, _) = try await AgentRunnerTests.ended(events)
@@ -150,11 +150,11 @@ struct CompoundGoalEngineTests {
         ]
         let engine = Engine()
         let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), engine.documentId())
-        defer { store.close() }
         let conversation = try store.createConversation(title: "Actual import then style")
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         await coordinator.register(Fixtures.textProvider(script), role: .text)
         let runner = AgentRunner(documentID: engine.documentId(), host: engine, coordinator: coordinator, store: store, conversationID: conversation)
+        ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
         let events = runner.subscribe()
         _ = try await runner.start(goal: "Import the local rivers file as New Rivers, set its stroke to #1D4ED8 and width to2 points, then report the resulting values.", profile: AgentRunnerTests.profile, limits: Self.limits)
         let (summary, _) = try await AgentRunnerTests.ended(events)
@@ -213,11 +213,11 @@ struct CompoundGoalEngineTests {
             GoalScript.finish("Grouped the two layers and verified Diagnostic Group.", witnesses: [("group", 3), ("rename", 4), ("values", 5)], answers: ["answer"]),
         ]
         let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), engine.documentId())
-        defer { store.close() }
         let conversation = try store.createConversation(title: "Actual group then rename")
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         await coordinator.register(Fixtures.textProvider(script), role: .text)
         let runner = AgentRunner(documentID: engine.documentId(), host: engine, coordinator: coordinator, store: store, conversationID: conversation)
+        ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
         let events = runner.subscribe()
         _ = try await runner.start(goal: "List layers, group Rivers A and Rivers B, rename the new group Diagnostic Group and verify the name.", profile: AgentRunnerTests.profile, limits: Self.limits)
         let (summary, _) = try await AgentRunnerTests.ended(events)
