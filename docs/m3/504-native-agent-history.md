@@ -1,45 +1,92 @@
-# #504 Native history integration
+# #504 — native history for the interactive preview
 
-This branch is in progress over the actual #579 engine source. It does not yet
-enable native Chat or qualify native dirty/Undo/save behavior.
+This change connects actual engine publications to the native document. It is the
+native history/dirty/Save foundation for M3 Interactive Agent Preview (#670), with
+full selective-revert presentation and model-driven Undo/Redo retained in M3.1.
 
-The first component assigns stable native history-step identities and records
-actual stack movement/depth/integrity separately from model change-event JSON.
-Prepared native receipt nodes publish at the actual History commit, retaining
-declared origin and document incarnation. Model event drains cannot consume them.
-The native mirror detaches queued ownership in one pointer move; decoding and
-destruction run after the mirror lock is released. Application, rollback, I/O,
-schema work and caller-sized copies stay outside cancellation publication gates.
+## Ownership and ordering
 
-An epoch-bound native edit lease starts before a native command/group, drains
-earlier receipts at that same boundary, and refuses agent final publication while
-native grouping is active. A losing applied command compensates outside the gate.
-An old incarnation cannot drain a replacement's receipts or release its lease.
-The lease is history ordering, not final native mutation authority. Prepared
-Raster/PMTiles commit wrappers still need actual under-Session epoch validation
-and revocable Close admission before that integration is complete.
+- Core `History` prepares immutable receipts before final publication. Each receipt
+  names its actual document/incarnation, monotonic sequence, origin, revision,
+  affected facets, exact Undo step UUID, stack movement/depth and integrity result.
+  The existing model change-event wire and capability manifest remain unchanged.
+- The independent native queue cannot be consumed by a model event reader. A
+  native edit can adopt the same immutable prefix while an observer is still
+  decoding it. Acknowledgement follows inbox adoption; queue decoding, callbacks
+  and displaced-owner destruction run outside the publication/Stop gates.
+- Cached native edit admissions exclude Agent publication until actual native work
+  and Undo registration finish. Cancelling a metadata sheet releases UI callbacks
+  immediately but keeps that admission until its original blocking worker settles.
+  Raster/PMTiles final wrappers validate the captured document epoch under Session
+  before consuming their source-only preparation, then use the shared handlers.
+  Close revokes an already-entered native command's final commit permission.
+- Caller/event-owned AppKit groups retain their ordering lease until their real
+  end. Agent units use a separate group at level zero. Save As retains the exact
+  History and step identities. A replacement inherits only the native ordering
+  nonce gate; its receipt queue, Undo identities and mutation authority stay fresh.
+- Native observer adoption records model checkpoints before UI delivery. Atomic
+  model-incarnation checks reject a read/replacement interposed after the receipt
+  identity precheck. Per-step native targets deduplicate registrations and bind
+  Undo/Redo to the actual Core top step; a delayed callback cannot traverse another
+  document or a newer step. Integrity failures add no fictitious Undo unit.
+- UI state refresh coalesces worker reads, validates revision/incarnation around a
+  bounded snapshot, and applies only to the captured document. The existing host
+  context producer publishes off MainActor through a strict lifecycle/revision
+  setter. An immediate next preparation drains receipts and awaits that actual
+  state refresh before flushing the latest selection.
+- Native conversation reopening uses the shared `EngineJobOutcomeSource` from
+  #331 rather than a source that reports no job outcomes. Missing/unknown outcomes
+  remain factual; no inference or authority is restored from history.
 
-The real Foundation UndoManager probe is
-`/private/tmp/m3-504-undo-group-proof.swift` with receipt `.log`. A caller-owned
-group containing manual-A, nested agent-B and manual-C receives callbacks
-manual-C → agent-B → manual-A on one Undo. A nested agent group does not preserve
-a separate unit. The public begin hook also observes automatic event grouping,
-so ownership must be marked by the native adapter; existing caller groups cannot
-be force-closed to manufacture acceptance.
+## Actual verification
 
-`CARGO_INCREMENTAL=0 cargo test -p carto-core --lib` passed all 161 tests
-(`/tmp/m3-504-core-native-history.log`), including four new native mirror tests:
-actual origin/step/Undo/Redo survives model-event drain; native grouping refuses
-without revision/Undo changes; an old lease cannot drain or release a replacement;
-and native editing plus Stop acknowledge while an agent application is gated,
-then compensate without a committed revision or event. Formatting/diff checks
-pass. Session/FFI extensions are source-only; no fresh bindings or native app
-checks have run on this branch. Builds are held for the foundation local-CI train.
+Source is based on accepted main `eed961083f95144b16607f38c59731b09abed8d1`
+(CI14 tree `349b7b978980ccf896f6526b0150aa2a411eb3a5`).
 
-Remaining work is the cached native observer/inbox, exact chronological AppKit
-registration, immediate dirty state and model-checkpoint integration, async
-existing HostContextSync producer, final prepared-import binding, removal of the
-temporary picker Undo compatibility registration, and meaningful native tests
-for grouping, interleaving, save/reopen, two documents and stale callbacks. Full
-M3.1 programmatic agent Undo/Redo and native-only capability automation are not
-qualified by this first core receipt.
+- Six public FFI regressions passed for paused observer delivery, entered Close,
+  exact native target/top-step identity, fresh-History group retention, and actual
+  Raster/PMTiles preparation preservation across replacement/Close.
+- Core native tests passed, including retained-History Save As, a native group
+  arriving during an entered Agent apply, independent model/native event drains,
+  and concurrent acknowledgement/decoding of a long immutable receipt prefix on
+  a 64 KiB worker stack.
+- Final source `0a9629b9` passed formatting, strict workspace Clippy and the full
+  GPU-required workspace: 1,886 top-level tests plus one isolated native child,
+  zero failures; six ignored tests and two ignored doctests. The final private
+  `Arc::into_inner` correction is included. Debug bindings were regenerated from
+  this engine tree after these checks.
+- Native app tests are implemented for native→agent→native Undo/Redo, two documents,
+  retained caller groups across actual saved-copy identity adoption and package
+  reads, delayed receipt adoption across Save As/read, cancelled original metadata
+  work, immediate next-turn context, and stale native context publication.
+  Their actual consuming Xcode run is pending on the combined #504/#45/#596 source.
+
+Generated bindings are ignored build artifacts, never committed. The immutable
+package receipt is `/tmp/m3-504-bindings-provenance.json`; local detailed logs are
+`/tmp/m3-504-native-ordering-ffi.log`, `/tmp/m3-504-native-drop.log`,
+`/tmp/m3-504-clippy-final.log`, `/tmp/m3-504-workspace-final.log` and
+`/tmp/m3-504-bindings-final.log`. No fake-provider result is real-model qualification.
+
+## Native verification steps
+
+1. Launch the exact tested **Better Cartography** app (`com.bettercartography.app`).
+   Open/import a small line map, select the line layer, then save the document.
+2. Choose an actually available local model in Models. Open Agent Chat and request
+   one supported constant edit, such as a thinner stroke. Verify the actual
+   inspector/engine result, dirty dot and one operation-labelled native Undo unit.
+3. Make another native edit. Use Edit → Undo twice: the native edit is reversed
+   first, then the Agent edit. Redo twice and verify both actual values/order.
+   Keep another open map unchanged throughout.
+4. Save, reopen the actual package, and verify the Agent edit persisted. Undo away
+   from the saved state and verify the document becomes dirty.
+5. Exercise an explicit native group and Save As while work is pending. A revised
+   Agent mutation remains refused until the native group/work actually settles;
+   no caller-owned group is force-closed and no old prepared edit retargets a
+   replacement. Closing acknowledges promptly without a late native registration.
+6. Immediately send a follow-up inspection after a completed edit. Verify its
+   first actual selection tool receives the new revision and current selection.
+
+Actual local-model/GUI receipts and exact-current-main local CI remain required
+before preview acceptance. Model proposals, broad external automation and advanced
+selective reverts are not qualified by these preview tests. Actual 16 GB #509
+qualification remains UNMET.
