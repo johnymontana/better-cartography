@@ -97,7 +97,7 @@ struct HostContextSyncTests {
         #expect((result["stale"] as? [Any])?.isEmpty == false)
     }
 
-    @Test func queuedContextCannotFollowSameUUIDSameRevisionReopen() async throws {
+    @Test func queuedContextCannotFollowSameUUIDReopen() async throws {
         let (engine, layer, directory) = try squareEngine()
         defer { try? FileManager.default.removeItem(at: directory) }
         let state = DocumentState()
@@ -114,7 +114,7 @@ struct HostContextSyncTests {
         // replacement before that worker reaches the actual Session setter.
         try engine.loadProjectJson(json: source)
         #expect(engine.documentId() == payload.documentID)
-        #expect(engine.revision() == payload.revision)
+        #expect(engine.revision() == payload.revision + 1, "reopen advances the document revision")
         gate.release()
         do { _ = try await old.value; Issue.record("A queued old incarnation must refuse") }
         catch { }

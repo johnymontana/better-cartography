@@ -34,7 +34,7 @@ mod tests {
         let engine = Engine::new();
         let old = engine.document_lifecycle_control();
         let source = engine.project_json().unwrap();
-        let context = json!({
+        let mut context = json!({
             "document_id": old.document_id(), "revision": 0,
             "selected_layer_ids": [], "selected_feature_ids": [], "selected_label_ids": [],
             "view_extent": {"min_x": 0, "min_y": 0, "max_x": 1, "max_y": 1},
@@ -42,21 +42,23 @@ mod tests {
         });
         engine.load_project_json(source).unwrap();
         assert_eq!(engine.document_id(), old.document_id());
+        let revision = engine.revision();
+        context["revision"] = json!(revision);
         assert!(
             engine
-                .set_native_host_context_for_lifecycle(old, context.to_string(), 0)
+                .set_native_host_context_for_lifecycle(old, context.to_string(), revision)
                 .is_err()
         );
         assert!(engine.host_context_json().is_none());
         let current = engine.document_lifecycle_control();
         engine
-            .set_native_host_context_for_lifecycle(current.clone(), context.to_string(), 0)
+            .set_native_host_context_for_lifecycle(current.clone(), context.to_string(), revision)
             .unwrap();
         assert!(engine.host_context_json().is_some());
         current.invalidate();
         assert!(
             engine
-                .set_native_host_context_for_lifecycle(current, context.to_string(), 0)
+                .set_native_host_context_for_lifecycle(current, context.to_string(), revision)
                 .is_err()
         );
     }

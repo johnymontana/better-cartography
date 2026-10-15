@@ -71,27 +71,29 @@ mod tests {
     }
 
     #[test]
-    fn old_native_selection_cannot_follow_same_uuid_same_revision_replacement() {
+    fn old_native_selection_cannot_follow_same_uuid_replacement_at_the_current_revision() {
         let mut session = Session::new("Selection source");
         let control = session.agent_document_control();
-        let old = context(&session, 640);
         let saved = session.project_json().unwrap();
         session.load_project_json(&saved).unwrap();
         assert_eq!(session.document_id(), control.document_id());
-        assert_eq!(session.revision(), old.revision);
+        let revision = session.revision();
+        let replacement_context = context(&session, 640);
+        // Keep the request revision current so this proves the exact epoch
+        // check independently of the reopen revision increment.
         assert!(
             session
-                .set_native_host_context_for_lifecycle(&control, old, 0)
+                .set_native_host_context_for_lifecycle(&control, replacement_context, revision)
                 .is_err()
         );
         assert!(session.host_context().is_none());
         let current = session.agent_document_control();
         let updated = context(&session, 900);
         session
-            .set_native_host_context_for_lifecycle(&current, updated, 0)
+            .set_native_host_context_for_lifecycle(&current, updated, revision)
             .unwrap();
         assert_eq!(session.host_context().unwrap().canvas_size, (900, 480));
-        assert_eq!(session.revision(), 0);
+        assert_eq!(session.revision(), revision);
     }
 
     #[test]
