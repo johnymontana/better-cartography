@@ -102,6 +102,13 @@ strict Clippy: the new actual cancellation test needed a mutable `Session` for
 `/tmp/m31-prepr-train-20261015/clippy.log` (merge `fa3dff40`). No passing runtime
 result is claimed from that run.
 
+The next combined run passed strict workspace/all-target Clippy and core schemas,
+then correctly refused stale capability/job schemas. Running the shared canonical
+generator produced only this issue's nine terrain summaries and the `JobKind`
+terrain description. Those exact generated deltas are now committed here; no
+output-adapter rows or unrelated schema changes were copied from the train.
+The failing check remains in `/tmp/m31-prepr-train02-20261015/capability-schemas.log`.
+
 Required before opening a PR: Rust formatting, strict workspace Clippy and full
 workspace tests; regenerate and check affected schemas; current engine bindings
 and Swift package/native checks. Full local CI must test the exact PR head merged

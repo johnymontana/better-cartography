@@ -98,7 +98,7 @@
         {
           "type": "string",
           "const": "terrain",
-          "description": "Terrain work that is neither an import nor a canvas render: mask and\nsource verification, pipeline runs and benchmarks (#328)."
+          "description": "Contour/class generation, mask/source verification, pipeline runs and\nbenchmarks. Elevation-source imports remain `Import`, canvas terrain\nrenders remain `TerrainRender`, and map output remains `Export` (#612)."
         }
       ],
       "description": "What a job does."
