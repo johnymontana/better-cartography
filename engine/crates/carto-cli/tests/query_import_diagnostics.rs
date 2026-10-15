@@ -101,7 +101,6 @@ fn sql_numeric_precision_truncation_never_prints_rounded_decimal_or_overflow_dat
         "SELECT CAST('1.00000000000000000001' AS DECIMAL(38,20)) AS n",
         "SELECT CAST(repeat('9',400) AS BIGNUM) AS n",
         "SELECT CAST('1e400' AS JSON) AS n",
-        "SELECT CAST('1e-400' AS JSON) AS n",
     ] {
         let output = carto(&["sql", "--db", path(&database), query]);
         ok(&output);
@@ -115,6 +114,22 @@ fn sql_numeric_precision_truncation_never_prints_rounded_decimal_or_overflow_dat
         assert_eq!(notices[0]["returned_rows"], 0);
         assert_eq!(notices[0]["result_bytes"], 2);
     }
+    // This JSON underflow is normalized by DuckDB before query admission.
+    // It must not claim that the unavailable original lexeme was rejected.
+    let upstream_normalized = carto(&[
+        "sql",
+        "--db",
+        path(&database),
+        "SELECT CAST('1e-400' AS JSON) AS n",
+    ]);
+    ok(&upstream_normalized);
+    assert_eq!(
+        String::from_utf8(upstream_normalized.stdout.clone())
+            .unwrap()
+            .trim(),
+        r#"{"n":0.0}"#
+    );
+    assert!(warnings(&upstream_normalized).is_empty());
 }
 
 #[test]

@@ -39,7 +39,7 @@ The table limit bounds the existing SQL read allow-list inventory, with an
 
 Replies retain a faithful prefix of complete rows. The first row that exceeds
 a bound and all later rows are omitted, with `truncated: true` and a reason.
-No cell is clipped and no total row count is invented. A numeric lexeme whose
+No cell is clipped and no total row count is invented. A received numeric lexeme whose
 exact decimal value cannot survive JSON value conversion and reserialization
 stops the prefix with `numeric_precision`. This includes lost fractional
 DECIMAL digits, large BIGNUM values and nonzero exponent overflow/underflow.
@@ -49,6 +49,14 @@ unchanged. SQL `CAST(... AS VARCHAR)` preserves an unrepresentable number's
 exact text. Malformed/duplicate-key JSON and observed operational errors fail
 the query rather than becoming truncated success. Truncation stops fetch; it
 does not certify that unseen later rows would execute without error.
+
+Numeric admission preserves the JSON carrier it actually receives. It cannot
+recover precision already lost inside DuckDB expressions or JSON conversion.
+In particular, the pinned yyjson parse inside `to_json(q)` normalizes a JSON
+`1e-400` value to `0.0` before Arrow transfer. That actual-query/CLI fixture is
+an explicit upstream-normalization control, not a precision-omission case.
+Direct admission of a raw `1e-400` lexeme still refuses the whole row with
+`numeric_precision`. Exact DECIMAL(38,20) and BIGNUM carrier checks remain strict.
 
 The external/CLI path shares `query_database` and
 `Database::query_json_bounded_classified`. It keeps #615's read-only database
@@ -157,8 +165,9 @@ New focused source regressions cover:
 - Actual streaming prefix/exact-cap/empty results; UTF-8 and escape expansion;
   large text/binary/nested values; columns/cells/depth; metadata admission;
   trusted input/runtime classes; recovery; numeric precision and malformed JSON.
-- Actual DECIMAL(38,20), 400-digit BIGNUM and JSON exponent overflow/underflow
-  carriers; ordinary integer/DOUBLE and equivalent decimal encodings; retained
+- Actual DECIMAL(38,20), 400-digit BIGNUM and JSON exponent overflow carriers;
+  direct raw-lexeme underflow refusal and actual upstream normalization control;
+  ordinary integer/DOUBLE and equivalent decimal encodings; retained
   prefix byte/count metadata; VARCHAR remedies; malformed/duplicate-key controls
   after an unrepresentable numeric value; CLI stdout without rounded data.
 - Actual no-CRS Shapefile import through file/vector invoke, original diagnostic
@@ -172,7 +181,10 @@ fractional DECIMAL digits could be rounded by the owning JSON conversion, and
 valid very large BIGNUM values could fail in the budget parser before the old
 integer admission check. The borrowed numeric admission described above
 addresses both and replaces unreleased `integer_precision` with the broader
-`numeric_precision` contract. This correction awaits independent re-review.
+`numeric_precision` contract. Independent re-review of `70c0928b` confirmed both
+production findings fixed and identified the actual JSON-underflow fixture as
+expecting a raw token already normalized by DuckDB. The fixture correction
+above awaits a narrow final source re-review; it changes no admission behavior.
 
 All new/updated tests are unrun. Their source presence is not pass evidence.
 The GeoJSON empty-geometry fixture and the real DuckDB Arrow carrier require

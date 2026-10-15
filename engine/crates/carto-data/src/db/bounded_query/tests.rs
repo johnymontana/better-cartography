@@ -155,7 +155,6 @@ fn actual_decimal_bignum_and_exponent_carriers_omit_unrepresentable_whole_rows()
         "SELECT CAST('1.00000000000000000001' AS DECIMAL(38,20)) AS n",
         "SELECT CAST(repeat('9',400) AS BIGNUM) AS n",
         "SELECT CAST('1e400' AS JSON) AS n",
-        "SELECT CAST('1e-400' AS JSON) AS n",
     ] {
         let result = database.query_json_bounded(query).unwrap();
         assert_eq!(
@@ -168,6 +167,20 @@ fn actual_decimal_bignum_and_exponent_carriers_omit_unrepresentable_whole_rows()
         assert_eq!(result.returned_rows, 0);
         assert_eq!(result.result_bytes, 2);
     }
+    // Pinned DuckDB reparses JSON inside to_json(q); yyjson has already
+    // normalized this underflow to 0.0 before our borrowed carrier exists.
+    // Admission preserves what it receives and cannot recover the lost token.
+    let upstream_normalized = database
+        .query_json_bounded("SELECT CAST('1e-400' AS JSON) AS n")
+        .unwrap();
+    assert_eq!(upstream_normalized.rows, [json!({"n":0.0})]);
+    assert!(!upstream_normalized.truncated);
+    assert_eq!(upstream_normalized.truncation_reason, None);
+    assert_eq!(upstream_normalized.returned_rows, 1);
+    assert_eq!(
+        upstream_normalized.result_bytes,
+        serde_json::to_vec(&upstream_normalized.rows).unwrap().len()
+    );
     let prefix = database.query_json_bounded(
         "SELECT i, CASE WHEN i = 0 THEN CAST('1.50000000000000000000' AS DECIMAL(38,20)) ELSE CAST('1.00000000000000000001' AS DECIMAL(38,20)) END AS n FROM range(3) q(i) ORDER BY i"
     ).unwrap();
