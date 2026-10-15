@@ -31,6 +31,7 @@ pub(super) const ROWS: &[Capability] = &[
             "import_file_routes_a_raster",
             "import_file_routes_by_file_kind",
             "data_file_import_matches_session_and_retries_by_key",
+            "missing_crs_warning_names_the_actually_applied_fallback_and_survives_keyed_replay",
             "import_jobs_return_the_recorded_job_for_a_retried_key",
             "path_arguments_refuse_remote_locations",
         ],
@@ -74,6 +75,8 @@ pub(super) const ROWS: &[Capability] = &[
             "natural_earth_imports_get_presets",
             "mixed_geometry_imports_draw_every_kind",
             "data_vector_import_matches_session_and_retries_by_key",
+            "missing_crs_warning_names_the_actually_applied_fallback_and_survives_keyed_replay",
+            "geometry_diagnostics_report_retained_invalid_null_and_empty_observations",
             "natural_earth_layers_describe_and_page_through_invoke_as_directly",
             "import_jobs_return_the_recorded_job_for_a_retried_key",
             "path_arguments_refuse_remote_locations",
@@ -551,6 +554,7 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#505",
         tests: &[
             "data_database_import_and_query_match_carto_import_and_sql",
+            "standalone_missing_crs_is_unknown_and_geojson_format_default_is_not_a_fallback",
             "path_arguments_refuse_remote_locations",
         ],
         bindings: Bindings {
@@ -590,6 +594,8 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#505",
         tests: &[
             "data_database_import_and_query_match_carto_import_and_sql",
+            "external_query_invoke_returns_the_bounded_v2_envelope_without_a_project_edit",
+            "standalone_queries_distinguish_input_refusals_from_runtime_failures",
             "path_arguments_refuse_remote_locations",
         ],
         bindings: Bindings {

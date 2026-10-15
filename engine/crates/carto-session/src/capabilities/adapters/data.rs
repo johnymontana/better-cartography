@@ -61,10 +61,14 @@ fn imported_diagnosed(
                 .import_diagnostics
                 .as_ref()
                 .map_or(0, |diagnostics| diagnostics.warnings.len());
-            let summary = format!(
-                "Added “{}”; {} import warning(s)",
-                imported.layer.name, warnings
-            );
+            let summary = if warnings == 0 {
+                format!("Added “{}”", imported.layer.name)
+            } else {
+                format!(
+                    "Added “{}”; {} import warning(s)",
+                    imported.layer.name, warnings
+                )
+            };
             Ok(Reply::value(result_json(&imported)?, summary))
         }
         Started::Existing(record) => Ok(Reply::Outcome(existing(session, &record))),

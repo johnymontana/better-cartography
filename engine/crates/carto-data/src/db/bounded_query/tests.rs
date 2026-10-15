@@ -149,6 +149,51 @@ fn query_failures_are_not_truncation_and_large_integers_are_never_rounded() {
 }
 
 #[test]
+fn bounded_queries_preserve_trusted_input_runtime_and_metadata_error_classes() {
+    let database = Database::open_in_memory().unwrap();
+    database
+        .execute_batch("CREATE TABLE sample(message VARCHAR); INSERT INTO sample VALUES ('Parser Error: user data')")
+        .unwrap();
+    for query in [
+        "SELECT FROM",
+        "SELECT absent FROM sample",
+        "SELECT no_such_function(message) FROM sample",
+        "SELECT * FROM read_csv('/etc/passwd')",
+        "SELECT 1; DROP TABLE sample",
+    ] {
+        assert!(
+            matches!(
+                database.query_json_bounded_classified(query),
+                Err(QueryJsonError::Input(_))
+            ),
+            "{query}"
+        );
+    }
+    let failure = database
+        .query_json_bounded_classified("SELECT error(message) FROM sample")
+        .unwrap_err();
+    assert!(matches!(&failure, QueryJsonError::Failed(_)), "{failure}");
+    assert!(failure.to_string().contains("Parser Error: user data"));
+    let name = "n".repeat(DATABASE_QUERY_LIMITS.value_bytes + 1);
+    database
+        .execute_batch(&format!("CREATE TABLE {}(n INT)", quote_ident(&name)))
+        .unwrap();
+    // The actual native inventory refuses an oversized identifier before it is
+    // copied. That is an inspection failure, not a fabricated truncated query.
+    assert!(matches!(
+        database.query_json_bounded_classified("SELECT 1 AS n"),
+        Err(QueryJsonError::Failed(_))
+    ));
+    database
+        .execute_batch(&format!("DROP TABLE {}", quote_ident(&name)))
+        .unwrap();
+    assert_eq!(
+        database.query_json_bounded("SELECT 1 AS n").unwrap().rows,
+        [json!({"n":1})]
+    );
+}
+
+#[test]
 fn malformed_or_duplicate_native_json_is_failure_not_successful_omission() {
     for text in [r#"{"n":1,"n":2}"#, r#"{"n":NaN}"#, r#"{"n":1}garbage"#] {
         let mut result = BoundedQueryResult::empty();

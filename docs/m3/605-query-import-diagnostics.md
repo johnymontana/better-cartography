@@ -1,0 +1,153 @@
+# #605 — bounded query replies and factual import diagnostics
+
+Source-only checkpoint, rebased onto accepted main
+`b8010812e2c3680884c518378902b9b0b9d91082`. This is not runtime evidence.
+The root's exclusive runtime allocation remains in force. No compilation, tests,
+schema generation, app, model or GUI work has been run for this issue.
+
+## Query contract
+
+`data.database.query` version 2 returns:
+
+```json
+{
+  "rows": [],
+  "returned_rows": 0,
+  "truncated": false,
+  "truncation_reason": null,
+  "limits": {
+    "rows": 1000,
+    "result_bytes": 262144,
+    "row_bytes": 32768,
+    "value_bytes": 8192,
+    "cells": 16384,
+    "columns": 64,
+    "depth": 16,
+    "tables": 4096
+  },
+  "result_bytes": 2
+}
+```
+
+`result_bytes` is the actual UTF-8 JSON encoding size of the retained `rows`
+array, including its commas/brackets and JSON escaping. It excludes the fixed
+envelope, invoke wrapper and summary. Scalar/key limits include JSON quotes and
+escape expansion; cell counts include keys and scalar/container values at every
+depth, including the row object. The column limit applies to each root row.
+The table limit bounds the existing SQL read allow-list inventory, with an
+8 KiB native UTF-8 limit per identifier; an inventory overflow is a failure.
+
+Replies retain a faithful prefix of complete rows. The first row that exceeds
+a bound and all later rows are omitted, with `truncated: true` and a reason.
+No cell is clipped and no total row count is invented. Integers outside the
+exact i64/u64 representation supported by the existing JSON value transport
+stop the prefix with `integer_precision`; SQL `CAST(... AS VARCHAR)` preserves
+their exact text. Malformed/duplicate-key JSON and observed operational errors
+fail the query rather than becoming truncated success. Truncation stops fetch;
+it does not certify that unseen later rows would execute without error.
+
+The external/CLI path shares `query_database` and
+`Database::query_json_bounded_classified`. It keeps #615's read-only database
+open, opening causes/path, trusted guard/prepare input refusals and distinct
+execution failures. The general internal `Database::query_json` and its
+classified companion keep their established unrestricted API.
+
+The actual result path streams native Arrow batches using the pinned
+duckdb-rs fallible `stream_arrow` initialization / `step` pattern. SQL limits
+the carrier to at most 1001 candidate rows and replaces encoded rows exceeding
+32 KiB with a NULL sentinel before Arrow transfer. The pinned DuckDB `strlen`
+implementation counts UTF-8 bytes (`StrLenOperator::Operation`,
+`duckdb/src/function/scalar/string/length.cpp` in the pinned libduckdb-sys source).
+Native carrier lengths, byte buffers, value lengths and offsets are checked
+before borrowed text is inspected or an owning JSON value is constructed.
+This also bounds nested/binary results through their encoded row carrier.
+The row SAX inspection checks columns, nested keys/values, depth, actual JSON
+encoding sizes and duplicate keys before DOM conversion. Metadata names use
+the same bounded native transfer approach before owning name copies.
+
+These are reply transfer/retention bounds, not a DuckDB query execution memory
+qualification. DuckDB can allocate for expressions, large individual source
+values, `to_json`, sorting and other execution work internally. A carrier batch
+can contain up to 1001 × 32 KiB of encoded row bytes, independently of the
+256 KiB retained rows cap. The table inventory has its own bounded batch.
+This change does not qualify an actual 16 GB machine or claim an RSS ceiling.
+
+`carto sql` retains JSONL stdout for admitted rows. Truncation is an explicit
+`warning: {"code":"query_truncated",...}` JSON record on stderr containing
+returned count, reason, byte count and limits. Exit status remains success for
+this explicitly partial result; clients requiring completeness must inspect
+stderr. Narrow projections/filters or explicit SQL pagination retrieve more.
+The shared result is obtained before printing, so an observed query failure
+cannot publish successful partial stdout.
+
+## Import facts and compatibility
+
+Fresh vector document imports add `import_diagnostics` beside the existing
+flat `LayerSummary` fields; they do not wrap or change those fields. Standalone
+database import adds the same field beside its established result fields.
+Diagnostics include typed `warnings`, source/applied CRS (and explicit bounded
+presentation omission flags), and actual retained geometry observations.
+Raster routes and historical job records without recorded diagnostics return
+null rather than inventing clean-input evidence.
+
+`assumed_crs` names the fallback actually chosen by document preparation when
+neither geometry metadata nor the source driver reports a CRS. Source CRS
+resolution still feeds the existing projection behavior independently of the
+bounded diagnostic display. Standalone import chooses no layer projection and
+reports `missing_source_crs` instead. GeoJSON's driver-reported format default
+is a reported CRS; absence of an explicit GeoJSON CRS member does not by itself
+produce an assumption warning. Tests create an actual Shapefile with no `.prj`
+to exercise missing provenance deterministically.
+
+`invalid_geometries_retained`, `null_geometries_retained` and
+`empty_geometries_retained` report actual aggregate observations of the imported
+table. Diagnosis does not remove or repair those geometries. These categories
+are observations and need not be disjoint. `retained_rows` is the actual table
+row count; `dropped_source_features` is null because the reader supplies no
+trustworthy skipped-feature provenance. No difference between unrelated counts
+is presented as a dropped-feature count.
+
+Document preparation, publication, undo and the shared import registry remain
+the same paths. The diagnosed companion Session methods preserve legacy
+`LayerSummary` return types on the existing methods. Successful job results
+record the original diagnostics, so keyed replay returns those facts without
+reopening a missing/changed source. CLI `add` reports warnings only after its
+document save succeeds; standalone `import` reports its actual import warnings.
+Native callers retain their existing APIs; no Swift behavior is added.
+
+[#519](https://github.com/johnymontana/better-cartography/issues/519) and
+[ADR 0012](../adr/0012-capability-registry-and-operation-contract.md#ids-units-and-versioning)
+say that a version is bumped “only by an incompatible change of `arguments` or
+`result`”; their examples include a changed type and a new required argument.
+The query bare array becoming an envelope is an incompatible result type change,
+so its version is 2. Imports keep version 1: every established result field,
+type, unit and argument remains, and the extra diagnostics field is additive.
+No existing consumer is required to supply or parse it. The manifest document
+shape/schema version is unchanged.
+
+## Source checks and pending validation
+
+Static formatting and `git diff --check` passed before the source checkpoint.
+The accepted #615 read-only/error tests now inspect the bounded envelope and
+continue to cover actual reciprocal process locks, unchanged file bytes,
+permissions/mtime, invalid databases and parser-looking runtime user data.
+New focused source regressions cover:
+
+- Actual streaming prefix/exact-cap/empty results; UTF-8 and escape expansion;
+  large text/binary/nested values; columns/cells/depth; metadata admission;
+  trusted input/runtime classes; recovery; integer precision and malformed JSON.
+- Actual no-CRS Shapefile import through file/vector invoke, original diagnostic
+  replay after source deletion, undo/redo, standalone provenance and GeoJSON
+  defaults; retained invalid/null/empty observations; bounded invoke version 2.
+- Real CLI JSONL/truncation metadata, failure stdout, document `add` warnings,
+  reopened document and standalone import warnings.
+
+All new/updated tests are unrun. Their source presence is not pass evidence.
+The GeoJSON empty-geometry fixture and the real DuckDB Arrow carrier require
+actual runtime confirmation. Schemas are intentionally not regenerated under
+the source-only allocation; `schemas/capabilities.json` is expected stale until
+the authorized generator runs. Required follow-up is independent source review,
+schema generation, focused tests, strict workspace checks and exact merge-candidate
+local CI after a separately granted runtime window. Actual native full-agent
+activation, actual 16 GB qualification, #683 transport and broader M3.1 gates
+remain outside this source checkpoint.
