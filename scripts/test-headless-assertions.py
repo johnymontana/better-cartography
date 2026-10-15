@@ -8,8 +8,10 @@ The separate #331 Stop/EOF/SIGTERM process regressions remain required.
 import argparse
 import json
 from pathlib import Path
+import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -56,18 +58,35 @@ def assertion(turn=0, expected=0, limit=1):
             "arguments_subset": {"limit": limit}, "pointer": "/total", "expect": {"equals": {"value": expected}}}
 
 
-class AssertionProcessTests(unittest.TestCase):
+class ProcessCases(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.scratch = tempfile.TemporaryDirectory(prefix="carto-666-")
-        cls.directory = Path(cls.scratch.name).resolve()
+        if OPTIONS.artifacts_dir is None:
+            cls.directory = Path(tempfile.mkdtemp(prefix="carto-666-")).resolve()
+        else:
+            cls.directory = OPTIONS.artifacts_dir
+            cls.directory.mkdir(mode=0o700, parents=True, exist_ok=False)
+        cls.directory.chmod(0o700)
+        cls.failed = False
+        cls.incomplete = False
+        print(f"#666 private artifacts: {cls.directory}", file=sys.stderr, flush=True)
+
+    def tearDown(self):
+        # A test assertion/exception must not erase its own repro. Expected CLI
+        # scoring failures are assertions within otherwise passing tests.
+        result = self._outcome.result
+        type(self).failed |= bool(result.failures or result.errors)
 
     @classmethod
     def tearDownClass(cls):
-        cls.scratch.cleanup()
+        if OPTIONS.artifacts_dir is not None or OPTIONS.single_prompt_scoring or cls.failed or cls.incomplete:
+            print(f"#666 retained private artifacts: {cls.directory}", file=sys.stderr, flush=True)
+        else:
+            shutil.rmtree(cls.directory)
 
-    def run_case(self, script, assertions=None, turns=None, read_turns=None, outcome="completed"):
-        directory = Path(tempfile.mkdtemp(dir=self.directory))
+    def run_case(self, script, assertions=None, turns=None, read_turns=None, outcome="completed", *, turn_scoped=True):
+        type(self).incomplete = True
+        directory = Path(tempfile.mkdtemp(prefix=f"{self._testMethodName}-", dir=self.directory))
         config = directory / "configuration.json"
         config.write_text(json.dumps({"schema_version": 1, "provider": "mock", "capability_scope": "full", "script": script}))
         config.chmod(0o600)
@@ -79,10 +98,18 @@ class AssertionProcessTests(unittest.TestCase):
                          "assertions": assertions if assertions is not None else [assertion()]},
             "budgets": {"wall_seconds": 30, "tool_calls": 16},
             "provenance": {"established_by": "conformance", "reference": "layer_tree_page_is_bounded_revision_aware_and_keeps_tree_positions"}}
+        if not turn_scoped:
+            # Single-prompt controls accept actual legacy v1 archives. Never
+            # manufacture v2 attribution or modify the native completion file.
+            task["expected"].pop("read_only_turns")
+            for check in task["expected"]["assertions"]:
+                check.pop("turn_index", None)
         task_file = directory / "verified-read.yaml"
         task_file.write_text(json.dumps(task))  # JSON is also unambiguous YAML.
+        task_file.chmod(0o600)
         output = directory / "out"
         with (directory / "cli.log").open("wb") as log:
+            (directory / "cli.log").chmod(0o600)
             result = subprocess.run([str(OPTIONS.carto), "eval", "run", "--root", str(OPTIONS.root),
                 "--task", str(task_file), "--runner", str(OPTIONS.runner), "--runner-arg=--configuration",
                 f"--runner-arg={config}", "--out", str(output)], stdout=log, stderr=log, timeout=40)
@@ -92,9 +119,13 @@ class AssertionProcessTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o700)
         for path in (output / "result.json", output / "assertions.json", output / "verified-tools.jsonl"):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-        self.assertTrue(all(record["schema_version"] == 2 for record in records))
+        versions = (2,) if turn_scoped else (1, 2)
+        self.assertTrue(all(record["schema_version"] in versions for record in records))
+        type(self).incomplete = False
         return result.returncode, receipt, checks, records, output
 
+
+class AssertionProcessTests(ProcessCases):
     def test_actual_requested_inspection_passes_with_frozen_engine_values(self):
         code, result, checks, records, _ = self.run_case(read_layers())
         self.assertEqual(code, 0)
@@ -162,12 +193,94 @@ class AssertionProcessTests(unittest.TestCase):
         self.assertEqual([record["turn_index"] for record in records], [1])
 
 
+class SinglePromptScoringTests(ProcessCases):
+    """Six actual-process scoring controls, not model-quality qualification.
+
+    Each task has one prompt (the denied-read case also answers real approval).
+    Unscoped assertions deliberately work with the existing #682 v1 archive;
+    the original turn-attribution cases above still require v2 unchanged.
+    """
+
+    def score(self, script, *, expected_code=1, diagnostic="tool_missing", **kwargs):
+        code, result, checks, records, output = self.run_case(script, turn_scoped=False, **kwargs)
+        # Even a negative scoring case must have physically completed the
+        # production runner. A startup/protocol failure is not a passing negative.
+        done = json.loads((output / "runner-done.json").read_text())
+        self.assertEqual(done["provider_kind"], "mock")
+        self.assertEqual(code, expected_code)
+        self.assertEqual(len(checks), 1)
+        self.assertEqual(checks[0]["code"], diagnostic)
+        self.assertEqual(result["passed"], expected_code == 0)
+        self.assertEqual(checks[0]["passed"], expected_code == 0)
+        return result, checks, records, done
+
+    def test_01_actual_requested_read_passes(self):
+        result, checks, records, done = self.score(read_layers(), expected_code=0, diagnostic="passed")
+        self.assertEqual(result["qualification"], "mock-only")
+        self.assertEqual(done["outcome"], "completed")
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["operation_id"], "layer.tree.query")
+        self.assertEqual(records[0]["arguments"], {"limit": 1})
+        self.assertEqual(records[0]["outcome"]["outcome"], "success")
+        self.assertEqual(checks[0]["operation_key"], records[0]["operation_key"])
+
+    def test_02_completed_forged_prose_without_read_fails(self):
+        _, _, records, done = self.score(answer_only())
+        self.assertEqual(done["outcome"], "completed", "the answer-only plan itself must complete")
+        self.assertEqual(records, [], "a valid plan and forged prose do not create actual reads")
+
+    def test_03_wrong_operation_fails(self):
+        _, _, records, done = self.score(read_layers(operation="layer.tree.list"))
+        self.assertEqual(done["outcome"], "completed")
+        self.assertEqual([record["operation_id"] for record in records], ["layer.tree.list"])
+
+    def test_04_wrong_arguments_fail(self):
+        _, _, records, done = self.score(read_layers(limit=2))
+        self.assertEqual(done["outcome"], "completed")
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["operation_id"], "layer.tree.query")
+        self.assertEqual(records[0]["arguments"], {"limit": 2})
+
+    def test_05_wrong_expected_value_fails(self):
+        _, _, records, done = self.score(read_layers(), assertions=[assertion(expected=1)],
+                                         diagnostic="tool_result_mismatch")
+        self.assertEqual(done["outcome"], "completed")
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["outcome"]["result"]["total"], 0)
+
+    def test_06_denied_read_cannot_supply_success(self):
+        operation = "terrain.source_url.describe"
+        arguments = {"url": "https://example.invalid/dem.tif"}
+        steps = [{"id": "read", "description": "Describe requested terrain", "kind": "inspection",
+                  "operation_id": operation, "arguments": arguments,
+                  "result_checks": [{"pointer": "/driver", "equals": "GTiff"}]}]
+        script = [plan(steps, "terrain", "terrain_source_url_describe"), tool("terrain_source_url_describe", arguments)]
+        turns = [{"turn": "prompt", "text": "Describe terrain_source_url_describe at the specified HTTPS URL."},
+                 {"turn": "approval", "scope": operation, "answer": "deny", "arguments_subset": arguments}]
+        expected = {"assert": "verified_tool", "operation_id": operation, "arguments_subset": arguments,
+                    "pointer": "/driver", "expect": {"equals": {"value": "GTiff"}}}
+        _, _, records, done = self.score(script, assertions=[expected], turns=turns, outcome="refused",
+                                         diagnostic="tool_unsuccessful")
+        self.assertEqual(done["outcome"], "refused")
+        self.assertTrue(records, "the denied actual attempt must be retained")
+        self.assertTrue(all(record["operation_id"] == operation for record in records))
+        self.assertTrue(all(record["outcome"]["outcome"] != "success" for record in records))
+        self.assertEqual(records[-1]["outcome"]["outcome"], "needs_approval")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runner", required=True, type=Path)
     parser.add_argument("--carto", required=True, type=Path)
     parser.add_argument("--root", required=True, type=Path)
+    parser.add_argument("--artifacts-dir", type=Path,
+                        help="Retain all private raw artifacts in this NEW directory; existing paths are refused.")
+    parser.add_argument("--single-prompt-scoring", action="store_true",
+                        help="Run only six explicit-mock scoring controls accepting v1/v2 unscoped archives; always retain artifacts.")
     OPTIONS, arguments = parser.parse_known_args()
     for field in ("runner", "carto", "root"):
         setattr(OPTIONS, field, getattr(OPTIONS, field).resolve(strict=True))
-    unittest.main(argv=[__file__, *arguments])
+    if OPTIONS.artifacts_dir is not None:
+        OPTIONS.artifacts_dir = OPTIONS.artifacts_dir.resolve()
+    suite = "SinglePromptScoringTests" if OPTIONS.single_prompt_scoring else "AssertionProcessTests"
+    unittest.main(argv=[__file__, *arguments], defaultTest=suite)
