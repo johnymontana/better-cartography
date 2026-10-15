@@ -9,7 +9,7 @@ Read [the exact scope/mapping](m3/671-interactive-preview-scope.md) and
 original scope and evidence; they do not imply current preview acceptance.
 
 
-Current checkpoint: [round14 preview foundations](#round-14--interactive-preview-foundations-2026-10-14-678).
+Current preview checkpoint: [interactive-preview closeout](m3/685-preview-closeout.md). Historical rows below retain their original scope/open states; the current preview matrix is in that checkpoint.
 
 **Skeleton created 2026-10-13 by [#321](https://github.com/johnymontana/better-cartography/issues/321); rounds 2–4 recorded 2026-10-14; acceptance open.**
 [#50](https://github.com/johnymontana/better-cartography/issues/50) is the M3 execution and
@@ -913,3 +913,33 @@ open in M3.1 milestone14 under #50. Actual 16 GB qualification is **UNMET**. App
 Better Cartography and bundle com.bettercartography.app stay unchanged. The active goal
 continues through native implementation, exact integration CI and actual running-app
 local-model tests to a built app the owner can test.
+
+## Round 15 — Interactive Agent Preview (2026-10-14, #685)
+
+The owner-approved narrowed preview is implemented and its built app is prepared for
+hands-on testing. [Closeout/evidence matrix](m3/685-preview-closeout.md),
+[exact train/merge/binary receipt](m3/685-preview-closeout.json) and
+[user steps](releases/m3-preview.md) identify the current result. The full-agent
+contract remains M3.1 #50; this does not grant full-agent or hardware qualification.
+
+Train #679 → #680 → #681 → #684 passed exact-main CI on `da61db887d53be84e51389f96359b18af9b4c47f`,
+base `eed961083f95144b16607f38c59731b09abed8d1`. Ordered merges ended at
+`f9e4343a76f93fe97890242bc4e4b33e246e69d5`; GitHub and local main trees equal the
+receipt `464000a41d70c6669caf98e5740a245899c718ac`. All 1,886 engine nextest tests,
+219 native tests and 425 CartoAgent tests passed, plus the complete CI guards,
+budgets, scene A/B and CLI smoke. Six ignored engine tests and the opt-in live-Hub
+case remain explicitly skipped. There was no retry; benchmarks waited 60 s for quiet.
+
+Actual running-app evidence indexes 18 FoundationModels-started runs plus a separate
+pre-inference Stop, exact app/model/OS/hardware IDs, real failures/cancellation,
+native history/Save/reopen/Save As, independent documents and terrain/canvas
+coexistence. Earlier partial/failing native attempts remain identified in #596's
+narrative. Stale CUA accessibility text was checked against rendered screenshots
+and stored/package data rather than treated as a confirmed defect.
+
+The app name/bundle remain Better Cartography / com.bettercartography.app.
+M3.1 #682 retains observed model-quality limitations and #683 explicitly preserves
+#497's original cross-process cancellation acceptance. Actual 16 GiB qualification
+is **UNMET**; the 64GiB Mac supplies no substitute. #670 closes only after this
+closeout's exact CI/merge and verified app handoff; historical full-agent acceptance
+checkboxes are not checked by this preview.
