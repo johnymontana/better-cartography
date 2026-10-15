@@ -233,7 +233,7 @@ public struct SwitchPhaseTool: Tool, Sendable {
     public let description = """
         Switch to another set of tools from the next turn: document_data (layers, data, view, projection), \
         style_labels (styles, labels), terrain, output (render, export, jobs) or control (tools, models, app). \
-        Before the first effect, submit goal_plan_json for every requested part. A plan never grants permission.
+        Before the first effect, submit a structured goal_plan for every requested part. A plan never grants permission.
         """
 
     @Generable
@@ -243,8 +243,8 @@ public struct SwitchPhaseTool: Tool, Sendable {
         public var phase: String
         @Guide(description: "What the next turn needs these tools for")
         public var reason: String
-        @Guide(description: "Optional version-1 JSON goal plan: steps with id, description, kind (effect/inspection/verification/answer), operation_id, arguments, result_checks [{pointer,equals}], verifies [effect step IDs], grounding [{argument,operation_key,pointer}], or bindings [{argument,from_step,pointer}] for omitted typed IDs created/read by earlier steps. Effects default proof:state plus final verification. Eligible native/file receipts use proof:receipt plus non-null literal result_checks. At most 8 steps, 8 checks, 12 KiB. Submit before effects; immutable after admission.")
-        public var goal_plan_json: String?
+        @Guide(description: "Optional structured version-1 goal plan; submit before effects, immutable after admission. Inspections may read unknown facts without expected checks; project edits require fresh final verification. At most 8 steps, 8 checks, 12 KiB.")
+        public var goal_plan: GoalPlanInput?
     }
 
     let ranking: PhaseRanking
@@ -252,7 +252,7 @@ public struct SwitchPhaseTool: Tool, Sendable {
     let turn: TurnContext
 
     public func call(arguments: Arguments) async throws -> String {
-        switchPhase(to: arguments.phase, reason: arguments.reason, goalPlanJSON: arguments.goal_plan_json, includeKey: true)
+        switchPhase(to: arguments.phase, reason: arguments.reason, goalPlanJSON: arguments.goal_plan?.generatedContent.jsonString, includeKey: true)
     }
 
     public func switchPhase(to raw: String, reason: String, goalPlanJSON: String? = nil, includeKey: Bool = false) -> String {
@@ -315,15 +315,18 @@ public struct FinishTool: Tool, Sendable {
         public var summary: String
         @Guide(description: "done, blocked or refused", .anyOf(CompletionKind.allCases.map(\.rawValue)))
         public var outcome: String
-        @Guide(description: "For done: JSON array [{step_id,operation_key}] using actual operation keys from this run after plan admission. Answer steps omit operation_key. Verification must follow its effect and match the current revision. At most 8 witnesses.")
-        public var witnesses_json: String?
+        @Guide(description: "For done: structured witnesses using actual current-run keys. Answer steps omit operation_key. Final verification follows its effect and is current; inspection can precede plan admission within this actual user goal.", .maximumCount(8))
+        public var witnesses: [GoalWitnessInput]?
     }
 
     let state: ControlState
     let turn: TurnContext
 
     public func call(arguments: Arguments) async throws -> String {
-        finish(summary: arguments.summary, outcome: arguments.outcome, witnessesJSON: arguments.witnesses_json, includeKey: true)
+        let witnessesJSON = try arguments.witnesses.map { values in
+            try JSONValue.array(values.map { try JSONValue.parse($0.generatedContent.jsonString) }).jsonText
+        }
+        return finish(summary: arguments.summary, outcome: arguments.outcome, witnessesJSON: witnessesJSON, includeKey: true)
     }
 
     public func finish(summary: String, outcome raw: String, witnessesJSON: String? = nil, includeKey: Bool = false) -> String {

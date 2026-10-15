@@ -91,6 +91,24 @@ struct CompoundGoalRecoveryTests {
                 == ["Which layer ID and new name?", "I still cannot establish completion."])
     }
 
+    @Test func readThenStructuredPlanAndAnswerUsesOneActualInspection() async throws {
+        let plan = #"{"version":1,"steps":[{"id":"read","description":"Read actual layers","kind":"inspection","operation_id":"layer_tree_list","arguments":{}},{"id":"answer","description":"Report actual names","kind":"answer"}]}"#
+        let fixture = try await AgentRunnerTests.harness([
+            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            GoalScript.plan(plan, reason: "Report the actual layer list"),
+            GoalScript.finish("The map has no layers.", witnesses: [("read", 1)], answers: ["answer"]),
+        ], outcomes: ["layer.tree.list": [.success(revision: 0, result: .array([]), summary: "Actual empty layer tree")]])
+        let events = fixture.runner.subscribe()
+        _ = try await fixture.runner.start(goal: "List actual layer names", profile: AgentRunnerTests.profile)
+        let (summary, _) = try await AgentRunnerTests.ended(events)
+        #expect(summary.stage == .completed && summary.completion == .done)
+        #expect(fixture.host.calls.filter { $0.operationID == "layer.tree.list" }.count == 1)
+        #expect(summary.goalEvidence?.verifiedStepIDs == ["read"])
+        #expect(summary.goalEvidence?.modelAuthoredAnswerStepIDs == ["answer"])
+        #expect(summary.goalEvidence?.inspectionRevisions == ["read": 0])
+        #expect(summary.finalRevision == 0 && summary.finishSummary == "The map has no layers.")
+    }
+
     @Test func identicalReadResultsWithFreshCallIDsHaveOneRecoveryThenStop() async throws {
         let reads = (0..<13).map { _ in FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]) }
         let fixture = try await AgentRunnerTests.harness(reads)

@@ -346,7 +346,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
                 return .denied(reasonCode: "runner.repair_budget", scope: operationID)
             }
             if requiresGoalPlan, row?.kind != "inspect", !value.hasGoalPlan {
-                let diagnostic = "Submit a complete goal_plan_json through switch_phase before effects. This attempt was not invoked; inspections remain available to ground targets."
+                let diagnostic = "Submit a complete structured goal_plan through switch_phase before effects. This attempt was not invoked; inspections remain available to ground targets."
                 value.pendingPlanRecovery = diagnostic
                 if value.planRecoveryUsed { value.reason = "The model attempted an effect without an admitted plan after the bounded recovery. No such effect was invoked." }
                 return .denied(reasonCode: "runner.goal_plan_required", scope: operationID)
