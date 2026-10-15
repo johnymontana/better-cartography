@@ -91,10 +91,11 @@ quality limitations remain [#682](https://github.com/johnymontana/better-cartogr
 Foreign-process CLI job cancellation remains [#683](https://github.com/johnymontana/better-cartography/issues/683).
 This is not a qualified default model or Full Agent acceptance.
 
-The feature integration passed 1,886 engine, 219 native and 425 agent tests plus
-18 actual on-device-model runs on an M3 Max with 64 GiB RAM, including Stop,
+The feature integration passed 1,886 engine, 219 native and 425 agent tests.
+Actual on-device-model smoke testing recorded 18 runs on an M3 Max with 64 GiB
+RAM, with successful, failed and cancelled outcomes, including Stop,
 failure/recovery, manual/Agent Undo/Redo, Save/reopen/Save As and independent maps.
-[Exact implementation evidence](../m3/685-preview-closeout.md) is distinct from the
+[Exact implementation evidence](https://github.com/johnymontana/better-cartography/blob/v0.3.0-m3/docs/m3/685-preview-closeout.md) is distinct from the
 Release build/package checks recorded by
 [#687](https://github.com/johnymontana/better-cartography/issues/687) and its assets.
 Actual **16 GB qualification remains UNMET**. Formal model/corpus/latency/memory,
@@ -105,7 +106,7 @@ For moving terrain maps, use managed elevation copies and transfer the entire
 `.bcarto` package. Linked sources still need their recorded paths and bytes;
 projection-resource identities must also match. Missing/changed inputs produce
 an error, not a silent replacement/download. See the
-[M2 moving-map guidance and retained format/terrain limits](m2-preview.md).
+[M2 moving-map guidance and retained format/terrain limits](https://github.com/johnymontana/better-cartography/blob/v0.3.0-m3/docs/releases/m2-preview.md).
 Historical Save #293 and canvas performance #286 remain tracked in M6.
 
 ## Build and package
