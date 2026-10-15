@@ -67,6 +67,7 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: true,
         owner: "#327",
         tests: &[
+            "constraint_invoke_and_changesets_refuse_external_table_sources",
             "constraint_label_rows_share_live_preservation_and_native_manual_undo_remains_available",
             "label_override_set_and_remove_match_session",
             "natural_earth_label_override",

@@ -1,7 +1,7 @@
 //! A captured connection becomes one verified read transaction on a worker.
 //! Masks and overlay queries must share this object. Independent connections
 //! would each be consistent but could observe different database generations.
-use super::{DataError, Database};
+use super::{DataError, Database, ProjectCatalog};
 use crate::interrupt_guard::InterruptGuard;
 use duckdb::Connection;
 use std::sync::Arc;
@@ -9,6 +9,7 @@ use std::sync::Arc;
 pub struct DatabaseReadCapture {
     connection: Connection,
     id: u64,
+    project_catalog: ProjectCatalog,
     file_owner: Option<Arc<tempfile::TempDir>>,
 }
 
@@ -28,6 +29,7 @@ impl Database {
         Ok(DatabaseReadCapture {
             connection: self.conn.try_clone()?,
             id: self.id,
+            project_catalog: self.project_catalog.clone(),
             file_owner: self.file_owner.clone(),
         })
     }
@@ -92,7 +94,8 @@ impl DatabaseReadCapture {
         cancel: Option<InterruptGuard>,
         prepare: impl FnOnce(&Database) -> Result<(), DataError>,
     ) -> Result<DatabaseReadSnapshot, DataError> {
-        let mut database = Database::init(self.connection, self.id)?;
+        let mut database =
+            Database::init_with_catalog(self.connection, self.id, self.project_catalog)?;
         database.file_owner = self.file_owner;
         prepare(&database)?;
         database.conn.execute_batch("BEGIN TRANSACTION")?;

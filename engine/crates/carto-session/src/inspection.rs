@@ -54,6 +54,7 @@ impl PreviewTarget {
             .map_err(|_| Outcome::Cancelled { job_id: None })?;
         if session.document_id().to_string() != self.document_id {
             return Err(Outcome::Denied {
+                diagnostic: None,
                 reason_code: "host.document_closed_or_replaced".into(),
                 scope: self.row.id.into(),
             });
@@ -101,6 +102,7 @@ impl Session {
         if document_id != self.document_id().to_string() {
             return PreparedInvocation::Complete(
                 Outcome::Denied {
+                    diagnostic: None,
                     reason_code: "host.document_closed_or_replaced".into(),
                     scope: request.operation_id,
                 }

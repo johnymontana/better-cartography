@@ -186,7 +186,7 @@ impl Session {
                 }
             }
             .ok_or_else(|| {
-                Self::constraint_refusal(record, id, "feature geometry cannot be proven locally")
+                Self::constraint_refusal(record, id, "feature geometry cannot be proven locally from stored project-table columns with complete finite bounds")
             })?;
             if positions.is_none() {
                 let raw: Vec<_> = before

@@ -126,6 +126,7 @@ impl Session {
         }
         if self.document_id().to_string() != target.document_id {
             return Outcome::Denied {
+                diagnostic: None,
                 reason_code: "host.document_closed_or_replaced".into(),
                 scope: target.id.into(),
             }
@@ -243,6 +244,7 @@ impl OutputTarget {
         if s.document_id().to_string() != self.document_id || !s.jobs.same_registry(&self.registry)
         {
             return Err(Outcome::Denied {
+                diagnostic: None,
                 reason_code: "host.document_closed_or_replaced".into(),
                 scope: self.id.into(),
             });

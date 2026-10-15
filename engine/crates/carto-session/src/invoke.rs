@@ -450,6 +450,7 @@ impl Session {
     ) -> InvokeTransport {
         if document_id != self.document_id().to_string() {
             return Outcome::Denied {
+                diagnostic: None,
                 reason_code: "host.document_closed_or_replaced".into(),
                 scope: request.operation_id,
             }

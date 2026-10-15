@@ -9,6 +9,7 @@ use duckdb::Connection;
 
 use crate::domain::ProjectionDomain;
 use crate::generalization;
+use crate::sql_functions::SqlFunctions;
 use crate::style_query::{
     ClipRepair, CompiledQuery, Property, RenderParams, SlotValue, StyledRow, TableSource, compile,
     helper_macros_sql, macro_name, probe_rule,
@@ -33,6 +34,9 @@ pub use read_snapshot::{DatabaseReadCapture, DatabaseReadSnapshot};
 /// stays as defence in depth and costs nothing after a success.
 pub struct Database {
     conn: Connection,
+    /// Host-captured identity of the original project catalog, never a later
+    /// USE/search_path default or an attached database with a reused alias.
+    project_catalog: ProjectCatalog,
     /// Identifies the database (not the connection) among those opened in
     /// this process; [`try_clone`](Self::try_clone) keeps it.
     id: u64,
@@ -45,6 +49,31 @@ pub struct Database {
     // Last field: every connection closes before its backing private directory.
     // try_clone retains the lease for worker reads after the session closes.
     file_owner: Option<Arc<tempfile::TempDir>>,
+}
+
+#[derive(Clone)]
+struct ProjectCatalog {
+    name: String,
+    oid: i64,
+}
+
+impl ProjectCatalog {
+    fn capture(conn: &Connection) -> duckdb::Result<Self> {
+        // `system` is the pinned DuckDB system catalog, not a search-path
+        // lookup. User SQL cannot create macros/functions in that catalog.
+        conn.query_row(
+            "SELECT database_name, database_oid FROM system.main.duckdb_databases() \
+             WHERE database_name = system.main.current_database() \
+             AND NOT internal AND type = 'duckdb'",
+            [],
+            |row| {
+                Ok(Self {
+                    name: row.get(0)?,
+                    oid: row.get(1)?,
+                })
+            },
+        )
+    }
 }
 
 /// The DuckDB storage format of every database file the engine writes: the
@@ -232,7 +261,7 @@ impl Database {
     /// those are `TEMP`, so they belong to a connection.
     pub fn try_clone(&self) -> Result<Self, DataError> {
         let conn = self.conn.try_clone()?;
-        let mut clone = Self::init(conn, self.id)?;
+        let mut clone = Self::init_with_catalog(conn, self.id, self.project_catalog.clone())?;
         clone.file_owner = self.file_owner.clone();
         Ok(clone)
     }
@@ -252,6 +281,15 @@ impl Database {
     }
 
     fn init(conn: Connection, id: u64) -> Result<Self, DataError> {
+        let catalog = ProjectCatalog::capture(&conn)?;
+        Self::init_with_catalog(conn, id, catalog)
+    }
+
+    fn init_with_catalog(
+        conn: Connection,
+        id: u64,
+        project_catalog: ProjectCatalog,
+    ) -> Result<Self, DataError> {
         // Packaged apps load the signed extension by absolute bundle path;
         // development retains DuckDB's normal per-user installation cache.
         if let Some(resources) = crate::runtime::resources() {
@@ -269,6 +307,7 @@ impl Database {
         }
         Ok(Database {
             conn,
+            project_catalog,
             id,
             parser: OnceCell::new(),
             export_rows: None,
@@ -292,6 +331,77 @@ impl Database {
             self.recover();
         }
         Ok(result?)
+    }
+
+    /// A verified base table in the original project database. The source name
+    /// stays a bound value until immutable system metadata proves its identity.
+    /// Views, temp tables, replacement scans and attached catalogs cannot supply
+    /// constraint geometry. Refuse extra catalogs before enumerating tables:
+    /// a foreign catalog's schema enumeration could itself acquire source data.
+    pub(crate) fn constraint_base_table(
+        &self,
+        table: &str,
+        geometry: &str,
+    ) -> Result<Option<String>, DataError> {
+        self.run(|conn| {
+            let mut catalogs = conn.prepare(
+                "SELECT database_name, database_oid, type \
+                 FROM system.main.duckdb_databases() WHERE NOT internal LIMIT 2",
+            )?;
+            let mut rows = catalogs.query([])?;
+            let Some(row) = rows.next()? else {
+                return Ok(None);
+            };
+            let name: String = row.get(0)?;
+            let oid: i64 = row.get(1)?;
+            let kind: String = row.get(2)?;
+            if name != self.project_catalog.name
+                || oid != self.project_catalog.oid
+                || kind != "duckdb"
+                || rows.next()?.is_some()
+            {
+                return Ok(None);
+            }
+            let mut tables = conn.prepare(
+                "SELECT database_name, schema_name, table_name \
+                 FROM system.main.duckdb_tables() \
+                 WHERE database_name = ? AND database_oid = ? AND schema_name = 'main' \
+                 AND table_name = ? AND NOT internal AND NOT temporary LIMIT 2",
+            )?;
+            let mut rows = tables.query(duckdb::params![name, oid, table])?;
+            let Some(row) = rows.next()? else {
+                return Ok(None);
+            };
+            let names = [row.get::<_, String>(0)?, row.get(1)?, row.get(2)?];
+            if rows.next()?.is_some() {
+                return Ok(None);
+            }
+            let qualified = names
+                .iter()
+                .map(|name| quote_ident(name))
+                .collect::<Vec<_>>()
+                .join(".");
+            // Do not use duckdb_columns(): it can bind unrelated views while
+            // enumerating them. The pinned target-only pragma reads column
+            // definitions without evaluating generated/default expressions.
+            let mut columns = conn.prepare(
+                "SELECT name, dflt_value FROM system.main.pragma_table_info(?) \
+                 WHERE name = ? OR system.main.lower(name) = 'rowid' LIMIT 3",
+            )?;
+            let mut rows = columns.query(duckdb::params![qualified, geometry])?;
+            let mut found_geometry = false;
+            let mut count = 0;
+            while let Some(row) = rows.next()? {
+                count += 1;
+                let name: String = row.get(0)?;
+                let expression: Option<String> = row.get(1)?;
+                if expression.is_some() || count > 2 {
+                    return Ok(None);
+                }
+                found_geometry |= name == geometry;
+            }
+            Ok(found_geometry.then_some(qualified))
+        })
     }
 
     /// The project's tables, without the [generalized
@@ -1742,7 +1852,17 @@ fn spatial_error(e: duckdb::Error) -> DataError {
 /// clipped as before. A shifted layer is made valid before its clip
 /// (`ProjectionDomain::clip_sql`), so it needs no repair.
 pub(crate) fn clip_expr(geom_sql: &str, source_crs: &str, target_crs: &str) -> Option<String> {
-    clip_domain(source_crs, target_crs).map(|domain| domain.clip_sql(geom_sql, true))
+    clip_expr_with_functions(geom_sql, source_crs, target_crs, SqlFunctions::Default)
+}
+
+pub(crate) fn clip_expr_with_functions(
+    geom_sql: &str,
+    source_crs: &str,
+    target_crs: &str,
+    functions: SqlFunctions,
+) -> Option<String> {
+    clip_domain(source_crs, target_crs)
+        .map(|domain| domain.clip_sql_with_functions(geom_sql, true, functions))
 }
 
 /// [`clip_expr`] without the repair: a geometry GEOS cannot overlay as it
@@ -2039,11 +2159,21 @@ pub(crate) fn transform_expr(geom_sql: &str, source_crs: &str, target_crs: &str)
 /// SQL that reprojects `geom_sql`, already clipped if need be, from
 /// `source_crs` to `target_crs`: unchanged in the same CRS.
 pub(crate) fn transform_sql(geom_sql: &str, source_crs: &str, target_crs: &str) -> String {
+    transform_sql_with_functions(geom_sql, source_crs, target_crs, SqlFunctions::Default)
+}
+
+pub(crate) fn transform_sql_with_functions(
+    geom_sql: &str,
+    source_crs: &str,
+    target_crs: &str,
+    functions: SqlFunctions,
+) -> String {
     if source_crs == target_crs {
         return geom_sql.to_string();
     }
     format!(
-        "ST_Transform({geom_sql}, {}, {}, true)",
+        "{}({geom_sql}, {}, {}, true)",
+        functions.name("ST_Transform"),
         quote_literal(source_crs),
         quote_literal(target_crs)
     )

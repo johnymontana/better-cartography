@@ -816,6 +816,17 @@ verifies every original/mapped XY coordinate, bounded to 65,536 points, 4 MiB WK
 and 32 collection levels. Any invalid/empty/null/clipped/oversized proof refuses;
 visible-render extent semantics are not broadened. Bulk clear is atomic. `view.feature.query` is unchanged/unclipped and gains no read authority.
 
+The proof admits only stored columns of a verified noninternal, nontemporary
+`main` base table in the original project catalog. Parameterized system metadata
+precedes source-named SQL; verified catalog/schema/table identifiers are explicitly
+qualified. The catalog name/OID survives clone/read capture, so search paths,
+`USE`, attached databases, views and path replacement scans cannot select a new
+source. Additional noninternal catalogs and generated/default expressions on
+geometry or an explicit row ID conservatively make proof unavailable. Target-only
+column metadata avoids binding unrelated views. Shared transform/domain SQL gains
+explicit system function selection for this proof; project macros cannot supply
+spatial predicates or transforms. Native default SQL construction is unchanged.
+
 The engine captures optional `ConstraintRecord.region_crs` from the actual project
 on region creation or explicit region/scope rebind; model-supplied CRS cannot select
 authority. Wording/active/expiry updates do not rebind. Historical missing metadata

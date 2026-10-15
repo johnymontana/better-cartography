@@ -6,8 +6,11 @@ const LIMIT: u64 = 32 << 20;
 fn database(limit: u64) -> Database {
     // These tests exercise actual borrowed DuckDB rows and repair SQL; no
     // spatial extension or fetched fixture is needed for literal GeoJSON.
+    let conn = Connection::open_in_memory().unwrap();
+    let project_catalog = ProjectCatalog::capture(&conn).unwrap();
     let mut db = Database {
-        conn: Connection::open_in_memory().unwrap(),
+        conn,
+        project_catalog,
         id: 0,
         parser: OnceCell::new(),
         export_rows: None,

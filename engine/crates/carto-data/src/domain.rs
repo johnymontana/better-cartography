@@ -596,33 +596,54 @@ impl ProjectionDomain {
     /// more to parse and bind than the whole clip of a world map otherwise
     /// does (#178). Without `repair` the SQL holds one copy of it.
     pub(crate) fn clip_sql(&self, geom_sql: &str, repair: bool) -> String {
-        let excluded = format!("ST_GeomFromText('{}')", self.excluded_wkt);
+        self.clip_sql_with_functions(
+            geom_sql,
+            repair,
+            crate::sql_functions::SqlFunctions::Default,
+        )
+    }
+
+    pub(crate) fn clip_sql_with_functions(
+        &self,
+        geom_sql: &str,
+        repair: bool,
+        functions: crate::sql_functions::SqlFunctions,
+    ) -> String {
+        let from_text = functions.name("ST_GeomFromText");
+        let difference_fn = functions.name("ST_Difference");
+        let make_valid = functions.name("ST_MakeValid");
+        let extract = functions.name("ST_CollectionExtract");
+        let excluded = format!("{from_text}('{}')", self.excluded_wkt);
         let difference = if self.make_valid {
-            format!("TRY(ST_Difference(ST_MakeValid({geom_sql}), {excluded}))")
+            format!("TRY({difference_fn}({make_valid}({geom_sql}), {excluded}))")
         } else if repair {
             format!(
-                "COALESCE(TRY(ST_Difference({geom_sql}, {excluded})), \
-                 TRY(ST_Difference(ST_MakeValid({geom_sql}), {excluded})))"
+                "COALESCE(TRY({difference_fn}({geom_sql}, {excluded})), \
+                 TRY({difference_fn}({make_valid}({geom_sql}), {excluded})))"
             )
         } else {
-            format!("TRY(ST_Difference({geom_sql}, {excluded}))")
+            format!("TRY({difference_fn}({geom_sql}, {excluded}))")
         };
-        let difference = format!("ST_CollectionExtract({difference})");
-        match self.safe_sql(geom_sql) {
+        let difference = format!("{extract}({difference})");
+        match self.safe_sql(geom_sql, functions) {
             Some(safe) => format!("CASE WHEN {safe} THEN {geom_sql} ELSE {difference} END"),
             None => difference,
         }
     }
 
-    fn safe_sql(&self, g: &str) -> Option<String> {
+    fn safe_sql(&self, g: &str, functions: crate::sql_functions::SqlFunctions) -> Option<String> {
         let safe = self.safe.as_ref()?;
+        let xmin = functions.name("ST_XMin");
+        let xmax = functions.name("ST_XMax");
+        let ymin = functions.name("ST_YMin");
+        let ymax = functions.name("ST_YMax");
         let mut conditions = Vec::new();
         let lon_ranges: Vec<String> = safe
             .lon_ranges
             .iter()
             .map(|(west, east)| {
                 format!(
-                    "ST_XMin({g}) >= {} AND ST_XMax({g}) <= {}",
+                    "{xmin}({g}) >= {} AND {xmax}({g}) <= {}",
                     num(*west),
                     num(*east)
                 )
@@ -635,14 +656,14 @@ impl ProjectionDomain {
         }
         if let Some((south, north)) = safe.lat_range {
             conditions.push(format!(
-                "ST_YMin({g}) >= {} AND ST_YMax({g}) <= {}",
+                "{ymin}({g}) >= {} AND {ymax}({g}) <= {}",
                 num(south),
                 num(north)
             ));
         }
         for b in &safe.disjoint_from {
             conditions.push(format!(
-                "NOT (ST_XMax({g}) >= {} AND ST_XMin({g}) <= {} AND ST_YMax({g}) >= {} AND ST_YMin({g}) <= {})",
+                "NOT ({xmax}({g}) >= {} AND {xmin}({g}) <= {} AND {ymax}({g}) >= {} AND {ymin}({g}) <= {})",
                 num(b.min_x),
                 num(b.max_x),
                 num(b.min_y),

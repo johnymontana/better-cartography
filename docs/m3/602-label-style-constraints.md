@@ -2,7 +2,10 @@
 
 Canonical issue #602 consolidates #599. This is the conservative engineering
 contract selected for implementation/review in the M3.1 session, not owner or
-cartographer acceptance. Base: `309747ffff55a3fb44821b1ade03ee5d45ea2989`.
+cartographer acceptance. Initial source base: `309747ffff55a3fb44821b1ade03ee5d45ea2989`;
+rebased onto accepted `b8010812e2c3680884c518378902b9b0b9d91082` for the
+independent-review correction below. No executable check has run for either source
+checkpoint.
 
 Capability/CLI invocation and change-set preparation, commit and selective revert
 use the same label/style preparers with explicit capability intent. Direct native
@@ -71,6 +74,46 @@ projection-domain-crossing fixture ensures a valid visible remainder never prove
 whole-feature scope. Data proof drafts cover valid, null/empty/invalid/oversized
 geometry and nonfinite WKB coordinates. Swift
 drafts preserve legacy denied decoding and render the optional diagnostic.
+
+Independent source review of `d63ef058` found a P1: quoting a source name does not
+stop DuckDB replacement scans, and a project view can reopen external readers.
+The correction first proves an actual noninternal, nontemporary `main` base table
+in the original project catalog using parameterized immutable system metadata.
+Only returned, individually quoted catalog/schema/table identifiers enter the
+geometry query. The host captures the catalog name and OID when opening the
+database and preserves them through clones/read captures; `USE`, search paths or
+a detached/reused alias cannot rebind that identity. Additional noninternal
+catalogs conservatively make this proof unavailable, before table enumeration can
+invoke a foreign catalog's metadata reader. This is a constraint-proof limit, not
+a change to ordinary native inspection or rendering.
+
+Target-only, qualified `pragma_table_info` metadata rejects generated/default
+expressions on the geometry or an explicit `rowid` column without evaluating
+them. Stored imported geometry and implicit row IDs remain the supported proof
+path. Whole-database `duckdb_columns` is deliberately avoided because its pinned
+implementation can bind unrelated views. System-qualified spatial calls use the
+same shared domain/transform SQL construction with explicit function binding;
+there is no function-name replacement through quoted identifiers or CRS literals.
+Native callers keep the existing default function spelling and algorithms.
+
+Pinned-source support was read from `libduckdb-sys-1.10506.0/duckdb.tar.gz`, SHA-256
+`05c43055c3c76c630957e787b160925f9212f33265f4e7dbbc413bdf655b5ddf`:
+`catalog.cpp` special-cases the system catalog; `bind_create.cpp` rejects user
+macro creation there; `extension_loader.cpp` installs spatial functions there;
+`duckdb_tables.cpp` emits actual `TABLE_ENTRY` entries; `pragma_table_info.cpp`
+reads target table column definitions. These source observations are not a runtime
+qualification of the SQL syntax or API compatibility.
+
+New test drafts cover local Parquet replacement names, loopback remote names,
+external-reader views, immutable system metadata and spatial calls despite hostile
+macros/search paths, an unrelated view with a missing source, generated/default
+columns, and catalog identity through clone/capture/detach/reattach. Data tests
+record actual query logs and require refusal before any source geometry SELECT;
+session tests require `policy.constraint` on direct invoke and change-set begin,
+no loopback connection, unchanged file bytes/mtime, project/revision/overrides,
+Undo/Redo and change-set history, and no change events. These tests have not run.
+The five incoming output/inspection/transport denied constructors now explicitly
+use absent diagnostics, preserving their existing JSON.
 
 Validation is pending: this checkpoint is uncompiled and untested. Formatting is
 source-only; canonical schema regeneration, focused checks, strict Clippy, required

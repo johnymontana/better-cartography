@@ -607,6 +607,91 @@ fn constraint_unverifiable_linked_geometry_refuses_without_a_network_attempt() {
 }
 
 #[test]
+fn constraint_invoke_and_changesets_refuse_external_table_sources() {
+    for kind in ["restrict_region", "preserve_manual_labels"] {
+        for source_kind in ["local_parquet", "remote_parquet", "external_view"] {
+            let (mut s, dir, id) = session_with_layer();
+            s.set_crs("EPSG:4326").unwrap();
+            s.set_label_override(&id, 0, placed([0.5, 0.5])).unwrap();
+            let path = dir.path().join("external.parquet");
+            let literal = format!("'{}'", path.to_string_lossy().replace('\'', "''"));
+            let (table, geometry, _) = s.layer_table(&id).unwrap();
+            s.db.as_ref()
+                .unwrap()
+                .execute_batch(&format!(
+                    "COPY (SELECT rowid,{} AS geom FROM {}) TO {literal} (FORMAT PARQUET); \
+                 CREATE VIEW external_geometry AS SELECT * FROM read_parquet({literal})",
+                    carto_data::quote_ident(geometry),
+                    carto_data::quote_ident(table),
+                ))
+                .unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let untrusted = match source_kind {
+                "local_parquet" => path.to_string_lossy().into_owned(),
+                "remote_parquet" => {
+                    format!("http://{}/external.parquet", listener.local_addr().unwrap())
+                }
+                _ => "external_geometry".into(),
+            };
+            let layer = s.project.layer_mut(id.parse().unwrap()).unwrap();
+            let carto_core::LayerKind::Vector {
+                source: carto_core::VectorSource::Table { table, .. },
+                ..
+            } = &mut layer.kind
+            else {
+                panic!()
+            };
+            *table = untrusted;
+            s.add_constraint(record(&s, &id, kind, Some(region(-1., 2.))))
+                .unwrap();
+            let before = s.project_json().unwrap();
+            let revision = s.revision();
+            let overrides = s.label_overrides(&id).unwrap();
+            let undo = s.undo_label().map(str::to_owned);
+            let redo = s.redo_label().map(str::to_owned);
+            let changesets = s.change_sets();
+            s.take_change_events();
+            let args = json!({"layer_id":id,"feature_id":0,"override":{"position":[0.6,0.6]}});
+            denied(
+                run(&mut s, "label.override.set", args.clone()),
+                "label.override.set",
+            );
+            denied(
+                run(
+                    &mut s,
+                    "agent.changeset.begin",
+                    json!({
+                        "operation_id":"untrusted-source", "label":"Refuse before source acquisition",
+                        "expected_revision":revision, "reads":[],
+                        "steps":[{"operation":"label.override.set","arguments":args}],
+                    }),
+                ),
+                "agent.changeset.begin",
+            );
+            assert_eq!(s.project_json().unwrap(), before, "{kind}/{source_kind}");
+            assert_eq!(s.revision(), revision);
+            assert_eq!(s.label_overrides(&id).unwrap(), overrides);
+            assert_eq!(s.undo_label(), undo.as_deref());
+            assert_eq!(s.redo_label(), redo.as_deref());
+            assert_eq!(s.change_sets(), changesets);
+            assert!(s.take_change_events().is_empty());
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().modified().unwrap(),
+                modified
+            );
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        }
+    }
+}
+
+#[test]
 fn constraint_raster_region_refuses_before_remote_metadata_acquisition() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();

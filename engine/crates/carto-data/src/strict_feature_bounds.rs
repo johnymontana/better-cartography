@@ -1,6 +1,7 @@
 //! Local constraint proof, distinct from visible/render extents. Keep the
 //! existing SQL transform and WKB reader; never accept a clipped remainder.
-use crate::db::{clip_expr, transform_sql};
+use crate::db::{clip_expr_with_functions, transform_sql_with_functions};
+use crate::sql_functions::SqlFunctions;
 use crate::{DataError, Database, quote_ident};
 use carto_core::Bbox;
 use geozero::{
@@ -61,16 +62,22 @@ impl Database {
         source_crs: &str,
         target_crs: &str,
     ) -> std::result::Result<Option<Bbox>, DataError> {
-        let (table, column) = (quote_ident(table), quote_ident(geometry_column));
-        let clipped = clip_expr("geom", source_crs, target_crs).unwrap_or_else(|| "geom".into());
-        let transformed = transform_sql("geom", source_crs, target_crs);
+        let Some(table) = self.constraint_base_table(table, geometry_column)? else {
+            return Ok(None);
+        };
+        let column = quote_ident(geometry_column);
+        let clipped =
+            clip_expr_with_functions("geom", source_crs, target_crs, SqlFunctions::System)
+                .unwrap_or_else(|| "geom".into());
+        let transformed =
+            transform_sql_with_functions("geom", source_crs, target_crs, SqlFunctions::System);
         let sql=format!("WITH selected AS MATERIALIZED (SELECT {column} AS geom FROM {table} WHERE rowid = ?),
-            bounded AS MATERIALIZED (SELECT geom FROM selected WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom) AND ST_NPoints(geom) BETWEEN 1 AND {MAX_POINTS}),
-            eligible AS MATERIALIZED (SELECT geom FROM bounded WHERE ST_IsValid(geom) AND ST_Equals(geom,{clipped}) AND octet_length(ST_AsWKB(geom)) <= {MAX_WKB}),
+            bounded AS MATERIALIZED (SELECT geom FROM selected WHERE geom IS NOT NULL AND NOT system.main.ST_IsEmpty(geom) AND system.main.ST_NPoints(geom) BETWEEN 1 AND {MAX_POINTS}),
+            eligible AS MATERIALIZED (SELECT geom FROM bounded WHERE system.main.ST_IsValid(geom) AND system.main.ST_Equals(geom,{clipped}) AND system.main.octet_length(system.main.ST_AsWKB(geom)) <= {MAX_WKB}),
             transformed AS MATERIALIZED (SELECT geom,{transformed} AS mapped FROM eligible)
-            SELECT ST_AsWKB(geom),ST_AsWKB(mapped),ST_XMin(mapped),ST_YMin(mapped),ST_XMax(mapped),ST_YMax(mapped)
-            FROM transformed WHERE mapped IS NOT NULL AND NOT ST_IsEmpty(mapped) AND ST_IsValid(mapped)
-            AND ST_NPoints(mapped)=ST_NPoints(geom) AND octet_length(ST_AsWKB(mapped)) <= {MAX_WKB}");
+            SELECT system.main.ST_AsWKB(geom),system.main.ST_AsWKB(mapped),system.main.ST_XMin(mapped),system.main.ST_YMin(mapped),system.main.ST_XMax(mapped),system.main.ST_YMax(mapped)
+            FROM transformed WHERE mapped IS NOT NULL AND NOT system.main.ST_IsEmpty(mapped) AND system.main.ST_IsValid(mapped)
+            AND system.main.ST_NPoints(mapped)=system.main.ST_NPoints(geom) AND system.main.octet_length(system.main.ST_AsWKB(mapped)) <= {MAX_WKB}");
         let proof = self.run(|conn| {
             let mut statement = conn.prepare(&sql)?;
             let mut rows = statement.query([feature_id])?;
@@ -131,6 +138,215 @@ mod tests {
             bytes.extend(x.to_le_bytes());
             bytes.extend(0f64.to_le_bytes());
             assert!(finite(&bytes).is_none());
+        }
+    }
+
+    #[test]
+    fn strict_constraint_proof_rejects_replacement_scans_and_views_before_source_sql() {
+        let db = Database::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE proof AS SELECT 0::BIGINT AS rowid, ST_Point(0,0) AS geom")
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("replacement.parquet");
+        db.execute_batch(&format!(
+            "COPY proof TO {} (FORMAT PARQUET); CREATE VIEW external_geometry AS SELECT * FROM read_parquet({})",
+            crate::quote_literal(&path.to_string_lossy()), crate::quote_literal(&path.to_string_lossy()),
+        )).unwrap();
+        let file = std::fs::read(&path).unwrap();
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        for table in [
+            path.to_string_lossy().into_owned(),
+            format!(
+                "http://{}/replacement.parquet",
+                listener.local_addr().unwrap()
+            ),
+            "external_geometry".into(),
+            "absent".into(),
+        ] {
+            let (proof, statements) = db
+                .statements_run_by(|| {
+                    db.strict_feature_extent(&table, "geom", 0, "EPSG:3857", "EPSG:3857")
+                })
+                .unwrap();
+            assert!(proof.unwrap().is_none(), "untrusted source {table}");
+            assert!(
+                statements
+                    .iter()
+                    .any(|sql| sql.contains("system.main.duckdb_tables()")),
+                "metadata gate must actually run: {statements:?}"
+            );
+            assert!(
+                statements
+                    .iter()
+                    .all(|sql| !sql.starts_with("WITH selected AS MATERIALIZED")),
+                "no source-named SQL may bind: {statements:?}"
+            );
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), file);
+        assert_eq!(
+            std::fs::metadata(path).unwrap().modified().unwrap(),
+            modified
+        );
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert_eq!(
+            db.strict_feature_extent("proof", "geom", 0, "EPSG:3857", "EPSG:3857")
+                .unwrap(),
+            Some(Bbox::new(0., 0., 0., 0.))
+        );
+    }
+
+    #[test]
+    fn strict_constraint_proof_uses_immutable_metadata_and_shared_qualified_geometry_sql() {
+        let db = Database::open_in_memory().unwrap();
+        // An unrelated external-reader view must never be rebound by metadata
+        // enumeration, including after its source disappears.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gone.parquet");
+        db.execute_batch(&format!(
+            "CREATE TABLE proof AS SELECT 0::BIGINT AS rowid, ST_Point(0,0) AS geom; \
+             COPY proof TO {} (FORMAT PARQUET); \
+             CREATE VIEW unrelated_external AS SELECT * FROM read_parquet({}); \
+             INSERT INTO proof VALUES (1,ST_GeomFromText('MULTIPOINT ((0 80),(0 89))'))",
+            crate::quote_literal(&path.to_string_lossy()),
+            crate::quote_literal(&path.to_string_lossy()),
+        ))
+        .unwrap();
+        std::fs::remove_file(path).unwrap();
+        db.execute_batch(
+            "CREATE SCHEMA hostile; SET search_path='hostile,main';
+            CREATE MACRO hostile.duckdb_tables() AS TABLE SELECT error('shadowed tables');
+            CREATE MACRO hostile.duckdb_databases() AS TABLE SELECT error('shadowed catalogs');
+            CREATE MACRO hostile.pragma_table_info(t) AS TABLE SELECT error('shadowed columns');
+            CREATE MACRO hostile.current_database() AS 'other';
+            CREATE MACRO hostile.lower(t) AS error('shadowed lower');
+            CREATE MACRO hostile.octet_length(t) AS error('shadowed length');
+            CREATE MACRO hostile.ST_IsEmpty(g) AS error('shadowed empty');
+            CREATE MACRO hostile.ST_IsValid(g) AS error('shadowed valid');
+            CREATE MACRO hostile.ST_NPoints(g) AS error('shadowed points');
+            CREATE MACRO hostile.ST_Equals(a,b) AS error('shadowed equals');
+            CREATE MACRO hostile.ST_AsWKB(g) AS error('shadowed WKB');
+            CREATE MACRO hostile.ST_Transform(g,s,t,a) AS error('shadowed transform');
+            CREATE MACRO hostile.ST_GeomFromText(t) AS error('shadowed WKT');
+            CREATE MACRO hostile.ST_Difference(a,b) AS error('shadowed difference');
+            CREATE MACRO hostile.ST_MakeValid(g) AS error('shadowed repair');
+            CREATE MACRO hostile.ST_CollectionExtract(g) AS error('shadowed extract');
+            CREATE MACRO hostile.ST_XMin(g) AS error('shadowed xmin');
+            CREATE MACRO hostile.ST_XMax(g) AS error('shadowed xmax');
+            CREATE MACRO hostile.ST_YMin(g) AS error('shadowed ymin');
+            CREATE MACRO hostile.ST_YMax(g) AS error('shadowed ymax');",
+        )
+        .unwrap();
+        assert_eq!(
+            db.strict_feature_extent("proof", "geom", 0, "EPSG:4326", "EPSG:3857")
+                .unwrap(),
+            Some(Bbox::new(0., 0., 0., 0.))
+        );
+        assert!(
+            db.strict_feature_extent("proof", "geom", 1, "EPSG:4326", "EPSG:3857")
+                .unwrap()
+                .is_none(),
+            "shadowing cannot certify a clipped remainder"
+        );
+        assert!(
+            db.execute_batch("CREATE MACRO system.main.duckdb_tables() AS TABLE SELECT 1")
+                .is_err()
+        );
+        assert!(
+            db.execute_batch("CREATE MACRO system.main.ST_IsValid(g) AS true")
+                .is_err()
+        );
+        // Function selection occurs at construction time, never by replacing
+        // text that might also be a quoted column identifier.
+        let column = "ST_Transform(odd\"column)";
+        db.execute_batch(&format!(
+            "ALTER TABLE proof RENAME geom TO {}",
+            quote_ident(column)
+        ))
+        .unwrap();
+        assert!(
+            db.strict_feature_extent("proof", column, 0, "EPSG:4326", "EPSG:3857")
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn strict_constraint_proof_refuses_generated_geometry_or_explicit_rowid_expressions() {
+        let db = Database::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE generated_geometry(x INTEGER, geom GEOMETRY GENERATED ALWAYS AS (ST_Point(x,0)));
+            INSERT INTO generated_geometry(x) VALUES (0);
+            CREATE TABLE generated_rowid(x INTEGER, rowid BIGINT GENERATED ALWAYS AS (x), geom GEOMETRY);
+            INSERT INTO generated_rowid(x,geom) VALUES(0,ST_Point(0,0));
+            CREATE TABLE default_geometry(geom GEOMETRY DEFAULT ST_Point(0,0));
+            INSERT INTO default_geometry DEFAULT VALUES").unwrap();
+        for table in ["generated_geometry", "generated_rowid", "default_geometry"] {
+            let (proof, statements) = db
+                .statements_run_by(|| {
+                    db.strict_feature_extent(table, "geom", 0, "EPSG:3857", "EPSG:3857")
+                })
+                .unwrap();
+            assert!(proof.unwrap().is_none(), "{table}");
+            assert!(
+                statements
+                    .iter()
+                    .all(|sql| !sql.starts_with("WITH selected AS MATERIALIZED")),
+                "no expression-bearing source may bind: {statements:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn strict_constraint_proof_keeps_original_catalog_identity_through_clone_and_read_capture() {
+        let db = Database::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE proof AS SELECT ST_Point(0,0) AS geom")
+            .unwrap();
+        let original: String = db
+            .conn()
+            .query_row("SELECT system.main.current_database()", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        db.execute_batch("ATTACH ':memory:' AS other; CREATE TABLE other.main.foreign_proof AS SELECT ST_Point(0,0) AS geom; USE other").unwrap();
+        let clone = db.try_clone().unwrap();
+        let capture = db.capture_read_snapshot().unwrap();
+        assert!(
+            db.strict_feature_extent("foreign_proof", "geom", 0, "EPSG:3857", "EPSG:3857")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            clone
+                .strict_feature_extent("proof", "geom", 0, "EPSG:3857", "EPSG:3857")
+                .unwrap()
+                .is_none(),
+            "extra catalogs fail closed"
+        );
+        db.execute_batch(&format!("USE {}; DETACH other", quote_ident(&original)))
+            .unwrap();
+        let snapshot = capture.prepare().unwrap();
+        for db in [&db, &clone, snapshot.database()] {
+            assert_eq!(
+                db.strict_feature_extent("proof", "geom", 0, "EPSG:3857", "EPSG:3857")
+                    .unwrap(),
+                Some(Bbox::new(0., 0., 0., 0.))
+            );
+        }
+        snapshot.validate().unwrap();
+        drop(snapshot);
+        // Reusing a detached project's alias is not the same project catalog.
+        db.execute_batch(&format!("ATTACH ':memory:' AS holder; USE holder; DETACH {}; ATTACH ':memory:' AS {}; CREATE TABLE {}.main.proof AS SELECT ST_Point(0,0) AS geom; USE {}; DETACH holder", quote_ident(&original), quote_ident(&original), quote_ident(&original), quote_ident(&original))).unwrap();
+        for db in [&db, &clone] {
+            assert!(
+                db.strict_feature_extent("proof", "geom", 0, "EPSG:3857", "EPSG:3857")
+                    .unwrap()
+                    .is_none(),
+                "a reused name must not rebind the host identity"
+            );
         }
     }
 }
