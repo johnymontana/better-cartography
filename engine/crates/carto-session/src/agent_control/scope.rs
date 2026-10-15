@@ -375,7 +375,7 @@ mod tests {
     fn approval_replay_and_native_preparation_keep_the_originating_scope() {
         let (mut session, _dir, layer) = session_with_layer();
         let control = scoped(&session, &["layer.tree.remove", "layer.tree.list"]);
-        let request = InvokeRequest::new("layer.tree.remove", json!({"layer_id":layer}));
+        let request = InvokeRequest::new("layer.tree.remove", json!({"layer_ids":[layer]}));
         let Outcome::NeedsApproval { approval_id, .. } =
             session.invoke_agent_controlled(&control, request.clone())
         else {

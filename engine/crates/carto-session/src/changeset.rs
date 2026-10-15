@@ -1379,12 +1379,23 @@ impl ChangeSetLedger {
     /// reverted, integrity error) follows it and can still be reverted; a
     /// prepared one stays prepared against `old` and is
     /// `document_replaced` at commit.
-    pub(crate) fn document_forked(&mut self, old: &str, new: &str) {
-        for entry in &mut self.entries {
-            if entry.record.state.applied() && entry.record.document_id == old {
-                entry.record.document_id = new.to_string();
-            }
+    pub(crate) fn prepare_document_fork(&self, old: &str, new: &str) -> Vec<(usize, String)> {
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.record.state.applied() && entry.record.document_id == old)
+            .map(|(index, _)| (index, new.to_string()))
+            .collect()
+    }
+    /// The returned vector owns displaced strings for Drop outside admission.
+    pub(crate) fn publish_document_fork(
+        &mut self,
+        mut prepared: Vec<(usize, String)>,
+    ) -> Vec<(usize, String)> {
+        for (index, document) in &mut prepared {
+            std::mem::swap(&mut self.entries[*index].record.document_id, document);
         }
+        prepared
     }
 
     fn index(&self, operation_id: &str) -> Option<usize> {

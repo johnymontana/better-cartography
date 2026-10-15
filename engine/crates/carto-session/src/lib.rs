@@ -1483,6 +1483,10 @@ pub struct Session {
     #[cfg(test)]
     native_context_before_publication: Option<std::sync::Arc<std::sync::Barrier>>,
     #[cfg(test)]
+    package_snapshot_before_publication: Option<std::sync::Arc<std::sync::Barrier>>,
+    #[cfg(test)]
+    native_identity_before_publication: Option<std::sync::Arc<std::sync::Barrier>>,
+    #[cfg(test)]
     native_initial_package_before_issuance: Option<std::sync::Arc<std::sync::Barrier>>,
     terrain_assets: TerrainAssetStore,
     terrain_scene: Option<std::sync::Arc<terrain_render::TerrainSceneController>>,
@@ -1548,6 +1552,10 @@ impl Session {
             native_replacement_before_publication: None,
             #[cfg(test)]
             native_context_before_publication: None,
+            #[cfg(test)]
+            package_snapshot_before_publication: None,
+            #[cfg(test)]
+            native_identity_before_publication: None,
             #[cfg(test)]
             native_initial_package_before_issuance: None,
             terrain_assets: TerrainAssetStore::default(),

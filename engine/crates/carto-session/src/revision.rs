@@ -267,29 +267,65 @@ impl Session {
     /// its original's identity.
     pub fn fork_document_identity(&mut self) -> DocumentId {
         let id = DocumentId::new();
-        self.set_document_identity(id);
-        id
+        if self.set_document_identity(id) {
+            id
+        } else {
+            self.document_id()
+        }
     }
 
     /// Become document `id`, the current one becoming its parent: the
     /// commit [`fork_document_identity`](Self::fork_document_identity)
     /// and [`adopt_document_identity`](Self::adopt_document_identity) make.
-    pub(crate) fn set_document_identity(&mut self, id: DocumentId) {
-        self.invalidate_agent_runs();
-        // The history stays, so committed change-sets stay revertible
-        // under the new identity (#44).
-        self.changesets
-            .document_forked(&self.project.document_id.to_string(), &id.to_string());
-        self.approvals.invalidate_trusted();
-        self.project.parent_document_id = Some(self.project.document_id);
-        self.project.document_id = id;
-        self.history.note_external_change(
-            &mut self.project,
+    pub(crate) fn set_document_identity(&mut self, id: DocumentId) -> bool {
+        let epoch = self.agent_epoch.clone();
+        if epoch.is_invalidated() {
+            return false;
+        }
+        // Prepare every variable-sized owner/history update outside admission.
+        // Session serialization preserves these indices and project/History basis.
+        let fork = self
+            .changesets
+            .prepare_document_fork(&self.project.document_id.to_string(), &id.to_string());
+        let mut approvals = self.approvals.clone();
+        approvals.invalidate_trusted();
+        let next_epoch = std::sync::Arc::new(crate::agent_control::AgentEpoch::default());
+        let history = self.history.prepare_external_change(
+            &self.project,
             "New document identity",
             ChangeSet::document(ChangeFacet::Document),
         );
-        // A copy's jobs are journaled under its own id (#538).
+        #[cfg(test)]
+        if let Some(gate) = self.native_identity_before_publication.take() {
+            gate.wait();
+            gate.wait();
+        }
+        let publication = epoch.publication();
+        if epoch.is_invalidated() {
+            drop(publication);
+            return false;
+        }
+        let displaced_fork = self.changesets.publish_document_fork(fork);
+        let displaced_approvals = std::mem::replace(&mut self.approvals, approvals);
+        self.project.parent_document_id = Some(self.project.document_id);
+        self.project.document_id = id;
+        let displaced_history = self
+            .history
+            .publish_external_change(&mut self.project, history);
+        let displaced_epoch = std::mem::replace(&mut self.agent_epoch, next_epoch);
+        epoch.mark_invalidated();
+        drop(publication);
+        epoch.finish_invalidation();
+        drop((
+            displaced_fork,
+            displaced_approvals,
+            displaced_history,
+            displaced_epoch,
+        ));
+        // The real issued write can still report completion; only new source
+        // metadata/admission is refused when Close wins publication.
         self.sync_job_journal();
+        true
     }
 }
 

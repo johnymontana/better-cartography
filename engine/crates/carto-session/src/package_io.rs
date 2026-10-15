@@ -190,6 +190,10 @@ impl Session {
     }
 
     pub fn snapshot_package_write(&self) -> Result<PackageWriteSnapshot, SessionError> {
+        let epoch = self.agent_epoch.clone();
+        if epoch.is_invalidated() {
+            return Err(fail("Document incarnation is closed before save capture"));
+        }
         // Validation and lease lookup are model-only. The native writer does
         // not block its engine for terrain byte copying or database export.
         if self.db.is_none() && contains_vectors(&self.project.layers) {
@@ -204,7 +208,7 @@ impl Session {
             database_id: db.id(),
             revision: self.data_revision,
         });
-        Ok(PackageWriteSnapshot {
+        let snapshot = PackageWriteSnapshot {
             project: self.project.clone(),
             assets: self.assets.clone(),
             managed,
@@ -212,7 +216,22 @@ impl Session {
             version,
             instance: self.terrain_instance(),
             original: self.package_dir.clone(),
-        })
+        };
+        #[cfg(test)]
+        if let Some(gate) = &self.package_snapshot_before_publication {
+            gate.wait();
+            gate.wait();
+        }
+        // Only final scalar admission uses the epoch gate. Validation, SQL,
+        // clones and any rejected snapshot destructors remain outside it.
+        let publication = epoch.publication();
+        let closed = epoch.is_invalidated();
+        drop(publication);
+        if closed {
+            Err(fail("Document incarnation closed before save capture"))
+        } else {
+            Ok(snapshot)
+        }
     }
     pub fn complete_package_write(
         &self,
@@ -253,8 +272,7 @@ impl Session {
         {
             return false;
         }
-        self.set_document_identity(copy.document_id);
-        true
+        self.set_document_identity(copy.document_id)
     }
 }
 impl PackageContents {
@@ -700,6 +718,100 @@ mod tests {
     use super::*;
     use crate::terrain::*;
     use gdal::{DriverManager, raster::Buffer, spatial_ref::SpatialRef};
+    #[test]
+    fn close_refuses_late_ordinary_writer_capture_and_keeps_an_already_owned_snapshot() {
+        let mut session = Session::new("Owned ordinary save");
+        let already_owned = session.snapshot_package_write().unwrap();
+        let lifecycle = session.agent_document_control();
+        let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+        session.package_snapshot_before_publication = Some(gate.clone());
+        let worker = std::thread::spawn(move || {
+            let late = session.snapshot_package_write();
+            (session, late)
+        });
+        gate.wait();
+        lifecycle.invalidate();
+        gate.wait();
+        let (session, late) = worker.join().unwrap();
+        assert!(late.is_err());
+        assert!(session.snapshot_package_write().is_err());
+        let contents = session
+            .complete_package_write(already_owned.prepare().unwrap())
+            .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("actual-owned-save.bcarto");
+        contents.write_atomic_new(&path).unwrap();
+        let reopened = Session::open_package(&path).unwrap();
+        assert_eq!(reopened.document_id(), session.document_id());
+        assert_eq!(reopened.revision(), session.revision());
+        assert_eq!(reopened.project.name, "Owned ordinary save");
+    }
+
+    #[test]
+    fn close_wins_late_save_as_identity_adoption_without_reviving_controls_or_losing_actual_output()
+    {
+        let mut session = Session::new("Closed Save As source");
+        let original = session.document_id();
+        let revision = session.revision();
+        let run = session.begin_agent_run(&original.to_string()).unwrap();
+        let lifecycle = session.agent_document_control();
+        let contents = session
+            .complete_package_write(session.snapshot_package_write().unwrap().prepare().unwrap())
+            .unwrap()
+            .with_new_document_identity()
+            .unwrap();
+        let written_id = contents.project.document_id;
+        let retained = contents.clone();
+        let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+        session.native_identity_before_publication = Some(gate.clone());
+        let worker = std::thread::spawn(move || {
+            let adopted = session.adopt_document_identity(&contents);
+            (session, adopted)
+        });
+        gate.wait();
+        lifecycle.invalidate();
+        gate.wait();
+        let (mut session, adopted) = worker.join().unwrap();
+        assert!(!adopted);
+        assert_eq!(session.document_id(), original);
+        assert_eq!(session.revision(), revision);
+        assert!(run.is_stopped());
+        assert!(lifecycle.same_document(&session.agent_document_control()));
+        assert!(session.agent_document_control().is_closed());
+        assert!(session.begin_agent_run(&original.to_string()).is_err());
+        assert_eq!(session.fork_document_identity(), original);
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("actual-save-as.bcarto");
+        retained.write_atomic_new(&path).unwrap();
+        let reopened = Session::open_package(&path).unwrap();
+        assert_eq!(reopened.document_id(), written_id);
+        assert_eq!(reopened.revision(), revision + 1);
+    }
+
+    #[test]
+    fn save_as_adopts_before_close_and_old_close_owner_cannot_revoke_the_copy() {
+        let mut session = Session::new("Save As before Close");
+        let original = session.document_id();
+        let old = session.agent_document_control();
+        let run = session.begin_agent_run(&original.to_string()).unwrap();
+        let contents = session
+            .complete_package_write(session.snapshot_package_write().unwrap().prepare().unwrap())
+            .unwrap()
+            .with_new_document_identity()
+            .unwrap();
+        assert!(session.adopt_document_identity(&contents));
+        assert_eq!(session.document_id(), contents.project.document_id);
+        assert_eq!(session.revision(), contents.project.revision);
+        assert!(run.is_stopped());
+        old.invalidate();
+        assert!(!session.agent_document_control().is_closed());
+        assert!(
+            session
+                .begin_agent_run(&session.document_id().to_string())
+                .is_ok()
+        );
+    }
+
     fn terrain(session: &mut Session, path: &Path) -> String {
         terrain_with_ownership(session, path, TerrainSourceOwnership::ManagedCopy)
     }

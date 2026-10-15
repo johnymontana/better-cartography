@@ -206,6 +206,10 @@ pub struct Committed {
 
 /// Variable-sized metadata and container growth are prepared before final Stop
 /// admission. Publishing moves pointers and scalars; displaced owners drop later.
+/// Prepared commandless commit metadata. The host prepares this outside its
+/// lifecycle gate and publishes only owned metadata moves in the final section.
+pub struct PreparedExternalChange(PreparedCommit);
+
 struct PreparedCommit {
     record: Committed,
     layer_revisions: BTreeMap<LayerId, u64>,
@@ -372,24 +376,6 @@ impl History {
         // two integers move under the revision clock's own tiny metadata lock.
         self.revision_clock.publish(project.revision);
         displaced
-    }
-
-    fn record(
-        &mut self,
-        project: &mut Project,
-        kind: CommitKind,
-        label: String,
-        changes: ChangeSet,
-        operation_id: Option<String>,
-    ) {
-        let prepared = self.prepare_record(Committed {
-            kind,
-            label,
-            revision: project.revision + 1,
-            changes,
-            operation_id,
-        });
-        drop(self.publish_record(project, prepared));
     }
 
     /// Revert and drop the commands of the open transaction, if any, so a
@@ -701,8 +687,34 @@ impl History {
     /// identity on Save As): the revision is bumped and the change logged,
     /// with no undo step.
     pub fn note_external_change(&mut self, project: &mut Project, label: &str, changes: ChangeSet) {
+        let prepared = self.prepare_external_change(project, label, changes);
+        drop(self.publish_external_change(project, prepared));
+    }
+
+    pub fn prepare_external_change(
+        &mut self,
+        project: &Project,
+        label: &str,
+        changes: ChangeSet,
+    ) -> PreparedExternalChange {
         debug_assert!(!self.is_open());
-        self.record(project, CommitKind::Apply, label.to_string(), changes, None);
+        PreparedExternalChange(self.prepare_record(Committed {
+            kind: CommitKind::Apply,
+            label: label.to_string(),
+            revision: project.revision + 1,
+            changes,
+            operation_id: None,
+        }))
+    }
+
+    /// Only prepared metadata moves; retain returned owners until the caller's
+    /// lifecycle/publication gate is released. No I/O or callbacks occur here.
+    pub fn publish_external_change(
+        &mut self,
+        project: &mut Project,
+        prepared: PreparedExternalChange,
+    ) -> BTreeMap<LayerId, u64> {
+        self.publish_record(project, prepared.0)
     }
 
     /// The commits since the last call, in commit order.

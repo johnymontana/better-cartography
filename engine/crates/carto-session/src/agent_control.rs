@@ -458,7 +458,6 @@ impl Session {
         scope: &str,
         mark_owned_issued: impl FnOnce(&mut Self) -> T,
     ) -> Result<T, Outcome> {
-        self.check_agent_scope_for_control(control, scope)?;
         let epoch = self.agent_epoch.clone();
         let _epoch = epoch.publication();
         self.check_agent_control(control, scope)?;

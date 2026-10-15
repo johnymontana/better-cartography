@@ -591,6 +591,8 @@ impl Session {
             return Err(SessionError::Cancelled);
         }
         if let Some(control) = self.active_agent_run() {
+            self.check_agent_scope_for_control(&control, operation)
+                .map_err(|outcome| SessionError::Other(outcome.to_json()))?;
             self.claim_agent_external_effect(&control, operation, |_| {
                 stage.mark_issued();
                 handle.mark_external_issued();
