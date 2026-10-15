@@ -66,3 +66,30 @@ corpus, with human/oracle review and actual v2/delivery/model qualification
 pending. This archival edit only read/hash/serialized existing evidence and
 checked its diff; no further engine, test, build, model, GUI or GitHub operation
 was run. Full thresholds and all separately retained gates remain unchanged.
+
+## Design-baseline integration — 2026-10-15
+
+The clean published checkpoint `cefe1dfcd1e5b300b47deecf83fce7d3bd530252` is
+preserved by `codex/48-before-design-integration-cefe1dfc`; this branch was rebased
+without conflicts onto `53e036144a91db120dba10add3801f994f047d5e`.
+The `app/`, `engine/` and `evals/` tree IDs are identical before and after the
+rebase. The [consolidated baseline v0.2](../design/baseline.md) at that main
+revision, DB-05/DB-07/DB-12, and the registry-pinned
+[collaboration v0.1](https://github.com/johnymontana/better-cartography/blob/776db5a9103bcd3ba92658ca899d9c6c1b81c788/docs/design/reviews/700-collaboration-review.md),
+COLLAB-001/002/004/006, support ordinary supported requests, preservation of manual
+work and factual outcome assessment. The pinned
+[shell v0.1](https://github.com/johnymontana/better-cartography/blob/22210969de10183873343c42f7314fa442f64aed/docs/design/reviews/699-shell-review.md),
+SH-03/SH-06, requires document-bound context and truthful completion/recovery.
+These requirements do not change the six draft prompts or their read/state
+assertions, add proposal approval to precise authorized edits, or add shell work.
+No conflict requiring a task-contract change was found in this source-only pass.
+
+The authoring check01 above remains historical evidence for its named pre-design
+source, b8010812-based evaluator and frozen executable. It establishes no actual
+model/scenario success and is not a fresh run of this rebased branch. No build,
+test, model or native action was run during this reconciliation. The
+[native readiness review](../design/reviews/698-native-readiness.md) keeps native
+model, focus, accessibility and preservation evidence distinct from prototypes.
+Current-main full CI and all applicable actual-model/native/human qualification
+remain pending; the one-time design-PR exception supplies no implementation gate.
+The full corpus and three-run >=95%-each requirement are unchanged.
