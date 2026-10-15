@@ -39,6 +39,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         let recovery: String?
         let planRecovery: String?
         let trustedKeys: Set<OperationKey>
+        let effectAdmissions: [String: OperationKey]
     }
 
     /// Equality includes the actual returned data, not only a successful call or a
@@ -68,7 +69,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         var generation: GenerationHandle?
         var activeSeconds = 0.0
         var computingSince: ContinuousClock.Instant?
-        var externalAttempts: [String: Outcome] = [:]
+        var externalAttempts: [String: AgentToolCompletion] = [:]
         var approvalRecords: [String: UUID] = [:]
         var jobCalls: [String: AgentToolCompletion] = [:]
         var latestJobs: [String: JobEvent] = [:]
@@ -78,7 +79,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         var inspections: [InspectionFingerprint: Int] = [:]
         var pendingRecovery: String?
         var inspectionRecoveryUsed = false
-        var hasGoalPlan = false
+        var effectAdmission: GoalEffectAdmission?
         var pendingPlanRecovery: String?
         var planRecoveryUsed = false
         var trustedKeys = Set<OperationKey>()
@@ -122,7 +123,8 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
                      activeSeconds: value.activeSeconds + Self.elapsed(value.computingSince),
                      jobs: value.latestJobs.values.map(\.job).sorted { $0.id < $1.id },
                      pendingJobIDs: value.jobCalls.keys.filter { value.latestJobs[$0]?.job.state.isTerminal != true }.sorted(),
-                     reconcilingJobIDs: value.reconcilingJobIDs, recovery: value.pendingRecovery, planRecovery: value.pendingPlanRecovery, trustedKeys: value.trustedKeys)
+                     reconcilingJobIDs: value.reconcilingJobIDs, recovery: value.pendingRecovery, planRecovery: value.pendingPlanRecovery,
+                     trustedKeys: value.trustedKeys, effectAdmissions: value.effectAdmission?.keys ?? [:])
         }
     }
 
@@ -181,8 +183,17 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
     }
 
     func clearPending() { state.withLock { $0.pending = nil } }
-    func admitGoalPlan() { state.withLock { $0.hasGoalPlan = true } }
-    func beginGoalEpoch() { state.withLock { $0.hasGoalPlan = false; $0.pendingPlanRecovery = nil; $0.planRecoveryUsed = false } }
+    func admitGoalPlan(_ plan: BoundGoalPlan) throws {
+        try state.withLock { value in
+            guard plan.runID == runID else { throw BoundGoalPlan.Problem("The goal plan belongs to another run.") }
+            if let existing = value.effectAdmission {
+                guard existing.plan.goalEpoch == plan.goalEpoch, existing.plan.draft == plan.draft else {
+                    throw BoundGoalPlan.Problem("The runner's admitted effect plan cannot be replaced within this goal epoch.")
+                }
+            } else { value.effectAdmission = GoalEffectAdmission(plan: plan) }
+        }
+    }
+    func beginGoalEpoch() { state.withLock { $0.effectAdmission = nil; $0.pendingPlanRecovery = nil; $0.planRecoveryUsed = false } }
     func takePlanRecovery() -> String? {
         state.withLock { value in
             defer { value.pendingPlanRecovery = nil }
@@ -278,6 +289,10 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         let refusal = state.withLock { value -> Outcome? in
             if value.stopped { return .cancelled(jobID: nil) }
             guard value.pending?.key == pending.key else { return .denied(reasonCode: "runner.native_continuation_stale", scope: documentID) }
+            if effective(operationID: pending.operationID, arguments: pending.arguments)?.row.kind != "inspect",
+               !value.trustedKeys.contains(pending.key), value.effectAdmission?.permitsContinuation(pending) != true {
+                return .denied(reasonCode: "runner.goal_step_continuation", scope: pending.operationID)
+            }
             value.pending = nil
             value.inFlight.insert(pending.key.description)
             value.stage = .committing
@@ -333,6 +348,9 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
             return .denied(reasonCode: "runner.document_changed", scope: documentID)
         }
         let row = effective(operationID: operationID, arguments: (try? JSONValue.parse(argumentsJSON)) ?? .null)?.row
+        guard let operationKey = OperationKey(string: key), operationKey.runID == runID else {
+            return .denied(reasonCode: "runner.operation_key", scope: operationID)
+        }
         let external = isExternal(row, operationID: operationID, argumentsJSON: argumentsJSON)
         let signature = operationID + "\n" + argumentsJSON
         let refusal = state.withLock { value -> Outcome? in
@@ -345,18 +363,50 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
                 value.reason = "The repair budget for \(operationID) was exhausted."
                 return .denied(reasonCode: "runner.repair_budget", scope: operationID)
             }
-            if requiresGoalPlan, row?.kind != "inspect", !value.hasGoalPlan {
+            if requiresGoalPlan, row?.kind != "inspect", value.effectAdmission == nil {
                 let diagnostic = "Submit a complete structured goal_plan through switch_phase before effects. This attempt was not invoked; inspections remain available to ground targets."
                 value.pendingPlanRecovery = diagnostic
                 if value.planRecoveryUsed { value.reason = "The model attempted an effect without an admitted plan after the bounded recovery. No such effect was invoked." }
                 return .denied(reasonCode: "runner.goal_plan_required", scope: operationID)
             }
+            if requiresGoalPlan, row?.kind != "inspect", value.pendingPlanRecovery != nil {
+                // The SDK may execute a batch before delivering its first output.
+                // Do not run further proposed effects until the runner delivers
+                // this bounded orchestration diagnostic. Reads remain available.
+                return .denied(reasonCode: "runner.goal_step_required", scope: operationID)
+            }
             if row?.kind != "inspect", !value.unknownMutations.isEmpty {
                 return .needsInput(field: "unknown_effect", question: "Inspect the earlier partial mutation before committing more work.")
             }
             if external, let prior = value.externalAttempts[signature] {
-                if let revision = prior.revision { return .unchanged(revision: revision) }
-                return .needsInput(field: "external_effect", question: "Inspect the earlier \(operationID) outcome before retrying it.")
+                if !requiresGoalPlan {
+                    // Private trusted producers retain their existing stronger
+                    // signature guard; a model cannot select this origin.
+                    if let revision = prior.outcome.revision { return .unchanged(revision: revision) }
+                    return .needsInput(field: "external_effect", question: "Inspect the earlier \(operationID) outcome before retrying it.")
+                }
+                let latest = value.completions.last(where: { $0.key == prior.key }) ?? prior
+                // Only a distinct explicit frozen occurrence can pass the step
+                // reservation below. A terminal job record is not proof of
+                // physical settlement; this synchronous gate has no such lease.
+                guard Self.permitsAnotherExternalOccurrence(after: latest, row: row,
+                    inFlight: value.inFlight.contains(prior.key.description),
+                    hasJobWork: value.jobCalls.values.contains(where: { $0.key == prior.key })) else {
+                    return .needsInput(field: "external_effect", question: "The earlier exact \(operationID) effect is not proven successfully settled. Inspect its actual outcome; a later plan slot cannot replay failed, cancelled, unknown or physically unresolved work.")
+                }
+            }
+            if requiresGoalPlan, row?.kind != "inspect" {
+                do {
+                    try value.effectAdmission?.reserve(operationID: operationID,
+                        arguments: (try? JSONValue.parse(argumentsJSON)) ?? .null, expectedRevision: expectedRevision,
+                        key: operationKey, completions: value.completions, jobs: value.latestJobs.values.map(\.job),
+                        trustedKeys: value.trustedKeys)
+                } catch {
+                    let problem = (error as? BoundGoalPlan.Problem) ?? BoundGoalPlan.Problem("The effect could not match the frozen plan.", code: "runner.goal_step_required")
+                    value.pendingPlanRecovery = problem.diagnostic.jsonText + " Continue only a remaining exact planned call using actual facts; no refused effect was invoked. Do not replay completed effects."
+                    if value.planRecoveryUsed { value.reason = "The model repeated an effect that did not match a remaining grounded plan step after the bounded recovery. No refused effect was invoked." }
+                    return .denied(reasonCode: problem.code, scope: operationID)
+                }
             }
             value.inFlight.insert(key)
             value.stage = row?.kind == "inspect" ? .inspecting : .committing
@@ -365,9 +415,6 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         }
         if let refusal { return refusal }
         do {
-            guard let operationKey = OperationKey(string: key), operationKey.runID == runID else {
-                return .denied(reasonCode: "runner.operation_key", scope: operationID)
-            }
             try store.record(ConversationEvent(conversationID: conversationID, runID: runID, kind: .toolCall,
                                                operationKey: operationKey, capabilityID: operationID, revision: expectedRevision,
                                                payload: .bounded(argumentsJSON, limit: BoundedJSON.argumentLimit)))
@@ -417,6 +464,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
                 value.jobCalls[id] = completion
             } else { value.inFlight.remove(key.description) }
             value.completions.append(completion)
+            value.effectAdmission?.resolved(completion)
             value.stage = .observing
             if let revision = outcome.revision { value.knownRevision = max(value.knownRevision, revision) }
             switch outcome {
@@ -436,7 +484,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
                 // Approval and validation are proven not to have executed an effect.
                 switch outcome {
                 case .needsApproval, .needsInput, .validationError, .staleRevision, .denied, .unavailable: break
-                default: value.externalAttempts[operationID + "\n" + argumentsJSON] = outcome
+                default: value.externalAttempts[operationID + "\n" + argumentsJSON] = completion
                 }
             }
         }
@@ -494,6 +542,17 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
             arguments = arguments?["arguments"]
         }
         return true // Conservative for an excessively nested generic invocation.
+    }
+
+    /// A real synchronous return with no associated job/issued work can precede
+    /// another explicit planned occurrence. Job terminal state alone cannot.
+    static func permitsAnotherExternalOccurrence(after completion: AgentToolCompletion, row: CapabilityRow?,
+                                                 inFlight: Bool, hasJobWork: Bool) -> Bool {
+        guard row != nil, row?.kind != "job", !inFlight, !hasJobWork else { return false }
+        switch completion.outcome {
+        case .success, .unchanged: return true
+        default: return false
+        }
     }
 
     /// Called by the relay's ordered queue, never under the engine lock. A key (or an

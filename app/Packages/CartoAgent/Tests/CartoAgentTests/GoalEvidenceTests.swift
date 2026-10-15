@@ -8,6 +8,7 @@ import Testing
 struct GoalEvidenceTests {
     let run = UUID()
     let layer = "45f5fa7b-6d20-4423-8667-2d943607bcb8"
+    var admissions: [String: OperationKey] { ["style": OperationKey(runID: run, index: 3), "opacity": OperationKey(runID: run, index: 4)] }
     func key(_ index: Int) -> String { OperationKey(runID: run, index: index).description }
     func completion(_ index: Int, _ id: String, _ args: JSONValue, _ result: JSONValue, revision: UInt64 = 1) -> AgentToolCompletion {
         AgentToolCompletion(key: OperationKey(runID: run, index: index), operationID: id, arguments: args,
@@ -52,7 +53,7 @@ struct GoalEvidenceTests {
     }
 
     @Test func exactIndependentEffectsAndFreshValuesVerifyDespiteRename() throws {
-        let report = try plan().report(witnessJSON: witnesses(), completions: actual(), finalRevision: 3, hasModelAnswer: true)
+        let report = try plan().report(witnessJSON: witnesses(), completions: actual(), finalRevision: 3, hasModelAnswer: true, effectAdmissions: admissions)
         #expect(report.isComplete)
         #expect(report.verifiedStepIDs == ["style", "opacity", "style-values", "opacity-value"])
         #expect(report.modelAuthoredAnswerStepIDs == ["report"])
@@ -61,7 +62,7 @@ struct GoalEvidenceTests {
     @Test func opacityOnlyCannotWitnessStrokeOrItsValues() throws {
         let onlyOpacity = actual().filter { $0.operationID != "style.simple.set" && $0.operationID != "style.simple.get" }
         let report = try plan().report(witnessJSON: witnesses(["style": 4, "style-values": 6]),
-                                       completions: onlyOpacity, finalRevision: 3, hasModelAnswer: true)
+                                       completions: onlyOpacity, finalRevision: 3, hasModelAnswer: true, effectAdmissions: admissions)
         #expect(!report.isComplete)
         #expect(report.unresolved.contains { $0.hasPrefix("style:") })
         #expect(report.unresolved.contains { $0.hasPrefix("style-values:") })
@@ -69,7 +70,7 @@ struct GoalEvidenceTests {
 
     @Test func finalManualRevisionChangeInvalidatesOldVerificationWithoutReplayingEffects() throws {
         let recorded = actual()
-        let report = try plan().report(witnessJSON: witnesses(), completions: recorded, finalRevision: 4, hasModelAnswer: true)
+        let report = try plan().report(witnessJSON: witnesses(), completions: recorded, finalRevision: 4, hasModelAnswer: true, effectAdmissions: admissions)
         #expect(!report.isComplete)
         #expect(report.verifiedStepIDs == ["style", "opacity"])
         #expect(recorded.count == 5)
@@ -77,12 +78,12 @@ struct GoalEvidenceTests {
 
     @Test func futureEarlierForeignKeysAndWrongArgumentsCannotSubstitute() throws {
         let plan = try plan()
-        #expect(!plan.report(witnessJSON: witnesses(["style": 1]), completions: actual(), finalRevision: 3, hasModelAnswer: true).isComplete)
+        #expect(!plan.report(witnessJSON: witnesses(["style": 1]), completions: actual(), finalRevision: 3, hasModelAnswer: true, effectAdmissions: admissions).isComplete)
         var calls = actual()
         calls[1] = completion(3, "style.simple.set", .object(["layer_id": .string(UUID().uuidString), "stroke": .string("#1D4ED8"), "width": .integer(2)]), .bool(true), revision: 2)
-        #expect(!plan.report(witnessJSON: witnesses(), completions: calls, finalRevision: 3, hasModelAnswer: true).isComplete)
+        #expect(!plan.report(witnessJSON: witnesses(), completions: calls, finalRevision: 3, hasModelAnswer: true, effectAdmissions: admissions).isComplete)
         let foreign = witnesses().replacingOccurrences(of: run.uuidString.lowercased(), with: UUID().uuidString.lowercased())
-        #expect(!plan.report(witnessJSON: foreign, completions: actual(), finalRevision: 3, hasModelAnswer: true).isComplete)
+        #expect(!plan.report(witnessJSON: foreign, completions: actual(), finalRevision: 3, hasModelAnswer: true, effectAdmissions: admissions).isComplete)
     }
 
     @Test func plansCannotRetroactivelyExplainEarlierEffectsOrGuessTargets() throws {
@@ -94,11 +95,11 @@ struct GoalEvidenceTests {
 
     @Test func readAndAnswerDoNotStandInForAnEffect() throws {
         let plan = try plan()
-        let noAnswer = plan.report(witnessJSON: witnesses(), completions: actual(), finalRevision: 3, hasModelAnswer: false)
+        let noAnswer = plan.report(witnessJSON: witnesses(), completions: actual(), finalRevision: 3, hasModelAnswer: false, effectAdmissions: admissions)
         #expect(noAnswer.unresolved.contains { $0.contains("no actual model-authored answer") })
-        let noWitnesses = plan.report(witnessJSON: nil, completions: actual(), finalRevision: 3, hasModelAnswer: true)
+        let noWitnesses = plan.report(witnessJSON: nil, completions: actual(), finalRevision: 3, hasModelAnswer: true, effectAdmissions: admissions)
         #expect(!noWitnesses.isComplete)
-        let retro = plan.report(witnessJSON: witnesses(["style": 5]), completions: actual(), finalRevision: 3, hasModelAnswer: true)
+        let retro = plan.report(witnessJSON: witnesses(["style": 5]), completions: actual(), finalRevision: 3, hasModelAnswer: true, effectAdmissions: admissions)
         #expect(!retro.isComplete)
     }
 
@@ -118,10 +119,10 @@ struct GoalEvidenceTests {
         let pending = AgentToolCompletion(key: key, operationID: calls[1].operationID, arguments: calls[1].arguments,
             expectedRevision: 1, outcome: .needsApproval(approvalID: "actual", effect: "reversible_edit", scope: layer))
         let granted = [calls[0], pending] + Array(calls.dropFirst())
-        #expect(plan.report(witnessJSON: witnesses(), completions: granted, finalRevision: 3, hasModelAnswer: true).isComplete)
+        #expect(plan.report(witnessJSON: witnesses(), completions: granted, finalRevision: 3, hasModelAnswer: true, effectAdmissions: admissions).isComplete)
         let unknown = AgentToolCompletion(key: key, operationID: calls[1].operationID, arguments: calls[1].arguments,
             expectedRevision: 1, outcome: .failed(message: "Later actual outcome is unknown"))
-        #expect(!plan.report(witnessJSON: witnesses(), completions: granted + [unknown], finalRevision: 3, hasModelAnswer: true).isComplete)
+        #expect(!plan.report(witnessJSON: witnesses(), completions: granted + [unknown], finalRevision: 3, hasModelAnswer: true, effectAdmissions: admissions).isComplete)
     }
 
     @Test func extraMutatingFieldsAndTrustedProducerKeysCannotWitnessModelActions() throws {
@@ -130,9 +131,9 @@ struct GoalEvidenceTests {
         var arguments = try #require(calls[1].arguments.objectValue)
         arguments["fill"] = .string("#000000")
         calls[1] = completion(3, "style.simple.set", .object(arguments), .bool(true), revision: 2)
-        #expect(!plan.report(witnessJSON: witnesses(), completions: calls, finalRevision: 3, hasModelAnswer: true).isComplete)
+        #expect(!plan.report(witnessJSON: witnesses(), completions: calls, finalRevision: 3, hasModelAnswer: true, effectAdmissions: admissions).isComplete)
         let trusted = Set([OperationKey(runID: run, index: 3)])
-        #expect(!plan.report(witnessJSON: witnesses(), completions: actual(), finalRevision: 3, hasModelAnswer: true, trustedKeys: trusted).isComplete)
+        #expect(!plan.report(witnessJSON: witnesses(), completions: actual(), finalRevision: 3, hasModelAnswer: true, effectAdmissions: admissions, trustedKeys: trusted).isComplete)
     }
 
     @Test func identifierArraysRetainManifestShapeAndRequireEveryLiteralTarget() throws {
@@ -170,14 +171,14 @@ struct GoalEvidenceTests {
         let saved = try receiptPlan("host.document.save", pointer: "/written_revision", equals: .string("0"))
         let save = completion(2, "host.document.save", .object([:]), .object(["written_revision": .string("0"), "document_id": .string(UUID().uuidString), "path": .string("/tmp/saved.bcarto")]), revision: 0)
         let witness = JSONValue.array([.object(["step_id": .string("native"), "operation_key": .string(key(2))])]).jsonText
-        let report = saved.report(witnessJSON: witness, completions: [save], finalRevision: 0, hasModelAnswer: false)
+        let report = saved.report(witnessJSON: witness, completions: [save], finalRevision: 0, hasModelAnswer: false, effectAdmissions: ["native": OperationKey(runID: run, index: 2)])
         #expect(report.isComplete && report.receiptStepIDs == ["native"])
         let failed = AgentToolCompletion(key: save.key, operationID: save.operationID, arguments: save.arguments, expectedRevision: 0,
                                         outcome: .failed(message: "Actual late callback failed"))
-        #expect(!saved.report(witnessJSON: witness, completions: [save, failed], finalRevision: 0, hasModelAnswer: true).isComplete)
+        #expect(!saved.report(witnessJSON: witness, completions: [save, failed], finalRevision: 0, hasModelAnswer: true, effectAdmissions: ["native": OperationKey(runID: run, index: 2)]).isComplete)
         let close = try receiptPlan("host.document.close", pointer: "/closed", equals: .bool(true))
         let stillOpen = completion(2, "host.document.close", .object([:]), .object(["saved": .bool(true), "closed": .bool(false)]), revision: 0)
-        #expect(!close.report(witnessJSON: witness, completions: [stillOpen], finalRevision: 0, hasModelAnswer: true).isComplete)
+        #expect(!close.report(witnessJSON: witness, completions: [stillOpen], finalRevision: 0, hasModelAnswer: true, effectAdmissions: ["native": OperationKey(runID: run, index: 2)]).isComplete)
         #expect(throws: (any Error).self) { try receiptPlan("host.view.toggle_layers_sidebar", pointer: "", equals: .null) }
     }
 
@@ -189,18 +190,18 @@ struct GoalEvidenceTests {
         #expect(plan.draft.steps.first?.operationID == "layer.tree.list", "Only the immutable manifest canonicalizes an exact unambiguous tool name")
         let witnesses = JSONValue.array([.object(["step_id": .string("read"), "operation_key": .string(key(1))]),
                                          .object(["step_id": .string("answer")])]).jsonText
-        let report = plan.report(witnessJSON: witnesses, completions: [ground()], finalRevision: 1, hasModelAnswer: true)
+        let report = plan.report(witnessJSON: witnesses, completions: [ground()], finalRevision: 1, hasModelAnswer: true, effectAdmissions: [:])
         #expect(report.isComplete && report.inspectionRevisions == ["read": 1])
-        #expect(!plan.report(witnessJSON: witnesses, completions: [ground()], finalRevision: 2, hasModelAnswer: true).isComplete,
+        #expect(!plan.report(witnessJSON: witnesses, completions: [ground()], finalRevision: 2, hasModelAnswer: true, effectAdmissions: [:]).isComplete,
                 "A manual edit invalidates the factual read-only final answer without replaying effects")
         let nextEpoch = try BoundGoalPlan.admit(json: json, runID: run, goalEpoch: 2, afterIndex: 3,
             manifest: manifest, completions: [ground()], epochStartIndex: 2, revision: 1)
-        #expect(!nextEpoch.report(witnessJSON: witnesses, completions: [ground()], finalRevision: 1, hasModelAnswer: true).isComplete,
+        #expect(!nextEpoch.report(witnessJSON: witnesses, completions: [ground()], finalRevision: 1, hasModelAnswer: true, effectAdmissions: [:]).isComplete,
                 "An earlier user epoch's key cannot witness this goal's inspection")
         let verification = json.replacingOccurrences(of: "\"kind\":\"inspection\"", with: "\"kind\":\"verification\",\"result_checks\":[{\"pointer\":\"/0/name\",\"equals\":\"Rivers\"}]")
         let finalPlan = try BoundGoalPlan.admit(json: verification, runID: run, goalEpoch: 1, afterIndex: 3,
             manifest: manifest, completions: [ground()], epochStartIndex: 0, revision: 1)
-        #expect(!finalPlan.report(witnessJSON: witnesses, completions: [ground()], finalRevision: 1, hasModelAnswer: true).isComplete,
+        #expect(!finalPlan.report(witnessJSON: witnesses, completions: [ground()], finalRevision: 1, hasModelAnswer: true, effectAdmissions: [:]).isComplete,
                 "Final verification cannot be retroactive even when a prior literal result matches")
     }
 
