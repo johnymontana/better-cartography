@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import Foundation
+import FoundationModels
 import Synchronization
 import Testing
 @testable import CartoAgent
@@ -97,6 +98,53 @@ struct ConversationFixtureLifetimeTests {
         #expect(!FileManager.default.fileExists(atPath: witness.directory.path))
     }
 
+    @Test func cleanupRetiresVisionAndTheActualReplacementTextResident() async throws {
+        let captured = Mutex<Witness?>(nil)
+        try await ConversationFixtureScope.withScope {
+            let fixture = try await AgentRunnerTests.harness([
+                FakeTurn(steps: [.toolCall(name: "ask_user", argumentsJSON: #"{"question":"Choose a view.","options":[]}"#)]),
+            ])
+            await fixture.coordinator.register(Fixtures.visionProvider([
+                FakeTurn(steps: [.text("The preview has a visible line.")]),
+            ]), role: .vision)
+            var profile = AgentRunnerTests.profile
+            profile.vision = Fixtures.visionIdentity.reference
+            let waiting = fixture.runner.subscribe()
+            let original = try await fixture.runner.start(goal: "Inspect the map", profile: profile)
+            _ = try await AgentRunnerTests.wait(waiting) { if case .question = $0.value { true } else { false } }
+            #expect(try await fixture.runner.critique(Prompt("Describe this preview")).text == "The preview has a visible line.")
+
+            let reference = ModelReference(kind: .mlx, repo: "test/fixture-replacement")
+            let provider = FakeModelProvider(model: FakeLanguageModel(script: [FakeTurn(steps: [.text("Replacement response.")])],
+                capabilities: [.toolCalling, .guidedGeneration]), identity: ModelIdentity(reference: reference, runtime: "fake"))
+            await fixture.coordinator.register(provider, role: .text)
+            let events = fixture.runner.subscribe()
+            try await fixture.runner.switchModel(profile: ModelProfile(id: "fixture-replacement", name: "Replacement fake",
+                                                                       text: reference, vision: Fixtures.visionIdentity.reference))
+            var replacement: UUID?
+            for await event in events {
+                if event.runID != original, case .ended(let summary) = event.value {
+                    #expect(summary.stage == .completed)
+                    replacement = event.runID
+                    break
+                }
+            }
+            let run = try #require(replacement)
+            #expect(fixture.store.run(original)?.state == .cancelled && fixture.store.run(run)?.state == .completed)
+            let resources = await fixture.coordinator.snapshot()
+            #expect(resources.residentModels[.text]?.reference == reference)
+            #expect(resources.residentModels[.vision]?.reference == Fixtures.visionIdentity.reference)
+            #expect(resources.leases.isEmpty)
+            captured.withLock { $0 = Witness(runner: fixture.runner, coordinator: fixture.coordinator, store: fixture.store,
+                                            directory: fixture.directory.url, run: run) }
+        }
+        let witness = try #require(captured.withLock { $0 })
+        let resources = await witness.coordinator.snapshot()
+        #expect(resources.residentModels.isEmpty && resources.reservations.isEmpty && resources.leases.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: witness.directory.path))
+        #expect(throws: ConversationStoreError.self) { _ = try witness.store.createConversation(title: "Closed after both providers retired") }
+    }
+
     @Test func cancelledCleanupRetainsTheOwnedFilesAndOpenHandleForDiagnosis() async throws {
         let scope = ConversationFixtureScope()
         let retained = Mutex<ConversationStore?>(nil)
@@ -148,14 +196,24 @@ struct ConversationFixtureLifetimeTests {
         await readyA.wait(); await readyB.wait()
         let a = try #require(capturedA.withLock { $0 }), b = try #require(capturedB.withLock { $0 })
         #expect(a.store.documentID != b.store.documentID && a.directory != b.directory)
+        // The second private coordinator may own additional model roles. The
+        // first scope must leave those residents alone; the second scope must
+        // retire them too when its own actual work is finished.
+        await b.coordinator.register(Fixtures.visionProvider([]), role: .vision)
+        let vision = try await b.coordinator.acquireModel(role: .vision, priority: .userRequest)
+        await b.coordinator.release(vision)
+        #expect((await b.coordinator.snapshot()).residentModels[.vision]?.reference == Fixtures.visionIdentity.reference)
         releaseA.open(); try await first.value
         #expect(await a.runner.stage == .cancelled)
         #expect(!FileManager.default.fileExists(atPath: a.directory.path))
         #expect(await b.runner.stage == .waitingForInput)
+        #expect((await b.coordinator.snapshot()).residentModels[.vision]?.reference == Fixtures.visionIdentity.reference)
         #expect(b.store.run(b.run)?.state == .running)
         #expect(FileManager.default.fileExists(atPath: b.store.fileURL.path))
         releaseB.open(); try await second.value
         #expect(await b.runner.stage == .cancelled)
+        let resources = await b.coordinator.snapshot()
+        #expect(resources.residentModels.isEmpty && resources.reservations.isEmpty && resources.leases.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: b.directory.path))
     }
 

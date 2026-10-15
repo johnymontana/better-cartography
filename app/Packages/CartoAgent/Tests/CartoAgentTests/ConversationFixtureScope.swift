@@ -27,7 +27,6 @@ final class ConversationFixtureScope: Sendable {
     private struct Runner: Sendable {
         let value: AgentRunner
         let coordinator: ResourceCoordinator
-        let model: ModelReference
     }
     private struct State: Sendable {
         var directories: [URL] = []
@@ -62,10 +61,10 @@ final class ConversationFixtureScope: Sendable {
     func track(_ store: ConversationStore) { state.withLock { $0.stores.append(Store(store)) } }
     /// Register a fixture-private coordinator, never the app's shared coordinator.
     /// Its whole provider lifetime belongs to this scope and is retired at cleanup.
-    func track(_ runner: AgentRunner, coordinator: ResourceCoordinator, model: ModelReference) {
+    func track(_ runner: AgentRunner, coordinator: ResourceCoordinator) {
         state.withLock {
             guard !$0.runners.contains(where: { $0.value === runner }) else { return }
-            $0.runners.append(Runner(value: runner, coordinator: coordinator, model: model))
+            $0.runners.append(Runner(value: runner, coordinator: coordinator))
         }
     }
     /// Preparation, transitions and issued native callbacks are owned separately
@@ -109,11 +108,16 @@ final class ConversationFixtureScope: Sendable {
             }
         }
         for entry in owned.runners {
-            // Retirement waits for the actual provider task and its coordinator
-            // bookkeeping, including a provider which returns after cancellation.
-            await entry.coordinator.unload(reference: entry.model)
+            // Every current resident belongs to this fixture-private coordinator.
+            // A run may have selected another text model or loaded vision since
+            // registration; the runner's initial text reference is not its lifetime.
+            // Retirement waits for actual provider tasks and their bookkeeping,
+            // including a provider which returns after cancellation.
+            let resident = await entry.coordinator.snapshot().residentModels.values
+            for model in resident { await entry.coordinator.unload(reference: model.reference) }
             let resources = await entry.coordinator.snapshot()
-            guard resources.leases.isEmpty, resources.reservations.isEmpty,
+            guard resources.residentModels.isEmpty,
+                  resources.leases.isEmpty, resources.reservations.isEmpty,
                   resources.liveJobIDs.isEmpty, resources.heldJobIDs.isEmpty else {
                 throw CleanupError.liveCoordinatorResources
             }

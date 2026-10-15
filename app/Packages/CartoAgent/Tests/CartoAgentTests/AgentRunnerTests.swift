@@ -35,7 +35,7 @@ struct AgentRunnerTests {
         await coordinator.register(provider, role: .text)
         let runner = AgentRunner(documentID: host.documentID(), host: host, coordinator: coordinator,
                                  store: store, conversationID: conversation, capabilityScope: capabilityScope)
-        ConversationFixtureScope.current?.track(runner, coordinator: coordinator, model: profile.text)
+        ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
         return Harness(directory: directory, host: host, store: store, coordinator: coordinator, runner: runner, provider: provider)
     }
 
@@ -707,7 +707,7 @@ struct AgentRunnerTests {
         try fixture.store.endRun(id, state: .interrupted, finalRevision: 0, transcript: nil)
         let runner = AgentRunner(documentID: fixture.host.documentID(), host: fixture.host, coordinator: fixture.coordinator,
                                  store: fixture.store, conversationID: conversation)
-        ConversationFixtureScope.current?.track(runner, coordinator: fixture.coordinator, model: Self.profile.text)
+        ConversationFixtureScope.current?.track(runner, coordinator: fixture.coordinator)
         await #expect(throws: AgentRunnerError.explicitResumeRequired) {
             _ = try await runner.resume(interruptedRunID: id, profile: Self.profile, explicitlyRequested: false)
         }
@@ -728,7 +728,7 @@ struct AgentRunnerTests {
         ]), role: .text)
         let runner = AgentRunner(documentID: engine.documentId(), host: engine, coordinator: coordinator,
                                  store: store, conversationID: conversation)
-        ConversationFixtureScope.current?.track(runner, coordinator: coordinator, model: Self.profile.text)
+        ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
         let stream = runner.subscribe()
         _ = try await runner.start(goal: "Select the layer", profile: Self.profile)
         _ = try await Self.wait(stream) { if case .question = $0.value { true } else { false } }

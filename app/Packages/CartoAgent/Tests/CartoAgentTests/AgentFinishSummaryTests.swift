@@ -85,7 +85,7 @@ struct AgentFinishSummaryTests {
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         await coordinator.register(provider, role: .text)
         let runner = AgentRunner(documentID: host.documentID(), host: host, coordinator: coordinator, store: store, conversationID: conversation)
-        ConversationFixtureScope.current?.track(runner, coordinator: coordinator, model: AgentRunnerTests.profile.text)
+        ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
         let events = runner.subscribe()
         let run = try await runner.start(goal: "Inspect the map", profile: AgentRunnerTests.profile)
         var terminal: AgentRunSummary?

@@ -61,7 +61,11 @@ errors are not suppressed, and no user history paths are inspected or removed.
    usable throughout cleanup; its actual result is recorded before close.
 4. Cancelled cleanup retains its usable database and directory for diagnosis;
    a later explicit uncancelled cleanup owns close and deletion.
-5. Concurrent independent scopes cancel/delete only their own document fixtures.
+5. Concurrent independent scopes cancel/delete only their own document fixtures,
+   including leaving another scope's resident vision provider untouched.
+6. A real SDK vision critique followed by a text model switch leaves both current
+   providers resident; cleanup retires both actual residents before closing the
+   store, without relying on the original text model reference.
 
 The existing actual SDK/runner/Stop/partial evidence tests remain authoritative;
 these scripted fixtures establish lifecycle semantics, not real-model quality,
@@ -74,6 +78,31 @@ Source base: main `896868aa` (#693). Source-only checks completed:
 - Swift frontend parsing for all CartoAgent tests and NativeAgentChatTests: pass.
 - `git diff --check`: pass.
 
-Focused repeated Xcode suites, the full hostless app/package test bundle and
-exact current-main local CI are pending the shared build window. No claim of
+The source was later rebased without implementation changes onto main
+`309747ff`; the first combined pre-PR focused run tested merge `998b0d70`, tree
+`e4839f7b`, with this branch at `5f3d6886`. The preserved log is
+`/tmp/m31-prepr-train03-20261015/sqlite-focused.log`.
+
+That focused run compiled and passed all five initial lifecycle regressions,
+12 native Chat tests, and the other selected actual SDK runner/finish checks.
+The 54 selected package tests in three suites recorded four issues from two
+failing tests: `visualCritiqueUsesTheVisionLeaseAndItsIndependentIterationBudget`
+and `modelSwitchQuiescesAndStartsANewRunWithoutReplayingOldCalls`. Both failed
+cleanup's `liveCoordinatorResources` assertion. The process ended with exit 65;
+this run is retained as failed evidence. An initial scan found no SQLite unlink
+warning, which does not establish repeated warning-free acceptance.
+
+The cleanup owner incorrectly retained only the harness's initial text model
+reference. The critique test also loaded vision; its lease was released, but the
+vision weights reservation remained resident. The switch test retired the
+original text provider and loaded a replacement; unloading the original reference
+left the replacement's weights reservation. The correction retires all actual
+resident references only on explicitly fixture-private coordinators after all
+owned runners/callbacks have settled. The original lease/reservation/job assertions
+remain, and cleanup additionally requires no resident models. A sixth lifecycle
+regression covers an actual vision critique plus text replacement, and the
+concurrent-scope regression verifies another scope's vision resident survives.
+
+Repeat focused Xcode validation of this correction, the full hostless
+app/package bundle and exact current-main local CI remain pending. No claim of
 runtime completion is made until those results are recorded here.

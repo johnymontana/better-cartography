@@ -451,7 +451,7 @@ private final class FixtureBackend: AgentChatBackend {
         let id = documentID
         let task = Task {
             let prepared = try await backend.prepare(conversationID: conversationID, title: title)
-            scope.track(prepared.0, coordinator: coordinator, model: prepared.2.text)
+            scope.track(prepared.0, coordinator: coordinator)
             try trackStore(id)
             return prepared
         }
