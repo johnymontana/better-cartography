@@ -80,8 +80,11 @@ When the hosted runners can't be used (an exhausted Actions budget, say), `scrip
 <pr> [<pr>...]` is the stand-in: it builds the merge commit GitHub would test and runs every `run:`
 step of `ci.yml` from it in a persistent worktree (`.claude/worktrees/localci`). Several approved
 pull requests form a train: each head is merged in turn and the steps run once. It runs the engine
-and app jobs concurrently, skips the app job when no app-affecting path changed (the receipt says
-so; `CARTO_LOCAL_CI_FULL=1` forces it) and runs the workspace tests with `cargo nextest` when it is
+and app jobs concurrently unless the train changes `engine/` or `vendor/`: those runs are serial
+because the scene A/B gate temporarily checks out the base in the shared worktree (#697).
+`CARTO_LOCAL_CI_SERIAL=1` forces serial execution for any change. It skips the app job when no
+app-affecting path changed (the receipt says so; `CARTO_LOCAL_CI_FULL=1` forces it) and runs the
+workspace tests with `cargo nextest` when it is
 installed (`CARTO_LOCAL_CI_NEXTEST=0` keeps `cargo test`); `scripts/local_ci_plan.py` holds those
 rules. A pull request that changes `ci.yml` changes what it runs, so review such changes before
 relying on it.

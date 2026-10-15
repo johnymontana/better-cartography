@@ -14,9 +14,10 @@
 # `if: failure()` steps. The `pull_request` steps (the scene regression gate) run.
 #
 # Local deviations from the hosted workflow, each named in the receipt:
-# - The engine and app jobs run concurrently (the hosted app job merely waits for the
-#   engine job; the release XCFramework, app build and app tests do not use its output).
-#   CARTO_LOCAL_CI_SERIAL=1 runs them one after the other.
+# - Engine and app jobs run concurrently for changes outside engine/vendor. Changes
+#   there run serially: scene A/B temporarily checks out base in this worktree and
+#   must not replace source beneath another job (#697). CARTO_LOCAL_CI_SERIAL=1
+#   forces serial execution for any change.
 # - The app job is skipped when no path that can change what it builds or tests changed
 #   (scripts/local_ci_plan.py APP_PATHS). CARTO_LOCAL_CI_FULL=1 runs it regardless. The
 #   engine job always runs: its capability tests scan app/Sources.
@@ -74,7 +75,7 @@ tree=$(git rev-parse "HEAD^{tree}")
 # Which jobs to run.
 if [ -n "${CARTO_LOCAL_CI_FULL:-}" ]; then
   app_job="run (CARTO_LOCAL_CI_FULL)"
-elif [ "$(git diff --name-only "$base" "$merge" | python3 "$PLAN_TOOL" app-needed)" = yes ]; then
+elif [ "$(git diff --no-renames --name-only -z "$base" "$merge" | python3 "$PLAN_TOOL" app-needed --null)" = yes ]; then
   app_job="run"
 else
   app_job="skipped (no app-affecting path changed; CARTO_LOCAL_CI_FULL=1 forces it)"
@@ -96,8 +97,12 @@ for job in $jobs; do
   if [ "$job" = app ] && [ "${app_job%% *}" = skipped ]; then continue; fi
   run_jobs+=("$job")
 done
-mode=concurrent
-[ -n "${CARTO_LOCAL_CI_SERIAL:-}" ] && mode=serial
+mode_args=(job-mode)
+[ -n "${CARTO_LOCAL_CI_SERIAL:-}" ] && mode_args+=(--serial)
+mode=$(git diff --no-renames --name-only -z "$base" "$merge" | python3 "$PLAN_TOOL" "${mode_args[@]}" "${run_jobs[@]}")
+if [ "$mode" = serial ] && [ ${#run_jobs[@]} -gt 1 ] && [ -z "${CARTO_LOCAL_CI_SERIAL:-}" ]; then
+  echo "LOCAL CI: serial jobs protect source readers from the engine/vendor scene checkout (#697)"
+fi
 echo "LOCAL CI plan: merge $merge (base $base, heads ${heads[*]}); jobs ${run_jobs[*]} ($mode); app job: $app_job; tests: $test_runner"
 if [ -n "${CARTO_LOCAL_CI_DRY_RUN:-}" ]; then
   for job in $jobs; do echo "----- steps-$job.sh"; cat "$RUNNER_TEMP/steps-$job.sh"; done
