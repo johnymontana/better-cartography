@@ -395,7 +395,7 @@ public final class ConversationStore: Sendable {
     /// result, not caller-sized effect payloads; unreadable evidence throws closed.
     public func documentHasUnresolvedEffects() throws(ConversationStoreError) -> Bool {
         try withConnection { (db) throws(ConversationStoreError) -> Bool in
-            !db.query("""
+            try !db.query("""
                 SELECT 1 FROM effects
                 WHERE status IN ('unknown', 'prepared')
                    OR EXISTS (SELECT 1 FROM json_each(effects.flags_json) AS flag
@@ -706,7 +706,7 @@ public final class ConversationStore: Sendable {
     /// an error, never proof of absence. This restores no constraint or authority.
     public func documentHasActiveConstraints() throws(ConversationStoreError) -> Bool {
         try withConnection { (db) throws(ConversationStoreError) -> Bool in
-            !db.query("SELECT 1 AS present FROM constraints WHERE active = 1 LIMIT 1").isEmpty
+            try !db.query("SELECT 1 AS present FROM constraints WHERE active = 1 LIMIT 1").isEmpty
         }
     }
 
