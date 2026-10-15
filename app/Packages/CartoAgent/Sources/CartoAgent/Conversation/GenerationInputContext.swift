@@ -3,6 +3,7 @@ import Foundation
 import FoundationModels
 
 struct GenerationInputContext: Sendable {
+    private struct Measurement { let value: TokenEstimate?; let failure: String? }
     let handoff: HandoffPlan
     let input: Transcript
     let minimum: TokenEstimate?
@@ -43,20 +44,8 @@ struct GenerationInputContext: Sendable {
         let fresh = Transcript.Entry.prompt(Transcript.Prompt(id: "current-prompt",
             segments: [.text(Transcript.TextSegment(id: "current-prompt-text", content: prompt))]))
         let counter = (provider as? any TokenCountingProvider)?.tokenCounter()
-        struct Measurement { let value: TokenEstimate?; let failure: String? }
         func measure(_ input: Transcript) async -> Measurement {
-            do {
-                if let provider = provider as? any InputTokenCountingProvider,
-                   let measured = try await provider.inputTokenEstimate(input) { return Measurement(value: measured, failure: nil) }
-                var total = 0
-                for entry in input { total += try ConversationHandoff.estimate(entry, count: counter ?? { ($0.count + 3) / 4 }) }
-                // Raw fragments/image allowances do not measure template/media
-                // expansion, even when their text uses the actual tokenizer.
-                return Measurement(value: TokenEstimate(tokens: total, method: counter == nil ? .approximate : .tokenizerEstimate), failure: nil)
-            } catch {
-                // Avoid materializing an SDK error's possibly large input body.
-                return Measurement(value: nil, failure: String(String(reflecting: type(of: error)).prefix(256)))
-            }
+            await Self.measure(proposedRequest(input, tools: tools.map { Transcript.ToolDefinition(tool: $0) }), provider: provider)
         }
         let prefixInput = Transcript(entries: [prefix, fresh])
         let minimum = await measure(prefixInput)
@@ -86,5 +75,67 @@ struct GenerationInputContext: Sendable {
             estimate: TokenEstimate(tokens: historyTokens, method: counter == nil ? .approximate : .tokenizerEstimate))
         return Self(handoff: handoff, input: input, minimum: minimum.value, estimate: estimate.value,
                     measurementFailure: minimum.failure ?? estimate.failure, prefix: prefixInput, contextTokens: contextTokens, reservedOutputTokens: reservedOutputTokens)
+    }
+
+    /// Measures the SDK's actual request without rewriting or reranking it.
+    /// Outer preparation already performs whole-old-turn compaction. If an
+    /// internal continuation no longer fits, refuse before the base executor.
+    static func actual(_ request: LanguageModelExecutorGenerationRequest, provider: any AgentModelProvider,
+                       contextTokens: Int, reservedOutputTokens: Int) async throws -> Self {
+        let input = countingTranscript(request)
+        let instructions = input.filter { if case .instructions = $0 { true } else { false } }
+        let latestPrompt = input.last { if case .prompt = $0 { true } else { false } }
+        let prefix = Transcript(entries: instructions + (latestPrompt.map { [$0] } ?? []))
+        var minimumRequest = request; minimumRequest.transcript = prefix
+        let minimum = await measure(minimumRequest, provider: provider)
+        let full = input.count == prefix.count ? minimum : await measure(request, provider: provider)
+        let handoff = HandoffPlan(transcript: request.transcript, droppedEntryIDs: [], replacedAttachmentIDs: [],
+            estimate: full.value ?? TokenEstimate(tokens: 0, method: .approximate))
+        return Self(handoff: handoff, input: input, minimum: minimum.value, estimate: full.value,
+            measurementFailure: minimum.failure ?? full.failure, prefix: prefix, contextTokens: contextTokens,
+            reservedOutputTokens: max(reservedOutputTokens, request.generationOptions.maximumResponseTokens ?? 0))
+    }
+
+    /// The SDK carries enabled definitions separately. Count those exactly once,
+    /// rather than stale/transcript copies. This projection is measurement only;
+    /// the executor receives the original request unchanged.
+    static func countingTranscript(_ request: LanguageModelExecutorGenerationRequest) -> Transcript {
+        let tools = request.generationOptions.toolCallingMode?.kind == .disallowed ? [] : request.enabledToolDefinitions
+        var inserted = false
+        var entries = request.transcript.map { entry -> Transcript.Entry in
+            guard case .instructions(var value) = entry else { return entry }
+            value.toolDefinitions = inserted ? [] : tools
+            inserted = true
+            return .instructions(value)
+        }
+        if !inserted, !tools.isEmpty {
+            entries.insert(.instructions(Transcript.Instructions(id: "counting-live-tools", segments: [], toolDefinitions: tools)), at: 0)
+        }
+        return Transcript(entries: entries)
+    }
+
+    private static func proposedRequest(_ input: Transcript, tools: [Transcript.ToolDefinition]) -> LanguageModelExecutorGenerationRequest {
+        LanguageModelExecutorGenerationRequest(id: UUID(), transcript: input, enabledTools: tools,
+            generationOptions: GenerationOptions(), contextOptions: ContextOptions(), metadata: [:])
+    }
+
+    private static func measure(_ request: LanguageModelExecutorGenerationRequest, provider: any AgentModelProvider) async -> Measurement {
+        do {
+            if let provider = provider as? any InputTokenCountingProvider,
+               let measured = try await provider.inputTokenEstimate(request) { return Measurement(value: measured, failure: nil) }
+            let counter = (provider as? any TokenCountingProvider)?.tokenCounter()
+            let count = counter ?? { ($0.count + 3) / 4 }
+            var total = 0
+            for entry in countingTranscript(request) { total += try ConversationHandoff.estimate(entry, count: count) }
+            if let schema = request.schema {
+                total += count(String(decoding: try JSONEncoder().encode(schema), as: UTF8.self))
+            }
+            // Options are forwarded unchanged; maximum output affects reserve.
+            // Unsupported reasoning/media/schema framing remains estimated.
+            return Measurement(value: TokenEstimate(tokens: total, method: counter == nil ? .approximate : .tokenizerEstimate), failure: nil)
+        } catch {
+            // Avoid materializing an SDK error's possibly large input body.
+            return Measurement(value: nil, failure: String(String(reflecting: type(of: error)).prefix(256)))
+        }
     }
 }

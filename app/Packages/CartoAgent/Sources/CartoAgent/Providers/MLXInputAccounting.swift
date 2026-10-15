@@ -9,6 +9,7 @@ import MLXLMCommon
 /// Unsupported media/entry kinds return nil, never an exact-count claim.
 enum MLXInputAccounting {
     struct Input {
+        let chat: [Chat.Message]
         let messages: [[String: any Sendable]]
         let tools: [[String: any Sendable]]
     }
@@ -50,7 +51,7 @@ enum MLXInputAccounting {
             return ["type": "function", "function": ["name": definition.name, "description": definition.description,
                     "parameters": sendable(schema)] as [String: any Sendable]]
         }
-        return Input(messages: DefaultMessageGenerator().generate(messages: messages), tools: tools)
+        return Input(chat: messages, messages: DefaultMessageGenerator().generate(messages: messages), tools: tools)
     }
 
     private static func sendable(_ value: JSONValue) -> any Sendable {

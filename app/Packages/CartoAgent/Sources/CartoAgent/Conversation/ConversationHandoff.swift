@@ -26,6 +26,9 @@ public struct TokenEstimate: Sendable, Equatable {
         case tokenizer
         /// The system provider's public complete-transcript counting API.
         case provider
+        /// Public provider counts for transcript plus separate output schema;
+        /// component framing is not a proven complete-input measurement.
+        case providerComponents
         /// Installed MLX tokenizer/chat template through the pinned text/tool
         /// adapter. Conversion fidelity is tested separately; not a hardware gate.
         case modelTemplate

@@ -74,7 +74,7 @@ public protocol TokenCountingProvider: AgentModelProvider {
 /// Counts a complete proposed input, including live tool schemas, without
 /// generating text. nil explicitly requests the documented estimate fallback.
 public protocol InputTokenCountingProvider: AgentModelProvider {
-    func inputTokenEstimate(_ transcript: Transcript) async throws -> TokenEstimate?
+    func inputTokenEstimate(_ request: LanguageModelExecutorGenerationRequest) async throws -> TokenEstimate?
 }
 
 /// A `Mutex` in a class, so value-type providers stay copyable.
