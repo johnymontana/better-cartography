@@ -205,3 +205,27 @@ state. Repeat after Save As against the original package, after a completed
 export, and around Close. Never drive the GUI while the Mac is in use. Exact
 click steps, source/executable/model-free artifact hashes and actual outcomes
 remain to be recorded by the coordinated native/CI owner.
+# Development validation — 2026-10-15
+
+The later [development receipt](683-development-check01.json) supersedes the
+source-only status of the historical checkpoints below. Source `ecfe13f7` plus
+canonical schema commit `10b6266a`, based on accepted main `b8010812`, passed
+formatting, strict all-target workspace Clippy, both canonical schema checks,
+the owner-control/process suite and actual CLI owner-process suite. Tested merge
+`fde1f712` has tree `c49208af`. The first strict-Clippy failure and two fixture-only
+style corrections are retained in the receipt.
+
+The suites declare 16 session tests (including two fixture dispatch functions)
+and six CLI tests (including one fixture dispatch function). Actual scenarios
+use separate production owner/CLI processes and staged raster export callbacks;
+they cover pre-publication cancellation, duplicate/no-repeat retry, completed
+publication, Save As, Close with retained physical ownership, owner exit,
+colliding registrations, same-UUID reload, endpoint capacity, malformed identities
+and callback panics. Expected panic controls do not claim a confirmed cancellation
+receipt after an unknown acknowledgement.
+
+Kernel credential checks exercised the current account. Actual different-UID
+denial, confined Unix-socket compatibility and the running-app handoff remain
+unperformed. Full exact-current-main CI is still required. The host-only CLI
+route does not supply the pending typed native adapter or full Chat activation
+owned by #629/#691, and no model/hardware acceptance is claimed.
