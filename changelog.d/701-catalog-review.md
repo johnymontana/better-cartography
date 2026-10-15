@@ -1,0 +1,1 @@
+- Add a draft catalog UX review, annotated scenario board and interactive fixture for #701. Specify source review, area-bound plans, controlled acquisition, partial results, provenance and offline/refresh handoffs. No production or milestone changes.
