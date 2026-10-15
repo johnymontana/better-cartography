@@ -1,0 +1,1 @@
+Prepare the M3 Interactive Agent Preview 0.3.0/build3 prerelease, authenticated installation/model-choice instructions and packaged-runtime provenance; preserve the app identity and retained M3.1 gates.

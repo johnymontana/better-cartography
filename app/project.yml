@@ -53,8 +53,8 @@ targets:
       properties:
         CFBundleName: Better Cartography
         CFBundleDisplayName: Better Cartography
-        CFBundleShortVersionString: "0.2.0"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "0.3.0"
+        CFBundleVersion: "3"
         NSPrincipalClass: NSApplication
         NSHumanReadableCopyright: "Copyright © 2026 the Better Cartography authors."
         LSMinimumSystemVersion: "$(MACOSX_DEPLOYMENT_TARGET)"
