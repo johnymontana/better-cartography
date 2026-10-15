@@ -156,7 +156,6 @@ impl Arguments {
         error
     }
 
-    /// The problem of the first given argument that did not decode.
     /// Set argument `name` to `value`, as if the caller had sent it: a
     /// change-set step pins what it resolved at `begin` (#505), so that its
     /// record shows it and its commit runs on exactly that.
@@ -164,6 +163,7 @@ impl Arguments {
         self.values.insert(name.to_string(), value);
     }
 
+    /// The problem of the first given argument that did not decode.
     pub(crate) fn take_decode_problem(&mut self) -> Option<ValidationProblem> {
         self.decode_problem.take()
     }

@@ -1796,8 +1796,9 @@ impl JobRegistry {
         self.shared.lock().journal.clone()
     }
 
-    /// The job of idempotency key `key`: this registry's own first, then a
-    /// journaled one (the order `register` looks in).
+    /// The job of idempotency key `key`: consult `journaled_key` first,
+    /// then this registry, as `register` does. `journaled_key` skips the
+    /// journal when this registry already owns the key.
     pub(crate) fn existing_key(&self, key: &str) -> Option<JobRecord> {
         if let Some(record) = self.journaled_key(key) {
             return Some(record);
