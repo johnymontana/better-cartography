@@ -144,6 +144,38 @@ struct NativeDocumentHistoryTests {
         #expect(try opacity(document, layer: layer.id) == 1)
     }
 
+    @Test func anActualReadInterposedAfterReceiptIdentityCheckCannotDirtyTheReplacement() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let location = directory.appendingPathComponent("before-receipt.bcarto")
+        try DocumentPackageIO.write(contents: document.engine.preparePackageWrite(), to: location, original: nil)
+        let gate = NativeHistoryAdoptionGate()
+        let mirror = NativeDocumentHistory(beforeModelMutation: { gate.pauseOnce() })
+        mirror.attach(document)
+        document.engine.setNativeHistoryObserver(observer: mirror)
+        let engine = document.engine
+        let control = try engine.beginAgentRun(documentId: engine.documentId())
+        let revision = engine.revision()
+        let worker = Task.detached {
+            try engine.invokeAgentControlled(control: control, operationId: "layer.opacity.set",
+                argumentsJson: JSONValue.object(["layer_id": .string(layer.id), "opacity": .number(0.4)]).jsonText,
+                expectedRevision: revision, idempotencyKey: "delayed-native-receipt")
+        }
+        await gate.waitUntilEntered()
+        // Native observer delivery is outside Session. An actual same-UUID read
+        // can replace its model incarnation while that old receipt is paused.
+        try document.read(from: location, ofType: "com.bettercartography.bcarto.project")
+        #expect(!document.isDocumentEdited)
+        gate.release()
+        #expect(Outcome.decode(try await worker.value).tag == "success")
+        await Task.yield()
+        mirror.consume()
+        #expect(try opacity(document, layer: layer.id) == 1)
+        #expect(!document.isDocumentEdited)
+        #expect(!document.hasUnautosavedChanges)
+        #expect(document.undoManager?.canUndo == false)
+    }
+
     @Test func staleLedgerIncarnationCannotDirtyAnActuallyReadDocument() {
         let document = MapDocument()
         defer { document.close() }
@@ -154,4 +186,24 @@ struct NativeDocumentHistoryTests {
         #expect(!document.isDocumentEdited)
         #expect(!document.hasUnautosavedChanges)
     }
+}
+
+private final class NativeHistoryAdoptionGate: @unchecked Sendable {
+    private let condition = NSCondition()
+    private let entered = AsyncStream<Void>.makeStream()
+    private var paused = false
+    private var released = false
+    func pauseOnce() {
+        condition.lock()
+        defer { condition.unlock() }
+        guard !paused else { return }
+        paused = true
+        entered.continuation.yield()
+        while !released { condition.wait() }
+    }
+    func waitUntilEntered() async {
+        var iterator = entered.stream.makeAsyncIterator()
+        _ = await iterator.next()
+    }
+    func release() { condition.lock(); released = true; condition.broadcast(); condition.unlock() }
 }

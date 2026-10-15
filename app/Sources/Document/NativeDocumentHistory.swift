@@ -13,8 +13,9 @@ final class NativeDocumentHistory: NativeHistoryObserver, @unchecked Sendable {
     private var pending: [NativeHistoryReceipt] = []
     private var transitions: [String: DocumentModelTransition] = [:]
     private var registered: Set<String> = []
+    private let beforeModelMutation: @Sendable () -> Void
 
-    nonisolated init() {}
+    nonisolated init(beforeModelMutation: @escaping @Sendable () -> Void = {}) { self.beforeModelMutation = beforeModelMutation }
     nonisolated func attach(_ document: MapDocument) { self.document = document }
 
     nonisolated func historyAvailable(control: DocumentLifecycleControl) {
@@ -29,6 +30,7 @@ final class NativeDocumentHistory: NativeHistoryObserver, @unchecked Sendable {
         let modelIncarnation = document.captureDocumentModelIncarnation()
         let current = document.engine.documentLifecycleControl()
         guard !current.isClosed(), current.sharesHistoryWith(other: captured) else { return }
+        beforeModelMutation()
         let accepted = lock.withLock { () -> Bool in
             if let control, !control.sharesHistoryWith(other: current) {
                 lastSequence = 0
