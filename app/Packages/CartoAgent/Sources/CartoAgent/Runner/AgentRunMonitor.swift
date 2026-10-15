@@ -10,6 +10,7 @@ import Synchronization
 final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable {
     enum HaltKind: Sendable, Equatable { case user, budget, persistence, documentChanged, closed }
     let host: any AgentRunBinding
+    private let scope: AgentCapabilityScope
     let documentID: String
     let runID: UUID
     let limits: AgentRunLimits
@@ -61,10 +62,11 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         var visualCritiques = 0
     }
 
-    init(host: any AgentRunBinding, documentID: String, runID: UUID, limits: AgentRunLimits,
+    init(host: any AgentRunBinding, scope: AgentCapabilityScope, documentID: String, runID: UUID, limits: AgentRunLimits,
          store: ConversationStore, conversationID: UUID, initialRevision: UInt64,
          emit: @escaping @Sendable (AgentRunEvent.Value, UInt64) -> Void) {
         self.host = host
+        self.scope = scope
         self.documentID = documentID
         self.runID = runID
         self.limits = limits
@@ -77,7 +79,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
     /// Synchronous engine metadata is prepared only on the dedicated GCD worker,
     /// after this pure monitor has been installed as the revocable admission gate.
     func prepareMetadata() throws {
-        let json = host.capabilitiesJSON()
+        let json = try scope.filteredManifestJSON(host.capabilitiesJSON())
         let manifest = try CapabilityManifest(json: json)
         metadata.withLock { $0 = Metadata(json: json, manifest: manifest) }
     }
@@ -245,7 +247,8 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
     }
 
     func beforeNormalization(operationID: String, key: String) -> Outcome? {
-        state.withLock { value in
+        if let refusal = scope.refusal(for: operationID) { return refusal }
+        return state.withLock { value in
             if value.stopped || value.pending != nil { return .cancelled(jobID: nil) }
             if value.validations[operationID, default: 0] > limits.repairsPerOperation {
                 value.reason = "The repair budget for \(operationID) was exhausted."

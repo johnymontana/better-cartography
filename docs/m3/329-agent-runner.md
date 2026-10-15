@@ -212,3 +212,32 @@ regressions, actual renderer interruption, and native/headless client wiring mus
 completed before #329 closes. Swift admission and job cancellation are insufficient
 proof for an engine call already entered. Owner-approved implementation will finish
 these gates; they have not been waived or relabeled as complete.
+
+## Owner-approved interactive preview integration
+
+The owner selected M3 Interactive Agent Preview, with full-agent/headless
+qualification retained for M3.1. The runner accepts immutable
+`capabilityScope: AgentCapabilityScope = .full`; the native preview selects
+`.interactivePreview`. That same host data is supplied once to
+`AgentRunHost.beginRun(documentID:capabilityScope:)`, which mints the actual #672
+engine control using its allowed IDs and constrained-mutation rule. No model
+argument, transcript or recovery record chooses a scope or a control.
+
+The private originating binding filters normal/approved calls, registry discovery
+and excluded descriptions. Monitor metadata is filtered on the dedicated worker
+before ToolBridge construction. Hidden registry/change-set wrappers cannot escape.
+Trusted host-context synchronization mints an exact private run-owned lease; only
+its one-use authorized replay bypasses the model-facing scope. Actual Rust still
+checks document incarnation, policy, Stop, immutable scope and live constraints.
+
+When no explicit initial phase is supplied, the existing shared PhaseRouter selects
+it from the goal after the real bridge is prepared. An explicit phase override is
+preserved. This exposes simple style tools for a stroke/style goal on the first SDK
+turn without a second UI routing implementation.
+
+Current scope/controlled-factory delta has static Swift syntax and diff checks only.
+The shared scope's pure tests, three actual-bound mask tests and first-turn routing
+test await #672/#579 regenerated bindings and the full Swift/Xcode checks. Earlier
+receipt counts above do not qualify this combined preview source. #504 native
+state/dirty/Undo acceptance and actual local-model native click-through remain
+required for the interactive preview.

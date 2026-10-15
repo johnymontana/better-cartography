@@ -25,7 +25,13 @@ public extension AgentRunInvocation {
 /// Document host factory. The runner binds one fresh opaque engine control for
 /// each explicit run, before metadata or inference; a binding cannot be retargeted.
 public protocol AgentRunHost: AgentRunInvocation {
-    func beginRun(documentID: String) throws -> any AgentRunBinding
+    func beginRun(documentID: String, capabilityScope: AgentCapabilityScope) throws -> any AgentRunBinding
+}
+
+public extension AgentRunHost {
+    func beginRun(documentID: String) throws -> any AgentRunBinding {
+        try beginRun(documentID: documentID, capabilityScope: .full)
+    }
 }
 
 /// Kept privately by the runner's preparation/monitor and native pending entries.
@@ -37,8 +43,10 @@ public protocol AgentRunBinding: AgentRunInvocation {
 }
 
 extension Engine: AgentRunHost {
-    public func beginRun(documentID: String) throws -> any AgentRunBinding {
-        EngineAgentRunBinding(engine: self, invoker: try beginNativeAgentRun(documentID: documentID))
+    public func beginRun(documentID: String, capabilityScope: AgentCapabilityScope) throws -> any AgentRunBinding {
+        EngineAgentRunBinding(engine: self, invoker: try beginNativeAgentRun(documentID: documentID,
+            allowedOperationIDs: capabilityScope.allowedOperationIDs.map { $0.sorted() },
+            refuseConstrainedMutations: capabilityScope.refuseConstrainedMutations))
     }
     public func documentID() -> String { documentId() }
     public func approve(approvalID: String) throws { _ = try grantApproval(approvalId: approvalID) }
@@ -57,8 +65,10 @@ extension Engine: AgentRunHost {
 }
 
 extension NativeHostRouter: AgentRunHost {
-    public func beginRun(documentID: String) throws -> any AgentRunBinding {
-        try bindAgentRun(documentID: documentID)
+    public func beginRun(documentID: String, capabilityScope: AgentCapabilityScope) throws -> any AgentRunBinding {
+        try bindAgentRun(documentID: documentID,
+            allowedOperationIDs: capabilityScope.allowedOperationIDs.map { $0.sorted() },
+            refuseConstrainedMutations: capabilityScope.refuseConstrainedMutations)
     }
     public func invokeForDocument(documentID: String, operationID: String, argumentsJSON: String,
                                   expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {

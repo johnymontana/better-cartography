@@ -18,6 +18,7 @@ public actor AgentRunner {
     /// new one before crossing the actor hop. No host call runs under this lock.
     private nonisolated let stopGeneration = Mutex<UInt64>(0)
     private let host: any AgentRunHost
+    private let capabilityScope: AgentCapabilityScope
     private let coordinator: ResourceCoordinator
     private let store: ConversationStore
     private let conversationID: UUID
@@ -87,9 +88,11 @@ public actor AgentRunner {
     }
 
     public init(documentID: String, host: any AgentRunHost, coordinator: ResourceCoordinator,
-                store: ConversationStore, conversationID: UUID, jobBridge: EngineJobBridge? = nil) {
+                store: ConversationStore, conversationID: UUID, jobBridge: EngineJobBridge? = nil,
+                capabilityScope: AgentCapabilityScope = .full) {
         self.documentID = documentID
         self.host = host
+        self.capabilityScope = capabilityScope
         self.coordinator = coordinator
         self.store = store
         self.conversationID = conversationID
@@ -134,14 +137,14 @@ public actor AgentRunner {
     }
 
     @discardableResult
-    public nonisolated func start(goal: String, profile: ModelProfile, phase: ToolPhase = .documentData,
+    public nonisolated func start(goal: String, profile: ModelProfile, phase: ToolPhase? = nil,
                       limits: AgentRunLimits? = nil, history: Transcript? = nil) async throws -> UUID {
         let generation = stopGeneration.withLock { $0 }
         return try await begin(goal: goal, profile: profile, phase: phase, limits: limits, history: history,
                                userAuthoredGoal: true, expectedStopGeneration: generation)
     }
 
-    private func begin(goal: String, profile: ModelProfile, phase: ToolPhase = .documentData,
+    private func begin(goal: String, profile: ModelProfile, phase: ToolPhase? = nil,
                        limits: AgentRunLimits? = nil, history: Transcript? = nil, userAuthoredGoal: Bool,
                        expectedStopGeneration: UInt64) async throws -> UUID {
         guard context == nil && !starting else { throw AgentRunnerError.busy }
@@ -163,6 +166,7 @@ public actor AgentRunner {
         lifecycleStage = .preparing
         defer { starting = false; activePreparation.withLock { $0 = nil } }
         let host = host
+        let capabilityScope = capabilityScope
         let documentID = documentID
         // Document identity and revision can wait on the engine lock too. Install
         // cancellation admission before even this first synchronous host read.
@@ -173,7 +177,8 @@ public actor AgentRunner {
                 DispatchQueue.global(qos: .userInitiated).async {
                     do {
                         guard !preparation.stopped else { throw CancellationError() }
-                        let binding = try host.beginRun(documentID: documentID)
+                        let binding = ScopedAgentRunBinding(try host.beginRun(documentID: documentID, capabilityScope: capabilityScope),
+                                                            documentID: documentID, scope: capabilityScope)
                         preparation.install(binding)
                         guard !preparation.stopped else { throw CancellationError() }
                         guard binding.documentID() == documentID else { throw AgentRunnerError.wrongDocument }
@@ -193,7 +198,7 @@ public actor AgentRunner {
         do { id = try store.beginRun(conversationID: conversationID, model: model, goal: goal, baseRevision: revision) }
         catch { lifecycleStage = .failed; throw error }
         let broadcaster = broadcaster
-        let monitor = AgentRunMonitor(host: binding, documentID: documentID, runID: id, limits: limits,
+        let monitor = AgentRunMonitor(host: binding, scope: capabilityScope, documentID: documentID, runID: id, limits: limits,
                                       store: store, conversationID: conversationID, initialRevision: revision) { value, knownRevision in
                 broadcaster.send(AgentRunEvent(runID: id, documentID: documentID, revision: knownRevision, value: value))
         }
@@ -225,7 +230,8 @@ public actor AgentRunner {
                 return id
             }
             context = Context(id: id, goal: goal, limits: limits, monitor: monitor, bridge: bridge,
-                              phase: phase, transcript: history, profile: profile)
+                              phase: phase ?? bridge.router.initialPhase(for: RoutingRequest(text: goal)),
+                              transcript: history, profile: profile)
             activeMonitor.withLock { $0 = monitor }
             jobRelay.register(monitor)
             let event = try store.record(ConversationEvent(conversationID: conversationID, runID: id, kind: userAuthoredGoal ? .userPrompt : .agentResponse,

@@ -24,6 +24,7 @@ struct AgentRunnerTests {
 
     static func harness(_ script: [FakeTurn], outcomes: [String: [Outcome]] = [:], manifestGate: RunnerManifestGate? = nil,
                         bindingGate: RunnerManifestGate? = nil,
+                        capabilityScope: AgentCapabilityScope = .full,
                         boundInvocationHook: (@Sendable (Engine) throws -> Void)? = nil) async throws -> Harness {
         let directory = try TemporaryDirectory()
         let host = RunnerHost(outcomes: outcomes, manifestGate: manifestGate, bindingGate: bindingGate, boundInvocationHook: boundInvocationHook)
@@ -33,7 +34,7 @@ struct AgentRunnerTests {
         let provider = Fixtures.textProvider(script)
         await coordinator.register(provider, role: .text)
         let runner = AgentRunner(documentID: host.documentID(), host: host, coordinator: coordinator,
-                                 store: store, conversationID: conversation)
+                                 store: store, conversationID: conversation, capabilityScope: capabilityScope)
         return Harness(directory: directory, host: host, store: store, coordinator: coordinator, runner: runner, provider: provider)
     }
 
@@ -67,6 +68,22 @@ struct AgentRunnerTests {
         #expect(fixture.host.manifestReads == 1)
         #expect((await fixture.coordinator.snapshot()).leases.isEmpty)
         #expect((await fixture.coordinator.snapshot()).reservations.filter { if case .kvCache = $0.request.kind { true } else { false } }.isEmpty)
+    }
+
+    @Test func initialGoalRoutingPresentsSimpleStyleToolsInThePreview() async throws {
+        // This checks actual SDK/tool routing, with an explicitly scripted outcome;
+        // native style/Undo/save qualification is the separate #45/#504 test.
+        let fixture = try await Self.harness([
+            FakeTurn(steps: [.toolCall(name: "style_simple_set", argumentsJSON: #"{"layer_id":"layer","width":2}"#)]),
+            FakeTurn(steps: [.text("Continue from the recorded scripted outcome.")]),
+        ], outcomes: ["style.simple.set": [.success(revision: 1, result: .null, summary: "Scripted routing result")]],
+           capabilityScope: .interactivePreview)
+        let stream = fixture.runner.subscribe()
+        _ = try await fixture.runner.start(goal: "Make the river stroke thinner", profile: Self.profile)
+        let (summary, _) = try await Self.ended(stream)
+        #expect(summary.toolCompletions.map(\.operationID) == ["style.simple.set"])
+        #expect(summary.toolCompletions.first?.outcome.tag == "success")
+        #expect(fixture.host.calls.map(\.operationID) == ["style.simple.set"])
     }
 
     @Test func replacementAtTheSameRevisionAfterPreflightCannotRetargetTheEngineCall() async throws {
@@ -886,8 +903,10 @@ final class RunnerHost: AgentRunHost, Sendable {
         self.bindingGate = bindingGate
     }
     var createdBindings: [any NativeHostRunInvoker] { bindings.withLock { $0 } }
-    func beginRun(documentID: String) throws -> any AgentRunBinding {
-        let invoker = try engine.beginNativeAgentRun(documentID: documentID)
+    func beginRun(documentID: String, capabilityScope: AgentCapabilityScope) throws -> any AgentRunBinding {
+        let invoker = try engine.beginNativeAgentRun(documentID: documentID,
+            allowedOperationIDs: capabilityScope.allowedOperationIDs.map { $0.sorted() },
+            refuseConstrainedMutations: capabilityScope.refuseConstrainedMutations)
         bindings.withLock { $0.append(invoker) }
         bindingGate?.hold()
         return RunnerBinding(host: self, invoker: invoker)
