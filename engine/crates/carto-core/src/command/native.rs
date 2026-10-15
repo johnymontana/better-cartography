@@ -394,7 +394,7 @@ mod tests {
     fn concurrent_queue_acknowledgement_and_snapshot_decode_release_a_long_chain_on_small_stack() {
         let (mut history, control, incarnation) = fixture();
         let mut project = Project::new("Long suspended native history");
-        for index in 0..20_000 {
+        for index in 0..19_999 {
             history
                 .execute(
                     &mut project,
@@ -405,6 +405,13 @@ mod tests {
                 .unwrap();
         }
         let snapshot = control.queue.lock().unwrap().receipts.clone();
+        // A newer commit can publish after the observer captures its prefix.
+        history
+            .execute(
+                &mut project,
+                Box::new(SetCrs::new(Crs::Epsg { code: 3857 })),
+            )
+            .unwrap();
         let head = Arc::downgrade(snapshot.as_ref().unwrap());
         let mut tail = snapshot.as_ref().unwrap().clone();
         while let Some(next) = &tail.next {
@@ -429,9 +436,9 @@ mod tests {
         // node while the other thread advances its independently held snapshot.
         control.acknowledge(incarnation, project.revision);
         let decoded = reader.join().unwrap();
-        assert_eq!(decoded.len(), 20_000);
+        assert_eq!(decoded.len(), 19_999);
         assert_eq!(decoded.first().unwrap().sequence, 1);
-        assert_eq!(decoded.last().unwrap().sequence, 20_000);
+        assert_eq!(decoded.last().unwrap().sequence, 19_999);
         assert!(head.upgrade().is_none());
         assert!(tail_owner.upgrade().is_none());
         assert!(control.take_receipts(incarnation).is_empty());
