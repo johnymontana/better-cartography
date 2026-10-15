@@ -73,10 +73,10 @@ pub(crate) fn prepare_extent(
             s.revision(),
         )));
     }
-    if let Some(outcome) = network_denial(s, id, None, true) {
+    let control = MapExportControl::new()?;
+    if let Some(outcome) = network_denial(s, id, None, true, control.terrain())? {
         return Ok(crate::PreparedInvocation::Complete(outcome.into()));
     }
-    let control = MapExportControl::new()?;
     let agent = s.active_agent_run();
     let cancel = agent
         .as_ref()
@@ -340,14 +340,16 @@ impl OutputTarget {
 }
 /// Local output rows resolve no remote source implicitly while satisfying a
 /// file-write approval. Explicit network-capable variants carry both gates.
-/// Actual terrain preparation also retains a rejecting resolver; authoritative
-/// pre-job descriptor/generated-source inspection remains #611's contract.
+/// Terrain uses the shared bounded descriptor validator and the caller's actual
+/// cancellation/resource control. Workers retain the rejecting resolver too,
+/// because a linked descriptor can change after this preflight.
 pub(crate) fn network_denial(
     s: &Session,
     id: &str,
     selected: Option<carto_core::LayerId>,
     all_bounds: bool,
-) -> Option<Outcome> {
+    control: &carto_terrain::TerrainReadControl,
+) -> Result<Option<Outcome>, SessionError> {
     if matches!(
         id,
         "export.raster_remote.run"
@@ -356,23 +358,34 @@ pub(crate) fn network_denial(
             | "render.svg_remote.render"
             | "export.extent_remote.check"
     ) {
-        return None;
+        return Ok(None);
     }
+    let agent = s.active_agent_run();
+    let _cancel = agent
+        .as_ref()
+        .map(|agent| agent.track_read_cancellation(control.cancellation_token()))
+        .transpose()?;
     fn remote_text(value: &str) -> bool {
         value.contains("://") || value.starts_with("/vsi")
     }
-    fn remote(s: &Session, layers: &[carto_core::Layer], all_bounds: bool) -> bool {
+    fn remote(
+        s: &Session,
+        layers: &[carto_core::Layer],
+        all_bounds: bool,
+        control: &carto_terrain::TerrainReadControl,
+    ) -> Result<bool, SessionError> {
         use carto_core::{LayerKind, RasterSource, VectorSource};
-        layers
-            .iter()
-            .filter(|layer| all_bounds || layer.visible)
-            .any(|layer| match &layer.kind {
-                LayerKind::Group { children } => remote(s, children, all_bounds),
-                LayerKind::Terrain { .. } => s
-                    .terrain_remote_input(&layer.id.to_string())
-                    .ok()
-                    .flatten()
-                    .is_some(),
+        for layer in layers.iter().filter(|layer| all_bounds || layer.visible) {
+            control.check_cancelled()?;
+            let needs_network = match &layer.kind {
+                LayerKind::Group { children } => remote(s, children, all_bounds, control)?,
+                LayerKind::Terrain { .. } => {
+                    match s.validate_local_terrain_input(&layer.id.to_string(), control) {
+                        Ok(()) => false,
+                        Err(error) if crate::terrain::is_remote_refusal(&error) => true,
+                        Err(error) => return Err(error),
+                    }
+                }
                 LayerKind::Raster { source, .. } => match source {
                     // Generic GDAL files can expand VRT/driver control metadata even
                     // under an image suffix. Only explicitly network-authorized
@@ -393,17 +406,25 @@ pub(crate) fn network_denial(
                     carto_core::TileUrl::Pmtiles(path) => remote_text(path),
                 },
                 LayerKind::Vector { .. } => false,
-            })
+            };
+            if needs_network {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
     let needs_network = if let Some(selected) = selected.filter(|_| !all_bounds) {
-        s.project.layer(selected).is_some_and(|layer| {
-            matches!(layer.kind, carto_core::LayerKind::Terrain { .. })
-                && remote(s, std::slice::from_ref(layer), true)
-        })
+        if let Some(layer) = s.project.layer(selected)
+            && matches!(layer.kind, carto_core::LayerKind::Terrain { .. })
+        {
+            remote(s, std::slice::from_ref(layer), true, control)?
+        } else {
+            false
+        }
     } else {
-        remote(s, &s.project.layers, all_bounds)
+        remote(s, &s.project.layers, all_bounds, control)?
     };
-    needs_network.then(|| {
+    Ok(needs_network.then(|| {
         let operation=match id {
             "render.png.render"=>"render.png_remote.render",
             "render.svg.render"=>"render.svg_remote.render",
@@ -411,8 +432,8 @@ pub(crate) fn network_denial(
             "export.extent.check"=>"export.extent_remote.check",
             _=>"export.raster_remote.run",
         };
-        Outcome::problem("/operation_id","network_authority_required",format!("These sources need the network-capable {operation} operation: remote tile sources may fetch missing tiles, and generic GDAL sources may follow external dependencies even when their filenames are local. It requests explicit network authorization and, for output, the exact destination. This local-authority call opened no source."))
-    })
+        Outcome::problem("/operation_id","network_authority_required",format!("These sources need the network-capable {operation} operation: remote tile sources may fetch missing tiles, and generic GDAL sources may follow external dependencies even when their filenames are local. It requests explicit network authorization and, for output, the exact destination. This local-authority call opened no remote source."))
+    }))
 }
 
 /// Called only after the ordinary dispatcher has schema/policy/revision-gated
@@ -433,18 +454,19 @@ pub(crate) fn prepare(
             s.revision(),
         )));
     }
+    let control = MapExportControl::new()?;
     if let Some(outcome) = network_denial(
         s,
         id,
         options.options.terrain_layer,
         options.mode == MapExportExtentMode::AllLayers,
-    ) {
+        control.terrain(),
+    )? {
         return Ok(crate::PreparedInvocation::Complete(outcome.into()));
     }
     if s.project.view.rotation_deg != 0. {
         return Err(SessionError::Other("Export of a rotated map is not supported yet (#171); set map rotation to 0° before exporting".into()));
     }
-    let control = MapExportControl::new()?;
     control.enable_timings()?;
     let agent = s.active_agent_run();
     let cancel = agent

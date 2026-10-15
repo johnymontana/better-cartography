@@ -89,7 +89,7 @@ pub(crate) fn prepare_render_input(
     args: &mut Arguments,
     control: &MapExportControl,
 ) -> Result<RenderInput, SessionError> {
-    if let Some(outcome) = crate::output::network_denial(s, id, None, false) {
+    if let Some(outcome) = crate::output::network_denial(s, id, None, false, control.terrain())? {
         return Ok(RenderInput::Immediate(outcome.into()));
     }
     let (width, height) = dimensions(args)?;

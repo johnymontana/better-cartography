@@ -152,3 +152,25 @@ changed Rust files and `git diff --check` passed. These were the only checks run
 in this source-only handoff. Compilation, actual execution of these regressions, canonical generation,
 independent source review and exact-current-main CI remain pending with the root
 runtime coordinator. No passing runtime or native result is claimed here.
+# Output integration follow-up — 2026-10-15
+
+The first coordinated development compile at `77abcce1` failed before tests.
+The #506 output path still referenced the old `terrain_remote_input` helper;
+two race assertions referenced its removed error-string constant, and a benchmark
+schema assertion used an unexported convenience path. The failed receipt is
+`/tmp/m31-dev611-20261015-attempt01/receipt.json`; its Clippy log SHA-256 is
+`eb235a1d236e69428ff9eac16e9aedbd50f8e62781bb20a9cd81030b60f30864`.
+
+Local output preflight now uses the same `validate_local_terrain_input` path,
+threading the caller's actual `MapExportControl` resource/cancellation token
+through descriptor checks. The active run owns an independent cancellation lease.
+Only typed `NetworkRequired` maps to the network-operation prerequisite;
+cancellation, invalid/missing input and resource refusals propagate before job
+admission. Export/preview workers still retain their rejecting resolver against
+descriptor changes after preflight. The race regression captures both invocations
+before changing a nested VRT, then requires both workers to refuse without a
+connection or output replacement. No old manifest-only validator was restored.
+
+Independent source review found no P1/P2 in this integration or its ownership
+seams. Formatting passes; compilation, canonical generation, terrain/output/render
+regressions, full CI and native checks remain pending this corrected source.

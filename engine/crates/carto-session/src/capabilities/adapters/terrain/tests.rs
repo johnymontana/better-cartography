@@ -2542,7 +2542,7 @@ fn terrain_benchmark_bounds_and_registry_cancellation() {
         );
     }
     assert!(s.job_list().is_empty(), "invalid work never admits a job");
-    let schema = crate::capabilities::argument_schema(
+    let schema = crate::capabilities::registry::argument_schema(
         crate::capabilities::find("terrain.benchmark.run").unwrap(),
     );
     for name in ["width", "height"] {
