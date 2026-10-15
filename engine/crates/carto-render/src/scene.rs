@@ -70,6 +70,15 @@ pub struct Viewport {
 }
 
 impl Viewport {
+    pub(crate) fn validate(&self) -> Result<(), RenderError> {
+        if self.extent.is_valid() {
+            Ok(())
+        } else {
+            Err(RenderError::Build(
+                "view extent must have finite increasing bounds and finite dimensions".into(),
+            ))
+        }
+    }
     /// Grow `extent` to the pixel aspect ratio and wrap it.
     pub fn fit(extent: Bbox, width_px: u32, height_px: u32) -> Self {
         let aspect = width_px.max(1) as f64 / height_px.max(1) as f64;
@@ -228,6 +237,7 @@ pub fn build_scene_with(
     vp: &Viewport,
     options: SceneOptions,
 ) -> Result<DisplayList, RenderError> {
+    vp.validate()?;
     let mut fragments = HashMap::new();
     for layer in drawn_layers(project, vp) {
         fragments.insert(
@@ -258,6 +268,7 @@ pub fn build_export_scene(
     options: SceneOptions,
     admission: Arc<ExportSceneAdmission>,
 ) -> Result<DisplayList, RenderError> {
+    vp.validate()?;
     let mut fragments = HashMap::new();
     let mut assets = export_assets::ExportAssets::default();
     for layer in drawn_layers(project, vp) {
@@ -533,6 +544,7 @@ fn build_fragment_admitted(
     package_dir: Option<&std::path::Path>,
     mut export: Option<(&Arc<ExportSceneAdmission>, &mut export_assets::ExportAssets)>,
 ) -> Result<Fragment, RenderError> {
+    vp.validate()?;
     if let LayerKind::Raster { .. } = layer.kind {
         return Ok(crate::raster_layer::build_raster_fragment(
             project,

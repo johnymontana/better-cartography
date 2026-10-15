@@ -6,7 +6,7 @@ use std::{
 };
 
 use carto_core::{
-    Crs, Layer, VectorSource, View,
+    Bbox, Crs, Layer, VectorSource, View,
     command::{AddLayer, SetView},
 };
 use carto_data::{Database, ImportSummary, sanitize_table_name};
@@ -117,8 +117,10 @@ impl VectorImportSnapshot {
             );
             let view = extent
                 .filter(|extent| self.empty && extent.is_valid())
+                .map(|extent| extent.padded(0.05))
+                .filter(Bbox::is_valid)
                 .map(|extent| View {
-                    extent: extent.padded(0.05),
+                    extent,
                     ..self.view.clone()
                 });
             // All connection setup/SQL happens before the final publication permit.
