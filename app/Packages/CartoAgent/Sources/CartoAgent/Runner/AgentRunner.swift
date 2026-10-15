@@ -294,8 +294,9 @@ public actor AgentRunner {
         // the old turn has truthfully ended, retaining its conversation transcript.
         let profile = current.profile
         let limits = current.limits
+        let revisedPhase = current.bridge.router.initialPhase(for: RoutingRequest(text: goal, previousPhase: current.phase))
         if context != nil { await finish(stage: .cancelled, message: "Interrupted for the revised goal.") }
-        _ = try await begin(goal: goal, profile: profile, phase: current.phase, limits: limits,
+        _ = try await begin(goal: goal, profile: profile, phase: revisedPhase, limits: limits,
                       history: store.run(current.id)?.transcript ?? current.transcript, userAuthoredGoal: true,
                       expectedStopGeneration: generation)
     }

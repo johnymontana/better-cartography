@@ -86,6 +86,28 @@ struct AgentRunnerTests {
         #expect(fixture.host.calls.map(\.operationID) == ["style.simple.set"])
     }
 
+    @Test func revisedStyleGoalRoutesTheNextSDKTurnWithoutExpandingScope() async throws {
+        let fixture = try await Self.harness([
+            FakeTurn(steps: [.toolCall(name: "ask_user", argumentsJSON: #"{"question":"Which layer should I inspect?","options":[]}"#)]),
+            FakeTurn(steps: [.toolCall(name: "style_simple_set", argumentsJSON: #"{"layer_id":"layer","width":2}"#)]),
+            FakeTurn(steps: [.text("Continue from the recorded scripted style outcome.")]),
+        ], outcomes: ["style.simple.set": [.success(revision: 1, result: .null, summary: "Scripted routing result")]],
+           capabilityScope: .interactivePreview)
+        let waiting = fixture.runner.subscribe()
+        let first = try await fixture.runner.start(goal: "Inspect the document layers", profile: Self.profile)
+        _ = try await Self.wait(waiting) { if case .question = $0.value { true } else { false } }
+        let revised = fixture.runner.subscribe()
+        try await fixture.runner.steer(goal: "Make the river stroke thinner")
+        for await event in revised {
+            guard event.runID != first, case .ended(let summary) = event.value else { continue }
+            #expect(summary.toolCompletions.map(\.operationID) == ["style.simple.set"])
+            #expect(fixture.host.calls.map(\.operationID) == ["style.simple.set"])
+            #expect(fixture.host.createdBindings.count == 2)
+            return
+        }
+        Issue.record("The revised SDK run must finish")
+    }
+
     @Test func replacementAtTheSameRevisionAfterPreflightCannotRetargetTheEngineCall() async throws {
         let fixture = try await Self.harness([
             FakeTurn(steps: [.toolCall(name: "projection_crs_set", argumentsJSON: #"{"crs":"EPSG:4326"}"#)]),
