@@ -37,8 +37,33 @@ test, with eight ignored tests; all 36 rendering goldens passed. Final logs are
 `/tmp/bcarto-633-workspace.log`; its corrected focused run passed before the full rerun.
 Independent review confirmed the finite geometry/view distinction and padding fixes.
 
-The native staging foundation (#675) moves vector publication into a separate module.
-Integration must port the first-vector padding guard to that actual path and rerun
-mandatory gates on the aligned source. Benchmark budgets, exact-current-main train
-and running-app verification remain pending. An immutable helper-seeded cache was used;
-no live Cargo target was shared.
+## Qualified staged-import integration
+
+This branch is rebased onto #675's frozen `9d55adbf`. The only conflict resolution
+keeps its actual vector snapshot/prepare/commit dispatcher and moves the first-vector
+padding guard into `vector_import.rs`. No live database import or earlier publication
+path was restored. A real first-import polygon regression confirms finite raw bounds
+whose 5 % padding overflows keep the existing valid view, while the data import,
+Undo/Redo and JSON save representation still work.
+
+Aligned source `7396063f`, engine tree
+`4e331cfdf4888db41fb3256700d84718b5fac0aa`, passes:
+
+- Formatting and strict workspace/all-target Clippy
+  (`/tmp/m3-633-aligned-clippy.log`).
+- GPU-required full workspace tests: **1,869 top-level tests plus one isolated
+  child**, zero failures/eight existing ignored; all **36 render goldens** pass
+  (`/tmp/m3-633-aligned-workspace.log`). This includes actual point zoom/Undo/CRS,
+  source-dimension overflow refusal, and staged vector/raster padding overflow.
+- The named actual staged-vector regression independently passes
+  (`/tmp/m3-633-staged-vector.log`).
+- Schema/manifest regeneration is unchanged against committed receipts
+  (`/tmp/m3-633-aligned-schemas.log`), and equal 27.0 deployment targets and the
+  local-only inference guard pass.
+
+Benchmark budgets, exact-current-main train and running-app verification remain
+pending. There is no FFI/schema API change; final native qualification must use the
+combined rebuilt engine rather than infer these behaviors from an older binary.
+The root's private immutable-helper-seeded cache was reused in this checkout; no
+live Cargo target was copied or shared. The earlier accepted-main receipts above
+remain historical qualification, not the aligned totals.
