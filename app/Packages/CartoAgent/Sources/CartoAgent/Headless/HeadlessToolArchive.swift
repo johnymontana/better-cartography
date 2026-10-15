@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import Darwin
+import CartoEngine
 import Foundation
 
 /// Private, bounded actual engine-completion evidence for eval assertions. Raw
@@ -22,14 +23,42 @@ final class HeadlessToolArchive {
     }
     deinit { try? file?.close() }
 
-    func append(_ completion: AgentToolCompletion) throws {
+    func append(_ completion: AgentToolCompletion, turnIndex: Int, job: JobRecord? = nil) throws {
+        guard UInt32(exactly: turnIndex) != nil else { throw HeadlessRuntimeError.artifactWriteFailed }
         let outcome = try JSONValue.parse(completion.outcome.jsonText)
-        let fields: [String: JSONValue] = [
-            "schema_version": .integer(1), "operation_key": .string(completion.key.description),
+        var fields: [String: JSONValue] = [
+            "schema_version": .integer(2), "operation_key": .string(completion.key.description),
+            "turn_index": .integer(Int64(turnIndex)),
             "operation_id": .string(completion.operationID), "arguments": completion.arguments,
             "expected_revision": completion.expectedRevision.map { .integer(Int64(clamping: $0)) } ?? .null,
             "outcome": outcome,
         ]
+        if let job {
+            let actualID: String
+            switch completion.outcome {
+            case .jobStarted(let id, _), .jobProgress(let id, _, _, _): actualID = id
+            default: throw HeadlessRuntimeError.artifactWriteFailed
+            }
+            guard actualID == job.id, job.idempotencyKey == completion.key.description else {
+                throw HeadlessRuntimeError.artifactWriteFailed
+            }
+            let state: String
+            switch job.state {
+            case .queued: state = "queued"
+            case .running: state = "running"
+            case .cancelling: state = "cancelling"
+            case .completed: state = "completed"
+            case .failed: state = "failed"
+            case .cancelled: state = "cancelled"
+            case .unknownEffect: state = "unknown_effect"
+            }
+            fields["job"] = .object([
+                "job_id": .string(job.id), "operation_key": .string(completion.key.description),
+                "operation_id": job.operationId.map(JSONValue.string) ?? .null,
+                "state": .string(state),
+                "result": try job.resultJson.map(JSONValue.parse) ?? .null,
+            ])
+        }
         let data = Data((JSONValue.object(fields).jsonText + "\n").utf8)
         guard let file, data.count <= Self.maximumLineBytes,
               records < Self.maximumRecords, bytes + data.count <= Self.maximumBytes else {

@@ -60,7 +60,9 @@ preconditions: []                 # assertions that hold on the fixture before t
 turns: […]                        # the user's side of the run, in order
 expected:
   outcome: completed              # completed | clarification | proposal | refused | unavailable
-  assertions: […]                 # what holds on the saved package afterwards
+  read_only: false                 # true for query/inspection tasks; requires actual tool evidence
+  read_only_turns: []               # explicit requested-read prompt indices for multi-prompt tasks
+  assertions: […]                  # saved state, actual tool results, files or images
 budgets:
   wall_seconds: 120               # positive
   tool_calls: 20                  # positive
@@ -180,7 +182,8 @@ never parses `$layer:` itself. The schema version stays 1: a reference is a stri
 
 ### Assertions
 
-Three kinds, used in preconditions and in expected assertions:
+Saved-state, file and image assertions can appear in preconditions and expected
+assertions. Verified-tool assertions are final execution evidence only:
 
 ```yaml
 - assert: engine                  # engine state
@@ -189,6 +192,12 @@ Three kinds, used in preconditions and in expected assertions:
   pointer: /0/kind                # RFC 6901 JSON pointer into the success result; "" = all
   expect:
     equals: {value: vector}       # or count: {count: 1} | exists: {exists: true} | contains: {text: "…"}
+- assert: verified_tool           # actual successful production-runner result; never executes a query
+  operation_id: layer.tree.query
+  turn_index: 0                    # index among ALL scripted turns, naming a prompt
+  arguments_subset: {limit: 1}      # optional object/null; top-level fields compare exact JSON
+  pointer: /total                  # into the actual result, not outcome or generated prose
+  expect: {equals: {value: 0}}
 - assert: file                    # a file the run wrote, relative to its output directory
   path: map.png
   exists: true                    # default true; false asserts absence
@@ -211,11 +220,48 @@ score the image with dssim, carto_testkit::golden::dssim over unpremultiplied RG
 reference's size (0 for identical images), exactly as the golden-image tests do; the
 golden convention, carto_testkit::golden::THRESHOLD, is 0.02.
 
-Validation refuses an operation id the manifest does not have, an action used as an
-assertion, and any row that is not implemented: a pending-adapter row names the issue that
+A **verified_tool** assertion uses only the production runner's private,
+integrity-checked completion archive. It never reruns the expected inspection or
+reads a generated answer as proof. The last matching attempted operation and
+argument subset is selected; its latest resolution must be successful. An earlier
+success cannot hide a later matching failed attempt. Approval/native continuations
+retain their original key and arguments. Conflicting terminal outcomes fail; an
+async job must have the actual started job ID, exact original key and a completed
+registry result. Native job names remain provenance and are not guessed into
+manifest operation IDs. A denied, unavailable, stale, failed, cancelled, pending or
+unknown result cannot supply a successful value. Missing pointers remain distinct
+from JSON null. Assertion receipts name the matched operation key without exposing
+table values in public diagnostics.
+
+Mark query/inspection tasks with **read_only: true**. At least one actual inspection
+assertion is required. A multi-prompt read-only task must declare its requested reads
+in **read_only_turns** (at most 128 distinct indices), and each declared turn needs an
+inspection assertion with that exact **turn_index**. Clarification prompts need not
+be declared as reads. Corpus authors and #48 human review must declare every requested
+query; the validator does not infer intent from prose. For example, two requested
+reads declare `[0, 1]`; an ambiguous first request followed by a clarification answer
+and one read can declare `[1]`. An earlier real read never satisfies an assertion
+scoped to a later prompt. This annotation requires evidence; it grants no tool or
+mutation authority.
+
+The runner now writes archive schema version 2, binding each completion to the
+trusted scripted prompt observed when that operation key first appears. Approval
+turns preserve the original prompt, and new keys after a question answer belong to
+the answer prompt. Version 1 archives remain valid only as unscoped historical
+evidence and cannot satisfy a turn-specific assertion. Unknown versions, changed
+call provenance, foreign job keys and colliding job IDs fail closed. The fixed file,
+receipt hash/count, no-follow regular-file check and 32 MiB total / 16 MiB line /
+20,000 record bounds remain required. All arguments/results stay private. Host-side
+explicit executable selection is a trust boundary; this is transport/provenance
+validation, not remote attestation of an arbitrary executable.
+
+Validation refuses an operation id the manifest does not have. Engine/image assertions
+require implemented inspections: a pending-adapter row names the issue that
 owes its adapter, an unavailable one its milestone, and `carto capability list --state
 implemented` lists what a task can use today. A task never asserts over an operation that
-does not exist yet; the assertion is added when its operation ships.
+does not exist yet; the assertion is added when its operation ships. Verified-tool
+assertions can name an existing action/job/native row because they only read actual
+evidence. An unsuccessful or unavailable completion still cannot supply a result.
 
 ### Problem codes
 
@@ -339,7 +385,7 @@ Public CLI diagnostics omit prompts, model prose and table/argument/result value
 `"schema_version"`, `"operation_key"`, `"operation_id"`, `arguments`, `"expected_revision"`,
 `outcome`. Repeated keys preserve approval/job resolutions. The CLI verifies the fixed
 filename, regular-file type, schema, bounds, SHA-256 and count before accepting evidence.
-#666 owns assertions that require a matching observed tool result; final fixture state
+#666 adds assertions that require a matching observed tool result; final fixture state
 alone does not establish that a read-only query ran.
 
 A passing mock remains `mock-only`; a local invocation records actual generation versus

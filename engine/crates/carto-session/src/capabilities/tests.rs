@@ -17,6 +17,10 @@ use super::*;
 /// needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "evaluate_assertions_with_tools",
+        "#666 trusted harness compares authenticated producer evidence; never a model tool or self-qualification grant",
+    ),
+    (
         "evaluate_assertions",
         "#331 trusted eval harness checks final state/files, never a model tool or self-qualification grant",
     ),
