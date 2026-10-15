@@ -8,6 +8,17 @@ import MLXLMCommon
 /// generator and actual installed chat template. No generation or policy work.
 /// Unsupported media/entry kinds return nil, never an exact-count claim.
 enum MLXInputAccounting {
+    /// Shared complete-input counter for the pinned supported text path. Tests
+    /// can use this with the installed tokenizer and scripted SDK execution,
+    /// without loading weights or replacing production admission/compaction.
+    static func estimate(_ request: LanguageModelExecutorGenerationRequest, role: ModelRole, reference: ModelReference,
+                         tokenizer: (any MLXLMCommon.Tokenizer)?) throws -> TokenEstimate? {
+        guard role == .text, reference == TestSubjects.text, request.schema == nil, request.contextOptions.reasoningLevel == nil,
+              let tokenizer, let input = try Self.input(GenerationInputContext.countingTranscript(request)) else { return nil }
+        let tokens = try tokenizer.applyChatTemplate(messages: input.messages, tools: input.tools.isEmpty ? nil : input.tools, additionalContext: nil)
+        return TokenEstimate(tokens: tokens.count, method: .modelTemplate)
+    }
+
     struct Input {
         let chat: [Chat.Message]
         let messages: [[String: any Sendable]]

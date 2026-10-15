@@ -15,7 +15,7 @@ public struct ToolBridge: Sendable {
     public let turn: TurnContext
     let invoker: any CapabilityInvoker
 
-    public init(invoker: any CapabilityInvoker, runID: UUID) throws {
+    public init(invoker: any CapabilityInvoker, runID: UUID, domainWindow: DomainToolWindow = .two) throws {
         let manifest = try CapabilityManifest.load(from: invoker)
         let turn = TurnContext(runID: runID, startingRevision: invoker.currentRevision())
         let catalog = try ToolCatalog(manifest: manifest, invoker: invoker, turn: turn)
@@ -23,13 +23,13 @@ public struct ToolBridge: Sendable {
         let ranking = PhaseRanking(catalog: catalog)
         let controlTools: [any Tool] = [
             DiscoverCapabilitiesTool(invoker: invoker, turn: turn),
-            InspectTool(invoker: invoker, manifest: manifest, turn: turn, ranking: ranking, controls: controls),
-            try SwitchPhaseTool(ranking: ranking, state: controls, turn: turn),
+            InspectTool(invoker: invoker, manifest: manifest, turn: turn, ranking: ranking, controls: controls, domainWindow: domainWindow),
+            try SwitchPhaseTool(ranking: ranking, state: controls, turn: turn, domainWindow: domainWindow),
             AskUserTool(state: controls, turn: turn),
             FinishTool(state: controls, turn: turn),
         ]
         self.catalog = catalog
-        self.router = PhaseRouter(catalog: catalog, controlTools: controlTools)
+        self.router = PhaseRouter(catalog: catalog, controlTools: controlTools, domainWindow: domainWindow)
         self.controls = controls
         self.turn = turn
         self.invoker = invoker
