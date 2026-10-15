@@ -228,7 +228,10 @@ struct BoundGoalPlan: Sendable {
         } catch {
             throw Problem("Use a structured version-1 goal_plan object with literal JSON arguments and values.", code: "goal_plan.invalid_json")
         }
-        let steps = try raw.steps.map { step -> GoalStep in
+        let steps = try raw.steps.enumerated().map { index, step -> GoalStep in
+            if let arguments = step.arguments, arguments.objectValue == nil {
+                throw Problem("Plan arguments must be a literal JSON object, not JSON text or another value.", code: "goal_plan.field_type", stepID: step.id, field: "/steps/\(index)/arguments")
+            }
             guard let name = step.operationID else { return step }
             let matches = manifest.rows.filter { $0.id == name || $0.toolName == name }
             guard matches.count == 1, let id = matches.first?.id else {

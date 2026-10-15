@@ -146,8 +146,8 @@ The next source draft now uses structured plan/witness envelopes and literal
 GeneratedContent leaves, SDK version/kind/count guides, bounded typed diagnostics and
 a concise read example. Only exact unambiguous names from the immutable manifest
 resolve to canonical operation IDs, which are recorded in the frozen plan. No guessed
-ID, argument or check is repaired. This source draft is not yet compiled and its emitted
-provider schema/GeneratedContent leaves are not yet inspected. It preserves frozen intent interpretations,
+ID, argument or check is repaired. Checkpoint 02 below records the first compile and actual
+emitted schema failure; subsequent changes remain uncompiled. It preserves frozen intent interpretations,
 real-ID provenance, exact effects and fresh final verification. Pure reads must be able
 to inspect actual unknown values and answer without invented expected values or a
 redundant read. CI/model windows remain exclusive.
@@ -182,3 +182,50 @@ actual model inference occurred in checkpoint 02; the runtime window was release
 for the other issue's focused work. An independent source review found no P1/P2
 regression, identified the numeric diagnostic-index P3, and called out the schema
 assertion's insufficient proof. No broader fixture migration or PR followed.
+
+## Pending accounting and ordinary-result checkpoint
+
+The source-only follow-up applies a checked schema overlay to the actual switch_phase
+callable parameters: it requires the pinned SDK's exact recursive GeneratedContent
+definition, preserves every other field/guide, and adds only the missing null branch.
+An omitted optional remains omitted. Changed/malformed SDK definitions fail closed.
+New callable-schema tests compare the exact JSON difference and nested null decoding;
+these tests have not yet run, so actual provider acceptance remains unknown.
+
+Fresh requests and every continued request now pass complete-input accounting before
+inference, including current instructions, actual live tool definitions, retained history
+and the new prompt. Old instruction/schema entries leave before inserting current
+definitions once. Compaction removes only whole old turns; the latest call/output pairs
+remain. System counting uses its public complete-transcript API. The pinned installed
+Qwen text profile has an explicitly restricted text/tool projection through its actual
+tokenizer and public default message generator/template. Other profiles or media use
+explicitly approximate fragment/framing/image estimates; those are not exact media
+context fits. Provider counting exceptions produce a measurement-failure report and
+refuse before inference. Context/output/memory ceilings are unchanged.
+
+Audits record compact scalar counts/methods or failure type. A separate bounded live
+prefix artifact records current instructions, prompt and at most ten tool definitions,
+with byte counts, SHA-256 and explicit truncation. It never serializes retained history,
+images, prior tool outputs or old schema history. Each current immutable SDK schema
+uses its Codable serializer once; the artifact's aggregate retained schema budget is
+16 KiB, text fields are bounded at 8 KiB, and tool descriptions at 1 KiB. Truncated
+prefixes cannot be reconstructed or presented as full input evidence.
+
+The SDK previously could request another model continuation after an ordinary tool
+result without returning to runner accounting. The draft now ends that SDK stream
+after each delivered output, restores only delivered outputs with their actual call IDs,
+and resumes through a separately classified ordinary-progress boundary. This boundary
+does not spend natural-prose completion recovery. Existing approval/input/native/job
+waits and repair/tool/compute limits remain authoritative. Delayed real job settlement
+returns through the same accounting path; job start and acknowledgements remain
+insufficient proof of physical completion. Source tests capture actual SDK first/next
+requests, compare newly admitted definitions, and propose an additional batch mutation
+to check that an undelivered proposal neither executes nor survives handoff.
+
+This follow-up is uncompiled and pending independent boundary review. Before inference,
+the next exclusive checkpoint must verify null-schema acceptance, literal round trips,
+actual SDK batch/repair behavior, bounded audit and measurement failures, and measured
+current schema/instruction costs using the public system counter and installed tokenizer
+without forward passes. Preserve before/after costs if duplicated descriptions are
+shortened. Do not run the two ordinary actual-model cases while minimum input is
+proven over budget, and do not increase budgets to conceal the burden.

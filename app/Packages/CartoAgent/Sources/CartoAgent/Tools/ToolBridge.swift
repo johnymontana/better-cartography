@@ -26,7 +26,7 @@ public struct ToolBridge: Sendable {
         let controlTools: [any Tool] = [
             DiscoverCapabilitiesTool(invoker: invoker, turn: turn),
             InspectTool(invoker: invoker, manifest: manifest, turn: turn, ranking: ranking, controls: controls),
-            SwitchPhaseTool(ranking: ranking, state: controls, turn: turn),
+            try SwitchPhaseTool(ranking: ranking, state: controls, turn: turn),
             AskUserTool(state: controls, turn: turn),
             FinishTool(state: controls, turn: turn),
         ]

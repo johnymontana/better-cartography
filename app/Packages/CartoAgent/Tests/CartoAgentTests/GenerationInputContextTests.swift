@@ -1,0 +1,176 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import Foundation
+import FoundationModels
+import MLXLMCommon
+import Testing
+@testable import CartoAgent
+
+@Suite(.serialized)
+struct GenerationInputContextTests {
+    @Test func mlxTextAndToolAdapterMatchesPublicMessagesAndInstalledTemplateWithoutInference() async throws {
+        let definition = Transcript.ToolDefinition(tool: CountingTool())
+        let arguments = #"{"flag":false,"values":[null,2,"x"]}"#
+        let transcript = Transcript(entries: [
+            .instructions(Transcript.Instructions(id: "instructions", segments: [Fixtures.text("i", "Use actual tools")], toolDefinitions: [definition])),
+            .prompt(Transcript.Prompt(id: "prompt", segments: [Fixtures.text("p", "Read the map")])),
+            .response(Transcript.Response(id: "response", segments: [Fixtures.text("r", "I will inspect it")])),
+            .toolCalls(Transcript.ToolCalls(id: "calls", [Transcript.ToolCall(id: "actual-call", toolName: "countLayers", arguments: try GeneratedContent(json: arguments))])),
+            .toolOutput(Transcript.ToolOutput(id: "actual-call", toolName: "countLayers", segments: [
+                .structure(Transcript.StructuredSegment(id: "value", schemaName: "Count", content: try GeneratedContent(json: #"{"count":2}"#)))
+            ])),
+        ])
+        let actual = try #require(MLXInputAccounting.input(transcript))
+        let literal = try JSONDecoder().decode([String: MLXLMCommon.JSONValue].self, from: Data(arguments.utf8))
+        let messages: [Chat.Message] = [.system("Use actual tools"), .user("Read the map"), .assistant("I will inspect it"),
+            .assistant("", toolCalls: [MLXLMCommon.ToolCall(function: .init(name: "countLayers", arguments: literal), id: "actual-call")]),
+            .tool(#"{"count":2}"#, id: "actual-call")]
+        let expected = DefaultMessageGenerator().generate(messages: messages)
+        #expect(NSDictionary(dictionary: actual.messages[3]).isEqual(to: expected[3]))
+        #expect(NSDictionary(dictionary: actual.messages[4]).isEqual(to: expected[4]))
+        #expect(actual.messages.count == expected.count)
+        if let snapshot = try? LocalModelStore().installedSnapshot(for: TestSubjects.text) {
+            let tokenizer = try await TransformersTokenizerLoader().load(from: snapshot.directory)
+            let fromAdapter = try tokenizer.applyChatTemplate(messages: actual.messages, tools: actual.tools, additionalContext: nil)
+            let fromPublicMessages = try tokenizer.applyChatTemplate(messages: expected, tools: actual.tools, additionalContext: nil)
+            #expect(fromAdapter == fromPublicMessages)
+            print("MLX_INPUT_TEMPLATE_PARITY tokens=\(fromAdapter.count) model=\(snapshot.reference.repo) commit=\(snapshot.commit) text-tool-only; no inference/quality qualification")
+        }
+    }
+
+    @Test func freshAndContinuedInputsCountLiveDefinitionsOnceAndKeepWholeToolPairs() async throws {
+        let provider = Fixtures.textProvider([])
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let tools = bridge.generationTools(phase: .documentData, request: RoutingRequest(text: "List layers"))
+        let old = Transcript.Instructions(id: "old", segments: [Fixtures.text("old-text", "Old instructions")],
+                                         toolDefinitions: [Transcript.ToolDefinition(tool: CountingTool())])
+        let history = Transcript(entries: [.instructions(old),
+            .prompt(Transcript.Prompt(id: "old-prompt", segments: [Fixtures.text("old-question", String(repeating: "Old context ", count: 500))])),
+            .response(Transcript.Response(id: "old-response", segments: [Fixtures.text("old-answer", "Prior answer")])),
+            .prompt(Transcript.Prompt(id: "latest", segments: [Fixtures.text("question", "Read the actual map")])),
+            .toolCalls(Transcript.ToolCalls(id: "calls", [Transcript.ToolCall(id: "call", toolName: "layer_tree_list", arguments: try GeneratedContent(json: "{}"))])),
+            .toolOutput(Transcript.ToolOutput(id: "call", toolName: "layer_tree_list", segments: [Fixtures.text("result", "[]")]))])
+        let noTools = try await GenerationInputContext.prepare(history: Transcript(entries: []), instructions: "Read actual state", prompt: "List layers",
+            tools: [], provider: provider, contextTokens: 100_000, reservedOutputTokens: 512)
+        let fresh = try await GenerationInputContext.prepare(history: Transcript(entries: []), instructions: "Read actual state", prompt: "List layers",
+            tools: tools, provider: provider, contextTokens: 100_000, reservedOutputTokens: 512)
+        let freshMinimum = try #require(fresh.minimum)
+        #expect(freshMinimum.tokens > (try #require(noTools.minimum)).tokens + 100)
+        let continued = try await GenerationInputContext.prepare(history: history, instructions: "Read actual state", prompt: "Continue",
+            tools: tools, provider: provider, contextTokens: freshMinimum.tokens + 900, reservedOutputTokens: 512)
+        #expect(continued.fits)
+        #expect(continued.handoff.droppedEntryIDs == ["old-prompt", "old-response"])
+        #expect(continued.handoff.transcript.map(\.id) == ["latest", "calls", "call"])
+        let definitions = continued.input.compactMap { entry -> [Transcript.ToolDefinition]? in
+            if case .instructions(let value) = entry { value.toolDefinitions } else { nil }
+        }
+        #expect(definitions.count == 1 && definitions.first?.map(\.name) == tools.map(\.name))
+        #expect(abs((try #require(continued.minimum)).tokens - freshMinimum.tokens) <= 5, "Prompt text can differ; live definitions are counted once")
+    }
+
+    @Test func freshOverbudgetInputIsRecordedBeforeInferenceAndActualSchemaCanBeMeasuredOffline() async throws {
+        let installed = try? LocalModelStore().installedSnapshot(for: TestSubjects.text)
+        let tokenizer: (any MLXLMCommon.Tokenizer)?
+        if let installed { tokenizer = try await TransformersTokenizerLoader().load(from: installed.directory) }
+        else { tokenizer = nil }
+        for goal in ["List the layers and report their names without changing the map.", "Rename Waterways to Diagnostic Rivers."] {
+            let fixture = try await AgentRunnerTests.harness([])
+            let events = fixture.runner.subscribe()
+            let run = try await fixture.runner.start(goal: goal, profile: AgentRunnerTests.profile, limits: AgentRunLimits(contextTokens: 64, reservedOutputTokens: 8))
+            let (summary, _) = try await AgentRunnerTests.ended(events)
+            #expect(summary.stage == .failed && fixture.provider.model.turnsPlayed == 0 && fixture.host.calls.isEmpty)
+            let conversation = try #require(fixture.store.run(run)?.conversationID)
+            let records = try fixture.store.events(conversationID: conversation).compactMap { event -> JSONValue? in
+                guard let json = event.payload?.json else { return nil }
+                return try? JSONValue.parse(json)
+            }
+            let audit = try #require(records.compactMap { $0["input_context"] }.first)
+            #expect(audit["history_payload_retained"] == .bool(false) && audit["input"] == nil)
+            let prefix = try #require(records.compactMap { $0["input_context_prefix"] }.first)
+            let transcript = try Self.transcript(from: prefix)
+            let converted = try #require(MLXInputAccounting.input(transcript))
+            var result: [String: JSONValue] = ["goal": .string(goal), "actual_sdk_prefix": prefix,
+                "diagnostic_only": .bool(true), "default_context": .integer(4096), "default_reserved_output": .integer(512),
+                "generation_started": .bool(false)]
+            if let tokenizer, let installed {
+                let count = try tokenizer.applyChatTemplate(messages: converted.messages, tools: converted.tools, additionalContext: nil).count
+                result["installed_mlx_template_tokens"] = .integer(Int64(count)); result["fits_default_budget"] = .bool(count <= 3584)
+                result["model"] = .string(installed.reference.repo); result["model_commit"] = .string(installed.commit)
+            }
+            if SystemLanguageModel.default.availability == .available {
+                do { result["system_provider_tokens"] = .integer(Int64(try await SystemLanguageModel.default.tokenCount(for: Array(transcript)))) }
+                catch { result["system_provider_count_error"] = .string(String(describing: error)) }
+            }
+            print("GENERATION_INPUT_CONTEXT_AUDIT " + JSONValue.object(result).jsonText)
+        }
+    }
+
+    static func transcript(from prefix: JSONValue) throws -> Transcript {
+        #expect(prefix["complete_prefix"] == .bool(true), "Truncated evidence cannot reconstruct the actual prefix")
+        let instruction = try #require(prefix["instructions"]?["text"]?.stringValue)
+        let prompt = try #require(prefix["prompt"]?["text"]?.stringValue)
+        let tools = try #require(prefix["tools"]?.arrayValue).map { tool -> Transcript.ToolDefinition in
+            let name = try #require(tool["name"]?.stringValue)
+            let description = try #require(tool["description"]?["text"]?.stringValue)
+            let parameters = try #require(tool["parameters"])
+            let schema = try JSONDecoder().decode(GenerationSchema.self, from: Data(parameters.jsonText.utf8))
+            return Transcript.ToolDefinition(name: name, description: description, parameters: schema)
+        }
+        return Transcript(entries: [
+            .instructions(Transcript.Instructions(id: "audit-instructions", segments: [Fixtures.text("i", instruction)], toolDefinitions: tools)),
+            .prompt(Transcript.Prompt(id: "audit-prompt", segments: [Fixtures.text("p", prompt)])),
+        ])
+    }
+
+    @Test func measurementFailureAndMediaFallbackRemainExplicit() async throws {
+        let failed = try await GenerationInputContext.prepare(history: Transcript(entries: []), instructions: "Use actual tools", prompt: "Read",
+            tools: [CountingTool()], provider: AccountingProvider(fail: true), contextTokens: 4096, reservedOutputTokens: 512)
+        #expect(!failed.fits && failed.minimum == nil && failed.estimate == nil && failed.measurementFailure != nil)
+        let diagnostic = try JSONValue.parse(failed.auditJSON())
+        #expect(diagnostic["method"] == .string("measurement_failed") && diagnostic["input_tokens"] == .null)
+        let media = try await GenerationInputContext.prepare(history: Fixtures.conversation(), instructions: "Read the attached map", prompt: "Describe",
+            tools: [], provider: AccountingProvider(fail: false), contextTokens: 100_000, reservedOutputTokens: 512)
+        #expect(media.input.contains(where: \.hasAttachment))
+        #expect(try #require(media.estimate).method == .tokenizerEstimate)
+        #expect(try JSONValue.parse(media.auditJSON())["fit_basis"] == .string("estimate_only"))
+        #expect(try MLXInputAccounting.input(media.input).map { _ in false } ?? true)
+    }
+
+    @Test func auditBoundsLiveTextAndNeverSerializesRetainedPayloads() async throws {
+        let large = String(repeating: "private-history-🗺", count: 100_000)
+        let history = Transcript(entries: [.prompt(Transcript.Prompt(id: "old", segments: [Fixtures.text("large", large)]))])
+        let prepared = try await GenerationInputContext.prepare(history: history, instructions: "Use current tools", prompt: "Read actual map",
+            tools: [CountingTool()], provider: Fixtures.textProvider([]), contextTokens: 10_000_000, reservedOutputTokens: 512)
+        let scalar = prepared.auditJSON()
+        let artifact = try InputContextPrefixAudit.capture(prepared.prefix)
+        #expect(scalar.utf8.count < 1024 && !scalar.contains("private-history"))
+        #expect(artifact["complete_prefix"] == .bool(true) && !artifact.jsonText.contains("private-history"))
+        let hugePrefix = Transcript(entries: [.instructions(Transcript.Instructions(id: "large", segments: [Fixtures.text("i", large)], toolDefinitions: [])),
+            .prompt(Transcript.Prompt(id: "prompt", segments: [Fixtures.text("p", "Read")]))])
+        let bounded = try InputContextPrefixAudit.capture(hugePrefix)
+        #expect(bounded["complete_prefix"] == .bool(false) && bounded["instructions"]?["truncated"] == .bool(true))
+        #expect(bounded["instructions"]?["bytes"] == .integer(Int64(large.utf8.count)))
+        #expect(bounded.jsonText.utf8.count < 16 * 1024)
+        #expect(bounded["instructions"]?["sha256"]?.stringValue?.count == 64)
+    }
+}
+
+private struct AccountingProvider: AgentModelProvider, InputTokenCountingProvider, TokenCountingProvider {
+    struct MeasurementFailure: Error {}
+    let fail: Bool
+    private let base = Fixtures.visionProvider([])
+    var identity: ModelIdentity { base.identity }
+    var role: ModelRole { .vision }
+    func availability() async -> ProviderAvailability { await base.availability() }
+    func capabilityReport() async -> CapabilityReport { await base.capabilityReport() }
+    func load(progress: @Sendable @escaping (LoadProgress) -> Void) async throws { try await base.load(progress: progress) }
+    func warmUp() async throws { try await base.warmUp() }
+    func unload() async { await base.unload() }
+    func generate(_ request: GenerationRequest) -> GenerationHandle { base.generate(request) }
+    var lifecycleEvents: AsyncStream<ProviderLifecycleEvent> { base.lifecycleEvents }
+    func tokenCounter() -> (@Sendable (String) -> Int)? { { $0.utf8.count } }
+    func inputTokenEstimate(_ transcript: Transcript) async throws -> TokenEstimate? {
+        if fail { throw MeasurementFailure() }
+        return nil
+    }
+}

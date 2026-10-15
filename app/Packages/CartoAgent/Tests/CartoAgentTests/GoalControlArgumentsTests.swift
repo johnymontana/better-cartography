@@ -46,4 +46,34 @@ struct GoalControlArgumentsTests {
         let finish = try FinishTool.Arguments(GeneratedContent(json: witnesses))
         #expect(finish.witnesses?.first?.operation_key == "guessed")
     }
+
+    @Test func actualCallableSchemaAddsOnlyRecursiveLiteralNullAndPreservesOmission() throws {
+        let original = try SchemaBridgeTests.encoded(SwitchPhaseTool.Arguments.generationSchema)
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let tool = try #require(bridge.generationTools(phase: .documentData, request: RoutingRequest(text: "List layers")).first { $0.name == "switch_phase" })
+        let actual = try SchemaBridgeTests.encoded(tool.parameters)
+        #expect(actual == (try GoalControlSchema.includingLiteralNull(in: original)))
+        var restored = try #require(actual.objectValue)
+        var defs = try #require(restored["$defs"]?.objectValue)
+        var literal = try #require(defs["GeneratedContent"]?.objectValue)
+        let branches = try #require(literal["anyOf"]?.arrayValue)
+        #expect(branches.contains(.object(["type": .string("null")])))
+        literal["anyOf"] = .array(branches.filter { $0["type"] != .string("null") })
+        defs["GeneratedContent"] = .object(literal); restored["$defs"] = .object(defs)
+        #expect(JSONValue.object(restored) == original, "The sole schema change is a recursive null branch")
+        let json = #"{"version":1,"steps":[{"id":"read","description":"Literal transport only","kind":"inspection","operation_id":"layer.tree.list","arguments":{"explicit":null,"nested":[false,{"value":null}]},"result_checks":[{"pointer":"/parent_id","equals":null}]}]}"#
+        let input = try GoalPlanInput(GeneratedContent(json: json))
+        let value = try JSONValue.parse(input.generatedContent.jsonString)
+        let step = try #require(value["steps"]?.arrayValue?.first)
+        #expect(step["arguments"]?["explicit"] == .null)
+        #expect(step["arguments"]?["omitted"] == nil)
+        #expect(step["arguments"]?["nested"] == .array([.bool(false), .object(["value": .null])]))
+        #expect(step["result_checks"]?.arrayValue?.first?["equals"] == .null)
+        #expect(throws: GoalControlSchema.Problem.self) { try GoalControlSchema.includingLiteralNull(in: .object([:])) }
+        var changed = try #require(original.objectValue)
+        var changedDefs = try #require(changed["$defs"]?.objectValue)
+        changedDefs["GeneratedContent"] = .object(["title": .string("GeneratedContent"), "anyOf": .array([.object(["type": .string("string")])])])
+        changed["$defs"] = .object(changedDefs)
+        #expect(throws: GoalControlSchema.Problem.self) { try GoalControlSchema.includingLiteralNull(in: .object(changed)) }
+    }
 }

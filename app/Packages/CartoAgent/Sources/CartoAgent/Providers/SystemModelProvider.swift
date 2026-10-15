@@ -6,7 +6,7 @@ import FoundationModels
 /// OS owns the model, so its unavailable reasons (`deviceNotEligible`,
 /// `appleIntelligenceNotEnabled`, `modelNotReady`, an unsupported locale) are user
 /// preconditions shown as such, never errors to retry.
-public struct SystemModelProvider: MeasurableProvider {
+public struct SystemModelProvider: MeasurableProvider, InputTokenCountingProvider {
     public let identity = ModelIdentity(reference: TestSubjects.system, runtime: ProviderRuntime.foundationModels)
     public let role = ModelRole.text
 
@@ -47,6 +47,10 @@ public struct SystemModelProvider: MeasurableProvider {
 
     public func recordMeasurement(_ measured: MeasuredCapabilities) {
         measurements.record(measured)
+    }
+
+    public func inputTokenEstimate(_ transcript: Transcript) async throws -> TokenEstimate? {
+        TokenEstimate(tokens: try await model.tokenCount(for: Array(transcript)), method: .provider)
     }
 
     /// Prewarms a throwaway session; the OS loads the model. Fails when the model is
