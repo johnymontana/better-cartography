@@ -107,9 +107,16 @@ Chat presents the actual selected-scope event, including a retained-constraint
 inspection-only reason. Cached identity/incarnation checks use the engine's shared
 accepted lifecycle mirror. Actual coherent `documentInfo` reads remain off-main.
 New source regressions exercise concurrent native host preparation, actual
-same-UUID engine/package reopen and replacement host liveness. The shared producer's
-async host-context flush and Agent-origin native Undo/dirty observer remain #504
-integration requirements before the full native chat run.
+same-UUID engine/package reopen and replacement host liveness. The current source
+stacks #504's captured native history receipts and async host-context producer.
+Chat awaits its actual latest-selection flush before preparing a runner, propagates
+publication errors and rechecks the accepted incarnation/native preparation hold
+after that await. Native Undo/dirty ownership remains the shared observer's;
+Chat adds no verified-event bookkeeping. The updated ABI/package and native tests
+are still required before the full native chat run.
+An actual Engine/router/SDK-fake regression records the first `host.selection.get`
+result and checks its selected stable ID/current revision without changing either
+document. It remains an unrun engineering test, not a model qualification.
 
 Production acceptance is **pending #44/#579 invocation guards and #504 native
 change-observer/Undo integration**, accepted merge CI, actual local-model native

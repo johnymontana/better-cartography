@@ -84,7 +84,10 @@ final class NativeAgentChatBackend: AgentChatBackend {
         guard !nativePreparationInFlight else { throw Self.nativePreparationError() }
         // Existing native host-context producer supplies actual current selection/view.
         // No model-authored source/event_id is interpreted as a user constraint.
-        document.synchronizeAgentContext()
+        try await document.synchronizeAgentContext()
+        guard let synchronizedIdentity = acceptedIdentity, synchronizedIdentity.id == id,
+              synchronizedIdentity.incarnation == incarnation else { throw AgentRunnerError.wrongDocument }
+        guard !nativePreparationInFlight else { throw Self.nativePreparationError() }
         if let current, current.conversationID == conversation, current.incarnation == incarnation {
             return (current.runner, conversation, profile, try await current.runner.continuationTranscript())
         }

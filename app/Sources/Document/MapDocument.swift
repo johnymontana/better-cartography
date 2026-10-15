@@ -75,9 +75,6 @@ final class MapDocument: DraftAwareDocument {
             document.agentChat?.stop()
         }
     }
-    @MainActor func synchronizeAgentContext() {
-        hostContextSync.push(HostContextSync.payload(state: state, engine: engine))
-    }
     /// The agent client retains this document-specific adapter and its router.
     /// No active-window lookup is involved in a tool call or continuation.
     @MainActor func nativeAgentHost() throws -> DocumentNativeHostAdapter {

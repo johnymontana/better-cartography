@@ -141,6 +141,40 @@ struct NativeAgentChatTests {
         #expect(other.engine.revision() == otherRevision)
     }
 
+    @Test func firstNativeChatToolReadsTheFlushedActualSelection() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let document = MapDocument(); let other = MapDocument(); defer { document.close(); other.close() }
+        let layer = try lineFixture(document: document, root: root)
+        document.state.selectedLayerIDs = [layer]
+        let revision = document.engine.revision()
+        let historyRoot = root.appendingPathComponent("history")
+        let model = try await model(document: document, root: historyRoot, script: [
+            FakeTurn(steps: [.toolCall(name: "host_selection_get", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.text("The engine reported the actual selected river.")]),
+        ])
+        model.composer = "What is selected in this map?"; model.send()
+        try await eventually { !model.busy }
+        #expect(model.stage == .completed)
+        let conversation = try #require(model.conversationID)
+        let (store, _) = try ConversationService(rootDirectory: historyRoot).store(
+            for: document.engine.documentLifecycleControl().documentId(), parentDocumentID: nil,
+            currentRevision: revision, jobs: NoJobOutcomes(), packagePath: nil)
+        let recorded = try #require(store.recentEvents(conversationID: conversation).first {
+            $0.kind == .toolResult && $0.capabilityID == "host.selection.get"
+        })
+        let payload = try #require(recorded.payload)
+        #expect(!payload.truncated)
+        let outcome = try JSONDecoder().decode(Outcome.self, from: Data(payload.json.utf8))
+        guard case .success(_, let result, _) = outcome else {
+            Issue.record("The first actual selection tool did not succeed: \(outcome.tag)"); return
+        }
+        #expect(result["selected_layer_ids"] == .array([.string(layer)]))
+        #expect(result["revision"] == .integer(Int64(revision)))
+        #expect(result["stale"] == .array([]))
+        #expect(document.engine.revision() == revision && other.engine.revision() == 0)
+        #expect(other.engine.listLayers().isEmpty)
+    }
+
     @Test func excludedModelWrapperCannotIssueAnEditThroughTheActualSDKCatalog() async throws {
         let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
         let document = MapDocument(); defer { document.close() }
