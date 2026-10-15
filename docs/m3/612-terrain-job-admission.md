@@ -191,3 +191,34 @@ Native Chat remains `interactivePreview`; these source changes do not expose
 full terrain tools there. Full native integration #691, remote Terrain v1 agent
 coverage #328, descriptor/benchmark work #611, actual 16 GB #509, actual-model
 corpus qualification and human acceptance remain separate unmet gates.
+
+## Actual combined pre-PR validation — 2026-10-15
+
+The independently reviewed final source passed combined pre-PR validation at
+merge `a842ba9e4b9cc7556259f5ac8aa2e12bfd2a5701`, tree
+`ff0e862cb33184076ef1d6852e2cbe1ed71d1184`, based on main `309747ff`.
+Formatting, strict workspace/all-target Clippy, both canonical schema checks and
+the full Rust workspace passed with GPU and pinned terrain fixtures required.
+Current paired Release engine bindings were generated; full Debug native tests
+passed 221 app tests in 32 suites and 468 agent tests in 75 suites, with no SQLite
+unlink warning found. The app and production headless runner both built.
+
+Exact candidate heads, commands, exit codes, durations and log hashes are in
+[612-prepr09.json](612-prepr09.json). This is a combined pre-PR receipt,
+not the mandatory exact-current-main full local CI: benchmark budgets, interleaved
+scene regression, CLI and actual-process gates remain required before merge.
+The evidence-only commit following this run changes no executable source.
+Full native Chat activation, actual model/corpus/16 GB and human gates remain
+separate; no such qualification is claimed here.
+
+The rebuilt app was then checked through computer use. Both native contour and
+slope-class workers now produced actual `terrain` journal records, each with
+queued/running/prepare/commit/completed transitions and the real generated layer
+ID. Each generation retained one-step Undo/Redo. Save/close/reopen preserved all
+six layers and the four original IDs in the owned map, now saved at revision16.
+Exact executable/source, journal records and scope limits are in
+[612-native09-postflight.json](612-native09-postflight.json). The pre-fix failure
+remains in [612-native06-preflight.json](612-native06-preflight.json). Manual
+large-job cancellation was not inferred from these quick GUI completions;
+the separate actual held-callback FFI tests prove physical-lifetime behavior.
+Known projection-boundary refusal #495 remains outside this correction.
