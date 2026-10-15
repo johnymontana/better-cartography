@@ -158,8 +158,12 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         // generation cancellation. This call never acquires Engine.session.
         host.stopCommitAdmission()
         let (generation, beganCancellation, revision) = state.withLock { value in
-            let beganCancellation = !value.stopped && kind != .closed
-            if !value.stopped || kind == .persistence {
+            // Closing admission precedes durable terminal completion. While
+            // the runner still owns this monitor, an actual user Stop wins over
+            // that internal closure; factual completions/jobs are untouched.
+            let userDuringClosure = value.haltKind == .closed && kind == .user
+            let beganCancellation = (!value.stopped || userDuringClosure) && kind != .closed
+            if !value.stopped || kind == .persistence || userDuringClosure {
                 value.stopped = true
                 value.haltKind = kind
                 value.reason = reason

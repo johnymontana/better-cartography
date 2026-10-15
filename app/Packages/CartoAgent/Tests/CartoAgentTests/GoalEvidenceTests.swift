@@ -52,6 +52,71 @@ struct GoalEvidenceTests {
         } + [.object(["step_id": .string("report")])]).jsonText
     }
 
+    private func observation(_ calls: [AgentToolCompletion], trusted: Set<OperationKey> = [],
+                             stopped: Bool = false, inFlight: Set<String> = [], pending: AgentToolCompletion? = nil,
+                             unresolved: Set<String> = [], reconciling: Set<String> = []) -> AgentRunMonitor.Snapshot {
+        AgentRunMonitor.Snapshot(stopped: stopped, stage: stopped ? .cancelling : .inspecting,
+            haltKind: stopped ? .user : nil, reason: nil, pending: pending, completions: calls, inFlight: inFlight,
+            calls: calls.count, unresolvedValidation: [], unresolvedFailures: unresolved, activeSeconds: 0,
+            jobs: [], pendingJobIDs: [], reconcilingJobIDs: reconciling, recovery: nil, planRecovery: nil,
+            trustedKeys: trusted, effectAdmissions: [:])
+    }
+
+    @Test func observationNeedsCurrentSubstantiveReadAndActualAnswerFromThisUserEpoch() throws {
+        let manifest = try CapabilityManifest.load(from: Engine())
+        let read = ground()
+        func problem(_ snapshot: AgentRunMonitor.Snapshot, epoch: Int = 0, revision: UInt64 = 1, answer: Bool = true) -> String? {
+            ReadAnswerCompletion.problem(runID: run, epochStartIndex: epoch, snapshot: snapshot, manifest: manifest,
+                                         revision: revision, hasAnswer: answer)
+        }
+        #expect(problem(observation([read])) == nil)
+        #expect(problem(observation([read]), answer: false) != nil)
+        #expect(problem(observation([read]), revision: 2) != nil, "A manual revision invalidates the earlier read")
+        #expect(problem(observation([read]), epoch: 1) != nil)
+        #expect(problem(observation([read], trusted: [read.key])) != nil, "Trusted host work cannot witness a model observation")
+        let schema = completion(2, "capability.registry.describe", .object(["id": .string("layer.tree.list")]), .object([:]))
+        #expect(problem(observation([schema])) != nil)
+        let foreign = AgentToolCompletion(key: OperationKey(runID: UUID(), index: 2), operationID: read.operationID,
+            arguments: read.arguments, expectedRevision: nil, outcome: read.outcome)
+        #expect(problem(observation([foreign])) != nil)
+    }
+
+    @Test func observationUsesEffectiveWrapperAndNeverHidesEvenADeniedEffectAttempt() throws {
+        let manifest = try CapabilityManifest.load(from: Engine())
+        let wrappedRead = completion(1, "capability.registry.run", .object([
+            "id": .string("layer.tree.list"), "arguments": .object([:])]), .array([]))
+        let wrappedEffect = AgentToolCompletion(key: OperationKey(runID: run, index: 2), operationID: "capability.registry.run",
+            arguments: .object(["id": .string("layer.opacity.set"), "arguments": .object(["layer_id": .string(layer), "opacity": .number(0.6)])]),
+            expectedRevision: 1, outcome: .denied(reasonCode: "runner.goal_plan_required", scope: "layer.opacity.set"))
+        #expect(ReadAnswerCompletion.problem(runID: run, epochStartIndex: 0, snapshot: observation([wrappedRead]),
+            manifest: manifest, revision: 1, hasAnswer: true) == nil)
+        #expect(ReadAnswerCompletion.problem(runID: run, epochStartIndex: 0, snapshot: observation([wrappedRead, wrappedEffect]),
+            manifest: manifest, revision: 1, hasAnswer: true)?.contains("action was attempted") == true)
+        let unknown = completion(2, "unknown.operation", .object([:]), .null)
+        #expect(ReadAnswerCompletion.problem(runID: run, epochStartIndex: 0, snapshot: observation([wrappedRead, unknown]),
+            manifest: manifest, revision: 1, hasAnswer: true) != nil)
+    }
+
+    @Test func observationCannotCloseStoppedFailedPendingOrPhysicallyUnsettledWork() throws {
+        let manifest = try CapabilityManifest.load(from: Engine())
+        let read = ground()
+        let pending = AgentToolCompletion(key: read.key, operationID: read.operationID, arguments: read.arguments,
+            expectedRevision: nil, outcome: .needsInput(field: "layer", question: "Which layer?"))
+        let blocked = [observation([read], stopped: true), observation([read], inFlight: [read.key.description]),
+            observation([read], pending: pending), observation([read], unresolved: [read.key.description]),
+            observation([read], reconciling: ["physical-job"])]
+        for snapshot in blocked {
+            #expect(ReadAnswerCompletion.problem(runID: run, epochStartIndex: 0, snapshot: snapshot,
+                manifest: manifest, revision: 1, hasAnswer: true) != nil)
+        }
+        let failed = AgentToolCompletion(key: read.key, operationID: read.operationID, arguments: read.arguments,
+            expectedRevision: nil, outcome: .failed(message: "Actual later failure"))
+        #expect(ReadAnswerCompletion.problem(runID: run, epochStartIndex: 0, snapshot: observation([read, failed]),
+            manifest: manifest, revision: 1, hasAnswer: true) != nil, "Latest factual result for a reused key wins")
+        #expect(ReadAnswerCompletion.problem(runID: run, epochStartIndex: 0, snapshot: observation([pending, read]),
+            manifest: manifest, revision: 1, hasAnswer: true) == nil)
+    }
+
     @Test func exactIndependentEffectsAndFreshValuesVerifyDespiteRename() throws {
         let report = try plan().report(witnessJSON: witnesses(), completions: actual(), finalRevision: 3, hasModelAnswer: true, effectAdmissions: admissions)
         #expect(report.isComplete)

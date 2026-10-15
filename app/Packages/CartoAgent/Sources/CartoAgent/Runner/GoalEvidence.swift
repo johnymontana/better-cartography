@@ -2,6 +2,36 @@
 import CartoEngine
 import Foundation
 
+/// A factual guard for an unplanned observation response, not a goal plan or a
+/// proof of answer correctness/user-intent coverage. Effects use BoundGoalPlan.
+enum ReadAnswerCompletion {
+    static func problem(runID: UUID, epochStartIndex: Int, snapshot: AgentRunMonitor.Snapshot, manifest: CapabilityManifest,
+                        revision: UInt64, hasAnswer: Bool) -> String? {
+        guard hasAnswer else { return "A current read needs an actual generated answer before completion." }
+        guard (!snapshot.stopped || snapshot.haltKind == .closed), snapshot.pending == nil,
+              snapshot.inFlight.isEmpty, snapshot.pendingJobIDs.isEmpty, snapshot.reconcilingJobIDs.isEmpty,
+              snapshot.unresolvedValidation.isEmpty, snapshot.unresolvedFailures.isEmpty,
+              snapshot.jobs.allSatisfy({ $0.state == .completed }) else {
+            return "The run has stopped, unsuccessful results or unsettled work; an observation answer cannot close it."
+        }
+        let actual = snapshot.completions.filter { $0.key.runID == runID && $0.key.index > epochStartIndex && !snapshot.trustedKeys.contains($0.key) }
+        guard actual.allSatisfy({
+            EffectiveInvocation.resolve(operationID: $0.operationID, arguments: $0.arguments, manifest: manifest)?.row.kind == "inspect"
+        }) else { return "An action was attempted; an observation answer cannot complete requested effects. Use the effect plan and verification path." }
+        let latest = Dictionary(grouping: actual, by: \.key).values.compactMap(\.last)
+        guard latest.allSatisfy({ if case .success = $0.outcome { true } else { false } }) else {
+            return "An inspection has no successful settled result; an observation answer cannot close it."
+        }
+        let read = latest.contains { completion in
+            guard let effective = EffectiveInvocation.resolve(operationID: completion.operationID, arguments: completion.arguments, manifest: manifest),
+                  effective.row.effect == "inspect", !["capability.registry.list", "capability.registry.describe"].contains(effective.row.id),
+                  case .success(let inspected, _, _) = completion.outcome else { return false }
+            return inspected == revision
+        }
+        return read ? nil : "No substantive current-revision read from this user goal is available. A schema description or earlier read is insufficient."
+    }
+}
+
 /// A bounded model interpretation of this goal, not a semantic proof of the user's
 /// intent and never permission. Only the runner binds it to a live run/goal epoch.
 struct GoalPlanDraft: Codable, Sendable, Equatable {
