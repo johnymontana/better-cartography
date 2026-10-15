@@ -53,6 +53,14 @@ stopped reply behavior. The corrected rerun passed all 21 tests with exit 0; its
 `/tmp/bcarto-596-model-state-transition-corrected.log`. Controller/helper/native tests are
 separate pending checks, not part of the lightweight result.
 
+The skip-model status now describes continued map editing without asserting that
+no weights exist: a previously issued installation can still finish. The actual
+21-test lightweight suite passed again with exit 0 after this wording correction
+(`/tmp/bcarto-596-model-state-neutral-skip-permitted.log`). Its first sandboxed
+attempt could not write the Swift compiler cache and did not run tests; that log
+is retained at `/tmp/bcarto-596-model-state-neutral-skip.log`. The permitted rerun
+used normal Swift cache access. Full native validation remains pending.
+
 Additional tests cover real catalog/profile persistence without installing weights
 and the actual native catalog/availability mapping, but their full CartoAgent/native
 execution remains pending. Full actual bindings/Swift/Xcode/local CI and running-app

@@ -468,7 +468,7 @@ final class ModelManagerModel {
     static let firstRunTitle = "Choose a model for the agent"
     static let firstRunNotice = "You can use the app without a model; the agent features need one."
     static let withoutModelText =
-        "No model installed. Maps work as usual; open Better Cartography › Models… to install one later."
+        "Continue editing maps without starting the agent. Choose a model later in Better Cartography › Models…."
     static let deleteWhileActiveConsequence =
         "Any reply being generated with this model is cancelled; the map, its file, its undo history and the conversation are kept"
     static let profileKeptAfterDelete =
