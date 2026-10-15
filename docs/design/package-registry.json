@@ -1,0 +1,161 @@
+{
+  "schema_version": 1,
+  "review_date": "2026-10-15",
+  "tracker_issue": 698,
+  "source_baseline": "309747ffff55a3fb44821b1ade03ee5d45ea2989",
+  "status": "draft_review",
+  "citation_rule": "Use exact spec path, commit and local requirement ID; same-looking seed IDs are not automatic aliases.",
+  "packages": [
+    {
+      "key": "shell",
+      "issue": 699,
+      "pr": 705,
+      "head_commit": "22210969de10183873343c42f7314fa442f64aed",
+      "design_status": "draft",
+      "feedback": "Positive prototype-direction feedback; continuation authorized",
+      "implementation_status": "prototype_only",
+      "spec_path": "docs/design/reviews/699-shell-review.md",
+      "spec_url": "https://github.com/johnymontana/better-cartography/blob/22210969de10183873343c42f7314fa442f64aed/docs/design/reviews/699-shell-review.md",
+      "prototype_path": "design/shell-v0.1/prototype.html",
+      "prototype_url": "https://github.com/johnymontana/better-cartography/blob/22210969de10183873343c42f7314fa442f64aed/design/shell-v0.1/prototype.html",
+      "requirement_families": [
+        "SH-01",
+        "SH-02",
+        "SH-03",
+        "SH-04",
+        "SH-05",
+        "SH-06"
+      ],
+      "native_validation": "outstanding",
+      "production_qualification": false
+    },
+    {
+      "key": "collaboration",
+      "issue": 700,
+      "pr": 707,
+      "head_commit": "776db5a9103bcd3ba92658ca899d9c6c1b81c788",
+      "design_status": "draft",
+      "feedback": "Positive prototype-direction feedback; continuation authorized",
+      "implementation_status": "prototype_only",
+      "spec_path": "docs/design/reviews/700-collaboration-review.md",
+      "spec_url": "https://github.com/johnymontana/better-cartography/blob/776db5a9103bcd3ba92658ca899d9c6c1b81c788/docs/design/reviews/700-collaboration-review.md",
+      "prototype_path": "design/collaboration-v0.1/prototype.html",
+      "prototype_url": "https://github.com/johnymontana/better-cartography/blob/776db5a9103bcd3ba92658ca899d9c6c1b81c788/design/collaboration-v0.1/prototype.html",
+      "requirement_families": [
+        "COLLAB-001",
+        "COLLAB-002",
+        "COLLAB-003",
+        "COLLAB-004",
+        "COLLAB-005",
+        "COLLAB-006",
+        "COLLAB-007"
+      ],
+      "native_validation": "outstanding",
+      "production_qualification": false
+    },
+    {
+      "key": "catalog",
+      "issue": 701,
+      "pr": 708,
+      "head_commit": "f3851a808c9bc3c0bf28b9c0f26ec83e5e0f1683",
+      "design_status": "draft",
+      "feedback": "Positive prototype-direction feedback; continuation authorized",
+      "implementation_status": "prototype_only",
+      "spec_path": "docs/design/reviews/701-catalog-review.md",
+      "spec_url": "https://github.com/johnymontana/better-cartography/blob/f3851a808c9bc3c0bf28b9c0f26ec83e5e0f1683/docs/design/reviews/701-catalog-review.md",
+      "prototype_path": "design/catalog-v0.1/prototype.html",
+      "prototype_url": "https://github.com/johnymontana/better-cartography/blob/f3851a808c9bc3c0bf28b9c0f26ec83e5e0f1683/design/catalog-v0.1/prototype.html",
+      "requirement_families": [
+        "CAT-01",
+        "CAT-02",
+        "CAT-03",
+        "CAT-04",
+        "CAT-05",
+        "CAT-06",
+        "CAT-07"
+      ],
+      "native_validation": "outstanding",
+      "production_qualification": false
+    },
+    {
+      "key": "geoprocessing",
+      "issue": 702,
+      "pr": 710,
+      "head_commit": "c5e3f092f1c72daaa24f1dca0170f45317bdbf07",
+      "design_status": "draft",
+      "feedback": "Positive prototype-direction feedback; continuation authorized",
+      "implementation_status": "prototype_only",
+      "spec_path": "docs/design/reviews/702-geoprocessing-review.md",
+      "spec_url": "https://github.com/johnymontana/better-cartography/blob/c5e3f092f1c72daaa24f1dca0170f45317bdbf07/docs/design/reviews/702-geoprocessing-review.md",
+      "prototype_path": "design/geoprocessing-v0.1/prototype.html",
+      "prototype_url": "https://github.com/johnymontana/better-cartography/blob/c5e3f092f1c72daaa24f1dca0170f45317bdbf07/design/geoprocessing-v0.1/prototype.html",
+      "requirement_families": [
+        "GEO-01",
+        "GEO-02",
+        "GEO-03",
+        "GEO-04",
+        "GEO-05",
+        "GEO-06"
+      ],
+      "native_validation": "outstanding",
+      "production_qualification": false
+    },
+    {
+      "key": "vector",
+      "issue": 703,
+      "pr": 711,
+      "head_commit": "192d3cace0a9149db01ad98629a2d405366186ce",
+      "design_status": "draft",
+      "feedback": "Positive prototype-direction feedback; continuation authorized",
+      "implementation_status": "prototype_only",
+      "spec_path": "docs/design/reviews/703-vector-editing-review.md",
+      "spec_url": "https://github.com/johnymontana/better-cartography/blob/192d3cace0a9149db01ad98629a2d405366186ce/docs/design/reviews/703-vector-editing-review.md",
+      "prototype_path": "design/vector-v0.1/prototype.html",
+      "prototype_url": "https://github.com/johnymontana/better-cartography/blob/192d3cace0a9149db01ad98629a2d405366186ce/design/vector-v0.1/prototype.html",
+      "requirement_families": [
+        "VEC-01",
+        "VEC-02",
+        "VEC-03",
+        "VEC-04",
+        "VEC-05",
+        "VEC-06"
+      ],
+      "native_validation": "outstanding",
+      "production_qualification": false
+    }
+  ],
+  "integrated_review": {
+    "version": "0.1",
+    "issue": 698,
+    "pr": 704,
+    "status": "draft_interaction_review",
+    "spec_path": "docs/design/reviews/698-integrated-review.md",
+    "prototype_path": "design/integrated-v0.1/prototype.html",
+    "requirement_families": [
+      "IR-01",
+      "IR-02",
+      "IR-03",
+      "IR-04",
+      "IR-05",
+      "IR-06"
+    ],
+    "evidence": "DOM fixture tests; annotated drawing inspected",
+    "native_validation": "outstanding",
+    "production_qualification": false,
+    "version_note": "Contained in this foundation revision; cite its exact Git commit when reviewing. Existing package heads remain pinned above."
+  },
+  "consolidated_baseline": {
+    "version": "0.2",
+    "path": "docs/design/baseline.md",
+    "source_baseline": "b8010812e2c3680884c518378902b9b0b9d91082",
+    "direction_status": "accepted_direction",
+    "detailed_native_qualification": "outstanding",
+    "journey_audit_path": "docs/design/reviews/698-complete-journey-audit.md",
+    "study_path": "docs/design/research/698-usability-study.md",
+    "implementation_issues": [
+      726,
+      727
+    ],
+    "milestone_changes": false
+  }
+}
