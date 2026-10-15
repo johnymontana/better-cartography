@@ -10,6 +10,40 @@ Static checks passed on this source checkpoint: `cargo fmt --all --check`,
 Swift frontend parsing of the two changed coordination files and new test file,
 and `git diff --check`. Parsing is not typechecking or a passing test run.
 
+## Native06 registration gap and source correction
+
+Actual native QA of combined source `dd61b3e556585402a231338ebfa5e859e46991ab`,
+tree `0580db967dfeca80b8e297368643ab6c27967f3d`, used the paired Debug app with
+executable SHA-256
+`8b8e81c5c82474a53fd6790817cd10e686134867100f357eaca0819d1611f56e`.
+Contour and class generation, Undo/Redo, Save and reopen worked, but the owned
+document's journal contained **no contour or class job records**. Its five jobs
+covered vector import, PNG/SVG export and two terrain-import attempts. Native
+registration/admission therefore **failed**, despite those successful GUI actions.
+The earlier Session/invoke kind tests did not exercise this native FFI boundary.
+
+The exact 25,058-byte [Native06 receipt](612-native06-preflight.json) is retained
+with SHA-256
+`48edcc891e318ea2475951e8e52f89f2477f0672319c553bee04ff32f9e4c8d3`.
+Its full journal, source, build, document and hardware identities remain unchanged.
+The receipt's other output and projection observations do not qualify this fix.
+
+Source inspection confirmed `Engine.begin_contours` and `Engine.begin_classes`
+used unregistered `Session.snapshot_contours` / `snapshot_classes`. They now call
+the existing `snapshot_contours_job` / `snapshot_classes_job` with a fresh default
+native `JobRequest` and no idempotency key. `Started::into_new()` preserves a
+truthful existing-job error if that variant is ever returned; no panic or second
+registry is introduced. The shared snapshot already carries the registered
+handle through outside-lock preparation and the prepared owner until one short
+Command publication, error or abandonment. Existing native cancel controls are
+the registry's cancel hooks.
+
+This correction has static formatting/diff checks only at this checkpoint.
+The new FFI regressions below have not been compiled or run. Strict checks,
+rebuilt bindings/app, actual native generation of both products with observed
+registry/admission records, and exact-current-main CI are still required. The
+old Native06 GUI success cannot stand in for that missing registration check.
+
 ## Classification and resource contract
 
 | Shared Session work | Job kind | Admission treatment |
@@ -92,6 +126,24 @@ ownership handoff must be linked from #502/#329 before #612 closes.
 - `terrain_job_discovery_exposes_inline_cancel_limits` invokes actual registry
   descriptions and checks that the model-visible summaries carry this contract,
   including the current benchmark limitation.
+- `native_import_contour_and_class_entrypoints_register_their_actual_job_kinds`
+  enters the actual typed FFI APIs under an attached native observer/admission
+  registration. Import remains `Import`; contours/classes reach admission as
+  `Terrain`, non-inline and unkeyed, report real lifecycle/result records, retain
+  physical ownership through preparation, and preserve one-command Undo/Redo.
+- `native_terrain_admission_hold_and_cancel_retain_the_actual_worker_until_settlement`
+  inspects the real held FFI registration, releases it, then gates its actual
+  preparation progress callback. A project read while that callback is entered
+  checks that worker preparation is outside `Engine.with`. Cancellation through
+  the captured registration acknowledges even while the test holds the engine
+  mutex, reaches the original native control, and remains `cancelling` with a
+  live physical owner until the callback returns. Queued cancellation separately
+  retains the captured owner until preparation consumes it. These are controlled
+  fixture cases, not CPU/GPU cancel-latency or hardware qualification.
+- `native_terrain_admission_refusal_and_abandoned_owners_have_truthful_outcomes`
+  refuses at the actual FFI admission boundary without a job or document edit,
+  records abandoned queued/prepared jobs as failed, and settles their physical
+  owners. Fresh unkeyed native calls receive distinct job IDs.
 
 ## Pending validation and native handoff
 

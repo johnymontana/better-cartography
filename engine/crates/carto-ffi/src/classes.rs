@@ -130,8 +130,15 @@ impl Engine {
                 .transpose()
                 .map_err(failed)?,
         };
-        let snapshot =
-            self.with(|session| session.snapshot_classes(spec, control.control.clone()))?;
+        let snapshot = self.with(|session| {
+            session
+                .snapshot_classes_job(
+                    spec,
+                    control.control.clone(),
+                    carto_session::JobRequest::default(),
+                )?
+                .into_new()
+        })?;
         Ok(Arc::new(ClassOperation {
             snapshot: Mutex::new(Some(snapshot)),
         }))
