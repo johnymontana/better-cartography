@@ -1,3 +1,9 @@
+> October 14 scope update: `m3-round.js` is the historical full-M3 loop helper.
+> The owner now prioritizes M3 Interactive Agent Preview #670; unfinished full-agent
+> issues and #50 are in M3.1 milestone14. Read `docs/m3/671-interactive-preview-scope.md`
+> and the current issue milestones before selecting work or posting acceptance.
+> Do not infer full-agent completion from the narrower preview queue.
+
 # Roadmap loop scripts
 
 `m3-round.js` is the Claude Code Workflow script that ran rounds 1–7 of the M3 Agent v1

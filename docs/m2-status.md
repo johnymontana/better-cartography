@@ -1039,3 +1039,13 @@ native observations and their limits are under `/tmp/m2-315-native`.
 Exact-current-base local CI and final native/CLI pixel comparison remain pending
 at this checkpoint. No whole-process RSS, performance, human cartographer review,
 or #40 approval is inferred. #315 remains open until its final integration gates.
+
+## Owner-approved agent milestone split — 2026-10-14
+
+The owner now sequences **M2 v1 → M3 Interactive Agent Preview (#670) → M3.1 Full Agent
+(#50, milestone14) → M3.5 Terrain v2 (#479) → M4**. Earlier M3 references above describe
+the original complete-agent scope, retained in M3.1; the interactive preview uses a bounded
+safe subset and does not claim complete Terrain v1 agent coverage or visual/hardware
+qualification. No Terrain v2 requirement is waived or pulled into the preview. See
+[m3/671-interactive-preview-scope.md](m3/671-interactive-preview-scope.md) and
+[m3.1-status.md](m3.1-status.md). M1/M2 evidence and baseline limitations are unchanged.

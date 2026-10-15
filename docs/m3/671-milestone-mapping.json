@@ -1,0 +1,498 @@
+{
+  "schema_version": 1,
+  "owner_approved_date": "2026-10-14",
+  "original_main": "25c0d7e8a14665f10e7f7b4fd5aa21913c6d556a",
+  "preview_milestone": 4,
+  "full_agent_milestone": 14,
+  "preview_acceptance_issue": 670,
+  "full_acceptance_issue": 50,
+  "new_preview_issues": [
+    670,
+    671,
+    672
+  ],
+  "original_open_issue_count": 67,
+  "retained_preview": [
+    {
+      "number": 44,
+      "title": "M3 revision-aware agent commits (engine): prepared change-sets, preconditions and compensating commands",
+      "milestone": 4,
+      "url": "https://github.com/johnymontana/better-cartography/issues/44",
+      "updated_at": "2026-10-14T23:50:21Z"
+    },
+    {
+      "number": 45,
+      "title": "M3 collaborative chat panel: streaming, stage progress, steering and truthful outcomes",
+      "milestone": 4,
+      "url": "https://github.com/johnymontana/better-cartography/issues/45",
+      "updated_at": "2026-10-14T23:50:23Z"
+    },
+    {
+      "number": 325,
+      "title": "M3 shared resource coordinator for local inference, terrain and render work",
+      "milestone": 4,
+      "url": "https://github.com/johnymontana/better-cartography/issues/325",
+      "updated_at": "2026-10-14T23:50:40Z"
+    },
+    {
+      "number": 329,
+      "title": "M3 agent execution state machine, interruption, recovery and bounded tool loops",
+      "milestone": 4,
+      "url": "https://github.com/johnymontana/better-cartography/issues/329",
+      "updated_at": "2026-10-14T23:50:48Z"
+    },
+    {
+      "number": 497,
+      "title": "M3 engine foundation: shared job registry for exports, terrain rendering and imports",
+      "milestone": 4,
+      "url": "https://github.com/johnymontana/better-cartography/issues/497",
+      "updated_at": "2026-10-14T23:50:53Z"
+    },
+    {
+      "number": 504,
+      "title": "M3 agent commits in the app: NSUndoManager mirroring, selective revert and native verification",
+      "milestone": 4,
+      "url": "https://github.com/johnymontana/better-cartography/issues/504",
+      "updated_at": "2026-10-14T23:50:58Z"
+    },
+    {
+      "number": 579,
+      "title": "Cover external effects and unknown outcomes in change-sets",
+      "milestone": 4,
+      "url": "https://github.com/johnymontana/better-cartography/issues/579",
+      "updated_at": "2026-10-14T23:51:40Z"
+    },
+    {
+      "number": 596,
+      "title": "M3: first-run 'Apple's on-device model' choice cannot select a profile (no system profile in the catalog)",
+      "milestone": 4,
+      "url": "https://github.com/johnymontana/better-cartography/issues/596",
+      "updated_at": "2026-10-14T23:51:49Z"
+    },
+    {
+      "number": 633,
+      "title": "Reject non-finite derived dimensions in shared extent validation",
+      "milestone": 4,
+      "url": "https://github.com/johnymontana/better-cartography/issues/633",
+      "updated_at": "2026-10-14T23:52:22Z"
+    },
+    {
+      "number": 639,
+      "title": "Complete production terrain and preview resource scheduling hooks",
+      "milestone": 4,
+      "url": "https://github.com/johnymontana/better-cartography/issues/639",
+      "updated_at": "2026-10-14T23:52:24Z"
+    },
+    {
+      "number": 667,
+      "title": "Record M3 round 13 CI and native terrain close-out",
+      "milestone": 4,
+      "url": "https://github.com/johnymontana/better-cartography/issues/667",
+      "updated_at": "2026-10-14T23:02:20Z"
+    }
+  ],
+  "deferred_full_agent": [
+    {
+      "number": 46,
+      "title": "Versioned cartography skills with capability validation and local-only recipes",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/46",
+      "updated_at": "2026-10-14T23:50:25Z"
+    },
+    {
+      "number": 47,
+      "title": "Local visual collaboration: revision-bound previews, diagnostics and object-grounded fixes",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/47",
+      "updated_at": "2026-10-14T23:50:27Z"
+    },
+    {
+      "number": 48,
+      "title": "M3 agent qualification corpus: \u2265100 routine tasks, collaboration scenarios and deterministic CI run",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/48",
+      "updated_at": "2026-10-14T23:50:29Z"
+    },
+    {
+      "number": 49,
+      "title": "App Intents and Shortcuts: shared typed capabilities with safe background execution",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/49",
+      "updated_at": "2026-10-14T23:50:31Z"
+    },
+    {
+      "number": 50,
+      "title": "M3.1 full-agent handoff and acceptance: local, complete-capability collaboration",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/50",
+      "updated_at": "2026-10-14T23:50:33Z"
+    },
+    {
+      "number": 174,
+      "title": "Repair agent fixtures and validate every skill/tool reference automatically",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/174",
+      "updated_at": "2026-10-14T23:50:36Z"
+    },
+    {
+      "number": 323,
+      "title": "M3 shared document context, selection grounding and durable user constraints",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/323",
+      "updated_at": "2026-10-14T23:50:38Z"
+    },
+    {
+      "number": 326,
+      "title": "M3 capability adapters: documents, layer tree, view and native-host operations",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/326",
+      "updated_at": "2026-10-14T23:50:42Z"
+    },
+    {
+      "number": 327,
+      "title": "M3 capability adapters: complete style editing and feature-level label control",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/327",
+      "updated_at": "2026-10-14T23:50:44Z"
+    },
+    {
+      "number": 328,
+      "title": "M3 capability adapters: complete Terrain v1 operations and local-input workflows",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/328",
+      "updated_at": "2026-10-14T23:50:46Z"
+    },
+    {
+      "number": 330,
+      "title": "M3 collaborative proposals, preview variants and conflict-aware change reverts",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/330",
+      "updated_at": "2026-10-14T23:50:50Z"
+    },
+    {
+      "number": 331,
+      "title": "M3 headless macOS agent runner and carto eval bridge using production runtime",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/331",
+      "updated_at": "2026-10-14T23:50:51Z"
+    },
+    {
+      "number": 501,
+      "title": "M3 engine: proposal staging with a shadow project and preview rendering of unapplied changes",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/501",
+      "updated_at": "2026-10-14T23:50:55Z"
+    },
+    {
+      "number": 502,
+      "title": "M3 Foundation Models tool bridge: runtime tool construction, DynamicProfile routing and control tools",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/502",
+      "updated_at": "2026-10-14T23:50:57Z"
+    },
+    {
+      "number": 505,
+      "title": "M3 capability adapters: imports, table inspection, joins, field calculator and derived SQL layers",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/505",
+      "updated_at": "2026-10-14T23:51:00Z"
+    },
+    {
+      "number": 506,
+      "title": "M3 capability adapters: export and output through shared jobs",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/506",
+      "updated_at": "2026-10-14T23:51:02Z"
+    },
+    {
+      "number": 507,
+      "title": "M3 command bar, keyboard and accessibility for the agent surfaces",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/507",
+      "updated_at": "2026-10-14T23:51:04Z"
+    },
+    {
+      "number": 508,
+      "title": "M3 constraints editor and proposal/variant comparison UI",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/508",
+      "updated_at": "2026-10-14T23:51:06Z"
+    },
+    {
+      "number": 509,
+      "title": "M3 resource and latency qualification on named hardware including 16 GB Apple Silicon",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/509",
+      "updated_at": "2026-10-14T23:51:08Z"
+    },
+    {
+      "number": 510,
+      "title": "M3 critical integrity suites: authorization, injection, stale commits, locks, edit preservation, idempotency, offline and truthful reporting",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/510",
+      "updated_at": "2026-10-14T23:51:10Z"
+    },
+    {
+      "number": 511,
+      "title": "M3 real-model qualification: three recorded runs of the qualified default configuration",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/511",
+      "updated_at": "2026-10-14T23:51:12Z"
+    },
+    {
+      "number": 512,
+      "title": "carto render and Session::render_png omit terrain layers with only a warning",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/512",
+      "updated_at": "2026-10-14T23:51:14Z"
+    },
+    {
+      "number": 521,
+      "title": "Keep document id and revision across revert of a pre-v5 package",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/521",
+      "updated_at": "2026-10-14T23:51:15Z"
+    },
+    {
+      "number": 522,
+      "title": "Fix provider probe report, store checks and weak CartoAgent tests",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/522",
+      "updated_at": "2026-10-14T23:51:17Z"
+    },
+    {
+      "number": 527,
+      "title": "Trim the two slowest engine test binaries",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/527",
+      "updated_at": "2026-10-14T23:51:19Z"
+    },
+    {
+      "number": 537,
+      "title": "Fork the document identity of a Finder-copied package on open",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/537",
+      "updated_at": "2026-10-14T23:51:21Z"
+    },
+    {
+      "number": 540,
+      "title": "Record agent runs in the conversation store and verify Release logging and OS protection (#324 follow-up)",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/540",
+      "updated_at": "2026-10-14T23:51:23Z"
+    },
+    {
+      "number": 551,
+      "title": "Make the #520 overlap test name and output match what it covers",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/551",
+      "updated_at": "2026-10-14T23:51:25Z"
+    },
+    {
+      "number": 552,
+      "title": "Test that the idempotency key survives the FFI and CLI request builders",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/552",
+      "updated_at": "2026-10-14T23:51:27Z"
+    },
+    {
+      "number": 554,
+      "title": "Keep constraints across revert and close the open #323 items",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/554",
+      "updated_at": "2026-10-14T23:51:29Z"
+    },
+    {
+      "number": 555,
+      "title": "Purge stale approvals and tighten the policy SQL and pending bounds",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/555",
+      "updated_at": "2026-10-14T23:51:31Z"
+    },
+    {
+      "number": 559,
+      "title": "M3 host-served Model-domain rows: model.catalog.list, profile.get/set, provider.list, weights.verify",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/559",
+      "updated_at": "2026-10-14T23:51:33Z"
+    },
+    {
+      "number": 566,
+      "title": "Enforce a tick-derived bound on map-export cancel latency in tests",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/566",
+      "updated_at": "2026-10-14T23:51:35Z"
+    },
+    {
+      "number": 577,
+      "title": "Harden agent launcher probe-log checks, contract and sandbox docs",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/577",
+      "updated_at": "2026-10-14T23:51:36Z"
+    },
+    {
+      "number": 578,
+      "title": "Harden change-set revert across revert-to-saved and view steps",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/578",
+      "updated_at": "2026-10-14T23:51:38Z"
+    },
+    {
+      "number": 582,
+      "title": "SVG scene-preparation lock test asserts a 2 s wall clock: prove ordering with a hang ceiling",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/582",
+      "updated_at": "2026-10-14T23:51:42Z"
+    },
+    {
+      "number": 589,
+      "title": "Make Natural Earth fetch and checksum test reject empty or reordered inputs",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/589",
+      "updated_at": "2026-10-14T23:51:44Z"
+    },
+    {
+      "number": 590,
+      "title": "Test job journal restage, None retirement and incremental parse; fix stale docs",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/590",
+      "updated_at": "2026-10-14T23:51:45Z"
+    },
+    {
+      "number": 591,
+      "title": "Refresh tool bridge hardening evidence doc and header comments",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/591",
+      "updated_at": "2026-10-14T23:51:47Z"
+    },
+    {
+      "number": 599,
+      "title": "Enforce preserve_manual_labels constraints on label and style edits",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/599",
+      "updated_at": "2026-10-14T23:51:51Z"
+    },
+    {
+      "number": 602,
+      "title": "Enforce preserve-manual-label and region constraints in label and style edits",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/602",
+      "updated_at": "2026-10-14T23:51:53Z"
+    },
+    {
+      "number": 604,
+      "title": "Keep keyed job records from being evicted by unkeyed import jobs",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/604",
+      "updated_at": "2026-10-14T23:51:54Z"
+    },
+    {
+      "number": 605,
+      "title": "Bound data.database.query results and report import warnings to the agent",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/605",
+      "updated_at": "2026-10-14T23:51:56Z"
+    },
+    {
+      "number": 606,
+      "title": "Bind eval layer references to the import step and pin rowid order",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/606",
+      "updated_at": "2026-10-14T23:51:58Z"
+    },
+    {
+      "number": 607,
+      "title": "Share one ModelManagement and one delete path in the Models window",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/607",
+      "updated_at": "2026-10-14T23:52:00Z"
+    },
+    {
+      "number": 608,
+      "title": "Test the Models window's CartoAgent adapter mapping",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/608",
+      "updated_at": "2026-10-14T23:52:02Z"
+    },
+    {
+      "number": 609,
+      "title": "Keep package-preview from leaving a release without its manifest",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/609",
+      "updated_at": "2026-10-14T23:52:04Z"
+    },
+    {
+      "number": 610,
+      "title": "Expose derived terrain lineage and terrain export settings to the agent",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/610",
+      "updated_at": "2026-10-14T23:52:06Z"
+    },
+    {
+      "number": 611,
+      "title": "Stop terrain rows reaching the network through generated vector sources",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/611",
+      "updated_at": "2026-10-14T23:52:08Z"
+    },
+    {
+      "number": 612,
+      "title": "Settle JobKind and admission weight for terrain jobs",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/612",
+      "updated_at": "2026-10-14T23:52:10Z"
+    },
+    {
+      "number": 614,
+      "title": "Reject overlapping layer-wide and per-feature label steps in a change-set",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/614",
+      "updated_at": "2026-10-14T23:52:12Z"
+    },
+    {
+      "number": 615,
+      "title": "Report data.database.query open failures correctly and open read-only",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/615",
+      "updated_at": "2026-10-14T23:52:14Z"
+    },
+    {
+      "number": 616,
+      "title": "Add a remote variant of tile.pmtiles.describe behind the network prerequisite",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/616",
+      "updated_at": "2026-10-14T23:52:16Z"
+    },
+    {
+      "number": 617,
+      "title": "Fix doc comments displaced by the #505 adapter work",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/617",
+      "updated_at": "2026-10-14T23:52:18Z"
+    },
+    {
+      "number": 629,
+      "title": "M3 typed native document and host adapters",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/629",
+      "updated_at": "2026-10-14T23:52:20Z"
+    },
+    {
+      "number": 666,
+      "title": "Require verified tool-result assertions for read-only eval tasks",
+      "milestone": 14,
+      "url": "https://github.com/johnymontana/better-cartography/issues/666",
+      "updated_at": "2026-10-14T23:52:25Z"
+    }
+  ],
+  "original_issue_bodies_preserved": true,
+  "closed_foundations": "retain historical milestone placement",
+  "qualification_16gb": {
+    "status": "unmet",
+    "issue": 509,
+    "machine_available": false,
+    "waiver": false
+  },
+  "implementation_acceptance": "pending",
+  "exact_merge_ci": "pending"
+}

@@ -1,5 +1,14 @@
 # M3 Agent v1 — execution and evidence
 
+**Current scope, owner-approved 2026-10-14:** [M3 Interactive Agent Preview](https://github.com/johnymontana/better-cartography/milestone/4)
+uses acceptance [#670](https://github.com/johnymontana/better-cartography/issues/670).
+The original full-agent requirements and #50 now remain in
+[M3.1 milestone14](https://github.com/johnymontana/better-cartography/milestone/14).
+Read [the exact scope/mapping](m3/671-interactive-preview-scope.md) and
+[M3.1 retained requirements](m3.1-status.md). Earlier entries below retain their
+original scope and evidence; they do not imply current preview acceptance.
+
+
 Current correction/owner-ruling checkpoint: [round13 close-out](#round-13--terrain-callbacks-and-exact-native-evidence-2026-10-14-667).
 
 **Skeleton created 2026-10-13 by [#321](https://github.com/johnymontana/better-cartography/issues/321); rounds 2–4 recorded 2026-10-14; acceptance open.**
@@ -831,3 +840,40 @@ Structured evidence: [`m3/667-round-13-receipts.json`](m3/667-round-13-receipts.
 [`m3/659-native-observations.json`](m3/659-native-observations.json),
 [`m3/659-native-capacity-recovery.md`](m3/659-native-capacity-recovery.md),
 and [`m3/662-admission-test-deadline.md`](m3/662-admission-test-deadline.md).
+
+## Owner-approved M3 preview / M3.1 split (2026-10-14, #671)
+
+The owner approved **M3 Interactive Agent Preview → M3.1 Full Agent → M3.5 Terrain v2
+→ M4**, keeping the later roadmap unchanged. M3 acceptance is #670. The original
+full-agent #50 and 56 unfinished full-scope issues move to the owner's milestone14;
+all original tasks, acceptance and evidence remain open. Eleven existing issues
+remain for preview foundations/closeout; #670/#671/#672 track preview acceptance,
+reconciliation and the controlled scope guard. Closed foundational issues retain
+historical milestone placement. See the [audited mapping](m3/671-milestone-mapping.json).
+
+The minimum app uses one actual selected local model, per-document Chat, bounded
+map/layer/style/view inspections and simple reversible edits, truthful activity/results,
+clarification/approval when required, immediate Stop, native Undo/Redo/dirty/schema/canvas
+updates, normal user Save/reopen and two-document isolation. Prepared work/inference
+never spans a live History transaction. Tool filtering also has authoritative engine
+scope checks (#672); incomplete nested/native/file/data/terrain/render automation stays
+unavailable. Existing active constraints with unfinished enforcement refuse preview
+mutations rather than being ignored; inspection remains available.
+
+Current integration is unfinished: #669's corrected run-control foundation awaits exact
+CI, #579 supplies lifecycle/physical job ownership, #637 requires actual controlled
+binding integration, #504 supplies native history/state, and #45 is a preserved Chat
+branch. Existing foundation tests and provider spikes do not establish a working final
+Chat build. Preview acceptance requires exact current-main local CI, meaningful integrity
+regressions, actual local-model app execution, a ten-turn session and computer-use receipts
+on the delivered app. App name **Better Cartography** and bundle **com.bettercartography.app**
+remain unchanged. #596 makes a system-local profile selectable; verified explicitly selected
+MLX profiles are also valid. #633 protects finite shared view extents.
+
+M3.1 retains complete capabilities/native automation, proposals/variants/constraints editor,
+visual collaboration, skills, command bar/expanded accessibility, Shortcuts, headless/corpus,
+critical integrity qualification, three real-model runs, performance/profile comparisons
+and human full-agent acceptance. **Actual 16 GB qualification remains UNMET** under #509,
+with no waiver or extrapolation; no such machine is available. Prior policy/context/resource/
+selective-revert approvals, qualification downloads and Tetons baseline remain valid.
+This scope receipt is not an implementation or acceptance pass.

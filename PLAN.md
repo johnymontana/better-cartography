@@ -176,7 +176,7 @@ Required 1.0 terrain is a versioned, editable **algorithmic** workflow, governed
 ADRs 0009/0010. M2 **Terrain v1** delivers the supported local/managed-input subset
 under [#40](https://github.com/johnymontana/better-cartography/issues/40). Required
 M3.5 **Terrain v2** completes retouch, source lifecycle and full qualification under
-[#479](https://github.com/johnymontana/better-cartography/issues/479), after M3 and before M4.
+[#479](https://github.com/johnymontana/better-cartography/issues/479), after M3 preview and M3.1 full-agent acceptance, before M4.
 Neither phase promises every Eduard feature or neural parity. The full retained scope is:
 
 - Bounded elevation providers, physical-unit decoding, explicit processing grids,
@@ -268,7 +268,13 @@ and cancellation and distinguishes file effects from document undo.
 
 ### 3.7 Agent and on-device LLM
 
-M3's full contract is [#50](https://github.com/johnymontana/better-cartography/issues/50), not the old fixed list of approximately 25 tools.
+The full-agent contract is [#50](https://github.com/johnymontana/better-cartography/issues/50), retained in M3.1.
+On October 14 the owner approved M3 as an interactive preview under
+[#670](https://github.com/johnymontana/better-cartography/issues/670): working local Chat,
+a bounded inspection/reversible-edit tool set, immediate Stop, exact document binding,
+native Undo/Redo/dirty/Save correctness and actual app tests. The complete scope below
+remains required in M3.1; preview acceptance does not establish complete capability,
+visual, model-quality or hardware qualification.
 
 - Local language/tool and local visual profiles only; no cloud inference, API-key
   setup for remote models, hidden uploads or automatic remote model fallback.
@@ -587,20 +593,25 @@ earlier clearly limited previews possible. It is not a calendar launch commitmen
 or a new due date. The former overlapping weeks 1–56/2–3-engineer model is retired.
 Estimate actual work, founder review/support, rework and agent spend after inventory.
 
-Feature sequence: **M0 → M1 → M2 v1 → M3 v1 → M3.5 v2 → M4 → M5 → M5.5 → M6 → M7**.
+Feature sequence: **M0 → M1 → M2 v1 → M3 Interactive Agent Preview → M3.1 Full Agent
+→ M3.5 Terrain v2 → M4 → M5 → M5.5 → M6 → M7** (owner-approved October 14).
 “Earliest open milestone” follows this order, not numeric GitHub milestone IDs.
-After accepted #40, M3 #321/#41 can begin under #50 without waiting for milestone 12
-or optional milestone 10. After M3, complete #479 before M4. Explicit issue dependencies
+After accepted #40, M3 uses the delivered #321/#41 foundations under preview acceptance
+#670 without waiting for milestone 12 or optional milestone 10. Complete the retained
+full-agent #50 in M3.1, then #479 before M4. Explicit issue dependencies
 and current review/merge policy remain in force.
-This documentation update does not change issue state, labels, assignments or dates.
+The October 14 split moves unfinished full-agent issues to milestone14 and preserves
+their original requirements and evidence. See `docs/m3/671-interactive-preview-scope.md`
+for the audited mapping; no incomplete acceptance or missing hardware becomes a pass.
 
 | Milestone | Required scope | Acceptance authority / boundary |
 |---|---|---|
 | [M0 Foundations](https://github.com/johnymontana/better-cartography/milestone/1) | Rust/Swift/UniFFI, project persistence, import/projection, canvas and engine foundations | Historical foundation evidence and ADRs; not full-product qualification |
 | [M1 Styling, labels, export v1](https://github.com/johnymontana/better-cartography/milestone/2) | Styles/rules, tables/joins, raster/tiles, labels/manual edits, structured SVG and raster output | [#28](https://github.com/johnymontana/better-cartography/issues/28) and `docs/m1-status.md`; accepted October 11. Historical Illustrator interoperability QA is not a finishing dependency or full-editor claim |
 | [M2 Terrain v1](https://github.com/johnymontana/better-cartography/milestone/3) | Supported local/managed DEM relief, native editing, derived vectors, vector composition, persistence and georeferenced output | [#40](https://github.com/johnymontana/better-cartography/issues/40) / [#320](https://github.com/johnymontana/better-cartography/issues/320) / [#476](https://github.com/johnymontana/better-cartography/issues/476); local-input integrity, baseline resource gates and one-cartographer basic workflow |
-| [M3 Agent v1](https://github.com/johnymontana/better-cartography/milestone/4) | Fully local text/vision, all implemented capability access, collaborative proposals/edits, models/history/resources, native automation | [#50](https://github.com/johnymontana/better-cartography/issues/50) / [#48](https://github.com/johnymontana/better-cartography/issues/48); complete deterministic coverage and actual-model correctness, no cloud fallback |
-| [M3.5 Terrain v2](https://github.com/johnymontana/better-cartography/milestone/12) | Retouch, source refresh/relink/conflicts, automated offline preparation, new agent parity and expanded qualification | [#479](https://github.com/johnymontana/better-cartography/issues/479) owns #317/#318/#477/#478 and full two-cartographer/Eduard acceptance; required after M3, before M4 and 1.0 |
+| [M3 Interactive Agent Preview](https://github.com/johnymontana/better-cartography/milestone/4) | Local per-document Chat, actual selected local model, bounded inspections/simple reversible edits, Stop, native Undo/Redo/dirty/Save and resource/job ownership | [#670](https://github.com/johnymontana/better-cartography/issues/670); exact local CI and actual model/computer-use evidence for a built app the owner can test |
+| [M3.1 Full Agent](https://github.com/johnymontana/better-cartography/milestone/14) | Retained complete capabilities, proposals/variants/constraints UI, visual collaboration, skills, command bar, Shortcuts, headless/corpus and full model/hardware/human qualification | [#50](https://github.com/johnymontana/better-cartography/issues/50) / [#48](https://github.com/johnymontana/better-cartography/issues/48); original full-agent standards remain required; actual 16 GB gate is unmet |
+| [M3.5 Terrain v2](https://github.com/johnymontana/better-cartography/milestone/12) | Retouch, source refresh/relink/conflicts, automated offline preparation, new agent parity and expanded qualification | [#479](https://github.com/johnymontana/better-cartography/issues/479) owns #317/#318/#477/#478 and full two-cartographer/Eduard acceptance; required after M3.1, before M4 and 1.0 |
 | [M4 Data acquisition](https://github.com/johnymontana/better-cartography/milestone/5) | Qualified catalog/providers/services, jobs, credentials, attribution, materialization and refresh | [#58](https://github.com/johnymontana/better-cartography/issues/58) / [#363](https://github.com/johnymontana/better-cartography/issues/363); bounded regional recipes, interoperability/fault/offline evidence, eligible providers |
 | [M5 Illustration and layout](https://github.com/johnymontana/better-cartography/milestone/6) | Complete editor/type/layout, assets/migration, source-linked overrides, full color/print, templates/atlas/batch | [#68](https://github.com/johnymontana/better-cartography/issues/68) / [#365](https://github.com/johnymontana/better-cartography/issues/365) / [#390](https://github.com/johnymontana/better-cartography/issues/390) / [#391](https://github.com/johnymontana/better-cartography/issues/391); technical qualification plus at least 10 real customers delivering standalone artwork and print maps without Illustrator and print-shop validation |
 | [M5.5 Cartographic production and spatial data workflows](https://github.com/johnymontana/better-cartography/milestone/11) | Thematic workbench, local format qualification, geographic editing, finite processing/analytics, topology, profiles/indexes/GIS/geospatial-PDF delivery | [#430](https://github.com/johnymontana/better-cartography/issues/430) / [#458](https://github.com/johnymontana/better-cartography/issues/458); [#430](https://github.com/johnymontana/better-cartography/issues/430)–[#458](https://github.com/johnymontana/better-cartography/issues/458) own 29 specifications; [#456](https://github.com/johnymontana/better-cartography/issues/456)/[#457](https://github.com/johnymontana/better-cartography/issues/457) require parity, independent results and complete customer journeys |
@@ -808,9 +819,11 @@ documents and [#40](https://github.com/johnymontana/better-cartography/issues/40
 1. Complete revised M2 Terrain v1 #40: pending acceptance PRs/editor correctness,
    #476 local-input integrity, #320 baseline qualification and the actual basic
    cartographer walkthrough. The current bounded resume queue is in `docs/m2-status.md`.
-2. Begin M3 #321/#41 after v1 acceptance; #328/#50 cover 100% of implemented v1
-   capabilities with unchanged local-only/model/integrity standards. Then complete
-   required M3.5 #317/#318/#477/#478/#479 before M4. Keep optional neural work in
+2. Deliver M3 Interactive Agent Preview #670 using #321/#41: actual local Chat,
+   bounded safe tools, Stop and native history/Save correctness. Complete M3.1 #50
+   afterwards; #328/#50 retain 100% of implemented v1 capabilities and original
+   local-only/model/integrity qualification. Then complete required M3.5
+   #317/#318/#477/#478/#479 before M4. Keep optional neural work in
    milestone 10 unless explicitly elected. Follow later milestone contracts; each
    new capability brings its agent adapter. A scope update alone starts no code or release work.
 3. Inventory M5.5 implementation and prototype difficult identity/topology boundaries
@@ -825,7 +838,7 @@ documents and [#40](https://github.com/johnymontana/better-cartography/issues/40
 - Business source: **Cartography-Business-Plan.docx**, revised October 10, 2026.
   Its product/commercial commitments are reproduced here for repository readers;
   the document is not evidence of implementation or measured customer demand.
-- Authoritative milestone indexes: [#40](https://github.com/johnymontana/better-cartography/issues/40), [#50](https://github.com/johnymontana/better-cartography/issues/50), [#58](https://github.com/johnymontana/better-cartography/issues/58), [#68](https://github.com/johnymontana/better-cartography/issues/68), [#458](https://github.com/johnymontana/better-cartography/issues/458), [#78](https://github.com/johnymontana/better-cartography/issues/78), [#82](https://github.com/johnymontana/better-cartography/issues/82) and [#420](https://github.com/johnymontana/better-cartography/issues/420).
+- Authoritative milestone indexes: [#670](https://github.com/johnymontana/better-cartography/issues/670), [#40](https://github.com/johnymontana/better-cartography/issues/40), [#50](https://github.com/johnymontana/better-cartography/issues/50), [#58](https://github.com/johnymontana/better-cartography/issues/58), [#68](https://github.com/johnymontana/better-cartography/issues/68), [#458](https://github.com/johnymontana/better-cartography/issues/458), [#78](https://github.com/johnymontana/better-cartography/issues/78), [#82](https://github.com/johnymontana/better-cartography/issues/82) and [#420](https://github.com/johnymontana/better-cartography/issues/420).
 - Scope/evidence foundations: [#321](https://github.com/johnymontana/better-cartography/issues/321), [#365](https://github.com/johnymontana/better-cartography/issues/365), [#393](https://github.com/johnymontana/better-cartography/issues/393), [#407](https://github.com/johnymontana/better-cartography/issues/407), [#430](https://github.com/johnymontana/better-cartography/issues/430); documentation/claims
   reconciliation: [#408](https://github.com/johnymontana/better-cartography/issues/408). New M5.5 issues are [#430](https://github.com/johnymontana/better-cartography/issues/430)–[#458](https://github.com/johnymontana/better-cartography/issues/458).
 - [Architecture decisions](docs/adr/README.md), [repository instructions](AGENTS.md),
