@@ -2,6 +2,13 @@
 import Foundation
 import Synchronization
 
+/// Runner-selected presentation only. An admitted plan and its engine authority
+/// remain in the monitor; neither a tool argument nor history sets this value.
+enum GoalPlanPresentation: Sendable, Equatable {
+    case needsPlan
+    case frozen(epoch: Int)
+}
+
 /// A `switch_phase` call: the phase the next turn presents, the routing request its
 /// tools were ranked for and the tool names the `switch_phase` answer promised (#564).
 /// `ToolBridge.generationTools(for:)` presents exactly `toolNames`.

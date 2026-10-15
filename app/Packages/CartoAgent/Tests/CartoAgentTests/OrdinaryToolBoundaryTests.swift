@@ -11,6 +11,44 @@ import Testing
 struct ActualModelInputAdmissionTests {
     static let limits = AgentRunLimits(contextTokens: 100_000, reservedOutputTokens: 512)
 
+    static func hasPlanSchema(_ request: LanguageModelExecutorGenerationRequest) throws -> Bool {
+        let tool = try #require(request.enabledToolDefinitions.first { $0.name == "switch_phase" })
+        return try SchemaBridgeTests.encoded(tool.parameters)["properties"]?["goal_plan"] != nil
+    }
+
+    @Test func planPresentationTransitionsOnlyBetweenOuterSessionsAndRestoresAfterRealClarification() async throws {
+        let seen = Locked<[LanguageModelExecutorGenerationRequest]>([])
+        let capture: @Sendable (LanguageModelExecutorGenerationRequest) -> Void = { request in seen.withLock { $0.append(request) } }
+        let plan = try JSONValue.parse(GoalScript.answerPlan())
+        let fixture = try await AgentRunnerTests.harness([
+            FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "switch_phase", argumentsJSON: JSONValue.object([
+                "phase": .string("document_data"), "reason": .string("layer_tree_query layer_tree_list"), "goal_plan": plan]).jsonText)]),
+            // A whole SDK batch and its internal continuation keep the same
+            // immutable phase-only schema; presentation is not a mutable getter.
+            FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "layer_tree_query", argumentsJSON: #"{"limit":1}"#),
+                .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "ask_user", argumentsJSON: #"{"question":"Which explanation do you want?","field":"explanation"}"#)]),
+            FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "switch_phase", argumentsJSON: JSONValue.object([
+                "phase": .string("document_data"), "reason": .string("Answer actual clarification"), "goal_plan": plan]).jsonText)]),
+            GoalScript.finish("The clarified explanation is model-authored.", witnesses: [], answers: ["answer"]),
+        ])
+        let waiting = fixture.runner.subscribe()
+        _ = try await fixture.runner.start(goal: "Explain the map; ask which explanation I want", profile: AgentRunnerTests.profile, limits: Self.limits)
+        _ = try await AgentRunnerTests.wait(waiting) { if case .question = $0.value { true } else { false } }
+        let terminal = fixture.runner.subscribe()
+        try await fixture.runner.answer("Explain the current layer names")
+        let (summary, _) = try await AgentRunnerTests.ended(terminal)
+        let actual = seen.withLock { $0 }
+        try #require(actual.count == 4, Comment(rawValue: summary.message))
+        #expect(summary.stage == .completed, Comment(rawValue: summary.message))
+        #expect(try actual.map(Self.hasPlanSchema) == [true, false, false, true])
+        #expect(actual[1].enabledToolDefinitions == actual[2].enabledToolDefinitions)
+        #expect(CommittedToolCall.committed(in: actual[2].transcript).count == 3,
+            "Both actual read calls and the earlier plan control remain paired, never clipped/replayed")
+        #expect(fixture.host.calls.filter { ["layer.tree.query", "layer.tree.list"].contains($0.operationID) }.count == 2)
+        #expect(summary.goalEvidence?.isComplete == true)
+    }
+
     @Test func runnerAuthorsDefaultOutputReserveOnFirstAndInternalRequests() async throws {
         #expect(AgentRunLimits().contextTokens == 4096 && AgentRunLimits().reservedOutputTokens == 512)
         let seen = Locked<[LanguageModelExecutorGenerationRequest]>([])

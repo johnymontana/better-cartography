@@ -5,11 +5,9 @@ import FoundationModels
 /// The Foundation Models tool bridge of one agent run (#502): the manifest-built tools,
 /// the phase router, the control tools' state and the run's revision and keys.
 ///
-/// #329 builds one per run and, each turn, passes `generationTools(phase:request:)` as
-/// `GenerationRequest.tools`; `SessionRunner` builds a `LanguageModelSession` with them
-/// per request, so phase routing is per turn and a `switch_phase` takes effect on the
-/// next generate (`controls.takePhaseSwitch()`). A `LanguageModelSession.DynamicProfile`
-/// session is not wired here: that needs a Providers change, which #329 owns.
+/// The runner captures the tools in one immutable DynamicProfile per outer
+/// generation. SDK-internal continuations keep that window and schema; a phase
+/// switch or admitted plan changes presentation only on the next generation.
 public struct ToolBridge: Sendable {
     public let catalog: ToolCatalog
     public let router: PhaseRouter
@@ -44,7 +42,14 @@ public struct ToolBridge: Sendable {
 
     /// The tools of one turn: the five control tools and the phase's ranked domain tools.
     public func generationTools(phase: ToolPhase, request: RoutingRequest) -> [any Tool] {
-        let tools = router.tools(for: phase, request: request)
+        generationTools(phase: phase, request: request, presentation: .needsPlan)
+    }
+
+    func generationTools(phase: ToolPhase, request: RoutingRequest, presentation: GoalPlanPresentation) -> [any Tool] {
+        let tools = router.tools(for: phase, request: request).map { tool -> any Tool in
+            if let control = tool as? SwitchPhaseTool { return control.presenting(presentation) }
+            return tool
+        }
         controls.configure(phase: phase, request: request, toolNames: tools.map(\.name))
         return tools
     }
@@ -58,7 +63,13 @@ public struct ToolBridge: Sendable {
     /// The next turn's tools: a pending `switch_phase` wins (taken, so it applies once),
     /// else `phase` and `request`.
     public func nextTurnTools(phase: ToolPhase, request: RoutingRequest) -> [any Tool] {
-        if let phaseSwitch = controls.takePhaseSwitch() { return generationTools(for: phaseSwitch) }
-        return generationTools(phase: phase, request: request)
+        nextTurnTools(phase: phase, request: request, presentation: .needsPlan)
+    }
+
+    func nextTurnTools(phase: ToolPhase, request: RoutingRequest, presentation: GoalPlanPresentation) -> [any Tool] {
+        if let switched = controls.takePhaseSwitch() {
+            return generationTools(phase: switched.phase, request: switched.request, presentation: presentation)
+        }
+        return generationTools(phase: phase, request: request, presentation: presentation)
     }
 }

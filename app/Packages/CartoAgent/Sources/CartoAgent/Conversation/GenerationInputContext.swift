@@ -2,6 +2,28 @@
 import Foundation
 import FoundationModels
 
+/// Captured admission facts, not a provider error string or an inference about
+/// earlier effects. Approximate/private framing methods remain named explicitly.
+struct InputContextBudgetRefusal: Error, LocalizedError, Sendable {
+    let inputTokens: Int
+    let method: TokenEstimate.Method
+    let contextTokens: Int
+    let reservedOutputTokens: Int
+
+    init?(_ input: GenerationInputContext) {
+        guard !input.fits, input.measurementFailure == nil, let estimate = input.estimate else { return nil }
+        inputTokens = estimate.tokens; method = estimate.method
+        contextTokens = input.contextTokens; reservedOutputTokens = input.reservedOutputTokens
+    }
+
+    var errorDescription: String? {
+        let basis = [.provider, .modelTemplate].contains(method) ? "reported input count" : "input estimate"
+        return "Local input admission refused the next model request: \(basis) \(inputTokens) tokens (\(method.rawValue)), "
+            + "\(contextTokens - reservedOutputTokens) allowed; context \(contextTokens), output reserve \(reservedOutputTokens). "
+            + "Earlier tool outcomes remain recorded; goal completion was not established."
+    }
+}
+
 struct GenerationInputContext: Sendable {
     private struct Measurement { let value: TokenEstimate?; let failure: String? }
     let handoff: HandoffPlan

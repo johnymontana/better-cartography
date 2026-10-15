@@ -19,20 +19,15 @@ public enum ControlToolName {
 /// Lists manifest rows as tool lines: `tool_name — summary [state, effect, kind]`.
 public struct DiscoverCapabilitiesTool: Tool, Sendable {
     public let name = ControlToolName.discover
-    public let description = """
-        List the map tools this app has, optionally of one domain (document, layer, view, projection, data, \
-        table, asset, tile, style, label, terrain, render, export, job, capability, host, model, agent), one \
-        availability state (implemented, pending-adapter, host-only, unavailable) or matching words. Each line \
-        is a tool name, what it does and whether it can run now. Use inspect for a tool's arguments.
-        """
+    public let description = "List capability names, summaries, availability and effects. Filter by domain/state/words; inspect describes arguments."
 
     @Generable
     public struct Arguments {
-        @Guide(description: "A manifest domain such as layer, style or terrain; omit for every domain")
+        @Guide(description: "Domain, e.g. layer/style/terrain; omit=all")
         public var domain: String?
-        @Guide(description: "implemented, pending-adapter, host-only or unavailable; omit for every state")
+        @Guide(description: "implemented/pending-adapter/host-only/unavailable; omit=all")
         public var state: String?
-        @Guide(description: "Words the tool's name or summary must contain; omit to list all")
+        @Guide(description: "Name/summary words; omit=all")
         public var query: String?
     }
 
@@ -116,11 +111,11 @@ public struct DiscoverCapabilitiesTool: Tool, Sendable {
 /// prerequisites, from `capability.registry.describe`.
 public struct InspectTool: Tool, Sendable {
     public let name = ControlToolName.inspect
-    public let description = "Describe one tool: its arguments with types, units and whether each is required, whether it can run now, its effect and prerequisites."
+    public let description = "Describe one tool's schema, availability, effect and prerequisites; this does not read map state."
 
     @Generable
     public struct Arguments {
-        @Guide(description: "The tool name exactly as discover_capabilities lists it, e.g. layer_tree_list")
+        @Guide(description: "Exact tool name, e.g. layer_tree_list")
         public var tool_name: String
     }
 
@@ -231,21 +226,48 @@ public struct InspectTool: Tool, Sendable {
 public struct SwitchPhaseTool: Tool, Sendable {
     public let name = ControlToolName.switchPhase
     public let parameters: GenerationSchema
+    private let fullParameters: GenerationSchema
+    private let presentation: GoalPlanPresentation
     public let description = """
-        Switch to another set of tools from the next turn: document_data (layers, data, view, projection), \
-        style_labels (styles, labels), terrain, output (render, export, jobs) or control (tools, models, app). \
-        Before the first effect, submit a structured goal_plan for every requested part. A plan never grants permission.
+        Choose the next turn's tool window. Submit a complete goal_plan before effects; admission freezes it. No permission is granted.
         """
 
     @Generable
-    public struct Arguments {
-        @Guide(description: "document_data, style_labels, terrain, output or control",
+    public struct Input {
+        @Guide(description: "Next tool phase",
                .anyOf(ToolPhase.allCases.map(\.rawValue)))
         public var phase: String
-        @Guide(description: "What the next turn needs these tools for")
+        @Guide(description: "Needed tools/work")
         public var reason: String
-        @Guide(description: "Optional structured version-1 goal plan; submit before effects, immutable after admission. Inspections may read unknown facts without expected checks; project edits require fresh final verification. At most 8 steps, 8 checks, 12 KiB.")
+        @Guide(description: "Complete plan before effects; immutable on admission; <=8 steps/checks,12KiB")
         public var goal_plan: GoalPlanInput?
+    }
+
+    @Generable
+    private struct PhaseInput {
+        @Guide(description: "Next tool phase", .anyOf(ToolPhase.allCases.map(\.rawValue)))
+        var phase: String
+        @Guide(description: "Needed tools/work")
+        var reason: String
+    }
+
+    /// Preserve actual property presence independently of the presented schema.
+    /// @Generable may ignore unknown fields, so the frozen control must not infer
+    /// absence merely because phase-only decoding omitted goal_plan.
+    public struct Arguments: Generable {
+        public let phase: String
+        public let reason: String
+        let rawPlan: GeneratedContent?
+        private let original: GeneratedContent
+        public static var generationSchema: GenerationSchema { Input.generationSchema }
+        public init(_ content: GeneratedContent) throws {
+            phase = try content.value(String.self, forProperty: "phase")
+            reason = try content.value(String.self, forProperty: "reason")
+            if case .structure(let properties, _) = content.kind { rawPlan = properties["goal_plan"] }
+            else { rawPlan = nil }
+            original = content
+        }
+        public var generatedContent: GeneratedContent { original }
     }
 
     let ranking: PhaseRanking
@@ -254,16 +276,36 @@ public struct SwitchPhaseTool: Tool, Sendable {
 
     init(ranking: PhaseRanking, state: ControlState, turn: TurnContext) throws {
         self.ranking = ranking; self.state = state; self.turn = turn
-        parameters = try GoalControlSchema.includingLiteralNull(in: Arguments.generationSchema)
+        let full = try GoalControlSchema.includingLiteralNull(in: Arguments.generationSchema)
+        fullParameters = full; parameters = full; presentation = .needsPlan
     }
 
+    private init(_ original: Self, presentation: GoalPlanPresentation) {
+        ranking = original.ranking; state = original.state; turn = original.turn
+        fullParameters = original.fullParameters
+        self.presentation = presentation
+        parameters = presentation == .needsPlan ? fullParameters : PhaseInput.generationSchema
+    }
+
+    func presenting(_ presentation: GoalPlanPresentation) -> Self { Self(self, presentation: presentation) }
+
     public func call(arguments: Arguments) async throws -> String {
-        switchPhase(to: arguments.phase, reason: arguments.reason, goalPlanJSON: arguments.goal_plan?.generatedContent.jsonString, includeKey: true)
+        if presentation != .needsPlan, arguments.rawPlan != nil {
+            // Even explicit null or an invalid object is still supplied. Do not
+            // decode/ignore it under the smaller schema or alter the frozen plan.
+            return switchPhase(to: arguments.phase, reason: arguments.reason, goalPlanJSON: "supplied", includeKey: true)
+        }
+        let plan = try arguments.rawPlan.map { try GoalPlanInput($0).generatedContent.jsonString }
+        return switchPhase(to: arguments.phase, reason: arguments.reason, goalPlanJSON: plan, includeKey: true)
     }
 
     public func switchPhase(to raw: String, reason: String, goalPlanJSON: String? = nil, includeKey: Bool = false) -> String {
         let key = turn.nextKey(operationID: name)
         return (includeKey ? "operation_key: \(key)\n" : "") + { () -> String in
+        if presentation != .needsPlan, goalPlanJSON != nil {
+            return "outcome: validation_error\n" + JSONValue.object(["code": .string("goal_plan.frozen"),
+                "message": .string("This goal's admitted plan is immutable. switch_phase now accepts only phase and reason. No plan or phase was changed.")]).jsonText
+        }
         guard let phase = ToolPhase(rawValue: raw.trimmingCharacters(in: .whitespaces).lowercased()) else {
             return "Unknown phase \(raw). Phases: \(ToolPhase.allCases.map(\.rawValue).joined(separator: ", "))."
         }
@@ -282,15 +324,15 @@ public struct SwitchPhaseTool: Tool, Sendable {
 /// Records a question for the user; the run loop (#329) asks it.
 public struct AskUserTool: Tool, Sendable {
     public let name = ControlToolName.askUser
-    public let description = "Ask the user one question when the request is ambiguous or a value is missing (which layer, which colour). End the turn after asking."
+    public let description = "Ask for an actual missing/ambiguous fact; inspect available facts first. End and wait."
 
     @Generable
     public struct Arguments {
-        @Guide(description: "The question, in the user's language")
+        @Guide(description: "Question in user's language")
         public var question: String
-        @Guide(description: "The argument the answer fills, e.g. layer_id")
+        @Guide(description: "Missing argument, if any")
         public var field: String?
-        @Guide(description: "Choices to offer, if there are a few")
+        @Guide(description: "Choices, if useful")
         public var options: [String]?
     }
 
@@ -313,7 +355,7 @@ public struct AskUserTool: Tool, Sendable {
 /// Ends the run with a summary.
 public struct FinishTool: Tool, Sendable {
     public let name = ControlToolName.finish
-    public let description = "End the request: done requires witnesses for every admitted goal-plan step, blocked names missing/unavailable work, refused explains refusal. Summarise only actual outcomes. Answers remain model-authored; a read cannot witness an edit."
+    public let description = "End with actual outcomes. done requires every plan witness; blocked names unfinished work; refused explains refusal. Read evidence cannot prove an edit."
 
     @Generable
     public struct Arguments {
@@ -321,7 +363,7 @@ public struct FinishTool: Tool, Sendable {
         public var summary: String
         @Guide(description: "done, blocked or refused", .anyOf(CompletionKind.allCases.map(\.rawValue)))
         public var outcome: String
-        @Guide(description: "For done: structured witnesses using actual current-run keys. Answer steps omit operation_key. Final verification follows its effect and is current; inspection can precede plan admission within this actual user goal.", .maximumCount(8))
+        @Guide(description: "For done: every step with actual current-run keys; answer omits key", .maximumCount(8))
         public var witnesses: [GoalWitnessInput]?
     }
 

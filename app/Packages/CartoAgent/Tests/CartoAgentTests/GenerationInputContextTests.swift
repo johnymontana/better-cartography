@@ -8,6 +8,151 @@ import Testing
 
 @Suite(ConversationFixtureLifetime(), .serialized)
 struct GenerationInputContextTests {
+    @Test func compactCandidateMeasuresPopulatedInitialAndRealSDKContinuationsWithoutGeneratedModelTurns() async throws {
+        let installed = try? LocalModelStore().installedSnapshot(for: TestSubjects.text)
+        let tokenizer: (any MLXLMCommon.Tokenizer)?
+        if let installed { tokenizer = try await TransformersTokenizerLoader().load(from: installed.directory) }
+        else { tokenizer = nil }
+        var modelFiles: [String: CartoAgent.JSONValue] = [:]
+        if let installed {
+            for name in ["config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json"] {
+                let file = installed.directory.appending(path: name)
+                guard FileManager.default.fileExists(atPath: file.path) else { continue }
+                let data = try Data(contentsOf: file)
+                modelFiles[name] = .object(["sha256": .string(BoundedJSON.sha256(data)), "bytes": .integer(Int64(data.count))])
+            }
+        }
+        let readPlan = #"{"version":1,"steps":[{"id":"read","description":"Read actual names","kind":"inspection","operation_id":"layer.tree.list","arguments":{}},{"id":"answer","description":"Report actual names","kind":"answer"}]}"#
+        for rename in [false, true] {
+            let directory = try TemporaryDirectory()
+            let source = directory.url.appending(path: "populated.geojson")
+            try BridgeFixtures.squareGeoJSON.write(to: source, atomically: true, encoding: .utf8)
+            let host = RunnerHost()
+            _ = try host.engine.importVector(path: source.path, name: "Land")
+            let target = try host.engine.importVector(path: source.path, name: "Waterways").id
+            let before = host.engine.revision()
+            let seen = Locked<[LanguageModelExecutorGenerationRequest]>([])
+            let capture: @Sendable (LanguageModelExecutorGenerationRequest) -> Void = { request in seen.withLock { $0.append(request) } }
+            let read: [FakeTurn] = [
+                FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+                FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "switch_phase", argumentsJSON: JSONValue.object([
+                    "phase": .string("document_data"), "reason": .string("layer_tree_list"), "goal_plan": try JSONValue.parse(readPlan)]).jsonText)]),
+                FakeTurn(steps: [.observeRequest(capture), .toolCallWithArguments(name: "finish", arguments: { transcript in
+                    JSONValue.object(["summary": .string("Reported the actual layer names."), "outcome": .string("done"), "witnesses": .array([
+                        .object(["step_id": .string("read"), "operation_key": .string(try GoalScript.key(1, in: transcript))]),
+                        .object(["step_id": .string("answer")]),
+                    ])]).jsonText
+                })]),
+            ]
+            let script = rename ? GoalScript.inspectedRename(capture: capture) + read : read
+            let provider = Fixtures.textProvider(script)
+            let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), host.documentID())
+            let conversation = try store.createConversation(title: "Populated compact request projection")
+            let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+            await coordinator.register(provider, role: .text)
+            let runner = AgentRunner(documentID: host.documentID(), host: host, coordinator: coordinator, store: store, conversationID: conversation)
+            ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
+            let goal = rename ? "Rename Waterways to Diagnostic Rivers." : "List the layers and report their names without changing the map."
+            let events = runner.subscribe()
+            _ = try await runner.start(goal: goal, profile: AgentRunnerTests.profile, limits: ActualModelInputAdmissionTests.limits)
+            let (summary, _) = try await AgentRunnerTests.ended(events)
+            #expect(summary.stage == .completed && summary.goalEvidence?.isComplete == true, Comment(rawValue: summary.message))
+            #expect(host.engine.listLayers().first { $0.id == target }?.name == (rename ? "Diagnostic Rivers" : "Waterways"))
+            #expect(host.engine.revision() == before + (rename ? 1 : 0))
+            let firstCount = seen.withLock { $0.count }
+            if rename {
+                // Explicit new user run retains real tool/plan/effect history,
+                // but never the old frozen schema or its authority.
+                let history = try await runner.continuationTranscript()
+                let continued = runner.subscribe()
+                _ = try await runner.start(goal: "List the current layer names.", profile: AgentRunnerTests.profile,
+                    limits: ActualModelInputAdmissionTests.limits, history: history)
+                let (next, _) = try await AgentRunnerTests.ended(continued)
+                #expect(next.stage == .completed && next.goalEvidence?.isComplete == true, Comment(rawValue: next.message))
+                #expect(host.engine.revision() == before + 1)
+            }
+            let requests = seen.withLock { $0 }
+            #expect(requests.count == (rename ? 8 : 3))
+            #expect(try requests.map(ActualModelInputAdmissionTests.hasPlanSchema) == (rename
+                ? [true, true, false, false, false, true, true, false] : [true, true, false]))
+            for (index, request) in requests.enumerated() {
+                let counting = GenerationInputContext.countingTranscript(request)
+                let input = try #require(try MLXInputAccounting.input(counting))
+                let encoded = try JSONEncoder().encode(counting)
+                #expect(encoded.count < 128 * 1024, "Only these small owned fixtures may be printed in full")
+                var report: [String: CartoAgent.JSONValue] = [
+                    "candidate": .string("immutable-control-snapshot-compact-instructions"), "goal": .string(goal),
+                    "request_ordinal": .integer(Int64(index)), "continued_user_run": .bool(index >= firstCount),
+                    "scripted_engine_mechanism": .bool(true), "generated_model_turns": .integer(0), "populated_layers": .integer(2),
+                    "default_context": .integer(4096), "default_reserved_output": .integer(512),
+                    "request_maximum_response_tokens": .integer(Int64(request.generationOptions.maximumResponseTokens ?? -1)),
+                    "goal_plan_schema_present": .bool(try ActualModelInputAdmissionTests.hasPlanSchema(request)),
+                    "actual_counting_transcript": try CartoAgent.JSONValue.parse(String(decoding: encoded, as: UTF8.self)),
+                    "transcript_sha256": .string(BoundedJSON.sha256(encoded)),
+                    "enabled_tools": .array(try request.enabledToolDefinitions.map { definition in .object([
+                        "name": .string(definition.name), "description": .string(definition.description),
+                        "parameters": try SchemaBridgeTests.encoded(definition.parameters),
+                    ]) }),
+                ]
+                if let tokenizer, let installed {
+                    let tokens = try tokenizer.applyChatTemplate(messages: input.messages, tools: input.tools, additionalContext: nil)
+                    report["model"] = .string(installed.reference.repo); report["model_commit"] = .string(installed.commit)
+                    report["local_model_file_hashes"] = .object(modelFiles)
+                    report["installed_template_tokens"] = .integer(Int64(tokens.count))
+                    report["fits_default_budget"] = .bool(tokens.count <= 3584)
+                    report["token_ids_sha256"] = .string(BoundedJSON.sha256(try JSONEncoder().encode(tokens)))
+                    report["components_non_additive"] = .object([
+                        "instruction_literal_tokens": .array(counting.compactMap { entry -> CartoAgent.JSONValue? in
+                            guard case .instructions(let value) = entry else { return nil }
+                            let text = value.segments.compactMap { if case .text(let text) = $0 { text.content } else { nil } }.joined(separator: "\n")
+                            return .integer(Int64(tokenizer.encode(text: text).count))
+                        }),
+                        "messages_without_tools_tokens": .integer(Int64(try tokenizer.applyChatTemplate(messages: input.messages, tools: nil, additionalContext: nil).count)),
+                        "tools": .array(try request.enabledToolDefinitions.map { tool in .object([
+                            "name": .string(tool.name), "description_literal_tokens": .integer(Int64(tokenizer.encode(text: tool.description).count)),
+                            "schema_literal_tokens": .integer(Int64(tokenizer.encode(text: try SchemaBridgeTests.encoded(tool.parameters).jsonText).count)),
+                        ]) }),
+                    ])
+                    if ProcessInfo.processInfo.environment["CARTO_AGENT_PROCESSOR_PARITY"] == "1" {
+                        let actual = try await Self.actualProcessorTokens(request)
+                        #expect(actual == tokens)
+                        report["actual_processor_tokens"] = .integer(Int64(actual.count)); report["processor_token_identity"] = .bool(actual == tokens)
+                    }
+                }
+                print("COMPACT_POPULATED_REQUEST_AUDIT " + CartoAgent.JSONValue.object(report).jsonText)
+            }
+        }
+    }
+
+    @Test func overbudgetContinuationRetainsActualEarlierMutationAndTypedFactualDiagnostic() async throws {
+        let directory = try TemporaryDirectory()
+        let source = directory.url.appending(path: "budget.geojson")
+        try BridgeFixtures.squareGeoJSON.write(to: source, atomically: true, encoding: .utf8)
+        let host = RunnerHost()
+        let layer = try host.engine.importVector(path: source.path, name: "Waterways").id
+        let baseline = host.engine.revision()
+        let base = Fixtures.textProvider(GoalScript.inspectedRename(capture: { _ in }))
+        let provider = PostEffectBudgetProvider(base: base, engine: host.engine, baseline: baseline)
+        let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), host.documentID())
+        let conversation = try store.createConversation(title: "Overbudget after real effect")
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+        await coordinator.register(provider, role: .text)
+        let runner = AgentRunner(documentID: host.documentID(), host: host, coordinator: coordinator, store: store, conversationID: conversation)
+        ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
+        let events = runner.subscribe()
+        _ = try await runner.start(goal: "Rename Waterways to Diagnostic Rivers.", profile: AgentRunnerTests.profile)
+        let (summary, _) = try await AgentRunnerTests.ended(events)
+        #expect(summary.stage == .failed && summary.goalEvidence?.isComplete == false)
+        #expect(summary.message.contains("4000 tokens (approximate)") && summary.message.contains("3584 allowed"))
+        #expect(summary.message.contains("Earlier tool outcomes remain recorded") && !summary.message.lowercased().contains("no changes"))
+        #expect(host.engine.revision() == baseline + 1 && host.engine.listLayers().first { $0.id == layer }?.name == "Diagnostic Rivers")
+        #expect(host.calls.filter { $0.operationID == "layer.name.set" }.count == 1)
+        #expect(host.calls.filter { $0.operationID == "layer.tree.list" }.count == 1,
+            "The actual post-effect model request is refused before forwarding or final verification")
+        #expect(base.model.turnsPlayed == 3)
+        #expect(summary.toolCompletions.contains { $0.operationID == "layer.name.set" && $0.outcome.tag == "success" })
+    }
+
     @Test func mlxTextAndToolAdapterMatchesPublicMessagesAndInstalledTemplateWithoutInference() async throws {
         let definition = Transcript.ToolDefinition(tool: CountingTool())
         let arguments = #"{"flag":false,"values":[2,"x"]}"#
@@ -302,6 +447,26 @@ struct GenerationInputContextTests {
         #expect(chunks.allSatisfy { $0.jsonText.utf8.count < BoundedJSON.resultLimit })
         let roundtrip = try Self.prefixes(in: chunks)
         #expect(roundtrip.values.first == bounded, "Unicode survives valid, bounded, ordered chunk events")
+    }
+}
+
+/// Deterministic admission seam only. These counts deliberately model an
+/// over-budget continuation; they are never actual model/capability measurements.
+private struct PostEffectBudgetProvider: AgentModelProvider, InputTokenCountingProvider {
+    let base: FakeModelProvider
+    let engine: Engine
+    let baseline: UInt64
+    var identity: ModelIdentity { base.identity }
+    var role: ModelRole { .text }
+    func availability() async -> ProviderAvailability { await base.availability() }
+    func capabilityReport() async -> CapabilityReport { await base.capabilityReport() }
+    func load(progress: @Sendable @escaping (LoadProgress) -> Void) async throws { try await base.load(progress: progress) }
+    func warmUp() async throws { try await base.warmUp() }
+    func unload() async { await base.unload() }
+    func generate(_ request: GenerationRequest) -> GenerationHandle { base.generate(request) }
+    var lifecycleEvents: AsyncStream<ProviderLifecycleEvent> { base.lifecycleEvents }
+    func inputTokenEstimate(_ request: LanguageModelExecutorGenerationRequest) async throws -> TokenEstimate? {
+        TokenEstimate(tokens: engine.revision() > baseline ? 4000 : 100, method: .approximate)
     }
 }
 
