@@ -228,6 +228,9 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "explicit_host_cancel_keeps_model_refusal_and_physical_receipt_distinct",
             "actual_process_collision_and_same_uuid_replacement_refuse_old_targets",
+            "actual_process_same_uuid_json_reload_preserves_old_worker_and_rotates_new_job_identity",
+            "throwing_observer_cannot_skip_hook_or_kill_the_listener",
+            "throwing_hook_is_not_retried_and_later_independent_request_still_works",
             "second_cli_cancels_real_export_before_publication_and_duplicate_retry_does_not_run",
         ],
         bindings: Bindings {

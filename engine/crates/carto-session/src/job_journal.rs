@@ -316,9 +316,23 @@ impl JobJournal {
         })
     }
 
-    /// Whether this is the journal of `document_id` under `root`.
-    pub(crate) fn is_at(&self, root: &Path, document_id: DocumentId) -> bool {
-        self.document_id == document_id && self.root == root
+    /// Whether this journal still belongs to this exact session incarnation.
+    /// Same-UUID JSON reload/revert rotates the epoch without replacing the
+    /// registry, so root/document equality alone cannot reuse its owner nonce.
+    pub(crate) fn is_at(
+        &self,
+        root: &Path,
+        document_id: DocumentId,
+        lifecycle: &crate::AgentDocumentControl,
+    ) -> bool {
+        self.document_id == document_id
+            && self.root == root
+            && self
+                .cancel_owner
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .is_some_and(|owner| owner.lifecycle.same_document(lifecycle))
     }
 
     /// The records of every other journal file of this document (other

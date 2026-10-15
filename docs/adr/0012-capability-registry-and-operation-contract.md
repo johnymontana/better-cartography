@@ -758,6 +758,19 @@ cross-process permission.
   logical state and actual physical `pending|settled|unknown` separately. It never
   calls an unknown effect finished. Published output remains an external effect
   and cancellation does not promise to rewind it.
+- Same-document JSON replacement/revert also rotates the journal when its actual
+  session epoch changes, even if root/document UUID and registry remain equal.
+  Original live jobs keep their original journal and physical writer lock; new
+  jobs bind the new incarnation/nonce.
+- Per-request unwind containment preserves the single listener. Exact-owner
+  cancellation contains observer callbacks individually and invokes its hook
+  independently once, so observer panic cannot skip cancellation. Callback panic
+  returns unknown acknowledgement; an optional observed target/state/physical
+  snapshot is explicitly `owner_memory_snapshot` at its captured registry
+  sequence, without an acknowledged boolean or claim of journal durability.
+  Unexpected handler panic without provable facts includes no observation. A
+  possibly executed hook is never automatically retried. Ordinary in-process
+  observer propagation outside this boundary stays unchanged.
 - A timeout or lost reply after cancellation may mean acknowledgement is unknown;
   the client never retargets another owner, restarts/retries the effect, or writes
   a terminal journal event. Dead owners retain the existing unknown-effect/key

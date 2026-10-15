@@ -50,6 +50,246 @@ fn refused(outcome: ResponseOutcome) {
     assert!(matches!(outcome, ResponseOutcome::Refused { .. }));
 }
 
+fn address_for_incarnation(
+    root: &Path,
+    document: DocumentId,
+    incarnation: uuid::Uuid,
+) -> JobCancelAddress {
+    std::fs::read_dir(root.join(document.to_string()))
+        .unwrap()
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            if path
+                .extension()
+                .is_none_or(|extension| extension != "jsonl")
+            {
+                return None;
+            }
+            let text = std::fs::read_to_string(path).ok()?;
+            serde_json::from_str::<JournalHeader>(text.lines().next()?)
+                .ok()?
+                .cancel
+        })
+        .find(|address| address.incarnation_id == incarnation)
+        .unwrap()
+}
+
+#[test]
+fn same_uuid_json_reload_rotates_journal_epoch_but_preserves_original_running_job() {
+    let root = tempfile::tempdir().unwrap();
+    let mut session = Session::new("JSON reload owner");
+    session.set_job_journal_directory(Some(root.path().into()));
+    let document = session.document_id();
+    let project = session.project_json().unwrap();
+    let old_epoch = session.agent_document_control().incarnation_id();
+    let old_work = handle(&session);
+    let old_address = address_for_incarnation(root.path(), document, old_epoch);
+    session.load_project_json(&project).unwrap();
+    let new_epoch = session.agent_document_control().incarnation_id();
+    assert_ne!(new_epoch, old_epoch);
+    let new_work = handle(&session);
+    let new_address = address_for_incarnation(root.path(), document, new_epoch);
+    assert_eq!(
+        old_address.registry_id, new_address.registry_id,
+        "actual JSON reload keeps the registry"
+    );
+    assert_eq!(
+        old_address.endpoint, new_address.endpoint,
+        "one listener per registry"
+    );
+    assert_ne!(old_address.owner_nonce, new_address.owner_nonce);
+    assert_eq!(
+        target(&new_address, new_work.id()).incarnation_id,
+        new_epoch
+    );
+    refused(
+        exchange(
+            &old_address,
+            Action::InspectTarget {
+                address: old_address.clone(),
+                job_id: new_work.id().clone(),
+            },
+        )
+        .unwrap(),
+    );
+    let mut wrong = target(&new_address, new_work.id());
+    wrong.incarnation_id = old_epoch;
+    wrong.owner_nonce = old_address.owner_nonce;
+    refused(exchange(&new_address, Action::Cancel { target: wrong }).unwrap());
+    assert!(
+        cancel_remote(old_address, old_work.id().clone())
+            .unwrap()
+            .acknowledged
+    );
+    assert_eq!(
+        session.job_record(new_work.id().as_str()).unwrap().state,
+        JobState::Running
+    );
+    old_work
+        .finish::<()>(Err(SessionError::Cancelled), Vec::new(), None)
+        .unwrap_err();
+    assert!(
+        cancel_remote(new_address, new_work.id().clone())
+            .unwrap()
+            .acknowledged
+    );
+    new_work
+        .finish::<()>(Err(SessionError::Cancelled), Vec::new(), None)
+        .unwrap_err();
+}
+
+struct ThrowOnceOnCancelling(AtomicBool);
+
+impl crate::JobObserver for ThrowOnceOnCancelling {
+    fn job_event(&self, event: &crate::JobEvent) {
+        if event.job.state == JobState::Cancelling && self.0.swap(false, Ordering::AcqRel) {
+            panic!("deliberate cancelling-observer failure");
+        }
+    }
+}
+
+fn work_with_hook(session: &Session, hook: impl Fn() + Send + Sync + 'static) -> crate::JobHandle {
+    match session
+        .register_job(JobSpec::export("export.raster.run", JobRequest::default()).on_cancel(hook))
+        .unwrap()
+    {
+        JobTicket::New(work) => {
+            work.start().unwrap();
+            work
+        }
+        JobTicket::Existing(_) => panic!("unkeyed job is new"),
+    }
+}
+
+#[test]
+fn throwing_observer_cannot_skip_hook_or_kill_the_listener() {
+    let root = tempfile::tempdir().unwrap();
+    let mut session = Session::new("Throwing observer owner");
+    session.set_job_journal_directory(Some(root.path().into()));
+    session.set_job_observer(Some(Arc::new(ThrowOnceOnCancelling(AtomicBool::new(true)))));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = calls.clone();
+    let first = work_with_hook(&session, move || {
+        counted.fetch_add(1, Ordering::AcqRel);
+    });
+    let address = address(root.path(), session.document_id());
+    let error = cancel_remote(address.clone(), first.id().clone())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("acknowledgement is unknown"));
+    assert!(error.contains("owner_memory_snapshot") && error.contains("pending"));
+    assert!(
+        !error.contains("\"acknowledged\""),
+        "unknown observation must not claim confirmed acknowledgement"
+    );
+    assert_eq!(
+        calls.load(Ordering::Acquire),
+        1,
+        "observer failure must not skip the actual hook"
+    );
+    assert_eq!(
+        session.job_record(first.id().as_str()).unwrap().state,
+        JobState::Cancelling
+    );
+    let recorded = JobJournal::read_all(root.path(), session.document_id());
+    assert_eq!(
+        recorded
+            .iter()
+            .find(|record| record.id == *first.id())
+            .unwrap()
+            .state,
+        JobState::Cancelling,
+        "remaining journal event is delivered after observer unwind; this readback is not an fsync guarantee"
+    );
+    assert!(
+        cancel_remote(address.clone(), first.id().clone())
+            .unwrap()
+            .acknowledged
+    );
+    assert_eq!(
+        calls.load(Ordering::Acquire),
+        1,
+        "no automatic or duplicate hook retry"
+    );
+    let second_calls = Arc::new(AtomicUsize::new(0));
+    let counted = second_calls.clone();
+    let second = work_with_hook(&session, move || {
+        counted.fetch_add(1, Ordering::AcqRel);
+    });
+    let receipt = cancel_remote(address, second.id().clone()).unwrap();
+    assert!(receipt.acknowledged);
+    assert_eq!(receipt.physical_completion, JobPhysicalCompletion::Pending);
+    assert_eq!(
+        second_calls.load(Ordering::Acquire),
+        1,
+        "same listener handles independent cancellation after unwind"
+    );
+    first
+        .finish::<()>(Err(SessionError::Cancelled), Vec::new(), None)
+        .unwrap_err();
+    second
+        .finish::<()>(Err(SessionError::Cancelled), Vec::new(), None)
+        .unwrap_err();
+}
+
+#[test]
+fn throwing_hook_is_not_retried_and_later_independent_request_still_works() {
+    let root = tempfile::tempdir().unwrap();
+    let mut session = Session::new("Throwing hook owner");
+    session.set_job_journal_directory(Some(root.path().into()));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = calls.clone();
+    let first = work_with_hook(&session, move || {
+        counted.fetch_add(1, Ordering::AcqRel);
+        panic!("deliberate cancel-hook failure");
+    });
+    let address = address(root.path(), session.document_id());
+    let error = cancel_remote(address.clone(), first.id().clone())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("acknowledgement is unknown") && error.contains("owner_memory_snapshot")
+    );
+    assert!(error.contains("pending") && !error.contains("\"acknowledged\""));
+    assert_eq!(calls.load(Ordering::Acquire), 1);
+    assert!(
+        cancel_remote(address.clone(), first.id().clone())
+            .unwrap()
+            .acknowledged
+    );
+    assert_eq!(
+        calls.load(Ordering::Acquire),
+        1,
+        "a possibly executed hook cannot be automatically retried"
+    );
+    let second_calls = Arc::new(AtomicUsize::new(0));
+    let counted = second_calls.clone();
+    let second = work_with_hook(&session, move || {
+        counted.fetch_add(1, Ordering::AcqRel);
+    });
+    assert!(
+        cancel_remote(address, second.id().clone())
+            .unwrap()
+            .acknowledged
+    );
+    assert_eq!(second_calls.load(Ordering::Acquire), 1);
+    assert_eq!(
+        session
+            .jobs()
+            .retirement_snapshot()
+            .physical_live_job_ids
+            .len(),
+        2,
+        "callback unwind cannot fabricate physical teardown"
+    );
+    first
+        .finish::<()>(Err(SessionError::Cancelled), Vec::new(), None)
+        .unwrap_err();
+    second
+        .finish::<()>(Err(SessionError::Cancelled), Vec::new(), None)
+        .unwrap_err();
+}
+
 #[test]
 fn explicit_host_cancel_keeps_model_refusal_and_physical_receipt_distinct() {
     let root = tempfile::tempdir().unwrap();

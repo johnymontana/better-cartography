@@ -78,6 +78,44 @@ pub struct JobCancellationReceipt {
     pub physical_completion: JobPhysicalCompletion,
 }
 
+/// A callback unwind cannot promise acknowledgement. These are only facts
+/// captured under the exact owner's lock when cancellation was requested.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JobCancellationObservation {
+    provenance: ObservationProvenance,
+    sequence: u64,
+    job_id: JobId,
+    target: Option<JobCancelTarget>,
+    state: JobState,
+    physical_completion: JobPhysicalCompletion,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ObservationProvenance {
+    OwnerMemorySnapshot,
+}
+
+impl From<(JobCancellationReceipt, u64)> for JobCancellationObservation {
+    fn from((receipt, sequence): (JobCancellationReceipt, u64)) -> Self {
+        Self {
+            provenance: ObservationProvenance::OwnerMemorySnapshot,
+            sequence,
+            job_id: receipt.job_id,
+            target: receipt.target,
+            state: receipt.state,
+            physical_completion: receipt.physical_completion,
+        }
+    }
+}
+
+pub(crate) struct ExactCancellation {
+    pub(crate) receipt: JobCancellationReceipt,
+    pub(crate) sequence: u64,
+    pub(crate) callback_panicked: bool,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -118,6 +156,9 @@ enum ResponseOutcome {
     },
     Refused {
         reason: Refusal,
+    },
+    AcknowledgementUnknown {
+        observed: Option<JobCancellationObservation>,
     },
 }
 
@@ -231,44 +272,18 @@ impl Endpoint {
                         break;
                     };
                     let _retained = endpoint;
-                    if authenticate(&stream).is_err() {
-                        continue;
+                    // No request can unwind the sole listener. If authentication,
+                    // parsing or response delivery unexpectedly panics, closing
+                    // this connection leaves acknowledgement unknown to its client.
+                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        serve_connection(&mut stream, &owner)
+                    }))
+                    .is_err()
+                    {
+                        tracing::warn!(
+                            "local job cancellation request panicked; acknowledgement is unknown"
+                        );
                     }
-                    if configure_stream(&stream).is_err() {
-                        continue;
-                    }
-                    let deadline = Instant::now() + DEADLINE;
-                    let Ok(request) = read_frame::<Request>(&mut stream, deadline) else {
-                        continue;
-                    };
-                    let outcome = if request.protocol != PROTOCOL {
-                        ResponseOutcome::Refused {
-                            reason: Refusal::Protocol,
-                        }
-                    } else if let Some(owner) = owner.upgrade() {
-                        match request.action {
-                            Action::InspectTarget { address, job_id } => owner
-                                .inspect_cancel_target(&address, job_id.as_str())
-                                .map(|target| ResponseOutcome::Target { target })
-                                .unwrap_or_else(|reason| ResponseOutcome::Refused { reason }),
-                            Action::Cancel { target } => owner
-                                .cancel_exact(&target)
-                                .map(|receipt| ResponseOutcome::Receipt { target, receipt })
-                                .unwrap_or_else(|reason| ResponseOutcome::Refused { reason }),
-                        }
-                    } else {
-                        ResponseOutcome::Refused {
-                            reason: Refusal::MissingOwner,
-                        }
-                    };
-                    let response = Response {
-                        protocol: PROTOCOL,
-                        request_id: request.request_id,
-                        outcome,
-                    };
-                    // If the acknowledgement cannot be delivered, the client
-                    // reports unknown acknowledgement, never a guessed refusal.
-                    let _ = write_frame(&mut stream, &response, deadline);
                 }
             })?;
         Ok(endpoint)
@@ -277,6 +292,57 @@ impl Endpoint {
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
+}
+
+fn serve_connection(stream: &mut UnixStream, owner: &Weak<Shared>) -> io::Result<()> {
+    authenticate(stream)?;
+    configure_stream(stream)?;
+    let deadline = Instant::now() + DEADLINE;
+    let request: Request = read_frame(stream, deadline)?;
+    let request_id = request.request_id;
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if request.protocol != PROTOCOL {
+            ResponseOutcome::Refused {
+                reason: Refusal::Protocol,
+            }
+        } else if let Some(owner) = owner.upgrade() {
+            match request.action {
+                Action::InspectTarget { address, job_id } => owner
+                    .inspect_cancel_target(&address, job_id.as_str())
+                    .map(|target| ResponseOutcome::Target { target })
+                    .unwrap_or_else(|reason| ResponseOutcome::Refused { reason }),
+                Action::Cancel { target } => owner
+                    .cancel_exact(&target)
+                    .map(|result| {
+                        if result.callback_panicked {
+                            ResponseOutcome::AcknowledgementUnknown {
+                                observed: Some((result.receipt, result.sequence).into()),
+                            }
+                        } else {
+                            ResponseOutcome::Receipt {
+                                target,
+                                receipt: result.receipt,
+                            }
+                        }
+                    })
+                    .unwrap_or_else(|reason| ResponseOutcome::Refused { reason }),
+            }
+        } else {
+            ResponseOutcome::Refused {
+                reason: Refusal::MissingOwner,
+            }
+        }
+    }))
+    .unwrap_or(ResponseOutcome::AcknowledgementUnknown { observed: None });
+    write_frame(
+        stream,
+        &Response {
+            protocol: PROTOCOL,
+            request_id,
+            outcome,
+        },
+        deadline,
+    )
 }
 
 impl Drop for Endpoint {
@@ -612,6 +678,16 @@ fn transport_error(error: io::Error) -> SessionError {
     ))
 }
 
+fn unknown_acknowledgement(observed: Option<JobCancellationObservation>) -> SessionError {
+    let observation = observed.and_then(|value| serde_json::to_string(&value).ok());
+    let detail = observation.map_or(String::new(), |value| {
+        format!("; proven owner-memory snapshot (not journal durability): {value}")
+    });
+    SessionError::Other(format!(
+        "cancellation acknowledgement is unknown after owner callback failure{detail}; inspect the original job; no hook or effect was automatically retried"
+    ))
+}
+
 pub(crate) fn cancel_remote(
     address: JobCancelAddress,
     job_id: JobId,
@@ -636,6 +712,9 @@ pub(crate) fn cancel_remote(
             return Err(SessionError::Other(format!(
                 "cancellation owner refused target: {reason:?}"
             )));
+        }
+        ResponseOutcome::AcknowledgementUnknown { .. } => {
+            return Err(unknown_acknowledgement(None));
         }
         _ => {
             return Err(SessionError::Other(
@@ -671,6 +750,12 @@ pub(crate) fn cancel_remote(
         ResponseOutcome::Refused { reason } => Err(SessionError::Other(format!(
             "cancellation owner refused exact target: {reason:?}"
         ))),
+        ResponseOutcome::AcknowledgementUnknown { observed } => {
+            let observed = observed.filter(|observed| {
+                observed.job_id == target.job_id && observed.target.as_ref() == Some(&target)
+            });
+            Err(unknown_acknowledgement(observed))
+        }
         _ => Err(SessionError::Other(
             "mismatched cancellation receipt; acknowledgement is unknown".into(),
         )),

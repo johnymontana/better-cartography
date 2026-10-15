@@ -1059,8 +1059,8 @@ impl Shared {
     pub(crate) fn cancel_exact(
         &self,
         target: &crate::job_cancel::JobCancelTarget,
-    ) -> Result<crate::job_cancel::JobCancellationReceipt, crate::job_cancel::Refusal> {
-        let (receipt, hook) = {
+    ) -> Result<crate::job_cancel::ExactCancellation, crate::job_cancel::Refusal> {
+        let (receipt, hook, sequence) = {
             let mut table = self.lock();
             let entry = table
                 .jobs
@@ -1084,20 +1084,35 @@ impl Shared {
                 acknowledged,
                 table.physical_live.contains_key(&target.job_id),
             );
-            (receipt, hook)
+            (receipt, hook, table.sequence)
         };
         self.changed.notify_all();
-        self.deliver();
-        if let Some(hook) = hook {
-            hook();
-        }
-        Ok(receipt)
+        // A faulty observer cannot skip the actual cancellation hook. Contained
+        // delivery still drains later journal events; ordinary delivery retains
+        // its existing unwind behavior outside this external request boundary.
+        let observer_panicked =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.deliver_in(true)))
+                .unwrap_or(true);
+        let hook_panicked = hook.is_some_and(|hook| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hook())).is_err()
+        });
+        Ok(crate::job_cancel::ExactCancellation {
+            receipt,
+            sequence,
+            callback_panicked: observer_panicked || hook_panicked,
+        })
     }
 
     /// Deliver queued events in sequence order, unless another thread is
     /// delivering: that one delivers these too. No lock is held while an
     /// observer runs.
     fn deliver(&self) {
+        self.deliver_in(false);
+    }
+
+    /// Returns whether any observer unwound when this exact-owner boundary
+    /// contains callbacks. In-memory delivery does not prove journal durability.
+    fn deliver_in(&self, contain_panics: bool) -> bool {
         /// Lets another call deliver if an observer panics.
         struct Unwinding<'a>(&'a Shared);
         impl Drop for Unwinding<'_> {
@@ -1110,11 +1125,12 @@ impl Shared {
         {
             let mut table = self.lock();
             if table.delivering || table.outbox.is_empty() {
-                return;
+                return false;
             }
             table.delivering = true;
         }
         let _unwinding = Unwinding(self);
+        let mut panicked = false;
         loop {
             let next = {
                 let mut table = self.lock();
@@ -1122,11 +1138,18 @@ impl Shared {
                     Some(next) => next,
                     None => {
                         table.delivering = false;
-                        return;
+                        return panicked;
                     }
                 }
             };
-            next.0.job_event(&next.1);
+            if contain_panics {
+                panicked |= std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    next.0.job_event(&next.1)
+                }))
+                .is_err();
+            } else {
+                next.0.job_event(&next.1);
+            }
         }
     }
 }
@@ -2170,8 +2193,8 @@ impl JobRegistry {
     /// Append every later event to `journal` too, for other processes
     /// (#538); `None` stops it. A closed registry keeps none.
     ///
-    /// Replacing the journal (Save As, adopt, another project: a new
-    /// document id) while exports or imports are live retires the old one
+    /// Replacing the journal (Save As, adopt, another project or same-UUID
+    /// JSON replacement: a new document identity/incarnation) while exports or imports are live retires the old one
     /// for exactly those jobs (#563): their later events, the terminal one
     /// included, are still written to the file they started in, which stays
     /// locked until the last of them is written, so other processes keep

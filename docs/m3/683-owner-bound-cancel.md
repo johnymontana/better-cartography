@@ -56,6 +56,13 @@ cleanup must not unlink a replacement directory/socket: cleanup owns the fresh
 directory and checks pinned identities, without following journal-supplied
 paths. A dead owner remains an unknown effect where the existing journal says so.
 
+In-place JSON replacement/revert also checks the actual document-control epoch
+before reusing a journal. Equal document UUID and root are insufficient: the
+same registry can survive `load_project_json` while its session incarnation
+changes. New jobs receive a fresh journal/nonce bound to the new epoch. Original
+live jobs remain routed to their original journal and their physical leases
+retain that writer lock/endpoint until actual settlement.
+
 ## Bounds and failure semantics
 
 - At most 4 KiB per strict JSON request/reply, one newline-terminated message per
@@ -74,6 +81,16 @@ paths. A dead owner remains an unknown effect where the existing journal says so
   acknowledgement does not claim staged output cleanup or physical teardown.
 - A timeout/disconnect after issuance reports an unknown acknowledgement. It never
   starts/retries the effect, rewrites the journal, or fabricates a terminal event.
+- A request cannot unwind the single listener. Exact-owner cancellation contains
+  each observer callback while draining later events, then independently calls
+  the cancel hook once. Observer failure cannot skip the hook. A throwing hook
+  is never automatically retried. Ordinary in-process observer delivery keeps
+  its previous unwind behavior outside this transport boundary.
+- Callback unwind produces `acknowledgement_unknown`, not a confirmed receipt or
+  refused mutation. Any included target/state/physical observation is labelled
+  `owner_memory_snapshot` with its captured registry sequence, and omits an
+  acknowledged boolean. It does not prove journal persistence or fsync durability.
+  An unexpected handler unwind without proven facts carries no observation.
 - Non-journaled canvas terrain renders retain the existing controller path.
 - `/tmp/carto-job-<random>/cancel.sock` stays short enough for macOS Unix sockets;
   the owned directory is 0700 and socket 0600. No long `TMPDIR` or shared fixed
@@ -116,6 +133,26 @@ with actual retained file lock and issued callback, malformed/oversized/truncate
 wire data, protocol mismatch, real current-account peer credentials, CLOEXEC/
 SIGPIPE handling, and symlink/replacement cleanup. A same-UID socket test does
 not establish an actual different-UID denial result; that check is unperformed.
+
+## Independent source review corrections — still unrun
+
+Review of source checkpoint `9ae92ced` found two P2 defects. Root approved these
+bounded source repairs; rereview and all runtime checks remain pending:
+
+- Journal reuse checked only root/document identity despite same-UUID JSON reload
+  rotating `agent_epoch`. It now checks the captured actual lifecycle epoch too.
+  A unit-source regression and a separate-process production-export regression
+  call actual `load_project_json` without replacing the registry. They keep an
+  original export physically held, verify old/new journal nonce/incarnation
+  separation, reject stale targets for the new job, cancel the original through
+  its original address, and check actual old-writer `flock` release only after
+  physical cleanup while the new worker remains live.
+- An observer/hook panic could unwind the sole listener, and observer panic after
+  `cancelling` could skip the hook. Requests now contain unwinds; observer and
+  hook delivery are independently protected for exact-owner cancellation. Source
+  regressions verify real hook counts, unknown acknowledgement with memory-only
+  provenance, no hook retry or invented physical completion, journal readback
+  after observer failure, and later independent cancellation on the same endpoint.
 
 ## Capability and native handoff
 

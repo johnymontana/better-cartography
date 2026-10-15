@@ -24,9 +24,14 @@ struct Work {
     worker: Option<std::thread::JoinHandle<()>>,
     jobs: Arc<crate::JobRegistry>,
     address: JobCancelAddress,
+    id: JobId,
 }
 
 fn start(session: &Session, root: &Path, output: &Path) -> Work {
+    start_with_id(session, root, output, JobId::from_raw(COLLISION))
+}
+
+fn start_with_id(session: &Session, root: &Path, output: &Path, id: JobId) -> Work {
     let options = RasterExportOptions {
         format: RasterFormat::Png,
         size: ExportSize::Pixels {
@@ -37,7 +42,7 @@ fn start(session: &Session, root: &Path, output: &Path) -> Work {
         ..Default::default()
     };
     let job = session.prepare_raster_export(&options).unwrap();
-    let work = crate::jobs::with_test_job_id(JobId::from_raw(COLLISION), || {
+    let work = crate::jobs::with_test_job_id(id.clone(), || {
         match session
             .register_job(JobSpec::export_to(
                 "export.raster.run",
@@ -50,7 +55,7 @@ fn start(session: &Session, root: &Path, output: &Path) -> Work {
             JobTicket::Existing(_) => panic!("new unkeyed export"),
         }
     });
-    assert_eq!(work.id().as_str(), COLLISION);
+    assert_eq!(work.id(), &id);
     let jobs = session.jobs();
     let output = output.to_path_buf();
     let (at_strip, reached) = mpsc::channel();
@@ -70,6 +75,7 @@ fn start(session: &Session, root: &Path, output: &Path) -> Work {
     // Same-PID journals deliberately coexist. Resolve the address whose target
     // registry is the one the actual handle registered in, not a PID guess.
     let registry = jobs.admission_snapshot().registry_id;
+    let incarnation = session.agent_document_control().incarnation_id();
     let address = std::fs::read_dir(root.join("Jobs").join(session.document_id().to_string()))
         .unwrap()
         .filter_map(|entry| {
@@ -85,7 +91,7 @@ fn start(session: &Session, root: &Path, output: &Path) -> Work {
                 .ok()?
                 .cancel
         })
-        .find(|address| address.registry_id == registry)
+        .find(|address| address.registry_id == registry && address.incarnation_id == incarnation)
         .unwrap();
     Work {
         release: Some(release),
@@ -93,6 +99,7 @@ fn start(session: &Session, root: &Path, output: &Path) -> Work {
         worker: Some(worker),
         jobs,
         address,
+        id,
     }
 }
 
@@ -101,7 +108,7 @@ impl Work {
         self.release.take().unwrap().send(()).unwrap();
         let success = self.finished.recv_timeout(WAIT).unwrap();
         self.worker.take().unwrap().join().unwrap();
-        json!({"success":success,"record":self.jobs.record(COLLISION),
+        json!({"success":success,"record":self.jobs.record(self.id.as_str()),
             "physical":self.jobs.retirement_snapshot().physical_live_job_ids})
     }
 }
@@ -129,13 +136,15 @@ fn colliding_owner_fixture_process() {
     second.set_job_journal_directory(Some(root.join("Jobs")));
     let mut first_work = start(&first, &root, &root.join("first.png"));
     let mut second_work = start(&second, &root, &root.join("second.png"));
+    let mut reloaded_work = None::<Work>;
     emit(
         json!({"event":"ready","pid":std::process::id(),"first":first_work.address,"second":second_work.address}),
     );
     for command in std::io::stdin().lock().lines() {
         match command.unwrap().as_str() {
             "snapshot" => emit(
-                json!({"event":"snapshot","first":first_work.jobs.record(COLLISION),"second":second_work.jobs.record(COLLISION)}),
+                json!({"event":"snapshot","first":first_work.jobs.record(COLLISION),"second":second_work.jobs.record(COLLISION),
+                    "reloaded":reloaded_work.as_ref().and_then(|work| work.jobs.record(work.id.as_str()))}),
             ),
             "finish_first" => emit(json!({"event":"first_settled","actual":first_work.finish()})),
             "replace_first" => {
@@ -147,6 +156,23 @@ fn colliding_owner_fixture_process() {
                 first_work = start(&first, &root, &root.join("replacement.png"));
                 emit(json!({"event":"replaced","first":first_work.address}));
             }
+            "reload_first" => {
+                // Actual in-place same-UUID JSON replacement keeps the registry
+                // and the original worker, but rotates its document epoch.
+                let project = first.project_json().unwrap();
+                first.load_project_json(&project).unwrap();
+                let work = start_with_id(
+                    &first,
+                    &root,
+                    &root.join("reloaded.png"),
+                    JobId::from_raw("00000000-0000-4000-8000-000000000684"),
+                );
+                emit(json!({"event":"reloaded","address":work.address,"id":work.id}));
+                reloaded_work = Some(work);
+            }
+            "finish_reloaded" => emit(
+                json!({"event":"reloaded_settled","actual":reloaded_work.as_mut().unwrap().finish()}),
+            ),
             "finish_second" => {
                 emit(json!({"event":"second_settled","actual":second_work.finish()}))
             }
@@ -188,10 +214,8 @@ impl Drop for Owner {
     }
 }
 
-#[test]
-fn actual_process_collision_and_same_uuid_replacement_refuse_old_targets() {
-    let root = tempfile::tempdir().unwrap();
-    let source = root.path().join("square.geojson");
+fn spawn_owner(root: &Path) -> (Session, Owner, Value) {
+    let source = root.join("square.geojson");
     std::fs::write(
         &source,
         r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
@@ -200,10 +224,8 @@ fn actual_process_collision_and_same_uuid_replacement_refuse_old_targets() {
     .unwrap();
     let mut reader = Session::new("Process collision fixture");
     reader.import_vector(&source, None).unwrap();
-    reader
-        .save_package(&root.path().join("Original.bcarto"))
-        .unwrap();
-    reader.set_job_journal_directory(Some(root.path().join("Jobs")));
+    reader.save_package(&root.join("Original.bcarto")).unwrap();
+    reader.set_job_journal_directory(Some(root.join("Jobs")));
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -211,7 +233,7 @@ fn actual_process_collision_and_same_uuid_replacement_refuse_old_targets() {
             "--nocapture",
             "--test-threads=1",
         ])
-        .env(ENV, root.path())
+        .env(ENV, root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -229,7 +251,7 @@ fn actual_process_collision_and_same_uuid_replacement_refuse_old_targets() {
             }
         }
     });
-    let mut owner = Owner {
+    let owner = Owner {
         child,
         input,
         events,
@@ -237,6 +259,13 @@ fn actual_process_collision_and_same_uuid_replacement_refuse_old_targets() {
     };
     let ready = owner.event("ready");
     assert_ne!(ready["pid"].as_u64().unwrap(), std::process::id() as u64);
+    (reader, owner, ready)
+}
+
+#[test]
+fn actual_process_collision_and_same_uuid_replacement_refuse_old_targets() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut reader, mut owner, ready) = spawn_owner(root.path());
     let first: JobCancelAddress = serde_json::from_value(ready["first"].clone()).unwrap();
     let second: JobCancelAddress = serde_json::from_value(ready["second"].clone()).unwrap();
     assert_ne!(first.registry_id, second.registry_id);
@@ -322,6 +351,91 @@ fn actual_process_collision_and_same_uuid_replacement_refuse_old_targets() {
             .starts_with(b"\x89PNG")
     );
     assert!(!root.path().join("replacement.png").exists());
+}
+
+#[test]
+fn actual_process_same_uuid_json_reload_preserves_old_worker_and_rotates_new_job_identity() {
+    let root = tempfile::tempdir().unwrap();
+    let (_reader, mut owner, ready) = spawn_owner(root.path());
+    let original: JobCancelAddress = serde_json::from_value(ready["first"].clone()).unwrap();
+    let original_id = JobId::from_raw(COLLISION);
+    let old_file = std::fs::read_dir(
+        root.path()
+            .join("Jobs")
+            .join(original.document_id.to_string()),
+    )
+    .unwrap()
+    .filter_map(|entry| {
+        let path = entry.ok()?.path();
+        let text = std::fs::read_to_string(&path).ok()?;
+        let header: JournalHeader = serde_json::from_str(text.lines().next()?).ok()?;
+        (header.cancel?.owner_nonce == original.owner_nonce).then_some(path)
+    })
+    .next()
+    .unwrap();
+    let old_file = std::fs::File::open(old_file).unwrap();
+    let reloaded = owner.command("reload_first", "reloaded");
+    let new_address: JobCancelAddress =
+        serde_json::from_value(reloaded["address"].clone()).unwrap();
+    let new_id: JobId = serde_json::from_value(reloaded["id"].clone()).unwrap();
+    assert_eq!(original.document_id, new_address.document_id);
+    assert_eq!(
+        original.registry_id, new_address.registry_id,
+        "actual JSON reload keeps the registry"
+    );
+    assert_eq!(
+        original.endpoint, new_address.endpoint,
+        "the registry keeps one listener"
+    );
+    assert_ne!(original.incarnation_id, new_address.incarnation_id);
+    assert_ne!(original.owner_nonce, new_address.owner_nonce);
+    let actual_target = target(&new_address, &new_id);
+    assert_eq!(actual_target.incarnation_id, new_address.incarnation_id);
+    refused(
+        exchange(
+            &original,
+            Action::InspectTarget {
+                address: original.clone(),
+                job_id: new_id.clone(),
+            },
+        )
+        .unwrap(),
+    );
+    let mut stale = actual_target;
+    stale.incarnation_id = original.incarnation_id;
+    stale.owner_nonce = original.owner_nonce;
+    refused(exchange(&new_address, Action::Cancel { target: stale }).unwrap());
+    let running = owner.command("snapshot", "snapshot");
+    assert_eq!(running["first"]["state"], "running");
+    assert_eq!(running["reloaded"]["state"], "running");
+    // SAFETY: this actual separate-process reader owns fd. The original writer
+    // remains locked while its original export callback is physically held.
+    assert_ne!(
+        unsafe { libc::flock(old_file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) },
+        0
+    );
+    assert!(cancel_remote(original, original_id).unwrap().acknowledged);
+    assert_eq!(
+        owner.command("finish_first", "first_settled")["actual"]["success"],
+        false
+    );
+    // SAFETY: the original actual worker is settled. The new worker remains
+    // live but must not keep or receive the old journal's writer lock.
+    assert_eq!(
+        unsafe { libc::flock(old_file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) },
+        0
+    );
+    assert!(cancel_remote(new_address, new_id).unwrap().acknowledged);
+    assert_eq!(
+        owner.command("finish_reloaded", "reloaded_settled")["actual"]["success"],
+        false
+    );
+    assert_eq!(
+        owner.command("finish_second", "second_settled")["actual"]["success"],
+        true
+    );
+    assert!(!root.path().join("first.png").exists());
+    assert!(!root.path().join("reloaded.png").exists());
 }
 
 #[test]

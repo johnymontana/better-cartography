@@ -11095,21 +11095,19 @@ impl Session {
         self.sync_job_journal();
     }
 
-    /// Point the registry at the journal of the current document id, keeping
-    /// the one it has when that is already it.
+    /// Point the registry at the journal of the current document incarnation,
+    /// keeping it only while root, UUID and actual lifecycle epoch still match.
     fn sync_job_journal(&self) {
         let document = self.project.document_id;
-        let journal = self
-            .job_journal_root
-            .as_deref()
-            .map(|root| match self.jobs.journal() {
-                Some(current) if current.is_at(root, document) => current,
+        let journal = self.job_journal_root.as_deref().map(|root| {
+            let lifecycle = self.agent_document_control();
+            let journal = match self.jobs.journal() {
+                Some(current) if current.is_at(root, document, &lifecycle) => current,
                 _ => JobJournal::open(root, document),
-            });
-        if let Some(journal) = &journal {
-            self.jobs
-                .bind_cancel_journal(journal, self.agent_document_control());
-        }
+            };
+            self.jobs.bind_cancel_journal(&journal, lifecycle);
+            journal
+        });
         self.jobs.set_journal(journal);
     }
 }
