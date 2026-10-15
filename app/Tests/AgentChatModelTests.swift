@@ -13,9 +13,10 @@ private final class ChatPresentationBackend: AgentChatBackend {
     var nativePreparationInFlight = false
     var holdHistory = false
     var heldHistory: [CheckedContinuation<AgentChatHistory, any Error>] = []
+    var immediateHistory = AgentChatHistory()
     func history(conversationID: UUID?) async throws -> AgentChatHistory {
         if holdHistory { return try await withCheckedThrowingContinuation { heldHistory.append($0) } }
-        return AgentChatHistory()
+        return immediateHistory
     }
     func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) { throw AgentRunnerError.noRun }
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool { nativePending }
@@ -24,6 +25,35 @@ private final class ChatPresentationBackend: AgentChatBackend {
 
 @MainActor
 struct AgentChatModelTests {
+    @Test func heldHistorySelectionCannotResumeThePreviousConversation() async throws {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend)
+        let root = FileManager.default.temporaryDirectory.appending(path: "Resume45-\(UUID())", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = ConversationService(rootDirectory: root)
+        let (store, _) = try service.store(for: backend.documentID, parentDocumentID: nil,
+                                          currentRevision: 0, jobs: NoJobOutcomes(), packagePath: nil)
+        let conversation = try store.createConversation(title: "Previous conversation")
+        let run = try store.beginRun(conversationID: conversation,
+            model: .init(reference: .init(kind: .system, repo: "apple.system.default"), runtime: "fixture"), goal: "Previous goal", baseRevision: 0)
+        try store.endRun(run, state: .interrupted, finalRevision: nil, transcript: nil)
+        let interrupted = try #require(store.runs(conversationID: conversation).first)
+        backend.immediateHistory = AgentChatHistory(selected: conversation, runs: [interrupted])
+        model.reload()
+        for _ in 0..<1_000 where model.loadingHistory { await Task.yield() }
+        #expect(model.canResume && model.recoveryRuns.count == 1)
+        backend.holdHistory = true
+        model.reload(conversationID: UUID())
+        for _ in 0..<1_000 where backend.heldHistory.isEmpty { await Task.yield() }
+        let pending = try #require(backend.heldHistory.first)
+        #expect(model.loadingHistory && !model.canResume)
+        model.resume(interrupted)
+        #expect(!model.busy && model.rows.isEmpty)
+        pending.resume(returning: AgentChatHistory(selected: UUID()))
+        for _ in 0..<1_000 where model.loadingHistory { await Task.yield() }
+        #expect(model.recoveryRuns.isEmpty)
+        model.invalidate(closing: true)
+        #expect(!model.canResume)
+    }
     @Test func lateHistoryReadCannotRetargetANewChat() async throws {
         let backend = ChatPresentationBackend(); backend.holdHistory = true
         let model = AgentChatModel(backend: backend); let previous = UUID()

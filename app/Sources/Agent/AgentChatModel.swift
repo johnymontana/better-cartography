@@ -92,6 +92,7 @@ final class AgentChatModel {
     }
     var canSend: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var canStop: Bool { busy && !stopping }
+    var canResume: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight }
     var canContinueNative: Bool { nativeInput != nil && stage == .waitingForInput && !stopping }
     var canSteer: Bool { busy && runReadyForCorrections && runner != nil && !stopping && !transitioning && !backend.nativePreparationInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -132,7 +133,7 @@ final class AgentChatModel {
     }
 
     func resume(_ run: RunRecord) {
-        guard !busy, !backend.nativePreparationInFlight, recoveryRuns.contains(where: { $0.id == run.id }) else { return }
+        guard canResume, recoveryRuns.contains(where: { $0.id == run.id }) else { return }
         beginAction(goal: run.goal ?? "Resume interrupted run", recovery: run.id)
     }
 

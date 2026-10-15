@@ -68,7 +68,7 @@ struct AgentChatPanel: View {
                 VStack(alignment: .leading) {
                     Text("Interrupted runs do not restart automatically. Inspect History and the map before resuming.").font(.caption)
                     ForEach(model.recoveryRuns, id: \.id) { run in
-                        Button("Resume “\(run.goal ?? "Interrupted run")”") { model.resume(run) }
+                        Button("Resume “\(run.goal ?? "Interrupted run")”") { model.resume(run) }.disabled(!model.canResume)
                     }
                 }
             }
