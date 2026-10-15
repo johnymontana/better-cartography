@@ -53,7 +53,7 @@ Start with the [cross-workflow consistency and gap review](reviews/698-cross-wor
 | geoprocessing | [Review](https://github.com/johnymontana/better-cartography/blob/c5e3f092f1c72daaa24f1dca0170f45317bdbf07/docs/design/reviews/702-geoprocessing-review.md) | [Download HTML](https://github.com/johnymontana/better-cartography/blob/c5e3f092f1c72daaa24f1dca0170f45317bdbf07/design/geoprocessing-v0.1/prototype.html) | [#710](https://github.com/johnymontana/better-cartography/pull/710) |
 | vector | [Review](https://github.com/johnymontana/better-cartography/blob/192d3cace0a9149db01ad98629a2d405366186ce/docs/design/reviews/703-vector-editing-review.md) | [Download HTML](https://github.com/johnymontana/better-cartography/blob/192d3cace0a9149db01ad98629a2d405366186ce/design/vector-v0.1/prototype.html) | [#711](https://github.com/johnymontana/better-cartography/pull/711) |
 
-GitHub displays HTML source: download the file to run it locally. The registry uses commit-pinned links because the package PRs are independently reviewable and not yet merged. Their files are not assumed to exist on this foundation branch. The highest-priority next design step is one integrated document journey across acquisition, derived processing and representation editing, followed by native focus/Undo/accessibility validation. Existing engineering sequence and approval gates remain unchanged.
+GitHub displays HTML source: download the file to run it locally. The registry uses commit-pinned links because the package PRs are independently reviewable and not yet merged. Their files are not assumed to exist on this foundation branch. The integrated journey is now available below. The next implementation handoff is the bounded native shell review and its two issues; native focus/Undo/accessibility validation remains required. Existing engineering sequence and approval gates remain unchanged.
 
 
 
@@ -61,5 +61,9 @@ GitHub displays HTML source: download the file to run it locally. The registry u
 
 The [integrated document review](reviews/698-integrated-review.md) connects acquisition → derived analysis → representation editing → source refresh in [one interactive fixture](../../design/integrated-v0.1/prototype.html). It uses a shared per-document history, retained source versions and explicit lineage. See the [walkthrough](../../design/integrated-v0.1/README.md) and [scenario board](../../design/integrated-v0.1/scenarios.png).
 
-This demonstrates the handoffs and recovery rules with fictional data, including an in-memory save/reopen simulation. It does not qualify native behavior or replace the detailed package contracts. The next handoff is a bounded native shell/input feasibility review; existing milestone sequencing remains unchanged.
+This demonstrates the handoffs and recovery rules with fictional data, including an in-memory save/reopen simulation. It does not qualify native behavior or replace the detailed package contracts. The native shell/input readiness review is now available below; existing milestone sequencing remains unchanged.
 
+
+## Native implementation readiness
+
+The [source-based native readiness review](reviews/698-native-readiness.md) compares the design with main `b8010812e2c3680884c518378902b9b0b9d91082`. It narrows the first implementation to [#726](https://github.com/johnymontana/better-cartography/issues/726) (shared Inspector/Assistant shell) followed by [#727](https://github.com/johnymontana/better-cartography/issues/727) (persistent Assistant activity/Stop). Both remain outside milestone assignments; the approved execution sequence is unchanged. #507 retains keyboard/accessibility ownership, #508 proposals/constraints and #691 full-agent qualification. No native execution or app implementation is claimed by this review.
