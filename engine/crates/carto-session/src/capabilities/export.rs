@@ -117,6 +117,7 @@ const RASTER: Capability = Capability {
         "output_terrain_settings_match_final_export_artifacts_and_georeferencing",
         "output_stop_at_capture_prepare_and_before_publication_preserves_old_files",
         "output_actual_strip_progress_stop_settles_once_and_retry_never_writes",
+        "output_legacy_writers_refuse_actual_amplified_scene_before_publication",
         "raster_export_through_the_engine",
         "impossible_raster_exports_are_refused",
         "rasters_render_and_nodata_is_transparent",
@@ -259,6 +260,7 @@ const SVG: Capability = Capability {
     tests: &[
         "output_adapter_parameters_match_established_writers",
         "output_terrain_settings_match_final_export_artifacts_and_georeferencing",
+        "output_legacy_svg_refuses_xml_amplification_through_the_existing_writer",
     ],
     bindings: Bindings {
         session: &[
@@ -360,7 +362,11 @@ pub(super) const ROWS: &[Capability] = &[
             Prerequisite::FileWrite,
             Prerequisite::Network,
         ],
-        tests: &["output_remote_requires_distinct_approval_and_uses_shared_path"],
+        tests: &[
+            "output_remote_requires_distinct_approval_and_uses_shared_path",
+            "output_vector_tiles_require_network_authority_and_preserve_cached_compatibility",
+            "output_stop_during_tile_cache_preparation_retains_owner_and_starts_no_later_fetch",
+        ],
         bindings: Bindings {
             session: &["Session.invoke"],
             ffi: &["Engine.invoke"],
@@ -377,7 +383,10 @@ pub(super) const ROWS: &[Capability] = &[
             Prerequisite::FileWrite,
             Prerequisite::Network,
         ],
-        tests: &["output_remote_requires_distinct_approval_and_uses_shared_path"],
+        tests: &[
+            "output_remote_requires_distinct_approval_and_uses_shared_path",
+            "output_vector_tiles_require_network_authority_and_preserve_cached_compatibility",
+        ],
         bindings: Bindings {
             session: &["Session.invoke"],
             ffi: &["Engine.invoke"],

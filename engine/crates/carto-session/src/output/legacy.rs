@@ -62,16 +62,64 @@ impl Capture {
     }
     pub fn prepare(self) -> Result<Prepared, SessionError> {
         let _lease = self.source.register(self.control.terrain())?;
-        let mut database = self.database.prepare_cancellable(
-            self.control.terrain(),
-            "agent-output-legacy-snapshot-cancel",
-        )?;
-        database.set_export_row_limit(self.control.terrain().clone(), 32 << 20);
+        let admission =
+            std::sync::Arc::new(carto_render::export_admission::ExportSceneAdmission::new(
+                self.control.terrain().clone(),
+                32 << 20,
+            ));
         let layout = ExportLayout::new(
             self.options.size,
             self.options.extent.unwrap_or(self.project.view.extent),
         )?;
-        let kind = match self.options.format {
+        let viewport = match self.options.format {
+            MapExportFormat::Raster {
+                format,
+                bits,
+                background,
+                world_file,
+            } => {
+                crate::raster_export_geometry(
+                    &self.project,
+                    &RasterExportOptions {
+                        format,
+                        bits,
+                        background,
+                        world_file,
+                        size: self.options.size,
+                        extent: self.options.extent,
+                    },
+                )?
+                .viewport
+            }
+            MapExportFormat::Svg(options) => {
+                let (width, height) = self.svg_size.expect("legacy SVG size");
+                carto_render::Viewport::fit(
+                    options
+                        .extent
+                        .or(self.options.extent)
+                        .unwrap_or(self.project.view.extent),
+                    width,
+                    height,
+                )
+            }
+        };
+        let mut source_warnings = Vec::new();
+        let mut database = self.database.prepare_cancellable_with(
+            self.control.terrain(),
+            "agent-output-legacy-snapshot-cancel",
+            |db| {
+                source_warnings = carto_render::scene::prepare_legacy_export_sources(
+                    db,
+                    &self.project,
+                    &viewport,
+                    &admission,
+                )
+                .map_err(|error| carto_data::DataError::Other(error.to_string()))?;
+                Ok(())
+            },
+        )?;
+        database.set_export_row_limit(self.control.terrain().clone(), 32 << 20);
+        let mut kind = match self.options.format {
             MapExportFormat::Raster {
                 format,
                 bits,
@@ -86,8 +134,13 @@ impl Capture {
                     size: self.options.size,
                     extent: self.options.extent,
                 };
-                let mut job =
-                    crate::raster_job(database.database(), &self.project, &options, self.scene)?;
+                let mut job = crate::raster_job_with_admission(
+                    database.database(),
+                    &self.project,
+                    &options,
+                    self.scene,
+                    Some(admission),
+                )?;
                 job.agent = self.agent;
                 Kind::Raster(Box::new(job))
             }
@@ -103,11 +156,12 @@ impl Capture {
                     width,
                     height,
                 );
-                let dl = carto_render::scene::build_scene_with(
+                let dl = carto_render::scene::build_legacy_export_scene(
                     database.database(),
                     &self.project,
                     &viewport,
                     self.scene,
+                    admission,
                 )?;
                 Kind::Svg(Box::new(SvgExportJob {
                     agent: self.agent,
@@ -121,6 +175,15 @@ impl Capture {
                 }))
             }
         };
+        let warnings = match &mut kind {
+            Kind::Raster(job) => &mut job.dl.warnings,
+            Kind::Svg(job) => &mut job.dl.warnings,
+        };
+        for warning in source_warnings {
+            if !warnings.contains(&warning) {
+                warnings.push(warning);
+            }
+        }
         database.validate()?;
         self.control.terrain().check_cancelled()?;
         Ok(Prepared {
@@ -150,10 +213,11 @@ impl Job {
                 (r.err(), p)
             }
             Kind::Svg(j) => {
-                let (r, p) = j.run_staged(
+                let (r, p) = j.run_staged_admitted(
                     path,
                     &mut |_| self.control.terrain().check_cancelled().is_ok(),
                     Some(&handle),
+                    Some(self.control.terrain()),
                 );
                 (r.err(), p)
             }

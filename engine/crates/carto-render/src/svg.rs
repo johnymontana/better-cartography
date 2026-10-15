@@ -170,6 +170,31 @@ pub fn write_svg(
         background,
         opts,
         None,
+        None,
+    )
+}
+
+/// The same in-memory native writer with explicit XML, glyph and image
+/// admission. The caller retains its matching XML grant through publication.
+pub fn write_svg_admitted(
+    dl: &DisplayList,
+    width: u32,
+    height: u32,
+    background: Option<Color>,
+    opts: &SvgOptions,
+    admission: std::sync::Arc<crate::export_admission::ExportSceneAdmission>,
+    control: carto_terrain::TerrainReadControl,
+) -> Result<SvgDocument, RenderError> {
+    if width == 0 || height == 0 {
+        return Err(RenderError::Surface(width, height));
+    }
+    write_svg_inner(
+        dl,
+        [f64::from(width), f64::from(height)],
+        background,
+        opts,
+        None,
+        Some((admission, control)),
     )
 }
 
@@ -198,7 +223,7 @@ pub fn write_svg_stream_header<'a>(
     opts: &'a SvgOptions,
     stream: SvgStream<'a>,
 ) -> Result<String, RenderError> {
-    Ok(write_svg_inner(dl, page, background, opts, Some(stream))?.svg)
+    Ok(write_svg_inner(dl, page, background, opts, Some(stream), None)?.svg)
 }
 
 fn write_svg_inner<'a>(
@@ -207,6 +232,10 @@ fn write_svg_inner<'a>(
     background: Option<Color>,
     opts: &'a SvgOptions,
     stream: Option<SvgStream<'a>>,
+    admitted: Option<(
+        std::sync::Arc<crate::export_admission::ExportSceneAdmission>,
+        carto_terrain::TerrainReadControl,
+    )>,
 ) -> Result<SvgDocument, RenderError> {
     if page.iter().any(|v| !v.is_finite() || *v <= 0.) {
         return Err(RenderError::Build("invalid SVG physical page".into()));
@@ -214,8 +243,14 @@ fn write_svg_inner<'a>(
     if opts.precision > SvgOptions::MAX_PRECISION {
         return Err(RenderError::SvgPrecision(opts.precision));
     }
-    let admission = stream.as_ref().map(|s| s.admission.clone());
-    let control = stream.as_ref().map(|s| s.control.clone());
+    let admission = stream
+        .as_ref()
+        .map(|s| s.admission.clone())
+        .or_else(|| admitted.as_ref().map(|(a, _)| a.clone()));
+    let control = stream
+        .as_ref()
+        .map(|s| s.control.clone())
+        .or_else(|| admitted.as_ref().map(|(_, c)| c.clone()));
     if let Some(a) = &admission {
         admit_id_tree(&dl.root, a)?;
     }

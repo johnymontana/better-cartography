@@ -59,21 +59,42 @@ impl DatabaseReadCapture {
         control: &carto_terrain::TerrainReadControl,
         name: &str,
     ) -> Result<DatabaseReadSnapshot, DataError> {
+        self.prepare_cancellable_with(control, name, |_| Ok(()))
+    }
+
+    /// Prepare authorized derived source caches on this private connection,
+    /// before the immutable read transaction starts. The callback must never
+    /// edit project data. Snapshot validation and rollback remain unchanged.
+    pub fn prepare_cancellable_with(
+        self,
+        control: &carto_terrain::TerrainReadControl,
+        name: &str,
+        prepare: impl FnOnce(&Database) -> Result<(), DataError>,
+    ) -> Result<DatabaseReadSnapshot, DataError> {
         let guard = InterruptGuard::new(
             &self.connection,
             Arc::clone(control.cancellation_token()),
             name,
         )
         .map_err(|error| DataError::Other(format!("could not start {name}: {error}")))?;
-        self.prepare_guarded(Some(guard))
+        self.prepare_guarded_with(Some(guard), prepare)
     }
 
     fn prepare_guarded(
         self,
         cancel: Option<InterruptGuard>,
     ) -> Result<DatabaseReadSnapshot, DataError> {
+        self.prepare_guarded_with(cancel, |_| Ok(()))
+    }
+
+    fn prepare_guarded_with(
+        self,
+        cancel: Option<InterruptGuard>,
+        prepare: impl FnOnce(&Database) -> Result<(), DataError>,
+    ) -> Result<DatabaseReadSnapshot, DataError> {
         let mut database = Database::init(self.connection, self.id)?;
         database.file_owner = self.file_owner;
+        prepare(&database)?;
         database.conn.execute_batch("BEGIN TRANSACTION")?;
         let transaction = transaction(&database)?;
         // Touch the catalog in this transaction before querying either masks or
@@ -138,6 +159,37 @@ impl Drop for DatabaseReadSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn derived_cache_preparation_precedes_the_unchanged_read_transaction_barrier() {
+        let db = Database::open_in_memory().unwrap();
+        let control = carto_terrain::TerrainReadControl::new(8 << 20).unwrap();
+        let snapshot=db.capture_read_snapshot().unwrap().prepare_cancellable_with(&control,"derived-cache-test",|db| {
+            db.execute_batch("CREATE TABLE __carto_test_tile_cache(value INTEGER); INSERT INTO __carto_test_tile_cache VALUES(1)")
+        }).unwrap();
+        db.execute_batch("UPDATE __carto_test_tile_cache SET value=2")
+            .unwrap();
+        let value: i32 = snapshot
+            .database()
+            .conn
+            .query_row("SELECT value FROM __carto_test_tile_cache", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            value, 1,
+            "cache preparation committed before the stable read snapshot began"
+        );
+        snapshot.validate().unwrap();
+        drop(snapshot);
+        let value: i32 = db
+            .conn
+            .query_row("SELECT value FROM __carto_test_tile_cache", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(value, 2, "later live cache changes are retained");
+    }
 
     #[test]
     fn overlays_and_masks_observe_one_generation_across_concurrent_commits() {

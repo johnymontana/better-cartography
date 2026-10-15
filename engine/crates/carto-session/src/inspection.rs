@@ -239,7 +239,7 @@ impl Session {
                     }
                 };
                 PreparedInvocation::Preview(Box::new(PreviewInvocation {
-                    capture,
+                    capture: *capture,
                     target: PreviewTarget {
                         request,
                         row,

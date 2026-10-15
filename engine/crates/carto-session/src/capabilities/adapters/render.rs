@@ -10,7 +10,7 @@ use base64::Engine as _;
 pub(crate) enum RenderInput {
     Immediate(crate::InvokeTransport),
     Capture {
-        capture: crate::map_export::MapExportCapture,
+        capture: Box<crate::map_export::MapExportCapture>,
         gpu: bool,
     },
 }
@@ -63,8 +63,8 @@ fn dimensions(args: &mut Arguments) -> Result<(u32, u32), SessionError> {
 }
 fn extent(args: &mut Arguments, width: u32, height: u32) -> Result<Option<Bbox>, SessionError> {
     let extent: Option<Bbox> = args.opt("extent")?;
-    if let Some(extent) = extent {
-        if !extent.is_valid()
+    if let Some(extent) = extent
+        && (!extent.is_valid()
             || !extent.width().is_finite()
             || !extent.height().is_finite()
             || !crate::fit_extent(extent, width.into(), height.into()).is_valid()
@@ -73,14 +73,13 @@ fn extent(args: &mut Arguments, width: u32, height: u32) -> Result<Option<Bbox>,
                 .is_finite()
             || !crate::fit_extent(extent, width.into(), height.into())
                 .height()
-                .is_finite()
-        {
-            return Err(args.refuse(
-                "extent",
-                "range",
-                "extent must have finite increasing bounds and finite dimensions".into(),
-            ));
-        }
+                .is_finite())
+    {
+        return Err(args.refuse(
+            "extent",
+            "range",
+            "extent must have finite increasing bounds and finite dimensions".into(),
+        ));
     }
     Ok(extent)
 }
@@ -134,7 +133,10 @@ pub(crate) fn prepare_render_input(
     } else {
         capture.with_url_resolver(crate::terrain::local_only_url_resolver())
     };
-    Ok(RenderInput::Capture { capture, gpu })
+    Ok(RenderInput::Capture {
+        capture: Box::new(capture),
+        gpu,
+    })
 }
 fn run_now(s: &mut Session, id: &str, args: &mut Arguments) -> Result<Reply, SessionError> {
     let control = MapExportControl::preview()?;
@@ -162,10 +164,10 @@ fn run_now(s: &mut Session, id: &str, args: &mut Arguments) -> Result<Reply, Ses
         job.render_preview()?
     };
     control.terrain().check_cancelled()?;
-    if let Some(agent) = &agent {
-        if let Err(outcome) = s.check_agent_control(agent, id) {
-            return Ok(Reply::Outcome(outcome));
-        }
+    if let Some(agent) = &agent
+        && let Err(outcome) = s.check_agent_control(agent, id)
+    {
+        return Ok(Reply::Outcome(outcome));
     }
     source.check(s)?;
     let (transport, warnings) = complete_render_output(id, s.revision(), preview)?;

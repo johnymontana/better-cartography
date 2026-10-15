@@ -116,10 +116,10 @@ impl Session {
         prepared: PreparedExtentInvocation,
     ) -> InvokeTransport {
         let target = prepared.target;
-        if let Some(agent) = &target.agent {
-            if let Err(outcome) = self.check_agent_control(agent, target.id) {
-                return outcome.into();
-            }
+        if let Some(agent) = &target.agent
+            && let Err(outcome) = self.check_agent_control(agent, target.id)
+        {
+            return outcome.into();
         }
         if target.control.terrain().check_cancelled().is_err() {
             return Outcome::Cancelled { job_id: None }.into();
@@ -385,8 +385,13 @@ pub(crate) fn network_denial(
                     source: VectorSource::File { path, .. },
                     ..
                 } => remote_text(&path.to_string_lossy()),
-                // Vector tile rendering reads only the imported database cache;
-                // network acquisition is a separate explicitly gated import.
+                LayerKind::Vector {
+                    source: VectorSource::Tiles { url, .. },
+                    ..
+                } => match url {
+                    carto_core::TileUrl::Xyz(_) => true,
+                    carto_core::TileUrl::Pmtiles(path) => remote_text(path),
+                },
                 LayerKind::Vector { .. } => false,
             })
     }
@@ -406,7 +411,7 @@ pub(crate) fn network_denial(
             "export.extent.check"=>"export.extent_remote.check",
             _=>"export.raster_remote.run",
         };
-        Outcome::problem("/operation_id","network_authority_required",format!("These sources need the network-capable {operation} operation: generic GDAL sources may follow external dependencies even when their filenames are local. It requests explicit network authorization and, for output, the exact destination. This local-authority call opened no source."))
+        Outcome::problem("/operation_id","network_authority_required",format!("These sources need the network-capable {operation} operation: remote tile sources may fetch missing tiles, and generic GDAL sources may follow external dependencies even when their filenames are local. It requests explicit network authorization and, for output, the exact destination. This local-authority call opened no source."))
     })
 }
 
@@ -659,6 +664,56 @@ mod tests {
     use crate::capabilities::conformance;
     use crate::{InvokeRequest, JobState, PreparedInvocation};
     #[test]
+    fn output_controlled_registry_cancel_keeps_exact_physical_owner_and_never_writes() {
+        for operation in ["job.registry.cancel", "export.job.cancel"] {
+            let (mut s, dir, _) = conformance::session_with_layer();
+            let path = dir.path().join("retained.png");
+            std::fs::write(&path, b"prior image").unwrap();
+            let before = s.project_json().unwrap();
+            let revision = s.revision();
+            let control = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+            let invocation = prepare(&mut s, &control, &path, "controlled-cancel");
+            let job_id = invocation.target.job_id.clone();
+            let prepared = invocation
+                .prepare()
+                .unwrap_or_else(|value| panic!("{}", value.to_json()));
+            let args = json!({"document_id":s.document_id().to_string(),"registry_id":s.jobs().registry_id(),"job_id":job_id});
+            let mut wrong = args.clone();
+            wrong["registry_id"] = json!(uuid::Uuid::new_v4().to_string());
+            assert!(matches!(
+                s.invoke_agent_controlled(&control, InvokeRequest::new(operation, wrong)),
+                Outcome::ValidationError { .. }
+            ));
+            assert_eq!(s.job_record(&job_id).unwrap().state, JobState::Running);
+            assert!(
+                matches!(s.invoke_agent_controlled(&control,InvokeRequest::new(operation,args.clone())),Outcome::Success{result,..} if result==json!(true))
+            );
+            assert_eq!(s.job_record(&job_id).unwrap().state, JobState::Cancelling);
+            assert!(
+                s.jobs()
+                    .retirement_snapshot()
+                    .physical_live_job_ids
+                    .contains(&job_id)
+            );
+            assert!(
+                matches!(s.finish_output_preparation(prepared),Err(value) if matches!(value.outcome(),Outcome::Cancelled{job_id:Some(id)} if id==&job_id))
+            );
+            assert_eq!(s.job_record(&job_id).unwrap().state, JobState::Cancelled);
+            assert!(
+                !s.jobs()
+                    .retirement_snapshot()
+                    .physical_live_job_ids
+                    .contains(&job_id)
+            );
+            assert!(
+                matches!(s.invoke_agent_controlled(&control,InvokeRequest::new(operation,args)),Outcome::Success{result,..} if result==json!(false))
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), b"prior image");
+            assert_eq!(s.project_json().unwrap(), before);
+            assert_eq!(s.revision(), revision);
+        }
+    }
+    #[test]
     fn output_extent_worker_is_jobless_cancelled_and_exact_revision_bound() {
         let (mut s, _dir, _) = conformance::session_with_layer();
         let before = s.project_json().unwrap();
@@ -845,6 +900,114 @@ mod tests {
                 let _ = self.0.lock().unwrap().send(());
             }
         }
+    }
+    #[test]
+    fn output_stop_during_tile_cache_preparation_retains_owner_and_starts_no_later_fetch() {
+        use carto_data::tiles::{TileCoord, test_tiles};
+        use carto_testkit::tiles::TileServer;
+        use std::sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        };
+        let (reached_tx, reached_rx) = mpsc::channel();
+        let (resume_tx, resume_rx) = mpsc::channel();
+        let first = Arc::new(AtomicBool::new(true));
+        let resume = Mutex::new(resume_rx);
+        let server = TileServer::start(move |_| {
+            if first.swap(false, Ordering::AcqRel) {
+                reached_tx.send(()).unwrap();
+                resume
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .expect("release actual pending tile request");
+            }
+            Some(("application/x-protobuf", test_tiles::mvt()))
+        });
+        let mut s = Session::new("Stopped tile output");
+        s.set_view_extent(TileCoord::new(0, 0, 0).unwrap().bounds())
+            .unwrap();
+        for name in ["first", "second"] {
+            s.add_vector_tile_layer(crate::VectorTileSpec {
+                name: name.into(),
+                url: carto_core::TileUrl::Xyz(
+                    server.url(&format!("/{name}/{{z}}/{{x}}/{{y}}.pbf")),
+                ),
+                source_layer: "water".into(),
+                min_zoom: 1,
+                max_zoom: 1,
+                attribution: None,
+            })
+            .unwrap();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("retained.png");
+        std::fs::write(&path, b"prior output").unwrap();
+        let before = s.project_json().unwrap();
+        let control = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+        let mut request = InvokeRequest::new(
+            "export.raster_remote.run",
+            json!({"path":path,"format":"png","width":64,"height":64}),
+        );
+        let PreparedInvocation::Complete(staged) =
+            s.prepare_agent_invocation(&control, request.clone())
+        else {
+            panic!("explicit approval")
+        };
+        let Outcome::NeedsApproval { approval_id, .. } = staged.into_outcome() else {
+            panic!("network and destination approval")
+        };
+        s.grant_agent_approval(&control, &approval_id).unwrap();
+        request.approval_id = Some(approval_id);
+        let PreparedInvocation::Output(invocation) = s.prepare_agent_invocation(&control, request)
+        else {
+            panic!("owned output capture")
+        };
+        let id = invocation.target.job_id.clone();
+        let (cancel_tx, cancel_rx) = mpsc::channel();
+        s.set_job_observer(Some(Arc::new(CancellingEvent(Mutex::new(cancel_tx)))));
+        let worker = std::thread::spawn(move || invocation.prepare());
+        reached_rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("actual first tile request reached fixture");
+        control.stop();
+        cancel_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("acknowledged cancellation retains physical request");
+        assert_eq!(s.job_record(&id).unwrap().state, JobState::Cancelling);
+        assert!(
+            s.jobs()
+                .retirement_snapshot()
+                .physical_live_job_ids
+                .contains(&id)
+        );
+        assert_eq!(server.requests().len(), 1);
+        resume_tx.send(()).unwrap();
+        let outcome = worker
+            .join()
+            .unwrap()
+            .err()
+            .expect("stopped tile preparation cannot publish");
+        assert!(
+            matches!(outcome.outcome(), Outcome::Cancelled { .. }),
+            "{}",
+            outcome.to_json()
+        );
+        assert_eq!(
+            server.requests().len(),
+            1,
+            "no later tile/layer fetch starts after Stop"
+        );
+        assert_eq!(s.job_record(&id).unwrap().state, JobState::Cancelled);
+        assert!(
+            !s.jobs()
+                .retirement_snapshot()
+                .physical_live_job_ids
+                .contains(&id)
+        );
+        assert_eq!(std::fs::read(path).unwrap(), b"prior output");
+        assert_eq!(s.project_json().unwrap(), before);
     }
     #[test]
     fn output_stop_during_real_network_preparation_retains_physical_owner_until_return() {

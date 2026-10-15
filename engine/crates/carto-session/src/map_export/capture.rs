@@ -30,6 +30,7 @@ pub struct MapExportCapture {
     layout: ExportLayout,
     scene: SceneOptions,
     terrain: Vec<(LayerId, TerrainRenderCapture)>,
+    legacy_preview_sources: bool,
     control: TerrainReadControl,
     cancellation: MapExportControl,
     metadata: TerrainMemoryReservation,
@@ -288,6 +289,7 @@ impl Session {
             layout,
             scene: self.export_scene_options(),
             terrain,
+            legacy_preview_sources: false,
             control: control.clone(),
             cancellation: cancellation.clone(),
             metadata,
@@ -376,6 +378,10 @@ impl Session {
 }
 
 impl MapExportCapture {
+    pub(super) fn for_preview(mut self) -> Self {
+        self.legacy_preview_sources = self.terrain.is_empty();
+        self
+    }
     pub(crate) fn with_url_resolver(
         mut self,
         resolver: std::sync::Arc<carto_data::terrain::TerrainUrlResolver>,
@@ -453,6 +459,21 @@ impl MapExportCapture {
             .as_ref()
             .map(|_| self.cancellation.register())
             .transpose()?;
+        let scene_resources = || -> Result<_, SessionError> {
+            Ok((
+                self.control.reserve_bytes(64 << 20)?,
+                std::sync::Arc::new(carto_render::export_admission::ExportSceneAdmission::new(
+                    self.control.clone(),
+                    32 << 20,
+                )),
+            ))
+        };
+        let legacy_resources = if self.legacy_preview_sources {
+            Some(scene_resources()?)
+        } else {
+            None
+        };
+        let mut source_warnings = Vec::new();
         // The snapshot's guard is armed before its first statement and lives
         // until `drop(database)` below: terrain masks, the overlay and style
         // queries of the scene build and validation all run under it (#532).
@@ -460,7 +481,24 @@ impl MapExportCapture {
             .database
             .take()
             .map(|database| {
-                database.prepare_cancellable(&self.control, "map-export-snapshot-cancel")
+                if let Some((_, admission)) = &legacy_resources {
+                    database.prepare_cancellable_with(
+                        &self.control,
+                        "map-preview-snapshot-cancel",
+                        |db| {
+                            source_warnings = carto_render::scene::prepare_legacy_export_sources(
+                                db,
+                                &self.project,
+                                &self.layout.viewport(),
+                                admission,
+                            )
+                            .map_err(|error| carto_data::DataError::Other(error.to_string()))?;
+                            Ok(())
+                        },
+                    )
+                } else {
+                    database.prepare_cancellable(&self.control, "map-export-snapshot-cancel")
+                }
             })
             .transpose()?;
         if let Some(database) = &mut database {
@@ -481,20 +519,35 @@ impl MapExportCapture {
         drop(terrain_span);
         // One bounded retained IR, independent of output DPI/tile count. Scene
         // admission validates the geometry/result bound before constructing it.
-        let scene_memory = self.control.reserve_bytes(64 << 20)?;
-        let admission =
-            std::sync::Arc::new(carto_render::export_admission::ExportSceneAdmission::new(
-                self.control.clone(),
-                32 << 20,
-            ));
+        let (scene_memory, admission) = match legacy_resources {
+            Some(resources) => resources,
+            None => scene_resources()?,
+        };
         let scene_span = self.cancellation.phase(Phase::SceneBuild);
-        let scene = build_export_scene(
-            db,
-            &self.project,
-            &self.layout.viewport(),
-            self.scene.clone(),
-            admission,
-        )?;
+        let mut scene = if self.legacy_preview_sources
+            && let Some(db) = db
+        {
+            carto_render::scene::build_legacy_export_scene(
+                db,
+                &self.project,
+                &self.layout.viewport(),
+                self.scene.clone(),
+                admission,
+            )?
+        } else {
+            build_export_scene(
+                db,
+                &self.project,
+                &self.layout.viewport(),
+                self.scene.clone(),
+                admission,
+            )?
+        };
+        for warning in source_warnings {
+            if !scene.warnings.contains(&warning) {
+                scene.warnings.push(warning);
+            }
+        }
         drop(scene_span);
         if let Some(snapshot) = &database {
             snapshot.validate()?;

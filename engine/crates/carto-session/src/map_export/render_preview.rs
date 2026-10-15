@@ -177,6 +177,7 @@ impl Session {
                 "a read-only preview is an 8-bit PNG or self-contained SVG, with no companion files".into())),
         }
         self.capture_map_export_unrecorded(options, control)
+            .map(MapExportCapture::for_preview)
     }
 }
 

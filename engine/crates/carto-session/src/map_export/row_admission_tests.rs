@@ -276,6 +276,88 @@ fn many_symbols_refuse_in_the_separate_expansion_allowance() {
 }
 
 #[test]
+fn output_legacy_writers_refuse_actual_amplified_scene_before_publication() {
+    use crate::capabilities::conformance::invoke_approved;
+    use crate::{InvokeRequest, JobState, Outcome};
+    let mut style = strokes(32);
+    for layer in &mut style.rules[0].symbol.layers {
+        if let carto_core::SymbolLayer::Stroke(stroke) = layer {
+            stroke.smooth = 1;
+        }
+    }
+    let (mut session, _) = fixture(1, 1200, style);
+    assert!(
+        encoded_geometry(&session).0 * 64 + 1024 < ROW_ALLOWANCE,
+        "input rows fit; expansion is the independent refusal"
+    );
+    let before = session.project_json().unwrap();
+    let revision = session.revision();
+    let undo = session.undo_label().map(str::to_owned);
+    let dir = tempfile::tempdir().unwrap();
+    for (id, ext, mut args) in [
+        (
+            "export.raster.run",
+            "png",
+            serde_json::json!({"format":"png","page_width":160.,"page_height":100.,"dpi":300.}),
+        ),
+        (
+            "export.svg.run",
+            "svg",
+            serde_json::json!({"width":454,"height":284,"dpi":300.,"size_attribute_unit":"pt"}),
+        ),
+    ] {
+        let path = dir.path().join(format!("retained.{ext}"));
+        std::fs::write(&path, b"prior published output").unwrap();
+        args["path"] = serde_json::json!(path);
+        let outcome = invoke_approved(&mut session, InvokeRequest::new(id, args));
+        assert!(
+            matches!(&outcome,Outcome::Failed {message} if message.contains("admitted scene expansion budget")),
+            "{}",
+            outcome.to_json()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"prior published output");
+        assert_eq!(
+            session
+                .jobs()
+                .list()
+                .into_iter()
+                .find(|job| job.operation_id.as_deref() == Some(id))
+                .unwrap()
+                .state,
+            JobState::Failed
+        );
+        assert_eq!(session.project_json().unwrap(), before);
+        assert_eq!(session.revision(), revision);
+        assert_eq!(session.undo_label(), undo.as_deref());
+    }
+}
+
+#[test]
+fn output_legacy_svg_refuses_xml_amplification_through_the_existing_writer() {
+    use crate::capabilities::conformance::invoke_approved;
+    use crate::{InvokeRequest, Outcome};
+    let (mut session, _) = fixture(1, 5000, strokes(32));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("retained.svg");
+    std::fs::write(&path, b"prior SVG").unwrap();
+    let before = session.project_json().unwrap();
+    let outcome = invoke_approved(
+        &mut session,
+        InvokeRequest::new(
+            "export.svg.run",
+            serde_json::json!({"path":path,"width":512,"height":512,"size_attribute_unit":"pt"}),
+        ),
+    );
+    assert!(
+        matches!(&outcome,Outcome::Failed {message} if message.contains("SVG item/definition serialization")),
+        "{}",
+        outcome.to_json()
+    );
+    assert_eq!(std::fs::read(path).unwrap(), b"prior SVG");
+    assert_eq!(session.project_json().unwrap(), before);
+}
+
+#[test]
 fn symbol_count_and_cancelled_capture_remain_guarded() {
     let (session, _) = fixture(1, 2, strokes(33));
     refusal_preserves(&session, "at most 32 symbol layers", false);

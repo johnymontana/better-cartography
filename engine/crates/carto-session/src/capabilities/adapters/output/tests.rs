@@ -397,6 +397,165 @@ fn output_network_capable_route_makes_no_request_before_explicit_approval() {
 }
 
 #[test]
+fn output_vector_tiles_require_network_authority_and_preserve_cached_compatibility() {
+    use carto_data::tiles::{TileCoord, test_tiles};
+    use carto_testkit::tiles::TileServer;
+    let server = TileServer::start(|_| Some(("application/x-protobuf", test_tiles::mvt())));
+    let mut s = Session::new("Network-capable tile output");
+    s.set_view_extent(TileCoord::new(0, 0, 0).unwrap().bounds())
+        .unwrap();
+    s.add_vector_tile_layer(crate::VectorTileSpec {
+        name: "Water".into(),
+        url: carto_core::TileUrl::Xyz(server.url("/{z}/{x}/{y}.pbf")),
+        source_layer: "water".into(),
+        min_zoom: 0,
+        max_zoom: 0,
+        attribution: None,
+    })
+    .unwrap();
+    let before = s.project_json().unwrap();
+    let revision = s.revision();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tiles.png");
+    let args = json!({"path":path,"format":"png","width":64,"height":64,"dpi":72.});
+    assert!(matches!(
+        conformance::invoke_approved(
+            &mut s,
+            InvokeRequest::new("export.raster.run", args.clone())
+        ),
+        Outcome::ValidationError { .. }
+    ));
+    assert!(server.requests().is_empty());
+    assert!(!path.exists());
+    assert!(s.jobs().list().is_empty());
+    let request = InvokeRequest::new("export.raster_remote.run", args.clone());
+    let Outcome::NeedsApproval { approval_id, .. } = s.invoke(request.clone()) else {
+        panic!("explicit tile network authorization")
+    };
+    assert!(server.requests().is_empty());
+    assert!(!path.exists());
+    s.grant_approval(&approval_id).unwrap();
+    let actual = s.invoke(InvokeRequest {
+        approval_id: Some(approval_id),
+        ..request
+    });
+    assert!(actual.is_ok(), "{}", actual.to_json());
+    assert!(
+        !server.requests().is_empty(),
+        "the existing tile builder fetched actual missing MVT only after approval"
+    );
+    let fetched = server.requests();
+    let native = dir.path().join("native.png");
+    let native_options = crate::RasterExportOptions {
+        size: ExportSize::Pixels {
+            width: 64,
+            height: 64,
+            dpi: 72.,
+        },
+        ..Default::default()
+    };
+    s.prepare_raster_export(&native_options)
+        .unwrap()
+        .run(&native, &mut |_| true)
+        .unwrap();
+    assert_eq!(decoded(&path), decoded(&native));
+    assert!(
+        decoded(&path).0.iter().any(|value| *value != 255),
+        "actual MVT geometry appears in the artifact"
+    );
+    assert_eq!(
+        server.requests(),
+        fetched,
+        "native cached compatibility does not refetch"
+    );
+    let mut cached = args;
+    cached["path"] = json!(dir.path().join("cached.png"));
+    let outcome = approved(&mut s, "export.raster_remote.run", cached, "cached-tiles");
+    assert_eq!(outcome["commit_state"], "committed");
+    assert_eq!(decoded(&dir.path().join("cached.png")), decoded(&native));
+    assert_eq!(
+        server.requests(),
+        fetched,
+        "admitted legacy scene retains normal cache reuse"
+    );
+    let svg = dir.path().join("cached.svg");
+    let outcome = approved(
+        &mut s,
+        "export.svg_remote.run",
+        json!({"path":svg,"width":64,"height":64}),
+        "cached-svg",
+    );
+    assert_eq!(outcome["commit_state"], "committed");
+    assert_eq!(
+        std::fs::read_to_string(svg).unwrap(),
+        s.render_svg(64, 64, None, &crate::SvgOptions::default())
+            .unwrap()
+            .svg
+    );
+    assert_eq!(
+        server.requests(),
+        fetched,
+        "native SVG cached behavior is preserved"
+    );
+    let files = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|file| file.unwrap().file_name())
+        .collect::<std::collections::BTreeSet<_>>();
+    for (local, remote) in [
+        ("render.png.render", "render.png_remote.render"),
+        ("render.svg.render", "render.svg_remote.render"),
+    ] {
+        let args = json!({"width":64,"height":64});
+        assert!(matches!(
+            s.invoke(InvokeRequest::new(local, args.clone())),
+            Outcome::ValidationError { .. }
+        ));
+        assert_eq!(server.requests(), fetched);
+        let preview = conformance::invoke_approved(&mut s, InvokeRequest::new(remote, args));
+        let preview = result(preview);
+        if remote.starts_with("render.png") {
+            use base64::Engine as _;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(preview.as_str().unwrap())
+                .unwrap();
+            let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+                .read_info()
+                .unwrap();
+            let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+            let info = reader.next_frame(&mut pixels).unwrap();
+            pixels.truncate(info.buffer_size());
+            let red = pixels
+                .chunks_exact(info.color_type.samples())
+                .map(|pixel| pixel[0])
+                .collect::<Vec<_>>();
+            assert_eq!(red, decoded(&native).0);
+        } else {
+            assert_eq!(
+                preview.as_str().unwrap(),
+                s.render_svg(64, 64, None, &crate::SvgOptions::default())
+                    .unwrap()
+                    .svg
+            );
+        }
+        assert_eq!(
+            server.requests(),
+            fetched,
+            "bounded previews use prepared cached rows"
+        );
+    }
+    assert_eq!(
+        std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|file| file.unwrap().file_name())
+            .collect::<std::collections::BTreeSet<_>>(),
+        files,
+        "preview creates no file artifacts"
+    );
+    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(s.revision(), revision);
+}
+
+#[test]
 fn output_existing_key_reports_actual_job_before_reopening_changed_sources() {
     let (mut s, dir, _) = conformance::session_with_layer();
     let path = dir.path().join("keyed.png");

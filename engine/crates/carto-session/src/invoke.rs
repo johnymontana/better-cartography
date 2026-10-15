@@ -414,7 +414,7 @@ pub(crate) struct DispatchReady {
 }
 pub(crate) struct DispatchFailure {
     pub outcome: Outcome,
-    pub arguments: Option<registry::Arguments>,
+    pub arguments: Option<Box<registry::Arguments>>,
 }
 
 impl Session {
@@ -488,16 +488,16 @@ impl Session {
                 });
             }
         };
-        if let Err(refused) = self.guard_agent_scope_request(row, &request, arguments.values()) {
+        if let Err(refused) = self.guard_agent_scope_request(row, request, arguments.values()) {
             return Err(DispatchFailure {
                 outcome: refused,
-                arguments: Some(arguments),
+                arguments: Some(Box::new(arguments)),
             });
         }
         if let Err(refused) = self.guard_agent_dispatch(row) {
             return Err(DispatchFailure {
                 outcome: refused,
-                arguments: Some(arguments),
+                arguments: Some(Box::new(arguments)),
             });
         }
         let Some(handler) = registry::handler(row.id) else {
@@ -512,14 +512,14 @@ impl Session {
         if let Err(outcome) = self.guard_agent_dispatch(row) {
             return Err(DispatchFailure {
                 outcome,
-                arguments: Some(arguments),
+                arguments: Some(Box::new(arguments)),
             });
         }
         // #322 policy gate: the one call site.
         if let Some(refused) = crate::policy::gate(self, row, request, &arguments) {
             return Err(DispatchFailure {
                 outcome: refused,
-                arguments: Some(arguments),
+                arguments: Some(Box::new(arguments)),
             });
         }
         // Prerequisites that need no engine call; the others are reported
@@ -527,13 +527,13 @@ impl Session {
         if row.prerequisites.contains(&Prerequisite::Database) && self.db.is_none() {
             return Err(DispatchFailure {
                 outcome: denied(row, Prerequisite::Database),
-                arguments: Some(arguments),
+                arguments: Some(Box::new(arguments)),
             });
         }
         if let Err(e) = self.check_revision(request.expected_revision) {
             return Err(DispatchFailure {
                 outcome: outcome_of_error(row, &request.arguments, e),
-                arguments: Some(arguments),
+                arguments: Some(Box::new(arguments)),
             });
         }
         Ok(DispatchReady {
@@ -554,7 +554,7 @@ impl Session {
             handler,
         } = match self.prepare_dispatch(&request, registry) {
             Ok(ready) => ready,
-            Err(failure) => return (failure.outcome.into(), failure.arguments),
+            Err(failure) => return (failure.outcome.into(), failure.arguments.map(|args| *args)),
         };
         self.dispatch_ready_transport(
             request,

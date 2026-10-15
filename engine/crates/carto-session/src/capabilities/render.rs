@@ -50,6 +50,7 @@ const PNG: Capability = Capability {
     tests: &[
         "render_preview_adapters_match_shared_ir_without_mutation",
         "render_preview_bounds_and_closed_options_are_field_errors",
+        "terrain_gpu_preview_uses_actual_final_ir_and_releases_completed_owners",
         "render_png_is_the_png_export",
         "rasters_render_and_nodata_is_transparent",
         "natural_earth_on_another_datum_renders_like_wgs84",
@@ -138,7 +139,10 @@ pub(super) const ROWS: &[Capability] = &[
         id: "render.png_remote.render",
         summary: "Render a bounded PNG preview with explicit network authorization; may read remote linked or unrestricted GDAL raster sources, changes no document and writes no files.",
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::Network],
-        tests: &["render_remote_preview_requires_its_own_network_approval"],
+        tests: &[
+            "render_remote_preview_requires_its_own_network_approval",
+            "output_vector_tiles_require_network_authority_and_preserve_cached_compatibility",
+        ],
         bindings: Bindings {
             session: &["Session.invoke"],
             ffi: &["Engine.invoke"],

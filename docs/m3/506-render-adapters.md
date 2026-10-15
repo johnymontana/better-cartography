@@ -45,13 +45,27 @@ cancel alias are version 2 because their bounded envelopes/identity arguments
 change the prior manifest contract (ADR 0012).
 
 Terrain-free raster and scene-unit SVG retain the existing M1 writers, including
-asset and cached vector-tile behavior. Terrain and physical SVG use the existing
+asset and cached vector-tile behavior. Their shared scene builder now applies
+the same bounded row/style/IR/label admission as Final output; legacy SVG also
+uses the existing Writer's XML/glyph/image admission with retained grants.
+Authorized derived tile-cache preparation runs on the captured private
+connection before the read transaction begins. The immutable scene then reads
+cached rows without another transactional cache write; snapshot validation is
+unchanged. Stop checks before/after each actual request and between layers
+retain physical ownership of a pending fetch and prevent later acquisition.
+Terrain and physical SVG use the existing
 bounded Final exporter. The same #497 registry, #579 staged publication and
 pinned-directory/issued-effect controller own all outputs. File effects report
 actual artifacts and are explicitly separate from map Undo. Cancellation before
 publication preserves existing files/sidecars; an issued write reports its actual
 completion or retained recovery. A repeated operation key returns its original
 job instead of repeating the effect.
+
+The exact project/data/revision barrier runs after worker preparation, before
+handing immutable IR to the established writer. Subsequent manual edits may
+coexist with export of that captured revision, as in the native snapshot
+contract; the receipt reports that revision. Stop/document/run identity still
+gate external publication. No divergent late revision policy is added.
 
 Previews are 1–1024 pixels/points per side, with an 8 MiB encoded-output cap.
 They create no files or synthetic output jobs. Native allocation grants stay
@@ -67,6 +81,9 @@ the network-capable variant. Those variants preserve the native local
 PNG/JPEG/TIFF/worldfile workflows as well as remote inputs; their ordinary policy
 decision binds network authority and, for output, the exact destination. No
 download occurs in the model inference path.
+Network-backed vector tiles also require that variant even when a region is
+already cached, because the native tile builder can acquire missing coverage.
+Local PMTiles retain the local route.
 
 For Terrain v1, #506 retains the existing rejecting URL resolver through each
 immutable TerrainRenderCapture and TerrainSourceCheck in local output/previews.
@@ -99,14 +116,23 @@ cancellation or a truthful foreign-owner refusal does not close #683.
 - Preview conformance covers immutable source checks, warnings, dimensions,
   closed options, native/GPU ownership, cancellation and output limits.
 - Registry checks cover typed identity, bounded pages/events, gaps/cursors,
-  factual known/unknown outcomes and observer preservation.
+  factual known/unknown outcomes and observer preservation. Actual controlled
+  `job.registry.cancel` and `export.job.cancel` calls refuse a wrong registry,
+  acknowledge the current owner, retain Cancelling/physical ownership until
+  preparation is dropped, and settle Cancelled without writing.
+- Actual amplified styles refuse in the separate legacy scene and SVG XML
+  allowances before replacing old files. Tile regressions cover authorized
+  uncached acquisition, zero local/unapproved requests, native PNG/SVG artifact
+  equivalence, cached reuse, and bounded PNG/SVG previews without files. A held
+  tile response checks physical Cancelling ownership and no later fetch on Stop.
 
 These are prepared tests until the exact receipt below is filled. Mocked,
 skipped or source-only checks do not qualify hardware, model quality or UI.
 
 ## Validation receipt
 
-Focused checks on 2026-10-15, before rebase onto the Swift/docs-only #693 merge:
+Focused checks on 2026-10-15, before rebase onto the Swift/docs-only #693 merge
+and the shared legacy admission/cache follow-up (current revalidation pending):
 
 - `CARTO_REQUIRE_GPU=1 cargo test -p carto-session --lib output_`: 23 passed,
   zero failed/ignored (24.69 s). Includes actual loopback HTTP/GDAL, nested VRT,
@@ -127,7 +153,13 @@ Skia correctly; the official prebuilt at the pinned vendor revision was used,
 without a Skia source build. No initial failed/source-only attempt is counted as
 passing evidence.
 
-Pending strict lint, generated-schema equality, required workspace
+Strict `cargo clippy --workspace --all-targets -- -D warnings` and
+`cargo fmt --all --check` pass after rebasing onto `896868aa`. No lint allowances
+were added. Core schemas are unchanged; capability/output/job/preview schemas
+are regenerated. The initial workspace attempt found an eval fixture that still
+expected SVG render to be pending; it now uses the retained pending history row.
+
+Pending generated-schema equality, required workspace
 tests, independent review, current exact-merge local CI and coordinated native
 QA. This receipt does not qualify actual model behavior, 16 GB hardware or a
 remote production HTTPS endpoint.
@@ -150,9 +182,10 @@ remote production HTTPS endpoint.
    during strip progress; inspect the files and final registry state. Retry the
    same operation key and confirm no second write. After a successful export,
    map Undo must not claim that it restored overwritten external files.
-5. Edit the map while captured output is pending, switch/close documents, and
-   repeat with same-UUID replacement. Verify refusal before issue or a factual
-   result for already-issued output, plus preserved newer manual edits/history.
+5. Edit the map before the preparation finish barrier, switch/close documents,
+   and repeat with same-UUID replacement. Verify refusal before the barrier or a
+   factual immutable captured-revision result after it, plus preserved newer
+   manual edits/history. Stop must still gate the actual issuance boundary.
 6. Keep the preview host scope selected in a preview-only configuration and
    verify output tools remain unavailable. Foreign-process cancellation is
    qualified separately under #683; 16 GB/model/human gates remain independent.

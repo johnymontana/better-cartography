@@ -638,6 +638,19 @@ impl SvgExportJob {
         Result<SvgExport, SessionError>,
         Option<map_export::ExportPublication>,
     ) {
+        self.run_staged_admitted(path, progress, handle, None)
+    }
+
+    fn run_staged_admitted(
+        &self,
+        path: &Path,
+        progress: &mut dyn FnMut(ExportProgress) -> bool,
+        handle: Option<&JobHandle>,
+        admission_control: Option<&carto_terrain::TerrainReadControl>,
+    ) -> (
+        Result<SvgExport, SessionError>,
+        Option<map_export::ExportPublication>,
+    ) {
         let mut publication = None;
         let result = (|| {
             if self
@@ -647,7 +660,10 @@ impl SvgExportJob {
             {
                 return Err(SessionError::Cancelled);
             }
-            let control = carto_terrain::TerrainReadControl::new(128 << 20)?;
+            let control = match admission_control {
+                Some(control) => control.clone(),
+                None => carto_terrain::TerrainReadControl::new(128 << 20)?,
+            };
             let mut staging = map_export::StagedExport::new(path, &control).map_err(|error| {
                 SessionError::Write {
                     path: path.to_path_buf(),
@@ -669,6 +685,7 @@ impl SvgExportJob {
                             .is_some_and(publication::AgentExportBinding::stopped)
                 },
                 &mut written,
+                admission_control,
             )?;
             let images: Vec<_> = generated
                 .images
@@ -779,8 +796,27 @@ impl SvgExportJob {
         path: &Path,
         progress: &mut dyn FnMut(ExportProgress) -> bool,
         written: &mut Vec<PathBuf>,
+        admission_control: Option<&carto_terrain::TerrainReadControl>,
     ) -> Result<SvgExport, SessionError> {
-        let doc = self.render(&self.options.writer_options(path))?;
+        let _xml_memory = admission_control
+            .map(|control| control.reserve_bytes(128 << 20))
+            .transpose()?;
+        let options = self.options.writer_options(path);
+        let doc = match admission_control {
+            Some(control) => carto_render::svg::write_svg_admitted(
+                &self.dl,
+                self.width,
+                self.height,
+                Some(Color::WHITE),
+                &options,
+                std::sync::Arc::new(carto_render::export_admission::ExportSceneAdmission::new(
+                    control.clone(),
+                    64 << 20,
+                )),
+                control.clone(),
+            )?,
+            None => self.render(&options)?,
+        };
         let total_rows = u32::try_from(doc.linked_images.len())
             .unwrap_or(u32::MAX)
             .saturating_add(2);
@@ -2976,13 +3012,24 @@ fn raster_job(
     options: &RasterExportOptions,
     scene: SceneOptions,
 ) -> Result<RasterExportJob, SessionError> {
+    raster_job_with_admission(db, project, options, scene, None)
+}
+
+struct RasterExportGeometry {
+    width: u32,
+    height: u32,
+    pixels_per_point: f64,
+    extent: Bbox,
+    viewport: Viewport,
+}
+fn raster_export_geometry(
+    project: &Project,
+    options: &RasterExportOptions,
+) -> Result<RasterExportGeometry, SessionError> {
     let (width, height) = options.size.pixels()?;
     if let Some(problem) = options.problem((width, height)) {
         return Err(SessionError::Other(problem));
     }
-    let mut options = *options;
-    // A JPEG has no tags to hold its georeferencing.
-    options.world_file |= matches!(options.format, RasterFormat::Jpeg { .. });
     let pixels_per_point = options.size.dpi() / 72.0;
     let extent = options
         .extent
@@ -2994,7 +3041,38 @@ fn raster_job(
         ));
     }
     let vp = page_viewport(extent, width, height, pixels_per_point);
-    let dl = build_scene_with(db, project, &vp, scene)?;
+    Ok(RasterExportGeometry {
+        width,
+        height,
+        pixels_per_point,
+        extent,
+        viewport: vp,
+    })
+}
+
+fn raster_job_with_admission(
+    db: &Database,
+    project: &Project,
+    options: &RasterExportOptions,
+    scene: SceneOptions,
+    admission: Option<std::sync::Arc<carto_render::export_admission::ExportSceneAdmission>>,
+) -> Result<RasterExportJob, SessionError> {
+    let RasterExportGeometry {
+        width,
+        height,
+        pixels_per_point,
+        extent,
+        viewport: vp,
+    } = raster_export_geometry(project, options)?;
+    let mut options = *options;
+    // A JPEG has no tags to hold its georeferencing.
+    options.world_file |= matches!(options.format, RasterFormat::Jpeg { .. });
+    let dl = match admission {
+        Some(admission) => {
+            carto_render::scene::build_legacy_export_scene(db, project, &vp, scene, admission)?
+        }
+        None => build_scene_with(db, project, &vp, scene)?,
+    };
     let georeferenced = options.world_file || matches!(options.format, RasterFormat::Tiff { .. });
     let crs = project.crs.to_auth_string();
     let crs_wkt = if georeferenced {

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use carto_session::{InvokeRequest, Outcome};
+use carto_session::InvokeRequest;
 
 use crate::{Engine, EngineError};
 
@@ -385,6 +385,7 @@ impl Engine {
 mod tests {
     use super::*;
     use crate::{ChangeEvent, ChangeObserver, ChangeOrigin};
+    use carto_session::Outcome;
     use serde_json::{Value, json};
     use std::sync::{Barrier, Mutex};
 
