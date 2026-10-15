@@ -89,6 +89,23 @@ impl Session {
             {
                 return Err(refused);
             }
+            if row.id == "agent.changeset.begin"
+                && let Some(steps) = arguments.get("steps").and_then(Value::as_array)
+            {
+                for step in steps {
+                    if let Some(operation) = step.get("operation").and_then(Value::as_str) {
+                        self.check_agent_scope_for_control(&control, operation)?;
+                    }
+                }
+            }
+            if matches!(row.id, "agent.changeset.commit" | "agent.changeset.revert")
+                && let Some(operation_id) = arguments.get("operation_id").and_then(Value::as_str)
+                && let Some(record) = self.change_set(operation_id)
+            {
+                for step in &record.steps {
+                    self.check_agent_scope_for_control(&control, &step.operation)?;
+                }
+            }
         }
         Ok(())
     }
@@ -245,6 +262,82 @@ mod tests {
             session.invoke(hidden).is_ok(),
             "native/manual mode is independent"
         );
+    }
+
+    #[test]
+    fn allowed_change_set_wrappers_cannot_prepare_commit_or_revert_excluded_steps() {
+        let (mut session, _dir, layer) = session_with_layer();
+        let hidden = crate::ChangeSetSpec {
+            operation_id: "full-hidden-step".into(),
+            label: "Full name edit".into(),
+            expected_revision: None,
+            reads: Vec::new(),
+            steps: vec![crate::ChangeStep {
+                operation: "layer.name.set".into(),
+                arguments: json!({"layer_id":layer,"name":"Full edit"}),
+            }],
+        };
+        session.begin_change_set(hidden).unwrap();
+        let control = scoped(
+            &session,
+            &[
+                "agent.changeset.begin",
+                "agent.changeset.commit",
+                "agent.changeset.revert",
+                "layer.opacity.set",
+            ],
+        );
+        let before = session.revision();
+        let hidden_begin = InvokeRequest::new(
+            "agent.changeset.begin",
+            json!({
+                "operation_id":"preview-hidden-step","label":"Hidden name edit",
+                "steps":[{"operation":"layer.name.set","arguments":{"layer_id":layer,"name":"Hidden"}}],
+            }),
+        );
+        assert!(outside(
+            &session.invoke_agent_controlled(&control, hidden_begin)
+        ));
+        assert!(session.change_set("preview-hidden-step").is_none());
+        assert!(outside(&session.invoke_agent_controlled(
+            &control,
+            InvokeRequest::new(
+                "agent.changeset.commit",
+                json!({"operation_id":"full-hidden-step"})
+            )
+        )));
+        assert_eq!(session.revision(), before);
+        session.commit_change_set("full-hidden-step").unwrap();
+        let full_revision = session.revision();
+        assert!(outside(&session.invoke_agent_controlled(
+            &control,
+            InvokeRequest::new(
+                "agent.changeset.revert",
+                json!({"operation_id":"full-hidden-step"})
+            )
+        )));
+        assert_eq!(session.revision(), full_revision);
+        assert_eq!(session.layer(&layer).unwrap().name, "Full edit");
+        let allowed = InvokeRequest::new(
+            "agent.changeset.begin",
+            json!({
+                "operation_id":"allowed-step","label":"Allowed opacity",
+                "steps":[{"operation":"layer.opacity.set","arguments":{"layer_id":layer,"opacity":0.5}}],
+            }),
+        );
+        assert!(session.invoke_agent_controlled(&control, allowed).is_ok());
+        assert!(
+            session
+                .invoke_agent_controlled(
+                    &control,
+                    InvokeRequest::new(
+                        "agent.changeset.commit",
+                        json!({"operation_id":"allowed-step"})
+                    )
+                )
+                .is_ok()
+        );
+        assert_eq!(session.layer(&layer).unwrap().opacity, 0.5);
     }
 
     #[test]
