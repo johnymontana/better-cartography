@@ -8,14 +8,16 @@ import Testing
 
 @Suite(ConversationFixtureLifetime(), .serialized)
 struct GenerationInputContextTests {
-    static let installedTokenizerSnapshot = try? LocalModelStore().installedSnapshot(for: TestSubjects.text)
+    static let installedTokenizerSnapshot = PinnedTextAccountingFixture.installed
 
     @Test(.enabled(if: installedTokenizerSnapshot != nil, "The pinned installed tokenizer is required; this is not an approximate-counter qualification"))
     func defaultBudgetUsesInstalledWholeInputCounterForOrdinaryWorkAndActualHistoryCompaction() async throws {
-        guard let installed = try? LocalModelStore().installedSnapshot(for: TestSubjects.text) else {
+        guard let installed = PinnedTextAccountingFixture.installed else {
             Issue.record("The actual installed pinned tokenizer is required; no approximate counter may qualify this checkpoint")
             return
         }
+        let entry = try #require(PinnedTextAccountingFixture.entry)
+        let profile = ModelProfile(id: "pinned-tokenizer-script", name: "Scripted SDK with actual pinned tokenizer", text: entry.reference, vision: nil)
         let tokenizer = try await TransformersTokenizerLoader().load(from: installed.directory)
         for rename in [false, true] {
             let directory = try TemporaryDirectory()
@@ -29,9 +31,11 @@ struct GenerationInputContextTests {
             let seen = Locked<[LanguageModelExecutorGenerationRequest]>([])
             let capture: @Sendable (LanguageModelExecutorGenerationRequest) -> Void = { request in seen.withLock { $0.append(request) } }
             let read = try GoalScript.readNames(capture: capture)
-            let base = Fixtures.textProvider(rename
+            let script = Fixtures.textProvider(rename
                 ? GoalScript.inspectedRename(capture: capture) + (try GoalScript.readNames(inspectFirst: true, capture: capture)) : read)
-            let provider = InstalledWholeInputScriptedProvider(base: base, tokenizer: tokenizer)
+            let base = FakeModelProvider(model: script.model, identity: ModelIdentity(reference: entry.reference,
+                resolvedCommit: installed.commit, runtime: "scripted SDK; actual installed tokenizer, no model forward"))
+            let provider = InstalledWholeInputScriptedProvider(base: base, tokenizer: tokenizer, entry: entry, installed: installed)
             let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), host.documentID())
             let conversation = try store.createConversation(title: "Actual default input admission")
             let constraint = "Keep layer opacity unchanged."
@@ -43,7 +47,7 @@ struct GenerationInputContextTests {
             ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
             let events = runner.subscribe()
             let goal = rename ? "Rename Waterways to Diagnostic Rivers." : "List the layers and report their names without changing the map."
-            _ = try await runner.start(goal: goal, profile: AgentRunnerTests.profile)
+            _ = try await runner.start(goal: goal, profile: profile)
             let (first, _) = try await AgentRunnerTests.ended(events)
             print("DEFAULT_WHOLE_INPUT_TERMINAL " + JSONValue.object([
                 "goal": .string(goal), "stage": .string(first.stage.rawValue), "message": .string(first.message),
@@ -71,7 +75,7 @@ struct GenerationInputContextTests {
                 // tool/plan/effect entries are passed through byte-for-value.
                 let history = Transcript(entries: Array(old) + Array(actualHistory))
                 let continued = runner.subscribe()
-                _ = try await runner.start(goal: "List the current layer names.", profile: AgentRunnerTests.profile, history: history)
+                _ = try await runner.start(goal: "List the current layer names.", profile: profile, history: history)
                 let (next, _) = try await AgentRunnerTests.ended(continued)
                 print("DEFAULT_WHOLE_INPUT_CONTINUED_TERMINAL " + JSONValue.object([
                     "stage": .string(next.stage.rawValue), "message": .string(next.message),
@@ -94,7 +98,7 @@ struct GenerationInputContextTests {
                 let latest = try await runner.continuationTranscript()
                 let refused = runner.subscribe()
                 _ = try await runner.start(goal: "List layers. User-provided details: " + String(repeating: "irreducible current user detail ", count: 2000),
-                    profile: AgentRunnerTests.profile, history: latest)
+                    profile: profile, history: latest)
                 let (failure, _) = try await AgentRunnerTests.ended(refused)
                 #expect(failure.stage == .failed && failure.message.localizedCaseInsensitiveContains("local input"))
                 #expect(base.model.turnsPlayed == turnsBeforeRefusal && host.calls.count == callsBeforeRefusal,
@@ -167,7 +171,7 @@ struct GenerationInputContextTests {
     }
 
     @Test func compactCandidateMeasuresPopulatedInitialAndRealSDKContinuationsWithoutGeneratedModelTurns() async throws {
-        let installed = try? LocalModelStore().installedSnapshot(for: TestSubjects.text)
+        let installed = PinnedTextAccountingFixture.installed
         let tokenizer: (any MLXLMCommon.Tokenizer)?
         if let installed { tokenizer = try await TransformersTokenizerLoader().load(from: installed.directory) }
         else { tokenizer = nil }
@@ -325,7 +329,7 @@ struct GenerationInputContextTests {
         #expect(NSDictionary(dictionary: actual.messages[3]).isEqual(to: expected[3]))
         #expect(NSDictionary(dictionary: actual.messages[4]).isEqual(to: expected[4]))
         #expect(actual.messages.count == expected.count)
-        if let snapshot = try? LocalModelStore().installedSnapshot(for: TestSubjects.text) {
+        if let snapshot = PinnedTextAccountingFixture.installed {
             let tokenizer = try await TransformersTokenizerLoader().load(from: snapshot.directory)
             let fromAdapter = try tokenizer.applyChatTemplate(messages: actual.messages, tools: actual.tools, additionalContext: nil)
             let fromPublicMessages = try tokenizer.applyChatTemplate(messages: expected, tools: actual.tools, additionalContext: nil)
@@ -365,7 +369,7 @@ struct GenerationInputContextTests {
     }
 
     @Test func freshOverbudgetInputIsRecordedBeforeInferenceAndActualSchemaCanBeMeasuredOffline() async throws {
-        let installed = try? LocalModelStore().installedSnapshot(for: TestSubjects.text)
+        let installed = PinnedTextAccountingFixture.installed
         let tokenizer: (any MLXLMCommon.Tokenizer)?
         if let installed { tokenizer = try await TransformersTokenizerLoader().load(from: installed.directory) }
         else { tokenizer = nil }
@@ -459,7 +463,8 @@ struct GenerationInputContextTests {
     /// pass or generated model response, normal resource-coordinator retirement.
     static func actualProcessorTokens(_ request: LanguageModelExecutorGenerationRequest) async throws -> [Int] {
         let input = try #require(try MLXInputAccounting.input(GenerationInputContext.countingTranscript(request)))
-        let provider = MLXModelProvider(reference: TestSubjects.text, role: .text, store: LocalModelStore())
+        let entry = try #require(PinnedTextAccountingFixture.entry)
+        let provider = MLXModelProvider(reference: entry.reference, role: .text, store: LocalModelStore(), catalogEntry: entry)
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         await coordinator.register(provider, role: .text)
         let lease = try await coordinator.acquireModel(role: .text, priority: .userRequest)
@@ -474,11 +479,11 @@ struct GenerationInputContextTests {
             let measured = try #require(estimate)
             #expect(measured.tokens == tokens.count && measured.method == .modelTemplate)
             await coordinator.release(lease)
-            await coordinator.unload(reference: TestSubjects.text)
+            await coordinator.unload(reference: entry.reference)
             return tokens
         } catch {
             await coordinator.release(lease)
-            await coordinator.unload(reference: TestSubjects.text)
+            await coordinator.unload(reference: entry.reference)
             throw error
         }
     }
@@ -607,6 +612,8 @@ private struct InstalledWholeInputScriptedProvider: AgentModelProvider, InputTok
     struct UnsupportedInput: Error {}
     let base: FakeModelProvider
     let tokenizer: any MLXLMCommon.Tokenizer
+    let entry: ModelCatalog.Entry
+    let installed: InstalledModel
     var identity: ModelIdentity { base.identity }
     var role: ModelRole { .text }
     func availability() async -> ProviderAvailability { await base.availability() }
@@ -617,7 +624,8 @@ private struct InstalledWholeInputScriptedProvider: AgentModelProvider, InputTok
     func generate(_ request: GenerationRequest) -> GenerationHandle { base.generate(request) }
     var lifecycleEvents: AsyncStream<ProviderLifecycleEvent> { base.lifecycleEvents }
     func inputTokenEstimate(_ request: LanguageModelExecutorGenerationRequest) async throws -> TokenEstimate? {
-        guard let count = try MLXInputAccounting.estimate(request, role: .text, reference: TestSubjects.text, tokenizer: tokenizer) else {
+        guard let count = try MLXInputAccounting.estimate(request, role: .text, reference: identity.reference,
+            catalogEntry: entry, installed: installed, tokenizer: tokenizer) else {
             throw UnsupportedInput()
         }
         return count

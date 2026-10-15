@@ -111,7 +111,8 @@ public struct HeadlessConfiguration: Sendable {
             }
             for (role, reference) in profile.references {
                 if reference.kind == .system { await coordinator.register(SystemModelProvider(), role: role) }
-                else { await coordinator.register(MLXModelProvider(reference: reference, role: role, store: store), role: role) }
+                else { await coordinator.register(MLXModelProvider(reference: reference, role: role, store: store,
+                    catalogEntry: catalog.entry(repo: reference.repo)), role: role) }
             }
             return profile
         }

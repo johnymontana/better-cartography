@@ -10,7 +10,7 @@ import Testing
 /// Tokenizer/SDK contract checks only. No generated answer or task quality claim.
 @Suite(.serialized)
 struct TokenizerLiteralNullTests {
-    static let installed = try? LocalModelStore().installedSnapshot(for: TestSubjects.text)
+    static let installed = PinnedTextAccountingFixture.installed
 
     @Test func publicNullValuePreservesNullMissingFalseZeroStringAndArrayOrder() throws {
         let number = NSNumber(value: 0)
@@ -60,7 +60,8 @@ struct TokenizerLiteralNullTests {
     func actualInstalledTextProcessorMatchesTheCountedSDKContinuationWithoutInference() async throws {
         let request = try await Self.actualSDKContinuation()
         let input = try #require(try MLXInputAccounting.input(GenerationInputContext.countingTranscript(request)))
-        let provider = MLXModelProvider(reference: TestSubjects.text, role: .text, store: LocalModelStore())
+        let entry = try #require(PinnedTextAccountingFixture.entry)
+        let provider = MLXModelProvider(reference: entry.reference, role: .text, store: LocalModelStore(), catalogEntry: entry)
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         await coordinator.register(provider, role: .text)
         let lease = try await coordinator.acquireModel(role: .text, priority: .userRequest)
@@ -77,10 +78,10 @@ struct TokenizerLiteralNullTests {
             let estimate = try await provider.inputTokenEstimate(request)
             let measured = try #require(estimate)
             #expect(measured.tokens == actual.count && measured.method == .modelTemplate)
-            print("ACTUAL_TEXT_PROCESSOR_PARITY tokens=\(actual.count) reference=\(TestSubjects.text.repo); no forward pass/inference")
-            await coordinator.release(lease); await coordinator.unload(reference: TestSubjects.text)
+            print("ACTUAL_TEXT_PROCESSOR_PARITY tokens=\(actual.count) reference=\(entry.reference.repo) commit=\(entry.commit); no forward pass/inference")
+            await coordinator.release(lease); await coordinator.unload(reference: entry.reference)
         } catch {
-            await coordinator.release(lease); await coordinator.unload(reference: TestSubjects.text)
+            await coordinator.release(lease); await coordinator.unload(reference: entry.reference)
             throw error
         }
     }

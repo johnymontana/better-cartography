@@ -1,2 +1,7 @@
 - Draft shared-agent compound-goal routing, bounded repeated-read recovery and explicit goal evidence, with exact planned-effect admission before host dispatch. Completion distinguishes actual state checks, native receipts, acknowledgements and model-authored answers; actual-model qualification remains open under #682.
 - Add compact controls, a host-selected two-domain window and factual input-budget diagnostics. Offline processor checks fit the measured ordinary and continued requests within unchanged 4096/512 limits; generated-model qualification remains open.
+
+Bind complete-input accounting to the selected catalog pin and the snapshot
+that loaded its tokenizer; retain bounded private headless terminal diagnostics.
+The first actual ordinary read on the compact candidate failed and remains
+recorded; these source corrections do not establish task-quality qualification.
