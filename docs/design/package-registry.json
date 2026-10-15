@@ -143,6 +143,19 @@
     "native_validation": "outstanding",
     "production_qualification": false,
     "version_note": "Contained in this foundation revision; cite its exact Git commit when reviewing. Existing package heads remain pinned above."
+  },
+  "consolidated_baseline": {
+    "version": "0.2",
+    "path": "docs/design/baseline.md",
+    "source_baseline": "b8010812e2c3680884c518378902b9b0b9d91082",
+    "direction_status": "accepted_direction",
+    "detailed_native_qualification": "outstanding",
+    "journey_audit_path": "docs/design/reviews/698-complete-journey-audit.md",
+    "study_path": "docs/design/research/698-usability-study.md",
+    "implementation_issues": [
+      726,
+      727
+    ],
+    "milestone_changes": false
   }
 }
-

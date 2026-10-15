@@ -67,3 +67,9 @@ This demonstrates the handoffs and recovery rules with fictional data, including
 ## Native implementation readiness
 
 The [source-based native readiness review](reviews/698-native-readiness.md) compares the design with main `b8010812e2c3680884c518378902b9b0b9d91082`. It narrows the first implementation to [#726](https://github.com/johnymontana/better-cartography/issues/726) (shared Inspector/Assistant shell) followed by [#727](https://github.com/johnymontana/better-cartography/issues/727) (persistent Assistant activity/Stop). Both remain outside milestone assignments; the approved execution sequence is unchanged. #507 retains keyboard/accessibility ownership, #508 proposals/constraints and #691 full-agent qualification. No native execution or app implementation is claimed by this review.
+
+## Consolidated baseline and complete journey audit
+
+Start with the [v0.2 consolidated baseline](baseline.md), which records accepted direction, bounded implementation decisions, deferred work and open conflicts without replacing the pinned package histories. The [complete journey audit](reviews/698-complete-journey-audit.md) maps 20 user outcomes to existing engineering owners and separates detailed design coverage from implementation evidence.
+
+Next design queue: first-use/beta experience → cartographic finishing → document/source recovery. These are bounded design packets under #698, not new milestones or duplicate engineering issues. A [formative usability study plan](research/698-usability-study.md) provides participant criteria, task prompts, evidence fields and decision rules; no sessions have been conducted by this work. Resolve the #507/#726 Escape discrepancy before command-bar implementation. Existing native and release qualification remains separate.
