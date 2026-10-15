@@ -110,6 +110,9 @@ impl MapExportJob {
         out.flush().map_err(io)?;
         drop(out);
         drop(stream_span);
+        // The scene moved out of the worker; destroy its IR before the worker
+        // releases the corresponding scene-memory grant.
+        drop(scene);
         drop(worker);
         let publication_span = measurement.phase(Phase::Publication);
         let publication = staged.publish_issued(
