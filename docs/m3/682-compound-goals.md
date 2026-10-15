@@ -20,6 +20,16 @@ generated local-model turn, production budget/routing change or qualification is
 claimed. [The compact design](682-compact-presentation-design.md) remains subject
 to measured follow-up.
 
+Checkpoint07's two-domain candidate compiled after a test-only type qualification,
+then failed five of84 declared mechanism tests (78 pass, one explicit processor
+skip,16 issues). Initial default read2855/3138/2421 fits this exact tokenizer trial;
+one rename committed at revision4. The continued scripted read emitted a tool absent
+from its actual window and failed SDK decoding. Full failed requests, state, logs,
+source/binary hashes and limits are preserved in
+[682-schema-checkpoint07.json](682-schema-checkpoint07.json). A reviewed test-only
+inspection/reachability correction is source-only pending new runtime; no production
+window widening, context/reserve change or actual processor/model-quality claim.
+
 ## Preserved native preflight
 
 [682-native-preflight.json](682-native-preflight.json) is the complete sanitized
