@@ -118,6 +118,18 @@ An actual Engine/router/SDK-fake regression records the first `host.selection.ge
 result and checks its selected stable ID/current revision without changing either
 document. It remains an unrun engineering test, not a model qualification.
 
+The first combined #504/#45/#596 Xcode run compiled the current native source,
+then exposed six assertions in the #45 fixtures. The corrected source waits for
+the actual fake provider's generate trace and SDK executor turn entry while the
+run is busy; it does not assume a partial fake response arrives before a delayed
+turn completes. The simple-style Undo fixture explicitly establishes constant
+stroke fields through the real engine setter, since imported defaults can use
+SQL. Same-UUID reopen permits recorded history to reload while still rejecting
+the old reader's late response and any automatic run. Wait failures now report
+the actual stage, activity, error and rows. These corrections have source parsing
+and diff checks only; the coordinated runtime rerun remains required. Actual
+local-model streaming and Stop remain running-app acceptance checks.
+
 Production acceptance is **pending #44/#579 invocation guards and #504 native
 change-observer/Undo integration**, accepted merge CI, actual local-model native
 checks and the qualification gates. No duplicate dirty/Undo bookkeeping is added

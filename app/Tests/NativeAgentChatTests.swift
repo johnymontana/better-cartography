@@ -15,14 +15,23 @@ struct NativeAgentChatTests {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
-    private func eventually(_ check: @MainActor () -> Bool) async throws {
+    private func eventually(model: AgentChatModel? = nil, _ check: @MainActor () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(10)
         while !check(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(check())
+        let rows = model?.rows.map { "\($0.kind): \($0.text.prefix(160))" }.joined(separator: " | ") ?? "no model"
+        #expect(check(), "stage=\(String(describing: model?.stage)), activity=\(model?.activity ?? "none"), busy=\(String(describing: model?.busy)), stopping=\(String(describing: model?.stopping)), history=\(String(describing: model?.loadingHistory)), error=\(model?.unavailable ?? "none"), rows=\(rows)")
     }
-    private func model(document: MapDocument, root: URL, script: [FakeTurn]) async throws -> AgentChatModel {
+    @MainActor private final class GenerationProbe {
+        var provider: FakeModelProvider?
+        // Actual SDK executor entry, rather than assuming a partial text fragment
+        // is delivered before a delayed turn completes on this SDK version.
+        var started: Bool { provider?.lastInstructions != nil && (provider?.model.turnsPlayed ?? 0) > 0 }
+    }
+
+    private func model(document: MapDocument, root: URL, script: [FakeTurn], probe: GenerationProbe? = nil) async throws -> AgentChatModel {
         let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "test/chat45", revision: "pinned"), runtime: "fake", weightsBytes: 0)
         let provider = FakeModelProvider(model: FakeLanguageModel(script: script, capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
+        probe?.provider = provider
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let profile = ModelProfile(id: "test-chat45", name: "Protocol test profile", text: identity.reference, vision: nil)
         let session = DocumentConversationSession(service: ConversationService(rootDirectory: root), jobs: NoJobOutcomes())
@@ -77,30 +86,31 @@ struct NativeAgentChatTests {
         let id = document.engine.documentLifecycleControl().documentId()
         #expect(duplicate.engine.documentLifecycleControl().documentId() == id && id != parent)
         let script = [
-            FakeTurn(steps: [.text("Holding the original run"), .delay(.seconds(30)), .text("Late result")]),
+            FakeTurn(steps: [.delay(.seconds(30)), .text("Late result")]),
             FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
             FakeTurn(steps: [.text("The retained constraints allow inspection only.")]),
         ]
-        let firstChat = try await model(document: document, root: history, script: script)
-        let secondChat = try await model(document: duplicate, root: history, script: script)
+        let firstProbe = GenerationProbe(); let secondProbe = GenerationProbe()
+        let firstChat = try await model(document: document, root: history, script: script, probe: firstProbe)
+        let secondChat = try await model(document: duplicate, root: history, script: script, probe: secondProbe)
         #expect(document.installChatPresentationForTesting(firstChat))
         #expect(duplicate.installChatPresentationForTesting(secondChat))
         firstChat.composer = "Inspect this map"; firstChat.send()
-        try await eventually { firstChat.rows.contains { $0.kind == .generated && $0.text == "Holding the original run" } }
+        try await eventually(model: firstChat) { firstChat.busy && firstProbe.started }
         secondChat.composer = "Inspect this copy"; secondChat.send()
-        try await eventually { secondChat.rows.contains { $0.kind == .generated && $0.text == "Holding the original run" } }
+        try await eventually(model: secondChat) { secondChat.busy && secondProbe.started }
         let firstRevision = document.engine.revision(); let secondRevision = duplicate.engine.revision()
         let session = DocumentConversationSession(service: service, jobs: NoJobOutcomes())
         let historyController = ConversationHistoryController(session: session, engine: document.engine) { package.path }
         #expect(try await historyController.importFromParent() == 1)
-        try await eventually { !firstChat.busy && !secondChat.busy }
+        try await eventually(model: firstChat) { !firstChat.busy && !secondChat.busy }
         #expect(firstChat.stage == .cancelled && secondChat.stage == .cancelled)
         #expect(!AgentNativePreparationActivity.shared.isPreparing(documentID: id))
         #expect(document.engine.revision() == firstRevision && duplicate.engine.revision() == secondRevision)
         firstChat.newConversation(); secondChat.newConversation()
         firstChat.composer = "List this map's layers"; firstChat.send()
         secondChat.composer = "List this copy's layers"; secondChat.send()
-        try await eventually { !firstChat.busy && !secondChat.busy }
+        try await eventually(model: firstChat) { !firstChat.busy && !secondChat.busy }
         #expect(firstChat.retainedConstraints && secondChat.retainedConstraints)
         #expect(firstChat.capabilityScopeText.contains("inspection only") && secondChat.capabilityScopeText.contains("inspection only"))
         #expect(document.engine.revision() == firstRevision && duplicate.engine.revision() == secondRevision)
@@ -112,6 +122,11 @@ struct NativeAgentChatTests {
         let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
         let document = MapDocument(); let other = MapDocument(); defer { document.close(); other.close() }
         let layer = try lineFixture(document: document, root: root)
+        // Imported defaults may contain SQL. This constant-style edit/Undo check
+        // starts from the actual constant-only representation that simpleStyle reads.
+        #expect(try document.engine.setSimpleStyle(layerId: layer, style: .init(
+            fill: nil, stroke: .init(r: 0, g: 80, b: 180, a: 255), strokeWidth: 1)))
+        document.state.refresh(from: document.engine)
         let initial = try #require(try document.engine.simpleStyle(layerId: layer))
         let package = root.appendingPathComponent("preview-edited.bcarto")
         try await save(document, to: package)
@@ -122,12 +137,12 @@ struct NativeAgentChatTests {
             FakeTurn(steps: [.text("The engine changed this river's stroke width.")]),
         ])
         model.composer = "Make this river's stroke thinner"; model.send()
-        try await eventually { !model.busy }
+        try await eventually(model: model) { !model.busy }
         #expect(model.stage == .completed)
         #expect(try document.engine.simpleStyle(layerId: layer)?.strokeWidth == 0.25)
         #expect(document.engine.revision() == baseline + 1)
         #expect(model.rows.contains { $0.kind == .verified && $0.operationKey != nil && $0.text.contains("style.simple.set") })
-        try await eventually { document.isDocumentEdited && document.undoManager?.canUndo == true }
+        try await eventually(model: model) { document.isDocumentEdited && document.undoManager?.canUndo == true }
         #expect(other.engine.revision() == otherRevision && other.engine.listLayers().isEmpty)
         try await save(document, to: package)
         #expect(!document.isDocumentEdited)
@@ -135,7 +150,7 @@ struct NativeAgentChatTests {
         #expect(try reopened.simpleStyle(layerId: layer)?.strokeWidth == 0.25)
         #expect(reopened.documentId() == document.engine.documentId())
         document.undoManager?.undo()
-        try await eventually { document.engine.revision() == baseline + 2 }
+        try await eventually(model: model) { document.engine.revision() == baseline + 2 }
         #expect(try document.engine.simpleStyle(layerId: layer) == initial)
         #expect(document.isDocumentEdited, "Chronological Undo away from the saved edit is dirty")
         #expect(other.engine.revision() == otherRevision)
@@ -266,18 +281,20 @@ struct NativeAgentChatTests {
         #expect(first.engine.revision() == revision)
     }
 
-    @Test func stopDuringStreamingKeepsTheRealCancelledRunAndManualEditsRemainIndependent() async throws {
+    @Test func stopDuringSDKGenerationKeepsTheRealCancelledRunAndManualEditsRemainIndependent() async throws {
         let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
         let document = MapDocument(); defer { document.close() }
-        let model = try await model(document: document, root: root, script: [FakeTurn(steps: [.text("Starting"), .delay(.seconds(30)), .text("Late text")])])
+        let probe = GenerationProbe()
+        let model = try await model(document: document, root: root,
+            script: [FakeTurn(steps: [.delay(.seconds(30)), .text("Late text")])], probe: probe)
         model.composer = "Inspect this map"; model.send()
-        try await eventually { model.busy && model.rows.contains { $0.kind == .generated && $0.text == "Starting" } }
+        try await eventually(model: model) { model.busy && probe.started }
         let revision = document.engine.revision()
         _ = try document.engine.setCrs(crs: "EPSG:4326")
         document.changed()
         model.stop()
         #expect(model.stage == .cancelling)
-        try await eventually { !model.busy }
+        try await eventually(model: model) { !model.busy }
         #expect(model.stage == .cancelled && !model.rows.contains { $0.text.contains("Late text") })
         #expect(document.engine.revision() == revision + 1)
         #expect(document.state.crs == "EPSG:4326")
@@ -369,11 +386,12 @@ struct NativeAgentChatTests {
         let original = try document.nativeAgentHost()
         let lifecycle = document.engine.documentLifecycleControl()
         let documentID = lifecycle.documentId(); let incarnation = lifecycle.incarnationId()
+        let probe = GenerationProbe()
         let model = try await model(document: document, root: root.appendingPathComponent("history"), script: [
-            FakeTurn(steps: [.text("Starting old work"), .delay(.seconds(30)), .text("Late old answer")]),
-        ])
+            FakeTurn(steps: [.delay(.seconds(30)), .text("Late old answer")]),
+        ], probe: probe)
         model.composer = "Inspect this map"; model.send()
-        try await eventually { model.busy && model.rows.contains { $0.kind == .generated && $0.text == "Starting old work" } }
+        try await eventually(model: model) { model.busy && probe.started }
         try document.read(from: package, ofType: "com.bettercartography.bcarto.project")
         model.refreshBinding()
         #expect(document.engine.documentId() == documentID)
@@ -385,6 +403,8 @@ struct NativeAgentChatTests {
         // The actual cancelled SDK reader retains its old presentation session;
         // do not bypass that boundary by injecting values into consume directly.
         for _ in 0..<100 { await Task.yield() }
-        #expect(model.rows.isEmpty && !model.busy)
+        try await eventually(model: model) { !model.loadingHistory }
+        #expect(model.stage == .idle && !model.busy)
+        #expect(!model.rows.contains { $0.text.contains("Late old answer") }, "Reopening may load recorded history, but cannot adopt a late old SDK response")
     }
 }
