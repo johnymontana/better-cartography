@@ -126,8 +126,8 @@ The integrated engine passed formatting, strict workspace Clippy and 1,861
 GPU-required workspace tests plus one subprocess test in #579.
 
 The focused review follow-up passed 13 tests in 5.395 seconds
-(`/tmp/m3-637-controlled-followup.log`): actual factory/persistence revocation,
-exact callback reconciliation and observer lifetime, document-wide facts,
+(`/tmp/m3-637-controlled-followup.log`): exact callback reconciliation and
+observer lifetime, document-wide facts,
 real changed-CRS partial continuation and both gated Stop/transition races.
 
 The full CartoAgent package compiled and ran 415 tests. All Runner tests passed;
