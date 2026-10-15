@@ -240,7 +240,7 @@ failures; the default complete-input cost and provider acceptance remain unmeasu
 The runtime window was released for source correction and independent review. New
 fixture lifetime warnings also remain pending the parent's #695 integration.
 
-## Source replacement after checkpoint 03 (uncompiled)
+## Source replacement after checkpoint 03
 
 The public macOS 27 LanguageModel/LanguageModelExecutor seam supports a smaller
 correction than forcing ordinary tool boundaries. InputAdmittedLanguageModel wraps
@@ -293,8 +293,9 @@ schema/options/reserve accounting, bounded chunk reconstruction and actual liter
 SDK continuations. Installed-tokenizer tests compare unchanged non-null token IDs and
 raw upstream failure versus literal-null production rendering. Public loaded-processor
 parity is opt-in with CARTO_AGENT_PROCESSOR_PARITY=1 for an explicitly scheduled window;
-it loads existing weights and prepares input without a forward pass. All new source is
-uncompiled and pending independent review/runtime. No actual provider acceptance,
+it loads existing weights and prepares input without a forward pass. This source was
+then pending independent review/runtime; checkpoint 04 below records the narrow compile
+and callable checks. No actual provider acceptance,
 default fit, semantic quality or hardware qualification follows from these declarations.
 
 Independent source review identified an output-reserve mismatch: the runner previously
@@ -305,7 +306,7 @@ actual request unchanged. New runner-path coverage observes the first request, a
 internal tool continuation and later recovery request, requiring a non-nil cap within the same 512-token ceiling
 and recorded reserve throughout. Its input window is explicitly roomy only to isolate
 this mechanism; the unchanged production 4096/512 context-fit gate remains separate.
-This correction and its tests are uncompiled pending the next scheduled window.
+The correction/tests compile in checkpoint 04, but their runtime checks remain pending.
 
 The same source review found that a later empty instruction entry could clear the
 canonical first entry's enabled schemas in the MLX projection. The correction gathers
@@ -314,4 +315,29 @@ return unsupported rather than a false complete count. A typed two-instruction r
 test checks the actual enabled schema survives once. The bounded prefix artifact marks
 multiple instruction/prompt entries unsupported and incomplete, preserving its first
 entry instead of overwriting evidence while claiming complete reconstruction. These
-source corrections are also uncompiled; no review finding is treated as runtime proof.
+source corrections compile in checkpoint 04; their new regressions have not run and no
+review finding is treated as runtime proof.
+
+## Callable SDK/tokenizer checkpoint 04
+
+[682-schema-checkpoint04.json](682-schema-checkpoint04.json) records the bounded
+two-suite run at tested commit d025923ce57d54024964e6c0a5d1917878fd8fda, app tree
+d81c091ce29aeef980350361a65e77fe6eb84812. The initial attempt at 35a57bec failed
+test-source compilation on Prompt construction/Tool name ambiguity; five test-only
+type qualifications fixed it. The retry passed both authorized suites: six executed
+tests passed and one loaded-processor test was explicitly skipped. Full emitted ten-tool
+schemas, exact commands/source/trees and both log hashes are retained. The shared CI
+lock was released after the two suites; no snapshot was published from this partial run.
+
+The actual SDK callable path now preserves required equals:null and nested literal null;
+omitting the required literal never executes the control. Installed raw upstream template
+failure versus production null preservation and unchanged non-null token IDs passed.
+The actual scripted SDK continuation rendered 350 tokens with the installed Qwen tokenizer
+at commit 50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b. That number describes only the small
+literal probe, not the full agent request or default profile fit.
+
+All test source compiled, but the request-admission/repair/reserve/accounting/harness
+suites were not executed. No SQLite harness, model weight loading, processor preparation,
+real-model inference, actual-provider generation schema acceptance, GUI or full CI ran.
+The opt-in processor environment was unset. The default complete-input cost remains
+unmeasured and 4096/512 unchanged; #682 and full-agent acceptance remain open.
