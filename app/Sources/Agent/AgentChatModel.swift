@@ -31,10 +31,15 @@ protocol AgentChatBackend: AnyObject, Sendable {
     var documentID: String { get }
     var documentName: String { get }
     var incarnation: UUID? { get }
+    var historyImportInFlight: Bool { get }
     func history(conversationID: UUID?) async throws -> AgentChatHistory
     func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?)
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool
     func nativeHandler(_ completion: AgentToolCompletion) throws -> (@Sendable (NativeHostContinuation) async throws -> Outcome)?
+}
+
+extension AgentChatBackend {
+    var historyImportInFlight: Bool { false }
 }
 
 @MainActor @Observable
@@ -63,6 +68,7 @@ final class AgentChatModel {
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var actionTask: Task<Void, Never>?
     @ObservationIgnored private var sessionID = UUID()
+    @ObservationIgnored private var historyGeneration = UUID()
     @ObservationIgnored private var boundDocumentID: String
     @ObservationIgnored private var currentRunID: UUID?
     @ObservationIgnored private var boundIncarnation: UUID?
@@ -80,30 +86,32 @@ final class AgentChatModel {
     var capabilityScopeText: String {
         retainedConstraints ? "Interactive preview · inspection only" : "Interactive preview · layer appearance and view edits"
     }
-    var canSend: Bool { !closed && !busy && !hasInFlightEffect && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canSend: Bool { !closed && !busy && !hasInFlightEffect && !backend.historyImportInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var canStop: Bool { busy && !stopping }
     var canContinueNative: Bool { nativeInput != nil && stage == .waitingForInput && !stopping }
-    var canSteer: Bool { busy && runReadyForCorrections && runner != nil && !stopping && !transitioning && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canSteer: Bool { busy && runReadyForCorrections && runner != nil && !stopping && !transitioning && !backend.historyImportInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     func reload(conversationID selected: UUID? = nil) {
-        guard !busy, !closed else { return }
+        guard !busy, !closed, !hasInFlightEffect else { return }
         refreshBinding()
         let session = sessionID
+        let request = UUID(); historyGeneration = request
         actionTask = Task { [weak self] in
             guard let self else { return }
             do {
                 let history = try await backend.history(conversationID: selected ?? conversationID)
-                guard session == sessionID, !closed, !busy else { return }
+                guard session == sessionID, historyGeneration == request, !closed, !busy else { return }
                 conversations = history.conversations; conversationID = history.selected
                 recoveryRuns = history.runs.filter { $0.state == .interrupted }
                 rows = history.events.compactMap(Self.historyRow).suffix(Self.rowLimit).map { $0 }
                 unavailable = nil
-            } catch { if session == sessionID { unavailable = Self.errorText(error) } }
+            } catch { if session == sessionID, historyGeneration == request { unavailable = Self.errorText(error) } }
         }
     }
 
     func newConversation() {
         guard !busy, !hasInFlightEffect else { return }
+        sessionID = UUID(); historyGeneration = UUID(); currentRunID = nil; streamingRowID = nil
         detachRunner(); conversationID = nil; rows = []; recoveryRuns = []
         runReadyForCorrections = false
         selectedCapabilityScopeName = nil; retainedConstraints = false
@@ -117,12 +125,13 @@ final class AgentChatModel {
     }
 
     func resume(_ run: RunRecord) {
-        guard !busy, recoveryRuns.contains(where: { $0.id == run.id }) else { return }
+        guard !busy, !backend.historyImportInFlight, recoveryRuns.contains(where: { $0.id == run.id }) else { return }
         beginAction(goal: run.goal ?? "Resume interrupted run", recovery: run.id)
     }
 
     private func beginAction(goal: String, recovery: UUID?) {
         refreshBinding()
+        historyGeneration = UUID()
         currentRunID = nil; streamingRowID = nil
         runReadyForCorrections = false
         selectedCapabilityScopeName = nil; retainedConstraints = false
@@ -225,6 +234,7 @@ final class AgentChatModel {
     /// Stop remains core-owned; this prevents stale UI callbacks adopting a new map.
     func invalidate(closing: Bool = false) {
         runner?.stop(); detachRunner(); sessionID = UUID(); closed = closing
+        historyGeneration = UUID()
         busy = false; stopping = false; transitioning = false; currentRunID = nil; question = nil; approval = nil; nativeInput = nil
         hasInFlightEffect = false; conversationID = nil; rows = []; recoveryRuns = []; stage = .idle
         runReadyForCorrections = false
@@ -298,9 +308,11 @@ final class AgentChatModel {
 
     private func refreshConversationList() {
         let session = sessionID
+        let request = historyGeneration
         Task { [weak self] in
             guard let self else { return }
-            guard let history = try? await backend.history(conversationID: conversationID), session == sessionID, !closed else { return }
+            guard let history = try? await backend.history(conversationID: conversationID), session == sessionID,
+                  request == historyGeneration, !closed else { return }
             conversations = history.conversations
             recoveryRuns = history.runs.filter { $0.state == .interrupted }
         }

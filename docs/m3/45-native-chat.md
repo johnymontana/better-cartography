@@ -46,6 +46,14 @@ a run. Existing History and Models windows retain export/delete/retention/instal
 semantics. No profile is changed, model downloaded or provider fallback selected
 by starting chat.
 
+Async history loads carry their own UI generation. New Chat, a newer selection or
+run preparation cannot be retargeted by an older load completing later. New Chat
+also retires its old event-reader lineage. Native Import History stops every open
+Chat panel sharing the accepted document UUID before its off-main store transaction.
+A temporary native UI hold prevents new starts during that transaction; the next
+explicit start rechecks actual imported facts through the shared runner. This does
+not claim cross-process/headless fact synchronization or restore history authority.
+
 The shared coordinator's atomic `ensureProvider` reuses exact selected references.
 A different reference while another document holds a lease, generation or
 retirement is refused without cancelling that work. The selected references are

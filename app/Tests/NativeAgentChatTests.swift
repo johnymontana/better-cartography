@@ -52,6 +52,60 @@ struct NativeAgentChatTests {
         }
     }
 
+    @Test func nativeHistoryImportStopsBothSameUUIDChatsBeforeRetainingConstraints() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let history = root.appendingPathComponent("history")
+        let document = MapDocument(); let duplicate = MapDocument()
+        let controller = NSDocumentController.shared
+        controller.addDocument(document); controller.addDocument(duplicate)
+        defer {
+            document.close(); duplicate.close()
+            controller.removeDocument(document); controller.removeDocument(duplicate)
+        }
+        _ = try lineFixture(document: document, root: root)
+        let service = ConversationService(rootDirectory: history)
+        let parent = document.engine.documentLifecycleControl().documentId()
+        let (originalStore, _) = try service.store(for: parent, parentDocumentID: nil,
+            currentRevision: document.engine.revision(), jobs: NoJobOutcomes(), packagePath: nil)
+        let originalConversation = try originalStore.createConversation(title: "Original constraints")
+        let event = try originalStore.record(.init(conversationID: originalConversation, kind: .userPrompt, text: "Keep my labels"))
+        _ = try originalStore.setConstraint(conversationID: originalConversation, text: "Keep my labels", sourceEventID: event)
+        _ = document.engine.forkDocumentIdentity()
+        let package = root.appendingPathComponent("same-history-copy.bcarto")
+        try await save(document, to: package)
+        try duplicate.read(from: package, ofType: "com.bettercartography.bcarto.project")
+        let id = document.engine.documentLifecycleControl().documentId()
+        #expect(duplicate.engine.documentLifecycleControl().documentId() == id && id != parent)
+        let script = [
+            FakeTurn(steps: [.text("Holding the original run"), .delay(.seconds(30)), .text("Late result")]),
+            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.text("The retained constraints allow inspection only.")]),
+        ]
+        let firstChat = try await model(document: document, root: history, script: script)
+        let secondChat = try await model(document: duplicate, root: history, script: script)
+        #expect(document.installChatPresentationForTesting(firstChat))
+        #expect(duplicate.installChatPresentationForTesting(secondChat))
+        firstChat.composer = "Inspect this map"; firstChat.send()
+        try await eventually { firstChat.rows.contains { $0.kind == .generated && $0.text == "Holding the original run" } }
+        secondChat.composer = "Inspect this copy"; secondChat.send()
+        try await eventually { secondChat.rows.contains { $0.kind == .generated && $0.text == "Holding the original run" } }
+        let firstRevision = document.engine.revision(); let secondRevision = duplicate.engine.revision()
+        let session = DocumentConversationSession(service: service, jobs: NoJobOutcomes())
+        let historyController = ConversationHistoryController(session: session, engine: document.engine) { package.path }
+        #expect(try await historyController.importFromParent() == 1)
+        try await eventually { !firstChat.busy && !secondChat.busy }
+        #expect(firstChat.stage == .cancelled && secondChat.stage == .cancelled)
+        #expect(!DocumentHistoryActivity.shared.isImporting(documentID: id))
+        #expect(document.engine.revision() == firstRevision && duplicate.engine.revision() == secondRevision)
+        firstChat.newConversation(); secondChat.newConversation()
+        firstChat.composer = "List this map's layers"; firstChat.send()
+        secondChat.composer = "List this copy's layers"; secondChat.send()
+        try await eventually { !firstChat.busy && !secondChat.busy }
+        #expect(firstChat.retainedConstraints && secondChat.retainedConstraints)
+        #expect(firstChat.capabilityScopeText.contains("inspection only") && secondChat.capabilityScopeText.contains("inspection only"))
+        #expect(document.engine.revision() == firstRevision && duplicate.engine.revision() == secondRevision)
+    }
+
     /// #504 must deliver the actual Agent-origin commit to dirty/Undo state;
     /// Chat's verified-result reducer deliberately does not call changed/registerUndo.
     @Test func actualPreviewSimpleEditMirrorsNativeUndoAndSaveWithoutTouchingAnotherMap() async throws {

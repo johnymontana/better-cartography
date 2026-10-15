@@ -58,6 +58,23 @@ final class MapDocument: DraftAwareDocument {
         return chat
     }
     @MainActor var agentJobBridge: EngineJobBridge? { jobBridge }
+    #if DEBUG
+    /// Isolated native tests use an actual Runner/Engine with a scripted SDK
+    /// provider. This neither changes process model selection nor run authority.
+    @MainActor func installChatPresentationForTesting(_ model: AgentChatModel) -> Bool {
+        guard model.documentID == engine.documentLifecycleControl().documentId() else { return false }
+        agentChat = model; return true
+    }
+    #endif
+    /// Stop every native panel sharing the actual history UUID before a write.
+    /// Same-package windows have distinct controls but share this history store.
+    @MainActor static func stopChatsForHistoryImport(documentID: String) {
+        for case let document as MapDocument in NSDocumentController.shared.documents {
+            let accepted = document.engine.documentLifecycleControl()
+            guard !accepted.isClosed(), accepted.documentId() == documentID else { continue }
+            document.agentChat?.stop()
+        }
+    }
     @MainActor func synchronizeAgentContext() {
         hostContextSync.push(HostContextSync.payload(state: state, engine: engine))
     }

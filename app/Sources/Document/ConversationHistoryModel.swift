@@ -57,7 +57,7 @@ protocol ConversationHistoryBackend: AnyObject {
     func export(_ id: UUID?, to url: URL) throws
     func exportDiagnostics(to url: URL) throws
     func setRetention(days: Int?) throws
-    func importFromParent() throws -> Int
+    func importFromParent() async throws -> Int
 }
 
 /// Map › Conversation History…: the map's local conversation records with delete,
@@ -70,6 +70,7 @@ final class ConversationHistoryModel {
     private(set) var unavailable: String?
     /// The outcome of the last action, for the sheet's status line.
     private(set) var status: String?
+    private(set) var importingHistory = false
     var selection: UUID?
 
     @ObservationIgnored private let backend: any ConversationHistoryBackend
@@ -82,7 +83,7 @@ final class ConversationHistoryModel {
     var rows: [ConversationHistoryRow] { snapshot?.rows ?? [] }
     var retention: HistoryRetentionChoice { HistoryRetentionChoice(days: snapshot?.retentionDays) }
     /// "Import history from original…" shows only when the original has history.
-    var canImportFromParent: Bool { snapshot?.parentHasHistory ?? false }
+    var canImportFromParent: Bool { !importingHistory && (snapshot?.parentHasHistory ?? false) }
     /// Also offered when the history cannot be read (damaged, or from a newer app):
     /// deleting removes the files without opening them, the only reset that state has.
     var canDeleteAll: Bool { unavailable != nil || !rows.isEmpty }
@@ -122,10 +123,17 @@ final class ConversationHistoryModel {
         perform { try self.backend.setRetention(days: choice.days); return Self.retentionConsequence(choice) }
     }
 
-    func importFromParent() {
-        perform {
-            let count = try self.backend.importFromParent()
-            return count == 0 ? "Nothing new to import." : "Imported \(count) conversation\(count == 1 ? "" : "s")."
+    @discardableResult
+    func importFromParent() -> Task<Void, Never> {
+        guard !importingHistory else { return Task {} }
+        importingHistory = true
+        return Task {
+            defer { importingHistory = false }
+            do {
+                let count = try await backend.importFromParent()
+                status = count == 0 ? "Nothing new to import." : "Imported \(count) conversation\(count == 1 ? "" : "s")."
+            } catch { status = "Failed: \(error.localizedDescription)" }
+            reload()
         }
     }
 

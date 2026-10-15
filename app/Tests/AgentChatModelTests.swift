@@ -10,7 +10,13 @@ private final class ChatPresentationBackend: AgentChatBackend {
     var documentName = "Same map"
     var incarnation: UUID? = UUID()
     var nativePending = false
-    func history(conversationID: UUID?) async throws -> AgentChatHistory { AgentChatHistory() }
+    var historyImportInFlight = false
+    var holdHistory = false
+    var heldHistory: [CheckedContinuation<AgentChatHistory, any Error>] = []
+    func history(conversationID: UUID?) async throws -> AgentChatHistory {
+        if holdHistory { return try await withCheckedThrowingContinuation { heldHistory.append($0) } }
+        return AgentChatHistory()
+    }
     func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) { throw AgentRunnerError.noRun }
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool { nativePending }
     func nativeHandler(_ completion: AgentToolCompletion) throws -> (@Sendable (NativeHostContinuation) async throws -> Outcome)? { nil }
@@ -18,6 +24,50 @@ private final class ChatPresentationBackend: AgentChatBackend {
 
 @MainActor
 struct AgentChatModelTests {
+    @Test func lateHistoryReadCannotRetargetANewChat() async throws {
+        let backend = ChatPresentationBackend(); backend.holdHistory = true
+        let model = AgentChatModel(backend: backend); let previous = UUID()
+        model.reload(conversationID: previous)
+        for _ in 0..<1_000 where backend.heldHistory.isEmpty { await Task.yield() }
+        let pending = try #require(backend.heldHistory.first)
+        model.newConversation()
+        pending.resume(returning: AgentChatHistory(selected: previous, events: [
+            .init(conversationID: previous, kind: .userPrompt, text: "Old conversation")
+        ]))
+        for _ in 0..<100 { await Task.yield() }
+        #expect(model.conversationID == nil && model.rows.isEmpty)
+    }
+
+    @Test func olderHistorySelectionCannotOverrideTheLatestSelection() async throws {
+        let backend = ChatPresentationBackend(); backend.holdHistory = true
+        let model = AgentChatModel(backend: backend); let older = UUID(); let newest = UUID()
+        model.reload(conversationID: older)
+        for _ in 0..<1_000 where backend.heldHistory.count < 1 { await Task.yield() }
+        let first = try #require(backend.heldHistory.first)
+        model.reload(conversationID: newest)
+        for _ in 0..<1_000 where backend.heldHistory.count < 2 { await Task.yield() }
+        try #require(backend.heldHistory.count == 2)
+        let second = try #require(backend.heldHistory.last)
+        second.resume(returning: AgentChatHistory(selected: newest))
+        for _ in 0..<1_000 where model.conversationID != newest { await Task.yield() }
+        first.resume(returning: AgentChatHistory(selected: older, events: [
+            .init(conversationID: older, kind: .userPrompt, text: "Late old selection")
+        ]))
+        for _ in 0..<100 { await Task.yield() }
+        #expect(model.conversationID == newest && model.rows.isEmpty)
+    }
+
+    @Test func anActualNativeHistoryImportHoldsNewUIStarts() {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend)
+        model.composer = "Inspect this map"
+        #expect(model.canSend)
+        backend.historyImportInFlight = true
+        #expect(!model.canSend)
+        model.send()
+        #expect(!model.busy && model.rows.isEmpty)
+        backend.historyImportInFlight = false
+        #expect(model.canSend)
+    }
     @Test func stopBeforePreparationReturnsShowsStoppedAndCannotBecomeAStartFailure() async {
         let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend)
         model.composer = "Start a run"; model.send(); model.stop()

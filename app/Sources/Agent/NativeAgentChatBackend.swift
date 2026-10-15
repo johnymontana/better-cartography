@@ -34,6 +34,7 @@ final class NativeAgentChatBackend: AgentChatBackend {
     var documentID: String { acceptedIdentity?.id ?? "" }
     var documentName: String { document?.displayName ?? "Closed map" }
     var incarnation: UUID? { acceptedIdentity?.incarnation }
+    var historyImportInFlight: Bool { DocumentHistoryActivity.shared.isImporting(documentID: documentID) }
 
     func history(conversationID: UUID?) async throws -> AgentChatHistory {
         guard let document else { throw AgentRunnerError.wrongDocument }
@@ -57,6 +58,7 @@ final class NativeAgentChatBackend: AgentChatBackend {
 
     func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
         guard let document else { throw AgentRunnerError.wrongDocument }
+        guard !historyImportInFlight else { throw Self.historyImportError() }
         try document.flushPendingDocumentEdits()
         guard let accepted = acceptedIdentity else { throw AgentRunnerError.wrongDocument }
         let incarnation = accepted.incarnation
@@ -79,6 +81,7 @@ final class NativeAgentChatBackend: AgentChatBackend {
         else { profile = try await management().prepareSelectedProviders(on: coordinator) }
         guard let currentIdentity = acceptedIdentity, currentIdentity.id == id,
               currentIdentity.incarnation == incarnation else { throw AgentRunnerError.wrongDocument }
+        guard !historyImportInFlight else { throw Self.historyImportError() }
         // Existing native host-context producer supplies actual current selection/view.
         // No model-authored source/event_id is interpreted as a user constraint.
         document.synchronizeAgentContext()
@@ -92,6 +95,11 @@ final class NativeAgentChatBackend: AgentChatBackend {
                                  capabilityScope: .interactivePreview)
         current = (conversation, incarnation, runner)
         return (runner, conversation, profile, try await runner.continuationTranscript())
+    }
+
+    private static func historyImportError() -> NSError {
+        NSError(domain: "BetterCartography.History", code: 1, userInfo: [NSLocalizedDescriptionKey:
+            "Conversation history is being imported. Wait for it to finish, then start a fresh run."])
     }
 
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool {

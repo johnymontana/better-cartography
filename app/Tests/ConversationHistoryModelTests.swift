@@ -39,7 +39,7 @@ struct ConversationHistoryModelTests {
             retentionDays = days
         }
 
-        func importFromParent() throws -> Int {
+        func importFromParent() async throws -> Int {
             calls.append("import")
             rows.append(ConversationHistoryModelTests.row("Imported"))
             return 1
@@ -69,14 +69,14 @@ struct ConversationHistoryModelTests {
         #expect(ConversationHistoryModel.retentionConsequence(.forever) == "Conversations are kept until you delete them.")
     }
 
-    @Test func importFromOriginalShowsOnlyWhenTheParentHasHistory() {
+    @Test func importFromOriginalShowsOnlyWhenTheParentHasHistory() async {
         let backend = FakeBackend()
         let model = ConversationHistoryModel(backend: backend)
         #expect(!model.canImportFromParent)
         backend.parentHasHistory = true
         model.reload()
         #expect(model.canImportFromParent)
-        model.importFromParent()
+        await model.importFromParent().value
         #expect(backend.calls == ["import"])
         #expect(model.rows.map(\.title) == ["Imported"])
         #expect(model.status == "Imported 1 conversation.")
