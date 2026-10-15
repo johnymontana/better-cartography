@@ -11,4 +11,6 @@ private terminal diagnostic paired with the summary captured before settlement.
 Allow ordinary current reads to finish with a generated answer without a model
 plan, retaining strict effect-plan controls. Skip redundant same-phase transitions
 while keeping explicitly missing tools reachable. Real-model read success remains
-unqualified after two retained failures; this simplification awaits execution.
+unqualified after three retained failures. Accept an actual fresh terminal SDK
+answer after reading without requiring a finish call; keep plain text distinct
+from explicit completion/engine evidence. This correction awaits execution.

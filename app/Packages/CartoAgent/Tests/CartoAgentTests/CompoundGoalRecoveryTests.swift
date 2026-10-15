@@ -17,6 +17,72 @@ struct CompoundGoalRecoveryTests {
             "summary": .string(answer), "outcome": .string("done")]).jsonText)])
     }
 
+    @Test func preReadProseAndActualReadWithoutATerminalAnswerRemainIncomplete() async throws {
+        let fixture = try await AgentRunnerTests.harness([
+            FakeTurn(steps: [.text("I will inspect the actual layer list."),
+                .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: []), FakeTurn(steps: []),
+        ], capabilityScope: .interactivePreview)
+        let events = fixture.runner.subscribe()
+        _ = try await fixture.runner.start(goal: "Read layer_tree_list and report names", profile: AgentRunnerTests.profile, limits: Self.limits)
+        let (summary, _) = try await AgentRunnerTests.ended(events)
+        #expect(summary.stage == .failed && summary.completion == nil && summary.goalEvidence == nil && summary.finishSummary == nil)
+        #expect(summary.toolCompletions.map(\.operationID) == ["layer.tree.list"])
+        #expect(summary.toolCompletions.first?.outcome.tag == "success" && summary.finalRevision == 0)
+    }
+
+    @Test func terminalProseAfterSchemaOnlyDoesNotInventACurrentRead() async throws {
+        let fixture = try await AgentRunnerTests.harness([
+            GoalScript.inspect("layer_tree_list"),
+            FakeTurn(steps: [.text("The tool schema lists layer names.")]),
+            FakeTurn(steps: [.text("I still have not read this map.")]),
+        ], capabilityScope: .interactivePreview)
+        let events = fixture.runner.subscribe()
+        _ = try await fixture.runner.start(goal: "Report layer names", profile: AgentRunnerTests.profile, limits: Self.limits)
+        let (summary, _) = try await AgentRunnerTests.ended(events)
+        #expect(summary.stage == .failed && summary.completion == nil && summary.goalEvidence == nil)
+        #expect(summary.toolCompletions.map(\.operationID) == ["capability.registry.describe"])
+        #expect(summary.finalRevision == 0)
+    }
+
+    @Test func naturalAnswerAfterRecoveryCannotPromoteAnEarlierRejectedFinish() async throws {
+        let unsupported = "Earlier unsupported claim: I read all layers."
+        let actualAnswer = "The actual layer list is empty."
+        let fixture = try await AgentRunnerTests.harness([
+            GoalScript.inspect("layer_tree_list"),
+            Self.observationFinish(unsupported), // Schema only: this is rejected.
+            FakeTurn(steps: [.observeRequest { try GoalScript.requireCallable("layer_tree_list", in: $0) },
+                .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.text(actualAnswer)]),
+        ], capabilityScope: .interactivePreview)
+        let events = fixture.runner.subscribe()
+        let run = try await fixture.runner.start(goal: "Read layer_tree_list and report names", profile: AgentRunnerTests.profile, limits: Self.limits)
+        let (summary, _) = try await AgentRunnerTests.ended(events)
+        #expect(summary.stage == .completed, Comment(rawValue: summary.message))
+        #expect(summary.completion == nil && summary.finishSummary == nil && summary.goalEvidence == nil)
+        #expect(!summary.message.contains(unsupported))
+        #expect(summary.toolCompletions.map(\.operationID) == ["capability.registry.describe", "layer.tree.list"])
+        let conversation = try #require(fixture.store.run(run)?.conversationID)
+        #expect(fixture.store.events(conversationID: conversation).filter { $0.kind == .agentResponse }.map(\.text) == [actualAnswer])
+        #expect(summary.finalRevision == 0 && fixture.host.engine.revision() == 0)
+    }
+
+    @Test func partialProseThenActualSDKFailureCannotCompleteAfterARead() async throws {
+        let fixture = try await AgentRunnerTests.harness([
+            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.text("The layer list is empty."), .observeRequest { _ in
+                throw ProviderError.generationFailed("actual scripted SDK failure after partial text")
+            }]),
+        ], capabilityScope: .interactivePreview)
+        let events = fixture.runner.subscribe()
+        _ = try await fixture.runner.start(goal: "Read layer_tree_list and report names", profile: AgentRunnerTests.profile, limits: Self.limits)
+        let (summary, _) = try await AgentRunnerTests.ended(events)
+        #expect(summary.stage == .failed && summary.completion == nil && summary.goalEvidence == nil && summary.finishSummary == nil)
+        #expect(summary.message.contains("actual scripted SDK failure"))
+        #expect(summary.toolCompletions.map(\.operationID) == ["layer.tree.list"])
+        #expect(summary.finalRevision == 0)
+    }
+
     @Test func actualReadAndAnswerNeedNoPlanOrSamePhaseTransitions() async throws {
         let answer = "The map has no layers."
         let fixture = try await AgentRunnerTests.harness([

@@ -1,8 +1,12 @@
 # #682 ordinary read/answer candidate
 
-This source-only candidate follows the actual checkpoint10 read failure. The two
-actual ordinary reads across checkpoints09/10 remain **0/2 tasks achieved**. No
-generated model turn has executed this candidate. The first focused run compiled
+The original candidate follows the actual checkpoint10 read failure. Its later
+checkpoint11 focused retry passes99 tests in14 suites, but the actual Qwen read
+still fails: **0/3 tasks achieved** across checkpoints09–11. A real terminal SDK
+response answered after the read, then requiring a finish call spent the remaining
+context. [Checkpoint11](682-actual-read-checkpoint11.md) preserves that failure.
+The natural-response correction is source-only, uncompiled and unexecuted.
+The first focused run compiled
 and executed 99 tests but failed two fixture expectations in the same-UUID
 reopen case: the existing engine deliberately advances its revision on replacement.
 The failed receipt/log remain at `/private/tmp/m31-682-cycle11-focused-attempt01`
@@ -14,14 +18,22 @@ keeping the same document ID and revision. This correction changes no product ga
 reaching the model intact, redundant same-phase calls, exact budget refusal,
 startup failure and all preceding failed compilation receipts.
 
-An ordinary observation can now call the existing `finish` with a nonempty
-generated answer after a substantive successful current-revision read from this
-actual run/user-goal epoch. It needs no model plan or witnesses. Metadata/schema
+An ordinary observation may return plain text after a substantive successful
+current-revision read from this actual run/user-goal epoch. Only an actual
+successful SDK result can supply it: the existing handle's `turnStart` must place
+the last typed transcript entry in this generation, and that entry must be a
+nonempty text response. A tool-output ending, empty response, inherited history,
+pre-read prose or failed/partial generation cannot qualify. JSON-looking response
+text is not parsed as a finish declaration or authority. It needs no model plan,
+phase switch, finish or witnesses just to answer. A nonempty actual finish summary
+can still qualify through the existing route. Metadata/schema
 discovery alone, old/trusted/foreign reads, an empty finish or earlier prose cannot
 qualify. Every effective model invocation in that epoch must be an inspection;
 even a denied mutation or inner `capability.registry.run` effect prevents this
 route. Unknown/nested wrappers fail closed. The actual read receipts stay distinct
-from the model's answer, and `goalEvidence` remains nil.
+from the model's answer. For plain responses, `completion`, `finishSummary` and
+`goalEvidence` remain nil; existing `agent.response` persistence retains the text.
+A previously rejected finish cannot be promoted during a later natural answer.
 
 The guard checks latest factual results per key, pending input/approval,
 unresolved failures/validation, in-flight work, jobs/reconciliation and Stop. It

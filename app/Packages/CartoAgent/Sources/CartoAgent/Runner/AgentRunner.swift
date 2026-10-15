@@ -768,6 +768,7 @@ public actor AgentRunner {
             monitor.track(generation)
             var generationError: ProviderError?
             var visibleResponse = ""
+            var terminalResponse: String?
             for await event in generation.events {
                 guard context?.id == runID, context?.epoch == epoch else { generation.cancel(); break }
                 switch event {
@@ -778,6 +779,7 @@ public actor AgentRunner {
                     send(.modelText(text), runID: runID)
                 case .completed(let result):
                     context?.transcript = result.transcript
+                    if !monitor.snapshot.stopped { terminalResponse = generation.terminalResponseText(in: result) }
                     if !monitor.snapshot.stopped, !result.text.isEmpty, result.text != visibleResponse {
                         visibleResponse = result.text
                         send(.modelText(result.text), runID: runID)
@@ -805,7 +807,7 @@ public actor AgentRunner {
             await coordinator.release(acquired)
             reservation = nil; lease = nil
             guard context?.id == runID, context?.epoch == epoch else { return }
-            await classifyAfterTurn(generationError: generationError)
+            await classifyAfterTurn(generationError: generationError, terminalResponse: terminalResponse)
         } catch {
             if let reservation { await coordinator.release(reservation) }
             if let lease { await coordinator.release(lease) }
@@ -856,7 +858,7 @@ public actor AgentRunner {
         }
     }
 
-    private func classifyAfterTurn(generationError: ProviderError? = nil) async {
+    private func classifyAfterTurn(generationError: ProviderError? = nil, terminalResponse: String? = nil) async {
         guard var current = context else { return }
         let snapshot = current.monitor.snapshot
         if snapshot.stopped { await finish(stage: Self.haltedStage(snapshot), message: snapshot.reason ?? "Stopped."); return }
@@ -959,7 +961,7 @@ public actor AgentRunner {
             await finish(stage: .failed, message: snapshot.reason ?? "The request ended with unsuccessful tool or job results. Verified partial outcomes are retained.")
         } else if completion?.outcome == .blocked || completion?.outcome == .refused {
             await finish(stage: .failed, message: completion?.summary ?? "The requested work could not complete.")
-        } else if completion?.outcome == .done {
+        } else if completion?.outcome == .done || (current.goalPlan == nil && terminalResponse != nil) {
             let monitor = current.monitor
             let (revision, boundDocumentID) = await current.bridge.turn.withActionSlot { _ in
                 let revision = monitor.currentRevision()
@@ -985,10 +987,11 @@ public actor AgentRunner {
                 } else { await recoverCompletion("Goal evidence is incomplete: " + report.unresolved.joined(separator: "; ")) }
             } else if let problem = ReadAnswerCompletion.problem(runID: current.id, epochStartIndex: current.epochStartIndex,
                 snapshot: monitor.snapshot, manifest: current.bridge.catalog.manifest,
-                revision: revision, hasAnswer: !(completion?.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)) {
+                revision: revision, hasAnswer: terminalResponse != nil || !(completion?.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)) {
                 await recoverCompletion(problem)
             } else {
-                await finish(stage: .completed, message: "The model returned an answer using current inspection results. The answer remains model-authored.")
+                await finish(stage: .completed, message: "The model returned an answer using current inspection results. The answer remains model-authored.",
+                             terminalResponse: completion == nil ? terminalResponse : nil)
             }
         } else {
             await recoverCompletion(completion == nil ? "The generation ended without explicit completion." : "No goal plan was admitted before the requested effects; done does not establish completion.")
@@ -1005,7 +1008,7 @@ public actor AgentRunner {
         context = current
         // Diagnostics can contain model step IDs. Fence them as data, so they
         // cannot become new instructions or grant a broader tool scope.
-        launch(prompt: "Completion was not established. For an observation, read current facts then finish with your actual answer; no plan is needed. For effects, use the admitted plan and verify missing work without replaying successes; submit a plan before any effect. Ask actual missing input or finish blocked/refused with unperformed parts.\n" + Untrusted(diagnostic, origin: "completion diagnostic").text)
+        launch(prompt: "Completion was not established. For an observation, read current facts then answer in plain text; no finish or plan is needed. For effects, use the admitted plan and verify missing work without replaying successes; submit a plan before any effect. Ask actual missing input or finish blocked/refused with unperformed parts.\n" + Untrusted(diagnostic, origin: "completion diagnostic").text)
     }
 
     private static func currentRunFacts(snapshot: AgentRunMonitor.Snapshot) -> String {
@@ -1017,7 +1020,7 @@ public actor AgentRunner {
         return Untrusted(facts.isEmpty ? "None." : facts, origin: "current-run actual outcomes; prefixes may be truncated").text
     }
 
-    private func finish(stage: AgentRunStage, message: String) async {
+    private func finish(stage: AgentRunStage, message: String, terminalResponse: String? = nil) async {
         guard var current = context, !current.finishing else { return }
         current.finishing = true
         context = current
@@ -1037,13 +1040,15 @@ public actor AgentRunner {
         // previously selected successful finish.
         var terminalStage = finalSnapshot.haltKind == .closed ? stage : Self.haltedStage(finalSnapshot)
         var terminalMessage = finalSnapshot.haltKind == .closed ? message : finalSnapshot.reason ?? message
-        let completion = current.lastCompletion ?? current.bridge.controls.completion
+        // Natural completion belongs to this successful terminal response. A
+        // previously rejected finish cannot become its disposition or answer.
+        let completion = terminalResponse == nil ? current.lastCompletion ?? current.bridge.controls.completion : nil
         let goalEvidence = current.goalPlan?.report(witnessJSON: completion?.witnessesJSON, completions: finalSnapshot.completions,
             finalRevision: revision, hasModelAnswer: current.hasModelAnswer || !(completion?.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
             effectAdmissions: finalSnapshot.effectAdmissions, jobs: finalSnapshot.jobs, trustedKeys: finalSnapshot.trustedKeys)
         let observationProblem = current.goalPlan == nil ? ReadAnswerCompletion.problem(runID: current.id,
             epochStartIndex: current.epochStartIndex, snapshot: finalSnapshot, manifest: current.bridge.catalog.manifest, revision: revision,
-            hasAnswer: !(completion?.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)) : nil
+            hasAnswer: terminalResponse != nil || !(completion?.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)) : nil
         let verificationChanged = current.goalPlan == nil ? observationProblem != nil : goalEvidence?.isComplete != true
         if terminalStage == .completed, verificationChanged {
             terminalStage = .failed

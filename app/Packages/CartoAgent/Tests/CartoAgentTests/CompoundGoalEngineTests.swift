@@ -13,6 +13,42 @@ struct CompoundGoalEngineTests {
     // installed model's unchanged 4096/512 default context/output budget.
     static let limits = AgentRunLimits(contextTokens: 65_536, reservedOutputTokens: 512)
 
+    @Test func actualReadThenSuccessfulSDKTerminalTextAnswersWithoutFinishOrModelPlan() async throws {
+        let directory = try TemporaryDirectory()
+        let source = directory.url.appending(path: "actual-layers.geojson")
+        try BridgeFixtures.squareGeoJSON.write(to: source, atomically: true, encoding: .utf8)
+        let engine = Engine()
+        _ = try engine.importVector(path: source.path, name: "Tetons Lakes")
+        _ = try engine.importVector(path: source.path, name: "Waterways")
+        let baseline = engine.revision()
+        // Match the observed cycle11 response shape as literal generated text.
+        // No parsing of its JSON-looking summary/outcome can grant completion.
+        let answer = #"{"summary": "The layers and their names are:\n- Tetons Lakes\n- Waterways", "outcome": "done"}"#
+        let script = [
+            FakeTurn(steps: [.observeRequest { try GoalScript.requireCallable("layer_tree_list", in: $0) },
+                .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.text(answer)]),
+        ]
+        let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), engine.documentId())
+        let conversation = try store.createConversation(title: "Natural answer using actual layer facts")
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+        await coordinator.register(Fixtures.textProvider(script), role: .text)
+        let runner = AgentRunner(documentID: engine.documentId(), host: engine, coordinator: coordinator,
+                                 store: store, conversationID: conversation, capabilityScope: .interactivePreview)
+        ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
+        let events = runner.subscribe()
+        let run = try await runner.start(goal: "Read layer_tree_list and report layer names", profile: AgentRunnerTests.profile, limits: Self.limits)
+        let (summary, _) = try await AgentRunnerTests.ended(events)
+        #expect(summary.stage == .completed, Comment(rawValue: summary.message))
+        #expect(summary.completion == nil && summary.goalEvidence == nil && summary.finishSummary == nil)
+        #expect(summary.toolCalls == 1 && summary.toolCompletions.map(\.operationID) == ["layer.tree.list"])
+        #expect(summary.toolCompletions.first?.outcome.tag == "success")
+        #expect(engine.listLayers().map(\.name) == ["Tetons Lakes", "Waterways"])
+        #expect(summary.finalRevision == baseline && engine.revision() == baseline && !summary.hasInFlightEffect)
+        #expect(store.effects(runID: run).isEmpty)
+        #expect(store.events(conversationID: conversation).filter { $0.kind == .agentResponse }.map(\.text) == [answer])
+    }
+
     @Test(arguments: [0, 1, 2])
     func manualEditReplacementOrCloseAfterActualReadCannotComplete(change: Int) async throws {
         let replacement = change == 1
