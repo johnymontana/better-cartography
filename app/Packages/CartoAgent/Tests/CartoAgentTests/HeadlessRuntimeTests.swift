@@ -22,7 +22,12 @@ import Testing
         #expect(FileManager.default.createFile(atPath: protocolFile.path, contents: nil))
         let file = try FileHandle(forWritingTo: protocolFile)
         defer { try? file.close() }
-        let configuration = try HeadlessConfiguration.decode(Data(#"{"schema_version":1,"provider":"mock","capability_scope":"full","script":[[{"tool":"projection_crs_set","arguments":{"crs":"EPSG:4326"}}],[{"text":"The verified CRS change completed."}]]}"#.utf8))
+        // Use the tracked six-call protocol fixture in both transports. Its
+        // observed-key substitution is mock-only; production evidence stays real.
+        var repository = URL(fileURLWithPath: #filePath)
+        for _ in 0..<6 { repository.deleteLastPathComponent() }
+        let configuration = try HeadlessConfiguration.decode(Data(contentsOf:
+            repository.appending(path: "evals/smoke/headless-reproject.mock.json")))
         let catalog = try ModelCatalog.shipped()
         let runtimeCoordinator = ResourceCoordinator(profile:configuration.resourceProfile,pressure:FakeMemoryPressureSource())
         let runtime = HeadlessRuntime(configuration: configuration, output: HeadlessOutput(file:file), catalog:catalog,
@@ -50,7 +55,7 @@ import Testing
         }
         defer { runtime.stop(); run.cancel(); sender.finish() }
         sender.yield(.start(taskID:"runtime-equivalence",package:fixture.path,outputDirectory:out.path,
-            limits:.object(["wall_seconds":.integer(30),"tool_calls":.integer(4)])))
+            limits:.object(["wall_seconds":.integer(30),"tool_calls":.integer(6)])))
         _ = try await Self.message("ready",in:protocolFile)
         let goal = "Reproject the document to EPSG:4326."
         sender.yield(.turn(index:0,value:.object(["turn":.string("prompt"),"text":.string(goal)])))
@@ -63,17 +68,20 @@ import Testing
         #expect(done["provider_kind"] == .string("mock"))
         #expect(done["generation_started"] == .bool(true))
         #expect(done["unknown_effect"] == .bool(false))
-        #expect(done["verified_tool_records"] == .integer(1))
+        #expect(done["verified_tool_records"] == .integer(3))
         let actual = Engine()
         try actual.openPackage(path: out.appending(path:"final.bcarto").path)
         #expect(actual.documentId() == initial.documentId())
         #expect(actual.revision() == 1)
         let records = try String(contentsOf:out.appending(path:"verified-tools.jsonl"),encoding:.utf8)
             .split(separator:"\n").map { try JSONValue.parse(String($0)) }
-        #expect(records.first?["operation_id"] == .string("projection.crs.set"))
-        #expect(records.first?["outcome"]?["outcome"] == .string("success"))
+        #expect(records.count == 3)
+        #expect(records.compactMap { $0["operation_id"]?.stringValue } == ["projection.crs.get", "projection.crs.set", "projection.crs.get"])
+        #expect(records.allSatisfy { $0["outcome"]?["outcome"] == .string("success") })
+        #expect(records.first?["outcome"]?["result"] == .string("EPSG:3857"))
+        #expect(records.last?["outcome"]?["result"] == .string("EPSG:4326"))
         let publicOutput = try String(contentsOf:protocolFile,encoding:.utf8)
-        #expect(!publicOutput.contains(goal) && !publicOutput.contains("The verified CRS change completed."))
+        #expect(!publicOutput.contains(goal) && !publicOutput.contains("The verified CRS is EPSG:4326."))
 
         let native = Engine()
         try native.openPackage(path:fixture.path)
@@ -91,8 +99,8 @@ import Testing
         _ = try await runner.start(goal:goal,profile:profile)
         let (summary,_) = try await AgentRunnerTests.ended(events)
         #expect(summary.stage == .completed)
-        #expect(summary.toolCompletions.map(\.operationID) == ["projection.crs.set"])
-        #expect(summary.toolCompletions.first?.outcome.tag == "success")
+        #expect(summary.toolCompletions.map(\.operationID) == ["projection.crs.get", "projection.crs.set", "projection.crs.get"])
+        #expect(summary.toolCompletions.allSatisfy { $0.outcome.tag == "success" })
         #expect(try native.projectJson() == actual.projectJson())
     }
 

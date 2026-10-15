@@ -25,7 +25,7 @@ expected:
           value: "EPSG:4326"
 budgets:
   wall_seconds: 30
-  tool_calls: 4
+  tool_calls: 6
 provenance:
   established_by: conformance
   reference: view_and_projection_actions_match_session_and_undo_exactly
