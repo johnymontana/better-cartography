@@ -187,6 +187,18 @@ now uses the existing private 512 MiB control seam; actual adapter calls still
 use the production ledger, and all expected artifacts/refusal/lifetime assertions
 remain unchanged. Neither failed workspace attempt is qualified as passing.
 
+The combined pre-PR run then passed all 1,954 Rust tests with GPU and terrain
+fixtures required, plus strict Clippy and canonical schemas. The full native
+bundle exposed three stale Swift expectations that export was still pending.
+Those SDK routing tests now require implemented metadata and the actual
+file-overwrite approval outcome, with an owned destination, no output, no job and
+unchanged revision. The original transcript confirms that the real policy gate
+returned `needs_approval`; no export was granted or executed by these tests.
+The failed bundle is retained at
+`/tmp/m31-prepr-native04-20261015/app-tests.log`; separate scope/SQLite failures
+belong to #695. These revised routing assertions remain unrun until the next
+focused/full native checks.
+
 Pending generated-schema equality, required workspace
 tests, independent review, current exact-merge local CI and coordinated native
 QA. This receipt does not qualify actual model behavior, 16 GB hardware or a

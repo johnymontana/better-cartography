@@ -54,7 +54,11 @@ struct PhaseSwitchPromiseTests {
     /// Through a real `LanguageModelSession`: the `switch_phase` output the model read
     /// names exactly the tools the next turn's session gets.
     @Test func aSessionsNextTurnGetsThePromisedTools() async throws {
-        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let engine = Engine()
+        let directory = try TemporaryDirectory()
+        let path = directory.url.appendingPathComponent("unapproved.png").path
+        let arguments = JSONValue.object(["path": .string(path), "format": .string("png")]).jsonText
+        let bridge = try ToolBridge(invoker: engine, runID: UUID())
         let first = try await FakeProviderRoutingTests.run([("switch_phase", #"{"phase": "output", "reason": "export a PNG"}"#)],
                                                             bridge: bridge, phase: .documentData,
                                                             text: "reproject, then export a PNG")
@@ -65,12 +69,16 @@ struct PhaseSwitchPromiseTests {
         let tools = bridge.nextTurnTools(phase: .documentData, request: RoutingRequest(text: "reproject, then export a PNG"))
         #expect(Self.names(tools) == promised)
         let provider = Fixtures.textProvider([
-            FakeTurn(steps: [.toolCall(name: "export_raster_run", argumentsJSON: #"{"path": "/tmp/x.png", "format": "png"}"#)]),
+            FakeTurn(steps: [.toolCall(name: "export_raster_run", argumentsJSON: arguments)]),
             FakeTurn(steps: [.text("Done.")]),
         ])
         let result = try await provider.generate(GenerationRequest(instructions: "You edit a map.", prompt: Prompt("export a PNG"),
                                                                    tools: tools)).result()
         let output = try #require(FakeProviderRoutingTests.outputs(result).first)
-        #expect(output.text.hasPrefix("outcome: unavailable\noperation: export.raster.run"))
+        #expect(output.text.hasPrefix("outcome: needs_approval\noperation: export.raster.run\napproval_id: "))
+        #expect(output.text.contains("effect: file_overwrite\nscope: export.raster.run"))
+        #expect(engine.jobList().isEmpty && engine.revision() == 0)
+        #expect(FileManager.default.fileExists(atPath: directory.url.path))
+        #expect(!FileManager.default.fileExists(atPath: path))
     }
 }
