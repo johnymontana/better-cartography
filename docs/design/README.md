@@ -24,7 +24,7 @@ These design issues intentionally have no milestone: they form a cross-milestone
 
 Design status: Draft → Reviewed → Approved for implementation → Superseded. A review may return a draft for revision. Separately record implementation: Not started / Partial / Implemented / Verified, with build and evidence links. A merged documentation PR is not automatic design approval or native acceptance.
 
-Each package records revision, author, reviewer, approval date/comment, open decisions, affected engineering issues and verification scenarios. Use stable IDs (SHELL-001, COLLAB-001, CAT-001, GEO-001, VEC-001). Implementation PRs cite the exact approved revision and IDs; disagreements become explicit decision updates, not unilateral rewrites. Engineering remains in the engine command/display-list/undo contracts; prototypes do not create alternate business logic.
+Each package records revision, author, reviewer, approval date/comment, open decisions, affected engineering issues and verification scenarios. Use stable document-local IDs. Cite the exact path, commit and local ID; foundation seed IDs and expanded review IDs are not automatic aliases (see the cross-workflow review). Implementation PRs cite the exact approved revision and IDs; disagreements become explicit decision updates, not unilateral rewrites. Engineering remains in the engine command/display-list/undo contracts; prototypes do not create alternate business logic.
 
 ## First review sequence
 
@@ -38,4 +38,20 @@ Current sequence includes M3 Interactive Agent Preview → M3.1 Full Agent → M
 
 ## Acceptance of the foundation
 
-This PR establishes documents, package issues and review rules. Annotated native layouts, interactive prototypes, design approval and usability findings are subsequent package outputs. Nothing here claims they have been completed. No new app behavior, milestone edits or release approval.
+This PR establishes documents, package issues and review rules. Separate package PRs now contain annotated design drawings and interactive fixtures. They are linked below with pinned review versions. Detailed approval, native validation and production acceptance remain distinct and outstanding. No new app behavior, milestone edits or release approval.
+
+
+## Consolidated review and current packages
+
+Start with the [cross-workflow consistency and gap review](reviews/698-cross-workflow-review.md). The [machine-readable package registry](package-registry.json) pins the versions inspected. The founder has accepted the prototype direction and authorized continued design work; this is not a claim that every detailed requirement or native behavior has been approved or implemented.
+
+| Package | Review specification | Interactive fixture | PR |
+|---|---|---|---|
+| shell | [Review](https://github.com/johnymontana/better-cartography/blob/22210969de10183873343c42f7314fa442f64aed/docs/design/reviews/699-shell-review.md) | [Download HTML](https://github.com/johnymontana/better-cartography/blob/22210969de10183873343c42f7314fa442f64aed/design/shell-v0.1/prototype.html) | [#705](https://github.com/johnymontana/better-cartography/pull/705) |
+| collaboration | [Review](https://github.com/johnymontana/better-cartography/blob/776db5a9103bcd3ba92658ca899d9c6c1b81c788/docs/design/reviews/700-collaboration-review.md) | [Download HTML](https://github.com/johnymontana/better-cartography/blob/776db5a9103bcd3ba92658ca899d9c6c1b81c788/design/collaboration-v0.1/prototype.html) | [#707](https://github.com/johnymontana/better-cartography/pull/707) |
+| catalog | [Review](https://github.com/johnymontana/better-cartography/blob/f3851a808c9bc3c0bf28b9c0f26ec83e5e0f1683/docs/design/reviews/701-catalog-review.md) | [Download HTML](https://github.com/johnymontana/better-cartography/blob/f3851a808c9bc3c0bf28b9c0f26ec83e5e0f1683/design/catalog-v0.1/prototype.html) | [#708](https://github.com/johnymontana/better-cartography/pull/708) |
+| geoprocessing | [Review](https://github.com/johnymontana/better-cartography/blob/c5e3f092f1c72daaa24f1dca0170f45317bdbf07/docs/design/reviews/702-geoprocessing-review.md) | [Download HTML](https://github.com/johnymontana/better-cartography/blob/c5e3f092f1c72daaa24f1dca0170f45317bdbf07/design/geoprocessing-v0.1/prototype.html) | [#710](https://github.com/johnymontana/better-cartography/pull/710) |
+| vector | [Review](https://github.com/johnymontana/better-cartography/blob/192d3cace0a9149db01ad98629a2d405366186ce/docs/design/reviews/703-vector-editing-review.md) | [Download HTML](https://github.com/johnymontana/better-cartography/blob/192d3cace0a9149db01ad98629a2d405366186ce/design/vector-v0.1/prototype.html) | [#711](https://github.com/johnymontana/better-cartography/pull/711) |
+
+GitHub displays HTML source: download the file to run it locally. The registry uses commit-pinned links because the package PRs are independently reviewable and not yet merged. Their files are not assumed to exist on this foundation branch. The highest-priority next design step is one integrated document journey across acquisition, derived processing and representation editing, followed by native focus/Undo/accessibility validation. Existing engineering sequence and approval gates remain unchanged.
+

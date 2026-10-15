@@ -1,0 +1,1 @@
+- Add a consolidated design consistency/gap review and commit-pinned package registry for #698. Clarify shared action/state/history semantics, requirement citations and remaining integration/native evidence; link all five draft design packages from the foundation index.
