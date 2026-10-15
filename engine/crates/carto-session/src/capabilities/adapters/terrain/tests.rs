@@ -2141,13 +2141,19 @@ fn terrain_job_discovery_exposes_inline_cancel_limits() {
         "capability.registry.describe",
         json!({"id": "terrain.benchmark.run"}),
     )));
-    assert_eq!(benchmark["capability"]["cancellable"], false);
-    assert!(
-        benchmark["capability"]["summary"]
-            .as_str()
-            .unwrap()
-            .contains("currently has no cancellation point")
-    );
+    assert_eq!(benchmark["capability"]["version"], 2);
+    assert_eq!(benchmark["capability"]["cancellable"], true);
+    let summary = benchmark["capability"]["summary"].as_str().unwrap();
+    for required in [
+        "1024 × 1024 by default",
+        "Runs inline",
+        "another invoke cannot interrupt",
+        "Host Stop/Engine.cancel_job",
+        "between tiles",
+        "acknowledgement does not mean physical completion",
+    ] {
+        assert!(summary.contains(required), "benchmark: missing {required}");
+    }
 }
 
 /// A listening socket independently proves that production local handlers do

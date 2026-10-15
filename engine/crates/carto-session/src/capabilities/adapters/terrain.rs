@@ -227,6 +227,13 @@ fn remote_layer(
         return existing(&record).map(Some);
     }
     let control = TerrainReadControl::new(IMPORT_BUDGET)?;
+    // Descriptor validation precedes job registration. Keep those bounded reads
+    // attached to the actual run's independent Stop boundary too.
+    let agent = s.active_agent_run();
+    let _cancel = agent
+        .as_ref()
+        .map(|agent| agent.track_read_cancellation(control.cancellation_token()))
+        .transpose()?;
     match s.validate_local_terrain_input(id, &control) {
         Ok(()) => Ok(None),
         Err(error) if is_remote_refusal(&error) => Ok(Some(denied(row, "network"))),

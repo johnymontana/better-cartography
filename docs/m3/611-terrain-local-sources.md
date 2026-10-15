@@ -91,3 +91,23 @@ before source traversal and benchmark capability version 2. Neither reviewer ran
 builds or runtime tests. The #506 run-owned read-cancellation lease still needs to
 be integrated around pre-job source traversal after that foundation lands; this is
 an open implementation requirement, not an accepted Stop result.
+
+## Source integration after accepted output/admission train
+
+Rebased onto main `b8010812e2c3680884c518378902b9b0b9d91082`. The original
+reviewed checkpoint is preserved by `codex/611-pre-b801-6181cf21`. Source conflict
+resolution retains the accepted seven-row inline cancellation-discovery test
+and all transitive-source tests, all shared preparation/extent exclusion rows,
+and the existing render capture resolver path. The bounded benchmark v2 now
+updates that discovery test to its actual cooperative between-tile Stop contract:
+it still runs inline, another invoke cannot interrupt, and acknowledgement does
+not prove physical completion. This supersedes the historical uncancellable
+benchmark summary retained in #612 evidence.
+
+Pre-job descriptor validation now leases its exact TerrainReadControl token to
+the active AgentRunControl through the existing bounded read-cancellation slots.
+This connects independent Stop before job registration, retaining the lease for
+the whole validation call. Native non-agent reads keep the existing behavior.
+This source integration has only a diff check; compilation, canonical schemas,
+actual Stop/second-reservation ordering tests, full GPU/terrain tests and CI are
+still pending. No executable or native result is claimed.
