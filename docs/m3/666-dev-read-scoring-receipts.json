@@ -1,0 +1,308 @@
+{
+  "schema_version": 1,
+  "issue": 666,
+  "kind": "focused development archival summary; not full CI or model qualification",
+  "archive_created_from_existing_files_only": true,
+  "development_attempts": [
+    {
+      "attempt": 1,
+      "status": "failed",
+      "source_head": "9059bd4d7b146a22f69c84ca937b818e0b7ce9db",
+      "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+      "merge": "4c59ecd91cd38011b7b26009db15a9edb5b77341",
+      "tree": "50845f50534255f9f744ba47b246b4e943951daa",
+      "original_receipt": {
+        "path": "/tmp/m31-dev666-20261015-attempt01/receipt.json",
+        "sha256": "05850a082532c58b88509f61a149f25a7809d575858d94d30dbe0ccc2e87c655",
+        "bytes": 2494
+      },
+      "steps_actually_reached": [
+        {
+          "name": "fmt",
+          "command": [
+            "cargo",
+            "fmt",
+            "--all",
+            "--check"
+          ],
+          "exit_code": 0,
+          "seconds": 1.59282812499805,
+          "log": "/tmp/m31-dev666-20261015-attempt01/fmt.log",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "archival_verified_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "log_hash_matches_receipt": true
+        },
+        {
+          "name": "clippy",
+          "command": [
+            "cargo",
+            "clippy",
+            "--workspace",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings"
+          ],
+          "exit_code": 101,
+          "seconds": 30.705977959001757,
+          "log": "/tmp/m31-dev666-20261015-attempt01/clippy.log",
+          "sha256": "c6131d7ca8c9af8c80898347719e72e9a95ecccbef93774e9f1c36e2c10e1888",
+          "archival_verified_log_sha256": "c6131d7ca8c9af8c80898347719e72e9a95ecccbef93774e9f1c36e2c10e1888",
+          "log_hash_matches_receipt": true
+        }
+      ],
+      "steps_not_reached": [
+        "session-eval",
+        "cli-eval",
+        "cli-build"
+      ],
+      "failure": {
+        "step": "clippy",
+        "cause": "E0425: capabilities::argument_schema is not present; use registry::argument_schema",
+        "repair": "2edfe447cc0732739a42c51dff6d372d599157de"
+      },
+      "required_gpu_flag": true,
+      "required_terrain_fixtures_flag": true,
+      "schema_generation_requested": false
+    },
+    {
+      "attempt": 2,
+      "status": "failed",
+      "source_head": "2edfe447cc0732739a42c51dff6d372d599157de",
+      "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+      "merge": "4e0f33f1e3973397de169154921e89b8d71e6de5",
+      "tree": "39fb4b0f62adde50cb1095ea7d8d1c1e50937a89",
+      "original_receipt": {
+        "path": "/tmp/m31-dev666-20261015-attempt02/receipt.json",
+        "sha256": "738271c010fbf39a9dbc798c130fc09915dbfb19da42174856eb57db72967b01",
+        "bytes": 2496
+      },
+      "steps_actually_reached": [
+        {
+          "name": "fmt",
+          "command": [
+            "cargo",
+            "fmt",
+            "--all",
+            "--check"
+          ],
+          "exit_code": 0,
+          "seconds": 1.3936150000008638,
+          "log": "/tmp/m31-dev666-20261015-attempt02/fmt.log",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "archival_verified_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "log_hash_matches_receipt": true
+        },
+        {
+          "name": "clippy",
+          "command": [
+            "cargo",
+            "clippy",
+            "--workspace",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings"
+          ],
+          "exit_code": 101,
+          "seconds": 21.097416917000373,
+          "log": "/tmp/m31-dev666-20261015-attempt02/clippy.log",
+          "sha256": "0b674cea883eab287df57455b5d7d4a46c2c48fb524cd0f18cc7b0fa9c43c852",
+          "archival_verified_log_sha256": "0b674cea883eab287df57455b5d7d4a46c2c48fb524cd0f18cc7b0fa9c43c852",
+          "log_hash_matches_receipt": true
+        }
+      ],
+      "steps_not_reached": [
+        "session-eval",
+        "cli-eval",
+        "cli-build"
+      ],
+      "failure": {
+        "step": "clippy",
+        "cause": "cloned_ref_to_slice_refs in test: start.clone() used to form a slice",
+        "repair": "96f8de3ad2deb85aeb20d14caf9902c7ee4a9d3c"
+      },
+      "required_gpu_flag": true,
+      "required_terrain_fixtures_flag": true,
+      "schema_generation_requested": false
+    },
+    {
+      "attempt": 3,
+      "status": "failed",
+      "source_head": "96f8de3ad2deb85aeb20d14caf9902c7ee4a9d3c",
+      "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+      "merge": "c3c0b03d255e6dc26e6cba35c2bd5cf724002be1",
+      "tree": "c61afcd2251537971509b87b8cc9a6271583c98f",
+      "original_receipt": {
+        "path": "/tmp/m31-dev666-20261015-attempt03/receipt.json",
+        "sha256": "353510a016ff1432d0d52df981182d946bdfbda8a225ea14ba83554b1345b1e1",
+        "bytes": 2095
+      },
+      "steps_actually_reached": [
+        {
+          "name": "fmt",
+          "command": [
+            "cargo",
+            "fmt",
+            "--all",
+            "--check"
+          ],
+          "exit_code": 1,
+          "seconds": 1.4029071659970214,
+          "log": "/tmp/m31-dev666-20261015-attempt03/fmt.log",
+          "sha256": "f997c0cae08b34566a72c63a85ded95436767e96b80d759466664750ac3c7774",
+          "archival_verified_log_sha256": "f997c0cae08b34566a72c63a85ded95436767e96b80d759466664750ac3c7774",
+          "log_hash_matches_receipt": true
+        }
+      ],
+      "steps_not_reached": [
+        "clippy",
+        "session-eval",
+        "cli-eval",
+        "cli-build"
+      ],
+      "failure": {
+        "step": "fmt",
+        "cause": "Borrowed assertion formatting differs from cargo fmt",
+        "repair": "0f128ce360de4a7f6a4d8eee3a15025d12430d03"
+      },
+      "required_gpu_flag": true,
+      "required_terrain_fixtures_flag": true,
+      "schema_generation_requested": false
+    },
+    {
+      "attempt": 4,
+      "status": "passed",
+      "source_head": "0f128ce360de4a7f6a4d8eee3a15025d12430d03",
+      "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+      "merge": "99a6e318629e7455c6bb798f963e034600ada41e",
+      "tree": "e9d090a25093fb66d70e6f264000f57176f53d56",
+      "original_receipt": {
+        "path": "/tmp/m31-dev666-20261015-attempt04/receipt.json",
+        "sha256": "69e24fdf2aa4284f4fa1003becc9a6856145aae4b6871c45c29f7946fc8ad281",
+        "bytes": 3822
+      },
+      "steps_actually_reached": [
+        {
+          "name": "fmt",
+          "command": [
+            "cargo",
+            "fmt",
+            "--all",
+            "--check"
+          ],
+          "exit_code": 0,
+          "seconds": 1.3953214590001153,
+          "log": "/tmp/m31-dev666-20261015-attempt04/fmt.log",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "archival_verified_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "log_hash_matches_receipt": true
+        },
+        {
+          "name": "clippy",
+          "command": [
+            "cargo",
+            "clippy",
+            "--workspace",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings"
+          ],
+          "exit_code": 0,
+          "seconds": 16.979201832997205,
+          "log": "/tmp/m31-dev666-20261015-attempt04/clippy.log",
+          "sha256": "794a9bd9c55bfd17c3d5e700f2655562887c05828f31f2fe90b2ed14fb3f9214",
+          "archival_verified_log_sha256": "794a9bd9c55bfd17c3d5e700f2655562887c05828f31f2fe90b2ed14fb3f9214",
+          "log_hash_matches_receipt": true
+        },
+        {
+          "name": "session-eval",
+          "command": [
+            "cargo",
+            "test",
+            "-p",
+            "carto-session",
+            "eval::",
+            "--",
+            "--nocapture"
+          ],
+          "exit_code": 0,
+          "seconds": 53.29592958300054,
+          "log": "/tmp/m31-dev666-20261015-attempt04/session-eval.log",
+          "sha256": "3e2ada5540b6a306af2f44a67d2a64b90ceb438a8da90973f771faab4f7a48f1",
+          "archival_verified_log_sha256": "3e2ada5540b6a306af2f44a67d2a64b90ceb438a8da90973f771faab4f7a48f1",
+          "log_hash_matches_receipt": true,
+          "executed_test_totals": {
+            "passed": 29,
+            "failed": 0,
+            "ignored": 0
+          }
+        },
+        {
+          "name": "cli-eval",
+          "command": [
+            "cargo",
+            "test",
+            "-p",
+            "carto-cli",
+            "eval::",
+            "--",
+            "--nocapture"
+          ],
+          "exit_code": 0,
+          "seconds": 51.80468475000089,
+          "log": "/tmp/m31-dev666-20261015-attempt04/cli-eval.log",
+          "sha256": "88bccaf5b5e11bcc3b25884b99b7bc61602fadb6f1fbc5da66889807c3586f4b",
+          "archival_verified_log_sha256": "88bccaf5b5e11bcc3b25884b99b7bc61602fadb6f1fbc5da66889807c3586f4b",
+          "log_hash_matches_receipt": true,
+          "executed_test_totals": {
+            "passed": 6,
+            "failed": 0,
+            "ignored": 0
+          }
+        },
+        {
+          "name": "cli-build",
+          "command": [
+            "cargo",
+            "build",
+            "-p",
+            "carto-cli"
+          ],
+          "exit_code": 0,
+          "seconds": 0.22481208400131436,
+          "log": "/tmp/m31-dev666-20261015-attempt04/cli-build.log",
+          "sha256": "299f16a2c523be18fef769975d2df00e0505521db047540feea3a74b94666887",
+          "archival_verified_log_sha256": "299f16a2c523be18fef769975d2df00e0505521db047540feea3a74b94666887",
+          "log_hash_matches_receipt": true
+        }
+      ],
+      "steps_not_reached": [],
+      "failure": null,
+      "required_gpu_flag": true,
+      "required_terrain_fixtures_flag": true,
+      "schema_generation_requested": false
+    }
+  ],
+  "latest_executed_tests": {
+    "session_eval": 29,
+    "cli_eval": 6,
+    "failed": 0,
+    "ignored": 0
+  },
+  "pending": [
+    "eight default v2 process cases",
+    "actual v2 prompt attribution and job process integration",
+    "canonical/final integration checks",
+    "full workspace tests and exact-current-main CI",
+    "actual-model task quality and #730 delivered-result/final-answer qualification"
+  ],
+  "independent_source_review": {
+    "scope": "source only; no added execution",
+    "actionable_findings_remaining": false,
+    "tentative_job_result_mismatch_withdrawn": true,
+    "reason": "JobHandle.finish<T> supports separate callback and stored JSON carriers; actual terrain and native-save result envelopes legitimately differ",
+    "product_fix_or_unrun_mismatch_test_claimed": false
+  }
+}

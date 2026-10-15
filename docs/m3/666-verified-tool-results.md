@@ -1,8 +1,10 @@
 # #666 verified tool-result assertions
 
-Source checkpoint on #694 foundation `0cf08646`. No runtime, native, model-quality,
-pass-rate, performance or actual 16 GB qualification is claimed. #509 remains UNMET.
-The separate #331 worktree and production Runner/inference loop are unchanged.
+Initial source checkpoint on #694 foundation `0cf08646`; historical source-only
+limits below remain attached to their checkpoints. The latest focused development
+and explicit-mock scoring evidence is recorded at the end of this document. No
+actual-model quality, full CI or actual16GB qualification is established here.
+#509 remains UNMET. The production Runner/inference loop is unchanged by #666.
 
 ## Task and scoring contract
 
@@ -200,3 +202,68 @@ CI were not run. Six controls passing would establish only scorer behavior under
 an explicit mock. #730 delivered-result/final-answer evidence, actual #682 task
 success, >=100 tasks, three >=95% runs, integrity/native/human and actual16GB
 qualification remain separate and unchanged.
+
+## Focused development and six actual-process controls
+
+The archived [development summary](666-dev-read-scoring-receipts.json) preserves
+four attempts with exact original receipt/log hashes. Only attempt04 passed:
+tested head `0f128ce360de4a7f6a4d8eee3a15025d12430d03`, base `b8010812`, merge
+`99a6e318629e7455c6bb798f963e034600ada41e`, tree
+`e9d090a25093fb66d70e6f264000f57176f53d56`. Formatting, strict workspace/all-target
+Clippy and CLI build passed. Session `eval::` executed29 passing tests; CLI
+`eval::` executed6 passing tests, with zero failures/ignores. Filtered zero-test
+integration binaries do not add test passes. GPU/terrain requirement flags were
+set, but this focused run is not the full required workspace/CI qualification.
+Canonical generation was not requested by this development receipt.
+
+Attempts01/02/03 remain failures: schema lookup compile error, test-only Clippy
+clone warning, then test formatting respectively. Root repairs were `2edfe447`,
+`96f8de3a` and `0f128ce3`. The first two attempts reached formatting and failed
+Clippy; the third stopped at formatting. None reached the focused test/build
+steps, so those steps are not retroactively counted as passing.
+
+The [actual-process scoring summary](666-single-prompt-scoring-receipt.json)
+records six explicit-mock controls meeting their expected outcomes in8.366s
+(unittest's inner timer8.313s). This means **one positive task result and five
+expected assertion rejections**, not six task successes or local-model quality:
+
+| Control | Actual runner / records | Expected scorer result |
+|---|---|---|
+| Requested layer.tree.query read | Completed; one actual successful read and matched operation key | pass, mock-only |
+| Valid answer-only plan + forged read prose | Completed; zero actual read records | tool_missing |
+| Wrong operation | Completed; actual different inspection | tool_missing |
+| Wrong arguments | Completed; actual query with different arguments | tool_missing |
+| Wrong expected value | Completed; actual result differs from frozen expectation | tool_result_mismatch |
+| Denied read | Refused; actual unsuccessful inspection attempt | tool_unsuccessful |
+
+The exact CLI SHA-256 is
+`aa3c064868cd0e6991f0e65e2fb4611723e628efcd358676f7534a6b57ffe6be`.
+The retained #682 runner was built from `d7fff439e6eeaae5f3f3e82332e50862e0e0f2ec`,
+app tree `6a2fb70da86771179f185cc21409ecf12282b8d5`, engine tree
+`ba371742a111d6a960d63f7573578165de8cf62d`; its SHA-256 is
+`ff97377c95b5edf4adbad275c1dc369e79e1b4526d7cbc52cdea4681621b48b7`.
+It is the unchanged compatible v1 single-prompt runner, not the later #682
+source simplification under construction. Actual archives here are v1 unscoped
+records; none was rewritten into v2. The positive assertion names its actual
+key; the answer-only negative has no record from which a key could be invented.
+
+Original private artifacts remain under
+`/private/tmp/m31-666-scoring-attempt01` and development attempts under
+`/tmp/m31-dev666-20261015-attempt01` through `attempt04`. The committed summaries
+include receipt/preflight/harness and individual raw artifact hashes; executable,
+SQLite, prompts and full transcripts are not committed. This archival follow-up
+only read/hash/serialized existing records and checked its diff; it ran no test,
+build, model, GUI, generator, push or GitHub operation.
+
+Independent source review checked a tentative terminal job/result discrepancy
+against actual producer contracts and withdrew it: callback DTOs and stored
+Job JSON may legitimately have different envelopes. No blanket equality fix or
+unrun mismatch test is claimed. No demonstrated actionable finding remained from
+that source review; its source-only limits do not replace runtime integration.
+
+Still pending: all eight default v2/turn-attribution process controls, current
+Swift/archive/job integration, required full checks and exact-current-main CI.
+Actual #682 local-model read delivery and overall task/answer quality are separate
+evidence, not inferred from these mock controls; #730 remains the delivery/answer
+qualification owner. Full corpus, three actual >=95% runs, integrity/native/human
+and actual16GB gates remain unchanged and unmet where separately recorded.
