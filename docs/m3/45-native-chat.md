@@ -5,7 +5,7 @@ capability subset in `45-interactive-scope.md`. It permits verified map inspecti
 constant simple fill/stroke edits and basic layer/view edits. Full styles, labels,
 data/terrain mutation, agent export/native lifecycle and model Undo/Redo are
 unavailable; ordinary native Save and chronological Undo remain in their menus.
-The new scope/guard integration is source-only until its required checks pass.
+The scoped native engineering checks pass; actual local-model acceptance and exact-merge CI remain pending.
 
 The Chat toolbar button opens a right-side panel bound to its map document. The
 panel uses `AgentRunner`, the document's actual `NativeHostRouter`, its existing
@@ -50,9 +50,9 @@ Provider preparation requires the actual explicitly saved profile. The default
 catalog candidate remains a discovery row and cannot start inference merely because
 its files were installed. A missing choice gives a Models recovery message; an
 unreadable choice throws its actual read/decode error without a default fallback.
-Source regressions keep another document's real coordinator lease and generation
-alive through both refusals and confirm selection/files are preserved. These new
-checks remain unrun until the coordinated native build window.
+Regressions keep another document's real coordinator lease and generation alive
+through both refusals and confirm selection/files are preserved. They use explicit
+fake providers and do not qualify an actual model.
 
 Async history loads carry their own UI generation. New Chat, a newer selection or
 run preparation cannot be retargeted by an older load completing later. New Chat
@@ -71,71 +71,59 @@ is still rejected by the runner.
 
 ## Verification status
 
-The pre-scope draft compiled against accepted CI12's frozen generated CartoEngine package
-(tested merge `d035b258f6571b54daca828ed33a10fb33f92d86`, tree
-`5f9444c335d87ae4d9f9d83ea25f8f506888b4ff`) and the published Runner prerequisite.
-Full Xcode verification at `327ee9ca` passed **174 native tests and 382 Agent
-tests** using the frozen accepted package. The final focused rerun passed **21
-tests**: 13 native/presentation tests and 8 provider/history/SDK continuation
-tests, including queued progress/approval after Stop and an actual paused-question
-revised-goal transition. First-run harness corrections retained
-the actual nonstreaming SDK stage path and filtered separate correlation records
-from engine outcomes. The selected test suites actually ran; no zero-test pass is
-claimed. Local-only, deployment-target and diff guards pass. The Runner directory
-inventory patch is identical to the prerequisite owner's pending patch and will be
-deduplicated on integration. Final invocation-guard/observer integration remains
-pending. Logs: `/private/tmp/carto-45-full.log` and
-`/private/tmp/carto-45-focused-7.log`.
-Presentation tests cover cumulative text, separate turns, verified stale outcomes,
-operation keys, duplicate document names, same-UUID invalidation, native-only
-continuations, bounded rows/text and truthful incomplete-effect summaries.
-Coordinator tests use real concurrent acquisitions/generations to cover exact
-reference reuse and different-reference refusal. Native boundary tests use the
-actual Engine/router/runner/SwiftUI hosting controller and SDK fake provider, with
-isolated temporary history. They are deterministic engineering checks, not local
-model or hardware qualification.
+The coordinated native-only Xcode rerun at combined source `7878cc8d` passed
+**218 native tests in 32 suites** (11.514 s, process exit 0). It combines #45 source
+`df70d365`, #504 `12a7d734`, and #596's five native model-selection commits.
+`NativeAgentChatTests` passed in 5.013 s, including both actual Models-controller
+transition cases, actual SDK generation Stop, same-UUID package replacement,
+document-wide imported constraints, flushed selection, constant-style edit,
+native Undo, Save/reopen and isolation from the other map. #504's queued read /
+Save As cleanup regressions also passed. Log:
+`/private/tmp/bcarto-m3-preview-combined-xcode-3.log` (SHA-256
+`4a325bafec96d21f00905db181c655fd1a82fd7ad16208022886da34418690c5`).
 
-The current source-only preview integration stacks the actual #579 native host
-source `88cf1b74`, #637's private scoped runner and document-wide fact checks, and
-its persistence-failure binding revocation correction. The generated package was
-APFS-cloned from #579 after generation stopped; all five artifact hashes match
-`/private/tmp/carto-45-bindings-provenance.json`. Updated code passes Swift source
-parsing and diff checks only. Updated runtime tests have **not run**; the older
-174/382 baseline does not qualify the scoped stack or new async host factory.
+The earlier combined full run's **425 CartoAgent tests** passed in 97.840 s;
+the opt-in interrupted live Hub download was skipped and is not qualification.
+That overall run failed on six native fixture assertions, so no green full-run
+receipt is claimed from it. The native correction/rerun above is a separate
+receipt. Log: `/private/tmp/bcarto-m3-preview-combined-xcode-2.log`.
 
-Chat presents the actual selected-scope event, including a retained-constraint
-inspection-only reason. Cached identity/incarnation checks use the engine's shared
-accepted lifecycle mirror. Actual coherent `documentInfo` reads remain off-main.
-New source regressions exercise concurrent native host preparation, actual
-same-UUID engine/package reopen and replacement host liveness. The current source
-stacks #504's captured native history receipts and async host-context producer.
-Chat awaits its actual latest-selection flush before preparing a runner, propagates
-publication errors and rechecks the accepted incarnation/native preparation hold
-after that await. Native Undo/dirty ownership remains the shared observer's;
-Chat adds no verified-event bookkeeping. The updated ABI/package and native tests
-are still required before the full native chat run.
-An actual Engine/router/SDK-fake regression records the first `host.selection.get`
-result and checks its selected stable ID/current revision without changing either
-document. It remains an unrun engineering test, not a model qualification.
+The generated Debug CartoEngine package is frozen from #504 source
+`0a9629b90e8e6d6bf0318d86e528d188b01f5513`, engine tree
+`095d46a323c52f1c9dfb1c4dc8d53b9e565732ec`. The actual generated Swift SHA-256 is
+`82cf72bcda95f1ef19ad5733d88d9f28a6cd6cd35a70ba958655d05b2ddbf059`;
+`libcarto_ffi.a` is
+`3a9caea0daf0431272cdbcab24d5562d6116395f588856bf14c0cfbc9b9d0e8f`.
+Provenance: `/private/tmp/m3-504-bindings-provenance.json`. The engine owner's
+fmt, strict workspace Clippy and GPU-required workspace tests passed (1886
+top-level tests plus one isolated child). Later #504 fixes are Swift-only.
 
-The first combined #504/#45/#596 Xcode run compiled the current native source,
-then exposed six assertions in the #45 fixtures. The corrected source waits for
-the actual fake provider's generate trace and SDK executor turn entry while the
-run is busy; it does not assume a partial fake response arrives before a delayed
-turn completes. The simple-style Undo fixture explicitly establishes constant
-stroke fields through the real engine setter, since imported defaults can use
-SQL. Same-UUID reopen permits recorded history to reload while still rejecting
-the old reader's late response and any automatic run. Wait failures now report
-the actual stage, activity, error and rows. These corrections have source parsing
-and diff checks only; the coordinated runtime rerun remains required. Actual
-local-model streaming and Stop remain running-app acceptance checks.
+The native tests use the actual Engine, document/router, Runner, SDK session and
+SwiftUI hosting controller with an **explicit fake provider** and isolated history.
+Waits establish the actual provider generate trace and SDK executor turn entry
+while Chat is busy; they do not assume partial fake text is delivered before a
+delayed turn completes. The constant-style Undo fixture establishes constant
+stroke fields through the real setter because imported defaults may use SQL.
+Same-UUID reopen permits recorded history while rejecting old-reader late output
+and automatic inference. These are engineering checks, not actual local-model
+streaming, responsiveness or hardware qualification.
 
-Production acceptance is **pending #44/#579 invocation guards and #504 native
-change-observer/Undo integration**, accepted merge CI, actual local-model native
-checks and the qualification gates. No duplicate dirty/Undo bookkeeping is added
-in chat's verified-event presentation. #507 owns final command-bar/keyboard/
-VoiceOver bindings; #508 owns inspect/edit constraints and proposal comparison.
-This PR is Part of #45 while these required receipts remain absent.
+Chat uses the shared scoped runner and #504's captured native history receipts,
+job outcomes and async host-context producer. It awaits the actual latest-selection
+flush before preparing, propagates publication errors and rechecks accepted
+identity/incarnation/native holds. Verified rows add no duplicate dirty/Undo logic.
+Presentation tests cover cumulative text, separate turns, factual partial outcomes,
+operation keys, bounded rows/text, stale history loads and late-event retirement.
+Coordinator tests cover concurrent exact-reference reuse and different-reference
+refusal. Local-only, deployment-target and diff guards pass on this branch; final
+exact-current-main CI is still required for this integrated branch.
+
+Production acceptance remains **pending accepted merge CI and actual local-model
+native checks**. #507 owns final command-bar/keyboard/VoiceOver bindings; #508
+owns constraints/proposal comparison. Broader model/corpus/hardware and 16 GB
+qualification remain retained M3.1 gates. This PR is Part of #45 while the required
+preview receipts are absent. Earlier pre-scope 174-native/382-Agent results are
+historical and do not substitute for the current integrated checks.
 
 ## Accepted-build native click-through
 
