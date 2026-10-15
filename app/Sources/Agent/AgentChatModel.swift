@@ -74,6 +74,7 @@ final class AgentChatModel {
     @ObservationIgnored private var currentRunID: UUID?
     @ObservationIgnored private var boundIncarnation: UUID?
     @ObservationIgnored private var streamingRowID: UUID?
+    @ObservationIgnored private var endedRunIDs: [UUID] = []
     @ObservationIgnored private var closed = false
     @ObservationIgnored private var transitioning = false
     @ObservationIgnored private var runReadyForCorrections = false
@@ -261,6 +262,14 @@ final class AgentChatModel {
         guard !closed else { return }
         guard backend.documentID == boundDocumentID, backend.incarnation == boundIncarnation else { invalidate(); return }
         guard event.documentID == boundDocumentID else { return }
+        if endedRunIDs.contains(event.runID) {
+            // Real late effects can still supply evidence. A queued answer or a
+            // repeated terminal event must not revive or duplicate the old turn.
+            switch event.value {
+            case .verified, .job: break
+            default: return
+            }
+        }
         if case .stage(.preparing) = event.value, currentRunID != event.runID {
             currentRunID = event.runID; streamingRowID = nil; runReadyForCorrections = false
         }
@@ -285,6 +294,7 @@ final class AgentChatModel {
             if !stopping { activity = Self.generationText(value) }
             if case .waitingForFirstOutput = value { streamingRowID = nil }
         case .modelText(let text):
+            guard !stopping else { return }
             if let streamingRowID, let index = rows.firstIndex(where: { $0.id == streamingRowID }) {
                 rows[index].text = Self.bounded(text)
             } else {
@@ -307,6 +317,12 @@ final class AgentChatModel {
             // A cached runner from an older turn cannot revise backend preflight.
             if !stopping { runReadyForCorrections = true }
         case .ended(let summary):
+            endedRunIDs.append(event.runID)
+            if endedRunIDs.count > Self.rowLimit { endedRunIDs.removeFirst() }
+            if summary.stage == .completed, !stopping, let text = summary.finishSummary,
+               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                append(.init(kind: .generated, text: text, runID: event.runID))
+            }
             runReadyForCorrections = false
             stage = summary.stage; activity = transitioning ? "Finishing the previous run for the revised goal" : Self.stageText(summary.stage)
             busy = transitioning; if !transitioning { stopping = false }
@@ -338,7 +354,8 @@ final class AgentChatModel {
         case .userPrompt, .questionAnswered:
             return .init(kind: .user, text: bounded(event.text ?? ""), runID: event.runID)
         case .agentResponse, .agentRationale:
-            return .init(kind: .generated, text: bounded(event.text ?? ""), runID: event.runID)
+            guard let text = event.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return .init(kind: .generated, text: bounded(text), runID: event.runID)
         case .toolResult:
             guard let payload = event.payload, event.capabilityID != nil else { return nil }
             let details: String

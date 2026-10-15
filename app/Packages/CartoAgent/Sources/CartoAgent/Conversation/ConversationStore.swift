@@ -188,13 +188,30 @@ public final class ConversationStore: Sendable {
 
     /// Ends a run. The transcript is stored without reasoning entries and with image
     /// attachments replaced by a placeholder; one over `maxTranscriptSize` is not
-    /// stored, which the `run.ended` event records.
+    /// stored, which the `run.ended` event records. A successful model summary is
+    /// recorded atomically with the terminal state, separately from engine results.
+    /// Returns only newly recorded summary text (with the usual credential redaction).
+    /// Whitespace-equivalent existing responses are duplicates; case, punctuation
+    /// and paraphrases are preserved because they can change the meaning.
+    @discardableResult
     public func endRun(_ runID: UUID, state: RunState, finalRevision: UInt64?,
-                       transcript: Transcript?) throws(ConversationStoreError) {
+                       transcript: Transcript?, finishSummary: String? = nil) throws(ConversationStoreError) -> String? {
         let json = transcript.flatMap(Self.storedTranscriptJSON)
         let kept = json.map { $0.utf8.count <= Self.maxTranscriptSize } ?? false
-        try transaction { (db) throws(ConversationStoreError) in
+        return try transaction { (db) throws(ConversationStoreError) -> String? in
             let conversation = try Self.conversation(ofRun: runID, on: db)
+            var recordedSummary: String?
+            if state == .completed, let finishSummary {
+                let text = Self.redactedText(finishSummary).trimmingCharacters(in: .whitespacesAndNewlines)
+                let normalized = Self.responseComparisonText(text)
+                let previous = try db.query("SELECT text FROM events WHERE run_id = ? AND kind = ?",
+                                            [.text(runID.key), .text(EventKind.agentResponse.rawValue)])
+                if !normalized.isEmpty, !previous.contains(where: { Self.responseComparisonText($0.string("text") ?? "") == normalized }) {
+                    _ = try insert(ConversationEvent(conversationID: conversation, runID: runID, kind: .agentResponse,
+                        text: text, payload: Self.payload(["source": "finish.summary"])), on: db)
+                    recordedSummary = text
+                }
+            }
             try db.run("UPDATE runs SET state = ?, ended_at = ?, final_revision = ?, transcript_json = ? WHERE id = ?",
                        [.text(state.rawValue), .date(clock()), .optional(finalRevision), kept ? .optional(json) : .null,
                         .text(runID.key)])
@@ -203,7 +220,12 @@ public final class ConversationStore: Sendable {
                                             "transcript_offered": String(transcript != nil)]
             _ = try insert(ConversationEvent(conversationID: conversation, runID: runID, kind: .runEnded,
                                              revision: finalRevision, payload: Self.payload(detail)), on: db)
+            return recordedSummary
         }
+    }
+
+    private static func responseComparisonText(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     /// The transcript as stored: reasoning entries dropped (hidden chain of thought

@@ -346,6 +346,7 @@ struct AgentRunnerTests {
         let (summary, events) = try await Self.ended(stream)
         #expect(summary.stage == .failed)
         #expect(summary.completion == disposition)
+        #expect(summary.finishSummary == nil, "A model finish must not override unsuccessful tool evidence")
         #expect(summary.toolCompletions.map(\.outcome.tag) == ["failed"])
         #expect(summary.toolCalls == 2)
         #expect(events.contains { if case .generationStarted = $0.value { true } else { false } })
