@@ -1,0 +1,1 @@
+- Add a draft application-shell design review, annotated compact/large layouts and a standalone simulated interaction prototype for #699. Native application behavior is unchanged; founder approval and native validation remain outstanding.
