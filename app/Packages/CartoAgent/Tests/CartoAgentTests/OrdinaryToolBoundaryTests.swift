@@ -93,13 +93,13 @@ struct ActualModelInputAdmissionTests {
         let fixture = try await AgentRunnerTests.harness([
             FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
             FakeTurn(steps: [.observeRequest(capture), .text("The actual tree has no layers.")]),
-            FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "finish", argumentsJSON: #"{"summary":"Stopped after inspection","outcome":"blocked"}"#)]),
         ])
         let events = fixture.runner.subscribe()
         let run = try await fixture.runner.start(goal: "List actual layers", profile: AgentRunnerTests.profile, limits: Self.limits)
-        _ = try await AgentRunnerTests.ended(events)
+        let (summary, _) = try await AgentRunnerTests.ended(events)
         let requests = seen.withLock { $0 }
-        #expect(requests.count == 3)
+        #expect(summary.stage == .completed && summary.completion == nil)
+        #expect(requests.count == 2, "The actual read and its terminal answer need no completion-recovery request")
         #expect(requests.first?.generationOptions.maximumResponseTokens == 512)
         #expect(requests.allSatisfy { request in
             guard let cap = request.generationOptions.maximumResponseTokens else { return false }
