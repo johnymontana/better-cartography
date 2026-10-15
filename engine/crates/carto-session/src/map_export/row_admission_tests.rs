@@ -358,6 +358,66 @@ fn output_legacy_svg_refuses_xml_amplification_through_the_existing_writer() {
 }
 
 #[test]
+fn output_legacy_svg_retains_small_workspace_until_actual_write_and_releases_on_failure() {
+    let (session, _) = fixture(1, 2, strokes(1));
+    let job = session
+        .prepare_svg_export(48, 32, &SvgExportOptions::default())
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("small.svg");
+    let budget = carto_terrain::TerrainMemoryBudget::new(8 << 20, u64::MAX).unwrap();
+    let control = budget.control();
+    let pressure = control.reserve_bytes(4 << 20).unwrap();
+    let mut steps = 0;
+    let (result, publication) = job.run_staged_admitted(
+        &path,
+        &mut |_| {
+            steps += 1;
+            assert!(budget.used_bytes() > pressure.bytes());
+            assert!(budget.used_bytes() < pressure.bytes() + (3 << 20));
+            true
+        },
+        None,
+        Some(&control),
+    );
+    result.unwrap();
+    assert_eq!(publication.unwrap().state, ExportCommitState::Committed);
+    assert_eq!(
+        steps, 2,
+        "workspace lives before and after actual SVG write"
+    );
+    assert!(std::fs::read_to_string(&path).unwrap().contains("<svg"));
+    assert_eq!(budget.used_bytes(), pressure.bytes());
+    drop(pressure);
+    assert_eq!(budget.used_bytes(), 0);
+
+    let prior = std::fs::read(&path).unwrap();
+    let small = carto_terrain::TerrainMemoryBudget::new(1 << 20, u64::MAX).unwrap();
+    let (result, publication) = job.run_staged_admitted(
+        &path,
+        &mut |_| panic!("no growth admitted"),
+        None,
+        Some(&small.control()),
+    );
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("memory budget exceeded")
+    );
+    assert!(publication.is_none());
+    assert_eq!(std::fs::read(&path).unwrap(), prior);
+    assert_eq!(small.used_bytes(), 0);
+
+    let (result, publication) =
+        job.run_staged_admitted(&path, &mut |_| false, None, Some(&control));
+    assert!(matches!(result, Err(SessionError::Cancelled)));
+    assert!(publication.is_none());
+    assert_eq!(std::fs::read(path).unwrap(), prior);
+    assert_eq!(budget.used_bytes(), 0, "cancelled XML owners released");
+}
+
+#[test]
 fn symbol_count_and_cancelled_capture_remain_guarded() {
     let (session, _) = fixture(1, 2, strokes(33));
     refusal_preserves(&session, "at most 32 symbol layers", false);

@@ -798,24 +798,27 @@ impl SvgExportJob {
         written: &mut Vec<PathBuf>,
         admission_control: Option<&carto_terrain::TerrainReadControl>,
     ) -> Result<SvgExport, SessionError> {
-        let _xml_memory = admission_control
-            .map(|control| control.reserve_bytes(128 << 20))
+        let admission = admission_control
+            .map(|control| {
+                carto_render::export_admission::ExportSceneAdmission::with_retained_memory(
+                    control.clone(),
+                    64 << 20,
+                )
+                .map(std::sync::Arc::new)
+            })
             .transpose()?;
         let options = self.options.writer_options(path);
-        let doc = match admission_control {
-            Some(control) => carto_render::svg::write_svg_admitted(
+        let doc = match (&admission, admission_control) {
+            (Some(admission), Some(control)) => carto_render::svg::write_svg_admitted(
                 &self.dl,
                 self.width,
                 self.height,
                 Some(Color::WHITE),
                 &options,
-                std::sync::Arc::new(carto_render::export_admission::ExportSceneAdmission::new(
-                    control.clone(),
-                    64 << 20,
-                )),
+                admission.clone(),
                 control.clone(),
             )?,
-            None => self.render(&options)?,
+            _ => self.render(&options)?,
         };
         let total_rows = u32::try_from(doc.linked_images.len())
             .unwrap_or(u32::MAX)

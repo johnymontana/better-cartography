@@ -48,6 +48,9 @@ Terrain-free raster and scene-unit SVG retain the existing M1 writers, including
 asset and cached vector-tile behavior. Their shared scene builder now applies
 the same bounded row/style/IR/label admission as Final output; legacy SVG also
 uses the existing Writer's XML/glyph/image admission with retained grants.
+Its 64 MiB serialization allowance is backed incrementally in 1 MiB work
+chunks with the existing twofold workspace slack, held through actual document
+and file writing. A small SVG does not reserve the full 128 MiB maximum.
 Authorized derived tile-cache preparation runs on the captured private
 connection before the read transaction begins. The immutable scene then reads
 cached rows without another transactional cache write; snapshot validation is
@@ -131,21 +134,28 @@ skipped or source-only checks do not qualify hardware, model quality or UI.
 
 ## Validation receipt
 
-Focused checks on 2026-10-15, before rebase onto the Swift/docs-only #693 merge
-and the shared legacy admission/cache follow-up (current revalidation pending):
+Focused checks on 2026-10-15 after rebasing onto `309747ff` and the shared legacy
+admission/cache follow-up, before the incremental SVG backing fix (current
+revalidation pending):
 
-- `CARTO_REQUIRE_GPU=1 cargo test -p carto-session --lib output_`: 23 passed,
-  zero failed/ignored (24.69 s). Includes actual loopback HTTP/GDAL, nested VRT,
+- `CARTO_REQUIRE_GPU=1 CARTO_REQUIRE_TERRAIN_FIXTURES=1 cargo test -p carto-session --lib output_`: 29 passed,
+  zero failed/ignored (25.08 s). Includes actual loopback HTTP/GDAL, nested VRT,
   source proofs, real files and controlled physical Stop boundaries.
 - `cargo test -p carto-session --lib job_registry_`: 7 passed, zero
-  failed/ignored (0.33 s), including foreign journal facts and bounded payloads.
+  failed/ignored (0.42 s), including foreign journal facts and bounded payloads.
 - `CARTO_REQUIRE_GPU=1 cargo test -p carto-session --features offscreen --lib preview_`:
-  18 passed, zero failed/ignored (0.63 s). Actual CPU/Metal Final-terrain pixels
+  18 passed, zero failed/ignored (0.72 s). Actual CPU/Metal Final-terrain pixels
   agree within two 8-bit codes, and completed GPU/output grants release.
 - `CARTO_REQUIRE_GPU=1 cargo test -p carto-ffi --lib render_preview::`: 2 passed,
-  zero failed/ignored (0.33 s). An actual held strip-progress callback leaves a
+  zero failed/ignored (0.38 s). An actual held strip-progress callback leaves a
   live Engine read free to return; Stop preserves the original output and the
   physical registry settles Cancelled. Native wrappers match ordinary invocation.
+- The five new legacy scene/XML amplification, tile authority/cache compatibility,
+  pending-request Stop and derived-cache snapshot-barrier regressions passed.
+  The tile preview SVG comparison initially used unlike attributes: a 64-point
+  Final preview emits 85.333 CSS px, while legacy native SVG emits 64 px. It now
+  requests point attributes explicitly on both sides and compares exact bytes;
+  independent px/pt/mm dimension checks remain in preview conformance.
 
 The initial sandbox could not bind loopback sockets; transport checks were rerun
 with local test socket access. The immutable cache seed invalidated vendored
@@ -154,10 +164,13 @@ without a Skia source build. No initial failed/source-only attempt is counted as
 passing evidence.
 
 Strict `cargo clippy --workspace --all-targets -- -D warnings` and
-`cargo fmt --all --check` pass after rebasing onto `896868aa`. No lint allowances
-were added. Core schemas are unchanged; capability/output/job/preview schemas
-are regenerated. The initial workspace attempt found an eval fixture that still
-expected SVG render to be pending; it now uses the retained pending history row.
+`cargo fmt --all --check` passed on that source. No lint allowances were added.
+Core schemas are unchanged; capability/output/job/preview schemas were regenerated.
+The required GPU/terrain workspace run then stopped at session tests: 762 passed,
+one failed, three ignored. A tiny SVG requested a fixed 128 MiB grant while only
+133,469,400 bytes remained in the process-shared 512 MiB ledger. This was a real
+bounded refusal, not a passing gate. The optional incremental backing above and
+its pressure/lifetime tests are prepared; their validation remains pending.
 
 Pending generated-schema equality, required workspace
 tests, independent review, current exact-merge local CI and coordinated native

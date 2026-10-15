@@ -505,7 +505,12 @@ fn output_vector_tiles_require_network_authority_and_preserve_cached_compatibili
         ("render.png.render", "render.png_remote.render"),
         ("render.svg.render", "render.svg_remote.render"),
     ] {
-        let args = json!({"width":64,"height":64});
+        let mut args = json!({"width":64,"height":64});
+        if remote.starts_with("render.svg") {
+            // Final previews use point scene units. Explicit point attributes
+            // compare the same physical page with the native M1 writer.
+            args["options"] = json!({"unit":"pt"});
+        }
         assert!(matches!(
             s.invoke(InvokeRequest::new(local, args.clone())),
             Outcome::ValidationError { .. }
@@ -532,9 +537,17 @@ fn output_vector_tiles_require_network_authority_and_preserve_cached_compatibili
         } else {
             assert_eq!(
                 preview.as_str().unwrap(),
-                s.render_svg(64, 64, None, &crate::SvgOptions::default())
-                    .unwrap()
-                    .svg
+                s.render_svg(
+                    64,
+                    64,
+                    None,
+                    &crate::SvgOptions {
+                        unit: crate::SvgUnit::Pt,
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .svg
             );
         }
         assert_eq!(

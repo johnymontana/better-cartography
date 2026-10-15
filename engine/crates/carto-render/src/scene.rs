@@ -273,8 +273,9 @@ pub fn build_export_scene(
 
 /// The established M1 scene/label equations, including cached vector tiles,
 /// with the same row and expansion admission as immutable Final output.
-/// Network authority belongs to the caller; a missing tile can be fetched by
-/// the existing tile builder. Native default scene construction is unchanged.
+/// The caller must prepare authorized missing tiles with
+/// [`prepare_legacy_export_sources`] before starting its read transaction;
+/// this builder only reads the resulting cache. Native defaults are unchanged.
 pub fn build_legacy_export_scene(
     db: &Database,
     project: &Project,
