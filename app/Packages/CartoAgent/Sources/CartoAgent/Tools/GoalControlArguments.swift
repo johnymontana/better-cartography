@@ -7,33 +7,33 @@ import FoundationModels
 /// instruction to execute. The runner validates and freezes its own Codable plan.
 @Generable
 public struct GoalPlanInput {
-    @Guide(description: "The goal plan format version: 1", .range(1...1))
+    @Guide(description: "Format version:1", .range(1...1))
     public var version: Int
-    @Guide(description: "Every requested action, actual inspection/verification and answer; at most eight steps", .count(1...8))
+    @Guide(description: "All requested work,1–8 steps", .count(1...8))
     public var steps: [GoalStepInput]
 }
 
 @Generable
 public struct GoalStepInput {
-    @Guide(description: "Unique short step ID, such as read, rename or answer")
+    @Guide(description: "Unique step ID")
     public var id: String
-    @Guide(description: "The requested work this step represents")
+    @Guide(description: "Requested work")
     public var description: String
-    @Guide(description: "inspection reads unknown facts; effect changes state; verification checks final values; answer is model-authored text", .anyOf(["effect", "inspection", "verification", "answer"]))
+    @Guide(description: "inspection:read facts; effect:change; verification:final state; answer:model text", .anyOf(["effect", "inspection", "verification", "answer"]))
     public var kind: String
-    @Guide(description: "Actual operation ID from inspect, e.g. layer.tree.list; an exact unambiguous tool name is also resolved through this run's manifest. Omit for answer.")
+    @Guide(description: "Operation ID or exact tool name; omit for answer")
     public var operation_id: String?
-    @Guide(description: "The literal argument JSON object, e.g. {} for layer.tree.list. Omit for answer. Do not write JSON inside a string or guess identifiers.")
+    @Guide(description: "Literal argument object, e.g. {}; omit for answer")
     public var arguments: GeneratedContent?
-    @Guide(description: "Literal RFC6901 checks on actual results, e.g. /0/name equals Diagnostic Rivers. Required for final verification and receipt proof; inspection may omit unknown expected values.", .maximumCount(8))
+    @Guide(description: "Literal result checks; required for verification/receipt; optional for inspection", .maximumCount(8))
     public var result_checks: [GoalResultCheckInput]?
-    @Guide(description: "Effect step IDs this final verification follows; omit for other kinds", .maximumCount(8))
+    @Guide(description: "Effect IDs checked by this final verification", .maximumCount(8))
     public var verifies: [String]?
-    @Guide(description: "Literal typed IDs from actual current-run inspection result keys/pointers; inspection of tool schema is not inspection of map state", .maximumCount(8))
+    @Guide(description: "Current-run map-inspection provenance for literal target IDs", .maximumCount(8))
     public var grounding: [GoalTargetGroundingInput]?
-    @Guide(description: "Only omitted typed IDs from an earlier planned actual creation/read result; no text, path or SQL substitution", .maximumCount(8))
+    @Guide(description: "Omitted target IDs from earlier planned creation/read; no text/SQL/path substitution", .maximumCount(8))
     public var bindings: [GoalTargetBindingInput]?
-    @Guide(description: "Effects default to state plus final verification. Only eligible native/file/acknowledgement effects can use receipt with literal result checks.", .anyOf(["state", "receipt"]))
+    @Guide(description: "state:later verification(default); receipt:eligible native/file/ack with checks", .anyOf(["state", "receipt"]))
     public var proof: String?
 }
 
@@ -43,8 +43,8 @@ public struct GoalResultCheckInput: Generable {
 
     public static var generationSchema: GenerationSchema {
         GenerationSchema(type: Self.self, properties: [
-            .init(name: "pointer", description: "Literal RFC6901 result pointer: empty for root, /0/name for first array row's name. No dot paths or queries.", type: String.self),
-            .init(name: "equals", description: "Expected literal JSON value, preserving its actual type. Never invent an unknown result.", type: GeneratedContent.self),
+            .init(name: "pointer", description: "RFC6901 pointer: empty=root,/0/name=first name; no queries", type: String.self),
+            .init(name: "equals", description: "Expected literal JSON value; null is a value", type: GeneratedContent.self),
         ])
     }
 
@@ -70,29 +70,29 @@ enum GoalLiteralDecodingProblem: Error, LocalizedError {
 
 @Generable
 public struct GoalTargetGroundingInput {
-    @Guide(description: "Target identifier argument name or literal pointer into an ID array")
+    @Guide(description: "ID argument name or pointer into ID array")
     public var argument: String
-    @Guide(description: "The actual operation_key returned by a current-run map-state inspection, not the tool name or a schema inspection")
+    @Guide(description: "Actual current-run map-inspection key")
     public var operation_key: String
-    @Guide(description: "Literal RFC6901 pointer to the inspected identifier or identifier array")
+    @Guide(description: "RFC6901 pointer to inspected ID(s)")
     public var pointer: String
 }
 
 @Generable
 public struct GoalTargetBindingInput {
-    @Guide(description: "Omitted target identifier or identifier-array argument name")
+    @Guide(description: "Omitted ID argument name")
     public var argument: String
-    @Guide(description: "Earlier planned inspection or creation step ID")
+    @Guide(description: "Earlier inspection/creation step ID")
     public var from_step: String
-    @Guide(description: "Literal RFC6901 pointer to that step's actual successful result identifier")
+    @Guide(description: "RFC6901 pointer to actual result ID(s)")
     public var pointer: String
 }
 
 @Generable
 public struct GoalWitnessInput {
-    @Guide(description: "The admitted plan step ID")
+    @Guide(description: "Admitted step ID")
     public var step_id: String
-    @Guide(description: "Actual current-run operation_key returned by this step's tool. Omit only for model-authored answer steps.")
+    @Guide(description: "Actual current-run tool key; omit only for answer")
     public var operation_key: String?
 }
 

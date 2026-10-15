@@ -57,4 +57,48 @@ enum GoalScript {
     static func answerPlan() -> String {
         #"{"version":1,"steps":[{"id":"answer","description":"Provide the requested model-authored explanation","kind":"answer"}]}"#
     }
+
+    /// A deliberately scripted populated-map path for request/counter and
+    /// admission mechanisms. IDs and grounding pointers come from actual output.
+    static func inspectedRename(capture: @escaping @Sendable (LanguageModelExecutorGenerationRequest) throws -> Void) -> [FakeTurn] {
+        let target: @Sendable (Transcript) throws -> (id: JSONValue, pointer: String) = { transcript in
+            guard let rows = try result("layer_tree_list", in: transcript).arrayValue,
+                  let index = rows.firstIndex(where: { $0["name"] == .string("Waterways") }), let id = rows[index]["id"] else {
+                throw Missing(fact: "Inspected Waterways ID")
+            }
+            return (id, "/\(index)/id")
+        }
+        return [
+            FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.observeRequest(capture), .toolCallWithArguments(name: "switch_phase", arguments: { transcript in
+                let actual = try target(transcript)
+                let parent = String(actual.pointer.dropLast(3))
+                let plan: JSONValue = .object(["version": .integer(1), "steps": .array([
+                    .object(["id": .string("read"), "description": .string("Inspect actual names and IDs"), "kind": .string("inspection"),
+                        "operation_id": .string("layer.tree.list"), "arguments": .object([:])]),
+                    .object(["id": .string("rename"), "description": .string("Rename Waterways"), "kind": .string("effect"),
+                        "operation_id": .string("layer.name.set"), "arguments": .object(["layer_id": actual.id, "name": .string("Diagnostic Rivers")]),
+                        "grounding": .array([.object(["argument": .string("layer_id"), "operation_key": .string(try key(1, in: transcript)), "pointer": .string(actual.pointer)])])]),
+                    .object(["id": .string("verify"), "description": .string("Verify actual final name"), "kind": .string("verification"),
+                        "operation_id": .string("layer.tree.list"), "arguments": .object([:]), "verifies": .array([.string("rename")]),
+                        "result_checks": .array([.object(["pointer": .string(parent + "/name"), "equals": .string("Diagnostic Rivers")])])]),
+                    .object(["id": .string("answer"), "description": .string("Report verified name"), "kind": .string("answer")]),
+                ])])
+                return JSONValue.object(["phase": .string("document_data"), "reason": .string("layer_name_set layer_tree_list"), "goal_plan": plan]).jsonText
+            })]),
+            FakeTurn(steps: [.observeRequest(capture), .toolCallWithArguments(name: "layer_name_set", arguments: { transcript in
+                let actual = try target(transcript)
+                return JSONValue.object(["layer_id": actual.id, "name": .string("Diagnostic Rivers")]).jsonText
+            })]),
+            FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.observeRequest(capture), .toolCallWithArguments(name: "finish", arguments: { transcript in
+                JSONValue.object(["summary": .string("Verified Diagnostic Rivers."), "outcome": .string("done"), "witnesses": .array([
+                    .object(["step_id": .string("read"), "operation_key": .string(try key(1, in: transcript))]),
+                    .object(["step_id": .string("rename"), "operation_key": .string(try key(3, in: transcript))]),
+                    .object(["step_id": .string("verify"), "operation_key": .string(try key(4, in: transcript))]),
+                    .object(["step_id": .string("answer")]),
+                ])]).jsonText
+            })]),
+        ]
+    }
 }

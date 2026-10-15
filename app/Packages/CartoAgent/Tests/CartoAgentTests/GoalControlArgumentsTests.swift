@@ -7,6 +7,54 @@ import Testing
 
 /// Provider-facing schema and literal round trips, not actual-model quality.
 struct GoalControlArgumentsTests {
+    @Test func frozenPresentationRetainsUnexpectedPlanPresenceThroughActualSDKDecoding() async throws {
+        for supplied in [JSONValue.null, .object(["malformed": .bool(true)])] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let request = RoutingRequest(text: "List layers")
+            let full = try #require(bridge.generationTools(phase: .documentData, request: request).first { $0.name == "switch_phase" })
+            let frozen = try #require(bridge.generationTools(phase: .documentData, request: request,
+                presentation: .frozen(epoch: 1)).first { $0.name == "switch_phase" })
+            #expect(try SchemaBridgeTests.encoded(full.parameters)["properties"]?["goal_plan"] != nil)
+            #expect(try SchemaBridgeTests.encoded(frozen.parameters)["properties"]?["goal_plan"] == nil)
+            let seen = Locked<[LanguageModelExecutorGenerationRequest]>([])
+            let capture: @Sendable (LanguageModelExecutorGenerationRequest) -> Void = { value in seen.withLock { $0.append(value) } }
+            let arguments = JSONValue.object(["phase": .string("style_labels"), "reason": .string("Attempt plan replacement"), "goal_plan": supplied])
+            let provider = Fixtures.textProvider([
+                FakeTurn(steps: [.observeRequest(capture), .toolCall(name: "switch_phase", argumentsJSON: arguments.jsonText)]),
+                FakeTurn(steps: [.observeRequest(capture), .text("The supplied plan was refused.")]),
+            ])
+            let handle = provider.generate(GenerationRequest(instructions: "Use the frozen phase-only control", prompt: FoundationModels.Prompt("Probe raw presence"),
+                tools: [frozen], profile: GenerationProfile()))
+            let result = try await handle.result()
+            let requests = seen.withLock { $0 }
+            #expect(requests.count == 2, "Exercise the actual SDK callable and internal continuation, not only DTO decoding")
+            #expect(requests.allSatisfy { $0.enabledToolDefinitions == [Transcript.ToolDefinition(tool: frozen)] })
+            let output = try #require(GoalScript.outputs(result.transcript).last)
+            #expect(output.text.contains("goal_plan.frozen"), "Unknown properties must reach the manual decoder; ignoring them is not a bounded diagnostic")
+            #expect(bridge.controls.pendingPhaseSwitch == nil && bridge.controls.takeProposedPlan() == nil)
+            // Existing snapshots stay immutable when a later outer generation
+            // restores full presentation for a real new goal epoch.
+            let restored = bridge.generationTools(phase: .documentData, request: request, presentation: .needsPlan)
+            let restoredControl = try #require(restored.first { $0.name == "switch_phase" })
+            #expect(try SchemaBridgeTests.encoded(restoredControl.parameters)["properties"]?["goal_plan"] != nil)
+            #expect(try SchemaBridgeTests.encoded(frozen.parameters)["properties"]?["goal_plan"] == nil)
+        }
+    }
+
+    @Test func unadmittedExplicitNullIsDistinctFromOmittedPlan() async throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let control = try #require(bridge.generationTools(phase: .documentData, request: RoutingRequest(text: "List layers"))
+            .compactMap { $0 as? SwitchPhaseTool }.first)
+        let omitted = try SwitchPhaseTool.Arguments(GeneratedContent(json: #"{"phase":"document_data","reason":"Read facts"}"#))
+        _ = try await control.call(arguments: omitted)
+        #expect(bridge.controls.takePhaseSwitch() != nil && bridge.controls.takeProposedPlan() == nil)
+        let explicitNull = try SwitchPhaseTool.Arguments(GeneratedContent(json: #"{"phase":"document_data","reason":"Read facts","goal_plan":null}"#))
+        #expect(explicitNull.rawPlan != nil)
+        do { _ = try await control.call(arguments: explicitNull); Issue.record("A supplied null is not an omitted object plan") }
+        catch { }
+        #expect(bridge.controls.pendingPhaseSwitch == nil && bridge.controls.takeProposedPlan() == nil)
+    }
+
     @Test func planAndWitnessControlsExposeStructuredDataRatherThanJSONStrings() throws {
         let control = try SchemaBridgeTests.encoded(SwitchPhaseTool.Arguments.generationSchema)
         let finish = try SchemaBridgeTests.encoded(FinishTool.Arguments.generationSchema)
