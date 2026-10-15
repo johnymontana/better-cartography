@@ -48,6 +48,21 @@ struct ModelCatalogTests {
         #expect(catalog.profiles.allSatisfy { !$0.recommended && $0.evidence == nil })
     }
 
+    @Test func anExplicitSystemProfileRequiresNoInstalledVisionOrWeights() async throws {
+        let catalog = try ModelCatalog.shipped()
+        let system = try #require(catalog.profile(id: ModelProfile.systemID))
+        #expect(system.text == ModelProfile.system && system.vision == nil)
+        #expect(system.references.count == 1 && !system.recommended && system.evidence == nil)
+        let fixture = try InstallFixture()
+        let management = ModelManagement(store: fixture.store, catalog: catalog,
+            installer: ModelInstaller(store: fixture.store, transport: fixture.transport()), unload: { _ in })
+        #expect(await management.profile().id == ModelProfile.defaultID)
+        let selected = try await management.setProfile(id: ModelProfile.systemID)
+        #expect(selected == system)
+        #expect(try ProfileStore(url: fixture.store.profileURL).load() == system)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.store.rootDirectory.path) == ["profile.json"])
+    }
+
     @Test func validationNamesEachProblem() throws {
         var catalog = try ModelCatalog.shipped()
         catalog.entries[0].reference.revision = "main"

@@ -23,6 +23,8 @@ struct ModelManagerModelTests {
         var installError: Error?
         var verifyError: Error?
         var profileError: Error?
+        var heldProfileID: String?
+        var profileGate: CheckedContinuation<Void, Never>?
         var measured: [String: VerifiedTimings] = [:]
         /// The continuation of a held install (no script): the test drives it.
         var held: [String: AsyncStream<InstallProgressEvent>.Continuation] = [:]
@@ -106,6 +108,9 @@ struct ModelManagerModelTests {
 
         func setProfile(id: String) async throws {
             calls.append("profile:\(id)")
+            if heldProfileID == id {
+                await withCheckedContinuation { profileGate = $0 }
+            }
             if let profileError { throw profileError }
             selectedProfileID = id
             profileChosen = true
@@ -390,11 +395,81 @@ struct ModelManagerModelTests {
             #expect(model.isFirstRun)
         }
         let backend = Self.backend()
+        backend.profiles.append(ProfileRow(id: "system-local", name: "System", textEntryID: nil, visionEntryID: nil,
+                                          recommended: false, selectable: true, blockingEntryIDs: []))
         let model = ModelManagerModel(backend: backend)
         await model.refresh()
-        model.chooseSystemModel()
-        #expect(backend.calls == ["setup:system"])
+        await model.chooseSystemModel()?.value
+        #expect(backend.calls == ["profile:system-local", "setup:system"])
+        #expect(backend.selectedProfileID == "system-local" && backend.profileChosen)
         #expect(!model.isFirstRun)
+    }
+
+    @Test func systemChoiceDoesNotClaimSuccessWithoutASelectedProfile() async {
+        let missing = Self.backend()
+        let missingModel = ModelManagerModel(backend: missing)
+        await missingModel.refresh()
+        #expect(missingModel.chooseSystemModel() == nil)
+        #expect(missing.calls.isEmpty && missingModel.isFirstRun)
+        #expect(missingModel.status?.contains("catalog") == true)
+        let failed = Self.backend()
+        failed.profiles.append(ProfileRow(id: "system-local", name: "System", textEntryID: nil, visionEntryID: nil,
+                                         recommended: false, selectable: true, blockingEntryIDs: []))
+        failed.profileError = ModelManagerMessage(text: "Selection could not be saved")
+        let failedModel = ModelManagerModel(backend: failed)
+        await failedModel.refresh()
+        await failedModel.chooseSystemModel()?.value
+        #expect(failed.calls == ["profile:system-local"])
+        #expect(failed.setupChoice == nil && failedModel.isFirstRun)
+        #expect(failed.selectedProfileID == "pair" && !failed.profileChosen)
+        #expect(failedModel.status?.contains("could not be saved") == true)
+    }
+
+    @Test func anOlderWaitingInstallCannotOverrideTheNewerSystemOrNoneChoice() async throws {
+        for useSystem in [true, false] {
+            let backend = Self.backend(vision: .verified(Self.verified))
+            backend.profiles.append(ProfileRow(id: "system-local", name: "System", textEntryID: nil, visionEntryID: nil,
+                                              recommended: false, selectable: true, blockingEntryIDs: []))
+            let model = ModelManagerModel(backend: backend)
+            await model.refresh()
+            let older = model.chooseProfile("pair")
+            for _ in 0..<1000 {
+                if backend.held["text"] != nil { break }
+                await Task.yield()
+            }
+            let held = try #require(backend.held["text"])
+            if useSystem { await model.chooseSystemModel()?.value }
+            else { await model.continueWithoutModel()?.value }
+            backend.set("text", .verified(Self.verified))
+            held.yield(.installed(Self.verified)); held.finish()
+            await older.value
+            #expect(!backend.calls.contains("profile:pair"))
+            let expectedChoice: SetupChoice = useSystem ? .system : .none
+            #expect(backend.setupChoice == expectedChoice)
+            #expect(backend.selectedProfileID == (useSystem ? "system-local" : "pair"))
+        }
+    }
+
+    @Test func aNewerSystemChoiceWaitsForAnAlreadyIssuedProfileWrite() async throws {
+        let backend = Self.backend(text: .verified(Self.verified), vision: .verified(Self.verified))
+        backend.profiles.append(ProfileRow(id: "system-local", name: "System", textEntryID: nil, visionEntryID: nil,
+                                          recommended: false, selectable: true, blockingEntryIDs: []))
+        backend.heldProfileID = "pair"
+        let model = ModelManagerModel(backend: backend)
+        await model.refresh()
+        let older = model.chooseProfile("pair")
+        for _ in 0..<1000 {
+            if backend.profileGate != nil { break }
+            await Task.yield()
+        }
+        let gate = try #require(backend.profileGate)
+        let newer = try #require(model.chooseSystemModel())
+        #expect(!backend.calls.contains("profile:system-local"))
+        gate.resume(); backend.profileGate = nil
+        await newer.value; await older.value
+        #expect(backend.calls.filter { $0.hasPrefix("profile:") } == ["profile:pair", "profile:system-local"])
+        #expect(!backend.calls.contains("setup:profile(id: \"pair\")"))
+        #expect(backend.selectedProfileID == "system-local" && backend.setupChoice == .system)
     }
 
     @Test func choosingAProfileInstallsItsModelsThenSelectsIt() async {

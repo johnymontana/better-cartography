@@ -20,6 +20,8 @@ public struct ModelProfile: Codable, Sendable, Equatable, Identifiable {
 
     /// The default candidate pairing's id in the shipped catalog.
     public static let defaultID = "qwen3-4b-pair"
+    /// Explicit text-only choice; availability remains an OS prerequisite.
+    public static let systemID = "apple-system-local"
     /// `ModelReference(kind: .system, repo: systemRepo)` names `SystemLanguageModel.default`.
     public static let systemRepo = "apple.system.default"
     public static let system = ModelReference(kind: .system, repo: systemRepo)

@@ -1,0 +1,48 @@
+# Selectable system-local model profile
+
+The shipped catalog previously contained only the MLX pair. The first-run system
+button recorded setup.system without selecting a profile; the runner consequently
+kept the MLX default candidate. Add an explicit text-only apple-system-local profile
+and select it through the existing ModelManagement/ProfileStore path before recording
+setup success. No weights, download, fallback, recommendation or qualified-default
+claim is added. The pair's pinned files/default candidate remain unchanged.
+
+The actual adapter maps each OS availability prerequisite to profile selectability.
+The first-run system button and profile picker use that same catalog record. Duplicate
+system buttons are removed; other first-run/profile choices wait while the explicit
+system selection is being persisted. Missing catalog/failed selection leaves setup
+unanswered and reports the actual failure, rather than claiming a selected model.
+
+Each explicit profile, system or no-model choice advances a main-actor generation.
+Older installations may finish but cannot select their profile or record setup after
+a newer choice. An already issued profile write is allowed to settle; the newest
+choice waits for it before writing and recording its own result. Older refresh
+responses cannot overwrite the current choice. Independent source review found and
+then confirmed the correction of the stale-install/profile-write race.
+
+Validation so far: offline catalog regeneration/check, Swift frontend parsing and
+diff checks pass. A lightweight Foundation/Observation Swift package compiled the
+actual `ModelManagerModel.swift` and its actual tests (only a testable import was
+added): all 21 tests passed with no warnings. Gated tests cover an older waiting
+installation followed by System or None, and an already issued older profile write
+followed by System. The local harness receipt records source/test SHA-256 values at
+`/private/tmp/bcarto-596-native-model-state/source-receipt.json`; its final log is
+`/tmp/bcarto-596-model-state-final.log`.
+
+Additional tests cover real catalog/profile persistence without installing weights
+and the actual native catalog/availability mapping, but their full CartoAgent/native
+execution remains pending. Full actual bindings/Swift/Xcode/local CI and running-app
+model selection remain pending. The lightweight backend tests do not establish
+actual-model inference or M3 preview acceptance.
+
+Native steps after integration: launch Better Cartography with its existing identity;
+open Better Cartography > Models; select Apple's on-device model in Profile (or the
+first-run choice if shown). Verify it is selected and needs no MLX installation. Open
+an owned map's Chat, send a read-only request, then a simple stroke edit; record actual
+SDK/model/build/hardware and verify the visible engine result, Undo and Save/reopen.
+If the OS model is unavailable, its prerequisite remains visible and the runner must
+refuse; explicitly select a verified local MLX profile instead. No automatic switch.
+
+Formal hardware/model/corpus qualification remains M3.1 #509/#511. Actual 16 GB
+qualification is unmet. This change is required by M3 preview #670; it does not change
+the name Better Cartography or bundle com.bettercartography.app.

@@ -84,6 +84,14 @@ PROFILES = [
         "recommended": False,
         "evidence": None,
     },
+    {
+        "id": "apple-system-local",
+        "name": "Apple’s on-device model",
+        "text": None,  # The OS-managed system model, with no installable entry.
+        "vision": None,
+        "recommended": False,
+        "evidence": None,
+    },
 ]
 
 
@@ -199,7 +207,9 @@ def build_catalog(receipts: dict[str, dict]) -> dict:
         profiles.append({
             "id": profile["id"],
             "name": profile["name"],
-            "text": by_id[profile["text"]]["reference"],
+            "text": by_id[profile["text"]]["reference"] if profile["text"] else {
+                "kind": "system", "repo": "apple.system.default", "revision": None,
+            },
             "vision": by_id[profile["vision"]]["reference"] if profile["vision"] else None,
             "recommended": profile["recommended"],
             "evidence": profile["evidence"],
