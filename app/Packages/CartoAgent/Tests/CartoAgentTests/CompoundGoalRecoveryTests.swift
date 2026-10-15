@@ -7,7 +7,7 @@ import Testing
 
 /// Shared SDK/control/engine admission mechanisms. Scripted providers establish
 /// state-machine behavior only; actual System/MLX compound quality remains open.
-@Suite(.timeLimit(.minutes(1)), .serialized)
+@Suite(ConversationFixtureLifetime(), .timeLimit(.minutes(1)), .serialized)
 struct CompoundGoalRecoveryTests {
     @Test func inspectionPresentsAnImplementedToolOutsideTheCurrentWindow() throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
