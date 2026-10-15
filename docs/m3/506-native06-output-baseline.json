@@ -1,0 +1,263 @@
+{
+  "build": {
+    "source": "dd61b3e556585402a231338ebfa5e859e46991ab",
+    "tree": "0580db967dfeca80b8e297368643ab6c27967f3d",
+    "app": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/app/build/Build/Products/Debug/Better Cartography.app",
+    "executable": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/app/build/Build/Products/Debug/Better Cartography.app/Contents/MacOS/Better Cartography",
+    "executable_sha256": "8b8e81c5c82474a53fd6790817cd10e686134867100f357eaca0819d1611f56e",
+    "version": "0.3.0",
+    "build": "3",
+    "configuration": "Debug ad-hoc signed",
+    "native_receipt": "/tmp/m31-prepr-native06-20261015/receipt.json",
+    "note": "Native baseline for reviewed combined train; final05 failed shared memory test remains unresolved; Chat scope remains interactivePreview."
+  },
+  "observations": [
+    {
+      "case": "native PNG export",
+      "result": "passed",
+      "settings": {
+        "extent": "All layers",
+        "page_mm": [
+          50.8,
+          25.4
+        ],
+        "dpi": 300,
+        "background": "Transparent",
+        "world_file_and_prj": true
+      },
+      "ui_completion": "Exported native06-rivers.png native06-rivers.pgw native06-rivers.prj"
+    },
+    {
+      "case": "native physical SVG export",
+      "result": "passed",
+      "settings": {
+        "extent": "All layers",
+        "page_mm": [
+          50.8,
+          25.4
+        ],
+        "dpi": 300,
+        "physical_page": true,
+        "svg_unit": "mm",
+        "precision": 2,
+        "illustrator_profile": true,
+        "link_images": false,
+        "outline_text": false
+      },
+      "ui_completion": "Exported native06-rivers.svg"
+    }
+  ],
+  "png": {
+    "width": 600,
+    "height": 300,
+    "bits": 8,
+    "color_type": 6,
+    "pixels_per_metre": [
+      11811,
+      11811
+    ],
+    "unit": 1,
+    "dpi": [
+      299.9994,
+      299.9994
+    ],
+    "alpha": {
+      "minimum": 0,
+      "maximum": 255,
+      "transparent_pixels": 177236,
+      "nonzero_pixels": 2764
+    }
+  },
+  "svg": {
+    "root_attributes": {
+      "version": "1.1",
+      "width": "50.8mm",
+      "height": "25.4mm",
+      "viewBox": "0 0 144 72"
+    },
+    "path_count": 13
+  },
+  "gdal": {
+    "description": "/tmp/m31-qa/native06-rivers.png",
+    "driverShortName": "PNG",
+    "driverLongName": "Portable Network Graphics",
+    "files": [
+      "/tmp/m31-qa/native06-rivers.png",
+      "/tmp/m31-qa/native06-rivers.pgw"
+    ],
+    "size": [
+      600,
+      300
+    ],
+    "geoTransform": [
+      -19367072.305189982,
+      63562.93836259577,
+      0.0,
+      13564458.007398311,
+      0.0,
+      -63562.93836259577
+    ],
+    "metadata": {
+      "IMAGE_STRUCTURE": {
+        "INTERLEAVE": "PIXEL"
+      }
+    },
+    "cornerCoordinates": {
+      "upperLeft": [
+        -19367072.305,
+        13564458.007
+      ],
+      "lowerLeft": [
+        -19367072.305,
+        -5504423.501
+      ],
+      "lowerRight": [
+        18770690.712,
+        -5504423.501
+      ],
+      "upperRight": [
+        18770690.712,
+        13564458.007
+      ],
+      "center": [
+        -298190.796,
+        4030017.253
+      ]
+    },
+    "bands": [
+      {
+        "band": 1,
+        "block": [
+          600,
+          1
+        ],
+        "type": "Byte",
+        "colorInterpretation": "Red",
+        "mask": {
+          "flags": [
+            "PER_DATASET",
+            "ALPHA"
+          ],
+          "overviews": []
+        },
+        "metadata": {}
+      },
+      {
+        "band": 2,
+        "block": [
+          600,
+          1
+        ],
+        "type": "Byte",
+        "colorInterpretation": "Green",
+        "mask": {
+          "flags": [
+            "PER_DATASET",
+            "ALPHA"
+          ],
+          "overviews": []
+        },
+        "metadata": {}
+      },
+      {
+        "band": 3,
+        "block": [
+          600,
+          1
+        ],
+        "type": "Byte",
+        "colorInterpretation": "Blue",
+        "mask": {
+          "flags": [
+            "PER_DATASET",
+            "ALPHA"
+          ],
+          "overviews": []
+        },
+        "metadata": {}
+      },
+      {
+        "band": 4,
+        "block": [
+          600,
+          1
+        ],
+        "type": "Byte",
+        "colorInterpretation": "Alpha",
+        "metadata": {}
+      }
+    ],
+    "stac": {
+      "proj:shape": [
+        300,
+        600
+      ],
+      "proj:transform": [
+        63562.93836259577,
+        0.0,
+        -19367072.305189982,
+        0.0,
+        -63562.93836259577,
+        13564458.007398311
+      ],
+      "raster:bands": [
+        {
+          "data_type": "uint8"
+        },
+        {
+          "data_type": "uint8"
+        },
+        {
+          "data_type": "uint8"
+        },
+        {
+          "data_type": "uint8"
+        }
+      ],
+      "eo:bands": [
+        {
+          "name": "b1",
+          "description": "Red",
+          "common_name": "red"
+        },
+        {
+          "name": "b2",
+          "description": "Green",
+          "common_name": "green"
+        },
+        {
+          "name": "b3",
+          "description": "Blue",
+          "common_name": "blue"
+        },
+        {
+          "name": "b4",
+          "description": "Alpha"
+        }
+      ]
+    }
+  },
+  "artifact_hashes": [
+    {
+      "path": "/tmp/m31-qa/native06-rivers.png",
+      "bytes": 12944,
+      "sha256": "318472772eade05de27dc983743a367d210d25ecdea404e4b46c478c45c35541"
+    },
+    {
+      "path": "/tmp/m31-qa/native06-rivers.pgw",
+      "bytes": 80,
+      "sha256": "1a8632a4be2bb91ae7cd1ca53b01a6107c2703fb3b0dab645ada0d020d868e56"
+    },
+    {
+      "path": "/tmp/m31-qa/native06-rivers.prj",
+      "bytes": 425,
+      "sha256": "f2e7fb14d55bdd8d6a3bc2c272a48729d8f9d0ad72936e20eae6a9a81c2fccd0"
+    },
+    {
+      "path": "/tmp/m31-qa/native06-rivers.svg",
+      "bytes": 4359,
+      "sha256": "b4450f02efd25b4bb4288d5e04f69e50d90af041a1b369b1a99e605c097e9584"
+    }
+  ],
+  "limits": "Actual native baseline exports before the incremental admission/test-only follow-ups; later shared-writer/admission checks passed in prepr09. Full Chat matrix remains #691 and production HTTPS remains unqualified by loopback."
+}
