@@ -1055,6 +1055,247 @@ fn terrain_churn_never_evicts_a_keyed_export_record() {
 }
 
 #[test]
+fn unkeyed_import_churn_preserves_keyed_export_and_import_retries() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = square_session(dir.path());
+    let source = dir.path().join("square.geojson");
+    let path = dir.path().join("kept.png");
+    let request = |key: &str| JobRequest {
+        idempotency_key: Some(key.into()),
+        ..Default::default()
+    };
+    assert!(matches!(
+        session
+            .prepare_raster_export(&png_options())
+            .unwrap()
+            .run_registered(&session.jobs(), request("export:kept"), &path, &mut |_| {
+                true
+            })
+            .unwrap(),
+        Started::New(_)
+    ));
+    let export = listed(&session)[0].clone();
+    let layer = session
+        .import_vector_job(&source, Some("Keyed import"), request("import:kept"))
+        .unwrap()
+        .into_new()
+        .unwrap();
+    let import = session.existing_job(&request("import:kept")).unwrap();
+    assert_eq!(import.result.as_ref().unwrap()["layer_id"], layer.id);
+    let recorder = observed(&session);
+    for n in 0..(TERMINAL_RECORDS * 2) {
+        // Both public unkeyed routes register real inline import jobs.
+        if n % 2 == 0 {
+            session.import_vector(&source, None).unwrap();
+        } else {
+            session.import_file(&source, None).unwrap();
+        }
+    }
+    let project = session.project_json().unwrap();
+    let events = recorder.events();
+    let completed: Vec<_> = events
+        .iter()
+        .filter(|event| event.job.state == JobState::Completed)
+        .collect();
+    assert_eq!(completed.len(), TERMINAL_RECORDS * 2);
+    assert!(
+        completed.iter().all(|event| {
+            event.job.kind == JobKind::Import && event.job.idempotency_key.is_none()
+        })
+    );
+    assert_increasing(&events);
+    let records = session.jobs().list();
+    assert_eq!(records.len(), TERMINAL_RECORDS + 2);
+    assert_eq!(records[0], export);
+    assert_eq!(records[1], import);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_file(&source).unwrap();
+
+    match session
+        .prepare_raster_export(&png_options())
+        .unwrap()
+        .run_registered(&session.jobs(), request("export:kept"), &path, &mut |_| {
+            true
+        })
+        .unwrap()
+    {
+        Started::Existing(record) => assert_eq!(record, export),
+        Started::New(_) => panic!("unkeyed imports caused a second export"),
+    }
+    match session
+        .import_vector_job(&source, Some("Second import"), request("import:kept"))
+        .unwrap()
+    {
+        Started::Existing(record) => assert_eq!(record, import),
+        Started::New(_) => panic!("unkeyed imports caused a second keyed import"),
+    }
+    assert!(!path.exists(), "the export retry wrote nothing");
+    assert_eq!(
+        session.project_json().unwrap(),
+        project,
+        "no second import or revision"
+    );
+    assert_eq!(recorder.events(), events, "retries emitted no new job");
+}
+
+#[test]
+fn keyed_unkeyed_and_canvas_windows_are_bounded_and_keep_live_jobs() {
+    let session = Session::new("Independent terminal windows");
+    let registry = session.jobs();
+    let recorder = observed(&session);
+    let queued = new_handle(
+        registry
+            .register(JobSpec::export(
+                "export.raster.run",
+                JobRequest {
+                    idempotency_key: Some("live:key".into()),
+                    ..Default::default()
+                },
+            ))
+            .unwrap(),
+    );
+    let running = new_handle(
+        registry
+            .register(JobSpec::import("data.vector.import", JobRequest::default()))
+            .unwrap(),
+    );
+    running.start().unwrap();
+    let mut keyed = Vec::new();
+    let mut unkeyed = Vec::new();
+    let layer = LayerId::new();
+    for n in 0..(TERMINAL_RECORDS * 2) {
+        let request = JobRequest {
+            // An empty but present key has the same retention guarantee.
+            idempotency_key: Some(if n == TERMINAL_RECORDS * 2 - 1 {
+                String::new()
+            } else {
+                format!("keyed:{n}")
+            }),
+            ..Default::default()
+        };
+        let spec = match n % 4 {
+            0 => JobSpec::export("export.raster.run", request),
+            1 => JobSpec::import("data.vector.import", request),
+            2 => {
+                let mut spec = JobSpec::import("terrain.pipeline.run", request);
+                spec.kind = JobKind::Terrain;
+                spec
+            }
+            _ => JobSpec::terrain_render(request),
+        };
+        let handle = new_handle(registry.register(spec).unwrap());
+        let id = handle.id().clone();
+        handle.start().unwrap();
+        match n % 4 {
+            0 => handle
+                .finish(Ok(()), Vec::new(), Some(serde_json::json!({"index": n})))
+                .unwrap(),
+            1 => assert!(
+                handle
+                    .finish::<()>(
+                        Err(SessionError::Other(format!("failed:{n}"))),
+                        Vec::new(),
+                        None
+                    )
+                    .is_err()
+            ),
+            2 => assert!(
+                handle
+                    .finish::<()>(Err(SessionError::Cancelled), Vec::new(), None)
+                    .is_err()
+            ),
+            _ => handle.finish_unknown(format!("inspect:{n}"), Vec::new(), None),
+        }
+        keyed.push(registry.record(id.as_str()).unwrap());
+
+        let mut spec = JobSpec::import("terrain.pipeline.run", JobRequest::default());
+        spec.kind = JobKind::Terrain;
+        let handle = new_handle(registry.register(spec).unwrap());
+        let id = handle.id().clone();
+        handle.finish(Ok(()), Vec::new(), None).unwrap();
+        unkeyed.push(registry.record(id.as_str()).unwrap());
+        session.mirror_terrain_jobs(&[terrain_status(
+            layer,
+            &format!("canvas:{n}"),
+            TerrainRenderStage::Executing,
+        )]);
+    }
+    session.mirror_terrain_jobs(&[]);
+    let listed = registry.list();
+    assert_eq!(listed.len(), 2 + TERMINAL_RECORDS * 3);
+    assert_eq!(listed[0].id, *queued.id());
+    assert_eq!(listed[0].state, JobState::Queued);
+    assert_eq!(listed[1].id, *running.id());
+    assert_eq!(listed[1].state, JobState::Running);
+    let retained_keyed: Vec<_> = listed
+        .iter()
+        .filter(|record| record.state.is_terminal() && record.idempotency_key.is_some())
+        .cloned()
+        .collect();
+    assert_eq!(retained_keyed, keyed[TERMINAL_RECORDS..]);
+    let retained_unkeyed: Vec<_> = listed
+        .iter()
+        .filter(|record| record.kind == JobKind::Terrain && record.idempotency_key.is_none())
+        .cloned()
+        .collect();
+    assert_eq!(retained_unkeyed, unkeyed[TERMINAL_RECORDS..]);
+    assert_eq!(
+        listed
+            .iter()
+            .filter(
+                |record| record.kind == JobKind::TerrainRender && record.idempotency_key.is_none()
+            )
+            .count(),
+        TERMINAL_RECORDS
+    );
+    // Merging the windows preserves actual terminal event order, including
+    // failed/cancelled/unknown outcomes and caller-keyed terrain renders.
+    let ids: HashSet<_> = listed
+        .iter()
+        .skip(2)
+        .map(|record| record.id.clone())
+        .collect();
+    let events = recorder.events();
+    let ended: Vec<_> = events
+        .iter()
+        .filter(|event| event.job.state.is_terminal() && ids.contains(&event.job.id))
+        .map(|event| event.job.clone())
+        .collect();
+    assert_eq!(listed[2..], ended);
+    assert_increasing(&events);
+    for expected in &retained_keyed {
+        let request = JobRequest {
+            idempotency_key: expected.idempotency_key.clone(),
+            ..Default::default()
+        };
+        match registry
+            .register(JobSpec::export("export.raster.run", request))
+            .unwrap()
+        {
+            JobTicket::Existing(record) => assert_eq!(record, *expected),
+            JobTicket::New(_) => panic!("a retained key was replayed"),
+        }
+    }
+    assert!(registry.record(keyed[0].id.as_str()).is_none());
+    // Later keyed jobs, unlike unkeyed churn, can expire the bounded window.
+    new_handle(
+        registry
+            .register(JobSpec::export(
+                "export.raster.run",
+                JobRequest {
+                    idempotency_key: keyed[0].idempotency_key.clone(),
+                    ..Default::default()
+                },
+            ))
+            .unwrap(),
+    )
+    .finish(Ok(()), Vec::new(), None)
+    .unwrap();
+    queued.finish(Ok(()), Vec::new(), None).unwrap();
+    running.finish(Ok(()), Vec::new(), None).unwrap();
+}
+
+#[test]
 fn a_superseded_terrain_render_is_never_recorded_completed() {
     let session = Session::new("terrain");
     let layer = LayerId::new();

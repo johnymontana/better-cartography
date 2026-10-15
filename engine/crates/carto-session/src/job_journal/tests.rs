@@ -322,6 +322,194 @@ fn a_keyed_export_of_another_session_is_existing_and_starts_nothing() {
 }
 
 #[test]
+fn unkeyed_import_churn_keeps_keyed_journal_listings_and_public_retries() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Jobs");
+    let (mut a, mut b) = two_sessions(dir.path(), &root);
+    let source = dir.path().join("square.geojson");
+    let output = dir.path().join("kept.png");
+    assert!(matches!(
+        a.prepare_raster_export(&tall())
+            .unwrap()
+            .run_registered(&a.jobs(), keyed("export:kept"), &output, &mut |_| true)
+            .unwrap(),
+        Started::New(_)
+    ));
+    a.import_vector_job(&source, None, keyed("import:kept"))
+        .unwrap()
+        .into_new()
+        .unwrap();
+    let export = a.existing_job(&keyed("export:kept")).unwrap();
+    let import = a.existing_job(&keyed("import:kept")).unwrap();
+    // Cache the original file before the append-only import churn.
+    assert_eq!(b.job_list(), vec![export.clone(), import.clone()]);
+    let journal = b.jobs().journal().unwrap();
+    let before_parses = journal.parses();
+    for n in 0..(TERMINAL_RECORDS * 2) {
+        if n % 2 == 0 {
+            a.import_vector(&source, None).unwrap();
+        } else {
+            a.import_file(&source, None).unwrap();
+        }
+    }
+    let displayed = b.job_list();
+    assert_eq!(displayed, a.jobs().list());
+    assert_eq!(displayed.len(), TERMINAL_RECORDS + 2);
+    assert_eq!(displayed[0], export);
+    assert_eq!(displayed[1], import);
+    assert_eq!(
+        journal.parses(),
+        before_parses + 1,
+        "the append is parsed once"
+    );
+    let recorded = JobJournal::read_all(&root, a.document_id());
+    assert_eq!(recorded.len(), TERMINAL_RECORDS * 2 + 2);
+    assert!(
+        recorded
+            .iter()
+            .all(|record| record.state == JobState::Completed)
+    );
+    assert_eq!(recorded[0], export);
+    assert_eq!(recorded[1], import);
+    assert_eq!(
+        displayed[2..],
+        recorded[recorded.len() - TERMINAL_RECORDS..]
+    );
+    let project = b.project_json().unwrap();
+    std::fs::remove_file(&source).unwrap();
+    std::fs::remove_file(&output).unwrap();
+    match b
+        .prepare_raster_export(&tall())
+        .unwrap()
+        .run_registered(&b.jobs(), keyed("export:kept"), &output, &mut |_| true)
+        .unwrap()
+    {
+        Started::Existing(record) => assert_eq!(record, export),
+        Started::New(_) => panic!("journal retry published another export"),
+    }
+    match b
+        .import_file_job(&source, None, keyed("import:kept"))
+        .unwrap()
+    {
+        Started::Existing(record) => assert_eq!(record, import),
+        Started::New(_) => panic!("journal retry imported another layer"),
+    }
+    assert!(!output.exists());
+    assert_eq!(b.project_json().unwrap(), project);
+    assert_eq!(
+        journal.parses(),
+        before_parses + 1,
+        "lookups reused the parse"
+    );
+    assert_eq!(JobJournal::read_all(&root, a.document_id()), recorded);
+    drop(a);
+    assert_eq!(
+        b.job_list(),
+        displayed,
+        "completed outcomes survive writer exit"
+    );
+}
+
+#[test]
+fn journal_terminal_windows_are_bounded_across_files_without_truncating_key_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Jobs");
+    let (a, b) = two_sessions(dir.path(), &root);
+    let mut c = Session::new("Second writer");
+    c.load_project_json(&a.project_json().unwrap()).unwrap();
+    c.set_job_journal_directory(Some(root.clone()));
+    let queued = match a
+        .register_job(JobSpec::import("data.vector.import", keyed("still:queued")))
+        .unwrap()
+    {
+        JobTicket::New(handle) => handle,
+        JobTicket::Existing(_) => panic!("a fresh live key"),
+    };
+    let running = match c
+        .register_job(JobSpec::export("export.raster.run", JobRequest::default()))
+        .unwrap()
+    {
+        JobTicket::New(handle) => handle,
+        JobTicket::Existing(_) => panic!("a fresh live job"),
+    };
+    running.start().unwrap();
+    let mut earliest = None;
+    for (writer_number, writer) in [&a, &c].into_iter().enumerate() {
+        for n in 0..(TERMINAL_RECORDS + 3) {
+            for request in [
+                keyed(&format!("writer:{writer_number}:{n}")),
+                JobRequest::default(),
+            ] {
+                let mut spec = JobSpec::import("terrain.pipeline.run", request);
+                spec.kind = JobKind::Terrain;
+                let handle = match writer.register_job(spec).unwrap() {
+                    JobTicket::New(handle) => handle,
+                    JobTicket::Existing(_) => panic!("a distinct job"),
+                };
+                let id = handle.id().to_string();
+                handle.finish(Ok(()), Vec::new(), None).unwrap();
+                if earliest.is_none() {
+                    earliest = writer.job_record(&id);
+                }
+            }
+        }
+    }
+    let displayed = b.job_list();
+    assert_eq!(displayed.len(), 2 + TERMINAL_RECORDS * 2);
+    assert_eq!(
+        displayed
+            .iter()
+            .find(|record| record.id == *queued.id())
+            .unwrap()
+            .state,
+        JobState::Queued
+    );
+    assert_eq!(
+        displayed
+            .iter()
+            .find(|record| record.id == *running.id())
+            .unwrap()
+            .state,
+        JobState::Running
+    );
+    for keyed in [false, true] {
+        assert_eq!(
+            displayed
+                .iter()
+                .filter(|record| record.state.is_terminal()
+                    && record.idempotency_key.is_some() == keyed)
+                .count(),
+            TERMINAL_RECORDS,
+            "one shared displayed window per class, not one per file"
+        );
+    }
+    let journal = b.jobs().journal().unwrap();
+    let all = journal.read_others();
+    assert_eq!(all, displayed);
+    let recorded = JobJournal::read_all(&root, a.document_id());
+    assert_eq!(recorded.len(), 2 + (TERMINAL_RECORDS + 3) * 4);
+    let earliest = earliest.unwrap();
+    assert!(!displayed.iter().any(|record| record.id == earliest.id));
+    assert_eq!(journal.record(earliest.id.as_str()), Some(earliest.clone()));
+    assert_eq!(
+        journal.find_key(earliest.idempotency_key.as_deref().unwrap()),
+        Some(earliest.clone())
+    );
+    match b
+        .register_job(JobSpec::export(
+            "export.raster.run",
+            keyed(earliest.idempotency_key.as_deref().unwrap()),
+        ))
+        .unwrap()
+    {
+        JobTicket::Existing(record) => assert_eq!(record, earliest),
+        JobTicket::New(_) => panic!("displayed-window expiry truncated journal retry history"),
+    }
+    queued.finish(Ok(()), Vec::new(), None).unwrap();
+    running.finish(Ok(()), Vec::new(), None).unwrap();
+}
+
+#[test]
 fn cancel_of_another_processs_job_is_refused_live_and_already_finished_terminal() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("Jobs");

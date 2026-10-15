@@ -18,9 +18,10 @@
 //! The registry has its own mutex and never takes the engine lock, so
 //! workers report through their [`JobHandle`] while the session (and the
 //! app's engine lock) is free. Records are kept in memory only: the live
-//! jobs and the last [`TERMINAL_RECORDS`] terminal ones of each class
-//! (exports and imports; canvas terrain renders), so terrain churn on the
-//! canvas never evicts the recorded outcome an idempotency key returns.
+//! jobs and the last [`TERMINAL_RECORDS`] terminal ones of each class:
+//! keyed jobs, unkeyed jobs, and unkeyed canvas terrain renders. Unkeyed
+//! imports and canvas churn never evict an idempotency key's outcome;
+//! later keyed completions can expire that bounded retry window.
 //! With a journal ([`JobRegistry::set_journal`], #538) the events are also
 //! appended to a file other processes read, and the registry's list, record
 //! lookups, keys and cancel answer for other processes' jobs of the same
@@ -38,9 +39,23 @@ use crate::job_journal::{JobJournal, JournalHeader};
 use crate::terrain_render::{TerrainRenderStage, TerrainRenderStatus};
 use crate::{Session, SessionError};
 
-/// How many terminal records a registry keeps of each class (exports and
-/// imports; mirrored terrain renders), oldest of its class dropped first.
+/// How many terminal records a registry keeps of each class (keyed jobs,
+/// unkeyed jobs, unkeyed terrain renders), oldest of its class dropped first.
 pub const TERMINAL_RECORDS: usize = 64;
+
+/// The same retention classes govern the registry and journal listings.
+/// Keys take precedence over kind: the public terrain-render constructor
+/// accepts a key too, although actual mirrored canvas renders have none.
+#[derive(Clone, Copy)]
+pub(crate) enum TerminalClass {
+    Keyed,
+    Unkeyed,
+    TerrainRender,
+}
+
+impl TerminalClass {
+    pub(crate) const COUNT: usize = 3;
+}
 
 /// A job's identity: a UUID v4 string.
 #[derive(
@@ -200,6 +215,18 @@ pub struct JobRecord {
     /// A map export whose companion rollback failed keeps its recovery
     /// files here.
     pub recovery_directory: Option<PathBuf>,
+}
+
+impl JobRecord {
+    pub(crate) fn terminal_class(&self) -> TerminalClass {
+        if self.idempotency_key.is_some() {
+            TerminalClass::Keyed
+        } else if self.kind == JobKind::TerrainRender {
+            TerminalClass::TerrainRender
+        } else {
+            TerminalClass::Unkeyed
+        }
+    }
 }
 
 /// A change of one job: the full record after it, stamped with the
@@ -608,12 +635,13 @@ struct Table {
     jobs: HashMap<JobId, Entry>,
     /// Live jobs in registration order.
     live: Vec<JobId>,
-    /// Terminal exports and imports, oldest first, with the sequence of
-    /// their terminal event.
+    /// Terminal keyed jobs, oldest first, with their terminal event sequence.
+    /// Only later keyed completions can displace an idempotency outcome.
+    keyed_terminal: VecDeque<(u64, JobId)>,
+    /// Terminal unkeyed non-canvas jobs, oldest first.
     terminal: VecDeque<(u64, JobId)>,
-    /// Terminal mirrored terrain renders, oldest first: a ring of their own,
-    /// so canvas churn never evicts an export's or import's record (and the
-    /// idempotency key it answers).
+    /// Terminal unkeyed terrain renders, oldest first: canvas churn cannot
+    /// displace either keyed jobs or recent unkeyed imports/exports.
     terrain_terminal: VecDeque<(u64, JobId)>,
     // Ring eviction cannot discard the original record of an issued callback
     // which is still physically owned. Its final result is reconciled once;
@@ -748,10 +776,10 @@ impl Table {
         }
         if entry.record.state.is_terminal() {
             entry.on_cancel = None;
-            let ring = if entry.record.kind == JobKind::TerrainRender {
-                &mut self.terrain_terminal
-            } else {
-                &mut self.terminal
+            let ring = match entry.record.terminal_class() {
+                TerminalClass::Keyed => &mut self.keyed_terminal,
+                TerminalClass::Unkeyed => &mut self.terminal,
+                TerminalClass::TerrainRender => &mut self.terrain_terminal,
             };
             // The sequence `emit` below gives the terminal event.
             ring.push_back((self.sequence + 1, id.clone()));
@@ -795,11 +823,12 @@ impl Table {
         self.update(id, move |r| *r = next)
     }
 
-    /// Terminal records of both rings, in the order they ended.
+    /// Terminal records of every ring, in the order they ended.
     fn terminal_records(&self) -> Vec<JobRecord> {
         let mut ended: Vec<&(u64, JobId)> = self
             .terminal
             .iter()
+            .chain(self.keyed_terminal.iter())
             .chain(self.terrain_terminal.iter())
             .chain(self.physically_retained_terminal.iter())
             .collect();
@@ -1329,8 +1358,8 @@ impl JobRegistry {
     }
 
     /// Live jobs in registration order, then the terminal ones in the
-    /// order they ended: the last [`TERMINAL_RECORDS`] exports and imports
-    /// and the last [`TERMINAL_RECORDS`] terrain renders.
+    /// order they ended: the last [`TERMINAL_RECORDS`] of each retention
+    /// class (keyed jobs, unkeyed jobs, unkeyed terrain renders).
     ///
     /// With a journal, then the records of other processes' jobs of the
     /// same document (see [`JobJournal::read_others`]), read outside the
