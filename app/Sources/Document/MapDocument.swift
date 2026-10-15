@@ -93,8 +93,12 @@ final class MapDocument: DraftAwareDocument {
             else {
                 nativeHostAdapter?.close(); nativeHostAdapter = nil
                 let preparingEngine = engine
-                pending = (UUID(), expectedIncarnation, Task.detached(priority: .userInitiated) {
-                    try NativeHostRouter(engine: preparingEngine)
+                pending = (UUID(), expectedIncarnation, Task {
+                    try await withCheckedThrowingContinuation { continuation in
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            continuation.resume(with: Result(catching: { try NativeHostRouter(engine: preparingEngine) }))
+                        }
+                    }
                 })
                 nativeHostPreparation = pending
             }
