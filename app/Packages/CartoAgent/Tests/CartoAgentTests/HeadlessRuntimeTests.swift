@@ -168,7 +168,8 @@ import Testing
         #expect(!publicOutput.contains(marker) && !publicOutput.contains(secret))
         let actual = Engine()
         try actual.openPackage(path: out.appending(path: "final.bcarto").path)
-        #expect(actual.revision() == 0 && (try actual.projectJson()) == (try initial.projectJson()))
+        #expect(actual.revision() == 0)
+        #expect(try actual.projectJson() == initial.projectJson())
     }
 
     private static func message(_ type: String, in file: URL) async throws -> JSONValue {
