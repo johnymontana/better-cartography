@@ -154,3 +154,36 @@ chain to compound stroke/width/opacity edits and preservation of unrelated manua
 properties as the controlled-entry-point prerequisites pass. Full #50 coverage,
 ≥100 frozen tasks, three actual runs each ≥95%, critical-integrity suites and the
 unmet actual 16-GB qualification remain required.
+
+## Design-baseline integration — 2026-10-15
+
+The clean published evidence checkpoint
+`90c542cb2ff6d15c9fd181f51db2c46f7bb43bf8` is preserved by
+`codex/691-before-design-integration-90c542cb`; this branch was rebased without
+conflicts onto `53e036144a91db120dba10add3801f994f047d5e`. Its `app/`, `engine/`
+and `evals/` trees are identical before and after the rebase; the structured
+native evidence is unchanged. The [consolidated baseline v0.2](../design/baseline.md),
+DB-05/DB-07/DB-12, and registry-pinned
+[shell v0.1](https://github.com/johnymontana/better-cartography/blob/22210969de10183873343c42f7314fa442f64aed/docs/design/reviews/699-shell-review.md),
+SH-03/SH-04/SH-06, preserve document-owned Chat, factual completion, editor Undo
+and restoration without replay. The pinned
+[collaboration v0.1](https://github.com/johnymontana/better-cartography/blob/776db5a9103bcd3ba92658ca899d9c6c1b81c788/docs/design/reviews/700-collaboration-review.md),
+COLLAB-001/002/006/007, applies to precise edits, immutable document ownership,
+history restoration and text/document focus. The native sequence above supplies
+bounded evidence for those behaviors on its named build, including the separate
+Chat-text and canvas-document Undo observations. It does not qualify proposals,
+same-UUID replacement, Stop, native accessibility or shell layout.
+
+Train10's native 3/3 result and full CI remain historical evidence on base
+b8010812 and its exact frozen app/engine artifacts. Neither is a fresh run of the
+rebased branch or a current-main merge gate. No runtime or native action was
+performed during this source-only reconciliation. Follow the concrete native
+steps above on the next named production build, then expand only as the current
+operation-family prerequisites pass. The
+[native readiness review](../design/reviews/698-native-readiness.md) keeps #726/#727
+as separate shell tasks and #507/#508 as their existing keyboard/proposal owners;
+this integration adds none of their interactions or later capabilities. No
+contract conflict was found within this evidence-only slice. Current-main full
+CI and remaining native/model/integrity qualification are pending. The one-time
+design-PR exception does not apply to implementation, and all #50 qualification
+gates remain unchanged.
