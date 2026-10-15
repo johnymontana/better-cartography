@@ -6,7 +6,7 @@ import MLXLMCommon
 import Testing
 @testable import CartoAgent
 
-@Suite(.serialized)
+@Suite(ConversationFixtureLifetime(), .serialized)
 struct GenerationInputContextTests {
     @Test func mlxTextAndToolAdapterMatchesPublicMessagesAndInstalledTemplateWithoutInference() async throws {
         let definition = Transcript.ToolDefinition(tool: CountingTool())
