@@ -37,11 +37,13 @@ import Synchronization
 ///   serializes further heavy jobs; critical also cancels background generations.
 ///   User-request and visible-UI work retain their priority and selected models.
 /// - Local only: no choice, provider or fallback leaves the Mac.
-/// - Job admission is process-wide (`AdmissionDecider`): at warning pressure one export,
-///   import or terrain render is in flight across every open document, a new export or
-///   import never passes a held one, and held jobs are released oldest first across
-///   documents. A render-only hold is bounded to one scheduling response; visible
-///   renders keep running while exports/imports remain serialized with each other.
+/// - Job admission is process-wide (`AdmissionDecider`): at warning pressure heavy
+///   workers (exports, imports and terrain computation) wait behind heavy work in any
+///   document and never pass a held admission. Inline jobs cannot wait under the engine
+///   lock, so they are admitted unless pressure is critical, while still counting as
+///   heavy until physical settlement. Held workers are released oldest first. A hold
+///   behind visible terrain rendering alone is bounded to one scheduling response;
+///   this admission policy never cancels the canvas.
 /// - Native terrain/cache/GPU guards and provisional model weights/KV use one Mutex
 ///   check-and-reserve ledger. Logical cancellation retains accounting until the
 ///   final physical owner drops. Capacity wakes are coalesced off allocation stacks.
@@ -571,7 +573,7 @@ public actor ResourceCoordinator {
                 held.sort { $0.sequence < $1.sequence }
                 let cause = pressureLevel == .normal && thermalLevel >= .serious
                     ? "thermal state \(thermalLevel)" : "memory pressure \(pressureLevel)"
-                emit(.jobHeld(jobID: job.id, reason: "\(cause): waiting for the running export, import or terrain render"))
+                emit(.jobHeld(jobID: job.id, reason: "\(cause): waiting for running export, import, terrain computation or terrain render"))
             } else if job.state.isRunning {
                 held.removeAll { $0 == key }
             }
@@ -581,7 +583,7 @@ public actor ResourceCoordinator {
         if job.state.isTerminal { checkWaits() }
     }
 
-    private var exportOrImportInFlight: Bool {
+    private var heavyWorkInFlight: Bool {
         bridges.contains { id, entry in
             entry.live.values.contains { job in
                 job.kind.isHeavy && !held.contains(HeldJob(bridge: id, jobID: job.id))
@@ -611,7 +613,7 @@ public actor ResourceCoordinator {
             if constrained {
                 // Both views must agree: one may still be waiting for an end/queued
                 // event the other already handled. Render-only holds are bounded.
-                if exportOrImportInFlight || counts.runningExportOrImportCount > 0 { return }
+                if heavyWorkInFlight || counts.runningExportOrImportCount > 0 { return }
                 if terrainWorkInFlight || counts.runningTerrainRenderCount > 0 {
                     let deadline = job.admittedAt + Self.renderHoldLimit
                     if clock.now < deadline {

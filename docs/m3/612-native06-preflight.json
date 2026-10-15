@@ -1,0 +1,883 @@
+{
+  "build": {
+    "source": "dd61b3e556585402a231338ebfa5e859e46991ab",
+    "tree": "0580db967dfeca80b8e297368643ab6c27967f3d",
+    "app": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/app/build/Build/Products/Debug/Better Cartography.app",
+    "executable": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/app/build/Build/Products/Debug/Better Cartography.app/Contents/MacOS/Better Cartography",
+    "executable_sha256": "8b8e81c5c82474a53fd6790817cd10e686134867100f357eaca0819d1611f56e",
+    "version": "0.3.0",
+    "build": "3",
+    "configuration": "Debug ad-hoc signed",
+    "native_receipt": "/tmp/m31-prepr-native06-20261015/receipt.json",
+    "note": "Native baseline for reviewed combined train; final05 failed shared memory test remains unresolved; Chat scope remains interactivePreview."
+  },
+  "hardware": {
+    "model": "Mac15,8",
+    "memory_bytes": 68719476736,
+    "os": "ProductName:\t\tmacOS\nProductVersion:\t\t27.0.1\nBuildVersion:\t\t26A434"
+  },
+  "document": {
+    "path": "/tmp/m31-qa/Output Terrain Native06.bcarto",
+    "id": "9152e991-a051-463e-a1c1-53010b13b8d3",
+    "saved_revision": 10,
+    "crs": {
+      "kind": "epsg",
+      "code": 3857
+    },
+    "view": {
+      "extent": {
+        "min_x": -16539503.298736231,
+        "min_y": -5504423.501380422,
+        "max_x": 15943121.705913728,
+        "max_y": 13564458.00739831
+      },
+      "rotation_deg": 0.0
+    },
+    "layers": [
+      {
+        "id": "867efd56-3ef9-4da0-8ffc-30c6e98943a0",
+        "name": "ne_110m_rivers_lake_centerlines"
+      },
+      {
+        "id": "011f3da5-5a99-443a-874c-88314c18a607",
+        "name": "Alps QA06"
+      },
+      {
+        "id": "2cee1efb-8679-47c4-bfda-3558d35e5dab",
+        "name": "Contours QA06"
+      },
+      {
+        "id": "a962887a-d459-4c52-b2f5-29e61f9cef6a",
+        "name": "Classes QA06"
+      }
+    ]
+  },
+  "observations": [
+    {
+      "case": "native PNG export",
+      "result": "passed",
+      "settings": {
+        "extent": "All layers",
+        "page_mm": [
+          50.8,
+          25.4
+        ],
+        "dpi": 300,
+        "background": "Transparent",
+        "world_file_and_prj": true
+      },
+      "ui_completion": "Exported native06-rivers.png native06-rivers.pgw native06-rivers.prj"
+    },
+    {
+      "case": "native physical SVG export",
+      "result": "passed",
+      "settings": {
+        "extent": "All layers",
+        "page_mm": [
+          50.8,
+          25.4
+        ],
+        "dpi": 300,
+        "physical_page": true,
+        "svg_unit": "mm",
+        "precision": 2,
+        "illustrator_profile": true,
+        "link_images": false,
+        "outline_text": false
+      },
+      "ui_completion": "Exported native06-rivers.svg"
+    },
+    {
+      "case": "native local terrain import",
+      "result": "passed after explicit units",
+      "source": "testdata/downloads/terrain/alps-mattertal.tif",
+      "source_sha256": "0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e",
+      "settings": {
+        "processing_crs": "EPSG:2056",
+        "cell_metres": 30,
+        "scale": 25000,
+        "height_units": "Metres",
+        "managed_copy": true
+      },
+      "prepared_grid": [
+        368,
+        528
+      ],
+      "undo_removes_only_import": true,
+      "redo_restores": true,
+      "initial_unknown_units_prepare": "Failed honestly; retained in actual journal"
+    },
+    {
+      "case": "native contour generation",
+      "result": "visible generation/undo/redo/persistence passed; registry/admission FAILED",
+      "name": "Contours QA06",
+      "interval_metres": 100,
+      "base_metres": 0,
+      "index_every": 5,
+      "index_offset": 0,
+      "simplify": false,
+      "full_grid": true,
+      "undo_removes_only_generated_layer": true,
+      "redo_restores": true
+    },
+    {
+      "case": "native slope classes",
+      "result": "visible generation/undo/redo/persistence passed; registry/admission FAILED",
+      "name": "Classes QA06",
+      "boundaries_deg": [
+        0,
+        5,
+        15,
+        30,
+        45,
+        90
+      ],
+      "full_grid": true,
+      "undo_removes_only_generated_layer": true,
+      "redo_restores": true
+    },
+    {
+      "case": "Save / close / reopen",
+      "result": "passed",
+      "reopened_visible_layers": [
+        "ne_110m_rivers_lake_centerlines",
+        "Alps QA06",
+        "Contours QA06",
+        "Classes QA06"
+      ],
+      "actual_app_quit_after_test": true
+    },
+    {
+      "case": "terrain Final in Web Mercator",
+      "result": "known refusal reproduced",
+      "issue": 495,
+      "diagnostic": "unsupported terrain sampling footprint: unresolved terrain projection boundary exceeds 1/1024 output-pixel area",
+      "projection_recovery_this_run": "not attempted",
+      "not_a_current_Final_success": true
+    }
+  ],
+  "native_registry_gap": {
+    "issue": 612,
+    "source_reason": "Native FFI begin_contours/begin_classes call unregistered snapshot_contours/snapshot_classes instead of the existing registered *_job path",
+    "actual_journal_has_no_contour_or_class_records": true,
+    "observed_import_kinds": [
+      "import"
+    ],
+    "observed_export_kinds": [
+      "export"
+    ],
+    "fix_and_new_actual_native_check": "pending"
+  },
+  "png": {
+    "width": 600,
+    "height": 300,
+    "bits": 8,
+    "color_type": 6,
+    "pixels_per_metre": [
+      11811,
+      11811
+    ],
+    "unit": 1,
+    "dpi": [
+      299.9994,
+      299.9994
+    ],
+    "alpha": {
+      "minimum": 0,
+      "maximum": 255,
+      "transparent_pixels": 177236,
+      "nonzero_pixels": 2764
+    }
+  },
+  "gdal": {
+    "description": "/tmp/m31-qa/native06-rivers.png",
+    "driverShortName": "PNG",
+    "driverLongName": "Portable Network Graphics",
+    "files": [
+      "/tmp/m31-qa/native06-rivers.png",
+      "/tmp/m31-qa/native06-rivers.pgw"
+    ],
+    "size": [
+      600,
+      300
+    ],
+    "geoTransform": [
+      -19367072.305189982,
+      63562.93836259577,
+      0.0,
+      13564458.007398311,
+      0.0,
+      -63562.93836259577
+    ],
+    "metadata": {
+      "IMAGE_STRUCTURE": {
+        "INTERLEAVE": "PIXEL"
+      }
+    },
+    "cornerCoordinates": {
+      "upperLeft": [
+        -19367072.305,
+        13564458.007
+      ],
+      "lowerLeft": [
+        -19367072.305,
+        -5504423.501
+      ],
+      "lowerRight": [
+        18770690.712,
+        -5504423.501
+      ],
+      "upperRight": [
+        18770690.712,
+        13564458.007
+      ],
+      "center": [
+        -298190.796,
+        4030017.253
+      ]
+    },
+    "bands": [
+      {
+        "band": 1,
+        "block": [
+          600,
+          1
+        ],
+        "type": "Byte",
+        "colorInterpretation": "Red",
+        "mask": {
+          "flags": [
+            "PER_DATASET",
+            "ALPHA"
+          ],
+          "overviews": []
+        },
+        "metadata": {}
+      },
+      {
+        "band": 2,
+        "block": [
+          600,
+          1
+        ],
+        "type": "Byte",
+        "colorInterpretation": "Green",
+        "mask": {
+          "flags": [
+            "PER_DATASET",
+            "ALPHA"
+          ],
+          "overviews": []
+        },
+        "metadata": {}
+      },
+      {
+        "band": 3,
+        "block": [
+          600,
+          1
+        ],
+        "type": "Byte",
+        "colorInterpretation": "Blue",
+        "mask": {
+          "flags": [
+            "PER_DATASET",
+            "ALPHA"
+          ],
+          "overviews": []
+        },
+        "metadata": {}
+      },
+      {
+        "band": 4,
+        "block": [
+          600,
+          1
+        ],
+        "type": "Byte",
+        "colorInterpretation": "Alpha",
+        "metadata": {}
+      }
+    ],
+    "stac": {
+      "proj:shape": [
+        300,
+        600
+      ],
+      "proj:transform": [
+        63562.93836259577,
+        0.0,
+        -19367072.305189982,
+        0.0,
+        -63562.93836259577,
+        13564458.007398311
+      ],
+      "raster:bands": [
+        {
+          "data_type": "uint8"
+        },
+        {
+          "data_type": "uint8"
+        },
+        {
+          "data_type": "uint8"
+        },
+        {
+          "data_type": "uint8"
+        }
+      ],
+      "eo:bands": [
+        {
+          "name": "b1",
+          "description": "Red",
+          "common_name": "red"
+        },
+        {
+          "name": "b2",
+          "description": "Green",
+          "common_name": "green"
+        },
+        {
+          "name": "b3",
+          "description": "Blue",
+          "common_name": "blue"
+        },
+        {
+          "name": "b4",
+          "description": "Alpha"
+        }
+      ]
+    }
+  },
+  "svg": {
+    "root_attributes": {
+      "version": "1.1",
+      "width": "50.8mm",
+      "height": "25.4mm",
+      "viewBox": "0 0 144 72"
+    },
+    "path_count": 13
+  },
+  "artifacts": [
+    {
+      "path": "/tmp/m31-qa/native06-rivers.png",
+      "bytes": 12944,
+      "sha256": "318472772eade05de27dc983743a367d210d25ecdea404e4b46c478c45c35541"
+    },
+    {
+      "path": "/tmp/m31-qa/native06-rivers.pgw",
+      "bytes": 80,
+      "sha256": "1a8632a4be2bb91ae7cd1ca53b01a6107c2703fb3b0dab645ada0d020d868e56"
+    },
+    {
+      "path": "/tmp/m31-qa/native06-rivers.prj",
+      "bytes": 425,
+      "sha256": "f2e7fb14d55bdd8d6a3bc2c272a48729d8f9d0ad72936e20eae6a9a81c2fccd0"
+    },
+    {
+      "path": "/tmp/m31-qa/native06-rivers.svg",
+      "bytes": 4359,
+      "sha256": "b4450f02efd25b4bb4288d5e04f69e50d90af041a1b369b1a99e605c097e9584"
+    },
+    {
+      "path": "/tmp/m31-qa/Output Terrain Native06.bcarto/project.json",
+      "bytes": 27596,
+      "sha256": "d29633498d4bb01d9d66fe0093b06964f8872827a20d8cd9ab5e1253ec2bc1df"
+    },
+    {
+      "path": "/tmp/m31-qa/Output Terrain Native06.bcarto/data.duckdb",
+      "bytes": 9973760,
+      "sha256": "fd7574f08d151d67c3db25098af6ecb3cbac66f7b14fa71aa9052130e740d131"
+    }
+  ],
+  "owned_journals": [
+    {
+      "path": "/Users/lyonwj/Library/Application Support/Better Cartography/Jobs/9152e991-a051-463e-a1c1-53010b13b8d3/1792090773925-82890-60119d95.jsonl",
+      "sha256": "1d05f9365b600730b3d230ca1a0f66464ac18dcc54e37de353dc1c724230508d",
+      "records": [
+        {
+          "journal": 1,
+          "document_id": "9152e991-a051-463e-a1c1-53010b13b8d3",
+          "pid": 82890,
+          "started_unix": 1792090773
+        },
+        {
+          "sequence": 1,
+          "id": "07010a61-2d7e-4e7f-bd3c-ffc3f1359326",
+          "kind": "import",
+          "operation_id": "data.file.import",
+          "idempotency_key": null,
+          "label": "Import ne_110m_rivers_lake_centerlines.geojson",
+          "state": "queued",
+          "cancel_requested": false,
+          "progress": null,
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 2,
+          "id": "07010a61-2d7e-4e7f-bd3c-ffc3f1359326",
+          "kind": "import",
+          "operation_id": "data.file.import",
+          "idempotency_key": null,
+          "label": "Import ne_110m_rivers_lake_centerlines.geojson",
+          "state": "running",
+          "cancel_requested": false,
+          "progress": null,
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 3,
+          "id": "07010a61-2d7e-4e7f-bd3c-ffc3f1359326",
+          "kind": "import",
+          "operation_id": "data.file.import",
+          "idempotency_key": null,
+          "label": "Import ne_110m_rivers_lake_centerlines.geojson",
+          "state": "running",
+          "cancel_requested": false,
+          "progress": {
+            "stage": "commit",
+            "done": 0,
+            "total": null
+          },
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 4,
+          "id": "07010a61-2d7e-4e7f-bd3c-ffc3f1359326",
+          "kind": "import",
+          "operation_id": "data.file.import",
+          "idempotency_key": null,
+          "label": "Import ne_110m_rivers_lake_centerlines.geojson",
+          "state": "completed",
+          "cancel_requested": false,
+          "progress": {
+            "stage": "commit",
+            "done": 0,
+            "total": null
+          },
+          "outputs": [],
+          "result": {
+            "layer_id": "867efd56-3ef9-4da0-8ffc-30c6e98943a0"
+          },
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 5,
+          "id": "e31822b3-95ae-448c-a859-297ea318cefb",
+          "kind": "export",
+          "operation_id": "export.raster.run",
+          "idempotency_key": null,
+          "label": "Export native06-rivers.png",
+          "state": "queued",
+          "cancel_requested": false,
+          "progress": null,
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 6,
+          "id": "e31822b3-95ae-448c-a859-297ea318cefb",
+          "kind": "export",
+          "operation_id": "export.raster.run",
+          "idempotency_key": null,
+          "label": "Export native06-rivers.png",
+          "state": "running",
+          "cancel_requested": false,
+          "progress": null,
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 7,
+          "id": "e31822b3-95ae-448c-a859-297ea318cefb",
+          "kind": "export",
+          "operation_id": "export.raster.run",
+          "idempotency_key": null,
+          "label": "Export native06-rivers.png",
+          "state": "running",
+          "cancel_requested": false,
+          "progress": {
+            "stage": "strips",
+            "done": 1,
+            "total": 1
+          },
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 8,
+          "id": "e31822b3-95ae-448c-a859-297ea318cefb",
+          "kind": "export",
+          "operation_id": "export.raster.run",
+          "idempotency_key": null,
+          "label": "Export native06-rivers.png",
+          "state": "running",
+          "cancel_requested": false,
+          "progress": {
+            "stage": "external-effect-issued",
+            "done": 0,
+            "total": null
+          },
+          "outputs": [
+            {
+              "path": "/tmp/m31-qa/native06-rivers.png",
+              "published": false
+            },
+            {
+              "path": "/tmp/m31-qa/native06-rivers.pgw",
+              "published": false
+            },
+            {
+              "path": "/tmp/m31-qa/native06-rivers.prj",
+              "published": false
+            }
+          ],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": "/private/tmp/m31-qa/.carto-export-3vwnaU"
+        },
+        {
+          "sequence": 9,
+          "id": "e31822b3-95ae-448c-a859-297ea318cefb",
+          "kind": "export",
+          "operation_id": "export.raster.run",
+          "idempotency_key": null,
+          "label": "Export native06-rivers.png",
+          "state": "completed",
+          "cancel_requested": false,
+          "progress": {
+            "stage": "strips",
+            "done": 1,
+            "total": 1
+          },
+          "outputs": [
+            {
+              "path": "/tmp/m31-qa/native06-rivers.png",
+              "published": true
+            },
+            {
+              "path": "/tmp/m31-qa/native06-rivers.pgw",
+              "published": true
+            },
+            {
+              "path": "/tmp/m31-qa/native06-rivers.prj",
+              "published": true
+            }
+          ],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 10,
+          "id": "bcd59457-4b10-4f32-962a-26c2b2ffd164",
+          "kind": "export",
+          "operation_id": "export.svg.run",
+          "idempotency_key": null,
+          "label": "Export map as SVG",
+          "state": "queued",
+          "cancel_requested": false,
+          "progress": null,
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 11,
+          "id": "bcd59457-4b10-4f32-962a-26c2b2ffd164",
+          "kind": "export",
+          "operation_id": "export.svg.run",
+          "idempotency_key": null,
+          "label": "Export map as SVG",
+          "state": "running",
+          "cancel_requested": false,
+          "progress": null,
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 12,
+          "id": "bcd59457-4b10-4f32-962a-26c2b2ffd164",
+          "kind": "export",
+          "operation_id": "export.svg.run",
+          "idempotency_key": null,
+          "label": "Export map as SVG",
+          "state": "running",
+          "cancel_requested": false,
+          "progress": {
+            "stage": "prepare",
+            "done": 0,
+            "total": null
+          },
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 13,
+          "id": "bcd59457-4b10-4f32-962a-26c2b2ffd164",
+          "kind": "export",
+          "operation_id": "export.svg.run",
+          "idempotency_key": null,
+          "label": "Export map as SVG",
+          "state": "running",
+          "cancel_requested": false,
+          "progress": {
+            "stage": "external-effect-issued",
+            "done": 0,
+            "total": null
+          },
+          "outputs": [
+            {
+              "path": "/tmp/m31-qa/native06-rivers.svg",
+              "published": false
+            }
+          ],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": "/private/tmp/m31-qa/.carto-export-mK957z"
+        },
+        {
+          "sequence": 14,
+          "id": "bcd59457-4b10-4f32-962a-26c2b2ffd164",
+          "kind": "export",
+          "operation_id": "export.svg.run",
+          "idempotency_key": null,
+          "label": "Export map as SVG",
+          "state": "completed",
+          "cancel_requested": false,
+          "progress": {
+            "stage": "prepare",
+            "done": 0,
+            "total": null
+          },
+          "outputs": [
+            {
+              "path": "/tmp/m31-qa/native06-rivers.svg",
+              "published": true
+            }
+          ],
+          "result": {
+            "width": 600,
+            "height": 300,
+            "dpi": 300.0,
+            "page_points": [
+              144.0,
+              72.0
+            ],
+            "extent": {
+              "min_x": -19367072.305189982,
+              "min_y": -5504423.501380422,
+              "max_x": 18770690.712367482,
+              "max_y": 13564458.007398311
+            },
+            "pixel_size": [
+              63562.93836259577,
+              63562.93836259577
+            ],
+            "geo_transform": [
+              -19367072.305189982,
+              63562.93836259577,
+              0.0,
+              13564458.007398311,
+              0.0,
+              -63562.93836259577
+            ],
+            "files": [
+              "/tmp/m31-qa/native06-rivers.svg"
+            ],
+            "commit_state": "committed",
+            "timings": null,
+            "warnings": [],
+            "terrain_color_bits": 8
+          },
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 15,
+          "id": "070729ae-7f4d-48e8-8b0f-69cd1732232e",
+          "kind": "import",
+          "operation_id": "terrain.layer.import",
+          "idempotency_key": null,
+          "label": "Import terrain",
+          "state": "queued",
+          "cancel_requested": false,
+          "progress": null,
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 16,
+          "id": "070729ae-7f4d-48e8-8b0f-69cd1732232e",
+          "kind": "import",
+          "operation_id": "terrain.layer.import",
+          "idempotency_key": null,
+          "label": "Import terrain",
+          "state": "running",
+          "cancel_requested": false,
+          "progress": null,
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 17,
+          "id": "070729ae-7f4d-48e8-8b0f-69cd1732232e",
+          "kind": "import",
+          "operation_id": "terrain.layer.import",
+          "idempotency_key": null,
+          "label": "Import terrain",
+          "state": "running",
+          "cancel_requested": false,
+          "progress": {
+            "stage": "prepare",
+            "done": 0,
+            "total": null
+          },
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 18,
+          "id": "070729ae-7f4d-48e8-8b0f-69cd1732232e",
+          "kind": "import",
+          "operation_id": "terrain.layer.import",
+          "idempotency_key": null,
+          "label": "Import terrain",
+          "state": "failed",
+          "cancel_requested": false,
+          "progress": {
+            "stage": "prepare",
+            "done": 0,
+            "total": null
+          },
+          "outputs": [],
+          "result": null,
+          "diagnostic": "invalid elevation source: source vertical unit is unknown; approve it explicitly before preparation",
+          "recovery_directory": null
+        },
+        {
+          "sequence": 19,
+          "id": "78b45adf-0e01-4a58-944c-68bba9b2d906",
+          "kind": "import",
+          "operation_id": "terrain.layer.import",
+          "idempotency_key": null,
+          "label": "Import terrain",
+          "state": "queued",
+          "cancel_requested": false,
+          "progress": null,
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 20,
+          "id": "78b45adf-0e01-4a58-944c-68bba9b2d906",
+          "kind": "import",
+          "operation_id": "terrain.layer.import",
+          "idempotency_key": null,
+          "label": "Import terrain",
+          "state": "running",
+          "cancel_requested": false,
+          "progress": null,
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 21,
+          "id": "78b45adf-0e01-4a58-944c-68bba9b2d906",
+          "kind": "import",
+          "operation_id": "terrain.layer.import",
+          "idempotency_key": null,
+          "label": "Import terrain",
+          "state": "running",
+          "cancel_requested": false,
+          "progress": {
+            "stage": "prepare",
+            "done": 0,
+            "total": null
+          },
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 22,
+          "id": "78b45adf-0e01-4a58-944c-68bba9b2d906",
+          "kind": "import",
+          "operation_id": "terrain.layer.import",
+          "idempotency_key": null,
+          "label": "Import terrain",
+          "state": "running",
+          "cancel_requested": false,
+          "progress": {
+            "stage": "commit",
+            "done": 0,
+            "total": null
+          },
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 23,
+          "id": "78b45adf-0e01-4a58-944c-68bba9b2d906",
+          "kind": "import",
+          "operation_id": "terrain.layer.import",
+          "idempotency_key": null,
+          "label": "Import terrain",
+          "state": "completed",
+          "cancel_requested": false,
+          "progress": {
+            "stage": "commit",
+            "done": 0,
+            "total": null
+          },
+          "outputs": [],
+          "result": {
+            "layer_id": "011f3da5-5a99-443a-874c-88314c18a607"
+          },
+          "diagnostic": null,
+          "recovery_directory": null
+        }
+      ]
+    }
+  ],
+  "limits": [
+    "This is native output/terrain baseline QA, not full Chat scope activation or actual-model qualification.",
+    "No manual large-job cancellation or physical lifetime assertion is claimed from this GUI run.",
+    "The final05 Rust shared-memory failure remains unresolved in this binary; later source fixes require validation.",
+    "Actual 16 GB, frozen three-run corpus and human gates remain unmet."
+  ]
+}

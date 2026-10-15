@@ -1,0 +1,307 @@
+{
+  "source": "a842ba9e4b9cc7556259f5ac8aa2e12bfd2a5701",
+  "tree": "ff0e862cb33184076ef1d6852e2cbe1ed71d1184",
+  "app_source_tree": "171de1cc4ae73269b592b997b0c75a1bb0fd6d70",
+  "engine_source_tree": "ba371742a111d6a960d63f7573578165de8cf62d",
+  "app": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/app/build/Build/Products/Debug/Better Cartography.app",
+  "executable": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/app/build/Build/Products/Debug/Better Cartography.app/Contents/MacOS/Better Cartography",
+  "executable_sha256": "95480d1259e7d37546b9dcd9edad012c731f2d5d10e444c05bbe7549997e52a3",
+  "version": "0.3.0",
+  "build": "3",
+  "configuration": "Debug, ad-hoc signed",
+  "hardware_from_same_host_preflight": {
+    "model": "Mac15,8",
+    "memory_bytes": 68719476736,
+    "os": "ProductName:\t\tmacOS\nProductVersion:\t\t27.0.1\nBuildVersion:\t\t26A434"
+  },
+  "prepr_receipt": "/tmp/m31-prepr-final09-20261015/receipt.json",
+  "prepr_receipt_sha256": "0e2a0d34a9cc70ac9c5bdc48e45b651d7744387606d33cc4bc5f6aa690091b88",
+  "native_tests": {
+    "app": 221,
+    "app_suites": 32,
+    "agent": 468,
+    "agent_suites": 75,
+    "sqlite_unlink_warnings_found": false
+  },
+  "document": {
+    "path": "/tmp/m31-qa/Output Terrain Native06.bcarto",
+    "id": "9152e991-a051-463e-a1c1-53010b13b8d3",
+    "saved_revision": 16,
+    "project_sha256": "790aa45317fd30224ef906fba7257e54178fc7ae81afee62374ad04fbd34d6b3",
+    "crs": {
+      "kind": "epsg",
+      "code": 3857
+    },
+    "view": {
+      "extent": {
+        "min_x": -16539503.298736231,
+        "min_y": -5504423.501380422,
+        "max_x": 15943121.705913728,
+        "max_y": 13564458.00739831
+      },
+      "rotation_deg": 0.0
+    },
+    "layers": [
+      {
+        "id": "867efd56-3ef9-4da0-8ffc-30c6e98943a0",
+        "name": "ne_110m_rivers_lake_centerlines"
+      },
+      {
+        "id": "011f3da5-5a99-443a-874c-88314c18a607",
+        "name": "Alps QA06"
+      },
+      {
+        "id": "2cee1efb-8679-47c4-bfda-3558d35e5dab",
+        "name": "Contours QA06"
+      },
+      {
+        "id": "a962887a-d459-4c52-b2f5-29e61f9cef6a",
+        "name": "Classes QA06"
+      },
+      {
+        "id": "98673299-b848-43c5-962d-22e595799842",
+        "name": "Contours QA09"
+      },
+      {
+        "id": "f82536ea-305c-40e9-9a78-e3e606e63c67",
+        "name": "Classes QA09"
+      }
+    ]
+  },
+  "actual_generated_jobs": [
+    {
+      "operation_id": "terrain.contours.run",
+      "job_id": "8aecae80-b7f4-47c4-8073-37ea26e23aaf",
+      "kind": "terrain",
+      "states": [
+        "queued",
+        "running",
+        "running",
+        "running",
+        "completed"
+      ],
+      "layer_id": "98673299-b848-43c5-962d-22e595799842",
+      "layer_name": "Contours QA09",
+      "one_step_undo_redo_in_actual_ui": "passed",
+      "save_close_reopen_actual_ui": "passed"
+    },
+    {
+      "operation_id": "terrain.classes.run",
+      "job_id": "ede9d270-37f5-43e7-80cb-d3996c6fd668",
+      "kind": "terrain",
+      "states": [
+        "queued",
+        "running",
+        "running",
+        "running",
+        "completed"
+      ],
+      "layer_id": "f82536ea-305c-40e9-9a78-e3e606e63c67",
+      "layer_name": "Classes QA09",
+      "one_step_undo_redo_in_actual_ui": "passed",
+      "save_close_reopen_actual_ui": "passed"
+    }
+  ],
+  "actual_journals": [
+    {
+      "path": "/Users/lyonwj/Library/Application Support/Better Cartography/Jobs/9152e991-a051-463e-a1c1-53010b13b8d3/1792092988442-88468-1531be5e.jsonl",
+      "sha256": "1f819b3687349560ddb47ab58bb555ab9be25c06188df01a8656f0bbf8c4409b",
+      "records": [
+        {
+          "journal": 1,
+          "document_id": "9152e991-a051-463e-a1c1-53010b13b8d3",
+          "pid": 88468,
+          "started_unix": 1792092988
+        },
+        {
+          "sequence": 7,
+          "id": "8aecae80-b7f4-47c4-8073-37ea26e23aaf",
+          "kind": "terrain",
+          "operation_id": "terrain.contours.run",
+          "idempotency_key": null,
+          "label": "Generate contours",
+          "state": "queued",
+          "cancel_requested": false,
+          "progress": null,
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 8,
+          "id": "8aecae80-b7f4-47c4-8073-37ea26e23aaf",
+          "kind": "terrain",
+          "operation_id": "terrain.contours.run",
+          "idempotency_key": null,
+          "label": "Generate contours",
+          "state": "running",
+          "cancel_requested": false,
+          "progress": null,
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 9,
+          "id": "8aecae80-b7f4-47c4-8073-37ea26e23aaf",
+          "kind": "terrain",
+          "operation_id": "terrain.contours.run",
+          "idempotency_key": null,
+          "label": "Generate contours",
+          "state": "running",
+          "cancel_requested": false,
+          "progress": {
+            "stage": "prepare",
+            "done": 0,
+            "total": null
+          },
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 10,
+          "id": "8aecae80-b7f4-47c4-8073-37ea26e23aaf",
+          "kind": "terrain",
+          "operation_id": "terrain.contours.run",
+          "idempotency_key": null,
+          "label": "Generate contours",
+          "state": "running",
+          "cancel_requested": false,
+          "progress": {
+            "stage": "commit",
+            "done": 0,
+            "total": null
+          },
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 11,
+          "id": "8aecae80-b7f4-47c4-8073-37ea26e23aaf",
+          "kind": "terrain",
+          "operation_id": "terrain.contours.run",
+          "idempotency_key": null,
+          "label": "Generate contours",
+          "state": "completed",
+          "cancel_requested": false,
+          "progress": {
+            "stage": "commit",
+            "done": 0,
+            "total": null
+          },
+          "outputs": [],
+          "result": {
+            "layer_id": "98673299-b848-43c5-962d-22e595799842"
+          },
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 24,
+          "id": "ede9d270-37f5-43e7-80cb-d3996c6fd668",
+          "kind": "terrain",
+          "operation_id": "terrain.classes.run",
+          "idempotency_key": null,
+          "label": "Generate classes",
+          "state": "queued",
+          "cancel_requested": false,
+          "progress": null,
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 25,
+          "id": "ede9d270-37f5-43e7-80cb-d3996c6fd668",
+          "kind": "terrain",
+          "operation_id": "terrain.classes.run",
+          "idempotency_key": null,
+          "label": "Generate classes",
+          "state": "running",
+          "cancel_requested": false,
+          "progress": null,
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 26,
+          "id": "ede9d270-37f5-43e7-80cb-d3996c6fd668",
+          "kind": "terrain",
+          "operation_id": "terrain.classes.run",
+          "idempotency_key": null,
+          "label": "Generate classes",
+          "state": "running",
+          "cancel_requested": false,
+          "progress": {
+            "stage": "prepare",
+            "done": 0,
+            "total": null
+          },
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 27,
+          "id": "ede9d270-37f5-43e7-80cb-d3996c6fd668",
+          "kind": "terrain",
+          "operation_id": "terrain.classes.run",
+          "idempotency_key": null,
+          "label": "Generate classes",
+          "state": "running",
+          "cancel_requested": false,
+          "progress": {
+            "stage": "commit",
+            "done": 0,
+            "total": null
+          },
+          "outputs": [],
+          "result": null,
+          "diagnostic": null,
+          "recovery_directory": null
+        },
+        {
+          "sequence": 28,
+          "id": "ede9d270-37f5-43e7-80cb-d3996c6fd668",
+          "kind": "terrain",
+          "operation_id": "terrain.classes.run",
+          "idempotency_key": null,
+          "label": "Generate classes",
+          "state": "completed",
+          "cancel_requested": false,
+          "progress": {
+            "stage": "commit",
+            "done": 0,
+            "total": null
+          },
+          "outputs": [],
+          "result": {
+            "layer_id": "f82536ea-305c-40e9-9a78-e3e606e63c67"
+          },
+          "diagnostic": null,
+          "recovery_directory": null
+        }
+      ]
+    }
+  ],
+  "preserved_original_layer_ids": true,
+  "all_six_layers_observed_on_reopen": true,
+  "actual_app_quit_and_process_exit_verified": true,
+  "pre_fix_receipt": "docs/m3/612-native06-preflight.json",
+  "limits": [
+    "Native registration is now observed; no manual large-job cancellation or physical-lifetime timing is claimed from these GUI clicks. The actual held-callback FFI tests supply separate lifecycle evidence.",
+    "Known Web Mercator terrain Final boundary refusal #495 remains; this run does not qualify current Final relief or projection recovery.",
+    "Chat remains interactivePreview; full native activation #691, actual model/corpus/16 GB/human acceptance remain pending.",
+    "This passing combined pre-PR run is not the required exact-current-main full CI/benchmark/CLI receipt."
+  ]
+}

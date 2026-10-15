@@ -454,6 +454,7 @@ fn admission_hook_holds_an_export_until_release_job() {
 }
 
 mod admission_snapshot;
+mod terrain_native;
 
 #[test]
 fn admission_hook_refuses_and_an_inline_hold_is_refused() {
