@@ -1,9 +1,10 @@
 # #605 — bounded query replies and factual import diagnostics
 
-Source-only checkpoint, rebased onto accepted main
-`b8010812e2c3680884c518378902b9b0b9d91082`. This is not runtime evidence.
-The root's exclusive runtime allocation remains in force. No compilation, tests,
-schema generation, app, model or GUI work has been run for this issue.
+Initially a source-only checkpoint, rebased onto accepted main
+`b8010812e2c3680884c518378902b9b0b9d91082`. Root's later focused development
+validation and its retained failures are recorded below. The root's exclusive
+runtime allocation remains in force; the latest fixture correction has not been
+compiled or rerun and claims no full-CI, app, model or GUI acceptance.
 
 ## Query contract
 
@@ -186,12 +187,51 @@ production findings fixed and identified the actual JSON-underflow fixture as
 expecting a raw token already normalized by DuckDB. The fixture correction
 above awaits a narrow final source re-review; it changes no admission behavior.
 
-All new/updated tests are unrun. Their source presence is not pass evidence.
-The GeoJSON empty-geometry fixture and the real DuckDB Arrow carrier require
-actual runtime confirmation. Schemas are intentionally not regenerated under
-the source-only allocation; `schemas/capabilities.json` is expected stale until
-the authorized generator runs. Required follow-up is independent source review,
-schema generation, focused tests, strict workspace checks and exact merge-candidate
-local CI after a separately granted runtime window. Actual native full-agent
-activation, actual 16 GB qualification, #683 transport and broader M3.1 gates
-remain outside this source checkpoint.
+## Retained focused development results and fixture corrections
+
+Root development attempt01 used source head
+`3673910290c4b4187238aaa27c88eee8abdda723` against base `b8010812`, then generated
+and retained canonical schemas at `edd67ff219c894b70730aa23e00ce155bf3bd2d0`.
+Its tested merge was `920a0f8fa4d319df8c2b9ad867915bceb869c98a`, tree
+`880701852714a68d2fd056143a5258e5e57704f9`. Format, strict workspace Clippy,
+both canonical schema checks and all nine native bounded-query tests passed.
+The data adapter filter passed 23 of 25 tests; two fixture expectations failed.
+The receipt sets both GPU and terrain-fixture requirements. This was focused
+development validation, not full CI. Original evidence is retained unchanged:
+
+- `/tmp/m31-dev605-20261015-attempt01/receipt.json`, SHA-256
+  `bb1ca73ae16a1cad1c3a345dff3a09a2b8957976ab66276d00dd6633341694f6`.
+- `/tmp/m31-dev605-20261015-attempt01/data-adapters.log`, SHA-256
+  `93255b72a6b6575ac14be6d9055c1b6e56b35276afcf0d81ecc218fac3a858f2`.
+- `/tmp/m31-dev605-20261015-attempt01/bounded-native-query.log`, SHA-256
+  `ffded3c06e180f8e619858c12e71d51ac858e7b3bbe6513ae38ea73a28c88282`.
+
+`geometry_diagnostics_report_retained_invalid_null_and_empty_observations` failed
+at line136 because the actual retained invalid count was 2 while the fixture
+expected 1. Those observation categories are not required to be disjoint. The
+test-only correction first inspects each retained source-property `n` row with
+native null/empty/invalid predicates, checks the bow-tie/null/empty/valid-point
+baselines, and compares all reported counts and warnings with those observations.
+The revised pinned-path expectation includes an empty+invalid overlap and a valid
+nonempty negative control; its row-level assertions still require runtime
+confirmation. All four features must remain stored; diagnosis still neither
+repairs nor drops them.
+
+`data_database_import_and_query_match_carto_import_and_sql` failed at line1388
+after `refused()` had already required a `validation_error` at `/query` with code
+`format`. Its old expected message was `Multiple statements provided`, while the
+actual trusted guard returned `database error: Parser Error: syntax error at or
+near ";"`. The bounded carrier adds another outer subquery, so the attempted
+wrapper escape is malformed before statement counting. This is an input parser
+refusal, not an execution failure. The test now requires that trusted parser
+class and adds the identical escape to direct bounded-query input classification
+coverage. The existing stored `error(message)` parser-looking user text still
+must return `Failed`; no production classifier, trust boundary, query wrapper or
+result limit changes. The adapter's following count query still proves the
+attempted `DROP TABLE` did not execute.
+
+The correction is source-only and preserves root's canonical schemas. Required
+follow-up is independent source review, focused rerun, full required workspace
+checks and exact merge-candidate local CI in a coordinated runtime window. Actual
+native full-agent activation, actual 16 GB qualification, #683 transport and
+broader M3.1 gates remain outside this issue's focused evidence.

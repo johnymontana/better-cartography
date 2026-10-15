@@ -283,6 +283,7 @@ fn bounded_queries_preserve_trusted_input_runtime_and_metadata_error_classes() {
         "SELECT no_such_function(message) FROM sample",
         "SELECT * FROM read_csv('/etc/passwd')",
         "SELECT 1; DROP TABLE sample",
+        "SELECT 1) q; DROP TABLE sample; SELECT * FROM (SELECT 1",
     ] {
         assert!(
             matches!(

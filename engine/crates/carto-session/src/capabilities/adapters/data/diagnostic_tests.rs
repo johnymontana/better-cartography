@@ -130,11 +130,48 @@ fn geometry_diagnostics_report_retained_invalid_null_and_empty_observations() {
         json!({"path":source}),
         None,
     );
+    // Inspect the retained rows, including a known valid point. The categories
+    // are observations of the actual reader/GEOS path, not disjoint buckets:
+    // this pinned path reports the retained empty polygon as invalid too.
+    let (table, geometry, _) = session
+        .layer_table(imported["id"].as_str().unwrap())
+        .unwrap();
+    let sql = format!(
+        "SELECT n, {g} IS NULL, {g} IS NOT NULL AND ST_IsEmpty({g}), \
+         {g} IS NOT NULL AND NOT ST_IsValid({g}) FROM {t} ORDER BY n",
+        g = carto_data::quote_ident(geometry),
+        t = carto_data::quote_ident(table),
+    );
+    let observed: Vec<(i64, bool, bool, bool)> = session
+        .db
+        .as_ref()
+        .unwrap()
+        .conn()
+        .prepare(&sql)
+        .unwrap()
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        observed,
+        [
+            (1, false, false, true),  // retained invalid bow-tie
+            (2, true, false, false),  // null does not count as invalid/empty
+            (3, false, true, true),   // empty and invalid observations overlap
+            (4, false, false, false), // valid nonempty control
+        ]
+    );
+    let nulls = observed.iter().filter(|row| row.1).count();
+    let empty = observed.iter().filter(|row| row.2).count();
+    let invalid = observed.iter().filter(|row| row.3).count();
     let facts = &imported["import_diagnostics"]["geometry"];
-    assert_eq!(facts["retained_rows"], 4);
-    assert_eq!(facts["invalid_geometries"], 1);
-    assert_eq!(facts["null_geometries"], 1);
-    assert_eq!(facts["empty_geometries"], 1);
+    assert_eq!(facts["retained_rows"], observed.len());
+    assert_eq!(facts["invalid_geometries"], invalid);
+    assert_eq!(facts["null_geometries"], nulls);
+    assert_eq!(facts["empty_geometries"], empty);
     assert_eq!(facts["dropped_source_features"], Value::Null);
     let table = session
         .describe_layer(imported["id"].as_str().unwrap())
@@ -146,9 +183,9 @@ fn geometry_diagnostics_report_retained_invalid_null_and_empty_observations() {
     let warnings = imported["import_diagnostics"]["warnings"]
         .as_array()
         .unwrap();
-    assert!(warnings.contains(&json!({"code":"invalid_geometries_retained","count":1})));
-    assert!(warnings.contains(&json!({"code":"null_geometries_retained","count":1})));
-    assert!(warnings.contains(&json!({"code":"empty_geometries_retained","count":1})));
+    assert!(warnings.contains(&json!({"code":"invalid_geometries_retained","count":invalid})));
+    assert!(warnings.contains(&json!({"code":"null_geometries_retained","count":nulls})));
+    assert!(warnings.contains(&json!({"code":"empty_geometries_retained","count":empty})));
 }
 
 #[test]

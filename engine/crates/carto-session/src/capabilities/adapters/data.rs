@@ -1366,7 +1366,10 @@ pub(super) mod tests {
         for (sql, words) in [
             (
                 "SELECT 1) q; DROP TABLE places; SELECT * FROM (SELECT 1",
-                "Multiple statements provided",
+                // The bounded carrier has another outer subquery, so this
+                // escape is malformed before statement counting. It must
+                // remain a trusted parser input refusal, never execute.
+                "Parser Error:",
             ),
             ("SELECT 1; DROP TABLE places", ""),
             (
