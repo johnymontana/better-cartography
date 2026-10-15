@@ -2290,11 +2290,15 @@ mod preflight_stop {
     };
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
+    enum PreflightEvent {
+        Entered,
+        Returned(String),
+    }
     #[derive(Default)]
     struct Host {
         calls: AtomicUsize,
         used: Arc<AtomicU64>,
-        gate: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
+        gate: Mutex<Option<(mpsc::Sender<PreflightEvent>, mpsc::Receiver<()>)>>,
     }
     #[derive(Debug)]
     struct Grant {
@@ -2322,7 +2326,7 @@ mod preflight_stop {
             // simulated parser, global hook or timing-based Stop is involved.
             let gate = self.gate.lock().unwrap().take();
             if let Some((reached, release)) = gate {
-                reached.send(()).unwrap();
+                reached.send(PreflightEvent::Entered).unwrap();
                 release
                     .recv_timeout(std::time::Duration::from_secs(30))
                     .expect("release held descriptor reservation");
@@ -2386,22 +2390,8 @@ mod preflight_stop {
         budget.install_resources(host.clone()).unwrap();
         budget
     }
-    fn controlled_call(
-        session: &mut Session,
-        control: &crate::AgentRunControl,
-        mut request: InvokeRequest,
-    ) -> Outcome {
-        let outcome = session.invoke_agent_controlled(control, request.clone());
-        let Outcome::NeedsApproval { approval_id, .. } = outcome else {
-            return outcome;
-        };
-        session.grant_agent_approval(control, &approval_id).unwrap();
-        request.approval_id = Some(approval_id);
-        session.invoke_agent_controlled(control, request)
-    }
-
     #[test]
-    fn terrain_preflight_stop_during_descriptor_reservation_starts_no_later_work() {
+    fn terrain_preflight_unit_stop_during_descriptor_reservation_starts_no_later_read() {
         for index in 0..4 {
             let (_dir, mut session, id) = local_vrt_session();
             let (row, args) = rows(&id).into_iter().nth(index).unwrap();
@@ -2415,10 +2405,77 @@ mod preflight_stop {
             assert_eq!(budget.used_bytes(), 0);
             assert_eq!(host.used.load(Ordering::Acquire), 0);
             host.calls.store(0, Ordering::Release);
-            let (reached, entered) = mpsc::channel();
+            let (reached, events) = mpsc::channel();
             let (release, resume) = mpsc::channel();
-            *host.gate.lock().unwrap() = Some((reached, resume));
+            *host.gate.lock().unwrap() = Some((reached.clone(), resume));
             session.terrain_source_validation_control = Some(read.clone());
+            let control = session
+                .begin_agent_run(&session.document_id().to_string())
+                .unwrap();
+            let worker_control = control.clone();
+            let worker = std::thread::spawn(move || {
+                // This is a private read-preflight unit, not authorized tool
+                // dispatch. No domain handler, registration or publisher runs.
+                // The separate public guard control below records that gap.
+                session.active_agent_control = Some(worker_control);
+                let args = crate::capabilities::registry::Arguments::new(
+                    args.as_object().unwrap().clone(),
+                    crate::capabilities::registry::Registry::PRODUCTION,
+                );
+                let result = super::super::remote_layer(&session, &args, &id, row);
+                reached
+                    .send(PreflightEvent::Returned(format!("{result:?}")))
+                    .unwrap();
+                (session, result, _dir)
+            });
+            match events.recv_timeout(std::time::Duration::from_secs(30)) {
+                Ok(PreflightEvent::Entered) => {}
+                Ok(PreflightEvent::Returned(result)) => {
+                    let (_session, _, _directory) = worker.join().unwrap();
+                    panic!(
+                        "{row} private preflight returned before descriptor reservation: {result}"
+                    );
+                }
+                Err(error) => panic!(
+                    "{row} reached neither descriptor reservation nor an early outcome: {error}"
+                ),
+            }
+            let held = budget.used_bytes();
+            assert!(held > 0);
+            assert_eq!(host.used.load(Ordering::Acquire), held);
+            assert_eq!(host.calls.load(Ordering::Acquire), 1);
+            assert!(control.stop());
+            assert!(matches!(
+                read.check_cancelled(),
+                Err(TerrainReadError::Cancelled)
+            ));
+            assert_eq!(budget.used_bytes(), held, "Stop retains entered callback");
+            assert_eq!(host.used.load(Ordering::Acquire), held);
+            assert_eq!(host.calls.load(Ordering::Acquire), 1);
+            release.send(()).unwrap();
+            let (_session, result, _directory) = worker.join().unwrap();
+            assert!(
+                matches!(&result, Err(crate::SessionError::Cancelled)),
+                "{row}: {result:?}"
+            );
+            assert_eq!(
+                host.calls.load(Ordering::Acquire),
+                1,
+                "no second reservation"
+            );
+            assert_eq!(budget.used_bytes(), 0);
+            assert_eq!(host.used.load(Ordering::Acquire), 0);
+        }
+    }
+
+    #[test]
+    fn terrain_controlled_job_rows_refuse_before_preflight_pending_publication_audit() {
+        for index in 0..4 {
+            let (_directory, mut session, id) = local_vrt_session();
+            let (row, args) = rows(&id).into_iter().nth(index).unwrap();
+            let host = Arc::new(Host::default());
+            let budget = private_budget(&host);
+            session.terrain_source_validation_control = Some(budget.control());
             let jobs = session.jobs();
             let before_jobs = jobs.list();
             let admissions = Arc::new(JobAdmissionCalls::default());
@@ -2429,53 +2486,25 @@ mod preflight_stop {
             let control = session
                 .begin_agent_run(&session.document_id().to_string())
                 .unwrap();
-            let worker_control = control.clone();
-            let request =
-                InvokeRequest::new(row, args).with_idempotency_key(Some("descriptor-stop".into()));
-            let worker = std::thread::spawn(move || {
-                let outcome = controlled_call(&mut session, &worker_control, request);
-                (session, outcome)
-            });
-            entered
-                .recv_timeout(std::time::Duration::from_secs(30))
-                .expect("production descriptor acquisition reached first reservation");
-            let held = budget.used_bytes();
-            assert!(held > 0);
-            assert_eq!(host.used.load(Ordering::Acquire), held);
-            assert_eq!(host.calls.load(Ordering::Acquire), 1);
-            assert_eq!(jobs.list(), before_jobs, "preflight precedes registration");
-            assert!(control.stop());
-            assert!(matches!(
-                read.check_cancelled(),
-                Err(TerrainReadError::Cancelled)
-            ));
-            assert_eq!(budget.used_bytes(), held, "Stop retains entered callback");
-            assert_eq!(host.used.load(Ordering::Acquire), held);
-            assert_eq!(host.calls.load(Ordering::Acquire), 1);
-            assert_eq!(admissions.0.load(Ordering::Acquire), 0);
-            release.send(()).unwrap();
-            let (mut session, outcome) = worker.join().unwrap();
-            assert!(
-                matches!(outcome, Outcome::Cancelled { job_id: None }),
-                "{row}: {outcome:?}"
+            let outcome = session.invoke_agent_controlled(
+                &control,
+                InvokeRequest::new(row, args)
+                    .with_idempotency_key(Some("guarded-descriptor-read".into())),
             );
             assert_eq!(
-                host.calls.load(Ordering::Acquire),
-                1,
-                "no second reservation"
+                outcome,
+                Outcome::Unavailable {
+                    state: "pending-adapter".into(),
+                    owner: Some("#44".into()),
+                    milestone: None,
+                },
+                "{row}: full scope does not waive controlled job publication audit"
             );
-            assert_eq!(
-                admissions.0.load(Ordering::Acquire),
-                0,
-                "no late job admission"
-            );
-            assert_eq!(
-                jobs.list(),
-                before_jobs,
-                "no job or terminal event fabricated"
-            );
+            assert_eq!(host.calls.load(Ordering::Acquire), 0);
             assert_eq!(budget.used_bytes(), 0);
             assert_eq!(host.used.load(Ordering::Acquire), 0);
+            assert_eq!(admissions.0.load(Ordering::Acquire), 0);
+            assert_eq!(jobs.list(), before_jobs);
             assert_eq!(session.project_json().unwrap(), before);
             assert_eq!(session.history.undo_step_id(), undo);
             assert_eq!(session.history.redo_step_id(), redo);
