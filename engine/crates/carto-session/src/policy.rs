@@ -760,6 +760,7 @@ impl Session {
     ) -> Result<Decision, Outcome> {
         let (row, arguments) = crate::invoke::resolve(request, registry)?;
         let values = Value::Object(arguments.values().clone());
+        self.guard_agent_scope_request(row, request, arguments.values())?;
         if EFFECT_OF_TARGET.contains(&row.id) {
             let inner_id = values["id"].as_str().unwrap_or_default();
             if EFFECT_OF_TARGET.contains(&inner_id) {
@@ -1085,12 +1086,62 @@ impl Session {
         request: &InvokeRequest,
         user_event_id: i64,
     ) -> Result<TrustedRequestAuthorization, Outcome> {
+        self.check_agent_control(control, &request.operation_id)?;
+        let (row, values) = self.trusted_request_values(request)?;
+        let previous = self.active_agent_control.replace(control.clone());
+        let scope = self.guard_agent_scope_request(
+            row,
+            request,
+            values.as_object().expect("validated object"),
+        );
+        self.active_agent_control = previous;
+        scope?;
         self.authorize_agent_trusted_request_with(
             control,
             &request.operation_id,
             |session| session.authorize_user_constraint_request(request, user_event_id),
             || {},
         )
+    }
+
+    pub(crate) fn is_agent_host_context_request(
+        &self,
+        control: &crate::AgentRunControl,
+        row: &Capability,
+        request: &InvokeRequest,
+        values: &serde_json::Map<String, Value>,
+    ) -> bool {
+        if row.id != "host.context.set" {
+            return false;
+        }
+        let Some(id) = request.approval_id.as_deref() else {
+            return false;
+        };
+        if !self.approvals.owned_by(id, control)
+            || !self.approvals.trusted.iter().any(|grant| {
+                grant.authorization.approval_id == id
+                    && grant.authorization.operation_id == row.id
+                    && grant.authorization.user_event_id.is_none()
+                    && grant.host_context_scope_id.is_none()
+            })
+        {
+            return false;
+        }
+        let binding = ApprovalBinding::from_values(
+            row,
+            &Value::Object(values.clone()),
+            request.expected_revision,
+        )
+        .id();
+        self.approvals
+            .verdict(
+                id,
+                &binding,
+                self.revision(),
+                &self.document_id().to_string(),
+                &request.idempotency_key,
+            )
+            .is_none()
     }
 
     fn authorize_agent_trusted_request_with(

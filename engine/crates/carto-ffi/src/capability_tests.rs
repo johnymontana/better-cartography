@@ -203,6 +203,10 @@ const EXCLUDED: &[(&str, &str)] = &[
         "#44 host creates a run bound to exact document incarnation; no model authority; ADR0013",
     ),
     (
+        "Engine.begin_agent_run_scoped",
+        "#672 host-only immutable client tool/constraint scope; never a model argument; ADR0013",
+    ),
+    (
         "Engine.grant_agent_approval",
         "#44 actual host decision bound to the originating run; model cannot grant approvals; ADR0013",
     ),

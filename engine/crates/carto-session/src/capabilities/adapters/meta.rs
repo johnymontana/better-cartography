@@ -7,9 +7,18 @@ use crate::capabilities::registry::{self, Arguments, Handler, Reply};
 use crate::invoke::{InvokeRequest, Outcome};
 use crate::{Session, SessionError};
 
-fn list(_: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+fn list(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let domain = args.opt_str("domain")?;
-    let doc = registry::listing(domain.as_deref(), None);
+    let mut doc = registry::listing(domain.as_deref(), None);
+    if let Some(control) = s.active_agent_run()
+        && let Some(operations) = doc["operations"].as_array_mut()
+    {
+        operations.retain(|operation| {
+            operation["id"]
+                .as_str()
+                .is_some_and(|id| control.allows_capability(id))
+        });
+    }
     let n = doc["operations"].as_array().map_or(0, Vec::len);
     Ok(Reply::value(doc, format!("{n} operation(s)")))
 }

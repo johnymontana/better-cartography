@@ -17,6 +17,10 @@ use super::*;
 /// needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Session.begin_agent_run_scoped",
+        "#672 host-only immutable client tool/constraint scope; never model JSON authority; ADR0013",
+    ),
+    (
         "Session.authorize_agent_user_constraint_request",
         "#44/#556 exact fresh host user-event lease, run/Stop bound; never model callable; ADR0013",
     ),

@@ -93,6 +93,16 @@ impl Session {
             let row = capabilities::find("capability.registry.run").expect("registry row");
             match registry::validate_in(row, &request.arguments, Registry::PRODUCTION) {
                 Ok(mut args) => {
+                    if let Err(outcome) =
+                        self.guard_agent_scope_request(row, &request, args.values())
+                    {
+                        return NativeHostPreparation {
+                            document_id: self.document_id().to_string(),
+                            revision: self.revision(),
+                            request,
+                            outcome,
+                        };
+                    }
                     if let Err(error) = self.check_revision(request.expected_revision) {
                         return NativeHostPreparation {
                             document_id: self.document_id().to_string(),
@@ -184,6 +194,9 @@ impl Session {
                 Ok(arguments) => arguments,
                 Err(problems) => return Outcome::validation(problems),
             };
+        if let Err(outcome) = self.guard_agent_scope_request(row, request, arguments.values()) {
+            return outcome;
+        }
         if row.id == "host.selection.set" {
             let mut values = arguments.values().clone();
             let features: Vec<i64> = serde_json::from_value(
