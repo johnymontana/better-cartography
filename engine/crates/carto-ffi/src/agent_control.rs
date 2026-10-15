@@ -169,6 +169,24 @@ impl Engine {
         Ok(Arc::new(AgentRunControl { control }))
     }
 
+    /// Immutable trusted-client scope. Never a manifest/model argument; the full
+    /// constructor above retains its existing behavior and manifest contract.
+    pub fn begin_agent_run_scoped(
+        &self,
+        document_id: String,
+        allowed_operation_ids: Option<Vec<String>>,
+        refuse_constrained_mutations: bool,
+    ) -> Result<Arc<AgentRunControl>, EngineError> {
+        let control = self.with(|session| {
+            session.begin_agent_run_scoped(
+                &document_id,
+                allowed_operation_ids,
+                refuse_constrained_mutations,
+            )
+        })?;
+        Ok(Arc::new(AgentRunControl { control }))
+    }
+
     pub fn invoke_agent_controlled(
         &self,
         control: Arc<AgentRunControl>,
@@ -260,6 +278,61 @@ mod tests {
         let events = Arc::new(Events::default());
         engine.set_change_observer(Some(events.clone()));
         (engine, dir, id, events)
+    }
+
+    #[test]
+    fn actual_ffi_scoped_binding_refuses_hidden_calls_without_changing_manifest() {
+        let (engine, _dir, layer, events) = fixture();
+        let manifest = engine.capabilities_json();
+        let control = engine
+            .begin_agent_run_scoped(
+                engine.document_id(),
+                Some(vec!["layer.opacity.set".into(), "layer.tree.list".into()]),
+                true,
+            )
+            .unwrap();
+        let before = engine.revision();
+        let hidden: Value = serde_json::from_str(
+            &engine
+                .invoke_agent_controlled(
+                    control.clone(),
+                    "layer.name.set".into(),
+                    json!({"layer_id":layer,"name":"hidden"}).to_string(),
+                    Some(before),
+                    Some("hidden-key".into()),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(hidden["outcome"], "unavailable");
+        assert_eq!(hidden["state"], "outside-interactive-preview");
+        let allowed: Value = serde_json::from_str(
+            &engine
+                .invoke_agent_controlled(
+                    control.clone(),
+                    "layer.opacity.set".into(),
+                    json!({"layer_id":layer,"opacity":0.4}).to_string(),
+                    Some(before),
+                    Some("allowed-key".into()),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(allowed["outcome"], "success");
+        assert_eq!(engine.revision(), before + 1);
+        assert_eq!(events.0.lock().unwrap().len(), 1);
+        assert_eq!(
+            engine.capabilities_json(),
+            manifest,
+            "full registry wire/pin stays exact"
+        );
+        assert!(!manifest.contains("begin_agent_run_scoped"));
+        assert!(control.stop());
+        let stopped: Value = serde_json::from_str(&engine.invoke_agent_request_controlled(control,
+            json!({"operation_id":"layer.opacity.set","arguments":{"layer_id":layer,"opacity":0.8},
+                "expected_revision":before + 1,"idempotency_key":"after-stop"}).to_string()).unwrap()).unwrap();
+        assert_eq!(stopped["outcome"], "cancelled");
+        assert_eq!(engine.revision(), before + 1);
     }
 
     #[test]

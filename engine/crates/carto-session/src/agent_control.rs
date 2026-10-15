@@ -13,6 +13,8 @@ use crate::jobs::JobTicket;
 use crate::{InvokeRequest, Outcome, Session, SessionError};
 
 mod native;
+mod scope;
+use scope::AgentDispatchScope;
 
 #[derive(Debug, Default)]
 pub(crate) struct AgentEpoch(Mutex<Vec<Weak<RunState>>>);
@@ -20,6 +22,7 @@ pub(crate) struct AgentEpoch(Mutex<Vec<Weak<RunState>>>);
 #[derive(Debug)]
 struct RunState {
     commit: CommitControl,
+    dispatch_scope: AgentDispatchScope,
     jobs: Mutex<Vec<(Weak<JobRegistry>, String)>>,
     cancel: std::sync::mpsc::Sender<Vec<(Weak<JobRegistry>, String)>>,
     invalidated: AtomicBool,
@@ -27,7 +30,7 @@ struct RunState {
 }
 
 impl RunState {
-    fn new() -> Result<Self, SessionError> {
+    fn new(dispatch_scope: AgentDispatchScope) -> Result<Self, SessionError> {
         let (cancel, cancelled) = std::sync::mpsc::channel::<Vec<(Weak<JobRegistry>, String)>>();
         // Prepare the cancellation worker before inference can start. Stop must
         // not silently lose scheduling because native thread creation failed.
@@ -51,6 +54,7 @@ impl RunState {
             })?;
         Ok(Self {
             commit: CommitControl::default(),
+            dispatch_scope,
             jobs: Mutex::new(Vec::new()),
             cancel,
             invalidated: AtomicBool::new(false),
@@ -313,6 +317,13 @@ impl Session {
                 scope: "policy.approval.grant".into(),
             });
         }
+        if let Some(pending) = self
+            .pending_approvals()
+            .iter()
+            .find(|pending| pending.approval_id == approval_id)
+        {
+            self.check_agent_scope_for_control(control, &pending.operation_id)?;
+        }
         let previous = self.active_agent_control.replace(control.clone());
         let result = self
             .grant_approval(approval_id)
@@ -351,6 +362,14 @@ impl Session {
     }
     /// Host-only, called once per explicit new run under the engine lock.
     pub fn begin_agent_run(&self, document_id: &str) -> Result<AgentRunControl, SessionError> {
+        self.begin_agent_run_in(document_id, AgentDispatchScope::default())
+    }
+
+    fn begin_agent_run_in(
+        &self,
+        document_id: &str,
+        dispatch_scope: AgentDispatchScope,
+    ) -> Result<AgentRunControl, SessionError> {
         if document_id != self.document_id().to_string() {
             return Err(SessionError::Other(
                 "Agent run target was closed or replaced".into(),
@@ -367,7 +386,7 @@ impl Session {
                 "Too many live agent run controls for this document".into(),
             ));
         }
-        let state = Arc::new(RunState::new()?);
+        let state = Arc::new(RunState::new(dispatch_scope)?);
         controls.push(Arc::downgrade(&state));
         Ok(AgentRunControl {
             document_id: document_id.into(),
@@ -452,6 +471,7 @@ impl Session {
                 scope: scope.into(),
             });
         }
+        self.check_agent_scope_for_control(&proof.control, &proof.state.operation_id)?;
         if proof.state.operation_id != scope {
             return Err(Outcome::Denied {
                 reason_code: "host.native_effect_scope_mismatch".into(),

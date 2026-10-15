@@ -37,6 +37,15 @@ public extension Engine {
     func beginNativeAgentRun(documentID: String) throws -> any NativeHostRunInvoker {
         EngineNativeHostRunInvoker(engine: self, control: try beginAgentRun(documentId: documentID))
     }
+
+    /// The originating trusted client supplies its immutable tool subset once.
+    /// The engine rechecks it and actual constraints on every controlled dispatch.
+    func beginNativeAgentRun(documentID: String, allowedOperationIDs: [String]?,
+                             refuseConstrainedMutations: Bool) throws -> any NativeHostRunInvoker {
+        EngineNativeHostRunInvoker(engine: self, control: try beginAgentRunScoped(
+            documentId: documentID, allowedOperationIds: allowedOperationIDs,
+            refuseConstrainedMutations: refuseConstrainedMutations))
+    }
 }
 
 private final class EngineNativeHostRunInvoker: NativeHostRunInvoker, Sendable {

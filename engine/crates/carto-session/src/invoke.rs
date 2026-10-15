@@ -389,6 +389,9 @@ impl Session {
             Ok(resolved) => resolved,
             Err(outcome) => return (outcome, None),
         };
+        if let Err(refused) = self.guard_agent_scope_request(row, &request, arguments.values()) {
+            return (refused, Some(arguments));
+        }
         if let Err(refused) = self.guard_agent_dispatch(row) {
             return (refused, Some(arguments));
         }
