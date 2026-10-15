@@ -43,6 +43,8 @@ do {
     #if DEBUG
     if let fixtureError = error as? DebugResourceProfileFixture.FixtureError {
         alert.informativeText = fixtureError.localizedDescription
+    } else if let fixtureError = error as? DebugAgentQARoot.FixtureError {
+        alert.informativeText = fixtureError.localizedDescription
     }
     #endif
     alert.addButton(withTitle: "Quit")

@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 extension ConversationService {
     /// The app's history directory (Application Support/Better Cartography/Conversations).
-    static let app = ConversationService()
+    static let app = AgentResources.conversationService
 }
 
 /// Map › Conversation History…: lists the map's local conversations (title, dates,

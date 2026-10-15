@@ -112,6 +112,17 @@ This PR is Part of #45 while these required receipts remain absent.
 
 ## Accepted-build native click-through
 
+For isolated actual-model qualification, a Debug app accepts the explicit
+`--agent-qa-root /absolute/owned/temp/directory` launch argument or the same path in
+the `CartoAgentQARoot` bundle metadata key. The existing root must be private
+(mode 0700), owned by the current user and inside temporary storage. Its validated
+`Models` and `Conversations` child directories are the actual native stores.
+Invalid metadata/directories fail visibly before documents open. This fixture does
+not select a profile, download, bypass verification, substitute a fake provider or
+change any shipping storage path. The actual Models window choice is still required.
+Record root path, Info.plist hash and pre/post-signing binary/engine hashes with the
+receipt; retain Better Cartography / com.bettercartography.app unchanged.
+
 Use the accepted Debug application after the guard and observer dependencies are
 integrated. Root owns computer-use driving; do not drive the Mac during another
 person's typing or benchmark measurements. Keep the actual selected installed
