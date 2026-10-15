@@ -27,6 +27,18 @@ struct AgentChatModelTests {
         #expect(model.unavailable == nil && model.activity == "Stopped before inference")
     }
 
+    @Test func backendPreflightCannotReviseAnOlderRunnerOrStartThroughAnInvalidTransition() async {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend)
+        model.composer = "Initial goal"; model.send()
+        model.composer = "Revised goal before a bound run exists"
+        #expect(!model.canSteer && model.canStop)
+        model.steer()
+        #expect(model.composer == "Revised goal before a bound run exists")
+        model.stop()
+        for _ in 0..<100 where model.busy { await Task.yield() }
+        #expect(model.stage == .cancelled && !model.busy)
+    }
+
     @Test func queuedProgressCannotVisuallyUndoStopOrRestoreAnOldApproval() {
         let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
         func send(_ value: AgentRunEvent.Value) { model.consume(.init(runID: run, documentID: backend.documentID, revision: 0, value: value)) }
@@ -66,6 +78,17 @@ struct AgentChatModelTests {
         #expect(model.rows.allSatisfy { $0.kind == .generated })
     }
 
+    @Test func actualModelIdentityKeepsSystemAndInstalledProfilesRecognizable() {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
+        model.consume(.init(runID: run, documentID: backend.documentID, revision: 0,
+                            value: .model(.init(reference: .init(kind: .system, repo: "apple.system.default"), runtime: "FoundationModels"))))
+        #expect(model.modelName == "Apple's on-device model")
+        model.consume(.init(runID: run, documentID: backend.documentID, revision: 0,
+                            value: .model(.init(reference: .init(kind: .mlx, repo: "installed/pinned-model"), runtime: "MLX"))))
+        #expect(model.modelName == "installed/pinned-model")
+        #expect(model.rows.isEmpty, "An identity event is not a model answer or engine result")
+    }
+
     @Test func previewUnavailableAnswersExplainActualScopeWithoutDebugCodes() {
         let run = UUID()
         let excluded = AgentToolCompletion(key: .init(runID: run, index: 1), operationID: "document.history.undo",
@@ -80,6 +103,17 @@ struct AgentChatModelTests {
         let constraintText = AgentChatModel.outcomeText(constrained)
         #expect(constraintText.contains("active constraints") && constraintText.contains("cannot edit"))
         #expect(!constraintText.contains("preview-active-constraints") && !constraintText.contains("#602"))
+    }
+
+    @Test func actualLockedAndReplacedRefusalsDescribeRecoveryWithoutChangingPolicy() {
+        let run = UUID()
+        let completion = AgentToolCompletion(key: .init(runID: run, index: 1), operationID: "style.simple.set",
+                                             arguments: .object([:]), expectedRevision: 4,
+                                             outcome: .denied(reasonCode: "prerequisite.unlocked", scope: "style.simple.set"))
+        let text = AgentChatModel.outcomeText(completion)
+        #expect(text.contains("layer is locked") && text.contains("layer inspector"))
+        #expect(!text.contains("prerequisite.unlocked"))
+        #expect(AgentChatModel.denialText("host.document_closed_or_replaced").contains("fresh run"))
     }
     @Test func duplicateNamesAndSameUUIDReplacementRejectStaleEventsAndRefreshHostPresentation() {
         let first = ChatPresentationBackend(); let second = ChatPresentationBackend()

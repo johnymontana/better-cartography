@@ -67,6 +67,7 @@ final class AgentChatModel {
     @ObservationIgnored private var streamingRowID: UUID?
     @ObservationIgnored private var closed = false
     @ObservationIgnored private var transitioning = false
+    @ObservationIgnored private var runReadyForCorrections = false
 
     init(backend: any AgentChatBackend) {
         self.backend = backend
@@ -77,7 +78,7 @@ final class AgentChatModel {
     var canSend: Bool { !closed && !busy && !hasInFlightEffect && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var canStop: Bool { busy && !stopping }
     var canContinueNative: Bool { nativeInput != nil && stage == .waitingForInput && !stopping }
-    var canSteer: Bool { busy && !stopping && !transitioning && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canSteer: Bool { busy && runReadyForCorrections && runner != nil && !stopping && !transitioning && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     func reload(conversationID selected: UUID? = nil) {
         guard !busy, !closed else { return }
@@ -99,6 +100,7 @@ final class AgentChatModel {
     func newConversation() {
         guard !busy, !hasInFlightEffect else { return }
         detachRunner(); conversationID = nil; rows = []; recoveryRuns = []
+        runReadyForCorrections = false
         question = nil; approval = nil; nativeInput = nil; unavailable = nil; activity = "New conversation"; stage = .idle
     }
 
@@ -116,6 +118,7 @@ final class AgentChatModel {
     private func beginAction(goal: String, recovery: UUID?) {
         refreshBinding()
         currentRunID = nil; streamingRowID = nil
+        runReadyForCorrections = false
         question = nil; approval = nil; nativeInput = nil
         busy = true; stopping = false; unavailable = nil; stage = .preparing; activity = "Checking selected local models"
         append(.init(kind: .user, text: recovery == nil ? goal : "Resume interrupted run: \(goal)"))
@@ -217,6 +220,7 @@ final class AgentChatModel {
         runner?.stop(); detachRunner(); sessionID = UUID(); closed = closing
         busy = false; stopping = false; transitioning = false; currentRunID = nil; question = nil; approval = nil; nativeInput = nil
         hasInFlightEffect = false; conversationID = nil; rows = []; recoveryRuns = []; stage = .idle
+        runReadyForCorrections = false
         modelName = "Selected local profile"; unavailable = nil
         activity = closing ? "Map closed" : "Map replaced; start a fresh run for the current map"
         boundDocumentID = backend.documentID; boundIncarnation = backend.incarnation
@@ -229,7 +233,9 @@ final class AgentChatModel {
         guard !closed else { return }
         guard backend.documentID == boundDocumentID, backend.incarnation == boundIncarnation else { invalidate(); return }
         guard event.documentID == boundDocumentID else { return }
-        if case .stage(.preparing) = event.value, currentRunID != event.runID { currentRunID = event.runID; streamingRowID = nil }
+        if case .stage(.preparing) = event.value, currentRunID != event.runID {
+            currentRunID = event.runID; streamingRowID = nil; runReadyForCorrections = false
+        }
         if currentRunID == nil { currentRunID = event.runID }
         guard currentRunID == event.runID else { return }
         switch event.value {
@@ -237,7 +243,8 @@ final class AgentChatModel {
             if !stopping { stage = value; activity = Self.stageText(value) }
             if [.planning, .inspecting, .preparing, .committing, .observing, .waitingForInput, .waitingForApproval, .cancelling].contains(value) { busy = true }
         case .loading(let value): if !stopping { activity = Self.loadingText(value) }
-        case .model(let identity): modelName = identity.reference.repo
+        case .model(let identity):
+            modelName = identity.reference.kind == .system ? "Apple's on-device model" : identity.reference.repo
         case .generationStarted:
             streamingRowID = nil
             if !stopping { activity = "Generating locally" }
@@ -262,8 +269,12 @@ final class AgentChatModel {
         case .compacted: append(.init(kind: .status, text: "Earlier context summarized; recorded changes remain in history.", runID: event.runID))
         case .question(let pending): if !stopping, nativeInput == nil { question = pending }
         case .approval(let completion): if !stopping { approval = completion }
-        case .limits: break
+        case .limits:
+            // The runner publishes limits after its actual Context is installed.
+            // A cached runner from an older turn cannot revise backend preflight.
+            if !stopping { runReadyForCorrections = true }
         case .ended(let summary):
+            runReadyForCorrections = false
             stage = summary.stage; activity = transitioning ? "Finishing the previous run for the revised goal" : Self.stageText(summary.stage)
             busy = transitioning; if !transitioning { stopping = false }
             hasInFlightEffect = summary.hasInFlightEffect; question = nil; approval = nil; nativeInput = nil
@@ -312,7 +323,7 @@ final class AgentChatModel {
         case .unchanged: "No change"
         case .validationError(let problems): problems.map { "\($0.path): \($0.message)" }.joined(separator: "; ")
         case .staleRevision(let expected, let actual): "Map changed (expected revision \(expected), current \(actual)); inspect before retrying"
-        case .denied(let reason, _): "Refused: \(reason)"
+        case .denied(let reason, _): denialText(reason)
         case .needsInput(_, let question): question
         case .needsApproval(_, let effect, let scope): "Approval needed: \(effect) · \(scope)"
         case .unavailable(let state, let owner, _):
@@ -335,6 +346,17 @@ final class AgentChatModel {
         case .failed(let message): "Failed: \(message)"
         }
         return prefix + details
+    }
+    static func denialText(_ reason: String) -> String {
+        switch reason {
+        case "prerequisite.unlocked": "The layer is locked. Unlock it in the layer inspector before editing it."
+        case "prerequisite.vector_layer": "This edit needs a vector layer."
+        case "prerequisite.raster_layer": "This operation needs a raster layer."
+        case "prerequisite.database": "This map has no imported layer data."
+        case "host.document_closed_or_replaced", "runner.document_changed": "The map was closed or replaced. Start a fresh run for the current map."
+        case "policy.approval_unknown": "The approval no longer matches this request."
+        default: "Refused: \(reason)"
+        }
     }
     static func errorText(_ error: Error) -> String {
         if let refusal = error as? ResourceRefusal {

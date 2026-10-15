@@ -183,7 +183,7 @@ struct NativeAgentChatTests {
         let document = MapDocument(); defer { document.close() }
         let model = try await model(document: document, root: root, script: [FakeTurn(steps: [.text("Starting"), .delay(.seconds(30)), .text("Late text")])])
         model.composer = "Inspect this map"; model.send()
-        try await eventually { model.busy && model.activity.contains("local model output") }
+        try await eventually { model.busy && model.rows.contains { $0.kind == .generated && $0.text == "Starting" } }
         let revision = document.engine.revision()
         _ = try document.engine.setCrs(crs: "EPSG:4326")
         document.changed()
@@ -276,7 +276,7 @@ struct NativeAgentChatTests {
             FakeTurn(steps: [.text("Starting old work"), .delay(.seconds(30)), .text("Late old answer")]),
         ])
         model.composer = "Inspect this map"; model.send()
-        try await eventually { model.busy && model.activity.contains("local model output") }
+        try await eventually { model.busy && model.rows.contains { $0.kind == .generated && $0.text == "Starting old work" } }
         try document.read(from: package, ofType: "com.bettercartography.bcarto.project")
         model.refreshBinding()
         #expect(document.engine.documentId() == documentID)
