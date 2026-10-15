@@ -53,12 +53,13 @@ struct OrdinaryToolBoundaryTests {
         }
         #expect(instructions.count == 1)
         let conversation = try #require(fixture.store.run(run)?.conversationID)
-        let auditPrefixes = try fixture.store.events(conversationID: conversation).compactMap { event -> JSONValue? in
+        let auditPrefixes = fixture.store.events(conversationID: conversation).compactMap { event -> JSONValue? in
             guard let json = event.payload?.json else { return nil }
             return (try? JSONValue.parse(json))?["input_context_prefix"]
         }
         #expect(auditPrefixes.count == 3, "Plan, ordinary result, and finish each receive fresh admission")
-        let audited = try GenerationInputContextTests.transcript(from: #require(auditPrefixes.last))
+        let prefix = try #require(auditPrefixes.last)
+        let audited = try GenerationInputContextTests.transcript(from: prefix)
         let expected = try #require(audited.compactMap { entry -> Transcript.Instructions? in
             if case .instructions(let value) = entry { value } else { nil }
         }.first)
@@ -67,7 +68,7 @@ struct OrdinaryToolBoundaryTests {
             value?.segments.compactMap { if case .text(let text) = $0 { text.content } else { nil } } ?? []
         }
         #expect(text(instructions.first) == text(expected), "Actual SDK request must use exactly the newly accounted instructions")
-        let converted = try #require(MLXInputAccounting.input(next))
+        let converted = try #require(try MLXInputAccounting.input(next))
         let toolNames = converted.tools.compactMap { ($0["function"] as? [String: any Sendable])?["name"] as? String }
         #expect(toolNames == expected.toolDefinitions.map(\.name))
         let actualTools = try JSONValue.parse(String(decoding: JSONSerialization.data(withJSONObject: converted.tools), as: UTF8.self))

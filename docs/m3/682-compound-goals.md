@@ -222,10 +222,24 @@ insufficient proof of physical completion. Source tests capture actual SDK first
 requests, compare newly admitted definitions, and propose an additional batch mutation
 to check that an undelivered proposal neither executes nor survives handoff.
 
-This follow-up is uncompiled and pending independent boundary review. Before inference,
-the next exclusive checkpoint must verify null-schema acceptance, literal round trips,
+This follow-up required a new compile and independent boundary review. Before inference,
+the exclusive checkpoint must verify null-schema acceptance, literal round trips,
 actual SDK batch/repair behavior, bounded audit and measurement failures, and measured
 current schema/instruction costs using the public system counter and installed tokenizer
 without forward passes. Preserve before/after costs if duplicated descriptions are
 shortened. Do not run the two ordinary actual-model cases while minimum input is
 proven over budget, and do not increase budgets to conceal the burden.
+
+Checkpoint 03 subsequently compiled the production draft and ran 33 focused tests:
+28 passed, five failed with twelve issues; exit 65. The preceding cache-denied and two
+test-compilation attempts are retained in [682-schema-checkpoint03.json](682-schema-checkpoint03.json).
+No model inference, headless build or full CI ran. The emitted callable schema does
+contain the recursive null branch, but the generated decoder still treats required
+equals:null as missing. The installed tokenizer/template rejects NSNull in a tool-call
+argument before a count is obtained. The actual SDK batch dispatched both proposed
+tools before didOutput, disproving the draft's assumption that an output boundary
+prevents the second effect. Public event reads omit the separate prefix artifact, and
+post-output routing drops the tool needed for a repair. These are open mechanism
+failures; the default complete-input cost and provider acceptance remain unmeasured.
+The runtime window was released for source correction and independent review. New
+fixture lifetime warnings also remain pending the parent's #695 integration.

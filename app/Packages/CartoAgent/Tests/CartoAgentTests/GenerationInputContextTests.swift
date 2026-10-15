@@ -20,7 +20,7 @@ struct GenerationInputContextTests {
                 .structure(Transcript.StructuredSegment(id: "value", schemaName: "Count", content: try GeneratedContent(json: #"{"count":2}"#)))
             ])),
         ])
-        let actual = try #require(MLXInputAccounting.input(transcript))
+        let actual = try #require(try MLXInputAccounting.input(transcript))
         let literal = try JSONDecoder().decode([String: MLXLMCommon.JSONValue].self, from: Data(arguments.utf8))
         let messages: [Chat.Message] = [.system("Use actual tools"), .user("Read the map"), .assistant("I will inspect it"),
             .assistant("", toolCalls: [MLXLMCommon.ToolCall(function: .init(name: "countLayers", arguments: literal), id: "actual-call")]),
@@ -80,16 +80,16 @@ struct GenerationInputContextTests {
             let (summary, _) = try await AgentRunnerTests.ended(events)
             #expect(summary.stage == .failed && fixture.provider.model.turnsPlayed == 0 && fixture.host.calls.isEmpty)
             let conversation = try #require(fixture.store.run(run)?.conversationID)
-            let records = try fixture.store.events(conversationID: conversation).compactMap { event -> JSONValue? in
+            let records = fixture.store.events(conversationID: conversation).compactMap { event -> CartoAgent.JSONValue? in
                 guard let json = event.payload?.json else { return nil }
-                return try? JSONValue.parse(json)
+                return try? CartoAgent.JSONValue.parse(json)
             }
             let audit = try #require(records.compactMap { $0["input_context"] }.first)
             #expect(audit["history_payload_retained"] == .bool(false) && audit["input"] == nil)
             let prefix = try #require(records.compactMap { $0["input_context_prefix"] }.first)
             let transcript = try Self.transcript(from: prefix)
-            let converted = try #require(MLXInputAccounting.input(transcript))
-            var result: [String: JSONValue] = ["goal": .string(goal), "actual_sdk_prefix": prefix,
+            let converted = try #require(try MLXInputAccounting.input(transcript))
+            var result: [String: CartoAgent.JSONValue] = ["goal": .string(goal), "actual_sdk_prefix": prefix,
                 "diagnostic_only": .bool(true), "default_context": .integer(4096), "default_reserved_output": .integer(512),
                 "generation_started": .bool(false)]
             if let tokenizer, let installed {
@@ -101,11 +101,11 @@ struct GenerationInputContextTests {
                 do { result["system_provider_tokens"] = .integer(Int64(try await SystemLanguageModel.default.tokenCount(for: Array(transcript)))) }
                 catch { result["system_provider_count_error"] = .string(String(describing: error)) }
             }
-            print("GENERATION_INPUT_CONTEXT_AUDIT " + JSONValue.object(result).jsonText)
+            print("GENERATION_INPUT_CONTEXT_AUDIT " + CartoAgent.JSONValue.object(result).jsonText)
         }
     }
 
-    static func transcript(from prefix: JSONValue) throws -> Transcript {
+    static func transcript(from prefix: CartoAgent.JSONValue) throws -> Transcript {
         #expect(prefix["complete_prefix"] == .bool(true), "Truncated evidence cannot reconstruct the actual prefix")
         let instruction = try #require(prefix["instructions"]?["text"]?.stringValue)
         let prompt = try #require(prefix["prompt"]?["text"]?.stringValue)
@@ -126,13 +126,13 @@ struct GenerationInputContextTests {
         let failed = try await GenerationInputContext.prepare(history: Transcript(entries: []), instructions: "Use actual tools", prompt: "Read",
             tools: [CountingTool()], provider: AccountingProvider(fail: true), contextTokens: 4096, reservedOutputTokens: 512)
         #expect(!failed.fits && failed.minimum == nil && failed.estimate == nil && failed.measurementFailure != nil)
-        let diagnostic = try JSONValue.parse(failed.auditJSON())
+        let diagnostic = try CartoAgent.JSONValue.parse(failed.auditJSON())
         #expect(diagnostic["method"] == .string("measurement_failed") && diagnostic["input_tokens"] == .null)
         let media = try await GenerationInputContext.prepare(history: Fixtures.conversation(), instructions: "Read the attached map", prompt: "Describe",
             tools: [], provider: AccountingProvider(fail: false), contextTokens: 100_000, reservedOutputTokens: 512)
-        #expect(media.input.contains(where: \.hasAttachment))
+        #expect(media.input.contains { $0.hasAttachment })
         #expect(try #require(media.estimate).method == .tokenizerEstimate)
-        #expect(try JSONValue.parse(media.auditJSON())["fit_basis"] == .string("estimate_only"))
+        #expect(try CartoAgent.JSONValue.parse(media.auditJSON())["fit_basis"] == .string("estimate_only"))
         #expect(try MLXInputAccounting.input(media.input).map { _ in false } ?? true)
     }
 
