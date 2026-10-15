@@ -97,6 +97,27 @@ struct HostContextSyncTests {
         #expect((result["stale"] as? [Any])?.isEmpty == false)
     }
 
+    @Test func flushIncludesCoalescedObservationWorkAndLeavesLatestSelectionPublished() async throws {
+        let (engine, layer, directory) = try squareEngine()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let state = DocumentState()
+        state.refresh(from: engine)
+        let sync = HostContextSync(state: state, engine: engine)
+        sync.start()
+        defer { sync.stop() }
+        // An initial observation is queued, but an explicit turn preparation
+        // captures the newer selection before that task gets the main actor.
+        state.selectedLayerIDs = [layer.id]
+        state.selectedFeatureLayerID = layer.id
+        state.selectedFeatureIDs = [1]
+        try await sync.flush()
+        let current = HostContextSync.payload(state: state, engine: engine)
+        let stored = try JSONDecoder().decode(HostContextPayload.self,
+                                             from: Data(try #require(engine.hostContextJson()).utf8))
+        #expect(stored == current)
+        #expect(sync.lastPushed == current)
+    }
+
     @Test func queuedContextCannotFollowSameUUIDReopen() async throws {
         let (engine, layer, directory) = try squareEngine()
         defer { try? FileManager.default.removeItem(at: directory) }

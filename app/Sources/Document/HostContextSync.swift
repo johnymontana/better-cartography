@@ -82,6 +82,8 @@ final class HostContextSync {
     private let lifetime = HostContextPushLifetime()
     private var running = false
     private var stopped = false
+    private var needsTrackedPush = false
+    private var trackingTask: Task<Void, Never>?
     private var lastIncarnation: String?
     private var requestSequence: UInt64 = 0
     private var acknowledgedSequence: UInt64 = 0
@@ -135,21 +137,31 @@ final class HostContextSync {
     func stop() {
         running = false
         stopped = true
+        needsTrackedPush = false
         lifetime.advance()
     }
 
     private func track() {
         guard running else { return }
-        let control = engine.documentLifecycleControl()
-        let payload = withObservationTracking {
-            Self.payload(state: state, lifecycle: control)
+        _ = withObservationTracking {
+            Self.payload(state: state, lifecycle: engine.documentLifecycleControl())
         } onChange: { [weak self] in
             Task { @MainActor in self?.track() }
         }
-        let generation = lifetime.current()
-        Task { [weak self] in
-            guard let self, self.running, self.lifetime.isCurrent(generation) else { return }
-            _ = try? await self.push(payload, control: control, force: false)
+        needsTrackedPush = true
+        guard trackingTask == nil else { return }
+        trackingTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.trackingTask = nil }
+            while self.running, self.needsTrackedPush {
+                self.needsTrackedPush = false
+                // Capture when the ordered producer submits, rather than retain
+                // an older observation across a later explicit flush. One task
+                // and one dirty flag coalesce UI changes while Session is busy.
+                let control = self.engine.documentLifecycleControl()
+                let payload = Self.payload(state: self.state, lifecycle: control)
+                _ = try? await self.push(payload, control: control, force: false)
+            }
         }
     }
 
@@ -160,10 +172,14 @@ final class HostContextSync {
             let control = engine.documentLifecycleControl()
             let payload = Self.payload(state: state, lifecycle: control)
             _ = try await push(payload, control: control, force: true)
+            // Include the actual producer task, so an earlier observation cannot
+            // publish behind this completed turn-preparation boundary.
+            if let trackingTask { await trackingTask.value }
             let current = engine.documentLifecycleControl()
             guard !current.isClosed() else { throw CancellationError() }
             if current.incarnationId() == control.incarnationId(),
-               payload == Self.payload(state: state, lifecycle: current) { return }
+               payload == Self.payload(state: state, lifecycle: current),
+               lastPushed == payload { return }
         }
     }
 
