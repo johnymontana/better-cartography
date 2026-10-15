@@ -57,4 +57,62 @@ struct CompoundGoalEngineTests {
         #expect(summary.toolCompletions.filter { $0.operationID == "data.file.import" }.count == 1)
         #expect(summary.toolCompletions.filter { $0.operationID == "style.simple.set" }.count == 1)
     }
+    @Test func groupThenRenameGroundsTheIDArrayAndBindsTheActualCreatedGroup() async throws {
+        let directory = try TemporaryDirectory()
+        let source = directory.url.appending(path: "two.geojson")
+        try BridgeFixtures.squareGeoJSON.write(to: source, atomically: true, encoding: .utf8)
+        let engine = Engine()
+        _ = try engine.importVector(path: source.path, name: "Rivers A")
+        _ = try engine.importVector(path: source.path, name: "Rivers B")
+        let script: [FakeTurn] = [
+            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.toolCallWithArguments(name: "switch_phase", arguments: { transcript in
+                let rows = try GoalScript.result("layer_tree_list", in: transcript).arrayValue
+                guard let rows, rows.count == 2, let a = rows[0]["id"]?.stringValue, let b = rows[1]["id"]?.stringValue else {
+                    throw GoalScript.Missing(fact: "Actual existing layer IDs")
+                }
+                let read = try GoalScript.key(1, in: transcript)
+                let plan = try GoalScript.json(["version": 1, "steps": [
+                    ["id": "group", "description": "Group the inspected layers", "kind": "effect", "operation_id": "layer.tree.group",
+                     "arguments": ["layer_ids": [a, b], "name": "Initial Group"], "grounding": [
+                        ["argument": "/layer_ids/0", "operation_key": read, "pointer": "/0/id"],
+                        ["argument": "/layer_ids/1", "operation_key": read, "pointer": "/1/id"]]],
+                    ["id": "rename", "description": "Rename the actual new group", "kind": "effect", "operation_id": "layer.name.set",
+                     "arguments": ["name": "Diagnostic Group"], "bindings": [["argument": "layer_id", "from_step": "group", "pointer": "/id"]]],
+                    ["id": "values", "description": "Inspect final group name", "kind": "verification", "operation_id": "layer.tree.list", "arguments": [:],
+                     "result_checks": [["pointer": "/0/name", "equals": "Diagnostic Group"]], "verifies": ["group", "rename"]],
+                    ["id": "answer", "description": "Report the verified group", "kind": "answer"],
+                ]])
+                return JSONValue.object(["phase": .string("document_data"), "reason": .string("layer_tree_group layer_name_set layer_tree_list"), "goal_plan_json": .string(plan)]).jsonText
+            })]),
+            FakeTurn(steps: [.toolCallWithArguments(name: "layer_tree_group", arguments: { transcript in
+                let rows = try GoalScript.result("layer_tree_list", in: transcript).arrayValue
+                guard let rows else { throw GoalScript.Missing(fact: "Actual layers") }
+                return JSONValue.object(["layer_ids": .array(try rows.map { row in
+                    guard let id = row["id"] else { throw GoalScript.Missing(fact: "Actual layer ID") }; return id
+                }), "name": .string("Initial Group")]).jsonText
+            })]),
+            FakeTurn(steps: [.toolCallWithArguments(name: "layer_name_set", arguments: { transcript in
+                guard let id = try GoalScript.result("layer_tree_group", in: transcript)["id"] else { throw GoalScript.Missing(fact: "Created group ID") }
+                return JSONValue.object(["layer_id": id, "name": .string("Diagnostic Group")]).jsonText
+            })]),
+            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            GoalScript.finish("Grouped the two layers and verified Diagnostic Group.", witnesses: [("group", 3), ("rename", 4), ("values", 5)], answers: ["answer"]),
+        ]
+        let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), engine.documentId())
+        defer { store.close() }
+        let conversation = try store.createConversation(title: "Actual group then rename")
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+        await coordinator.register(Fixtures.textProvider(script), role: .text)
+        let runner = AgentRunner(documentID: engine.documentId(), host: engine, coordinator: coordinator, store: store, conversationID: conversation)
+        let events = runner.subscribe()
+        _ = try await runner.start(goal: "List layers, group Rivers A and Rivers B, rename the new group Diagnostic Group and verify the name.", profile: AgentRunnerTests.profile)
+        let (summary, _) = try await AgentRunnerTests.ended(events)
+        #expect(summary.stage == .completed, Comment(rawValue: summary.message))
+        #expect(engine.revision() == 4 && engine.listLayers().count == 3)
+        #expect(engine.listLayers().first?.name == "Diagnostic Group")
+        #expect(summary.toolCompletions.filter { $0.operationID == "layer.tree.group" }.count == 1)
+        #expect(summary.toolCompletions.filter { $0.operationID == "layer.name.set" }.count == 1)
+    }
+
 }
