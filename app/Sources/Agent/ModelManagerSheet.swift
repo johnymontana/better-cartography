@@ -146,6 +146,8 @@ struct ModelManagerSheet: View {
             if let system = model.systemModel {
                 Text("Apple’s on-device model: \(ModelManagerModel.systemText(system))").font(.caption).foregroundStyle(.secondary)
             }
+            Text("Changing the profile or deleting a model stops active replies. Start a new reply after it finishes.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -329,7 +331,12 @@ final class ModelManagerController: ModelManagerBackend {
     func remove(entryID: String, impact: DeletionImpact) async throws {
         let consent = DeleteConsent(entryID: impact.entryID, commit: impact.commit, bytesReclaimed: impact.bytesReclaimed,
                                     affectsActiveProfile: impact.affectsActiveProfile, supersededCommits: impact.supersededCommits)
-        try await management.remove(entryID: entryID, consent: consent)
+        // A cancelled SDK generation alone does not revoke an already entered
+        // engine tool. Retire actual Chat controls before changing model files,
+        // and hold new native starts until the real removal callback settles.
+        try await AgentNativePreparationActivity.shared.performModelTransition(
+            stopChats: { MapDocument.stopChatsForNativeActivity() },
+            operation: { try await self.management.remove(entryID: entryID, consent: consent) })
         let repo = try entry(entryID).repo
         for commit in [impact.commit] + impact.supersededCommits {
             try? store.removeMeasuredTimings(repo: repo, commit: commit)
@@ -338,7 +345,9 @@ final class ModelManagerController: ModelManagerBackend {
 
     func setProfile(id: String) async throws {
         do {
-            try await management.setProfile(id: id)
+            _ = try await AgentNativePreparationActivity.shared.performModelTransition(
+                stopChats: { MapDocument.stopChatsForNativeActivity() },
+                operation: { try await self.management.setProfile(id: id) })
         } catch let error as ModelManagement.ProfileError {
             switch error {
             case .unknownProfile(let id): throw ModelManagerMessage(text: "\(id) is not a profile in this app’s model catalog.")

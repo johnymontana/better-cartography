@@ -20,6 +20,23 @@ choice waits for it before writing and recording its own result. Older refresh
 responses cannot overwrite the current choice. Independent source review found and
 then confirmed the correction of the stale-install/profile-write race.
 
+Integration review also found that the Models controller previously changed only the
+ProfileStore, leaving an existing Chat's engine control admitted. Actual native profile
+selection and deletion now acquire the shared app preparation hold, Stop every open
+Chat through its cached document mirror, and wait for real model-management completion
+before releasing their exact hold. Maps remain open. The window explains that model
+changes stop active replies. This uses the existing core admission boundary; the UI
+hold grants no invocation authority.
+
+Draft native tests extend the serialized Chat suite and use the actual Models
+controller, ModelManagement/ProfileStore, Runner and production Engine binding. An
+explicit SDK fake holds the old reply; both successful System selection and a real
+unknown-profile failure must revoke the minted binding, reject a later otherwise
+allowed opacity call, preserve the map and release the hold. They remain unexecuted
+until the integration build window. They do not claim an entered-Rust-apply hook or
+actual-model inference. The fixture backend keeps its document weak to avoid retaining
+the document/engine through a presentation cycle.
+
 Validation so far: offline catalog regeneration/check, Swift frontend parsing and
 diff checks pass. A lightweight Foundation/Observation Swift package compiled the
 actual `ModelManagerModel.swift` and its actual tests (only a testable import was
@@ -28,6 +45,10 @@ installation followed by System or None, and an already issued older profile wri
 followed by System. The local harness receipt records source/test SHA-256 values at
 `/private/tmp/bcarto-596-native-model-state/source-receipt.json`; its final log is
 `/tmp/bcarto-596-model-state-final.log`.
+The same 21-test actual-source harness passed again after transition wording changes;
+its current log is `/tmp/bcarto-596-model-state-transition.log` and its SHA receipt was
+updated to the current source. Controller/helper/native tests are separate pending
+checks, not part of this lightweight result.
 
 Additional tests cover real catalog/profile persistence without installing weights
 and the actual native catalog/availability mapping, but their full CartoAgent/native

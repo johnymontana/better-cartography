@@ -507,8 +507,9 @@ final class ModelManagerModel {
             parts.append(deleteWhileActiveConsequence + ".")
             parts.append(profileKeptAfterDelete)
         } else {
-            parts.append("The selected profile does not use it. Maps and conversations are not changed.")
+            parts.append("The selected profile does not use it. Maps and conversation history are kept.")
         }
+        parts.append("Active replies stop before model files are changed. Start a new reply after deletion finishes.")
         return parts.joined(separator: " ")
     }
 
