@@ -436,9 +436,11 @@ mod tests {
                 .is_ok()
         );
         assert_eq!(
-            read(std::slice::from_ref(&start))
-                .unwrap()
-                .latest_result("data.database.query", &json!({}), None),
+            read(std::slice::from_ref(&start)).unwrap().latest_result(
+                "data.database.query",
+                &json!({}),
+                None
+            ),
             Err("tool_unresolved")
         );
         for state in ["running", "failed", "cancelled", "unknown_effect"] {
