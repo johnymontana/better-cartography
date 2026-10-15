@@ -307,9 +307,7 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
                 return effectHandle(key: key, request: request, owner: owner, proof: proof)
             }, prepareSave: { [self] effectKey,destination in
                 try await saveEffectHandle(key:key,request:request,owner:owner,effectKey:effectKey,destination:destination)
-            }, prepareSave: { [self] effectKey,destination in
-            try await saveEffectHandle(key:key,request:request,owner:owner,effectKey:effectKey,destination:destination)
-        }, invoker: owner.invoker, claim: proof)
+            }, invoker: owner.invoker, claim: proof)
         }
         return prepared(nil)
     }
@@ -317,6 +315,8 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
         NativeHostEffectHandle(begin: { [self] in proof.claim() == .issued && claimEffect(key) }, prepare: { [self] effectKey in
             let next = try await Task.detached { try owner.invoker.prepareEffect(requestJSON: request.requestJSON, effectKey: effectKey) }.value
             return effectHandle(key: key, request: request, owner: owner, proof: next)
+        }, prepareSave: { [self] effectKey,destination in
+            try await saveEffectHandle(key:key,request:request,owner:owner,effectKey:effectKey,destination:destination)
         }, invoker: owner.invoker, claim: proof)
     }
     private func saveEffectHandle(key:String,request:NativeHostRequest,owner:RunOwner,effectKey:String,destination:String) async throws -> NativeHostSaveEffectPreparation {

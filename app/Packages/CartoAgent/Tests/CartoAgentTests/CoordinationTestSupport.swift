@@ -225,7 +225,9 @@ final class FakeJobControl: JobControl {
 
 /// Explicit physical-ownership evidence, separate from the fake's logical job
 /// snapshots. No real worker exists unless a test deliberately supplies one.
-final class FakeJobRegistration: JobRegistration {
+/// The weak control is assigned only during initialization; mutable evidence is
+/// protected by Mutex, including reads from the bridge's background proof worker.
+final class FakeJobRegistration: JobRegistration, @unchecked Sendable {
     private struct State {
         var retired = false
         var cleared = false

@@ -31,6 +31,7 @@ struct AdmissionOrderTests {
         let control = FakeJobControl()
         let bridge = coordinator.attach(to: control)
         defer { bridge.detach() }
+        let registration = try #require(control.registrations.first)
         let job = Coordination.job("reused", state: .queued)
         let old = Coordination.admissionRequest(for: job)
         #expect(bridge.admit(request: old, live: []) == .admit)
@@ -42,11 +43,19 @@ struct AdmissionOrderTests {
         #expect(bridge.admit(request: newer, live: []) == .admit)
         bridge.registrationAborted(request: old)
         #expect(coordinator.admission.current.runningExportOrImportCount == 1)
+        registration.setSnapshots([JobRetirementSnapshot(registryId: newer.registryId, jobs: [], sequence: 2,
+                                                         physicalLiveJobIds: [job.id], settled: true)])
         bridge.jobChanged(event: JobEvent(sequence: 1, job: job))
         bridge.registrationAborted(request: newer)
         #expect(coordinator.admission.current.runningExportOrImportCount == 1)
         bridge.jobChanged(event: JobEvent(sequence: 2, job: Coordination.job("reused", state: .completed)))
-        #expect(coordinator.admission.current.runningExportOrImportCount == 0)
+        #expect(coordinator.admission.current.runningExportOrImportCount == 1,
+                "Logical completion cannot discard a still-owned handle")
+        registration.setSnapshots([JobRetirementSnapshot(registryId: newer.registryId, jobs: [], sequence: 2,
+                                                         physicalLiveJobIds: [], settled: true)])
+        // Only the same captured registry can prove the handle's physical Drop;
+        // the default fake's test-registry absence cannot settle another-registry.
+        #expect(await Coordination.eventually { @Sendable in coordinator.admission.current.runningExportOrImportCount == 0 })
     }
     private static func wait(_ semaphore: DispatchSemaphore) -> Bool {
         semaphore.wait(timeout: .now() + 2) == .success

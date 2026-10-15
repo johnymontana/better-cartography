@@ -36,8 +36,11 @@ state as successful quiescence. A sixth regression covers that readiness gate,
 older physical ownership, side-effect-free reads and the sealed final retirement proof.
 An unknown logical job outcome remains unknown even after physical quiescence.
 
-These are static test drafts. No Swift build/test or native receipt is claimed yet:
-the CI13 retry build hold is active and the actual generated registration APIs are being
-implemented. Required focused and full Swift/Xcode checks follow integration with the
-real generated bindings; engine tests separately exercise actual worker ownership,
-registration retirement and owner-scoped cleanup.
+All six tests pass in the full hostless Xcode suite: **165 native and 355 CartoAgent
+tests**, one opt-in interrupted-download skip (`/tmp/m3-579-xcode.log`). The suite
+links the actual fresh registration APIs from engine tree
+`e24be6a4cca1bd75f2547dfe1ecb429e7d403714`, with the source/artifact provenance
+recorded in `579-external-effect-staging.md`. Native Close and picker dirty/Undo
+assertions also pass. Engine tests exercise actual worker ownership, registration
+retirement, late journal/observer completion and owner-scoped cleanup. Exact local
+CI and running-app checks remain separate pending gates.

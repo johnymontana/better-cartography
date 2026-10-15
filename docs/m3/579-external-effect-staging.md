@@ -71,10 +71,39 @@ destination are retained; a different request with the same key is denied.
   callback reconciles the job off MainActor. An already retained snapshot may
   finish after Stop/close; this does not claim the external write was undone.
   Missing or mismatched writer receipts remain unknown with raw callback evidence.
+- Captured registry receipts seal new registration and held-job start immediately
+  on Close, then retain the original observer, journal and physical handle ownership
+  through actual completion. Logical `unknown_effect` never proves worker teardown.
+  The actual closed save callback can reconcile its original known result without
+  updating a replacement registry. Old same-registry cleanup cannot clear a newer
+  attachment or count its jobs. Quiescent retired registries are pruned off the
+  identity mirror rather than retained through every document replacement.
+- Ordinary native Save also captures its source epoch. An already prepared output
+  can finish after Close, but a late writer capture or Save As identity adoption
+  cannot revive the closed source, old controls, or old job admission. Successful
+  Save As publishes prepared identity/history/ledger owners together before the
+  displaced owners are destroyed.
+
+## Enabled preview scope
+
+The owner-approved M3 Interactive Agent Preview uses the immutable host-selected
+scope from #672, consumed by #637/#45. The preview exposes inspection and selected
+reversible style/view operations; it excludes staged file/native/external automation
+rows. These exclusions are enforced by shared Session dispatch, including nested
+registry calls, policy staging, discovery and actual change-set child steps. Live
+constraints refuse preview mutations. A catalog filter alone is insufficient.
+
+This foundation does not count full-capability parity, broad external automation,
+corpus/human/model/hardware qualification or #509's actual 16 GB acceptance as
+passed. Those requirements remain under M3.1/#50. Native manual imports, Undo,
+Save, Save As and Close retain their production behavior. The picker import's
+existing explicit Undo registration remains until #504 installs the actual Agent
+event owner; #504 then removes that exact compatibility callback to prevent a
+duplicate native Undo unit.
 
 ## Regression coverage
 
-Drafted tests cover Stop before/after each owned checkpoint; existing-key replay
+Automated tests cover Stop before/after each owned checkpoint; existing-key replay
 without source reads; legacy and unified export cancellation preserving old
 outputs and companions; same-UUID replacement; native manual edits after claim;
 one-use failed native application; close rejecting late snapshots/replacement
@@ -85,31 +114,71 @@ failed transaction; deterministic table-name collisions; private cleanup failure
 same-length nested package edits; proof-to-exchange races; directory parent alias
 changes, including after the last path check; and actual parent-creation effects
 when final rename fails.
+Captured-registry tests additionally cover pending admission, held starts, original
+journal/observer completion after Close, same-registry owner replacement, logical
+terminal records with live physical handles, bounded repeated equal-UUID reloads,
+and real terrain cancellation through the captured lifecycle. Native bridge tests
+gate snapshot delivery while verifying immediate Close and process-wide retention
+of issued work. The late Save As adoption and full-clock context checks each have
+a deliberate disabled-guard negative control.
 
 ## Verification
 
-This document currently records an implementation draft. No #579 Rust/AppKit
-acceptance or exact merge CI receipt is claimed yet. `cargo fmt --all --check`,
-source parsing, the local-only guard and deployment target checks have passed on
-intermediate drafts. Mandatory strict Clippy, GPU-required workspace tests,
-schema/manifest regeneration, fresh bindings, full Xcode tests, exact local-CI
-train and running-app checks remain pending the coordinated build window.
+On source `d9aef3dd` (the later `88cf1b74` changes only Swift close handling), the
+engine tree `e24be6a4cca1bd75f2547dfe1ecb429e7d403714` passes:
+
+- `cargo fmt --all --check`, strict workspace/all-target Clippy, and
+  `CARGO_INCREMENTAL=0 CARTO_REQUIRE_GPU=1 cargo test --workspace`: **1,861
+  top-level tests plus one isolated child test**, zero failures/eight existing
+  ignored tests (`/tmp/m3-579-clippy.log`, `/tmp/m3-579-workspace.log`). Loopback
+  fixture binding requires the authorized unsandboxed test run.
+- Six focused #672 Session/FFI scope tests pass (`/tmp/m3-579-scope.log`).
+  Actual change-set wrappers cannot imply permission for excluded child steps.
+- Three disabled-guard negative controls fail their named real assertion and pass
+  when restored: cached Close acknowledgement while Engine.session is held;
+  same-revision manual context change after native claim; and late Save As identity
+  adoption after captured Close (`/tmp/m3-579-negative-controls.log`).
+- Schema/manifest regeneration, local-only inference guard and equal 27.0 deployment
+  target checks pass. No generated package or build artifact is committed.
+
+Fresh actual Debug bindings were generated from clean source `88cf1b74`; provenance
+is `/tmp/m3-579-bindings-provenance.json`. The static library SHA-256 is
+`2f08fa2ddeccfdeccf83b0b860bb7b949e32ed9d8472d4e908dd3c45b7e9a85b`,
+the generated Swift SHA-256 is
+`a0223d5213143e8c21e4cc817831a74a723f158a6c936589f21b60d54488fe36`,
+and the generated header SHA-256 is
+`9d3536d3cd69b40c1fa6d3cf95e5fbaf46816e023ad7ad0f39225322db469948`.
+The package includes actual scoped controls, native effect/checkpoint proofs,
+captured lifecycle and registration receipts; these are not substitute test APIs.
+
+The full hostless Xcode scheme passes **165 native tests and 355 CartoAgent tests**
+with one opt-in interrupted-download test skipped (`/tmp/m3-579-xcode.log`). It
+uses the actual fresh package above. Final Swift fixes place the native save
+preparation closure on both handle factories, preserve the existing picker dirty/
+Undo assertion, and use exact captured-registry physical evidence before removing
+admission counts. Close never releases a held job. The genuine live-owner count
+regression and scheduling bounds remain unchanged.
+
+Exact-current-main local-CI and running-app checks remain pending. This branch is
+based on accepted `25c0d7e8`; the dependency train must include #669 and #672's
+qualified shared scope source before #637/#45 consume the production methods.
 
 The #44 foundation has separate evidence in `44-agent-commit-control.md`; its
 results do not qualify this branch’s added staging/native paths.
 
 ## Native verification steps
 
-After #637/#45 integration with fresh bindings, open two maps with the same name.
-Use each document’s actual agent panel to select/import a small vector file and
-symbol. Check that only the captured target changes, one Undo restores the vector
-import, and repeating its operation key returns the original recorded outcome.
-Use Save and Save As through the pending native permission, then reopen the actual
-packages and compare their written UUID/revision with the receipts. Stop while a
-picker is open and while a native save callback is held: the former issues no
-write, the latter reports the actual callback and stops remaining batch work.
-Close or replace the target before a late writer capture/New/Open/Revert dispatch;
-confirm no closed/reopened document is retargeted. Inspect the real job record for
-an unknown native callback; repeat its exact key and confirm no second write.
-Native verification must record the actual build/hardware and observed results;
-these steps are not a claim that the checks have run.
+With fresh bindings, open two maps with the same name. Manually import a small
+vector into one document; check that it becomes dirty, only that document changes,
+Undo removes the layer, and Redo restores it. Save, reopen, Save As, and compare
+the actual document contents/identity. Close each document while a terrain request
+or pending native decision exists; Close should acknowledge promptly and a late
+callback must not edit the other or reopened document.
+
+After #637/#45 integration, exercise the actual preview Chat on the imported map:
+inspect layers, change an enabled style/view property, Stop, Undo and Redo, then
+save/reopen. Verify that excluded external automation is unavailable. Record the
+actual build/hardware and observed results; these steps are not a claim that the
+checks have run. The broader native picker/batch/save checkpoint automation tests
+remain retained for M3.1 UI consumption and are covered here by automated scoped
+adapter, actual writer, journal and cancellation regressions.

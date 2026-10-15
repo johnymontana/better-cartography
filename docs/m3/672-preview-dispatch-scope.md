@@ -37,10 +37,17 @@ model qualification is claimed by this branch.
 
 ## Verification state
 
-Source-only during the external-effects lane's exclusive build window. Formatting
-and diff checks pass. Five Session and one actual FFI regression are added for
+Qualified with the #579 foundation's engine tree
+`e24be6a4cca1bd75f2547dfe1ecb429e7d403714`: formatting and strict workspace Clippy
+pass, GPU-required workspace tests pass **1,861 top-level plus one isolated child
+test**, and all six focused scope tests pass (`/tmp/m3-579-scope.log`). Fresh actual
+Debug bindings contain `beginAgentRunScoped`; the full hostless Xcode suite passes
+**165 native and 355 CartoAgent tests** using them (`/tmp/m3-579-xcode.log`).
+
+The five Session and one actual FFI regressions cover
 direct/nested/prepared/discovery boundaries, live/expired/inactive constraints,
 approval replay/native preparation, exact trusted-context exception, Stop and
-same-UUID replacement. Mandatory Rust gates and actual regenerated bindings remain
-pending. Runner/native production integration must consume this endpoint; a Swift
-catalog filter alone does not satisfy this issue.
+same-UUID replacement, plus actual allowed-wrapper/excluded-child checks. Exact
+local CI and #637/#45 production consumption remain pending; a Swift catalog
+filter alone does not satisfy this issue. This does not claim local model, human
+or hardware qualification.

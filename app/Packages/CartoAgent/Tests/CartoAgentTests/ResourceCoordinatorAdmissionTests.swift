@@ -209,7 +209,9 @@ struct ResourceCoordinatorAdmissionTests {
         #expect(first.released.isEmpty)
         bridgeA.detach()
         bridgeB.detach()
-        #expect(coordinator.admission.current.runningExportOrImportCount == 0)
+        #expect(await Coordination.eventually { @Sendable in
+            coordinator.admission.current.runningExportOrImportCount == 0
+        })
     }
 
     /// The decider counts running terrain renders, from the snapshot or from `live`, at
@@ -252,14 +254,15 @@ struct ResourceCoordinatorAdmissionTests {
 
     // MARK: - Detach
 
-    /// Detaching a bridge releases the jobs the coordinator still held for its engine.
-    @Test func detachReleasesHeldJobs() async throws {
+    /// Retirement seals held work and clears the ledger only after actual empty-owner proof.
+    @Test func detachNeverReleasesHeldJobs() async throws {
         let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(.warning), thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
         let engine = FakeJobControl()
         let bridge = coordinator.attach(to: engine)
         let observer = try #require(engine.observer)
         let admission = try #require(engine.admission)
+        let registration = try #require(engine.registrations.first)
         let running = Coordination.job("run", state: .running, label: "Export run.png")
         observer.jobChanged(event: JobEvent(sequence: 1, job: running))
         let held = Coordination.job("h", state: .queued)
@@ -267,8 +270,12 @@ struct ResourceCoordinatorAdmissionTests {
         observer.jobChanged(event: JobEvent(sequence: 2, job: held))
         #expect(await Coordination.eventually { await coordinator.snapshot().heldJobIDs == ["h"] })
         bridge.detach()
-        #expect(await recorder.wait { $0.contains(.jobReleased(jobID: "h")) })
-        #expect(engine.released == ["h"])
-        #expect(await coordinator.snapshot().heldJobIDs.isEmpty)
+        #expect(registration.retired)
+        #expect(await Coordination.eventually { @Sendable in
+            let snapshot = await coordinator.snapshot()
+            return registration.cleared && snapshot.heldJobIDs.isEmpty
+        })
+        #expect(!recorder.contains(.jobReleased(jobID: "h")))
+        #expect(engine.released.isEmpty)
     }
 }
