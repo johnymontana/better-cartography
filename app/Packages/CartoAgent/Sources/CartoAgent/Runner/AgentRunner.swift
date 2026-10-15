@@ -762,8 +762,12 @@ public actor AgentRunner {
                     send(.compacted(handoff), runID: runID)
                 }
             }
+            // The provider's nil default may exceed the admitted output reserve
+            // (pinned MLX defaults to 4096). Author the bound here; the executor
+            // wrapper forwards these actual options unchanged on every request.
+            let options = GenerationOptions(maximumResponseTokens: current.limits.reservedOutputTokens)
             let request = GenerationRequest(transcript: transcript, instructions: instructions,
-                                            prompt: Prompt(prompt), tools: tools, profile: profile)
+                                            prompt: Prompt(prompt), tools: tools, options: options, profile: profile)
             monitor.beginCompute()
             let remaining = max(0, current.limits.activeSeconds - monitor.snapshot.activeSeconds)
             let timer = Task {

@@ -13,11 +13,14 @@ enum InputContextPrefixAudit {
         var value: [String: JSONValue] = ["history_payload_retained": .bool(false)]
         var schemasRemaining = schemaByteLimit
         var complete = true
+        var sawInstructions = false, sawPrompt = false, unsupported = false
         for entry in prefix {
             switch entry {
             case .instructions(let instructions):
+                guard !sawInstructions else { complete = false; unsupported = true; continue }
+                sawInstructions = true
                 guard instructions.segments.count == 1, let segment = instructions.segments.first,
-                      case .text(let content) = segment else { complete = false; continue }
+                      case .text(let content) = segment else { complete = false; unsupported = true; continue }
                 let text = bounded(content.content, limit: textByteLimit)
                 complete = complete && text["truncated"] == .bool(false)
                 value["instructions"] = text
@@ -42,12 +45,14 @@ enum InputContextPrefixAudit {
                 })
                 if instructions.toolDefinitions.count > 10 { complete = false }
             case .prompt(let prompt):
+                guard !sawPrompt else { complete = false; unsupported = true; continue }
+                sawPrompt = true
                 guard prompt.segments.count == 1, let segment = prompt.segments.first,
-                      case .text(let content) = segment else { complete = false; continue }
+                      case .text(let content) = segment else { complete = false; unsupported = true; continue }
                 let text = bounded(content.content, limit: textByteLimit)
                 complete = complete && text["truncated"] == .bool(false)
                 value["prompt"] = text
-            default: complete = false
+            default: complete = false; unsupported = true
             }
         }
         if let outputSchema {
@@ -59,6 +64,7 @@ enum InputContextPrefixAudit {
             value["output_schema"] = .object(item); complete = complete && retained
         }
         value["complete_prefix"] = .bool(complete)
+        value["unsupported_shape"] = .bool(unsupported)
         return .object(value)
     }
 

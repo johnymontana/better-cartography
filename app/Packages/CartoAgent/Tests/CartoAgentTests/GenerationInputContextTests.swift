@@ -206,6 +206,29 @@ struct GenerationInputContextTests {
         #expect(request.enabledToolDefinitions == [enabled], "Counting projection never rewrites the actual forwarded request")
     }
 
+    @Test func multipleInstructionsKeepActualEnabledDefinitionsOnceAndAuditDoesNotClaimACompletePrefix() throws {
+        let enabled = Transcript.ToolDefinition(tool: CountingTool())
+        let first = Transcript.Entry.instructions(Transcript.Instructions(id: "first", segments: [Fixtures.text("a", "Primary instructions")], toolDefinitions: [enabled]))
+        let second = Transcript.Entry.instructions(Transcript.Instructions(id: "second", segments: [Fixtures.text("b", "Additional instructions")], toolDefinitions: []))
+        let prompt = Transcript.Entry.prompt(Transcript.Prompt(id: "p", segments: [Fixtures.text("ps", "Count")]))
+        let request = LanguageModelExecutorGenerationRequest(id: UUID(), transcript: Transcript(entries: [first, second, prompt]),
+            enabledTools: [enabled], generationOptions: GenerationOptions(maximumResponseTokens: 512), contextOptions: ContextOptions(), metadata: [:])
+        let canonical = GenerationInputContext.countingTranscript(request)
+        let input = try #require(try MLXInputAccounting.input(canonical))
+        #expect(input.tools.count == 1 && input.messages.count == 3)
+        let actualTools = try CartoAgent.JSONValue.parse(String(decoding: JSONSerialization.data(withJSONObject: input.tools), as: UTF8.self))
+        #expect(actualTools.arrayValue?.first?["function"]?["name"] == .string(enabled.name))
+        #expect(actualTools.arrayValue?.first?["function"]?["parameters"] == (try SchemaBridgeTests.encoded(enabled.parameters)))
+        let audit = try InputContextPrefixAudit.capture(canonical)
+        #expect(audit["complete_prefix"] == .bool(false) && audit["unsupported_shape"] == .bool(true))
+        #expect(audit["instructions"]?["text"] == .string("Primary instructions"), "Never overwrite earlier instruction evidence and claim completeness")
+        let conflicting = Transcript.Instructions(id: "conflicting", segments: [Fixtures.text("c", "Other instructions")], toolDefinitions: [
+            Transcript.ToolDefinition(name: "other", description: "Conflicting raw carrier", parameters: CountingTool.Arguments.generationSchema)])
+        let raw = Transcript(entries: [first, .instructions(conflicting), prompt])
+        let ambiguous = try MLXInputAccounting.input(raw)
+        #expect(ambiguous.map { _ in false } ?? true, "Uncanonical definition carriers remain unsupported rather than omitted")
+    }
+
     @Test func auditBoundsLiveTextAndNeverSerializesRetainedPayloads() async throws {
         let large = String(repeating: "private-history-🗺", count: 100_000)
         let history = Transcript(entries: [.prompt(Transcript.Prompt(id: "old", segments: [Fixtures.text("large", large)]))])
