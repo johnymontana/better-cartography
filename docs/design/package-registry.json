@@ -123,6 +123,26 @@
       "native_validation": "outstanding",
       "production_qualification": false
     }
-  ]
+  ],
+  "integrated_review": {
+    "version": "0.1",
+    "issue": 698,
+    "pr": 704,
+    "status": "draft_interaction_review",
+    "spec_path": "docs/design/reviews/698-integrated-review.md",
+    "prototype_path": "design/integrated-v0.1/prototype.html",
+    "requirement_families": [
+      "IR-01",
+      "IR-02",
+      "IR-03",
+      "IR-04",
+      "IR-05",
+      "IR-06"
+    ],
+    "evidence": "DOM fixture tests; annotated drawing inspected",
+    "native_validation": "outstanding",
+    "production_qualification": false,
+    "version_note": "Contained in this foundation revision; cite its exact Git commit when reviewing. Existing package heads remain pinned above."
+  }
 }
 

@@ -55,3 +55,11 @@ Start with the [cross-workflow consistency and gap review](reviews/698-cross-wor
 
 GitHub displays HTML source: download the file to run it locally. The registry uses commit-pinned links because the package PRs are independently reviewable and not yet merged. Their files are not assumed to exist on this foundation branch. The highest-priority next design step is one integrated document journey across acquisition, derived processing and representation editing, followed by native focus/Undo/accessibility validation. Existing engineering sequence and approval gates remain unchanged.
 
+
+
+## Integrated review
+
+The [integrated document review](reviews/698-integrated-review.md) connects acquisition → derived analysis → representation editing → source refresh in [one interactive fixture](../../design/integrated-v0.1/prototype.html). It uses a shared per-document history, retained source versions and explicit lineage. See the [walkthrough](../../design/integrated-v0.1/README.md) and [scenario board](../../design/integrated-v0.1/scenarios.png).
+
+This demonstrates the handoffs and recovery rules with fictional data, including an in-memory save/reopen simulation. It does not qualify native behavior or replace the detailed package contracts. The next handoff is a bounded native shell/input feasibility review; existing milestone sequencing remains unchanged.
+
