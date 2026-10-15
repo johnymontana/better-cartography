@@ -13,6 +13,16 @@ use carto_data::{Database, ImportSummary, sanitize_table_name};
 
 use crate::{DataVersion, LayerSummary, Session, SessionError};
 
+/// Import-time observations; ordinary layer inspection keeps LayerSummary's
+/// established shape and does not invent diagnostics for historical imports.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LayerImportSummary {
+    #[serde(flatten)]
+    pub layer: LayerSummary,
+    /// None for an importer which did not record these vector diagnostics.
+    pub import_diagnostics: Option<carto_data::ImportDiagnostics>,
+}
+
 /// Owned read basis for an import. The cloned source connection keeps its
 /// original private file lease; preparing can run without a Session/Engine lock.
 pub struct VectorImportSnapshot {
@@ -79,13 +89,15 @@ impl VectorImportSnapshot {
             // Import never rewrites data used by a pre-existing layer. Its History
             // command owns only the added layer; an unreferenced new table is safe
             // after Undo, whereas overwriting an old table was not reversible.
-            let imported = database.import_vector(&self.source, &table)?;
+            let mut imported = database.import_vector(&self.source, &table)?;
             let crs = imported
-                .crs
+                .resolved_source_crs
                 .as_deref()
                 .map(Crs::parse_auth_string)
-                .or_else(|| carto_data::vector_crs(&self.source))
                 .unwrap_or(Crs::WGS84);
+            imported
+                .diagnostics
+                .apply_document_crs(crs.to_auth_string(), imported.resolved_source_crs.is_none());
             let geometry_column = imported.geometry_column.clone().ok_or_else(|| {
                 SessionError::Other(format!("{} has no geometry column", self.source.display()))
             })?;
@@ -139,7 +151,26 @@ impl VectorImportSnapshot {
     }
 }
 
+impl PreparedVectorImport {
+    pub fn import_diagnostics(&self) -> &carto_data::ImportDiagnostics {
+        &self.imported.diagnostics
+    }
+}
+
 impl Session {
+    pub(crate) fn add_vector_diagnosed(
+        &mut self,
+        path: &Path,
+        name: Option<&str>,
+    ) -> Result<LayerImportSummary, SessionError> {
+        let prepared = self.snapshot_vector_import(path, name)?.prepare()?;
+        let diagnostics = prepared.import_diagnostics().clone();
+        let layer = self.commit_vector_import(prepared)?;
+        Ok(LayerImportSummary {
+            layer,
+            import_diagnostics: Some(diagnostics),
+        })
+    }
     /// Capture only metadata and an independent read connection; no import runs.
     pub fn snapshot_vector_import(
         &self,

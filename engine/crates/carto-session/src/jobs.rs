@@ -431,6 +431,12 @@ fn already(record: &JobRecord) -> SessionError {
 }
 
 impl<T> Started<T> {
+    pub fn map<U>(self, convert: impl FnOnce(T) -> U) -> Started<U> {
+        match self {
+            Self::New(value) => Started::New(convert(value)),
+            Self::Existing(record) => Started::Existing(record),
+        }
+    }
     /// The new value; `Err` naming the existing job when there is none.
     pub fn into_new(self) -> Result<T, SessionError> {
         match self {

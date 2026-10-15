@@ -18,7 +18,9 @@ pub(super) const ROWS: &[Capability] = &[
                 "Layer name; the file name by default.",
             ),
         ],
-        result: OBJECT_SUMMARY,
+        result: ValueType::Object {
+            doc: "The unchanged flat LayerSummary fields plus import_diagnostics: warnings, source/applied CRS with explicit omitted flags, and observed retained invalid/null/empty geometry counts. null means not recorded, not a clean-input claim. Dropped-source counts remain unknown. Keyed retry returns the original recorded diagnostics without rereading the source.",
+        },
         availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::FileRead],
@@ -34,6 +36,7 @@ pub(super) const ROWS: &[Capability] = &[
         ],
         bindings: Bindings {
             session: &[
+                "Session.import_file_diagnosed_job",
                 "Session.import_file",
                 "is_raster_file",
                 "Session.import_file_job",
@@ -58,7 +61,9 @@ pub(super) const ROWS: &[Capability] = &[
                 "Layer name; the file name by default.",
             ),
         ],
-        result: OBJECT_SUMMARY,
+        result: ValueType::Object {
+            doc: "The unchanged flat LayerSummary fields plus import_diagnostics: warnings, source/applied CRS with explicit omitted flags, and observed retained invalid/null/empty geometry counts. null means not recorded, not a clean-input claim. Dropped-source counts remain unknown. Keyed retry returns the original recorded diagnostics without rereading the source.",
+        },
         availability: Availability::Implemented,
         effect: Effect::ReversibleEdit,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::FileRead],
@@ -74,7 +79,11 @@ pub(super) const ROWS: &[Capability] = &[
             "path_arguments_refuse_remote_locations",
         ],
         bindings: Bindings {
-            session: &["Session.import_vector", "Session.import_vector_job"],
+            session: &[
+                "Session.import_vector_diagnosed_job",
+                "Session.import_vector",
+                "Session.import_vector_job",
+            ],
             ffi: &["Engine.import_vector"],
             cli: &["add"],
             native: &[],
@@ -532,7 +541,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Object {
-            doc: "The table written: {table, rows, geometry_column}.",
+            doc: "The table written: {table, rows, geometry_column, import_diagnostics, rollback_scope}. Diagnostics report observed retained invalid/null/empty geometry and missing source CRS; standalone import chooses no projection, so applied_crs is null. Dropped-source count is unknown.",
         },
         availability: Availability::Implemented,
         effect: Effect::FileOverwrite,
@@ -557,10 +566,10 @@ pub(super) const ROWS: &[Capability] = &[
     },
     Capability {
         id: "data.database.query",
-        version: 1,
+        version: 2,
         domain: Domain::Data,
         kind: Kind::Inspect,
-        summary: "CLI tooling: run one guarded SELECT against a standalone DuckDB database and return JSON rows.",
+        summary: "Run one guarded SELECT against a standalone DuckDB database and return a bounded whole-row prefix with explicit truncation metadata. At most 1000 rows, 256 KiB encoded rows, 32 KiB/row, 8 KiB/scalar or key, 16K cells, 64 columns and depth 16; narrow the query or paginate explicitly for more. A truncated reply is not the complete result.",
         arguments: &[
             arg("database", ValueType::Path, Unit::None, "The DuckDB file."),
             arg(
@@ -571,7 +580,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Object {
-            doc: "One JSON object per row.",
+            doc: "{rows:[objects], returned_rows, truncated, truncation_reason, limits, result_bytes}. result_bytes is the UTF-8 JSON size of the retained rows array including brackets/commas, excluding the envelope/metadata. No total row count is claimed. Integers outside exact i64/u64 JSON representation omit the row with integer_precision; cast them to VARCHAR for exact text. The SQL table allow-list is limited to 4096 bounded names; a metadata failure is not truncation. Whole rows are omitted at the first bound, never clipped cells; operational/encoding failures are failures.",
         },
         availability: Availability::Implemented,
         effect: Effect::Inspect,

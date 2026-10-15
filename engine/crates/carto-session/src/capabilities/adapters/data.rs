@@ -22,6 +22,9 @@ use crate::{
     prepare_raster_import, raster_info,
 };
 
+#[cfg(test)]
+mod diagnostic_tests;
+
 /// What `table.page.query` returns without a `limit`.
 const DEFAULT_PAGE_ROWS: u32 = 20;
 
@@ -48,6 +51,26 @@ pub(super) fn imported(
     }
 }
 
+fn imported_diagnosed(
+    session: &Session,
+    started: Started<crate::LayerImportSummary>,
+) -> Result<Reply, SessionError> {
+    match started {
+        Started::New(imported) => {
+            let warnings = imported
+                .import_diagnostics
+                .as_ref()
+                .map_or(0, |diagnostics| diagnostics.warnings.len());
+            let summary = format!(
+                "Added “{}”; {} import warning(s)",
+                imported.layer.name, warnings
+            );
+            Ok(Reply::value(result_json(&imported)?, summary))
+        }
+        Started::Existing(record) => Ok(Reply::Outcome(existing(session, &record))),
+    }
+}
+
 /// The outcome of a retried import key: `success` with the recorded
 /// layer id when the job completed, else `failed` naming its state.
 pub(super) fn existing(s: &Session, record: &JobRecord) -> Outcome {
@@ -59,6 +82,7 @@ pub(super) fn existing(s: &Session, record: &JobRecord) -> Outcome {
                 "layer_id": layer_id,
                 "job_id": record.id.as_str(),
                 "existing": true,
+                "import_diagnostics": record.result.as_ref().and_then(|result| result.get("import_diagnostics")),
             }),
             summary: format!(
                 "Job {} already completed; nothing was imported again",
@@ -109,15 +133,17 @@ fn objection(found: Option<String>) -> Value {
 fn file_import(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let path = args.local_path("path")?;
     let name = args.opt_str("name")?;
-    let started = s.import_file_job(Path::new(&path), name.as_deref(), job_request(args))?;
-    imported(s, started)
+    let started =
+        s.import_file_diagnosed_job(Path::new(&path), name.as_deref(), job_request(args))?;
+    imported_diagnosed(s, started)
 }
 
 fn vector_import(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let path = args.local_path("path")?;
     let name = args.opt_str("name")?;
-    let started = s.import_vector_job(Path::new(&path), name.as_deref(), job_request(args))?;
-    imported(s, started)
+    let started =
+        s.import_vector_diagnosed_job(Path::new(&path), name.as_deref(), job_request(args))?;
+    imported_diagnosed(s, started)
 }
 
 /// `data.raster.import` and `data.raster_url.import`: the metadata is read
@@ -306,7 +332,7 @@ fn database_import(s: &mut Session, args: &mut Arguments) -> Result<Reply, Sessi
     match imported {
         Started::Existing(record) => Ok(Reply::Outcome(existing(s, &record))),
         Started::New(imported) => {
-            let result = json!({"table":imported.table,"rows":imported.rows,"geometry_column":imported.geometry_column,"rollback_scope":"document-only"});
+            let result = json!({"table":imported.table,"rows":imported.rows,"geometry_column":imported.geometry_column,"import_diagnostics":imported.diagnostics,"rollback_scope":"document-only"});
             let summary = format!(
                 "Imported {} row(s) into {}; document Undo does not undo this file",
                 imported.rows, imported.table
@@ -322,12 +348,15 @@ fn database_query(_: &mut Session, args: &mut Arguments) -> Result<Reply, Sessio
     let database = args.local_path("database")?;
     let query = args.str("query")?;
     let lines = crate::query_database(Path::new(&database), &query)?;
-    let rows = lines
-        .iter()
-        .map(|line| serde_json::from_str(line))
-        .collect::<Result<Vec<Value>, _>>()?;
-    let summary = format!("{} row(s)", rows.len());
-    Ok(Reply::value(Value::Array(rows), summary))
+    let summary = if lines.truncated {
+        format!(
+            "{} row(s) returned; result truncated, inspect truncation_reason",
+            lines.returned_rows
+        )
+    } else {
+        format!("{} row(s)", lines.returned_rows)
+    };
+    Ok(Reply::value(result_json(&lines)?, summary))
 }
 
 /// `carto table`'s `--sort`: `COL`, `COL:desc` or `COL:asc`.
@@ -568,7 +597,8 @@ pub(super) mod tests {
             .into_iter()
             .find(|j| {
                 j.operation_id.as_deref() == Some(operation)
-                    && j.result == Some(json!({"layer_id": layer}))
+                    && j.result.as_ref().and_then(|result| result.get("layer_id"))
+                        == Some(&json!(layer))
             })
             .unwrap_or_else(|| panic!("no {operation} job of {layer}"));
         assert_eq!(job.state, JobState::Completed);
@@ -592,8 +622,12 @@ pub(super) mod tests {
         let mut s = Session::new("Invoke");
         let (revision, result) = success(keyed(&mut s, operation, args.clone(), "k1"));
         assert_eq!(revision, 1, "{operation}: one commit");
+        let mut compared = result.clone();
+        if let Some(object) = compared.as_object_mut() {
+            object.remove("import_diagnostics");
+        }
         assert_eq!(
-            without_id(result.clone()),
+            without_id(compared),
             without_id(result_json(&expected).unwrap()),
             "{operation}: the layer differs"
         );
@@ -1303,10 +1337,12 @@ pub(super) mod tests {
         assert!(!database.exists(), "nothing before approval");
         let (revision, result) = success(call(&mut s, "data.database.import", args));
         assert_eq!(revision, 0, "a file, not the document");
-        assert_eq!(
-            result,
-            json!({"table": "places", "rows": 3, "geometry_column": "geom", "rollback_scope":"document-only"})
-        );
+        assert_eq!(result["table"], "places");
+        assert_eq!(result["rows"], 3);
+        assert_eq!(result["geometry_column"], "geom");
+        assert_eq!(result["rollback_scope"], "document-only");
+        assert_eq!(result["import_diagnostics"]["geometry"]["retained_rows"], 3);
+        assert_eq!(result["import_diagnostics"]["applied_crs"], Value::Null);
         let query = "SELECT key, name FROM places ORDER BY key";
         let direct: Vec<Value> = {
             let db = carto_data::Database::open(&database).unwrap();
@@ -1321,7 +1357,7 @@ pub(super) mod tests {
             &mut s,
             "data.database.query",
             json!({"database": database, "query": query}),
-            Value::Array(direct),
+            result_json(&crate::query_database(&database, query).unwrap()).unwrap(),
         );
         for (sql, words) in [
             (
@@ -1352,7 +1388,8 @@ pub(super) mod tests {
             "data.database.query",
             json!({"database": database, "query": "SELECT count(*) AS n FROM places"}),
         ));
-        assert_eq!(rows, json!([{"n": 3}]), "the table is intact");
+        assert_eq!(rows["rows"], json!([{"n": 3}]), "the table is intact");
+        assert_eq!(rows["truncated"], false);
         let missing = dir.path().join("missing.duckdb");
         let outcome = call(
             &mut s,

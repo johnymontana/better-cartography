@@ -15,7 +15,11 @@ use crate::style_query::{
 };
 use crate::{DataError, check_user_identifier, quote_ident, quote_literal};
 
+mod bounded_query;
 mod export_rows;
+pub use bounded_query::{
+    BoundedQueryResult, DATABASE_QUERY_LIMITS, QueryResultLimits, QueryTruncation,
+};
 mod read_snapshot;
 pub use read_snapshot::{DatabaseReadCapture, DatabaseReadSnapshot};
 
@@ -189,6 +193,10 @@ pub struct ImportSummary {
     pub extent: Option<Bbox>,
     /// First feature's geometry type, e.g. `POLYGON`, `MULTIPOLYGON`.
     pub geometry_type: Option<String>,
+    /// Source CRS resolved from the geometry type or source driver, before any
+    /// document fallback. Kept separate from bounded diagnostic presentation.
+    pub resolved_source_crs: Option<String>,
+    pub diagnostics: crate::ImportDiagnostics,
 }
 
 impl Database {
@@ -435,6 +443,45 @@ impl Database {
             }
             None => (None, None),
         };
+        let resolved_source_crs = crs
+            .clone()
+            .or_else(|| crate::vector_crs(path).map(|crs| crs.to_auth_string()));
+        let mut diagnostics = crate::ImportDiagnostics::default();
+        diagnostics.record_source_crs(resolved_source_crs.as_deref());
+        if let Some(geometry) = &geometry_column {
+            let g = quote_ident(geometry);
+            let (nulls, empty, invalid): (u64, u64, u64) = self.run(|conn| {
+                conn.query_row(&format!("SELECT count(*) FILTER (WHERE {g} IS NULL), count(*) FILTER (WHERE {g} IS NOT NULL AND ST_IsEmpty({g})), count(*) FILTER (WHERE {g} IS NOT NULL AND NOT ST_IsValid({g})) FROM {t}"), [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            })?;
+            diagnostics.geometry = Some(crate::ImportedGeometryFacts {
+                retained_rows: u64::try_from(rows)
+                    .map_err(|error| DataError::Other(error.to_string()))?,
+                invalid_geometries: invalid,
+                null_geometries: nulls,
+                empty_geometries: empty,
+                dropped_source_features: None,
+            });
+            if resolved_source_crs.is_none() {
+                diagnostics
+                    .warnings
+                    .push(crate::ImportWarning::MissingSourceCrs);
+            }
+            if invalid > 0 {
+                diagnostics
+                    .warnings
+                    .push(crate::ImportWarning::InvalidGeometriesRetained { count: invalid });
+            }
+            if nulls > 0 {
+                diagnostics
+                    .warnings
+                    .push(crate::ImportWarning::NullGeometriesRetained { count: nulls });
+            }
+            if empty > 0 {
+                diagnostics
+                    .warnings
+                    .push(crate::ImportWarning::EmptyGeometriesRetained { count: empty });
+            }
+        }
         Ok(ImportSummary {
             table: table.to_string(),
             rows,
@@ -442,6 +489,8 @@ impl Database {
             crs,
             extent,
             geometry_type,
+            resolved_source_crs,
+            diagnostics,
         })
     }
 
