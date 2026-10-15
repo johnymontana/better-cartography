@@ -1,3 +1,48 @@
+# Source fidelity follow-up — unrun
+
+A later source review found that the successful development tuple below checked
+only Rust's numeric carrier, while actual tool results also pass through Swift's
+`JSONValue` decoder. Its Int64-first decoding falls back to Double above Int64.max
+and turns native negative zero into integer zero. The earlier passing native
+`numeric_admission_preserves_normal_values_and_equivalent_decimal_encodings`
+fixture admitted `u64::MAX` and `-0.0`; that historical pass remains recorded for
+its exact source and does not establish faithful model-visible numbers.
+
+The source correction now conservatively stops the whole-row prefix with
+`numeric_precision` for unsigned integer tokens above 9,223,372,036,854,775,807
+and for negative zero. The existing borrowed scalar byte limit runs first.
+Negative-zero identity is recognized from the borrowed lexeme, without floating
+conversion; the checked Rust Number's unsigned variant supplies the integer
+boundary. Positive zero and Int64.max remain allowed. The exact decimal-identity
+comparison, continued malformed/string/duplicate-key validation, bound precedence,
+whole-row omission and VARCHAR remedy remain in place. The shared Swift carrier,
+JSON protocol and internal unrestricted query API are unchanged.
+
+New unexecuted drafts cover raw lexemes at the integer/zero boundaries and nested
+containers; retained prefixes; scalar/row bound precedence; malformed and duplicate
+JSON after numeric refusal; actual DuckDB `to_json(q)` carriers and bounded replies;
+and the Session invoke envelope. Native probes print and check the actual received
+carrier before checking admission, so upstream normalization is observed rather
+than inferred from SQL text. The existing positive-underflow normalization control
+is retained unchanged.
+
+`BoundedQueryNumericCarrierTests` exports a standalone database using the actual
+native Engine fixture, then runs real SQL through Engine/ManifestTool and checks
+the decoded and fenced Swift result. It uses neither a checked-in binary database,
+a CLI from an environment-controlled path nor a scripted outcome. It checks
+Int64.max, larger unsigned values, positive/negative zero, nested results, exact
+VARCHAR text, no formatter clipping, and unchanged database/document/history/job
+state. The real import's completed unkeyed job records form the preserved baseline,
+including their exact IDs, states, results and diagnostics; the fixture does not
+assume an empty registry or discard its jobs. These drafts have not been compiled
+or executed. Canonical generation, focused/native/Swift checks and fresh full validation are still required for the
+corrected source; earlier receipts are retained without relabeling.
+
+Independent source review cleared the correction, native/Session drafts and actual
+Swift boundary fixture after preserving its existing completed native import-job
+baseline. Direct rustfmt and diff checks passed. No compilation, generator,
+runtime test, app/model or GUI execution was performed for this correction.
+
 # Development validation — 2026-10-15
 
 The [development receipt](605-development-check01.json) supersedes the historical
@@ -65,11 +110,12 @@ a bound and all later rows are omitted, with `truncated: true` and a reason.
 No cell is clipped and no total row count is invented. A received numeric lexeme whose
 exact decimal value cannot survive JSON value conversion and reserialization
 stops the prefix with `numeric_precision`. This includes lost fractional
-DECIMAL digits, large BIGNUM values and nonzero exponent overflow/underflow.
-Equivalent exponent/trailing-zero encodings retain their value; normal
-integer/DOUBLE results are admitted when their serialized decimal value is
-unchanged. SQL `CAST(... AS VARCHAR)` preserves an unrepresentable number's
-exact text. Malformed/duplicate-key JSON and observed operational errors fail
+DECIMAL digits, large BIGNUM values, unsigned integer tokens above Int64.max,
+negative zero and nonzero exponent overflow/underflow. Equivalent
+exponent/trailing-zero encodings retain their value; positive zero, Int64.max
+and ordinary integer/DOUBLE results are admitted when their serialized decimal
+value is unchanged and the existing Swift carrier can preserve that value.
+SQL `CAST(... AS VARCHAR)` preserves an unrepresentable number's exact text. Malformed/duplicate-key JSON and observed operational errors fail
 the query rather than becoming truncated success. Truncation stops fetch; it
 does not certify that unseen later rows would execute without error.
 
@@ -100,9 +146,11 @@ The row inspection borrows syntactically validated `RawValue` carriers before
 any SAX/DOM numeric conversion. Numeric admission checks the scalar byte cap,
 then compares the original decimal identity with a checked candidate's actual
 serialized decimal identity. Sign, significant coefficient digits and decimal
-exponent are compared exactly; coefficient slices remain borrowed, exponent
-arithmetic is checked, and signed zero retains its sign. Candidate conversion
-overflow and underflow are precision omissions rather than malformed JSON.
+exponent are compared exactly; coefficient slices remain borrowed and exponent
+arithmetic is checked. Negative zero and integer tokens above Int64.max refuse
+before the existing Swift carrier can change their sign or integer precision.
+Candidate conversion overflow and underflow are precision omissions rather than
+malformed JSON.
 Shape/string/key validation continues after numeric precision loss, so invalid
 syntax, invalid strings and duplicate keys still fail. SAX inspection checks
 columns, nested keys/values, depth and actual JSON encoding sizes before DOM

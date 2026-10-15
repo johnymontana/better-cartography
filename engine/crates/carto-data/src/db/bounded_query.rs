@@ -300,15 +300,29 @@ impl<'a> DecimalIdentity<'a> {
 }
 
 /// A checked candidate conversion is admitted only if its serialized decimal
-/// value exactly equals the borrowed source lexeme. Overflow/underflow and
-/// decimal rounding are precision omissions, not malformed-JSON failures.
+/// value exactly equals the borrowed source lexeme and the existing Swift JSON
+/// carrier can preserve it. That carrier decodes Int64 before Double: unsigned
+/// integers above Int64::MAX and negative zero therefore refuse conservatively.
+/// Overflow/underflow and decimal rounding are precision omissions, not
+/// malformed-JSON failures. The caller checks the borrowed scalar byte cap first.
 fn numeric_roundtrip_is_exact(text: &str) -> bool {
     let Some(original) = DecimalIdentity::of(text) else {
         return false;
     };
+    if original.negative && original.significant.is_empty() {
+        // Swift's Int64-first decoder turns native -0.0 into integer 0.
+        return false;
+    }
     let Ok(candidate) = serde_json::from_str::<Number>(text) else {
         return false;
     };
+    if candidate
+        .as_u64()
+        .is_some_and(|value| value > i64::MAX as u64)
+    {
+        // A Rust u64 is exact here, but Swift would fall back to Double.
+        return false;
+    }
     let encoded = candidate.to_string();
     let Some(returned) = DecimalIdentity::of(&encoded) else {
         return false;

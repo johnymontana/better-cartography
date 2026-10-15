@@ -207,22 +207,26 @@ fn actual_decimal_bignum_and_exponent_carriers_omit_unrepresentable_whole_rows()
 fn numeric_admission_preserves_normal_values_and_equivalent_decimal_encodings() {
     let database = Database::open_in_memory().unwrap();
     let ordinary = database.query_json_bounded(
-        "SELECT 7 AS integer_value, 18446744073709551615::UBIGINT AS unsigned_value, CAST('1.50000000000000000000' AS DECIMAL(38,20)) AS decimal_value, 0.1::DOUBLE AS double_value, 1e300::DOUBLE AS large_value, 1e-300::DOUBLE AS small_value, '-0.0'::DOUBLE AS negative_zero"
+        "SELECT 7 AS integer_value, 9223372036854775807::UBIGINT AS unsigned_value, CAST('1.50000000000000000000' AS DECIMAL(38,20)) AS decimal_value, 0.1::DOUBLE AS double_value, 1e300::DOUBLE AS large_value, 1e-300::DOUBLE AS small_value, '0.0'::DOUBLE AS positive_zero"
     ).unwrap();
     assert!(!ordinary.truncated);
     let row = &ordinary.rows[0];
     assert_eq!(row["integer_value"], 7);
-    assert_eq!(row["unsigned_value"], u64::MAX);
+    assert_eq!(row["unsigned_value"], i64::MAX as u64);
     assert_eq!(row["decimal_value"], 1.5);
     assert_eq!(row["double_value"], 0.1);
     assert_eq!(row["large_value"], 1e300);
     assert_eq!(row["small_value"], 1e-300);
-    assert!(row["negative_zero"].as_f64().unwrap().is_sign_negative());
+    assert_eq!(
+        row["positive_zero"].as_f64().unwrap().to_bits(),
+        0.0_f64.to_bits()
+    );
     for text in [
         "0",
-        "-0",
-        "-0.0",
+        "0.0",
         "0.000e+3",
+        "9223372036854775807",
+        "-9223372036854775808",
         "1.5000",
         "15e-1",
         "1E+003",
@@ -238,6 +242,11 @@ fn numeric_admission_preserves_normal_values_and_equivalent_decimal_encodings() 
         assert!(!result.truncated);
     }
     for text in [
+        "9223372036854775808",
+        "18446744073709551615",
+        "-0",
+        "-0.0",
+        "-0.000e+3",
         "1.00000000000000000001",
         "1e400",
         "-1e400",
@@ -269,6 +278,193 @@ fn numeric_admission_preserves_normal_values_and_equivalent_decimal_encodings() 
         .unwrap()
     );
     assert_eq!(result.truncation_reason, Some(QueryTruncation::ValueBytes));
+}
+
+#[test]
+fn borrowed_numeric_carrier_boundaries_refuse_whole_rows_at_any_depth() {
+    for (text, admitted) in [
+        ("9223372036854775807", true),
+        ("9223372036854775808", false),
+        ("18446744073709551615", false),
+        ("-0", false),
+        ("-0.0", false),
+        ("-0.000e+3", false),
+        ("0", true),
+        ("0.0", true),
+        ("0.000e+3", true),
+    ] {
+        for row in [
+            format!(r#"{{"n":{text}}}"#),
+            format!(r#"{{"outer":[{{"n":{text},"after":"whole"}}]}}"#),
+        ] {
+            let mut result = BoundedQueryResult::empty();
+            let mut cells = 0;
+            assert!(admit_row(r#"{"prefix":7}"#, &mut cells, &mut result).unwrap());
+            let prefix_bytes = result.result_bytes;
+            assert_eq!(
+                admit_row(&row, &mut cells, &mut result).unwrap(),
+                admitted,
+                "{row}"
+            );
+            assert_eq!(result.truncated, !admitted, "{row}");
+            if admitted {
+                assert_eq!(result.returned_rows, 2);
+                assert_eq!(result.rows[1], serde_json::from_str::<Value>(&row).unwrap());
+                assert_eq!(result.truncation_reason, None);
+            } else {
+                assert_eq!(result.rows, [json!({"prefix":7})]);
+                assert_eq!(result.returned_rows, 1);
+                assert_eq!(result.result_bytes, prefix_bytes);
+                assert_eq!(
+                    result.truncation_reason,
+                    Some(QueryTruncation::NumericPrecision)
+                );
+            }
+        }
+    }
+    for (row, reason) in [
+        (
+            format!(
+                r#"{{"n":-0.{}}}"#,
+                "0".repeat(DATABASE_QUERY_LIMITS.value_bytes)
+            ),
+            QueryTruncation::ValueBytes,
+        ),
+        (
+            format!(
+                r#"{{"n":-0.0,"later":"{}"}}"#,
+                "x".repeat(DATABASE_QUERY_LIMITS.value_bytes)
+            ),
+            QueryTruncation::ValueBytes,
+        ),
+        (
+            format!(
+                r#"{{"n":18446744073709551615,"later":"{}"}}"#,
+                "x".repeat(DATABASE_QUERY_LIMITS.row_bytes)
+            ),
+            QueryTruncation::RowBytes,
+        ),
+    ] {
+        let mut result = BoundedQueryResult::empty();
+        assert!(!admit_row(&row, &mut 0, &mut result).unwrap());
+        assert_eq!(result.truncation_reason, Some(reason));
+        assert!(result.rows.is_empty());
+    }
+}
+
+#[test]
+fn actual_native_integer_and_zero_carriers_respect_the_swift_numeric_boundary() {
+    let database = Database::open_in_memory().unwrap();
+    for (expression, admitted) in [
+        ("9223372036854775807::UBIGINT", true),
+        ("9223372036854775808::UBIGINT", false),
+        ("18446744073709551615::UBIGINT", false),
+        ("CAST('-0.0' AS DOUBLE)", false),
+        ("CAST('0.0' AS DOUBLE)", true),
+    ] {
+        for nested in [false, true] {
+            let query = if nested {
+                format!("SELECT {{'values':[{{'n':{expression}}}]}} AS nested")
+            } else {
+                format!("SELECT {expression} AS n")
+            };
+            // Observe the actual native to_json carrier separately. In
+            // particular, do not infer negative-zero behavior from SQL text:
+            // upstream normalization belongs to DuckDB, before admission.
+            let native: String = database
+                .conn()
+                .query_row(
+                    &format!("SELECT CAST(to_json(q) AS VARCHAR) FROM ({query}) q"),
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            eprintln!("native numeric boundary query={query:?} carrier={native}");
+            let observed: Value = serde_json::from_str(&native).unwrap();
+            let number = if nested {
+                &observed["nested"]["values"][0]["n"]
+            } else {
+                &observed["n"]
+            };
+            if expression.ends_with("::UBIGINT") {
+                let expected = expression
+                    .trim_end_matches("::UBIGINT")
+                    .parse::<u64>()
+                    .unwrap();
+                assert_eq!(number.as_u64(), Some(expected), "{native}");
+            } else {
+                let expected = if admitted { 0.0_f64 } else { -0.0_f64 };
+                assert_eq!(
+                    number.as_f64().unwrap().to_bits(),
+                    expected.to_bits(),
+                    "{native}"
+                );
+            }
+            let result = database.query_json_bounded(&query).unwrap();
+            assert_eq!(result.truncated, !admitted, "{native}");
+            if admitted {
+                assert_eq!(result.rows, [observed]);
+                assert_eq!(result.returned_rows, 1);
+                assert_eq!(result.truncation_reason, None);
+            } else {
+                assert!(result.rows.is_empty());
+                assert_eq!(result.returned_rows, 0);
+                assert_eq!(result.result_bytes, 2);
+                assert_eq!(
+                    result.truncation_reason,
+                    Some(QueryTruncation::NumericPrecision)
+                );
+            }
+        }
+    }
+    let prefix = database.query_json_bounded(
+        "SELECT i, CASE WHEN i = 0 THEN 9223372036854775807::UBIGINT WHEN i = 1 THEN 9223372036854775808::UBIGINT ELSE 0::UBIGINT END AS n FROM range(3) q(i) ORDER BY i"
+    ).unwrap();
+    assert_eq!(prefix.rows, [json!({"i":0,"n":i64::MAX})]);
+    assert_eq!(prefix.returned_rows, 1);
+    assert!(prefix.truncated);
+    assert_eq!(
+        prefix.truncation_reason,
+        Some(QueryTruncation::NumericPrecision)
+    );
+    assert_eq!(
+        prefix.result_bytes,
+        serde_json::to_vec(&prefix.rows).unwrap().len()
+    );
+    let zero_prefix_query = "SELECT i, CASE WHEN i = 0 THEN 1.5::DOUBLE WHEN i = 1 THEN CAST('-0.0' AS DOUBLE) ELSE CAST('0.0' AS DOUBLE) END AS n FROM range(3) q(i) ORDER BY i";
+    let native_zero: String = database
+        .conn()
+        .query_row(
+            &format!("SELECT CAST(to_json(q) AS VARCHAR) FROM ({zero_prefix_query}) q WHERE i = 1"),
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    eprintln!("native numeric prefix query={zero_prefix_query:?} carrier={native_zero}");
+    let observed_zero: Value = serde_json::from_str(&native_zero).unwrap();
+    assert_eq!(
+        observed_zero["n"].as_f64().unwrap().to_bits(),
+        (-0.0_f64).to_bits()
+    );
+    let zero_prefix = database.query_json_bounded(zero_prefix_query).unwrap();
+    assert_eq!(zero_prefix.rows, [json!({"i":0,"n":1.5})]);
+    assert_eq!(zero_prefix.returned_rows, 1);
+    assert!(zero_prefix.truncated);
+    assert_eq!(
+        zero_prefix.truncation_reason,
+        Some(QueryTruncation::NumericPrecision)
+    );
+    assert_eq!(
+        zero_prefix.result_bytes,
+        serde_json::to_vec(&zero_prefix.rows).unwrap().len()
+    );
+    let text = database
+        .query_json_bounded(
+            "SELECT CAST(18446744073709551615::UBIGINT AS VARCHAR) AS unsigned_text",
+        )
+        .unwrap();
+    assert!(!text.truncated);
+    assert_eq!(text.rows, [json!({"unsigned_text":"18446744073709551615"})]);
 }
 
 #[test]
@@ -325,6 +521,9 @@ fn malformed_or_duplicate_native_json_is_failure_not_successful_omission() {
         r#"{"n":1}garbage"#,
         r#"{"n":1e400,"bad":}"#,
         r#"{"n":1e400,"n":2}"#,
+        r#"{"n":18446744073709551615,"n":2}"#,
+        r#"{"n":-0.0,"n":2}"#,
+        r#"{"n":-0.0,"bad":"\ud800"}"#,
         r#"{"n":1.00000000000000000001,"bad":"\ud800"}"#,
         r#"{"n":1e}"#,
         r#"{"n":1.}"#,
@@ -340,7 +539,7 @@ fn malformed_or_duplicate_native_json_is_failure_not_successful_omission() {
     let mut quoted = BoundedQueryResult::empty();
     assert!(
         admit_row(
-            r#"{"quoted":"\\\"18446744073709551616","n":7}"#,
+            r#"{"quoted":"\\\"18446744073709551616","negative_zero_text":"-0.0","n":7}"#,
             &mut 0,
             &mut quoted
         )

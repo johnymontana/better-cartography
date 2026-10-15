@@ -235,3 +235,48 @@ fn external_query_invoke_returns_the_bounded_v2_envelope_without_a_project_edit(
         2
     );
 }
+
+#[test]
+fn external_query_invoke_omits_numbers_the_swift_carrier_would_change() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("query.duckdb");
+    drop(carto_data::Database::open(&path).unwrap());
+    let mut session = Session::new("Faithful numeric inspection");
+    let before = session.project_json().unwrap();
+    for (expression, admitted) in [
+        ("9223372036854775807::UBIGINT", true),
+        ("9223372036854775808::UBIGINT", false),
+        ("18446744073709551615::UBIGINT", false),
+        ("CAST('-0.0' AS DOUBLE)", false),
+        ("CAST('0.0' AS DOUBLE)", true),
+    ] {
+        let queried = result(
+            &mut session,
+            "data.database.query",
+            json!({"database":path,"query":format!("SELECT {{'values':[{{'n':{expression}}}]}} AS nested")}),
+            None,
+        );
+        assert_eq!(queried["truncated"], !admitted);
+        assert_eq!(queried["returned_rows"], usize::from(admitted));
+        assert_eq!(
+            queried["rows"].as_array().unwrap().len(),
+            usize::from(admitted)
+        );
+        if admitted {
+            assert!(queried["truncation_reason"].is_null());
+            let number = &queried["rows"][0]["nested"]["values"][0]["n"];
+            if expression.ends_with("::UBIGINT") {
+                assert_eq!(number.as_u64(), Some(i64::MAX as u64));
+            } else {
+                assert_eq!(number.as_f64().unwrap().to_bits(), 0.0_f64.to_bits());
+            }
+        } else {
+            assert_eq!(queried["truncation_reason"], "numeric_precision");
+            assert_eq!(queried["result_bytes"], 2);
+        }
+        assert_eq!(session.project_json().unwrap(), before);
+        assert_eq!(session.revision(), 0);
+        assert!(session.jobs().list().is_empty());
+        assert!(session.take_change_events().is_empty());
+    }
+}
