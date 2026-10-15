@@ -36,6 +36,17 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         let jobs: [JobRecord]
         let pendingJobIDs: [String]
         let reconcilingJobIDs: Set<String>
+        let recovery: String?
+    }
+
+    /// Equality includes the actual returned data, not only a successful call or a
+    /// model call ID. Volatile inspections may legitimately return different facts
+    /// without a project revision change.
+    private struct InspectionFingerprint: Hashable {
+        let operationID: String
+        let arguments: JSONValue
+        let revision: UInt64
+        let result: JSONValue
     }
 
     private struct State {
@@ -62,6 +73,9 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         var finalizedJobs: [String: JobEvent] = [:]
         var reconcilingJobIDs = Set<String>()
         var visualCritiques = 0
+        var inspections: [InspectionFingerprint: Int] = [:]
+        var pendingRecovery: String?
+        var inspectionRecoveryUsed = false
     }
 
     init(host: any AgentRunBinding, scope: AgentCapabilityScope, documentID: String, runID: UUID, limits: AgentRunLimits,
@@ -96,7 +110,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
                      activeSeconds: value.activeSeconds + Self.elapsed(value.computingSince),
                      jobs: value.latestJobs.values.map(\.job).sorted { $0.id < $1.id },
                      pendingJobIDs: value.jobCalls.keys.filter { value.latestJobs[$0]?.job.state.isTerminal != true }.sorted(),
-                     reconcilingJobIDs: value.reconcilingJobIDs)
+                     reconcilingJobIDs: value.reconcilingJobIDs, recovery: value.pendingRecovery)
         }
     }
 
@@ -155,6 +169,17 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
     }
 
     func clearPending() { state.withLock { $0.pending = nil } }
+
+    /// At most one automatic no-progress recovery per run. This neither resets
+    /// budgets nor revives an invocation, authority, approval or completed effect.
+    func takeInspectionRecovery() -> String? {
+        state.withLock { value in
+            defer { value.pendingRecovery = nil }
+            guard let recovery = value.pendingRecovery else { return nil }
+            value.inspectionRecoveryUsed = true
+            return recovery
+        }
+    }
 
     func resolveStoredApproval(engineID: String, resolution: ApprovalState, reason: String? = nil) throws {
         guard let localID = state.withLock({ $0.approvalRecords[engineID] }) else { return }
@@ -325,6 +350,17 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         if case .failed = outcome, row?.kind != "inspect", let expectedRevision {
             revisionAdvancedOnFailure = host.currentRevision() != expectedRevision
         } else { revisionAdvancedOnFailure = false }
+        let repeatedInspection = state.withLock { value -> Bool in
+            if row?.kind == "inspect", case .success(let revision, let result, _) = outcome {
+                let fingerprint = InspectionFingerprint(operationID: operationID, arguments: args, revision: revision, result: result)
+                value.inspections[fingerprint, default: 0] += 1
+                if value.inspections[fingerprint, default: 0] >= 3 {
+                    if value.inspectionRecoveryUsed { return true }
+                    value.pendingRecovery = "The same \(operationID) inspection returned identical facts three times at revision \(revision). Use those facts to continue the remaining goal, inspect a different needed fact, switch to the required tool, ask an actual missing-input question, or finish blocked. Do not repeat completed effects."
+                }
+            }
+            return false
+        }
         state.withLock { value in
             if case .jobStarted(let id, _) = outcome {
                 value.jobCalls[id] = completion
@@ -390,6 +426,9 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
             }.sorted { $0.sequence < $1.sequence }
         }
         for event in cached { recordJob(event) }
+        if repeatedInspection {
+            stop(reason: "Repeated identical inspections made no progress after the bounded recovery. Verified partial outcomes are retained.", kind: .budget)
+        }
     }
 
     private func isExternal(_ row: CapabilityRow?, operationID: String, argumentsJSON: String) -> Bool {
