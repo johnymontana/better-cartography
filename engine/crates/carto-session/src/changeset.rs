@@ -3384,7 +3384,7 @@ mod tests {
                         "agent.changeset.begin",
                         serde_json::to_value(spec("overlap", "Label edits", steps)).unwrap(),
                     ));
-                    let Outcome::ValidationError { problems } = outcome else {
+                    let Outcome::ValidationError { errors: problems } = outcome else {
                         panic!(
                             "accepted overlapping {operation}, bulk_first={bulk_first}, seeded={seeded}"
                         );
