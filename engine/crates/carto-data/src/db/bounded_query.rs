@@ -4,7 +4,7 @@ use super::*;
 use duckdb::arrow::array::{Array, StringArray};
 use serde::Serialize;
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
-use serde_json::Value;
+use serde_json::{Number, Value, value::RawValue};
 use std::{collections::BTreeSet, fmt, io};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -44,8 +44,8 @@ pub enum QueryTruncation {
     Cells,
     Columns,
     Depth,
-    /// The existing JSON result transport cannot preserve this integer exactly.
-    IntegerPrecision,
+    /// The existing JSON value transport would change this numeric value.
+    NumericPrecision,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -104,6 +104,7 @@ fn encoded_bytes(value: &impl Serialize) -> Result<usize, DataError> {
 struct Inspection {
     cells: usize,
     reason: Option<QueryTruncation>,
+    numeric_precision_lost: bool,
 }
 impl Inspection {
     fn check<E: de::Error>(&mut self, condition: bool, reason: QueryTruncation) -> Result<(), E> {
@@ -136,12 +137,38 @@ struct Shape<'a> {
 impl<'de> DeserializeSeed<'de> for Shape<'_> {
     type Value = ();
     fn deserialize<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        // Borrow a syntactically validated value before any numeric conversion.
+        // RawValue's number scanner accepts valid numbers of arbitrary magnitude;
+        // it cannot turn a huge valid BIGNUM into a JSON range/decoding failure.
+        let raw: &'de RawValue = serde::Deserialize::deserialize(deserializer)?;
+        let text = raw.get();
+        if self.depth == 0 && !text.starts_with('{') {
+            return Err(de::Error::custom("query row is not an object"));
+        }
         self.inspection.cell()?;
         self.inspection.check(
             self.depth <= DATABASE_QUERY_LIMITS.depth,
             QueryTruncation::Depth,
         )?;
-        deserializer.deserialize_any(self)
+        if matches!(text.as_bytes()[0], b'-' | b'0'..=b'9') {
+            self.inspection.check(
+                text.len() <= DATABASE_QUERY_LIMITS.value_bytes,
+                QueryTruncation::ValueBytes,
+            )?;
+            if !numeric_roundtrip_is_exact(text) {
+                // Continue shape/string/key validation: a later malformed value
+                // or duplicate key must fail rather than look like truncation.
+                self.inspection.numeric_precision_lost = true;
+            }
+            return Ok(());
+        }
+        let mut decoder = serde_json::Deserializer::from_str(text);
+        match text.as_bytes()[0] {
+            b'{' => de::Deserializer::deserialize_map(&mut decoder, self),
+            b'[' => de::Deserializer::deserialize_seq(&mut decoder, self),
+            _ => de::Deserializer::deserialize_any(&mut decoder, self),
+        }
+        .map_err(de::Error::custom)
     }
 }
 impl<'de> Visitor<'de> for Shape<'_> {
@@ -153,15 +180,6 @@ impl<'de> Visitor<'de> for Shape<'_> {
         Ok(())
     }
     fn visit_bool<E: de::Error>(self, value: bool) -> Result<(), E> {
-        self.inspection.scalar(&value)
-    }
-    fn visit_i64<E: de::Error>(self, value: i64) -> Result<(), E> {
-        self.inspection.scalar(&value)
-    }
-    fn visit_u64<E: de::Error>(self, value: u64) -> Result<(), E> {
-        self.inspection.scalar(&value)
-    }
-    fn visit_f64<E: de::Error>(self, value: f64) -> Result<(), E> {
         self.inspection.scalar(&value)
     }
     fn visit_str<E: de::Error>(self, value: &str) -> Result<(), E> {
@@ -220,43 +238,82 @@ impl<'de> Visitor<'de> for Key<'_> {
     }
 }
 
-/// Integers outside serde_json's exact i64/u64 representation must not silently
-/// become rounded floats. Scan borrowed tokens; no alternate SQL/JSON parser is used.
-fn exact_integers(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'"' {
-            index += 1;
-            while index < bytes.len() {
-                if bytes[index] == b'\\' {
-                    index += 2;
-                } else if bytes[index] == b'"' {
-                    index += 1;
-                    break;
-                } else {
-                    index += 1;
-                }
-            }
-        } else if bytes[index].is_ascii_digit() || bytes[index] == b'-' {
-            let start = index;
-            while index < bytes.len()
-                && matches!(bytes[index], b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E')
-            {
-                index += 1;
-            }
-            let number = &text[start..index];
-            if !number.contains(['.', 'e', 'E'])
-                && number.parse::<i64>().is_err()
-                && number.parse::<u64>().is_err()
-            {
-                return false;
-            }
-        } else {
-            index += 1;
-        }
+/// Exact decimal identity of a validated numeric lexeme: sign, significant
+/// digits (borrowing the original mantissa), and a power of ten. This does no
+/// floating conversion or coefficient allocation. Dot/zero/exponent formatting
+/// differences do not change identity; signed zero keeps its sign.
+struct DecimalIdentity<'a> {
+    negative: bool,
+    significant: &'a str,
+    exponent: i64,
+}
+
+impl<'a> DecimalIdentity<'a> {
+    fn of(text: &'a str) -> Option<Self> {
+        let negative = text.starts_with('-');
+        let unsigned = text.strip_prefix('-').unwrap_or(text);
+        let (mantissa, explicit_exponent) = unsigned
+            .split_once(['e', 'E'])
+            .map_or((unsigned, None), |(mantissa, exponent)| {
+                (mantissa, Some(exponent))
+            });
+        let first = mantissa
+            .bytes()
+            .position(|byte| matches!(byte, b'1'..=b'9'));
+        let Some(first) = first else {
+            return Some(Self {
+                negative,
+                significant: "",
+                exponent: 0,
+            });
+        };
+        let last = mantissa
+            .bytes()
+            .rposition(|byte| matches!(byte, b'1'..=b'9'))?;
+        let fractional = mantissa
+            .split_once('.')
+            .map_or(0, |(_, digits)| digits.len());
+        let trailing = mantissa[last + 1..]
+            .bytes()
+            .filter(u8::is_ascii_digit)
+            .count();
+        let exponent = explicit_exponent
+            .map_or(Some(0), |value| value.parse::<i64>().ok())?
+            .checked_sub(i64::try_from(fractional).ok()?)?
+            .checked_add(i64::try_from(trailing).ok()?)?;
+        Some(Self {
+            negative,
+            significant: &mantissa[first..=last],
+            exponent,
+        })
     }
-    true
+
+    fn same_value(&self, other: &DecimalIdentity<'_>) -> bool {
+        self.negative == other.negative
+            && self.exponent == other.exponent
+            && self
+                .significant
+                .bytes()
+                .filter(|byte| *byte != b'.')
+                .eq(other.significant.bytes().filter(|byte| *byte != b'.'))
+    }
+}
+
+/// A checked candidate conversion is admitted only if its serialized decimal
+/// value exactly equals the borrowed source lexeme. Overflow/underflow and
+/// decimal rounding are precision omissions, not malformed-JSON failures.
+fn numeric_roundtrip_is_exact(text: &str) -> bool {
+    let Some(original) = DecimalIdentity::of(text) else {
+        return false;
+    };
+    let Ok(candidate) = serde_json::from_str::<Number>(text) else {
+        return false;
+    };
+    let encoded = candidate.to_string();
+    let Some(returned) = DecimalIdentity::of(&encoded) else {
+        return false;
+    };
+    original.same_value(&returned)
 }
 
 fn admit_row(
@@ -271,6 +328,7 @@ fn admit_row(
     let mut inspection = Inspection {
         cells: *cells,
         reason: None,
+        numeric_precision_lost: false,
     };
     let mut deserializer = serde_json::Deserializer::from_str(text);
     if let Err(error) = (Shape {
@@ -286,8 +344,8 @@ fn admit_row(
         return Err(invalid(error));
     }
     deserializer.end().map_err(invalid)?;
-    if !exact_integers(text) {
-        result.truncate(QueryTruncation::IntegerPrecision);
+    if inspection.numeric_precision_lost {
+        result.truncate(QueryTruncation::NumericPrecision);
         return Ok(false);
     }
     // Only admitted values reach the owning DOM conversion. Scratch for one

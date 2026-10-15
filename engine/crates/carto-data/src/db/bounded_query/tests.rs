@@ -135,7 +135,7 @@ fn query_failures_are_not_truncation_and_large_integers_are_never_rounded() {
         .unwrap();
     assert_eq!(
         integer.truncation_reason,
-        Some(QueryTruncation::IntegerPrecision)
+        Some(QueryTruncation::NumericPrecision)
     );
     assert!(integer.rows.is_empty());
     let quoted = database
@@ -146,6 +146,116 @@ fn query_failures_are_not_truncation_and_large_integers_are_never_rounded() {
         quoted.rows,
         [json!({"n":"170141183460469231731687303715884105727"})]
     );
+}
+
+#[test]
+fn actual_decimal_bignum_and_exponent_carriers_omit_unrepresentable_whole_rows() {
+    let database = Database::open_in_memory().unwrap();
+    for query in [
+        "SELECT CAST('1.00000000000000000001' AS DECIMAL(38,20)) AS n",
+        "SELECT CAST(repeat('9',400) AS BIGNUM) AS n",
+        "SELECT CAST('1e400' AS JSON) AS n",
+        "SELECT CAST('1e-400' AS JSON) AS n",
+    ] {
+        let result = database.query_json_bounded(query).unwrap();
+        assert_eq!(
+            result.truncation_reason,
+            Some(QueryTruncation::NumericPrecision),
+            "{query}"
+        );
+        assert!(result.truncated);
+        assert!(result.rows.is_empty());
+        assert_eq!(result.returned_rows, 0);
+        assert_eq!(result.result_bytes, 2);
+    }
+    let prefix = database.query_json_bounded(
+        "SELECT i, CASE WHEN i = 0 THEN CAST('1.50000000000000000000' AS DECIMAL(38,20)) ELSE CAST('1.00000000000000000001' AS DECIMAL(38,20)) END AS n FROM range(3) q(i) ORDER BY i"
+    ).unwrap();
+    assert_eq!(prefix.rows, [json!({"i":0,"n":1.5})]);
+    assert_eq!(prefix.returned_rows, 1);
+    assert!(prefix.truncated);
+    assert_eq!(
+        prefix.truncation_reason,
+        Some(QueryTruncation::NumericPrecision)
+    );
+    assert_eq!(
+        prefix.result_bytes,
+        serde_json::to_vec(&prefix.rows).unwrap().len()
+    );
+    let text = database.query_json_bounded(
+        "SELECT CAST(CAST('1.00000000000000000001' AS DECIMAL(38,20)) AS VARCHAR) AS decimal_text, CAST(CAST(repeat('9',400) AS BIGNUM) AS VARCHAR) AS integer_text"
+    ).unwrap();
+    assert!(!text.truncated);
+    assert_eq!(text.rows[0]["decimal_text"], "1.00000000000000000001");
+    assert_eq!(text.rows[0]["integer_text"], "9".repeat(400));
+}
+
+#[test]
+fn numeric_admission_preserves_normal_values_and_equivalent_decimal_encodings() {
+    let database = Database::open_in_memory().unwrap();
+    let ordinary = database.query_json_bounded(
+        "SELECT 7 AS integer_value, 18446744073709551615::UBIGINT AS unsigned_value, CAST('1.50000000000000000000' AS DECIMAL(38,20)) AS decimal_value, 0.1::DOUBLE AS double_value, 1e300::DOUBLE AS large_value, 1e-300::DOUBLE AS small_value, '-0.0'::DOUBLE AS negative_zero"
+    ).unwrap();
+    assert!(!ordinary.truncated);
+    let row = &ordinary.rows[0];
+    assert_eq!(row["integer_value"], 7);
+    assert_eq!(row["unsigned_value"], u64::MAX);
+    assert_eq!(row["decimal_value"], 1.5);
+    assert_eq!(row["double_value"], 0.1);
+    assert_eq!(row["large_value"], 1e300);
+    assert_eq!(row["small_value"], 1e-300);
+    assert!(row["negative_zero"].as_f64().unwrap().is_sign_negative());
+    for text in [
+        "0",
+        "-0",
+        "-0.0",
+        "0.000e+3",
+        "1.5000",
+        "15e-1",
+        "1E+003",
+        "0.00100E3",
+        "1.00000000000000000000",
+    ] {
+        assert!(numeric_roundtrip_is_exact(text), "{text}");
+        let mut result = BoundedQueryResult::empty();
+        assert!(
+            admit_row(&format!(r#"{{"n":{text}}}"#), &mut 0, &mut result).unwrap(),
+            "{text}"
+        );
+        assert!(!result.truncated);
+    }
+    for text in [
+        "1.00000000000000000001",
+        "1e400",
+        "-1e400",
+        "1e-400",
+        "-1e-400",
+        "1e999999999999999999999999",
+    ] {
+        assert!(!numeric_roundtrip_is_exact(text), "{text}");
+        let mut result = BoundedQueryResult::empty();
+        assert!(
+            !admit_row(&format!(r#"{{"n":{text}}}"#), &mut 0, &mut result).unwrap(),
+            "{text}"
+        );
+        assert_eq!(
+            result.truncation_reason,
+            Some(QueryTruncation::NumericPrecision)
+        );
+    }
+    let mut result = BoundedQueryResult::empty();
+    assert!(
+        !admit_row(
+            &format!(
+                r#"{{"n":{}}}"#,
+                "9".repeat(DATABASE_QUERY_LIMITS.value_bytes + 1)
+            ),
+            &mut 0,
+            &mut result
+        )
+        .unwrap()
+    );
+    assert_eq!(result.truncation_reason, Some(QueryTruncation::ValueBytes));
 }
 
 #[test]
@@ -195,16 +305,32 @@ fn bounded_queries_preserve_trusted_input_runtime_and_metadata_error_classes() {
 
 #[test]
 fn malformed_or_duplicate_native_json_is_failure_not_successful_omission() {
-    for text in [r#"{"n":1,"n":2}"#, r#"{"n":NaN}"#, r#"{"n":1}garbage"#] {
+    for text in [
+        r#"{"n":1,"n":2}"#,
+        r#"{"n":NaN}"#,
+        r#"{"n":1}garbage"#,
+        r#"{"n":1e400,"bad":}"#,
+        r#"{"n":1e400,"n":2}"#,
+        r#"{"n":1.00000000000000000001,"bad":"\ud800"}"#,
+        r#"{"n":1e}"#,
+        r#"{"n":1.}"#,
+        r#"{"n":01}"#,
+        r#"{"n":+1}"#,
+        r#"[1e400]"#,
+    ] {
         let mut result = BoundedQueryResult::empty();
         assert!(admit_row(text, &mut 0, &mut result).is_err());
         assert!(!result.truncated);
         assert!(result.rows.is_empty());
     }
-    assert!(exact_integers(
-        r#"{"quoted":"\\\"18446744073709551616","n":7}"#
-    ));
-    assert!(!exact_integers(
-        r#"{"quoted":"\\\"18446744073709551616","n":18446744073709551616}"#
-    ));
+    let mut quoted = BoundedQueryResult::empty();
+    assert!(
+        admit_row(
+            r#"{"quoted":"\\\"18446744073709551616","n":7}"#,
+            &mut 0,
+            &mut quoted
+        )
+        .unwrap()
+    );
+    assert!(!quoted.truncated);
 }

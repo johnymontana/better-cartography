@@ -169,6 +169,20 @@ fn external_query_invoke_returns_the_bounded_v2_envelope_without_a_project_edit(
     assert_eq!(queried["truncated"], true);
     assert_eq!(queried["truncation_reason"], "rows");
     assert_eq!(queried["rows"][999], json!({"i":999}));
+    let precision = result(
+        &mut session,
+        "data.database.query",
+        json!({"database":path,"query":"SELECT i, CASE WHEN i = 0 THEN CAST('1.50000000000000000000' AS DECIMAL(38,20)) ELSE CAST('1.00000000000000000001' AS DECIMAL(38,20)) END AS n FROM range(3) q(i) ORDER BY i"}),
+        None,
+    );
+    assert_eq!(precision["rows"], json!([{"i":0,"n":1.5}]));
+    assert_eq!(precision["returned_rows"], 1);
+    assert_eq!(precision["truncated"], true);
+    assert_eq!(precision["truncation_reason"], "numeric_precision");
+    assert_eq!(
+        precision["result_bytes"],
+        serde_json::to_vec(&precision["rows"]).unwrap().len()
+    );
     assert_eq!(session.project_json().unwrap(), before);
     assert!(session.take_change_events().is_empty());
     assert_eq!(

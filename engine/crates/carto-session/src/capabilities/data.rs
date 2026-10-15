@@ -584,7 +584,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Object {
-            doc: "{rows:[objects], returned_rows, truncated, truncation_reason, limits, result_bytes}. result_bytes is the UTF-8 JSON size of the retained rows array including brackets/commas, excluding the envelope/metadata. No total row count is claimed. Integers outside exact i64/u64 JSON representation omit the row with integer_precision; cast them to VARCHAR for exact text. The SQL table allow-list is limited to 4096 bounded names; a metadata failure is not truncation. Whole rows are omitted at the first bound, never clipped cells; operational/encoding failures are failures.",
+            doc: "{rows:[objects], returned_rows, truncated, truncation_reason, limits, result_bytes}. result_bytes is the UTF-8 JSON size of the retained rows array including brackets/commas, excluding the envelope/metadata. No total row count is claimed. Numbers whose exact decimal value cannot round-trip through the JSON value transport omit the whole row with numeric_precision, including lost DECIMAL digits and exponent overflow/underflow; cast them to VARCHAR for exact text. Equivalent exponent/trailing-zero encodings are preserved. The SQL table allow-list is limited to 4096 bounded names; a metadata failure is not truncation. Whole rows are omitted at the first bound, never clipped cells; operational/encoding failures are failures.",
         },
         availability: Availability::Implemented,
         effect: Effect::Inspect,

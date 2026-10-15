@@ -72,6 +72,52 @@ fn sql_prints_only_retained_json_rows_and_an_explicit_truncation_warning() {
 }
 
 #[test]
+fn sql_numeric_precision_truncation_never_prints_rounded_decimal_or_overflow_data() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("precision.duckdb");
+    drop(carto_data::Database::open(&database).unwrap());
+    let prefix = carto(&[
+        "sql",
+        "--db",
+        path(&database),
+        "SELECT i, CASE WHEN i = 0 THEN CAST('1.50000000000000000000' AS DECIMAL(38,20)) ELSE CAST('1.00000000000000000001' AS DECIMAL(38,20)) END AS n FROM range(3) q(i) ORDER BY i",
+    ]);
+    ok(&prefix);
+    let rows: Vec<Value> = String::from_utf8(prefix.stdout.clone())
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(rows, [json!({"i":0,"n":1.5})]);
+    let notices = warnings(&prefix);
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0]["truncation_reason"], "numeric_precision");
+    assert_eq!(notices[0]["returned_rows"], 1);
+    assert_eq!(
+        notices[0]["result_bytes"],
+        serde_json::to_vec(&rows).unwrap().len()
+    );
+    for query in [
+        "SELECT CAST('1.00000000000000000001' AS DECIMAL(38,20)) AS n",
+        "SELECT CAST(repeat('9',400) AS BIGNUM) AS n",
+        "SELECT CAST('1e400' AS JSON) AS n",
+        "SELECT CAST('1e-400' AS JSON) AS n",
+    ] {
+        let output = carto(&["sql", "--db", path(&database), query]);
+        ok(&output);
+        assert!(output.stdout.is_empty(), "{query}");
+        let notices = warnings(&output);
+        assert_eq!(notices.len(), 1, "{query}");
+        assert_eq!(
+            notices[0]["truncation_reason"], "numeric_precision",
+            "{query}"
+        );
+        assert_eq!(notices[0]["returned_rows"], 0);
+        assert_eq!(notices[0]["result_bytes"], 2);
+    }
+}
+
+#[test]
 fn actual_unreferenced_shapefile_warns_through_add_and_standalone_import() {
     let directory = tempfile::tempdir().unwrap();
     let source = directory.path().join("missing_crs.shp");

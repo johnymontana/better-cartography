@@ -39,12 +39,16 @@ The table limit bounds the existing SQL read allow-list inventory, with an
 
 Replies retain a faithful prefix of complete rows. The first row that exceeds
 a bound and all later rows are omitted, with `truncated: true` and a reason.
-No cell is clipped and no total row count is invented. Integers outside the
-exact i64/u64 representation supported by the existing JSON value transport
-stop the prefix with `integer_precision`; SQL `CAST(... AS VARCHAR)` preserves
-their exact text. Malformed/duplicate-key JSON and observed operational errors
-fail the query rather than becoming truncated success. Truncation stops fetch;
-it does not certify that unseen later rows would execute without error.
+No cell is clipped and no total row count is invented. A numeric lexeme whose
+exact decimal value cannot survive JSON value conversion and reserialization
+stops the prefix with `numeric_precision`. This includes lost fractional
+DECIMAL digits, large BIGNUM values and nonzero exponent overflow/underflow.
+Equivalent exponent/trailing-zero encodings retain their value; normal
+integer/DOUBLE results are admitted when their serialized decimal value is
+unchanged. SQL `CAST(... AS VARCHAR)` preserves an unrepresentable number's
+exact text. Malformed/duplicate-key JSON and observed operational errors fail
+the query rather than becoming truncated success. Truncation stops fetch; it
+does not certify that unseen later rows would execute without error.
 
 The external/CLI path shares `query_database` and
 `Database::query_json_bounded_classified`. It keeps #615's read-only database
@@ -61,9 +65,26 @@ implementation counts UTF-8 bytes (`StrLenOperator::Operation`,
 Native carrier lengths, byte buffers, value lengths and offsets are checked
 before borrowed text is inspected or an owning JSON value is constructed.
 This also bounds nested/binary results through their encoded row carrier.
-The row SAX inspection checks columns, nested keys/values, depth, actual JSON
-encoding sizes and duplicate keys before DOM conversion. Metadata names use
-the same bounded native transfer approach before owning name copies.
+The row inspection borrows syntactically validated `RawValue` carriers before
+any SAX/DOM numeric conversion. Numeric admission checks the scalar byte cap,
+then compares the original decimal identity with a checked candidate's actual
+serialized decimal identity. Sign, significant coefficient digits and decimal
+exponent are compared exactly; coefficient slices remain borrowed, exponent
+arithmetic is checked, and signed zero retains its sign. Candidate conversion
+overflow and underflow are precision omissions rather than malformed JSON.
+Shape/string/key validation continues after numeric precision loss, so invalid
+syntax, invalid strings and duplicate keys still fail. SAX inspection checks
+columns, nested keys/values, depth and actual JSON encoding sizes before DOM
+conversion. Metadata names use the same bounded native transfer approach
+before owning name copies.
+
+`carto-data` enables serde_json's `raw_value` facility for borrowed syntax-only
+carriers; it enables no arbitrary-precision mode and does not change existing
+`Number`/`Value` parsing semantics elsewhere. All borrowed carriers stay within
+the current Arrow batch. Original numeric tokens are checked against the 8 KiB
+scalar cap before candidate parsing; candidate scratch is bounded by that cap,
+its encoded number is bounded by the existing integer/f64 representation, and
+decimal identity comparison allocates no coefficient or exponent strings.
 
 These are reply transfer/retention bounds, not a DuckDB query execution memory
 qualification. DuckDB can allocate for expressions, large individual source
@@ -135,12 +156,23 @@ New focused source regressions cover:
 
 - Actual streaming prefix/exact-cap/empty results; UTF-8 and escape expansion;
   large text/binary/nested values; columns/cells/depth; metadata admission;
-  trusted input/runtime classes; recovery; integer precision and malformed JSON.
+  trusted input/runtime classes; recovery; numeric precision and malformed JSON.
+- Actual DECIMAL(38,20), 400-digit BIGNUM and JSON exponent overflow/underflow
+  carriers; ordinary integer/DOUBLE and equivalent decimal encodings; retained
+  prefix byte/count metadata; VARCHAR remedies; malformed/duplicate-key controls
+  after an unrepresentable numeric value; CLI stdout without rounded data.
 - Actual no-CRS Shapefile import through file/vector invoke, original diagnostic
   replay after source deletion, undo/redo, standalone provenance and GeoJSON
   defaults; retained invalid/null/empty observations; bounded invoke version 2.
 - Real CLI JSONL/truncation metadata, failure stdout, document `add` warnings,
   reopened document and standalone import warnings.
+
+Independent source review of checkpoint `6cf8f13d` found two P2 numeric issues:
+fractional DECIMAL digits could be rounded by the owning JSON conversion, and
+valid very large BIGNUM values could fail in the budget parser before the old
+integer admission check. The borrowed numeric admission described above
+addresses both and replaces unreleased `integer_precision` with the broader
+`numeric_precision` contract. This correction awaits independent re-review.
 
 All new/updated tests are unrun. Their source presence is not pass evidence.
 The GeoJSON empty-geometry fixture and the real DuckDB Arrow carrier require
