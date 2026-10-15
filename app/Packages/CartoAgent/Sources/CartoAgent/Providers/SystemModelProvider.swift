@@ -49,8 +49,12 @@ public struct SystemModelProvider: MeasurableProvider, InputTokenCountingProvide
         measurements.record(measured)
     }
 
-    public func inputTokenEstimate(_ transcript: Transcript) async throws -> TokenEstimate? {
-        TokenEstimate(tokens: try await model.tokenCount(for: Array(transcript)), method: .provider)
+    public func inputTokenEstimate(_ request: LanguageModelExecutorGenerationRequest) async throws -> TokenEstimate? {
+        var count = try await model.tokenCount(for: Array(GenerationInputContext.countingTranscript(request)))
+        if let schema = request.schema {
+            count += try await model.tokenCount(for: schema)
+        }
+        return TokenEstimate(tokens: count, method: request.schema == nil && request.contextOptions.reasoningLevel == nil ? .provider : .providerComponents)
     }
 
     /// Prewarms a throwaway session; the OS loads the model. Fails when the model is

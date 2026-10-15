@@ -226,11 +226,12 @@ public struct MLXModelProvider: MeasurableProvider, TokenCountingProvider, Input
         return { text in tokenizer.encode(text: text, addSpecialTokens: false).count }
     }
 
-    public func inputTokenEstimate(_ transcript: Transcript) async throws -> TokenEstimate? {
+    public func inputTokenEstimate(_ request: LanguageModelExecutorGenerationRequest) async throws -> TokenEstimate? {
         // Other model families/vision processors use different message layouts
         // or reasoning context. Their inputs remain explicitly estimated.
-        guard role == .text, reference == TestSubjects.text,
-              let tokenizer = state.withLock({ $0.tokenizer }), let input = try MLXInputAccounting.input(transcript) else { return nil }
+        guard role == .text, reference == TestSubjects.text, request.schema == nil, request.contextOptions.reasoningLevel == nil,
+              let tokenizer = state.withLock({ $0.tokenizer }),
+              let input = try MLXInputAccounting.input(GenerationInputContext.countingTranscript(request)) else { return nil }
         let tokens = try tokenizer.applyChatTemplate(messages: input.messages, tools: input.tools.isEmpty ? nil : input.tools,
                                                      additionalContext: nil)
         return TokenEstimate(tokens: tokens.count, method: .modelTemplate)

@@ -37,12 +37,35 @@ public struct GoalStepInput {
     public var proof: String?
 }
 
-@Generable
-public struct GoalResultCheckInput {
-    @Guide(description: "Literal RFC6901 result pointer: empty for root, /0/name for first array row's name. No dot paths or queries.")
+public struct GoalResultCheckInput: Generable {
     public var pointer: String
-    @Guide(description: "Expected literal JSON value, preserving its actual type. Never invent an unknown result.")
     public var equals: GeneratedContent
+
+    public static var generationSchema: GenerationSchema {
+        GenerationSchema(type: Self.self, properties: [
+            .init(name: "pointer", description: "Literal RFC6901 result pointer: empty for root, /0/name for first array row's name. No dot paths or queries.", type: String.self),
+            .init(name: "equals", description: "Expected literal JSON value, preserving its actual type. Never invent an unknown result.", type: GeneratedContent.self),
+        ])
+    }
+
+    public init(_ content: GeneratedContent) throws {
+        pointer = try content.value(String.self, forProperty: "pointer")
+        // The generated required-value accessor treats a literal null as an
+        // absent property. Presence in the public structure API keeps it exact.
+        guard case .structure(let properties, _) = content.kind, let literal = properties["equals"] else {
+            throw GoalLiteralDecodingProblem.missingEquals
+        }
+        equals = literal
+    }
+
+    public var generatedContent: GeneratedContent {
+        GeneratedContent(properties: ["pointer": pointer, "equals": equals])
+    }
+}
+
+enum GoalLiteralDecodingProblem: Error, LocalizedError {
+    case missingEquals
+    var errorDescription: String? { "Required literal property equals is omitted; explicit JSON null is a value." }
 }
 
 @Generable

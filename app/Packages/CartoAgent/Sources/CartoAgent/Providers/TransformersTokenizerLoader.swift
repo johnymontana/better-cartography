@@ -41,7 +41,10 @@ private struct TokenizerBridge: MLXLMCommon.Tokenizer {
         additionalContext: [String: any Sendable]?
     ) throws -> [Int] {
         do {
-            return try upstream.applyChatTemplate(messages: messages, tools: tools, additionalContext: additionalContext)
+            return try upstream.applyChatTemplate(
+                messages: messages.map(TokenizerLiteralNull.dictionary),
+                tools: tools.map { $0.map(TokenizerLiteralNull.dictionary) },
+                additionalContext: additionalContext.map(TokenizerLiteralNull.dictionary))
         } catch Tokenizers.TokenizerError.missingChatTemplate {
             throw MLXLMCommon.TokenizerError.missingChatTemplate
         }

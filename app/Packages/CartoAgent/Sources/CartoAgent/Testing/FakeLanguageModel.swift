@@ -19,6 +19,9 @@ public struct FakeTurn: Sendable {
         /// evidence-sensitive fixtures on the real SDK path without guessing a
         /// run UUID or bypassing the production runner's plan/witness checks.
         case toolCallWithArguments(name: String, arguments: @Sendable (Transcript) throws -> String)
+        /// Capture the actual SDK request before any scripted output, including
+        /// definitions/schema/options. Tests only; no inference or authority.
+        case observeRequest(@Sendable (LanguageModelExecutorGenerationRequest) throws -> Void)
         case delay(Duration)
     }
 
@@ -94,6 +97,8 @@ public struct FakeExecutor: LanguageModelExecutor {
                 await channel.send(.toolCalls(action: .toolCall(
                     id: "fake-call-\(index)-\(call)", name: name, action: .appendArguments(json, tokenCount: 1))))
                 call += 1
+            case .observeRequest(let observe):
+                try observe(request)
             case .delay(let duration):
                 try await Task.sleep(for: duration)
             }

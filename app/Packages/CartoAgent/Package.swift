@@ -22,6 +22,9 @@ let package = Package(
         .package(url: "https://github.com/ml-explore/mlx-swift-lm", exact: "3.32.3"),
         .package(url: "https://github.com/huggingface/swift-huggingface", from: "0.9.0"),
         .package(url: "https://github.com/huggingface/swift-transformers", from: "1.3.0"),
+        // Already resolved transitively at 2.5.1 / 4588064a; the public literal
+        // null value bridges Foundation NSNull without changing JSON semantics.
+        .package(url: "https://github.com/huggingface/swift-jinja.git", exact: "2.5.1"),
     ],
     targets: [
         .target(
@@ -34,6 +37,7 @@ let package = Package(
                 .product(name: "MLXLMCommon", package: "mlx-swift-lm"),
                 .product(name: "HuggingFace", package: "swift-huggingface"),
                 .product(name: "Tokenizers", package: "swift-transformers"),
+                .product(name: "Jinja", package: "swift-jinja"),
             ],
             resources: [.copy("Catalog/Resources")],
             // The conversation store (#324) uses the system SQLite library.
@@ -44,6 +48,8 @@ let package = Package(
             dependencies: [
                 "CartoAgent",
                 .product(name: "MLXFoundationModels", package: "mlx-swift-lm"),
+                .product(name: "Tokenizers", package: "swift-transformers"),
+                .product(name: "Jinja", package: "swift-jinja"),
             ]
         ),
     ]
