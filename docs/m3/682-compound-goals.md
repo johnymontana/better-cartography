@@ -1,8 +1,10 @@
 # #682 compound goals: execution evidence and retained qualification
 
-This branch is an unqualified implementation draft. #682 remains open. Earlier focused
-mechanism tests pass, but both first actual-Qwen ordinary diagnostics fail. The latest
-pre-effect admission changes are source-only and have not compiled or run. This does
+This branch is an unqualified implementation draft. #682 remains open. Checkpoint05's
+focused mechanisms and actual installed processor parity pass, but both ordinary full
+requests fail the unchanged 4096/512 context budget: 4380 input tokens for read, 3963 for
+rename, against 3584 allowed. Both first actual-Qwen generated diagnostics also remain
+failed. No new generated model turns were run. This does
 not establish model quality, native integration, full CI, actual 16 GB qualification
 or M3.1 acceptance.
 
@@ -67,9 +69,9 @@ current actual-user goal epoch. A read-only final answer requires that inspectio
 revision to remain current. Unknown-value inspections can omit expected checks;
 actual successful read data remains distinct from a model-authored answer. The latest factual
 resolution for a key wins, including approval/native replays and later failures. An
-inspection cannot witness an edit. The source-only pre-effect follow-up below now
+inspection cannot witness an edit. The pre-effect follow-up below now
 requires an actual normalized call to match a remaining frozen effect step before
-host dispatch, including every supplied mutation argument. This follow-up is untested;
+host dispatch, including every supplied mutation argument. Checkpoint05 executes its mechanisms;
 the earlier checkpoint04 source only required an admitted plan and could perform an
 extra unplanned mutation before rejecting completion. The width-only/preserve-color actual-model diagnostic must
 inspect final engine state; an honest failed run is not functional success.
@@ -90,7 +92,7 @@ every part of the user's natural-language request or interpreted it correctly. S
 remain actual-model quality failures, preserved in the corpus. No lexical phase hint, plan,
 prose summary or done declaration creates permission or semantic proof.
 
-### Source-only pre-effect reservations after checkpoint04
+### Pre-effect reservations introduced after checkpoint04
 
 `GoalEffectAdmission` adds at most eight runner-owned step reservations. An exact
 normalized outer/effective invocation must match a remaining frozen effect step before
@@ -143,9 +145,10 @@ reject noncanonical optional null without changing the original plan and retain 
 for external work without physical settlement proof. An independent source reviewer
 found the old signature guard's valid-repeat issue; the refined guard above addresses
 the synchronous case, with no remaining concrete P1/P2 findings from source review.
-These tests are written but unexecuted. Their scripted mechanism window is explicitly
+Checkpoint05 executes these tests. Their scripted mechanism window is explicitly
 65536/512; production defaults and the pending actual4096/512 fit gate are unchanged.
-Fixture ownership integration remains queued behind #695. No native, model-quality,
+The accepted #695 owner now awaits custom runner/provider cleanup before SQLite or
+temporary files close. No native, model-quality,
 hardware or milestone acceptance is claimed from this source delta.
 
 ## Native/external receipt inventory
@@ -400,3 +403,65 @@ suites were not executed. No SQLite harness, model weight loading, processor pre
 real-model inference, actual-provider generation schema acceptance, GUI or full CI ran.
 The opt-in processor environment was unset. The default complete-input cost remains
 unmeasured and 4096/512 unchanged; #682 and full-agent acceptance remain open.
+
+## Checkpoint05: actual full-request processor fit fails
+
+[682-schema-checkpoint05.json](682-schema-checkpoint05.json) preserves the full emitted
+read/rename schema, instructions and prompt, explicit empty retained history, actual
+512-token request output option, component counts, tokenizer/template/config hashes,
+actual processor token-identity hashes, paired engine/executable provenance, commands,
+all failed attempts and their limits. These are fresh owned empty-engine cost probes,
+not successful read/rename tasks on a populated document.
+
+| Ordinary full request | Actual processor input tokens | Output reserve | Total | Default 4096 fit |
+|---|---:|---:|---:|---|
+| List layers and report names | 4380 | 512 | 4892 | Refused; 796 over |
+| Rename Waterways to Diagnostic Rivers | 3963 | 512 | 4475 | Refused; 379 over |
+
+The installed local Qwen3-4B-Instruct-2507-4bit processor at commit
+`50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b` prepared each complete captured SDK
+request. Every resulting token ID matched the counted installed chat template. The
+input token hashes are `4aeadb16e02c4ba9cdd11f59a3840cdd3f55f9a47218b45699e7198a587d73c4`
+and `113a75d1b0f48b952647818c28aab512d3d5f0464e84b0f7bfdd977cb465524a`.
+There was no model forward pass, generated answer, download, GUI, or profile change.
+The earlier 350-token literal-null continuation is a separate small parity check; it
+also passes the actual processor and is not substituted for full-request fit.
+
+The source rebased onto accepted main `b8010812e2c3680884c518378902b9b0b9d91082`
+without changing any of its 14 patches (`git range-diff` all equals). The final executed
+source is `63763d4897d524eb725d3599007f96a41eda2496`, app tree
+`fcdb48e10d96160028f9897e7ffd78771f5f47c0`, engine tree
+`ba371742a111d6a960d63f7573578165de8cf62d`. The test executable SHA-256 is
+`4a41bef452380dcbe40abe80bf7dca0bb96c87d4eba6e968b2e42cad6ffb879c`.
+The Mac remains an Apple M3 Max/Mac15,8 with 64 GiB, macOS 27.0.1/26A434,
+Xcode 27.0/27A266a. This supplies no actual 16 GiB qualification.
+
+The first paired build attempt failed on sandbox DNS for the normal pinned Skia
+build dependency. The authorized normal dependency fetch then succeeded, followed by
+paired release bindings and compilation of all Swift test source. The initial focused
+execution had 56 passes, 6 failures/23 issues and 1 explicit processor skip. All six
+failures were our recovery/orchestration mechanism fixtures being refused before any
+scripted model request (`turnsPlayed=0`) because they still used the default budget.
+Only those six fixtures moved to an explicit 65536/512 mechanism window, preserving every
+state, host-call and recovery assertion. A sandbox SwiftPM/Clang cache-write refusal
+then prevented the next attempt from compiling; the same authorized build-cache scope
+succeeded on retry. All 9 focused suites then passed: 63 declared, 62 executed and 1 explicit
+processor skip. This includes the actual-engine width-preservation/refusal, two explicit
+synchronous imports, import→style and group→rename checks, plus exact ledger, null,
+SDK-batch/internal-request, repair, output-cap, compaction and bounded-chunk controls.
+
+The first requested processor run had its plain shell opt-in stripped by Xcode and
+remained tokenizer-only; its explicit skip is retained. `TEST_RUNNER_` forwarding then
+executed actual processor preparation: 7 full-input tests and 3 literal-null/tokenizer
+tests passed, without generation. All builds/tests held `ci.lock` in this issue's own
+cache. No live target was copied or shared. The runtime window was released after
+all handles settled; subsequent work is source-only.
+
+The full default-budget failure is a functional blocker. A compact prompt/schema design
+must preserve the typed frozen plan, exact pre-effect gate, literal/null distinctions,
+receipt/state evidence, engine authority and complete per-request counting. It must
+measure realistic read/plan/effect/final-verification continuations as well as fresh
+prefixes before ordinary generated-model trials resume. Increasing the context window,
+lowering the output reserve or dropping checks has not been used to hide the failure.
+Checkpoint01's actual-model failures and checkpoint02/03/04's original limits remain
+unchanged and retained. #682, actual model quality, native acceptance and M3.1 remain open.
