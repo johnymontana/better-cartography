@@ -128,6 +128,31 @@ struct JobBridgeRetirementTests {
         #expect(!registration.cleared, "An open document retains its hook attachment")
     }
 
+    @Test func onlyTheEvidenceSubscriberSurvivesCloseUntilActualCallbackSettlement() async throws {
+        let coordinator = Self.coordinator()
+        let control = FakeJobControl()
+        let bridge = coordinator.attach(to: control)
+        let registration = try #require(control.registrations.first)
+        registration.setSnapshots([Self.snapshot(physical: ["issued"], jobs: [Coordination.job("issued", state: .unknownEffect)])])
+        let ui = Observer(), evidence = Observer()
+        bridge.add(observer: ui)
+        bridge.add(observer: evidence, retainUntilSettlement: true)
+        Self.running("issued", on: bridge)
+        bridge.detach()
+        bridge.jobChanged(event: JobEvent(sequence: 3, job: Coordination.job("issued", state: .unknownEffect)))
+        #expect(ui.events.count == 2)
+        #expect(evidence.events.last?.job.state == .unknownEffect)
+        #expect(!registration.cleared)
+        bridge.jobChanged(event: JobEvent(sequence: 4, job: Coordination.job("issued", state: .completed)))
+        #expect(evidence.events.last?.job.state == .completed)
+        #expect(ui.events.count == 2)
+        registration.setSnapshots([Self.snapshot(physical: [], jobs: [Coordination.job("issued", state: .completed)])])
+        #expect(await Coordination.eventually { @Sendable in registration.cleared })
+        let count = evidence.events.count
+        bridge.jobChanged(event: JobEvent(sequence: 5, job: Coordination.job("issued", state: .running)))
+        #expect(evidence.events.count == count)
+    }
+
     @Test func provisionalAdmissionRemainsUntilExactAbortEvenDuringRetirement() async throws {
         let coordinator = Self.coordinator()
         let control = FakeJobControl()

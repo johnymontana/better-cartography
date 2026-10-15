@@ -14,6 +14,9 @@ public struct ModelProfile: Codable, Sendable, Equatable, Identifiable {
     public var recommended: Bool
     /// Where the recommendation's evidence is recorded; nil while unqualified.
     public var evidence: String?
+    /// Optional for backwards-compatible catalog/profile decoding. Nil uses the
+    /// documented runner defaults; hardware qualification may set measured limits.
+    public var runLimits: AgentRunLimits?
 
     /// The default candidate pairing's id in the shipped catalog.
     public static let defaultID = "qwen3-4b-pair"
@@ -22,13 +25,14 @@ public struct ModelProfile: Codable, Sendable, Equatable, Identifiable {
     public static let system = ModelReference(kind: .system, repo: systemRepo)
 
     public init(id: String, name: String, text: ModelReference, vision: ModelReference?, recommended: Bool = false,
-                evidence: String? = nil) {
+                evidence: String? = nil, runLimits: AgentRunLimits? = nil) {
         self.id = id
         self.name = name
         self.text = text
         self.vision = vision
         self.recommended = recommended
         self.evidence = evidence
+        self.runLimits = runLimits
     }
 
     /// The references by role, text first.

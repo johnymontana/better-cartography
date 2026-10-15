@@ -233,7 +233,28 @@ enum SessionRunner {
         GenerationHandle.start { handle in
             try preflight(declared: declared, request: request)
             let session: LanguageModelSession
-            if let transcript = request.transcript, !transcript.isEmpty {
+            let observedOutputs = Locked<[(call: Transcript.ToolCall, output: Transcript.ToolOutput)]>([])
+            if let profile = request.profile {
+                let dynamic = LanguageModelSession.Profile {
+                    Instructions(request.instructions ?? "")
+                    request.tools
+                }
+                .model(model)
+                .onToolCall { call in try profile.willCall(call) }
+                .onToolOutput { call, output in
+                    // macOS 27 calls this hook before appending the output. A thrown
+                    // pause boundary must still retain the tool that really ran.
+                    observedOutputs.withLock { $0.append((call, output)) }
+                    try profile.didOutput(call, output)
+                }
+                // This turn's current instructions replace older instructions, while
+                // tool calls and outputs remain paired in the history.
+                let history = (request.transcript.map { Array($0) } ?? []).filter {
+                    if case .instructions = $0 { return false }
+                    return true
+                }
+                session = LanguageModelSession(profile: dynamic, history: history)
+            } else if let transcript = request.transcript, !transcript.isEmpty {
                 session = LanguageModelSession(model: model, tools: request.tools, transcript: transcript)
             } else {
                 session = LanguageModelSession(model: model, tools: request.tools,
@@ -243,9 +264,41 @@ enum SessionRunner {
             // outputs) instead of reverting to the transcript before the prompt.
             session.transcriptErrorHandlingPolicy = .preserveTranscript
             let turnStart = session.transcript.count
-            defer { handle.recordTranscript(session.transcript, turnStart: turnStart) }
+            defer {
+                let retained = retainingObservedOutputs(session.transcript, turnStart: turnStart,
+                                                        observed: observedOutputs.withLock { $0 })
+                handle.recordTranscript(retained, turnStart: turnStart)
+            }
             return try await run(session: session, request: request, handle: handle)
         }
+    }
+
+    /// SDK pause/error hooks may precede transcript append. Restore only outputs
+    /// actually delivered by the SDK, paired by its callback call id. Unanswered
+    /// proposals of the interrupted turn are removed so handoff cannot replay them.
+    static func retainingObservedOutputs(_ transcript: Transcript, turnStart: Int,
+        observed: [(call: Transcript.ToolCall, output: Transcript.ToolOutput)]) -> Transcript {
+        guard !observed.isEmpty else { return transcript }
+        var entries = Array(transcript)
+        var calls = Set(entries.flatMap { entry -> [String] in
+            if case .toolCalls(let group) = entry { return group.map(\.id) }
+            return []
+        })
+        var outputs = Set(entries.compactMap { entry -> String? in
+            if case .toolOutput(let output) = entry { return output.id }
+            return nil
+        })
+        for (call, output) in observed {
+            if calls.insert(call.id).inserted { entries.append(.toolCalls(Transcript.ToolCalls(id: "observed-" + call.id, [call]))) }
+            if outputs.insert(output.id).inserted { entries.append(.toolOutput(output)) }
+        }
+        let answered = Set(observed.map { $0.call.id })
+        let paired = entries.enumerated().compactMap { index, entry -> Transcript.Entry? in
+            guard index >= turnStart, case .toolCalls(let group) = entry else { return entry }
+            let kept = group.filter { answered.contains($0.id) }
+            return kept.isEmpty ? nil : .toolCalls(Transcript.ToolCalls(id: group.id, kept))
+        }
+        return Transcript(entries: paired)
     }
 
     /// Requests that need a capability the provider lacks fail before any inference.

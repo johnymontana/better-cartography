@@ -153,6 +153,17 @@ public final class ConversationStore: Sendable {
 
     // MARK: - Runs
 
+    /// Replace the provisional requested-model identity after the coordinator actually
+    /// acquires a local provider. The run-start event remains the truthful request at
+    /// that time; the run record names what ran, including fake providers in tests.
+    public func resolveRunModel(_ runID: UUID, model: ModelIdentity) throws(ConversationStoreError) {
+        try transaction { (db) throws(ConversationStoreError) in
+            _ = try Self.conversation(ofRun: runID, on: db)
+            try db.run("UPDATE runs SET model_json = ? WHERE id = ?",
+                       [.optional(ConversationCoding.string(model)), .text(runID.key)])
+        }
+    }
+
     public func beginRun(conversationID: UUID, model: ModelIdentity, goal: String?,
                          baseRevision: UInt64) throws(ConversationStoreError) -> UUID {
         let id = UUID()
@@ -351,6 +362,19 @@ public final class ConversationStore: Sendable {
         }) ?? []
     }
 
+    /// Read-only continuation facts. Failed/cancelled transcripts can contain
+    /// verified partial effects; reading them never revives old authorization.
+    func latestTerminalTranscript(conversationID: UUID) throws(ConversationStoreError) -> Transcript? {
+        try latestTerminalRun(conversationID: conversationID)?.transcript
+    }
+
+    func latestTerminalRun(conversationID: UUID) throws(ConversationStoreError) -> RunRecord? {
+        try withConnection { (db) throws(ConversationStoreError) -> RunRecord? in
+            try db.query("SELECT * FROM runs WHERE conversation_id = ? AND state != 'running' ORDER BY started_at DESC, rowid DESC LIMIT 1",
+                         [.text(conversationID.key)]).first.flatMap(Self.runRecord)
+        }
+    }
+
     static func runRecord(_ row: SQLRow) -> RunRecord? {
         guard let id = row.uuid("id"), let conversation = row.uuid("conversation_id"),
               let state = row.string("state").flatMap(RunState.init(rawValue:)), let started = row.date("started_at"),
@@ -365,6 +389,21 @@ public final class ConversationStore: Sendable {
     }
 
     // MARK: - Events
+
+    /// One document store spans every conversation. Changing chats cannot hide
+    /// unknown/prepared effects or inspection flags. Read only a bounded existence
+    /// result, not caller-sized effect payloads; unreadable evidence throws closed.
+    public func documentHasUnresolvedEffects() throws(ConversationStoreError) -> Bool {
+        try withConnection { (db) throws(ConversationStoreError) -> Bool in
+            try !db.query("""
+                SELECT 1 FROM effects
+                WHERE status IN ('unknown', 'prepared')
+                   OR EXISTS (SELECT 1 FROM json_each(effects.flags_json) AS flag
+                              WHERE flag.type = 'text' AND flag.value = ?)
+                LIMIT 1
+                """, [.text(EffectFlag.requiresInspection)]).isEmpty
+        }
+    }
 
     /// Appends an event; the store assigns `id` and `at`. Text and payloads have
     /// credentials redacted; a payload over 16 KiB is cut to its bound.
@@ -660,6 +699,15 @@ public final class ConversationStore: Sendable {
 
     public func activeConstraints(conversationID: UUID) -> [ConstraintRecord] {
         constraints(where: "conversation_id = ? AND active = 1", [.text(conversationID.key)])
+    }
+
+    /// One bounded existence result across this UUID-bound document store, so a
+    /// new conversation cannot evade retained confirmed facts. A failed read is
+    /// an error, never proof of absence. This restores no constraint or authority.
+    public func documentHasActiveConstraints() throws(ConversationStoreError) -> Bool {
+        try withConnection { (db) throws(ConversationStoreError) -> Bool in
+            try !db.query("SELECT 1 AS present FROM constraints WHERE active = 1 LIMIT 1").isEmpty
+        }
     }
 
     func constraints(where clause: String, _ values: [SQLValue] = []) -> [ConstraintRecord] {

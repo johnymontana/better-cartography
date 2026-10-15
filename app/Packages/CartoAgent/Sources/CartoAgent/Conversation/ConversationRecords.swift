@@ -47,7 +47,7 @@ public enum EventKind: String, Codable, Sendable, CaseIterable {
          questionOpened = "question.opened", questionAnswered = "question.answered",
          questionDismissed = "question.dismissed",
          runStarted = "run.started", runEnded = "run.ended", runInterrupted = "run.interrupted",
-         modelSwitched = "model.switched",
+         modelSwitched = "model.switched", contextCompacted = "context.compacted",
          attachmentAdded = "attachment.added", attachmentEvicted = "attachment.evicted",
          historyImported = "history.imported", retentionPruned = "retention.pruned", sessionOpened = "session.opened"
 

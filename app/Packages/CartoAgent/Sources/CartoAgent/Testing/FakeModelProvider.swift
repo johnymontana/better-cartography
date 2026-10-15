@@ -1,6 +1,11 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import Foundation
 import FoundationModels
+import Synchronization
+
+private final class FakeGenerationTrace: Sendable {
+    let instructions = Mutex<String?>(nil)
+}
 
 /// A provider around `FakeLanguageModel` with scripted availability, for tests of
 /// code that drives providers. It reports declared capabilities only; `measured`
@@ -11,6 +16,9 @@ public struct FakeModelProvider: AgentModelProvider, DeclaresCapabilities {
     public let role: ModelRole
     private let scriptedAvailability: ProviderAvailability
     private let broadcaster = LifecycleBroadcaster()
+    private let trace = FakeGenerationTrace()
+    /// Test evidence of the exact shared runner request, never a model measurement.
+    public var lastInstructions: String? { trace.instructions.withLock { $0 } }
 
     public init(model: FakeLanguageModel, identity: ModelIdentity, availability: ProviderAvailability = .available) {
         self.model = model
@@ -41,7 +49,8 @@ public struct FakeModelProvider: AgentModelProvider, DeclaresCapabilities {
     public func unload() async { broadcaster.send(.unloaded) }
 
     public func generate(_ request: GenerationRequest) -> GenerationHandle {
-        SessionRunner.generate(model: model, declared: declared, request: request)
+        trace.instructions.withLock { $0 = request.instructions }
+        return SessionRunner.generate(model: model, declared: declared, request: request)
     }
 
     public var lifecycleEvents: AsyncStream<ProviderLifecycleEvent> { broadcaster.stream() }

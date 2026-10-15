@@ -69,6 +69,7 @@ public final class ControlState: Sendable {
     }
 
     public var pendingQuestion: PendingQuestion? { state.withLock { $0.pendingQuestion } }
+    public var pendingPhaseSwitch: PhaseSwitch? { state.withLock { $0.phaseSwitch } }
 
     /// The pending question, cleared: the run loop took it to the user.
     public func takePendingQuestion() -> PendingQuestion? {
