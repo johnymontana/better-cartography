@@ -90,7 +90,7 @@ struct GoalControlArgumentsTests {
                     "kind": .string("inspection"), "operation_id": .string("layer.tree.list"), "arguments": .object(["nested": .array([.null])]),
                     "result_checks": .array([check])])])])])
             let provider = Fixtures.textProvider([FakeTurn(steps: [.toolCall(name: "switch_phase", argumentsJSON: arguments.jsonText)]), FakeTurn(steps: [.text("Transport probe")])])
-            let handle = provider.generate(GenerationRequest(prompt: "Probe literal decoding", tools: [tool]))
+            let handle = provider.generate(GenerationRequest(prompt: FoundationModels.Prompt("Probe literal decoding"), tools: [tool]))
             if includeLiteral {
                 _ = try await handle.result()
                 let plan = try #require(bridge.controls.takeProposedPlan())

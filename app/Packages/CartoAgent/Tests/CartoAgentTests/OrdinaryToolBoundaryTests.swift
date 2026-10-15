@@ -61,7 +61,7 @@ struct ActualModelInputAdmissionTests {
         ])
         let profile = GenerationProfile(willGenerate: { request in admitted.withLock { $0.append(request) } })
         let options = GenerationOptions(temperature: 0.4, maximumResponseTokens: 64, toolCallingMode: .allowed)
-        let handle = provider.generate(GenerationRequest(instructions: "Read actual state", prompt: "Count layers twice",
+        let handle = provider.generate(GenerationRequest(instructions: "Read actual state", prompt: FoundationModels.Prompt("Count layers twice"),
             tools: [tool], options: options, profile: profile))
         let result = try await handle.result()
         let actual = forwarded.withLock { $0 }, checked = admitted.withLock { $0 }
@@ -96,7 +96,7 @@ struct ActualModelInputAdmissionTests {
             FakeTurn(steps: [.toolCall(name: tool.name, argumentsJSON: "{}")]),
             FakeTurn(steps: [.toolCall(name: tool.name, argumentsJSON: "{}"), .text("Unreachable replay")]),
         ])
-        let handle = provider.generate(GenerationRequest(instructions: "Read actual state", prompt: "Count once", tools: [tool],
+        let handle = provider.generate(GenerationRequest(instructions: "Read actual state", prompt: FoundationModels.Prompt("Count once"), tools: [tool],
             profile: GenerationProfile(willGenerate: { _ in
                 let count = admitted.withLock { $0 += 1; return $0 }
                 if count == 2 { throw ProviderError.contextExceeded }
