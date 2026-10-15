@@ -2158,11 +2158,11 @@ fn terrain_local_rows_check_generated_lineage_and_current_nested_descriptors_wit
     use carto_core::{LayerKind, VectorSource};
     use std::net::{TcpListener, TcpStream};
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
     let address = listener.local_addr().unwrap();
     let probe = TcpStream::connect(address).unwrap();
     drop(listener.accept().unwrap());
     drop(probe);
+    listener.set_nonblocking(true).unwrap();
     let remote = format!("https://{address}/dem.tif");
     let (dir, mut s, terrain) = terrain_session();
     let generated = result(s.invoke(InvokeRequest::new(

@@ -82,3 +82,12 @@ caches were seeded. Formatting and `git diff --check` passed. Compilation, focus
 runtime tests, strict workspace checks, independent review and exact-current-main
 local CI remain pending; the shared build window is queued behind #331/#693/#506.
 No app was replaced or launched by this issue's worker.
+
+Independent source review by the #506 and #331 workers covered actual-descriptor
+parsing, worker resolver retention, native default verification semantics,
+idempotent replay and benchmark/schema behavior. Corrections include a unit-returning
+progress callback, preserving the native public verification wrapper, early replay
+before source traversal and benchmark capability version 2. Neither reviewer ran
+builds or runtime tests. The #506 run-owned read-cancellation lease still needs to
+be integrated around pre-job source traversal after that foundation lands; this is
+an open implementation requirement, not an accepted Stop result.
