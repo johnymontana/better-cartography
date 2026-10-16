@@ -20,7 +20,8 @@ public struct RoutingRequest: Sendable {
 extension RoutingRequest: Equatable {}
 
 /// Ranks a phase's manifest tools for a request (#502). The candidates are the rows of
-/// the phase's domains and its pinned `defaults`; in order: explicitly requested
+/// the phase's domains, pinned `defaults` and explicitly related implemented layer
+/// operations; in order: explicitly requested
 /// operation ids; tool names or ids cited in the text; rows a request word names directly
 /// (`ToolPhase.hints`); rows whose id and summary share the most informative request
 /// words (words most of the phase's rows share, and filler, are ignored); implemented
@@ -78,7 +79,7 @@ public struct PhaseRanking: Sendable {
     public func domainTools(for phase: ToolPhase, request: RoutingRequest,
                             limit: Int = PhaseRouter.maximumDomainTools) -> [ManifestTool] {
         guard limit > 0 else { return [] }
-        let rows = candidates(for: phase)
+        let rows = layerTargetCandidates(for: phase, request: request)
         guard !rows.isEmpty else { return [] }
         let ids = Set(rows.map(\.id))
         let text = request.text.lowercased()
@@ -112,7 +113,7 @@ public struct PhaseRanking: Sendable {
         }
         let needsLayerID = selected.contains { id in
             guard let row = catalog.manifest.row(id: id), row.isImplemented else { return false }
-            return row.arguments.contains { $0.required && $0.type == "layer_id" }
+            return Self.requiresLayerID(row)
         }
         // Use only this host's catalog, never fetch or expose an operation outside
         // its selected scope. One ID read replaces the lowest-ranked slot; the
@@ -145,8 +146,9 @@ public struct PhaseRanking: Sendable {
     }
 }
 
-/// Presents each turn the five control tools and one to five phase tools, including
-/// a tree read when the selected implemented operations require layer IDs
+/// Presents each turn the five control tools and one to five phase-ranked tools,
+/// including explicitly related implemented layer operations and a prerequisite
+/// tree read when selected implemented operations require layer IDs
 /// (#502, PLAN §4.9): between 6 and 10 tools, however large the manifest grows. A request
 /// that spans domains is planned as several phases, so no capability it names is lost to
 /// the first phase's routing; `switch_phase` moves between them.
