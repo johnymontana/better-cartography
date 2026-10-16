@@ -861,6 +861,40 @@ resolution to a target scoped to `(document_id, revision)` or one `needs_input`)
 `agent.constraint.remove` (user constraints, session state whose provenance has no
 agent value); `host.selection.get` is implemented too.
 
+**Amended 2026-10-16 (#554): same-document context replacement.** Revert and
+package reopen in an existing session retain the same document UUID's confirmed
+constraint records, host context, stale references and bounded change ring.
+Selection and constraint scopes are checked against the replacement contents:
+removed layers become stale rather than acquiring a new target, and the old host
+revision stays visibly stale until the host supplies a fresh context. Replacement
+with a different document clears this state. Context copying/invalidation precedes
+the publication permit; authorization and run controls are never adopted.
+
+JSON replacement also discards ordinary pending/granted approvals and scope grants,
+including equal-revision different-UUID replacements. Trusted receipts and the
+user-event watermark remain invalidated so replacement cannot re-attest an old
+event; a bare default policy state would incorrectly revive that event (#556).
+The prepared policy candidate is published with the replacement, outside which
+no decision is transferred. #555 still owns post-commit pruning, inspection staging
+bounds and the CTE safety tests.
+
+The project card retains every current-revision pending approval even when the
+required sections exceed its budget. This is context, never permission to resume
+an action. The `user_explicit`/`user_confirmed` provenance enum is a factual claim,
+not authentication: all constraint mutations retain #322's settings-change gate
+unless #556/#329 supply an exact one-use request authorization from an actual fresh
+user event. A model-selected event ID, restored record or compacted summary cannot
+mint that authorization. Keep that gate if constraint wording or routing changes.
+
+The remaining #323 fresh-process structured-constraint persistence/replay and
+goal/constraint/unresolved-question compaction integration remain open under
+#323/#540 and #50. The production runner already restates its current goal and
+stored confirmed constraint facts for every generation; this does not establish
+automatic engine-record persistence or replay. Those runtime integrations must
+restore facts only, preserve document/scope/lifetime and invalidate removed targets,
+and never replay approvals, leases or effects. #554's same-session replacement
+tests do not establish those gates or close #323.
+
 ### Automated label/style constraints (#602, engineering contract)
 
 Capability invocation (including ordinary CLI capability calls), change-set begin,

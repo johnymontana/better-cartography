@@ -488,6 +488,20 @@ struct UserEventWindow {
 }
 
 impl Approvals {
+    /// A replacement cannot inherit an ordinary pending decision, one-use
+    /// grant or scope, including when another UUID has the same revision.
+    /// Keep the invalidated trusted receipts/event watermark so reload cannot
+    /// bless the same old attested user event as a fresh request (#556).
+    pub(crate) fn for_document_replacement(&self) -> Self {
+        let mut replacement = self.clone();
+        replacement.pending.clear();
+        replacement.granted.clear();
+        replacement.scopes.clear();
+        replacement.invalidate_trusted();
+        replacement.prune_agent_owners();
+        replacement
+    }
+
     /// Loading or replacing a document must never revive a trusted lease,
     /// even if a later load brings the same UUID/revision back.
     pub(crate) fn invalidate_trusted(&mut self) {

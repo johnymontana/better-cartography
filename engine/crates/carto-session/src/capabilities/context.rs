@@ -85,7 +85,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Agent,
         kind: Kind::Inspect,
-        summary: "The compact project card: document, view, selection (and stale selections), locks, active user constraints, warnings and jobs, never shortened; then layers and recent changes within the budget, each shortened section listed in omitted with the agent.context.list call that pages it. chars and an estimated token count are reported; over_budget is true when the sections that are never shortened alone exceed it.",
+        summary: "The compact project card: document, view, selection (and stale selections), locks, active user constraints, current pending approvals, warnings and jobs, never shortened; then layers and recent changes within the budget, each shortened section listed in omitted with the agent.context.list call that pages it. chars and an estimated token count are reported; over_budget is true when the sections that are never shortened alone exceed it.",
         arguments: &[opt(
             "max_chars",
             ValueType::Integer,
@@ -103,6 +103,7 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#323",
         tests: &[
             "card_never_drops_locks_constraints_or_selection",
+            "card_keeps_current_pending_approval_when_required_context_exceeds_budget",
             "agent_context_get_matches_session",
         ],
         bindings: Bindings {
@@ -272,7 +273,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Agent,
         kind: Kind::Action,
-        summary: "Record a constraint the user stated or confirmed (provenance user_explicit or user_confirmed; there is no agent source): an empty id is assigned. Session state, restored by the runtime on reopen; not undoable. The engine captures actual region_crs metadata, ignoring a caller-selected CRS.",
+        summary: "Record a constraint the user stated or confirmed: an empty id is assigned. Claimed user_explicit/user_confirmed provenance grants no authority: ordinary settings approval or a trusted host's exact fresh-user-event authorization is required. Session facts survive same-document replacement; fresh-process store replay remains #323/#540. Not undoable. The engine captures actual region_crs metadata, ignoring a caller-selected CRS.",
         arguments: &[arg(
             "record",
             SCHEMA_CONSTRAINT,
@@ -302,7 +303,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Agent,
         kind: Kind::Action,
-        summary: "Revise a constraint at the user's request: its text, value, scope, lifetime or whether it is active. Only explicit region/scope changes rebind the region to the actual current map CRS; wording/expiry/active changes cannot bless historical coordinates.",
+        summary: "Revise a constraint at the user's request: its text, value, scope, lifetime or whether it is active. Ordinary settings approval or trusted exact fresh-user-event authorization is required; model-authored provenance grants no authority. Only explicit region/scope changes rebind the region to the actual current map CRS; wording/expiry/active changes cannot bless historical coordinates.",
         arguments: &[
             CONSTRAINT_ID,
             arg(
@@ -332,7 +333,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Agent,
         kind: Kind::Action,
-        summary: "Remove a constraint at the user's request.",
+        summary: "Remove a constraint at the user's request, with ordinary settings approval or trusted exact fresh-user-event authorization. Model-authored provenance grants no authority.",
         arguments: &[CONSTRAINT_ID],
         result: ValueType::Boolean,
         availability: Availability::Implemented,

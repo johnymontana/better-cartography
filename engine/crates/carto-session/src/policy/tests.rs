@@ -783,6 +783,50 @@ fn context_request(s: &Session) -> InvokeRequest {
 }
 
 #[test]
+fn json_replacement_discards_ordinary_pending_granted_and_scoped_authority() {
+    for same_document in [true, false] {
+        let mut session = Session::new("Original decisions");
+        let first = constraint_request(&session, 7, "user_explicit");
+        let Outcome::NeedsApproval { approval_id, .. } = session.invoke(first.clone()) else {
+            panic!("constraint must need approval");
+        };
+        session.grant_approval(&approval_id).unwrap();
+        let mut pending = first.clone();
+        pending.arguments["record"]["text"] = json!("another pending decision");
+        assert!(matches!(
+            session.invoke(pending),
+            Outcome::NeedsApproval { .. }
+        ));
+        session.grant_scope(ScopeGrant {
+            operations: vec!["agent.constraint.remove".into()],
+            targets: vec![],
+            effects: vec![Effect::SettingsChange],
+            max_bytes: None,
+            revision: session.revision(),
+        });
+        assert_eq!(session.approvals.pending.len(), 1);
+        assert_eq!(session.approvals.granted.len(), 1);
+        assert_eq!(session.approvals.scopes.len(), 1);
+        let replacement = if same_document {
+            session.project_json().unwrap()
+        } else {
+            Session::new("Foreign UUID, same revision")
+                .project_json()
+                .unwrap()
+        };
+        session.load_project_json(&replacement).unwrap();
+        assert!(session.pending_approvals().is_empty());
+        assert!(session.approvals.granted.is_empty());
+        assert!(session.approvals.scopes.is_empty());
+        assert!(session.grant_approval(&approval_id).is_err());
+        assert_eq!(
+            session.invoke(with_approval(first, &approval_id)),
+            denied("policy.approval_unknown", "agent.constraint.add")
+        );
+    }
+}
+
+#[test]
 fn agent_trusted_leases_require_exact_run_and_preserve_native_context_scope() {
     let mut s = Session::new("Distinct host authority");
     let native_scope = s.grant_host_context_scope();

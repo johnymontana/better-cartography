@@ -77,7 +77,7 @@ ProjectCardTokenBudget` on 2026-10-13:
 |---|---|---|---|---|
 | First draft, twelve layers + locked group (before the fixes below) | 3160 | 1916 | 1.65 | — |
 | Twelve layers + locked group, two constraints, selection, 17 changes | 2124 | 1145 | 1.86 | 1465 |
-| Sixty-one layers, cut to the default budget | 2167 | 1338 | 1.62 | 1495 |
+| Sixty input layers (plus their group), cut to the default budget | 2167 | 1338 | 1.62 | 1495 |
 
 UUIDs cost about 31 tokens each and digits one each, so the planned 3.6 characters per
 token (5400 characters for 1500 tokens) was off by half. The card now names layers in
@@ -94,7 +94,7 @@ From `engine/`:
 
 - `cargo fmt --all --check`: clean.
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
-- `cargo test --workspace`: see the PR body for the final counts.
+- `cargo test --workspace`: 1,450 passed in the original PR #549 receipt (historical source, not a check of current main).
 - `cargo test -p carto-session capabilit`: completeness tests pass
   (`implemented_rows_have_handlers_and_handlers_have_rows`, `cited_tests_and_schemas_exist`,
   `native_bindings_resolve`, `session_methods_have_rows`, `committed_capabilities_json_is_up_to_date`).
@@ -135,11 +135,16 @@ test above.
 
 `ConversationStore.ConstraintRecord.text` holds `serde_json::to_string(&engine_record)`
 verbatim, `active` mirrors `record.active`, `sourceEventID` is `record.provenance.event_id`.
-On reopen the runtime replays every active record through `agent.constraint.add` (an
-`Engine.invoke` loop; ids are kept) — or `replace_constraints` once an export exists.
-Compaction keeps them because they are engine state, not transcript entries; old tool
-output is told apart from current state by the `revision` every outcome and target
-carries and by the card's `host context read at revision …` line.
+This is the intended storage bridge, not a shipped runtime path. The current runner
+restates its current goal and the conversation store's confirmed constraint text on
+each generation, but does not automatically write structured engine constraints to
+that store or replay them after a fresh-process reopen. #323/#540 retain that
+integration and the goal/constraint/unresolved-question compaction acceptance.
+Replay must restore facts only through a trusted host path, never model-authored
+`agent.constraint.add` calls or restored approvals. Preserve document identity,
+provenance, lifetime, regional CRS and stale target validation; never mint a fresh
+user-event authorization from a stored record. Old tool output remains tied to its
+recorded revision, while a fresh context card reports the current revision.
 
 ## Deviations from the shared contract
 
@@ -169,3 +174,36 @@ carries and by the card's `host context read at revision …` line.
 - Feature hit-testing on the canvas (#327/M3-J): feature selection comes from the
   attribute table only.
 - A change observer in the app (#502/#329): the ring is fed by the FFI's drains today.
+
+
+## Same-document replacement correction — 2026-10-16 (#554)
+
+`Session::replace_document` now carries context only when the replacement has the
+same document UUID; `load_project_json` applies the same rule. Constraints, host
+context, stale references and the bounded change ring survive. Removed selected
+layers/features are removed from the active selection and become stale references;
+removed constraint targets move to `stale_layer_ids`. The replacement revision
+advances, so retained host context remains visibly stale until synchronized. A
+different UUID starts without the previous document's context. This does not
+persist constraints into a package or establish fresh-process replay.
+
+The project card includes current-revision pending approvals in its required,
+never-shortened sections. JSON replacement clears ordinary pending/granted/scoped
+authority, preventing a previous UUID's equal-revision decision from appearing in
+the new card. It retains the invalidated trusted-event watermark rather than
+reviving an old attestation. #555 retains post-commit policy pruning, inspection
+staging bounds and CTE safety qualification.
+Constraint row summaries and ADR 0012 now name the actual trust boundary: #322
+settings-change approval or #556/#329's exact fresh-user-event authorization.
+`user_explicit` and a model-selected event ID alone grant no authority.
+
+Current verification commands/results and exact native click paths belong in the
+#554 PR body. The FFI regression uses actual package save/open/replacement and
+checks preserved constraint IDs, stale targets, host revision and change-ring
+continuity, failed-open preservation and isolation after opening another UUID.
+JSON replacement and required-card approval regressions run independently.
+
+Remaining #323 obligations stay open: #323/#540 own automatic structured record
+persistence and fresh-process replay, plus integrated goal/confirmed constraints/
+unresolved-question compaction and save/reopen qualification. Actual native/model
+checks and #50 qualification are not inferred from engine or FFI tests.
