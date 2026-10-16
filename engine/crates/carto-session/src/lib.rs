@@ -1609,6 +1609,12 @@ pub struct Session {
     #[cfg(test)]
     terrain_inspection_test_url_resolver:
         Option<std::sync::Arc<carto_data::terrain::TerrainUrlResolver>>,
+    #[cfg(test)]
+    terrain_job_test_control: Option<carto_terrain::TerrainReadControl>,
+    #[cfg(test)]
+    terrain_job_test_url_resolver: Option<std::sync::Arc<carto_data::terrain::TerrainUrlResolver>>,
+    #[cfg(test)]
+    terrain_job_before_publication: Option<std::sync::Arc<jobs::TerrainJobPublicationGate>>,
     #[cfg(any(test, feature = "test-support"))]
     database_query_test_configuration: Option<database_read::QueryTestConfiguration>,
 }
@@ -1662,6 +1668,12 @@ impl Session {
             terrain_inspection_test_control: None,
             #[cfg(test)]
             terrain_inspection_test_url_resolver: None,
+            #[cfg(test)]
+            terrain_job_test_control: None,
+            #[cfg(test)]
+            terrain_job_test_url_resolver: None,
+            #[cfg(test)]
+            terrain_job_before_publication: None,
             #[cfg(any(test, feature = "test-support"))]
             database_query_test_configuration: None,
         }

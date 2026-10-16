@@ -1607,6 +1607,7 @@ impl JobRegistry {
                     original_journal: table.journal.clone(),
                     original_observer: table.observer.clone(),
                     publication_progress: Mutex::new(None),
+                    agent_read_cancellation: None,
                 }),
                 owner_lease,
             )
@@ -2437,6 +2438,9 @@ pub struct JobHandle {
     original_journal: Option<Arc<JobJournal>>,
     original_observer: Option<Arc<dyn JobObserver>>,
     publication_progress: Mutex<Option<JobProgress>>,
+    /// Atomic read cancellation stays attached through native work and its
+    /// final observer/journal callbacks, independently of registry delivery.
+    agent_read_cancellation: Option<crate::agent_control::AgentReadCancellationLease>,
     // Drop last, after callback/journal owners; also runs during unwinding.
     #[allow(dead_code)]
     physical: PhysicalJobLease,
@@ -2876,6 +2880,27 @@ impl Session {
         }
     }
 
+    /// Own the actual worker token before registration can enter admission or
+    /// observer callbacks. Stop only sets that atomic token; a blocked client
+    /// callback cannot delay native cancellation. A new handle retains the
+    /// lease until its real worker and completion callbacks have returned.
+    pub(crate) fn register_job_with_read_cancellation(
+        &self,
+        spec: JobSpec,
+        token: &Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<JobTicket, SessionError> {
+        let agent = self.active_agent_run();
+        let lease = agent
+            .as_ref()
+            .map(|agent| agent.track_read_cancellation(token))
+            .transpose()?;
+        let mut ticket = self.register_job(spec)?;
+        if let JobTicket::New(handle) = &mut ticket {
+            handle.agent_read_cancellation = lease;
+        }
+        Ok(ticket)
+    }
+
     /// The job `request`'s idempotency key already names, this registry's
     /// or a journaled one, as [`register_job`](Self::register_job) would
     /// return it; `None` without a key. An import row asks before reading a
@@ -2970,3 +2995,22 @@ impl Session {
 
 #[cfg(test)]
 mod tests;
+
+/// Test-only boundary after actual application/preparation and before final
+/// publication. Channels put a finite ceiling on both test and worker waits.
+#[cfg(test)]
+pub(crate) struct TerrainJobPublicationGate {
+    pub(crate) entered: std::sync::mpsc::Sender<()>,
+    pub(crate) release: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+#[cfg(test)]
+impl TerrainJobPublicationGate {
+    pub(crate) fn hold(&self) {
+        self.entered.send(()).unwrap();
+        self.release
+            .lock()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("release actual terrain publication boundary");
+    }
+}

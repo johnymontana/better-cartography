@@ -121,6 +121,44 @@ impl Session {
         Ok(())
     }
 
+    /// Automated Terrain v1 import/generation cannot currently prove regional
+    /// confinement. Relevant source, replacement and destination-group scopes
+    /// all apply; a new root layer is still covered by document-wide scope.
+    pub(crate) fn check_terrain_write_constraints(
+        &self,
+        targets: &[LayerId],
+        intent: EditIntent,
+    ) -> Result<(), SessionError> {
+        if intent == EditIntent::Manual {
+            return Ok(());
+        }
+        for record in self.constraints() {
+            if record.kind != ConstraintKind::RestrictRegion
+                || record.scope.document_id != self.document_id().to_string()
+                || !record.is_live(self.revision())
+            {
+                continue;
+            }
+            let document_wide =
+                record.scope.layer_ids.is_empty() && record.scope.stale_layer_ids.is_empty();
+            let covered = targets
+                .iter()
+                .find(|target| self.constraint_covers(record, **target));
+            if document_wide || covered.is_some() {
+                let target = covered
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| "new terrain layer".into());
+                self.constraint_region(record, &target)?;
+                return Err(Self::constraint_refusal(
+                    record,
+                    &target,
+                    "terrain import or generation cannot be proven confined to the captured region",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn strict_constraint_extent(
         &self,
         id: &str,

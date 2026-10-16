@@ -395,9 +395,17 @@ fn import_spec(
     let resolution_m = a.f64("resolution")?;
     let map_scale_denominator = a.f64("map_scale_denominator")?;
     let parent = match a.opt_layer_id("parent_id")? {
-        Some(parent) => Some(s.existing_layer(&parent)?),
+        Some(parent) => {
+            let parent = s.existing_layer(&parent)?;
+            s.check_unlocked(parent)?;
+            Some(parent)
+        }
         None => None,
     };
+    s.check_terrain_write_constraints(
+        parent.as_slice(),
+        crate::constraint_edits::EditIntent::Capability,
+    )?;
     Ok(Gate::Go(TerrainImportSpec {
         sources,
         ownership: if copy {
@@ -429,6 +437,8 @@ fn run_import(
 ) -> Result<Reply, SessionError> {
     let name = a.str("name")?;
     let control = TerrainReadControl::new(IMPORT_BUDGET)?;
+    #[cfg(test)]
+    let control = s.terrain_job_test_control.clone().unwrap_or(control);
     let mut snapshot =
         match s.snapshot_terrain_import_registered(row, spec, control, request_of(a), true)? {
             Started::New(snapshot) => snapshot,
@@ -436,6 +446,10 @@ fn run_import(
         };
     if local {
         snapshot = snapshot.with_url_resolver(local_only_url_resolver());
+    }
+    #[cfg(test)]
+    if !local && let Some(resolver) = s.terrain_job_test_url_resolver.clone() {
+        snapshot = snapshot.with_url_resolver(resolver);
     }
     let job_id = snapshot.job_id().map(ToString::to_string);
     let prepared = snapshot
@@ -1109,6 +1123,8 @@ fn mask_verify(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError
         return Ok(reply);
     }
     let control = TerrainReadControl::new(IMPORT_BUDGET)?;
+    #[cfg(test)]
+    let control = s.terrain_job_test_control.clone().unwrap_or(control);
     match s.verify_terrain_masks_registered(&id, control, request_of(a))? {
         Started::New((job, dependencies)) => {
             let summary = format!("{} mask dependency(ies) prepared", dependencies.len());
@@ -1133,6 +1149,8 @@ fn source_verify(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionErr
         return Ok(reply);
     }
     let control = TerrainReadControl::new(IMPORT_BUDGET)?;
+    #[cfg(test)]
+    let control = s.terrain_job_test_control.clone().unwrap_or(control);
     match s.verify_terrain_sources_local_registered(&id, control, request_of(a))? {
         Started::New((job, verification)) => {
             let summary = if verification.ready {
@@ -1238,6 +1256,22 @@ fn generation_layers(
         Some(id) => Some(s.existing_layer(&id)?),
         None => None,
     };
+    // Locks are a metadata prerequisite, before local descriptor/native
+    // preflight. A refused destination never grants source acquisition.
+    s.check_unlocked(source)?;
+    if let Some(id) = replace {
+        s.check_unlocked(id)?;
+    }
+    if let Some(id) = parent {
+        s.check_unlocked(id)?;
+    }
+    s.check_terrain_write_constraints(
+        &[Some(source), replace, parent]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>(),
+        crate::constraint_edits::EditIntent::Capability,
+    )?;
     Ok((source, replace, parent))
 }
 
@@ -1314,6 +1348,8 @@ fn contours_run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionErro
         replace,
     };
     let control = TerrainReadControl::new(DERIVED_BUDGET)?;
+    #[cfg(test)]
+    let control = s.terrain_job_test_control.clone().unwrap_or(control);
     let snapshot = match s.snapshot_contours_registered(spec, control, request_of(a), true)? {
         Started::New(snapshot) => snapshot,
         Started::Existing(record) => return existing(&record),
@@ -1361,6 +1397,8 @@ fn classes_run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError
         replace,
     };
     let control = TerrainReadControl::new(DERIVED_BUDGET)?;
+    #[cfg(test)]
+    let control = s.terrain_job_test_control.clone().unwrap_or(control);
     let snapshot = match s.snapshot_classes_registered(spec, control, request_of(a), true)? {
         Started::New(snapshot) => snapshot,
         Started::Existing(record) => return existing(&record),

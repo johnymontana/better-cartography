@@ -368,10 +368,11 @@ impl Session {
             .on_cancel(move || cancel.cancel())
             .run_inline();
         spec.kind = JobKind::Terrain;
-        let job = match self.register_job(spec)? {
-            JobTicket::New(job) => job,
-            JobTicket::Existing(record) => return Ok(Started::Existing(record)),
-        };
+        let job =
+            match self.register_job_with_read_cancellation(spec, control.cancellation_token())? {
+                JobTicket::New(job) => job,
+                JobTicket::Existing(record) => return Ok(Started::Existing(record)),
+            };
         if let Err(e) = job.start_unless_cancelled(&|| control.check_cancelled().is_err()) {
             return Err(cancelled_or(&control, e));
         }

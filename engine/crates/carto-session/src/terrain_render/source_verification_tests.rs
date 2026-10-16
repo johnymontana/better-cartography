@@ -114,6 +114,140 @@ fn no_image(controller: &TerrainSceneController, id: LayerId, output: TerrainOut
 }
 
 #[test]
+fn controlled_source_verification_stop_and_close_refuse_prepared_runtime_invalidation() {
+    for close in [false, true] {
+        let (_directory, mut session, controller, _, linked, output) = setup();
+        let ready = render(&session, &controller, linked, output);
+        let compatibility = controller.compatibility.load(Ordering::Acquire);
+        let version = controller.version.load(Ordering::Acquire);
+        let before = session.project_json().unwrap();
+        session.take_change_events();
+        let run = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let document = session.agent_document_control();
+        let registry = session.jobs();
+        let (entered, reached) = mpsc::channel();
+        let (released, release) = mpsc::channel();
+        session.terrain_job_before_publication =
+            Some(Arc::new(crate::jobs::TerrainJobPublicationGate {
+                entered,
+                release: Mutex::new(release),
+            }));
+        let outcome = std::thread::scope(|scope| {
+            let task = scope.spawn(|| {
+                session.invoke_agent_controlled(
+                    &run,
+                    crate::InvokeRequest::new(
+                        "terrain.source.verify",
+                        serde_json::json!({"layer_id":linked}),
+                    ),
+                )
+            });
+            reached
+                .recv_timeout(Duration::from_secs(30))
+                .expect("actual successful verification prepared its cache edits");
+            assert_eq!(
+                registry.retirement_snapshot().physical_live_job_ids.len(),
+                1
+            );
+            if close {
+                document.invalidate();
+            } else {
+                run.stop();
+            }
+            assert_eq!(
+                registry.retirement_snapshot().physical_live_job_ids.len(),
+                1
+            );
+            released.send(()).unwrap();
+            task.join().unwrap()
+        });
+        assert!(
+            matches!(outcome, crate::Outcome::Cancelled { .. }),
+            "{}",
+            outcome.to_json()
+        );
+        assert_eq!(session.project_json().unwrap(), before);
+        assert!(session.take_change_events().is_empty());
+        assert_eq!(
+            controller.compatibility.load(Ordering::Acquire),
+            compatibility
+        );
+        assert_eq!(controller.version.load(Ordering::Acquire), version);
+        assert!(Arc::ptr_eq(
+            controller.state.lock().unwrap().entries[&linked]
+                .ready
+                .as_ref()
+                .unwrap(),
+            &ready
+        ));
+        assert!(
+            registry
+                .retirement_snapshot()
+                .physical_live_job_ids
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn source_verification_capture_retains_originating_run_and_refuses_agent_revision_change() {
+    for stopped_origin in [false, true] {
+        let (_directory, mut session, controller, _, linked, output) = setup();
+        let ready = render(&session, &controller, linked, output);
+        let origin = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let later = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        // These direct snapshot captures qualify the off-lock shared API's
+        // binding; the separate test above invokes the actual controlled row.
+        session.active_agent_control = Some(origin.clone());
+        let result = session
+            .snapshot_terrain_sources(&linked.to_string())
+            .unwrap()
+            .verify(&control())
+            .unwrap();
+        session.active_agent_control = Some(later.clone());
+        if stopped_origin {
+            origin.stop();
+        } else {
+            session
+                .rename_layer(&linked.to_string(), "Manual name survives")
+                .unwrap();
+        }
+        let before = session.project_json().unwrap();
+        let compatibility = controller.compatibility.load(Ordering::Acquire);
+        let refused = session.finish_terrain_source_verification(result);
+        if stopped_origin {
+            assert!(matches!(
+                refused,
+                Err(SessionError::Command(
+                    carto_core::command::CommandError::Cancelled
+                ))
+            ));
+        } else {
+            assert!(matches!(refused, Err(SessionError::StaleRevision { .. })));
+        }
+        assert!(!later.is_stopped(), "a later run cannot lend its admission");
+        assert_eq!(session.project_json().unwrap(), before);
+        assert_eq!(
+            controller.compatibility.load(Ordering::Acquire),
+            compatibility
+        );
+        assert!(Arc::ptr_eq(
+            controller.state.lock().unwrap().entries[&linked]
+                .ready
+                .as_ref()
+                .unwrap(),
+            &ready
+        ));
+    }
+}
+
+#[test]
 fn explicit_failed_verification_retires_final_without_draw_and_exact_restore_recomputes() {
     let (directory, mut session, controller, managed, linked, output) = setup();
     let good_managed = render(&session, &controller, managed, output);
