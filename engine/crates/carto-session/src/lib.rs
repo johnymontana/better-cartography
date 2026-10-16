@@ -1593,6 +1593,11 @@ pub struct Session {
     job_journal_root: Option<PathBuf>,
     /// Prepared and recent agent change-sets (#44): in memory only.
     changesets: changeset::ChangeSetLedger,
+    #[cfg(test)]
+    terrain_inspection_test_control: Option<carto_terrain::TerrainReadControl>,
+    #[cfg(test)]
+    terrain_inspection_test_url_resolver:
+        Option<std::sync::Arc<carto_data::terrain::TerrainUrlResolver>>,
 }
 
 impl Session {
@@ -1640,6 +1645,10 @@ impl Session {
             context: host_context::ContextState::default(),
             job_journal_root: None,
             changesets: changeset::ChangeSetLedger::default(),
+            #[cfg(test)]
+            terrain_inspection_test_control: None,
+            #[cfg(test)]
+            terrain_inspection_test_url_resolver: None,
         }
     }
 
