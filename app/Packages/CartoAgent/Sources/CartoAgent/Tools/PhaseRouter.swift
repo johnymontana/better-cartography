@@ -20,7 +20,8 @@ public struct RoutingRequest: Sendable {
 extension RoutingRequest: Equatable {}
 
 /// Ranks a phase's manifest tools for a request (#502). The candidates are the rows of
-/// the phase's domains and its pinned `defaults`; in order: explicitly requested
+/// the phase's domains, pinned `defaults` and explicitly related implemented layer
+/// operations; in order: explicitly requested
 /// operation ids; tool names or ids cited in the text; rows a request word names directly
 /// (`ToolPhase.hints`); rows whose id and summary share the most informative request
 /// words (words most of the phase's rows share, and filler, are ignored); implemented
@@ -145,8 +146,9 @@ public struct PhaseRanking: Sendable {
     }
 }
 
-/// Presents each turn the five control tools and one to five phase tools, including
-/// a tree read when the selected implemented operations require layer IDs
+/// Presents each turn the five control tools and one to five phase-ranked tools,
+/// including explicitly related implemented layer operations and a prerequisite
+/// tree read when selected implemented operations require layer IDs
 /// (#502, PLAN §4.9): between 6 and 10 tools, however large the manifest grows. A request
 /// that spans domains is planned as several phases, so no capability it names is lost to
 /// the first phase's routing; `switch_phase` moves between them.
