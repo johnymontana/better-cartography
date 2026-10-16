@@ -3,6 +3,7 @@ import AppKit
 import CartoAgent
 import CartoEngine
 import SwiftUI
+import Synchronization
 import UniformTypeIdentifiers
 
 extension UTType {
@@ -16,7 +17,7 @@ extension UTType {
 /// swap the on-disk `data.duckdb` out from under an open connection. So the
 /// engine works on a copy in a per-document temporary directory and exports
 /// it into the package on every save (ADR 0003).
-final class MapDocument: DraftAwareDocument {
+class MapDocument: DraftAwareDocument {
     let engine: Engine
     nonisolated private let nativeHistory = NativeDocumentHistory()
     @MainActor private var nativeUndoTargets: [String: NativeHistoryUndoTarget] = [:]
@@ -35,6 +36,9 @@ final class MapDocument: DraftAwareDocument {
 
     /// The identity each save writes (#496).
     private let identitySaves = DocumentIdentitySaves()
+    nonisolated private let identityRegistry: DocumentFileIdentityRegistry
+    nonisolated private let preparedWrites = DocumentPreparedWrites()
+    nonisolated private let openingPublication = Mutex<DocumentFileIdentityRegistry.Publication?>(nil)
     @MainActor lazy var state = DocumentState()
     @MainActor lazy var terrainRequests = DocumentRequests()
     /// Pushes the selection and view into the engine as host context (#323).
@@ -148,9 +152,14 @@ final class MapDocument: DraftAwareDocument {
     // NSDocument's inherited URL initializer invokes this through Objective-C
     // on its opening queue. An implicit Swift initializer acquires MainActor
     // isolation and traps there, even when read(from:) is nonisolated.
-    nonisolated override init() {
+    nonisolated override convenience init() {
+        self.init(identityRegistry: .app)
+    }
+
+    nonisolated init(identityRegistry: DocumentFileIdentityRegistry) {
         let documentEngine = Engine()
         engine = documentEngine
+        self.identityRegistry = identityRegistry
         conversationSession = DocumentConversationSession(service: .app, jobs: EngineJobOutcomeSource(engine: documentEngine))
         // macOS 27's SDK annotates NSDocument's class MainActor but documents
         // this initializer on the concurrent opening queue (NSDocument.h).
@@ -215,11 +224,29 @@ final class MapDocument: DraftAwareDocument {
     // URL callbacks avoid FileWrapper materializing multi-gigabyte terrain data.
     // The session privately owns its database and managed files after a read.
     nonisolated override func read(from url: URL, ofType typeName: String) throws {
+        try readPackage(from: url, template: bc_readingSnapshot)
+    }
+
+    /// A bundled template is read privately, then its loader forks in memory
+    /// before presentation. It must never claim or rewrite an editable package.
+    nonisolated func readTemplate(from url: URL, ofType typeName: String) throws {
+        try readPackage(from: url, template: true)
+    }
+
+    private nonisolated func readPackage(from url: URL, template: Bool) throws {
         guard nativeSaveOwnership.beginReplacement() else {
             throw NSError(domain:"BetterCartography.NativeHost",code:2,userInfo:[NSLocalizedDescriptionKey:"A native save is still in flight; wait for its actual callback before replacing the document."])
         }
         defer { nativeSaveOwnership.finishReplacement() }
-        try DocumentPackageIO.read(engine: engine, from: url)
+        do {
+            if template {
+                try DocumentPackageIO.read(engine: engine, from: url)
+                openingPublication.withLock { $0 = nil }
+            } else {
+                let publication = try identityRegistry.read(engine: engine, from: url)
+                openingPublication.withLock { $0 = publication }
+            }
+        } catch { throw DocumentReadError.adapt(error) }
         // Reconciliation compares effects with this revision, however late the
         // history store is first opened (#324).
         // A re-read (revert, a restored version) while the history is open starts
@@ -228,6 +255,21 @@ final class MapDocument: DraftAwareDocument {
                                            packagePath: url.path)
         documentModelDidRead()
         nativeHistory.didRead()
+    }
+
+    nonisolated override func bc_didInitializeContents() {
+        let publication = openingPublication.withLock { value in
+            defer { value = nil }
+            return value
+        }
+        // NSDocument captures its modification date before read(from:). A
+        // durable identity fork is our own atomic write during that read.
+        // Acknowledge only its exact publication after AppKit installs the
+        // original baseline; later external changes retain native conflict UI.
+        if let publication,
+           let date = publication.correctedModificationDate(replacing: fileModificationDate, at: fileURL) {
+            fileModificationDate = date
+        }
     }
 
     private nonisolated let nativeSaveOwnership = NativeDocumentSaveOwnership()
@@ -293,7 +335,7 @@ final class MapDocument: DraftAwareDocument {
     nonisolated override func write(to url: URL, ofType typeName: String,
                                     for saveOperation: NSDocument.SaveOperationType,
                                     originalContentsURL original: URL?) throws {
-        let contents = try identitySaves.contents(for: saveOperation, engine: engine, nativeBinding: nativeSaveOwnership.binding(for:saveOperation))
+        let contents = try preparedWrites.current() ?? identitySaves.contents(for: saveOperation, engine: engine, nativeBinding: nativeSaveOwnership.binding(for:saveOperation))
         // Everything after this point uses only immutable metadata/file leases.
         // Never dispatch synchronously to MainActor from a document writer.
         unblockUserInteraction()
@@ -303,6 +345,24 @@ final class MapDocument: DraftAwareDocument {
         // writes a copy, and an autosave elsewhere a temporary one, not this document.
         if saveOperation != .saveToOperation, saveOperation != .autosaveElsewhereOperation {
             conversationSession.documentWritten(documentID: contents.documentId(), revision: contents.revision())
+        }
+    }
+
+    nonisolated override func writeSafely(to url: URL, ofType typeName: String,
+                                          for saveOperation: NSDocument.SaveOperationType) throws {
+        let contents = try identitySaves.contents(for: saveOperation, engine: engine,
+                                                 nativeBinding: nativeSaveOwnership.binding(for: saveOperation))
+        // The snapshot is complete. Never leave UI blocked while another
+        // process is registering a large Finder copy under the claim lock.
+        unblockUserInteraction()
+        try preparedWrites.withContents(contents) {
+            if saveOperation == .autosaveElsewhereOperation {
+                try super.writeSafely(to: url, ofType: typeName, for: saveOperation)
+            } else {
+                try identityRegistry.withPublishedWrite(documentID: contents.documentId(), at: url) {
+                    try super.writeSafely(to: url, ofType: typeName, for: saveOperation)
+                }
+            }
         }
     }
 

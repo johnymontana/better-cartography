@@ -1,7 +1,58 @@
 //! File-backed package bridge. AppKit retains responsibility for its final
 //! coordinated replacement; Rust supplies one immutable bounded content snapshot.
 use crate::{Engine, EngineError};
-use std::{path::Path, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+
+/// A fully loaded private package, not yet visible to a document or its history.
+/// The native host decides whether its filesystem provenance requires a fork.
+#[derive(uniffi::Object)]
+pub struct PreparedPackageOpen {
+    session: Mutex<Option<carto_session::Session>>,
+    source: PathBuf,
+}
+
+#[uniffi::export]
+impl PreparedPackageOpen {
+    pub fn document_id(&self) -> Result<String, EngineError> {
+        let session = self
+            .session
+            .lock()
+            .map_err(|_| EngineError::Failed("package read lock poisoned".into()))?;
+        session
+            .as_ref()
+            .map(|session| session.document_id().to_string())
+            .ok_or_else(|| EngineError::Failed("package read was already consumed".into()))
+    }
+
+    /// Persist a Finder copy's identity before the native host exposes it.
+    /// Any publication error consumes this preparation; it cannot be adopted.
+    pub fn fork_identity_and_publish(&self) -> Result<(), EngineError> {
+        let mut session = self.take_session()?;
+        session.fork_document_identity();
+        let snapshot = session.snapshot_package_write()?;
+        let contents = session.complete_package_write(snapshot.prepare()?)?;
+        contents.write_atomic(&self.source, contents.original_package_dir())?;
+        session.record_package_write(&contents, self.source.clone());
+        *self
+            .session
+            .lock()
+            .map_err(|_| EngineError::Failed("package read lock poisoned".into()))? = Some(session);
+        Ok(())
+    }
+}
+
+impl PreparedPackageOpen {
+    fn take_session(&self) -> Result<carto_session::Session, EngineError> {
+        self.session
+            .lock()
+            .map_err(|_| EngineError::Failed("package read lock poisoned".into()))?
+            .take()
+            .ok_or_else(|| EngineError::Failed("package read was already consumed".into()))
+    }
+}
 
 #[derive(uniffi::Object)]
 pub struct PreparedPackageContents {
@@ -56,6 +107,30 @@ impl PreparedPackageContents {
 
 #[uniffi::export]
 impl Engine {
+    /// Load and validate without replacing the current document. All database
+    /// and managed-asset ownership is private to this prepared session.
+    pub fn prepare_package_open(
+        &self,
+        path: String,
+    ) -> Result<Arc<PreparedPackageOpen>, EngineError> {
+        let source =
+            std::fs::canonicalize(&path).map_err(|error| EngineError::Failed(error.to_string()))?;
+        let session = carto_session::Session::open_package(&source)?;
+        Ok(Arc::new(PreparedPackageOpen {
+            session: Mutex::new(Some(session)),
+            source,
+        }))
+    }
+
+    /// One adoption, after the host's filesystem identity transaction succeeds.
+    /// A failed preparation/publication never retires the current document.
+    pub fn adopt_package_open(
+        &self,
+        prepared: Arc<PreparedPackageOpen>,
+    ) -> Result<(), EngineError> {
+        self.replace_session(prepared.take_session()?)
+    }
+
     /// Host-owned harness artifact (#331), with exclusive final publication.
     /// Capture/finish coherence uses the native snapshot path; domain I/O and
     /// absent-target checks remain in PackageContents. No inference grant.
@@ -117,6 +192,93 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepared_open_does_not_replace_current_document_until_adopted() {
+        let directory = tempfile::tempdir().unwrap();
+        let package = directory.path().join("source.bcarto");
+        let source = Engine::new();
+        source
+            .save_package(package.to_string_lossy().into())
+            .unwrap();
+        let engine = Engine::new();
+        let current_id = engine.document_id();
+        engine.set_crs("EPSG:4326".into()).unwrap();
+        let current = engine.project_json().unwrap();
+        let prepared = engine
+            .prepare_package_open(package.to_string_lossy().into())
+            .unwrap();
+        assert_eq!(prepared.document_id().unwrap(), source.document_id());
+        assert_eq!(engine.project_json().unwrap(), current);
+        assert_eq!(engine.document_id(), current_id);
+        assert!(engine.can_undo());
+        engine.adopt_package_open(prepared.clone()).unwrap();
+        assert_eq!(engine.document_id(), source.document_id());
+        assert!(engine.adopt_package_open(prepared).is_err());
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn copy_open_publishes_existing_fork_contract_before_adoption() {
+        let directory = tempfile::tempdir().unwrap();
+        let package = directory.path().join("copy.bcarto");
+        let source = Engine::new();
+        source
+            .save_package(package.to_string_lossy().into())
+            .unwrap();
+        let original_id = source.document_id();
+        let original_revision = source.revision();
+        let engine = Engine::new();
+        let prepared = engine
+            .prepare_package_open(package.to_string_lossy().into())
+            .unwrap();
+        prepared.fork_identity_and_publish().unwrap();
+        let fork_id = prepared.document_id().unwrap();
+        assert_ne!(fork_id, original_id);
+        let disk = Engine::new();
+        disk.open_package(package.to_string_lossy().into()).unwrap();
+        assert_eq!(disk.document_id(), fork_id);
+        assert_eq!(disk.parent_document_id(), Some(original_id));
+        assert_eq!(disk.revision(), original_revision + 1);
+        engine.adopt_package_open(prepared).unwrap();
+        assert_eq!(engine.document_id(), fork_id);
+        assert_eq!(engine.project_json().unwrap(), disk.project_json().unwrap());
+        assert!(
+            !engine.can_undo(),
+            "Identity forks never add a document Undo step"
+        );
+    }
+
+    #[test]
+    fn failed_copy_publication_cannot_replace_or_be_adopted_into_current_document() {
+        let directory = tempfile::tempdir().unwrap();
+        let package = directory.path().join("copy.bcarto");
+        let source = Engine::new();
+        source
+            .save_package(package.to_string_lossy().into())
+            .unwrap();
+        let engine = Engine::new();
+        engine.set_crs("EPSG:4326".into()).unwrap();
+        let current = engine.project_json().unwrap();
+        let prepared = engine
+            .prepare_package_open(package.to_string_lossy().into())
+            .unwrap();
+        // A conflicting file appears after the read. Atomic preparation must
+        // refuse it, preserve that file, and retain the live document's Undo.
+        std::fs::remove_dir_all(&package).unwrap();
+        std::fs::write(&package, b"another writer owns this path").unwrap();
+        assert!(prepared.fork_identity_and_publish().is_err());
+        assert!(engine.adopt_package_open(prepared).is_err());
+        assert_eq!(engine.project_json().unwrap(), current);
+        assert_eq!(
+            std::fs::read(&package).unwrap(),
+            b"another writer owns this path"
+        );
+        assert!(engine.can_undo());
+        assert!(engine.undo().unwrap().is_some());
+        assert!(engine.can_redo());
+    }
+
     #[test]
     fn eval_result_snapshot_reports_written_identity_and_never_replaces_existing_target() {
         let directory = tempfile::tempdir().unwrap();

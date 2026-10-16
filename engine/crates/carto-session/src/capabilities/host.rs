@@ -123,6 +123,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "PreparedPackageContents.parent_document_id",
                 "Engine.adopt_document_identity",
                 "Engine.fork_document_identity",
+                "PreparedPackageOpen.fork_identity_and_publish",
             ],
             cli: &[],
             native: &[
