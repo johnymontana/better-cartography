@@ -232,6 +232,11 @@ struct AgentChatModelTests {
         model.consume(.init(runID: next, documentID: backend.documentID, revision: 4,
                             value: .capabilityScopeSelected(name: "Interactive Agent Preview", retainedConstraints: false)))
         #expect(!model.retainedConstraints && model.selectedCapabilityScopeName == "Interactive Agent Preview")
+        model.consume(.init(runID: next, documentID: backend.documentID, revision: 4,
+                            value: .capabilityScopeSelected(name: AgentCapabilityScope.full.name, retainedConstraints: false)))
+        #expect(model.capabilityScopeText.contains("Full beta"))
+        #expect(model.capabilityScopeHelp.contains("reported as unavailable"))
+        #expect(!model.capabilityScopeHelp.contains("unavailable in this preview"))
     }
 
     @Test func previewUnavailableAnswersExplainActualScopeWithoutDebugCodes() {

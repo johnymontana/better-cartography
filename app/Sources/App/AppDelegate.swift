@@ -31,6 +31,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
+    // MARK: - Settings (#691)
+
+    @MainActor private var settingsWindow: AgentChatSettingsWindowController?
+
+    /// Better Cartography › Settings… (⌘,).
+    @MainActor @IBAction func showSettings(_ sender: Any?) {
+        let controller = settingsWindow ?? AgentChatSettingsWindowController()
+        settingsWindow = controller
+        controller.present()
+    }
+
     // MARK: - Models (#503)
 
     /// The one Models window, made on first use.

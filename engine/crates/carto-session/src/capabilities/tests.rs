@@ -1188,6 +1188,10 @@ fn menu_actions_have_rows() {
                 .iter()
                 .any(|p| s.starts_with(p))
         })
+        // Scope selection belongs to the human host (#691), deliberately
+        // outside the model's manifest: a model must never widen its own tools
+        // by opening Settings or restoring a saved preference.
+        .filter(|s| s != "AppDelegate.showSettings")
         .filter(|s| !cited.contains(s.as_str()))
         .collect();
     assert!(

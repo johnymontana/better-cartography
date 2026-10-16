@@ -40,9 +40,7 @@ struct AgentChatPanel: View {
                         if model.rows.isEmpty {
                             Text("Ask about this map. Selection and view come from the map window. Generated text is shown separately from actual engine results.")
                                 .foregroundStyle(.secondary)
-                            Text(model.retainedConstraints
-                                 ? "Ask about the map and its recorded facts. Native editing, Save and chronological Undo remain in their ordinary menus."
-                                 : "Change layer names, visibility, opacity, blend, scale range, fill or stroke. Use the File menu to save and Edit > Undo for chronological undo. Label editing, SQL styles, data/terrain edits and agent export are unavailable in this preview.")
+                            Text(model.capabilityScopeHelp)
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         ForEach(model.rows) { row in

@@ -29,14 +29,23 @@ struct NativeAgentChatTests {
         var started: Bool { provider?.lastInstructions != nil && (provider?.model.turnsPlayed ?? 0) > 0 }
     }
 
-    private func model(document: MapDocument, root: URL, script: [FakeTurn], probe: GenerationProbe? = nil) async throws -> AgentChatModel {
+    private func model(document: MapDocument, root: URL, script: [FakeTurn], probe: GenerationProbe? = nil,
+                       settings: AgentChatSettings? = nil) async throws -> AgentChatModel {
         let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "test/chat45", revision: "pinned"), runtime: "fake", weightsBytes: 0)
         let provider = FakeModelProvider(model: FakeLanguageModel(script: script, capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
         probe?.provider = provider
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let profile = ModelProfile(id: "test-chat45", name: "Protocol test profile", text: identity.reference, vision: nil)
         let session = DocumentConversationSession(service: ConversationService(rootDirectory: root), jobs: NoJobOutcomes())
+        // Existing preview regressions keep an explicit host-selected preview.
+        // New beta tests inject their own full/default preference below.
+        let defaultsName = "ChatScope-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let selectedSettings = settings ?? AgentChatSettings(defaults: defaults)
+        if settings == nil { selectedSettings.mode = .interactivePreview }
+        defaults.removePersistentDomain(forName: defaultsName)
         let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, session: session,
+                                              settings: selectedSettings,
                                               prepareProfile: { coordinator in
             try await coordinator.ensureProvider(provider, role: .text); return profile
         })
@@ -46,6 +55,46 @@ struct NativeAgentChatTests {
         scope.beforeStop { await MainActor.run { tracked.closed = true; model.invalidate(closing: true) } }
         scope.whenQuiescent { session.forget() }
         return model
+    }
+
+    @Test func betaDefaultReachesHistoryAndScopeChangeReplacesCachedRunner() async throws {
+        let root = try directory()
+        let defaultsName = "BetaScope-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let settings = AgentChatSettings(defaults: defaults)
+        #expect(settings.capabilityScope == .full)
+        let document = MapDocument(); defer { document.close() }
+        let layer = try lineFixture(document: document, root: root)
+        let revision = document.engine.revision()
+        let chat = try await model(document: document, root: root.appendingPathComponent("history"), script: [
+            FakeTurn(steps: [.toolCall(name: "document_history_undo", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.text("The engine undid the import.")]),
+            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.text("The preview inspected the layers.")]),
+            FakeTurn(steps: [.toolCall(name: "document_history_redo", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.text("The engine redid the import.")]),
+        ], settings: settings)
+        chat.composer = "Undo the import"; chat.send()
+        try await eventually(model: chat) { !chat.busy }
+        #expect(document.engine.listLayers().isEmpty)
+        #expect(document.engine.revision() == revision + 1)
+        #expect(chat.selectedCapabilityScopeName == AgentCapabilityScope.full.name)
+        #expect(chat.rows.contains { $0.kind == .verified && $0.text.contains("document.history.undo") })
+        let conversation = chat.conversationID
+        settings.mode = .interactivePreview
+        chat.composer = "List the layers"; chat.send()
+        try await eventually(model: chat) { !chat.busy }
+        #expect(chat.conversationID == conversation)
+        #expect(chat.selectedCapabilityScopeName == AgentCapabilityScope.interactivePreview.name)
+        #expect(document.engine.revision() == revision + 1)
+        settings.mode = .full
+        chat.composer = "Redo the import"; chat.send()
+        try await eventually(model: chat) { !chat.busy }
+        #expect(chat.conversationID == conversation)
+        #expect(chat.selectedCapabilityScopeName == AgentCapabilityScope.full.name)
+        #expect(document.engine.listLayers().contains { $0.id == layer })
+        #expect(document.engine.revision() == revision + 2)
     }
 
     private func lineFixture(document: MapDocument, root: URL) throws -> String {
