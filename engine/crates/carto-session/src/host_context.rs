@@ -41,6 +41,8 @@ use serde_json::{Value, json};
 
 use crate::{CellValue, ChangeEvent, Session, SessionError, TableQuery};
 
+mod restore;
+
 /// The project card's target in tokens (#323).
 pub const CARD_TOKENS: usize = 1500;
 /// The project card's default budget in characters: [`CARD_TOKENS`] at
@@ -522,6 +524,8 @@ pub(crate) struct ContextState {
     stale: Vec<StaleRef>,
     /// The last name seen of every layer a selection or constraint names.
     names: BTreeMap<String, String>,
+    /// Selected only by the trusted conversation host, never a model field.
+    conversation: Option<uuid::Uuid>,
 }
 
 fn layer_exists(project: &Project, id: &str) -> bool {

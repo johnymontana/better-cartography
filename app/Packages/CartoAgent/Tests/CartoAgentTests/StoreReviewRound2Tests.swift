@@ -73,7 +73,8 @@ struct StoreReviewRound2Tests {
         do {
             let service = ConversationFixtures.service(directory, clock: clock)
             let (store, _) = try ConversationFixtures.open(service, id)
-            _ = try ConversationFixtures.seed(store, title: "Old")
+            let completed = try ConversationFixtures.seed(store, title: "Old")
+            try store.endRun(completed.run, state: .completed, finalRevision: 3, transcript: nil)
             try service.setRetention(RetentionPolicy(days: 30))
             #expect(store.conversations().count == 1)
         }

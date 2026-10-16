@@ -105,6 +105,7 @@ public enum EffectReconciler {
         try store.transaction { (db) throws(ConversationStoreError) in
             for row in try db.query("SELECT id, conversation_id FROM runs WHERE state = 'running' ORDER BY rowid") {
                 guard let run = row.uuid("id"), let conversation = row.uuid("conversation_id") else { continue }
+                guard !store.hasActivityOwner(conversationID: conversation) else { continue }
                 try db.run("UPDATE runs SET state = ?, ended_at = ? WHERE id = ?",
                            [.text(RunState.interrupted.rawValue), .date(now), .text(run.key)])
                 _ = try store.insert(ConversationEvent(conversationID: conversation, runID: run, kind: .runInterrupted,
@@ -112,8 +113,9 @@ public enum EffectReconciler {
                                      on: db)
                 report.interruptedRuns.append(run)
             }
-            for row in try db.query("SELECT id FROM approvals WHERE state = 'pending' ORDER BY rowid") {
+            for row in try db.query("SELECT a.id, r.conversation_id FROM approvals a JOIN runs r ON r.id = a.run_id WHERE a.state = 'pending' ORDER BY a.rowid") {
                 guard let id = row.uuid("id") else { continue }
+                if let conversation = row.uuid("conversation_id"), store.hasActivityOwner(conversationID: conversation) { continue }
                 try store.resolve(id, state: .expired, reason: reopenedReason, on: db)
                 report.expiredApprovals.append(id)
             }
@@ -121,6 +123,8 @@ public enum EffectReconciler {
             let effects = try db.query("SELECT * FROM effects ORDER BY updated_at, rowid")
                 .compactMap(ConversationStore.effectRecord)
             for var effect in effects where !effect.flags.contains(EffectFlag.imported) {
+                if let conversation = try Self.liveConversation(of: effect.runID, on: db),
+                   store.hasActivityOwner(conversationID: conversation) { continue }
                 switch effect.status {
                 case .prepared:
                     guard let job = effect.jobID else {
@@ -199,6 +203,11 @@ public enum EffectReconciler {
             }
         }
         return report
+    }
+
+    private static func liveConversation(of run: UUID, on db: SQLiteConnection)
+        throws(ConversationStoreError) -> UUID? {
+        try db.query("SELECT conversation_id FROM runs WHERE id = ?", [.text(run.key)]).first?.uuid("conversation_id")
     }
 
     /// Which sessions' saves lead to the reopened document (see the type's comment).

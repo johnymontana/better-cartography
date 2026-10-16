@@ -11,6 +11,7 @@ struct ConversationHistoryModelTests {
         var parentHasHistory = false
         var failLoad: Error?
         var calls: [String] = []
+        var retentionDiagnostic: String?
 
         init(rows: [ConversationHistoryRow] = []) { self.rows = rows }
 
@@ -34,9 +35,10 @@ struct ConversationHistoryModelTests {
         func export(_ id: UUID?, to url: URL) throws { calls.append("export:\(id == nil ? "all" : "one")") }
         func exportDiagnostics(to url: URL) throws { calls.append("diagnostics") }
 
-        func setRetention(days: Int?) throws {
+        func setRetention(days: Int?) throws -> String? {
             calls.append("retention:\(days.map(String.init) ?? "forever")")
             retentionDays = days
+            return retentionDiagnostic
         }
 
         func importFromParent() async throws -> Int {
@@ -116,23 +118,28 @@ struct ConversationHistoryModelTests {
         #expect(model.rows.count == 1)
     }
 
-    /// Delete All… is the reset for a history that cannot be read: it is offered,
-    /// says the unreadable file goes, and removes it without loading it.
-    @Test func unreadableHistoryCanStillBeDeleted() {
+    @Test func unreadableHistoryKeepsUnknownFactsAndDiagnosticsRecoveryAvailable() {
         let backend = FakeBackend(rows: [Self.row("A")])
         backend.failLoad = Unreadable()
         let model = ConversationHistoryModel(backend: backend)
-        #expect(model.unavailable != nil)
-        #expect(model.canDeleteAll)
+        #expect(model.unavailable != nil && !model.canDeleteAll)
         #expect(model.deleteAllConsequence == ConversationHistoryModel.deleteUnreadableConsequence)
-        #expect(model.deleteAllConsequence.contains("unreadable conversation history file"))
-        #expect(model.deleteAllConsequence.contains("The map, its file and its undo history are not changed"))
+        #expect(model.deleteAllConsequence.contains("files remain intact for recovery"))
         model.deleteAll()
-        #expect(backend.calls == ["removeAll"])
-        #expect(model.unavailable == nil)
-        #expect(model.rows.isEmpty)
-        #expect(!model.canDeleteAll)
-        #expect(model.deleteAllConsequence == ConversationHistoryModel.deleteAllConsequence)
+        #expect(backend.calls.isEmpty && model.unavailable != nil)
+        #expect(model.status == ConversationHistoryModel.deleteUnreadableConsequence)
+        model.exportDiagnostics(to: URL(fileURLWithPath: "/tmp/owned-diagnostics.jsonl"))
+        #expect(backend.calls == ["diagnostics"])
+        #expect(model.unavailable != nil)
+    }
+
+    @Test func aSavedRetentionSettingShowsItsSeparatePruningFailure() {
+        let backend = FakeBackend(rows: [Self.row("Protected history")])
+        backend.retentionDiagnostic = "Retention setting saved, but pruning did not finish: owned fixture failure"
+        let model = ConversationHistoryModel(backend: backend)
+        model.setRetention(.days30)
+        #expect(model.retention == .days30 && model.status == backend.retentionDiagnostic)
+        #expect(model.rows.count == 1 && model.unavailable == nil)
     }
 
     @Test func retentionChoicesMapToDays() {

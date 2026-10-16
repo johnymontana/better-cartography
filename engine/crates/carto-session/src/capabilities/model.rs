@@ -3,8 +3,7 @@
 
 use super::prelude::*;
 
-/// Map › Conversation History… (#324): the app's management sheet. The agent
-/// path stays pending until #43's `invoke` and #502's tools exist.
+/// Actual document-bound history runtime and the existing native management sheet.
 const HISTORY_SHEET: Bindings = Bindings {
     session: &[],
     ffi: &[],
@@ -12,6 +11,7 @@ const HISTORY_SHEET: Bindings = Bindings {
     native: &[
         "MapDocument.manageConversationHistory",
         "ConversationHistorySheet",
+        "HistoryHostAdapter",
     ],
 };
 
@@ -310,18 +310,21 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Agent,
         kind: Kind::Inspect,
-        summary: "The local conversations of a document, keyed by its document id.",
-        arguments: &[],
+        summary: "A complete page of the local conversations of this bound document; page with next_offset. No other document can be selected.",
+        arguments: &[
+            opt("offset", ValueType::Integer, Unit::None, "Zero-based page offset; default 0.").integer_range(0, u32::MAX as u64),
+            opt("limit", ValueType::Integer, Unit::None, "Whole conversation summaries per page; default 5, maximum 50.").integer_range(1, 50),
+        ],
         result: ValueType::Object {
-            doc: "Conversation summaries.",
+            doc: "Whole conversation summaries, total, offset, limit and next_offset; no partial field truncation.",
         },
-        availability: pending("#324"),
+        availability: Availability::Implemented,
         effect: Effect::Inspect,
         prerequisites: &[],
         cancellable: false,
         undoable: false,
-        owner: "#324",
-        tests: &[],
+        owner: "#540",
+        tests: &["history_typed_adapters_validate_and_refuse_standalone_runtime", "HistoryHostAdapterTests.productionNativeAndHeadlessHistoryRowsUseTheActualBoundStore"],
         bindings: HISTORY_SHEET,
     },
     Capability {
@@ -335,20 +338,20 @@ pub(super) const ROWS: &[Capability] = &[
                 "conversation_id",
                 ValueType::String,
                 Unit::None,
-                "The conversation.",
+                "The exact conversation UUID in this document.",
             ),
             arg("path", ValueType::Path, Unit::None, "The output file."),
         ],
         result: ValueType::Object {
             doc: "Nothing; success or an error.",
         },
-        availability: pending("#324"),
+        availability: Availability::Implemented,
         effect: Effect::FileOverwrite,
         prerequisites: &[Prerequisite::FileWrite],
         cancellable: false,
         undoable: false,
-        owner: "#324",
-        tests: &[],
+        owner: "#540",
+        tests: &["history_typed_adapters_validate_and_refuse_standalone_runtime", "HistoryHostAdapterTests.productionNativeAndHeadlessHistoryRowsUseTheActualBoundStore"],
         bindings: HISTORY_SHEET,
     },
     Capability {
@@ -361,18 +364,18 @@ pub(super) const ROWS: &[Capability] = &[
             "conversation_id",
             ValueType::String,
             Unit::None,
-            "One conversation; every one of the document when null.",
+            "One exact conversation UUID; every one of this document when null. Active or unresolved work and unrevoked durable constraints refuse removal.",
         )],
         result: ValueType::Object {
             doc: "Nothing; success or an error.",
         },
-        availability: pending("#324"),
+        availability: Availability::Implemented,
         effect: Effect::FileOverwrite,
         prerequisites: &[Prerequisite::UserConsent],
         cancellable: false,
         undoable: false,
-        owner: "#324",
-        tests: &[],
+        owner: "#540",
+        tests: &["history_typed_adapters_validate_and_refuse_standalone_runtime", "HistoryHostAdapterTests.productionNativeAndHeadlessHistoryRowsUseTheActualBoundStore"],
         bindings: HISTORY_SHEET,
     },
     Capability {
@@ -390,13 +393,13 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "Nothing; success or an error.",
         },
-        availability: pending("#324"),
+        availability: Availability::Implemented,
         effect: Effect::FileOverwrite,
         prerequisites: &[Prerequisite::FileWrite, Prerequisite::UserConsent],
         cancellable: false,
         undoable: false,
-        owner: "#324",
-        tests: &[],
+        owner: "#540",
+        tests: &["history_typed_adapters_validate_and_refuse_standalone_runtime", "HistoryHostAdapterTests.productionNativeAndHeadlessHistoryRowsUseTheActualBoundStore"],
         bindings: HISTORY_SHEET,
     },
     Capability {
@@ -409,18 +412,18 @@ pub(super) const ROWS: &[Capability] = &[
             "days",
             ValueType::Integer,
             Unit::None,
-            "Days a conversation is kept after its last use; 0 or null keeps it forever.",
-        )],
+            "Days after last use; 0 or null keeps forever. Active/pending/physically owned work and unrevoked durable facts remain protected.",
+        ).integer_range(0, i64::MAX as u64)],
         result: ValueType::Object {
-            doc: "Nothing; success or an error.",
+            doc: "Saved global retention policy and the actual removed conversation count. If pruning failed after the setting was saved, pruning_diagnostic explains the failure and the removed count is unknown.",
         },
-        availability: pending("#324"),
+        availability: Availability::Implemented,
         effect: Effect::SettingsChange,
         prerequisites: &[Prerequisite::UserConsent],
         cancellable: false,
         undoable: false,
-        owner: "#324",
-        tests: &[],
+        owner: "#540",
+        tests: &["history_typed_adapters_validate_and_refuse_standalone_runtime", "HistoryHostAdapterTests.productionNativeAndHeadlessHistoryRowsUseTheActualBoundStore"],
         bindings: HISTORY_SHEET,
     },
 ];

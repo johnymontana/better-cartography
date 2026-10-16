@@ -70,6 +70,7 @@ struct ConversationHistorySheet: View {
                     .disabled(model.selectedRow == nil)
                 Button("Delete All…") { controller.confirmDeleteAll() }
                     .disabled(!model.canDeleteAll)
+                    .help(model.deleteAllConsequence)
                 Button("Export Diagnostics…") { controller.exportDiagnostics() }
                     .help(ConversationHistoryModel.diagnosticsConsequence)
                 Spacer()
@@ -159,11 +160,11 @@ final class ConversationHistoryController: ConversationHistoryBackend {
         try store.removeConversation(id)
     }
 
-    /// Deletes the files without opening them, so it also clears a history that
-    /// cannot be read (damaged, or from a newer app).
+    /// Clears only settled history whose bound facts can be read. Unknown
+    /// constraint state remains intact for recovery, including newer schemas.
     func removeAll() throws {
-        session.forget()
         try service.remove(documentID: documentID)
+        session.forget()
     }
 
     func export(_ id: UUID?, to url: URL) throws {
@@ -179,10 +180,11 @@ final class ConversationHistoryController: ConversationHistoryBackend {
         try DiagnosticsExport.write(service: service, documentID: documentID, host: host, to: url)
     }
 
-    func setRetention(days: Int?) throws {
+    func setRetention(days: Int?) throws -> String? {
         var policy = service.retention
         policy.days = days
-        try service.setRetention(policy)
+        let report = try service.setRetention(policy)
+        return report.pruningDiagnostic.map { "Retention setting saved, but pruning did not finish: " + $0 }
     }
 
     func importFromParent() async throws -> Int {

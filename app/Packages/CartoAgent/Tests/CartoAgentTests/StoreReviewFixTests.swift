@@ -126,7 +126,8 @@ struct StoreReviewFixTests {
         let first = try #require(try session.store(documentID: id, parentDocumentID: nil, currentRevision: 0,
                                                    packagePath: nil, create: true))
         ConversationFixtureScope.current?.track(first)
-        _ = try ConversationFixtures.seed(first)
+        let completed = try ConversationFixtures.seed(first)
+        try first.endRun(completed.run, state: .completed, finalRevision: 3, transcript: nil)
         try service.remove(documentID: id)
         #expect(try session.store(documentID: id, parentDocumentID: nil, currentRevision: 0, packagePath: nil) == nil)
         let second = try #require(try session.store(documentID: id, parentDocumentID: nil, currentRevision: 0,

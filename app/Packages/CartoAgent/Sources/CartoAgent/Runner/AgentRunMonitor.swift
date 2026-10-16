@@ -17,10 +17,31 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
     let limits: AgentRunLimits
     let store: ConversationStore
     let conversationID: UUID
+    private let historyActivity: HistoryActivityLease?
     private struct Metadata: Sendable { let json: String; let manifest: CapabilityManifest }
     private let metadata = Mutex<Metadata?>(nil)
     private let publish: @Sendable (AgentRunEvent.Value, UInt64) -> Void
     private let state = Mutex(State())
+
+    /// Actual host facts are rebuilt outside model tools before each generation.
+    /// The full structured values become part of the indivisible context budget.
+    func confirmedConstraintFacts() throws -> String {
+        guard !snapshot.stopped else { throw CancellationError() }
+        let facts = try store.prepareConstraintFacts(conversationID: conversationID)
+        let revision = host.currentRevision()
+        guard let raw = try host.restoreConstraintFacts(json: facts.hostJSON(conversationID: conversationID),
+                                                       expectedRevision: revision) else {
+            guard !facts.needsHostPublication else {
+                throw ProviderError.generationFailed("This host cannot revalidate the stored constraint facts.")
+            }
+            return "[]"
+        }
+        let outcome = Outcome.decode(raw)
+        guard case .success = outcome else {
+            throw ProviderError.generationFailed("The actual host refused stored constraint revalidation: \(outcome.jsonText)")
+        }
+        return try store.acknowledgeConstraintRestoration(outcome, conversationID: conversationID)
+    }
 
     struct Snapshot: Sendable {
         let stopped: Bool
@@ -78,7 +99,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
     }
 
     init(host: any AgentRunBinding, scope: AgentCapabilityScope, documentID: String, runID: UUID, limits: AgentRunLimits,
-         store: ConversationStore, conversationID: UUID, initialRevision: UInt64,
+         store: ConversationStore, conversationID: UUID, initialRevision: UInt64, historyActivity: HistoryActivityLease? = nil,
          emit: @escaping @Sendable (AgentRunEvent.Value, UInt64) -> Void) {
         self.host = host
         self.scope = scope
@@ -87,6 +108,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         self.limits = limits
         self.store = store
         self.conversationID = conversationID
+        self.historyActivity = historyActivity
         self.publish = emit
         state.withLock { $0.knownRevision = initialRevision }
     }
@@ -464,9 +486,10 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
             }
         }
         do {
-            try store.record(ConversationEvent(conversationID: conversationID, runID: runID, kind: .toolResult,
+            try store.recordToolOutcome(ConversationEvent(conversationID: conversationID, runID: runID, kind: .toolResult,
                                                operationKey: key, capabilityID: operationID, revision: outcome.revision,
-                                               payload: .bounded(outcome.jsonText, limit: BoundedJSON.resultLimit)))
+                                               payload: .bounded(outcome.jsonText, limit: BoundedJSON.resultLimit)),
+                                       argumentsJSON: argumentsJSON, outcome: outcome)
             if case .needsApproval(let id, let effect, _) = outcome,
                state.withLock({ $0.approvalRecords[id] }) == nil {
                 let record = ApprovalRecord(runID: runID, key: key, capabilityID: operationID, effect: effect,
@@ -491,7 +514,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
                                     revisionAfter: outcome.revision,
                                     flags: status == .unknown ? [EffectFlag.requiresInspection] : [], capabilityID: operationID)
             }
-        } catch { stop(reason: "The engine answered, but its evidence could not be stored: \(error)", kind: .persistence) }
+        } catch { stop(reason: "The engine answered, but its evidence could not be stored: \(error.localizedDescription)", kind: .persistence) }
         emit(.verified(completion))
         emit(.stage(.observing))
         let cached = state.withLock { value in

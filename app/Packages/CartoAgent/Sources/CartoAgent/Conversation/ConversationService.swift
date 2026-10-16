@@ -20,6 +20,14 @@ public struct RetentionPolicy: Codable, Sendable, Equatable {
     public static let `default` = RetentionPolicy()
 }
 
+public struct RetentionChangeReport: Codable, Sendable, Equatable {
+    public var policy: RetentionPolicy
+    /// nil means pruning failed after the setting was saved; do not infer that
+    /// no history changed or that every eligible conversation was removed.
+    public var conversationsRemoved: Int?
+    public var pruningDiagnostic: String?
+}
+
 /// The owner of the conversation-history directory (#324):
 /// `~/Library/Application Support/Better Cartography/Conversations/` (mode 0700),
 /// holding one `<document_id>.sqlite` per document (0600, with `-wal`/`-shm`) and
@@ -35,6 +43,7 @@ public final class ConversationService: Sendable {
     let appBuild: String
     private let policy: Locked<RetentionPolicy>
     private let openStores = Locked<[String: [WeakStore]]>([:])
+    private let removeFile: @Sendable (URL) throws -> Void
 
     public static var defaultRoot: URL {
         URL.applicationSupportDirectory
@@ -43,9 +52,11 @@ public final class ConversationService: Sendable {
     }
 
     public init(rootDirectory: URL = ConversationService.defaultRoot,
-                clock: @escaping @Sendable () -> Date = { Date() }) {
-        self.rootDirectory = rootDirectory
+                clock: @escaping @Sendable () -> Date = { Date() },
+                removeFile: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }) {
+        self.rootDirectory = HistoryStoreGate.canonicalURL(rootDirectory)
         self.clock = clock
+        self.removeFile = removeFile
         let info = Bundle.main.infoDictionary
         appBuild = "\(info?["CFBundleShortVersionString"] as? String ?? "0") (\(info?["CFBundleVersion"] as? String ?? "0"))"
         let stored = (try? Data(contentsOf: rootDirectory.appending(path: "retention.json")))
@@ -79,6 +90,7 @@ public final class ConversationService: Sendable {
               create: Bool, verify: Bool = true) throws(ConversationStoreError) -> ConversationStore {
         let id = try Self.normalized(documentID)
         if create { try ensureRoot() }
+        else if try !knownStoreExists(documentID: id) { throw .notFound("history") }
         let store = try ConversationStore(fileURL: fileURL(for: id), documentID: id,
                                           parentDocumentID: parentDocumentID.flatMap { try? Self.normalized($0) },
                                           create: create, verify: verify, appBuild: appBuild,
@@ -95,19 +107,50 @@ public final class ConversationService: Sendable {
     /// nil when the file is missing, empty, newer or damaged.
     func transientStore(_ documentID: String) -> ConversationStore? {
         guard let id = try? Self.normalized(documentID) else { return nil }
-        let live = openStores.withLock { stores in stores[id]?.lazy.compactMap(\.store).first }
-        if let live { return live }
+        // Never acquire a file gate while holding the service's handle mutex:
+        // removal already holds that gate before removing its cached handles.
+        let candidates = openStores.withLock { stores in stores[id]?.compactMap(\.store) ?? [] }
+        if let live = candidates.first(where: \.isCurrent) { return live }
         return try? open(id, create: false, verify: false)
     }
 
     public func hasStore(documentID: String) -> Bool {
-        guard let id = try? Self.normalized(documentID) else { return false }
-        return FileManager.default.fileExists(atPath: fileURL(for: id).path)
+        (try? knownStoreExists(documentID: documentID)) == true
+    }
+
+    /// Unlike FileManager.fileExists, inaccessible state is never absence.
+    /// Use this throwing path before decisions that publish a read or removal.
+    func knownStoreExists(documentID: String) throws(ConversationStoreError) -> Bool {
+        try Self.knownFileExists(fileURL(for: Self.normalized(documentID)))
+    }
+
+    private static func knownFileExists(_ url: URL) throws(ConversationStoreError) -> Bool {
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: url.path)
+            return true
+        } catch {
+            let error = error as NSError
+            guard error.domain == NSCocoaErrorDomain,
+                  [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) else {
+                throw .protectedStateUnknown
+            }
+            return false
+        }
+    }
+
+    private func knownDirectoryNames() throws(ConversationStoreError) -> [String] {
+        guard try Self.knownFileExists(rootDirectory) else { return [] }
+        do { return try FileManager.default.contentsOfDirectory(atPath: rootDirectory.path) }
+        catch { throw .protectedStateUnknown }
     }
 
     /// The document ids with a store, sorted.
     public func documents() -> [String] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: rootDirectory.path)) ?? []
+        (try? knownDocuments()) ?? []
+    }
+
+    func knownDocuments() throws(ConversationStoreError) -> [String] {
+        let names = try knownDirectoryNames()
         return names.compactMap { name -> String? in
             guard name.hasSuffix(".sqlite") else { return nil }
             return try? Self.normalized(String(name.dropLast(".sqlite".count)))
@@ -141,24 +184,90 @@ public final class ConversationService: Sendable {
     /// Deletes the document's history: its `.sqlite`, `-wal` and `-shm` files. Open
     /// stores of that document are closed first (their later calls fail). The map, its
     /// package and its undo history are not touched.
-    public func remove(documentID: String) throws(ConversationStoreError) {
+    public func remove(documentID: String, admitPublication: @Sendable () -> Bool = { true }) throws(ConversationStoreError) {
         let id = try Self.normalized(documentID)
-        let stores = openStores.withLock { $0.removeValue(forKey: id) ?? [] }
-        for box in stores { box.store?.close() }
-        for url in Self.companionFiles(of: fileURL(for: id)) where FileManager.default.fileExists(atPath: url.path) {
-            do { try FileManager.default.removeItem(at: url) } catch {
-                throw .io(code: Int32((error as NSError).code), operation: "delete \(url.lastPathComponent)")
+        let gate = HistoryStoreGate.file(fileURL(for: id))
+        try gate.access { () throws(ConversationStoreError) in
+            guard !gate.hasOwners() else { throw .protectedHistory }
+            if try knownStoreExists(documentID: id) {
+                do throws(ConversationStoreError) {
+                    let store = try open(id, create: false)
+                    guard try !store.hasProtectedHistory() else { throw .protectedHistory }
+                } catch .protectedHistory {
+                    throw .protectedHistory
+                } catch {
+                    // Unreadable bytes cannot establish that no until-revoked
+                    // fact remains active. Preserve recovery/export evidence.
+                    throw .protectedStateUnknown
+                }
             }
+            let files = try Self.companionFiles(of: fileURL(for: id)).filter { url throws(ConversationStoreError) in
+                try Self.knownFileExists(url)
+            }
+            guard !files.isEmpty else {
+                guard admitPublication() else { throw .publicationRefused }
+                return
+            }
+            guard files.allSatisfy({ FileManager.default.isDeletableFile(atPath: $0.path) }) else {
+                throw .io(code: Int32(CocoaError.fileWriteNoPermission.rawValue), operation: "history deletion permission")
+            }
+            // Preserve a consistent private snapshot before closing any handle.
+            // Ordinary I/O refusal rolls back without changing handle/session
+            // identity. The final admission is after this preparatory work.
+            let backup = rootDirectory.appendingPathComponent(".history-removal-\(UUID())", isDirectory: true)
+            var keepBackup = false
+            defer { if !keepBackup { try? FileManager.default.removeItem(at: backup) } }
+            do {
+                try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: false,
+                                                        attributes: [.posixPermissions: 0o700])
+                for file in files {
+                    try FileManager.default.copyItem(at: file, to: backup.appendingPathComponent(file.lastPathComponent))
+                }
+            } catch {
+                throw .io(code: Int32((error as NSError).code), operation: "prepare reversible history removal")
+            }
+            guard admitPublication() else { throw .publicationRefused }
+            let handles = gate.openHandles()
+            for handle in handles { handle.close() }
+            do {
+                for file in files where try Self.knownFileExists(file) { try removeFile(file) }
+            } catch {
+                let originalError = error
+                do {
+                    // The main file is first. If unlink itself refused, SQLite's
+                    // normal close/checkpoint left the original data in place.
+                    if try !Self.knownFileExists(fileURL(for: id)) {
+                        for file in Self.companionFiles(of: fileURL(for: id)) where try Self.knownFileExists(file) {
+                            try FileManager.default.removeItem(at: file)
+                        }
+                        for file in files {
+                            try FileManager.default.copyItem(at: backup.appendingPathComponent(file.lastPathComponent), to: file)
+                        }
+                    }
+                    for handle in handles { try handle.reopenAfterFailedRemoval() }
+                } catch {
+                    keepBackup = true
+                    gate.invalidate()
+                    throw .io(code: Int32((error as NSError).code), operation: "history removal rollback failed; private backup retained at \(backup.path)")
+                }
+                throw .io(code: Int32((originalError as NSError).code), operation: "delete history; original records and handles restored")
+            }
+            gate.invalidate()
+            _ = openStores.withLock { $0.removeValue(forKey: id) }
         }
     }
 
     /// Deletes every document's history (the retention setting stays).
     public func removeAll() throws(ConversationStoreError) {
-        for id in documents() { try remove(documentID: id) }
+        for id in try knownDocuments() { try remove(documentID: id) }
         // Stray companions of a store whose main file is already gone.
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: rootDirectory.path)) ?? []
+        let names = try knownDirectoryNames()
         for name in names where name.hasSuffix(".sqlite-wal") || name.hasSuffix(".sqlite-shm") {
-            try? FileManager.default.removeItem(at: rootDirectory.appending(path: name))
+            let raw = String(name.dropLast(".sqlite-wal".count))
+            guard let id = try? Self.normalized(raw) else { continue }
+            // A companion can still belong to a real callback through another
+            // service; it uses the same protected canonical removal path.
+            try remove(documentID: id)
         }
     }
 
@@ -173,21 +282,33 @@ public final class ConversationService: Sendable {
 
     // MARK: - Retention
 
-    public var retention: RetentionPolicy { policy.withLock { $0 } }
+    public var retention: RetentionPolicy {
+        let url = rootDirectory.appending(path: "retention.json")
+        // Writers use atomic replacement. Reading a whole old/new file needs no
+        // policy gate, avoiding doc-file → policy-file lock inversion while a
+        // global setting holds policy-file → doc-file during pruning.
+        let saved = (try? Data(contentsOf: url)).flatMap { try? ConversationCoding.decoder().decode(RetentionPolicy.self, from: $0) }
+        if let saved { policy.withLock { $0 = saved } }
+        return policy.withLock { $0 }
+    }
 
     /// Saves the policy to `retention.json` (0600) and applies it at once.
-    public func setRetention(_ newPolicy: RetentionPolicy) throws(ConversationStoreError) {
+    @discardableResult
+    public func setRetention(_ newPolicy: RetentionPolicy, admitPublication: @Sendable () -> Bool = { true }) throws(ConversationStoreError) -> RetentionChangeReport {
         try ensureRoot()
         let url = rootDirectory.appending(path: "retention.json")
-        do {
-            let data = try ConversationCoding.encoder(pretty: true).encode(newPolicy)
-            try data.write(to: url, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-        } catch {
-            throw .io(code: Int32((error as NSError).code), operation: "write retention.json")
+        return try HistoryStoreGate.file(url).access { () throws(ConversationStoreError) -> RetentionChangeReport in
+            let data: Data
+            do { data = try ConversationCoding.encoder(pretty: true).encode(newPolicy) }
+            catch { throw .io(code: Int32((error as NSError).code), operation: "encode retention.json") }
+            _ = try PrivateHistoryArtifact.write(data, to: url, admitPublication: admitPublication)
+            policy.withLock { $0 = newPolicy }
+            do {
+                return RetentionChangeReport(policy: newPolicy, conversationsRemoved: try prune(now: clock()), pruningDiagnostic: nil)
+            } catch {
+                return RetentionChangeReport(policy: newPolicy, conversationsRemoved: nil, pruningDiagnostic: error.localizedDescription)
+            }
         }
-        policy.withLock { $0 = newPolicy }
-        _ = try prune(now: clock())
     }
 
     /// Applies retention to every store: deletes conversations older than the policy's
@@ -197,7 +318,7 @@ public final class ConversationService: Sendable {
     @discardableResult
     public func prune(now: Date = Date()) throws(ConversationStoreError) -> Int {
         var removed = 0
-        for id in documents() {
+        for id in try knownDocuments() {
             guard let store = transientStore(id) else { continue }
             removed += try prune(store, policy: retention, now: now)
         }
@@ -227,11 +348,12 @@ public final class ConversationService: Sendable {
                 let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
                 for row in try db.query("SELECT id FROM conversations WHERE updated_at < ?", [.date(cutoff)]) {
                     guard let id = row.uuid("id") else { continue }
+                    guard try !store.isProtected(id, on: db) else { continue }
                     try ConversationStore.deleteConversation(id, on: db)
                     removed += 1
                 }
             }
-            let evicted = try store.evict(toFit: policy.maxThumbnailBytesPerDocument, on: db)
+            let evicted = try store.evict(toFit: policy.maxThumbnailBytesPerDocument, on: db, protectActive: true)
             if removed > 0 || evicted > 0 {
                 _ = try store.insert(ConversationEvent(
                     conversationID: ConversationEvent.storeScope, kind: .retentionPruned,
@@ -252,7 +374,7 @@ public final class ConversationService: Sendable {
         guard totalBytes() > Int64(budget) else { return }
         var stores: [String: ConversationStore] = [:]
         var live: [(store: String, id: UUID, at: Date, bytes: Int)] = []
-        for id in documents() {
+        for id in try knownDocuments() {
             guard let store = transientStore(id) else { continue }
             stores[id] = store
             live += store.liveAttachments().map { (id, $0.id, $0.at, $0.bytes) }
@@ -261,8 +383,10 @@ public final class ConversationService: Sendable {
         guard total > budget else { return }
         for item in live.sorted(by: { $0.at < $1.at }) where total > budget {
             guard let store = stores[item.store] else { continue }
-            try store.transaction { (db) throws(ConversationStoreError) in try store.evictAttachment(item.id, on: db) }
-            total -= item.bytes
+            let evicted = try store.transaction { (db) throws(ConversationStoreError) in
+                try store.evictAttachment(item.id, on: db, protectActive: true)
+            }
+            if evicted { total -= item.bytes }
         }
     }
 
@@ -287,7 +411,7 @@ public final class ConversationService: Sendable {
         }
         let dump = try source.withConnection { (db) throws(ConversationStoreError) -> [String: [SQLRow]] in
             var tables: [String: [SQLRow]] = [:]
-            for table in ["conversations", "runs", "effects", "approvals", "constraints", "questions"] {
+            for table in ["conversations", "runs", "effects", "approvals", "constraints", "engine_constraint_facts", "questions"] {
                 tables[table] = try db.query("SELECT * FROM \(table) ORDER BY rowid")
             }
             tables["events"] = try db.query("SELECT * FROM events WHERE conversation_id != ? ORDER BY seq",
@@ -372,6 +496,21 @@ public final class ConversationService: Sendable {
             for row in (dump["constraints"] ?? []) where ids.contains(row.string("conversation_id") ?? "") {
                 try Self.insert(remap(row, ["source_event_seq", "retired_by_event_seq"]), into: "constraints", on: db)
             }
+            for row in (dump["engine_constraint_facts"] ?? []) where ids.contains(row.string("conversation_id") ?? "") {
+                guard let sourceDocument = row.string("document_id"), sourceDocument != target.documentID,
+                      let constraintID = row.string("constraint_id") else { continue }
+                let existing = try db.query("SELECT recorded_at FROM engine_constraint_facts WHERE document_id = ? AND constraint_id = ?",
+                                            [.text(sourceDocument), .text(constraintID)]).first
+                if let at = existing?.date("recorded_at"), let incoming = row.date("recorded_at"), at >= incoming { continue }
+                try db.run("DELETE FROM engine_constraint_facts WHERE document_id = ? AND constraint_id = ?",
+                           [.text(sourceDocument), .text(constraintID)])
+                var copy = remap(row, ["event_seq"])
+                // Imported history retains the original scope/provenance, but
+                // cannot make another document's constraint active here.
+                copy.columns["active"] = .integer(0)
+                copy.columns["removed"] = .integer(1)
+                try Self.insert(copy, into: "engine_constraint_facts", on: db)
+            }
             for row in (dump["questions"] ?? []) where ids.contains(row.string("conversation_id") ?? "") {
                 try Self.insert(remap(row, ["source_event_seq", "answer_event_seq"]), into: "questions", on: db)
             }
@@ -403,7 +542,24 @@ public final class ConversationService: Sendable {
     /// effects[], approvals[], constraints[], questions[], attachments[], sessions[]}.
     /// Text is kept; credentials are redacted; attachment bytes and hidden reasoning
     /// are never included.
-    public func exportHistory(documentID: String, conversationID: UUID?, to url: URL) throws(ConversationStoreError) {
+    @discardableResult
+    public func exportHistory(documentID: String, conversationID: UUID?, to url: URL,
+                              admitPublication: @Sendable () -> Bool = { true }) throws(ConversationStoreError) -> Int64 {
+        try validateExportDestination(url)
+        let id = try Self.normalized(documentID)
+        return try HistoryStoreGate.file(fileURL(for: id)).access { () throws(ConversationStoreError) -> Int64 in
+            try exportHistoryLocked(documentID: id, conversationID: conversationID, to: url, admitPublication: admitPublication)
+        }
+    }
+
+    func validateExportDestination(_ url: URL) throws(ConversationStoreError) {
+        let target = HistoryStoreGate.canonicalURL(url).path
+        let root = HistoryStoreGate.canonicalURL(rootDirectory).path
+        guard url.isFileURL, target != root, !target.hasPrefix(root + "/") else { throw .protectedExportDestination }
+    }
+
+    private func exportHistoryLocked(documentID: String, conversationID: UUID?, to url: URL,
+                                     admitPublication: @Sendable () -> Bool) throws(ConversationStoreError) -> Int64 {
         let store = try open(documentID, create: false)
         let document = try store.withConnection { (db) throws(ConversationStoreError) -> HistoryExport.Document in
             HistoryExport.Document(documentID: store.documentID,
@@ -444,14 +600,21 @@ public final class ConversationService: Sendable {
             effects: runs.flatMap { store.effects(runID: $0.id) },
             approvals: runs.flatMap { store.approvals(runID: $0.id) },
             constraints: store.constraints(where: "1 = 1").filter { ids.contains($0.conversationID) },
+            engineConstraintFacts: try store.engineConstraintFacts().filter { ids.contains($0.conversationID) }.map { fact throws(ConversationStoreError) -> EngineConstraintFact in
+                var redacted = fact
+                redacted.constraintID = redact(fact.constraintID)
+                do { redacted.record = try JSONValue.parse(ConversationStore.redactedJSON(Data(fact.record.jsonText.utf8))) }
+                catch { throw ConversationStoreError.corrupt(path: store.fileURL.path) }
+                return redacted
+            },
             questions: store.questions(where: "1 = 1").filter { ids.contains($0.conversationID) },
             attachments: ids.flatMap { store.attachments(conversationID: $0) },
             sessions: store.sessions().map { HistoryExport.Session(openedAt: $0.openedAt, packagePath: $0.packagePath) })
         do {
             let data = try ConversationCoding.encoder(pretty: true).encode(export)
-            try data.write(to: url, options: .atomic)
-            // Full prompt text: readable by this user only, like the store itself.
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            return try PrivateHistoryArtifact.write(data, to: url, admitPublication: admitPublication)
+        } catch let error as ConversationStoreError {
+            throw error
         } catch {
             throw .io(code: Int32((error as NSError).code), operation: "write the history export")
         }
@@ -496,6 +659,7 @@ struct HistoryExport: Encodable {
     var effects: [EffectRecord]
     var approvals: [ApprovalRecord]
     var constraints: [ConstraintRecord]
+    var engineConstraintFacts: [EngineConstraintFact]
     var questions: [QuestionRecord]
     var attachments: [AttachmentRecord]
     var sessions: [Session]

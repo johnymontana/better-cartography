@@ -34,6 +34,9 @@ final class ScopedAgentRunBinding: AgentRunBinding, Sendable {
         binding.revoke(approvalID: approvalID)
     }
     func cancel(jobID: String) throws -> Bool { try binding.cancel(jobID: jobID) }
+    func restoreConstraintFacts(json: String, expectedRevision: UInt64) throws -> String? {
+        try binding.restoreConstraintFacts(json: json, expectedRevision: expectedRevision)
+    }
 
     func invoke(operationID: String, argumentsJSON: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
         try invokeForDocument(documentID: boundDocumentID, operationID: operationID,

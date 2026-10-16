@@ -45,14 +45,16 @@ struct RetentionTests {
         let clock = TestClock()
         let service = ConversationFixtures.service(directory, clock: clock)
         let (old, _) = try ConversationFixtures.open(service, ConversationFixtures.documentID())
-        let oldEvent = try ConversationFixtures.seed(old).prompt
-        let oldAttachment = try old.addAttachment(eventID: oldEvent, kind: "thumbnail", mime: "image/png",
+        let oldRun = try ConversationFixtures.seed(old)
+        let oldAttachment = try old.addAttachment(eventID: oldRun.prompt, kind: "thumbnail", mime: "image/png",
                                                   data: Data(count: 200 * Self.kib), revision: nil)
+        try old.endRun(oldRun.run, state: .completed, finalRevision: 3, transcript: nil)
         clock.advance(seconds: 60)
         let (new, _) = try ConversationFixtures.open(service, ConversationFixtures.documentID())
-        let newEvent = try ConversationFixtures.seed(new).prompt
-        let newAttachment = try new.addAttachment(eventID: newEvent, kind: "thumbnail", mime: "image/png",
+        let newRun = try ConversationFixtures.seed(new)
+        let newAttachment = try new.addAttachment(eventID: newRun.prompt, kind: "thumbnail", mime: "image/png",
                                                   data: Data(count: 200 * Self.kib), revision: nil)
+        try new.endRun(newRun.run, state: .completed, finalRevision: 3, transcript: nil)
         try service.setRetention(RetentionPolicy(days: nil, maxThumbnailBytesTotal: 300 * Self.kib))
         #expect(old.attachmentData(oldAttachment) == nil)
         #expect(new.attachmentData(newAttachment) != nil)
@@ -65,8 +67,10 @@ struct RetentionTests {
         let id = ConversationFixtures.documentID()
         let (store, _) = try ConversationFixtures.open(service, id)
         let stale = try ConversationFixtures.seed(store, title: "Old")
+        try store.endRun(stale.run, state: .completed, finalRevision: 3, transcript: nil)
         clock.advance(days: 40)
         let fresh = try ConversationFixtures.seed(store, title: "Recent")
+        try store.endRun(fresh.run, state: .completed, finalRevision: 3, transcript: nil)
         try service.setRetention(RetentionPolicy(days: 30))
         #expect(store.conversations().map(\.id) == [fresh.conversation])
         #expect(store.events(conversationID: stale.conversation).isEmpty)
@@ -94,7 +98,8 @@ struct RetentionTests {
         let first = ConversationFixtures.documentID()
         let second = ConversationFixtures.documentID()
         let (store, _) = try ConversationFixtures.open(service, first)
-        _ = try ConversationFixtures.seed(store)
+        let completed = try ConversationFixtures.seed(store)
+        try store.endRun(completed.run, state: .completed, finalRevision: 3, transcript: nil)
         _ = try ConversationFixtures.open(service, second)
         let files = ConversationService.companionFiles(of: store.fileURL)
         #expect(FileManager.default.fileExists(atPath: files[0].path))
@@ -119,6 +124,7 @@ struct RetentionTests {
         let b = try ConversationFixtures.seed(store, title: "B")
         try store.setEffect(OperationKey(runID: a.run, index: 1), status: .committed, jobID: nil, revisionBefore: 1,
                             revisionAfter: 2, flags: [])
+        try store.endRun(a.run, state: .completed, finalRevision: 2, transcript: nil)
         try store.removeConversation(a.conversation)
         #expect(store.conversations().map(\.id) == [b.conversation])
         #expect(store.effects(runID: a.run).isEmpty)

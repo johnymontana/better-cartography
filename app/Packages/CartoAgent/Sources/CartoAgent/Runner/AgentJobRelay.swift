@@ -17,15 +17,19 @@ final class AgentJobRelay: JobObserver, Sendable {
     private let bridge: EngineJobBridge?
     private let subscription = Mutex<UUID?>(nil)
     private let retirementPolls = Mutex<Set<UUID>>([])
+    private let closing = Mutex(false)
 
     init(bridge: EngineJobBridge?) {
         self.bridge = bridge
         let (stream, inbox) = AsyncStream.makeStream(of: Message.self)
         self.inbox = inbox
         if let bridge { subscription.withLock { $0 = bridge.add(observer: self, retainUntilSettlement: true) } }
-        Task { [weak self] in
+        // The inbox owns its consumer until explicit Close and reconciliation
+        // drain it. Registry settlement may drop its observer before a queued
+        // terminal message is consumed; a weak consumer would lose that fact.
+        // AgentRunner.deinit closes the relay even when it has no pending jobs.
+        Task { [self] in
             for await message in stream {
-                guard let self else { return }
                 switch message {
                 case .event(let event):
                     let targets = monitors.withLock { Array($0.values) }
@@ -37,6 +41,7 @@ final class AgentJobRelay: JobObserver, Sendable {
                     guard proof.isQuiescent, let monitor = monitors.withLock({ $0[id] }),
                           monitor.snapshot.stopped, monitor.snapshot.inFlight.isEmpty else { continue }
                     _ = monitors.withLock { $0.removeValue(forKey: id) }
+                    finishIfClosedAndEmpty()
                 }
             }
         }
@@ -47,12 +52,13 @@ final class AgentJobRelay: JobObserver, Sendable {
     func retireIfQuiescent(_ monitor: AgentRunMonitor) {
         let snapshot = monitor.snapshot
         guard snapshot.stopped && snapshot.inFlight.isEmpty else { return }
-        if snapshot.reconcilingJobIDs.isEmpty {
+        if snapshot.reconcilingJobIDs.isEmpty && (bridge == nil || snapshot.jobs.isEmpty) {
             _ = monitors.withLock { $0.removeValue(forKey: monitor.runID) }
+            finishIfClosedAndEmpty()
             return
         }
-        // Unknown is logical terminal evidence, not physical completion. Keep
-        // the exact monitor for an original callback until actual settlement.
+        // Even a Completed callback precedes release of its physical lease.
+        // Keep its history owner until the actual registry is quiescent.
         // Direct event clients without a bridge retain it until known evidence.
         guard let bridge, retirementPolls.withLock({ $0.insert(monitor.runID).inserted }) else { return }
         Task { [weak self] in
@@ -73,9 +79,19 @@ final class AgentJobRelay: JobObserver, Sendable {
     }
     func jobChanged(event: JobEvent) { inbox.yield(.event(event)) }
     func close() {
+        closing.withLock { $0 = true }
+        updated.withLock { $0 = nil }
+        let retained = monitors.withLock { Array($0.values) }
+        for monitor in retained {
+            monitor.stop(reason: "The runner closed.")
+            retireIfQuiescent(monitor)
+        }
+        finishIfClosedAndEmpty()
+    }
+    private func finishIfClosedAndEmpty() {
+        guard closing.withLock({ $0 }), monitors.withLock({ $0.isEmpty }) else { return }
         if let id = subscription.withLock({ value in let id = value; value = nil; return id }) { bridge?.removeObserver(id) }
         inbox.finish()
-        monitors.withLock { $0.removeAll() }
     }
     deinit { inbox.finish() }
 }

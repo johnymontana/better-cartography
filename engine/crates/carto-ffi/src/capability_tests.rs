@@ -115,6 +115,10 @@ fn ffi_exports() -> BTreeSet<String> {
 /// reason; every other export needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Engine.restore_agent_constraint_facts",
+        "#540 host-only private durable facts forwarding, not model authority or a public capability",
+    ),
+    (
         "Engine.save_new_package_snapshot",
         "#331 host-only exclusive final eval artifact through the shared immutable package writer; no model tool or policy grant",
     ),

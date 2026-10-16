@@ -52,6 +52,7 @@ struct SQLRow: Sendable {
 final class SQLiteConnection: @unchecked Sendable {
     let url: URL
     private var handle: OpaquePointer?
+    var isOpen: Bool { handle != nil }
 
     /// Opens (and with `create`, creates) the file. A new file is created mode 0600
     /// before SQLite opens it; SQLite gives `-wal`/`-shm` the database file's mode.

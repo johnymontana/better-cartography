@@ -88,8 +88,8 @@ public final class DocumentConversationSession: Sendable {
         let service = service
         let jobs = jobs
         return try state.withLock { (state: inout State) throws(ConversationStoreError) -> ConversationStore? in
-            let exists = service.hasStore(documentID: id)
-            if state.documentID == id, let store = state.store, exists { return store }
+            let exists = try service.knownStoreExists(documentID: id)
+            if state.documentID == id, let store = state.store, exists, store.isCurrent { return store }
             let opened = state.opened
             state = State(opened: opened)
             guard create || exists else { return nil }

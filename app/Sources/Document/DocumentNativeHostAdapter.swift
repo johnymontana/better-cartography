@@ -16,15 +16,19 @@ struct NativeDocumentSaveReceipt: Sendable {
 final class DocumentNativeHostAdapter {
     private weak var document: MapDocument?
     let router: NativeHostRouter
+    private let historyAdapter: HistoryHostAdapter
     private var closed = false
 
     convenience init(document: MapDocument) throws {
-        self.init(document: document, router: try NativeHostRouter(engine: document.engine, modelAdapter: ModelHostAdapter(management: AgentResources.modelManagement())))
+        self.init(document: document, router: try NativeHostRouter(engine: document.engine,
+            modelAdapter: ModelHostAdapter(management: AgentResources.modelManagement()),
+            historyService: document.conversationSession.service))
     }
     /// The router may be prepared on a worker before this UI adapter is adopted.
     init(document: MapDocument, router: NativeHostRouter) {
         self.document = document
         self.router = router
+        historyAdapter = HistoryHostAdapter(documentID: router.boundDocumentID, service: document.conversationSession.service)
     }
     func close() { closed = true; router.close() }
 
@@ -35,6 +39,15 @@ final class DocumentNativeHostAdapter {
               let document, current(document, request) else { return nil }
         let decision: NativeHostDecision
         switch request.operationID {
+        case "agent.history.export", "agent.diagnostics.export":
+            let panel = NSSavePanel()
+            panel.title = request.operationID == "agent.history.export" ? "Export Conversation History" : "Export Conversation Diagnostics"
+            if let path = request.arguments["path"]?.stringValue {
+                let destination = URL(fileURLWithPath: path)
+                panel.directoryURL = destination.deletingLastPathComponent()
+                panel.nameFieldStringValue = destination.lastPathComponent
+            }
+            decision = panel.runModal() == .OK ? panel.url.map(NativeHostDecision.destination) ?? .cancel : .cancel
         case "host.file.pick_import", "host.file.pick_symbol", "host.document.open":
             let panel = NSOpenPanel()
             panel.title = request.operationID == "host.document.open" ? "Open Map" : request.operationID == "host.file.pick_symbol" ? "Import Symbol" : "Import Data"
@@ -110,6 +123,15 @@ final class DocumentNativeHostAdapter {
                 // run off MainActor/Session. The callback retains actual facts
                 // after issuance, including unknown acknowledgement/settlement.
                 return .engineOutcome(await issuance.cancelOwnerJob())
+            case "agent.history.export", "agent.diagnostics.export":
+                guard case .destination(let destination) = decision, let issuance else {
+                    return .denied(reason: "host.destination_decision_required")
+                }
+                let history = historyAdapter
+                return try await Task.detached {
+                    try history.completeExport(request: request, destination: destination,
+                        admitPublication: { issuance.beginEffect() })
+                }.value
             case "host.document.open_blank":
                 guard issuance?.beginEffect() == true else { return .cancelled }
                 let created = try NSDocumentController.shared.makeUntitledDocument(ofType: "com.bettercartography.bcarto.project")

@@ -206,20 +206,28 @@ fn capability_list_describe_and_invoke_round_trip() {
     assert_eq!(unknown.status.code(), Some(1));
     assert_eq!(lines(&unknown)[0]["errors"][0]["path"], "/layer");
 
-    // A pending row is reported, never run.
-    let pending = carto(
+    // A later-milestone row is reported, never run.
+    let unavailable = carto(
         &[
             "capability",
             "invoke",
             package,
-            "agent.history.export",
-            "--args",
-            r#"{"path": "/tmp/missing.bcarto"}"#,
+            "terrain.source_conflict.list",
         ],
         None,
     );
-    assert_eq!(pending.status.code(), Some(1));
-    assert_eq!(lines(&pending)[0]["state"], "pending-adapter");
+    assert_eq!(unavailable.status.code(), Some(1));
+    assert_eq!(lines(&unavailable)[0]["state"], "unavailable");
+
+    // Supported private history requires the actual configured Swift runtime;
+    // standalone CLI must not invent an empty list or another document's store.
+    let history = carto(
+        &["capability", "invoke", package, "agent.history.list"],
+        None,
+    );
+    assert_eq!(history.status.code(), Some(1));
+    assert_eq!(lines(&history)[0]["outcome"], "needs_input");
+    assert_eq!(lines(&history)[0]["field"], "history_host_runtime");
 }
 
 /// Whatever goes wrong, opening the package included, stdout holds one

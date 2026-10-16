@@ -111,10 +111,11 @@ class MapDocument: DraftAwareDocument {
             else {
                 nativeHostAdapter?.close(); nativeHostAdapter = nil
                 let preparingEngine = engine
+                let historyService = conversationSession.service
                 pending = (UUID(), expectedIncarnation, Task {
                     try await withCheckedThrowingContinuation { continuation in
                         DispatchQueue.global(qos: .userInitiated).async {
-                            continuation.resume(with: Result(catching: { try NativeHostRouter(engine: preparingEngine, modelAdapter: ModelHostAdapter(management: AgentResources.modelManagement())) }))
+                            continuation.resume(with: Result(catching: { try NativeHostRouter(engine: preparingEngine, modelAdapter: ModelHostAdapter(management: AgentResources.modelManagement()), historyService: historyService) }))
                         }
                     }
                 })

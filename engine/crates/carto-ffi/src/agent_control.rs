@@ -157,6 +157,21 @@ impl Engine {
         serde_json::to_string(&receipt).map_err(|error| EngineError::Failed(error.to_string()))
     }
 
+    /// Host-only durable-fact bootstrap. The opaque run remains separate from
+    /// the serialized facts; no approval or execution lease can be restored.
+    pub fn restore_agent_constraint_facts(
+        &self,
+        control: Arc<AgentRunControl>,
+        facts_json: String,
+        expected_revision: u64,
+    ) -> Result<String, EngineError> {
+        self.with(|session| {
+            Ok(session
+                .restore_agent_constraint_facts(&control.control, &facts_json, expected_revision)
+                .to_json())
+        })
+    }
+
     /// Cached current lifecycle token; no Engine.session acquisition on Close.
     pub fn document_lifecycle_control(&self) -> Arc<DocumentLifecycleControl> {
         let control = self

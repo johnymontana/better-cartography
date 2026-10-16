@@ -179,15 +179,18 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
     private let state = Mutex(State())
     private let hostOperations: Set<String>
     private let modelAdapter: ModelHostAdapter?
+    private let historyAdapter: HistoryHostAdapter?
     public static let capacity = 256
 
-    public init(engine: any NativeHostEngine, modelAdapter: ModelHostAdapter? = nil) throws {
+    public init(engine: any NativeHostEngine, modelAdapter: ModelHostAdapter? = nil, historyService: ConversationService? = nil) throws {
         self.engine = engine
         self.modelAdapter = modelAdapter
-        target = engine.documentId()
-        defaultOwner = RunOwner(invoker: try engine.beginNativeAgentRun(documentID: target))
+        let documentID = engine.documentId()
+        target = documentID
+        historyAdapter = historyService.map { HistoryHostAdapter(documentID: documentID, service: $0) }
+        defaultOwner = RunOwner(invoker: try engine.beginNativeAgentRun(documentID: documentID))
         let manifest = try CapabilityManifest(json: engine.capabilitiesJson())
-        hostOperations = Set(manifest.rows.filter { $0.availability.state == "host-only" }.map(\.id)).union(["document.package.open", "document.package.save", "document.project.open_blank", "capability.registry.run"]).union(ModelHostAdapter.operationIDs)
+        hostOperations = Set(manifest.rows.filter { $0.availability.state == "host-only" }.map(\.id)).union(["document.package.open", "document.package.save", "document.project.open_blank", "capability.registry.run"]).union(ModelHostAdapter.operationIDs).union(HistoryHostAdapter.operationIDs)
     }
 
     public var boundDocumentID: String { target }
@@ -388,6 +391,12 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
             guard let modelAdapter else { return try owner.invoker.invokeAuthorized(requestJSON: text) }
             return try modelAdapter.invoke(requestJSON: text, invoker: owner.invoker, owner: owner.id)
         }
+        if let request = try? JSONValue.parse(text), HistoryHostAdapter.accepts(request) {
+            guard let historyAdapter else { return try owner.invoker.invokeAuthorized(requestJSON: text) }
+            if historyAdapter.handlesDirectly(request) {
+                return try historyAdapter.invoke(requestJSON: text, invoker: owner.invoker, owner: owner.id)
+            }
+        }
         // Known completed calls are replayed before a now-stale revision or
         // consumed approval is checked. The exact original payload stays bound.
         let allowed = Set(["operation_id", "arguments", "expected_revision", "idempotency_key", "approval_id"])
@@ -482,6 +491,9 @@ public final class NativeHostRouterRun: CapabilityInvoker, Sendable {
     }
     public func authorizeHostContextRequest(requestJSON: String) throws -> String {
         try owner.invoker.authorizeHostContextRequest(requestJSON: requestJSON)
+    }
+    public func restoreConstraintFacts(json: String, expectedRevision: UInt64) throws -> String? {
+        try owner.invoker.restoreConstraintFacts(json: json, expectedRevision: expectedRevision)
     }
     public func invokeForDocument(documentID: String, operationID: String, argumentsJSON: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
         guard documentID == boundDocumentID else { throw CocoaError(.fileNoSuchFile) }

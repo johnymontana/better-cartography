@@ -23,14 +23,20 @@ public final class ConversationStore: Sendable {
     let maxAttachmentBytes: Int
     let clock: @Sendable () -> Date
 
-    private let lock = NSLock()
-    private let connection: SQLiteConnection
+    private let connection: Mutex<SQLiteConnection>
+    private let fileGate: HistoryStoreGate
+    private let fileGeneration: UInt64
     /// The `sessions` row this handle recorded (`recordSession`), if any: effects
     /// committed through it and saves recorded through it belong to that session.
     private let session = Mutex<UUID?>(nil)
 
     /// The document session this handle recorded, if it recorded one.
     public var sessionID: UUID? { session.withLock { $0 } }
+    var isCurrent: Bool { fileGate.generation == fileGeneration }
+    func hasActivityOwner(conversationID: UUID) -> Bool { fileGate.hasOwners(conversation: conversationID) }
+    func retainActivity(conversationID: UUID) throws(ConversationStoreError) -> HistoryActivityLease {
+        try fileGate.retain(conversation: conversationID, generation: fileGeneration)
+    }
 
     /// Each attachment is at most this large (512 KiB).
     public static let maxAttachmentSize = 512 * 1024
@@ -45,39 +51,60 @@ public final class ConversationStore: Sendable {
     /// over the whole file; transient opens (retention, eviction) skip it.
     init(fileURL: URL, documentID: String, parentDocumentID: String?, create: Bool, verify: Bool = true,
          appBuild: String, maxAttachmentBytes: Int, clock: @escaping @Sendable () -> Date) throws(ConversationStoreError) {
-        let existed = FileManager.default.fileExists(atPath: fileURL.path)
-            && ((try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int) ?? 0) > 0
-        guard existed || create else { throw .notFound(fileURL.lastPathComponent) }
-        let connection = try SQLiteConnection(url: fileURL, create: create, verify: verify)
-        if existed {
-            try ConversationSchema.check(on: connection, documentID: documentID)
-            try ConversationSchema.addMissingColumns(on: connection)
-        } else {
-            try ConversationSchema.create(on: connection, documentID: documentID, parentDocumentID: parentDocumentID,
-                                          appBuild: appBuild, now: clock())
+        let gate = HistoryStoreGate.file(fileURL)
+        let (connection, parent, generation) = try gate.access { () throws(ConversationStoreError) -> (SQLiteConnection, String?, UInt64) in
+            let existed = FileManager.default.fileExists(atPath: fileURL.path)
+                && ((try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int) ?? 0) > 0
+            guard existed || create else { throw .notFound(fileURL.lastPathComponent) }
+            let connection = try SQLiteConnection(url: fileURL, create: create, verify: verify)
+            if existed {
+                try ConversationSchema.check(on: connection, documentID: documentID)
+                try ConversationSchema.addMissingColumns(on: connection)
+            } else {
+                try ConversationSchema.create(on: connection, documentID: documentID, parentDocumentID: parentDocumentID,
+                                              appBuild: appBuild, now: clock())
+            }
+            try connection.enableWriteAheadLog()
+            let parent = existed ? ConversationSchema.meta("parent_document_id", on: connection) : parentDocumentID
+            return (connection, parent, gate.generation)
         }
-        try connection.enableWriteAheadLog()
-        self.connection = connection
+        self.connection = Mutex(connection)
+        self.fileGate = gate
+        self.fileGeneration = generation
         self.fileURL = fileURL
         self.documentID = documentID
-        self.parentDocumentID = existed ? ConversationSchema.meta("parent_document_id", on: connection) : parentDocumentID
+        self.parentDocumentID = parent
         self.maxAttachmentBytes = maxAttachmentBytes
         self.clock = clock
+        try gate.register(self, generation: generation)
     }
 
     /// Closes the file; every later call fails (`ConversationService.remove` does
     /// this before deleting it).
     func close() {
-        lock.lock()
-        defer { lock.unlock() }
-        connection.close()
+        try? fileGate.access { () throws(ConversationStoreError) in connection.withLock { $0.close() } }
+    }
+
+    var hasOpenConnection: Bool {
+        connection.withLock { $0.isOpen }
+    }
+
+    /// The deletion owner restored its private snapshot after an I/O refusal.
+    /// Keep this same handle/session identity usable; no history is reconciled.
+    func reopenAfterFailedRemoval() throws(ConversationStoreError) {
+        try fileGate.access(generation: fileGeneration) { () throws(ConversationStoreError) in
+            let reopened = try SQLiteConnection(url: fileURL, create: false, verify: true)
+            try ConversationSchema.check(on: reopened, documentID: documentID)
+            try reopened.enableWriteAheadLog()
+            connection.withLock { $0 = reopened }
+        }
     }
 
     /// Runs `body` with the connection, under the store's lock.
     func withConnection<T>(_ body: (SQLiteConnection) throws(ConversationStoreError) -> T) throws(ConversationStoreError) -> T {
-        lock.lock()
-        defer { lock.unlock() }
-        return try body(connection)
+        try fileGate.access(generation: fileGeneration) { () throws(ConversationStoreError) -> T in
+            try connection.withLock { value throws(ConversationStoreError) -> T in try body(value) }
+        }
     }
 
     /// `withConnection` in one transaction.
@@ -128,17 +155,20 @@ public final class ConversationStore: Sendable {
 
     /// Deletes a conversation with its runs, events, effects, approvals, constraints,
     /// questions and attachments, then checkpoints the WAL so none of it lingers.
-    public func removeConversation(_ id: UUID) throws(ConversationStoreError) {
+    public func removeConversation(_ id: UUID, admitPublication: @Sendable () -> Bool = { true }) throws(ConversationStoreError) {
         try transaction { (db) throws(ConversationStoreError) in
             guard try !db.query("SELECT id FROM conversations WHERE id = ?", [.text(id.key)]).isEmpty else {
                 throw .notFound("conversation \(id.key)")
             }
+            guard try !isProtected(id, on: db) else { throw .protectedHistory }
+            guard admitPublication() else { throw .publicationRefused }
             try Self.deleteConversation(id, on: db)
         }
         try withConnection { (db) throws(ConversationStoreError) in db.checkpoint() }
     }
 
     static func deleteConversation(_ id: UUID, on db: SQLiteConnection) throws(ConversationStoreError) {
+        guard try !isProtected(id, on: db) else { throw .protectedHistory }
         let key = SQLValue.text(id.key)
         let runs = "(SELECT id FROM runs WHERE conversation_id = ?)"
         try db.run("DELETE FROM attachments WHERE event_seq IN (SELECT seq FROM events WHERE conversation_id = ?)", [key])
@@ -146,9 +176,49 @@ public final class ConversationStore: Sendable {
         try db.run("DELETE FROM approvals WHERE run_id IN \(runs)", [key])
         try db.run("DELETE FROM events WHERE conversation_id = ?", [key])
         try db.run("DELETE FROM constraints WHERE conversation_id = ?", [key])
+        try db.run("DELETE FROM engine_constraint_facts WHERE conversation_id = ?", [key])
         try db.run("DELETE FROM questions WHERE conversation_id = ?", [key])
         try db.run("DELETE FROM runs WHERE conversation_id = ?", [key])
         try db.run("DELETE FROM conversations WHERE id = ?", [key])
+    }
+
+    /// A terminal run can still own a physical callback after Close. Its prepared
+    /// or unknown effect remains protected until actual settlement is recorded.
+    static func isProtected(_ id: UUID, on db: SQLiteConnection) throws(ConversationStoreError) -> Bool {
+        try !db.query("""
+            SELECT 1 AS present FROM runs r WHERE r.conversation_id = ? AND
+              (r.state = 'running'
+               OR EXISTS (SELECT 1 FROM approvals a WHERE a.run_id = r.id AND a.state = 'pending')
+               OR EXISTS (SELECT 1 FROM effects f WHERE f.run_id = r.id AND f.status IN ('prepared', 'unknown')))
+            LIMIT 1
+            """, [.text(id.key)]).isEmpty
+    }
+
+    func hasProtectedHistory() throws(ConversationStoreError) -> Bool {
+        if fileGate.hasOwners() { return true }
+        return try withConnection { (db) throws(ConversationStoreError) -> Bool in
+            if try hasDurableConstraint(on: db) { return true }
+            if try !db.query("SELECT 1 FROM constraints WHERE active = 1 LIMIT 1").isEmpty { return true }
+            for row in try db.query("SELECT id FROM conversations") {
+                if let id = row.uuid("id"), try Self.isProtected(id, on: db) { return true }
+            }
+            return false
+        }
+    }
+
+    func isProtected(_ id: UUID, on db: SQLiteConnection) throws(ConversationStoreError) -> Bool {
+        if fileGate.hasOwners(conversation: id) { return true }
+        if try hasDurableConstraint(id, on: db) { return true }
+        if try !db.query("SELECT 1 FROM constraints WHERE conversation_id = ? AND active = 1 LIMIT 1", [.text(id.key)]).isEmpty { return true }
+        return try Self.isProtected(id, on: db)
+    }
+
+    /// Acquire physical ownership before creating the persisted run. This closes
+    /// the preparation/deletion gap without inventing a restored live activity.
+    func beginOwnedRun(conversationID: UUID, model: ModelIdentity, goal: String?, baseRevision: UInt64)
+        throws(ConversationStoreError) -> (UUID, HistoryActivityLease) {
+        let lease = try fileGate.retain(conversation: conversationID, generation: fileGeneration)
+        return (try beginRun(conversationID: conversationID, model: model, goal: goal, baseRevision: baseRevision), lease)
     }
 
     // MARK: - Runs
@@ -741,7 +811,8 @@ public final class ConversationStore: Sendable {
     /// an error, never proof of absence. This restores no constraint or authority.
     public func documentHasActiveConstraints() throws(ConversationStoreError) -> Bool {
         try withConnection { (db) throws(ConversationStoreError) -> Bool in
-            try !db.query("SELECT 1 AS present FROM constraints WHERE active = 1 LIMIT 1").isEmpty
+            if try hasDurableConstraint(on: db) { return true }
+            return try !db.query("SELECT 1 AS present FROM constraints WHERE active = 1 LIMIT 1").isEmpty
         }
     }
 
@@ -858,7 +929,7 @@ public final class ConversationStore: Sendable {
     /// Evicts the oldest live attachments until at most `budget` bytes remain.
     /// Returns how many were evicted.
     @discardableResult
-    func evict(toFit budget: Int, on db: SQLiteConnection) throws(ConversationStoreError) -> Int {
+    func evict(toFit budget: Int, on db: SQLiteConnection, protectActive: Bool = false) throws(ConversationStoreError) -> Int {
         // Oldest by when the attachment was added (rowid), not by its event: a
         // thumbnail added to an earlier event is still the newest attachment.
         let live = try db.query("SELECT id, bytes FROM attachments WHERE evicted = 0 ORDER BY rowid")
@@ -866,22 +937,25 @@ public final class ConversationStore: Sendable {
         var evicted = 0
         for row in live where total > Int64(budget) {
             guard let id = row.uuid("id") else { continue }
-            try evictAttachment(id, on: db)
+            guard try evictAttachment(id, on: db, protectActive: protectActive) else { continue }
             total -= row.int("bytes") ?? 0
             evicted += 1
         }
         return evicted
     }
 
-    func evictAttachment(_ id: UUID, on db: SQLiteConnection) throws(ConversationStoreError) {
+    @discardableResult
+    func evictAttachment(_ id: UUID, on db: SQLiteConnection, protectActive: Bool = false) throws(ConversationStoreError) -> Bool {
         guard let row = try db.query("""
             SELECT e.conversation_id, e.run_id, a.bytes FROM attachments a JOIN events e ON a.event_seq = e.seq
             WHERE a.id = ? AND a.evicted = 0
-            """, [.text(id.key)]).first, let conversation = row.uuid("conversation_id") else { return }
+            """, [.text(id.key)]).first, let conversation = row.uuid("conversation_id") else { return false }
+        if protectActive, try isProtected(conversation, on: db) { return false }
         try db.run("UPDATE attachments SET blob = NULL, evicted = 1 WHERE id = ?", [.text(id.key)])
         _ = try insert(ConversationEvent(conversationID: conversation, runID: row.uuid("run_id"), kind: .attachmentEvicted,
                                          payload: Self.payload(["bytes": String(row.int("bytes") ?? 0)]),
                                          attachmentID: id), on: db)
+        return true
     }
 
     /// The attachment's bytes; `nil` once evicted.

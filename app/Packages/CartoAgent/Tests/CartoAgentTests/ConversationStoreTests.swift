@@ -189,7 +189,8 @@ struct ConversationStoreTests {
         let service = ConversationFixtures.service(directory)
         let id = ConversationFixtures.documentID()
         let (store, _) = try ConversationFixtures.open(service, id)
-        _ = try ConversationFixtures.seed(store)
+        let completed = try ConversationFixtures.seed(store)
+        try store.endRun(completed.run, state: .completed, finalRevision: 3, transcript: nil)
         try service.remove(documentID: id)
         #expect(throws: ConversationStoreError.self) { _ = try store.createConversation(title: "after") }
         #expect(!service.hasStore(documentID: id))

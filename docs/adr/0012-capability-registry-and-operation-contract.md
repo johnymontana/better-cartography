@@ -1661,6 +1661,63 @@ overflowing extents before publication. Preserve that admission invariant;
 compensation restores exact admitted recorded extents through the shared Command
 preparer and Undo/Redo. No agent-specific bypass may reintroduce an invalid view.
 
+**Amended 2026-10-16 (#540): typed private history and durable context facts.**
+The five history/privacy rows use a closed typed adapter over the same
+`ConversationService` used by the native history sheet. Rust still validates the
+actual operation, scope, approval, document incarnation, revision and operation
+key. The host claims final publication immediately before the bound history,
+retention setting or permitted export changes. Native exports use the user's
+actual Save panel destination; headless exports are confined to the runtime's
+private `HistoryExports` directory. Full history exports remain distinct from
+redacted metadata-only diagnostics. Neither path can overwrite its private source
+store. Completed operation keys retain their exact actual result within the
+bounded adapter cache; a different request cannot reuse that result or permission.
+Exports and retention settings prepare complete mode-0600 files inside private
+mode-0700 sibling directories before final admission, then publish with atomic
+rename. No fallible permission change or destination read follows publication;
+the result reports the known published byte count. Service-level destination
+guards protect private source files even for direct native exports.
+
+Every connection to one canonical SQLite history file shares its removal gate,
+including separate services, symlink aliases and filesystem-canonical case
+aliases. A real run owns its history before
+asynchronous host preparation begins. Its monitor retains that ownership through
+logical Stop/Close and terminal callbacks until the actual physical registration
+settles. Retention and explicit removal also preserve pending approvals, unresolved
+effects and active until-revoked facts. Age is not revocation. Ordinary failed file
+deletion restores the same handles and records; a removed file invalidates all old
+handles before a new store can be created. Unreadable or newer-schema history is
+left intact with an explicit protected-state refusal because it cannot establish
+that all bound facts were revoked. This narrows native Clear recovery; an explicit
+recovery/revocation flow and the required human release/privacy qualification
+remain open under #540.
+
+Only actual successful constraint add/set/remove results produce durable typed
+facts, atomically with their originating tool-result event. The complete record,
+opaque ID, original scope/CRS, provenance, lifetime and exact unsigned revision
+values survive storage. Imported facts remain foreign historical data, never live
+current-document facts. The private host restoration path validates current
+incarnation, Stop and revision, marks missing layers stale, and restores no approval
+or fresh-user-event lease. If credential redaction would change a typed record,
+its durable write is refused: no secret or silently altered fact is stored, the
+actual in-memory engine outcome is preserved, and persistence failure is surfaced
+separately from that outcome. This remains an explicit #540 limitation.
+Conversation lifetime ends on an actual admitted
+conversation switch; document lifetime is not replayed after a fresh open;
+until-revoked facts require explicit revocation or their actual revision expiry.
+Store lifetime settlement follows actual host acceptance, not preparation alone.
+
+Before every generation, the shared runner revalidates these full structured facts
+and restates them with the current goal, confirmed conversation facts and unresolved
+questions. These inputs remain indivisible during the history handoff: compaction
+drops only whole old turns, and its conservative estimate can refuse a request
+whose required facts cannot fit. That handoff estimate is not proof of actual
+provider fit. Every initial and internal SDK request must also enforce the configured
+context and output budgets through the authoritative provider boundary owned by
+#48; actual fit, model and performance qualification remain pending. Exact storage
+of unsigned values does not relax the SDK's
+whole-result numeric representation limits or create a model-read witness.
+
 **Amended 2026-10-16 (#559): typed local Model-domain host adapter.** The five
 Swift-owned rows (`model.catalog.list`, `model.provider.list`, `model.profile.get`,
 `model.profile.set`, `model.weights.verify`) use the existing narrow native-host

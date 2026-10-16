@@ -685,8 +685,7 @@
         "shape": "Nothing; success or an error."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#324"
+        "state": "implemented"
       },
       "effect": "file_overwrite",
       "prerequisites": [
@@ -695,15 +694,19 @@
       ],
       "cancellable": false,
       "undoable": false,
-      "owner": "#324",
-      "tests": [],
+      "owner": "#540",
+      "tests": [
+        "history_typed_adapters_validate_and_refuse_standalone_runtime",
+        "HistoryHostAdapterTests.productionNativeAndHeadlessHistoryRowsUseTheActualBoundStore"
+      ],
       "bindings": {
         "session": [],
         "ffi": [],
         "cli": [],
         "native": [
           "MapDocument.manageConversationHistory",
-          "ConversationHistorySheet"
+          "ConversationHistorySheet",
+          "HistoryHostAdapter"
         ]
       }
     },
@@ -855,7 +858,7 @@
           "type": "string",
           "unit": "none",
           "required": true,
-          "doc": "The conversation."
+          "doc": "The exact conversation UUID in this document."
         },
         {
           "name": "path",
@@ -870,8 +873,7 @@
         "shape": "Nothing; success or an error."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#324"
+        "state": "implemented"
       },
       "effect": "file_overwrite",
       "prerequisites": [
@@ -879,15 +881,19 @@
       ],
       "cancellable": false,
       "undoable": false,
-      "owner": "#324",
-      "tests": [],
+      "owner": "#540",
+      "tests": [
+        "history_typed_adapters_validate_and_refuse_standalone_runtime",
+        "HistoryHostAdapterTests.productionNativeAndHeadlessHistoryRowsUseTheActualBoundStore"
+      ],
       "bindings": {
         "session": [],
         "ffi": [],
         "cli": [],
         "native": [
           "MapDocument.manageConversationHistory",
-          "ConversationHistorySheet"
+          "ConversationHistorySheet",
+          "HistoryHostAdapter"
         ]
       }
     },
@@ -896,29 +902,51 @@
       "version": 1,
       "domain": "agent",
       "kind": "inspect",
-      "summary": "The local conversations of a document, keyed by its document id.",
-      "arguments": [],
+      "summary": "A complete page of the local conversations of this bound document; page with next_offset. No other document can be selected.",
+      "arguments": [
+        {
+          "name": "offset",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Zero-based page offset; default 0.",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Whole conversation summaries per page; default 5, maximum 50.",
+          "minimum": 1,
+          "maximum": 50
+        }
+      ],
       "result": {
         "type": "object",
-        "shape": "Conversation summaries."
+        "shape": "Whole conversation summaries, total, offset, limit and next_offset; no partial field truncation."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#324"
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
-      "owner": "#324",
-      "tests": [],
+      "owner": "#540",
+      "tests": [
+        "history_typed_adapters_validate_and_refuse_standalone_runtime",
+        "HistoryHostAdapterTests.productionNativeAndHeadlessHistoryRowsUseTheActualBoundStore"
+      ],
       "bindings": {
         "session": [],
         "ffi": [],
         "cli": [],
         "native": [
           "MapDocument.manageConversationHistory",
-          "ConversationHistorySheet"
+          "ConversationHistorySheet",
+          "HistoryHostAdapter"
         ]
       }
     },
@@ -934,7 +962,7 @@
           "type": "string",
           "unit": "none",
           "required": false,
-          "doc": "One conversation; every one of the document when null."
+          "doc": "One exact conversation UUID; every one of this document when null. Active or unresolved work and unrevoked durable constraints refuse removal."
         }
       ],
       "result": {
@@ -942,8 +970,7 @@
         "shape": "Nothing; success or an error."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#324"
+        "state": "implemented"
       },
       "effect": "file_overwrite",
       "prerequisites": [
@@ -951,15 +978,19 @@
       ],
       "cancellable": false,
       "undoable": false,
-      "owner": "#324",
-      "tests": [],
+      "owner": "#540",
+      "tests": [
+        "history_typed_adapters_validate_and_refuse_standalone_runtime",
+        "HistoryHostAdapterTests.productionNativeAndHeadlessHistoryRowsUseTheActualBoundStore"
+      ],
       "bindings": {
         "session": [],
         "ffi": [],
         "cli": [],
         "native": [
           "MapDocument.manageConversationHistory",
-          "ConversationHistorySheet"
+          "ConversationHistorySheet",
+          "HistoryHostAdapter"
         ]
       }
     },
@@ -1069,16 +1100,17 @@
           "type": "integer",
           "unit": "none",
           "required": false,
-          "doc": "Days a conversation is kept after its last use; 0 or null keeps it forever."
+          "doc": "Days after last use; 0 or null keeps forever. Active/pending/physically owned work and unrevoked durable facts remain protected.",
+          "minimum": 0,
+          "maximum": 9223372036854775807
         }
       ],
       "result": {
         "type": "object",
-        "shape": "Nothing; success or an error."
+        "shape": "Saved global retention policy and the actual removed conversation count. If pruning failed after the setting was saved, pruning_diagnostic explains the failure and the removed count is unknown."
       },
       "availability": {
-        "state": "pending-adapter",
-        "owner": "#324"
+        "state": "implemented"
       },
       "effect": "settings_change",
       "prerequisites": [
@@ -1086,15 +1118,19 @@
       ],
       "cancellable": false,
       "undoable": false,
-      "owner": "#324",
-      "tests": [],
+      "owner": "#540",
+      "tests": [
+        "history_typed_adapters_validate_and_refuse_standalone_runtime",
+        "HistoryHostAdapterTests.productionNativeAndHeadlessHistoryRowsUseTheActualBoundStore"
+      ],
       "bindings": {
         "session": [],
         "ffi": [],
         "cli": [],
         "native": [
           "MapDocument.manageConversationHistory",
-          "ConversationHistorySheet"
+          "ConversationHistorySheet",
+          "HistoryHostAdapter"
         ]
       }
     },

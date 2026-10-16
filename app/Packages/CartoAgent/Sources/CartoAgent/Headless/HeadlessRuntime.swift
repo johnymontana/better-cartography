@@ -128,7 +128,7 @@ public actor HeadlessRuntime {
               (try actualDirectory.resourceValues(forKeys: [.isDirectoryKey])).isDirectory == true else {
             throw HeadlessRuntimeError.invalidOutputDirectory
         }
-        for name in ["final.bcarto", "Conversations", "metadata.json", "verified-tools.jsonl"] {
+        for name in ["final.bcarto", "Conversations", "HistoryExports", "metadata.json", "verified-tools.jsonl"] {
             guard !FileManager.default.fileExists(atPath: directory.appending(path: name).path) else {
                 throw HeadlessRuntimeError.outputAlreadyExists
             }
@@ -155,7 +155,10 @@ public actor HeadlessRuntime {
         if case .local(_, let directory) = configuration.provider {
             modelAdapter = try ModelHostAdapter.live(rootDirectory: directory, coordinator: coordinator)
         } else { modelAdapter = nil }
-        let runner = AgentRunner(documentID: engine.documentId(), host: HeadlessDocumentHost(engine: engine, modelAdapter: modelAdapter), coordinator: coordinator,
+        let historyOutputs = directory.appendingPathComponent("HistoryExports", isDirectory: true)
+        try FileManager.default.createDirectory(at: historyOutputs, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let runner = AgentRunner(documentID: engine.documentId(), host: HeadlessDocumentHost(engine: engine,
+            modelAdapter: modelAdapter, historyService: service, historyOutputRoot: historyOutputs), coordinator: coordinator,
             store: store, conversationID: conversation, jobBridge: bridge, capabilityScope: configuration.capabilityScope)
         self.taskID = task; self.outDirectory = directory; self.budgets = budgets; self.limitsJSON = limits
         self.engine = engine; self.bridge = bridge
@@ -176,6 +179,7 @@ public actor HeadlessRuntime {
             "document_id": .string(engine.documentId()),
             "provider_kind": .string(configuration.providerKind),
             "prerequisite_unavailable": .bool(prerequisiteUnavailable),
+            "history_export_directory": .string(historyOutputs.path),
         ]))
     }
 

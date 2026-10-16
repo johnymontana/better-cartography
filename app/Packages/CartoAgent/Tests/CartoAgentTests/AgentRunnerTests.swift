@@ -1203,6 +1203,9 @@ private final class RunnerBinding: AgentRunBinding, Sendable {
     func authorizeHostContextRequest(requestJSON: String) throws -> String {
         try invoker.authorizeHostContextRequest(requestJSON: requestJSON)
     }
+    func restoreConstraintFacts(json: String, expectedRevision: UInt64) throws -> String? {
+        try invoker.restoreConstraintFacts(json: json, expectedRevision: expectedRevision)
+    }
 }
 
 /// Holds synchronous host metadata/factory work while the test issues Stop.

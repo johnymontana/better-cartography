@@ -20,6 +20,7 @@ public protocol NativeHostRunInvoker: Sendable {
     func authorizeUserConstraintRequest(requestJSON: String, userEventID: Int64) throws -> String
     /// Mint one exact trusted-built context request for this immutable run.
     func authorizeHostContextRequest(requestJSON: String) throws -> String
+    func restoreConstraintFacts(json: String, expectedRevision: UInt64) throws -> String?
     func prepareNativeHostRequest(requestJSON: String) throws -> String
     /// Prepare off MainActor. The proof's claim takes only tiny admission locks.
     func prepareEffect(requestJSON: String, effectKey: String) throws -> any NativeHostEffectClaim
@@ -34,6 +35,10 @@ public extension NativeHostRunInvoker {
     func prepareModelVerification(requestJSON: String, cancellation: any ModelVerificationCancellation) throws -> ModelVerificationPreparation {
         throw CocoaError(.featureUnsupported)
     }
+
+    /// Legacy test hosts cannot assert that facts were restored. Production
+    /// native and headless bindings implement the actual controlled engine path.
+    func restoreConstraintFacts(json: String, expectedRevision: UInt64) throws -> String? { nil }
 }
 
 public enum NativeHostSavePreparation: Sendable {
@@ -119,6 +124,9 @@ private final class EngineNativeHostRunInvoker: NativeHostRunInvoker, Sendable {
     }
     func authorizeHostContextRequest(requestJSON: String) throws -> String {
         try engine.authorizeAgentHostContextRequest(control: control, requestJson: requestJSON)
+    }
+    func restoreConstraintFacts(json: String, expectedRevision: UInt64) throws -> String? {
+        try engine.restoreAgentConstraintFacts(control: control, factsJson: json, expectedRevision: expectedRevision)
     }
     func prepareNativeHostRequest(requestJSON: String) throws -> String {
         try engine.prepareNativeHostRequestControlled(control: control, requestJson: requestJSON)

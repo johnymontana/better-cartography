@@ -32,6 +32,9 @@ enum ConversationSchema {
         expiry_reason TEXT);
     CREATE TABLE IF NOT EXISTS constraints (id TEXT PRIMARY KEY, conversation_id TEXT, text TEXT,
         active INTEGER, source_event_seq INTEGER, retired_by_event_seq INTEGER);
+    CREATE TABLE IF NOT EXISTS engine_constraint_facts (document_id TEXT NOT NULL, constraint_id TEXT NOT NULL, conversation_id TEXT,
+        record_json TEXT NOT NULL, active INTEGER, removed INTEGER, operation_key TEXT,
+        event_seq INTEGER, recorded_at REAL, PRIMARY KEY(document_id, constraint_id));
     CREATE TABLE IF NOT EXISTS questions (id TEXT PRIMARY KEY, conversation_id TEXT, text TEXT, state TEXT,
         source_event_seq INTEGER, answer_event_seq INTEGER);
     CREATE TABLE IF NOT EXISTS attachments (id TEXT PRIMARY KEY, event_seq INTEGER, kind TEXT, mime TEXT,
@@ -78,6 +81,13 @@ enum ConversationSchema {
 
     /// Adds any of `addedColumns` a version-1 file lacks.
     static func addMissingColumns(on db: SQLiteConnection) throws(ConversationStoreError) {
+        // Additive local facts, separate from legacy text constraints: engine
+        // identifiers are opaque strings and must not be coerced to UUIDs.
+        try db.exec("""
+            CREATE TABLE IF NOT EXISTS engine_constraint_facts (document_id TEXT NOT NULL, constraint_id TEXT NOT NULL, conversation_id TEXT,
+                record_json TEXT NOT NULL, active INTEGER, removed INTEGER, operation_key TEXT,
+                event_seq INTEGER, recorded_at REAL, PRIMARY KEY(document_id, constraint_id))
+            """)
         for (table, column, type) in addedColumns {
             let present = try db.query("SELECT name FROM pragma_table_info(?)", [.text(table)])
                 .contains { $0.string("name") == column }

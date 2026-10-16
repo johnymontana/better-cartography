@@ -1,0 +1,1 @@
+Local history tools now share document-bound native and headless dispatch, retain real in-flight ownership through Stop and Close, and preserve complete constraint facts across reopen and context handoff without restoring execution authority.

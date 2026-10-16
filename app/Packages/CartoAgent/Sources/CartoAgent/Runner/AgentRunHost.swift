@@ -40,6 +40,11 @@ public protocol AgentRunBinding: AgentRunInvocation {
     func stopCommitAdmission()
     func authorizeUserConstraintRequest(requestJSON: String, userEventID: Int64) throws -> String
     func authorizeHostContextRequest(requestJSON: String) throws -> String
+    func restoreConstraintFacts(json: String, expectedRevision: UInt64) throws -> String?
+}
+
+public extension AgentRunBinding {
+    func restoreConstraintFacts(json: String, expectedRevision: UInt64) throws -> String? { nil }
 }
 
 extension Engine: AgentRunHost {
@@ -128,5 +133,8 @@ private final class EngineAgentRunBinding: AgentRunBinding, Sendable {
     }
     func authorizeHostContextRequest(requestJSON: String) throws -> String {
         try invoker.authorizeHostContextRequest(requestJSON: requestJSON)
+    }
+    func restoreConstraintFacts(json: String, expectedRevision: UInt64) throws -> String? {
+        try invoker.restoreConstraintFacts(json: json, expectedRevision: expectedRevision)
     }
 }

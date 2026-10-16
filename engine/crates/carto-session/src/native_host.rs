@@ -176,6 +176,12 @@ impl Session {
                     | "model.profile.get"
                     | "model.profile.set"
                     | "model.weights.verify"
+
+                    | "agent.history.list"
+                    | "agent.history.export"
+                    | "agent.history.remove"
+                    | "agent.diagnostics.export"
+                    | "agent.retention.set"
             )
         {
             return Outcome::Denied {

@@ -17,6 +17,10 @@ use super::*;
 /// needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Session.restore_agent_constraint_facts",
+        "#540 host-only revalidation of private durable facts; restores no approval, user receipt or model execution authority",
+    ),
+    (
         "evaluate_assertions_with_tools",
         "#666 trusted harness compares authenticated producer evidence; never a model tool or self-qualification grant",
     ),

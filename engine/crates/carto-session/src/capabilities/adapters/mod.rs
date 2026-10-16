@@ -13,6 +13,7 @@ mod changeset;
 mod data;
 mod document;
 mod eval;
+mod history;
 mod host;
 mod jobs;
 mod label;
@@ -40,6 +41,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     policy::HANDLERS,
     render::HANDLERS,
     host::HANDLERS,
+    history::HANDLERS,
     agent::HANDLERS,
     changeset::HANDLERS,
     terrain::HANDLERS,

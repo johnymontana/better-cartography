@@ -56,7 +56,8 @@ protocol ConversationHistoryBackend: AnyObject {
     func removeAll() throws
     func export(_ id: UUID?, to url: URL) throws
     func exportDiagnostics(to url: URL) throws
-    func setRetention(days: Int?) throws
+    /// A saved setting can return a separate pruning diagnostic.
+    func setRetention(days: Int?) throws -> String?
     func importFromParent() async throws -> Int
 }
 
@@ -84,9 +85,9 @@ final class ConversationHistoryModel {
     var retention: HistoryRetentionChoice { HistoryRetentionChoice(days: snapshot?.retentionDays) }
     /// "Import history from original…" shows only when the original has history.
     var canImportFromParent: Bool { !importingHistory && (snapshot?.parentHasHistory ?? false) }
-    /// Also offered when the history cannot be read (damaged, or from a newer app):
-    /// deleting removes the files without opening them, the only reset that state has.
-    var canDeleteAll: Bool { unavailable != nil || !rows.isEmpty }
+    /// Unreadable state cannot establish that all bound facts were revoked.
+    /// Keep its files available for recovery and diagnostics.
+    var canDeleteAll: Bool { unavailable == nil && !rows.isEmpty }
     /// What Delete All… says it will do, for the state the history is in.
     var deleteAllConsequence: String { unavailable == nil ? Self.deleteAllConsequence : Self.deleteUnreadableConsequence }
     var selectedRow: ConversationHistoryRow? { rows.first { $0.id == selection } }
@@ -107,6 +108,7 @@ final class ConversationHistoryModel {
     }
 
     func deleteAll() {
+        guard unavailable == nil else { status = Self.deleteUnreadableConsequence; return }
         perform { try self.backend.removeAll(); return "Deleted this map’s conversation history." }
     }
 
@@ -120,7 +122,7 @@ final class ConversationHistoryModel {
 
     func setRetention(_ choice: HistoryRetentionChoice) {
         guard choice != retention else { return }
-        perform { try self.backend.setRetention(days: choice.days); return Self.retentionConsequence(choice) }
+        perform { try self.backend.setRetention(days: choice.days) ?? Self.retentionConsequence(choice) }
     }
 
     @discardableResult
@@ -149,7 +151,7 @@ final class ConversationHistoryModel {
         "Removes this map's conversation records from this Mac. The map, its file and its undo history are not changed. This can't be undone."
 
     static let deleteUnreadableConsequence =
-        "Removes this map's unreadable conversation history file from this Mac; its records can't be recovered. The map, its file and its undo history are not changed. This can't be undone."
+        "Unreadable history cannot be cleared while its active constraint state is unknown. Its files remain intact for recovery. Export Diagnostics remains available."
 
     static func deleteOneTitle(_ row: ConversationHistoryRow) -> String { "Delete “\(row.title)”?" }
     static let deleteOneConsequence =
@@ -166,7 +168,7 @@ final class ConversationHistoryModel {
         switch choice {
         case .forever: "Conversations are kept until you delete them."
         case .days30, .days90:
-            "Conversations not used for \(choice.rawValue) days are deleted from this Mac, for every map: now, when the app starts and once a day while it runs. Maps are not changed."
+            "Conversations not used for \(choice.rawValue) days are deleted from this Mac, for every map: now, when the app starts and once a day while it runs. Active or pending work and unrevoked constraints remain protected. Maps are not changed."
         }
     }
 

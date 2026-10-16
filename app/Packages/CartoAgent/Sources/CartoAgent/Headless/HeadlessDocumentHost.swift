@@ -9,10 +9,15 @@ import Foundation
 public final class HeadlessDocumentHost: AgentRunHost, Sendable {
     private let engine: Engine
     private let modelAdapter: ModelHostAdapter?
-    public init(engine: Engine, modelAdapter: ModelHostAdapter? = nil) { self.engine = engine; self.modelAdapter = modelAdapter }
+    private let historyAdapter: HistoryHostAdapter?
+    public init(engine: Engine, modelAdapter: ModelHostAdapter? = nil, historyService: ConversationService? = nil, historyOutputRoot: URL? = nil) {
+        self.engine = engine
+        self.modelAdapter = modelAdapter
+        historyAdapter = historyService.map { HistoryHostAdapter(documentID: engine.documentId(), service: $0, ownedOutputRoot: historyOutputRoot) }
+    }
     public func beginRun(documentID: String, capabilityScope: AgentCapabilityScope) throws -> any AgentRunBinding {
         let manifest = try CapabilityManifest(json: engine.capabilitiesJSON())
-        return Binding(engine: engine, modelAdapter: modelAdapter, invoker: try engine.beginNativeAgentRun(documentID: documentID,
+        return Binding(engine: engine, modelAdapter: modelAdapter, historyAdapter: historyAdapter, invoker: try engine.beginNativeAgentRun(documentID: documentID,
             allowedOperationIDs: capabilityScope.allowedOperationIDs.map { $0.sorted() },
             refuseConstrainedMutations: capabilityScope.refuseConstrainedMutations),
             nativeOperationIDs: Set(manifest.rows.filter { $0.availability.state == "host-only" }.map(\.id)))
@@ -39,12 +44,14 @@ public final class HeadlessDocumentHost: AgentRunHost, Sendable {
 
     private final class Binding: AgentRunBinding, Sendable {
         let engine: Engine
+        let historyAdapter: HistoryHostAdapter?
+        let historyOwner = UUID()
         let invoker: any NativeHostRunInvoker
         let nativeOperationIDs: Set<String>
         let modelAdapter: ModelHostAdapter?
         let modelOwner = UUID()
-        init(engine: Engine, modelAdapter: ModelHostAdapter?, invoker: any NativeHostRunInvoker, nativeOperationIDs: Set<String>) {
-            self.engine = engine; self.modelAdapter = modelAdapter; self.invoker = invoker; self.nativeOperationIDs = nativeOperationIDs
+        init(engine: Engine, modelAdapter: ModelHostAdapter?, historyAdapter: HistoryHostAdapter?, invoker: any NativeHostRunInvoker, nativeOperationIDs: Set<String>) {
+            self.engine = engine; self.modelAdapter = modelAdapter; self.historyAdapter = historyAdapter; self.invoker = invoker; self.nativeOperationIDs = nativeOperationIDs
         }
         func capabilitiesJSON() -> String { engine.capabilitiesJSON() }
         func describeCapability(id: String) throws -> String { try engine.describeCapability(id: id) }
@@ -61,6 +68,9 @@ public final class HeadlessDocumentHost: AgentRunHost, Sendable {
         func authorizeHostContextRequest(requestJSON: String) throws -> String {
             try invoker.authorizeHostContextRequest(requestJSON: requestJSON)
         }
+        func restoreConstraintFacts(json: String, expectedRevision: UInt64) throws -> String? {
+            try invoker.restoreConstraintFacts(json: json, expectedRevision: expectedRevision)
+        }
         func invoke(operationID: String, argumentsJSON: String, expectedRevision: UInt64?, idempotencyKey: String?) throws -> String {
             var fields: [String: JSONValue] = ["operation_id":.string(operationID),
                 "arguments":try JSONValue.parse(argumentsJSON)]
@@ -75,6 +85,9 @@ public final class HeadlessDocumentHost: AgentRunHost, Sendable {
             let request = try JSONValue.parse(requestJSON)
             if let modelAdapter, ModelHostAdapter.accepts(request) {
                 return try modelAdapter.invoke(requestJSON: requestJSON, invoker: invoker, owner: modelOwner)
+            }
+            if let historyAdapter, HistoryHostAdapter.accepts(request) {
+                return try historyAdapter.invoke(requestJSON: requestJSON, invoker: invoker, owner: historyOwner)
             }
             let operation = request["operation_id"]?.stringValue
             let target = operation == "capability.registry.run" ? request["arguments"]?["id"]?.stringValue : operation

@@ -25,11 +25,12 @@ public enum DiagnosticsExport {
     /// Writes the diagnostics of one document (or of every document when
     /// `documentID` is nil) to `url`, mode 0600. Stores that cannot be opened are
     /// skipped, with one `store.unavailable` line each.
+    @discardableResult
     public static func write(service: ConversationService, documentID: String?, host: [String: String],
-                             to url: URL) throws {
+                             to url: URL, admitPublication: @Sendable () -> Bool = { true }) throws -> Int64 {
+        try service.validateExportDestination(url)
         let data = lines(service: service, documentID: documentID, host: host)
-        try data.write(to: url, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        return try PrivateHistoryArtifact.write(data, to: url, admitPublication: admitPublication)
     }
 
     /// The file's bytes.
@@ -42,7 +43,12 @@ public enum DiagnosticsExport {
             output.append(encoded)
             output.append(0x0A)
         }
-        let ids = documentID.map { [$0] } ?? service.documents()
+        let ids: [String]
+        do { ids = try documentID.map { [$0] } ?? service.knownDocuments() }
+        catch {
+            append(Line(at: service.clock(), kind: "store.unavailable", outcomeKind: unavailableKind(error), host: host))
+            return output
+        }
         for id in ids {
             let store: ConversationStore
             do { store = try service.open(id, create: false) } catch {
@@ -87,6 +93,7 @@ public enum DiagnosticsExport {
         case .incompatibleSchema: "incompatible_schema"
         case .corrupt: "corrupt"
         case .notFound: "not_found"
+        case .protectedStateUnknown: "protected_state_unknown"
         default: "io"
         }
     }

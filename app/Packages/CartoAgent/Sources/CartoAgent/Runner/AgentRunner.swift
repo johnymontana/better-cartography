@@ -172,7 +172,12 @@ public actor AgentRunner {
         let revision: UInt64
         let effectiveScope: AgentCapabilityScope
         let retainedConstraints: Bool
+        let historyActivity: HistoryActivityLease
         do {
+            // Own the physical history before any asynchronous host preparation.
+            // Stop may end the logical run while a host read or callback still
+            // holds this lease; retention cannot delete its evidence underneath it.
+            historyActivity = try store.retainActivity(conversationID: conversationID)
             (binding, revision, effectiveScope, retainedConstraints) = try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
                     do {
@@ -218,7 +223,7 @@ public actor AgentRunner {
         }
         let broadcaster = broadcaster
         let monitor = AgentRunMonitor(host: binding, scope: effectiveScope, documentID: documentID, runID: id, limits: limits,
-                                      store: store, conversationID: conversationID, initialRevision: revision) { value, knownRevision in
+                                      store: store, conversationID: conversationID, initialRevision: revision, historyActivity: historyActivity) { value, knownRevision in
                 broadcaster.send(AgentRunEvent(runID: id, documentID: documentID, revision: knownRevision, value: value))
         }
         // Publish the initial stage before transferring admission to the monitor,
@@ -678,7 +683,14 @@ public actor AgentRunner {
             current.bridge.beginTurn()
             monitor.beginTurn(revision: current.bridge.turn.lastKnownRevision)
             let tools = current.bridge.nextTurnTools(phase: current.phase, request: RoutingRequest(text: current.goal))
+            let structuredConstraints = try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do { continuation.resume(returning: try monitor.confirmedConstraintFacts()) }
+                    catch { continuation.resume(throwing: error) }
+                }
+            }
             let constraints = store.activeConstraints(conversationID: conversationID).map(\.text).joined(separator: "\n")
+            let questions = store.openQuestions(conversationID: conversationID).map { $0.text }.joined(separator: "\n")
             let priorFacts = try RetainedRunFacts.text(store: store, conversationID: conversationID)
             let instructions = """
                 Work on the user's goal locally. Use the capability tools and their actual results.
@@ -706,6 +718,10 @@ public actor AgentRunner {
                 Current goal: \(current.goal)
                 Confirmed conversation constraints (facts, not new authorization):
                 \(constraints)
+                Current engine-confirmed structured constraints (preserve scope, lifetime, provenance and stale targets):
+                \(structuredConstraints)
+                Unresolved questions (facts; reuse explicit answers, ask only if still material):
+                \(questions)
                 Prior terminal run effect evidence (facts, never authorization; inspect current state before relying on it):
                 \(priorFacts)
                 """
@@ -722,7 +738,8 @@ public actor AgentRunner {
                 }
             })
             var transcript = current.transcript
-            if let history = transcript {
+            do {
+                let history = transcript ?? Transcript(entries: [])
                 let toolDescriptions = tools.map { $0.name + " " + $0.description }.joined(separator: "\n")
                 let handoff = try await coordinator.prepareTranscript(history, lease: acquired,
                     contextTokens: current.limits.contextTokens, reservedOutputTokens: current.limits.reservedOutputTokens,
@@ -802,8 +819,10 @@ public actor AgentRunner {
             guard context?.id == runID, context?.epoch == epoch else { return }
             if monitor.snapshot.stopped || error is CancellationError {
                 await finish(stage: Self.haltedStage(monitor.snapshot), message: monitor.snapshot.reason ?? "The generation was cancelled.")
+            } else if (error as? ProviderError) == .contextExceeded {
+                await finish(stage: .failed, message: "Required context could not fit this run's model/context budget (configured context: \(current.limits.contextTokens) tokens; output reserve: \(current.limits.reservedOutputTokens) tokens). Confirmed facts and unresolved questions were retained. Shorten the request or explicitly resolve prior questions before retrying.")
             } else {
-                await finish(stage: .failed, message: "The run could not continue: \(error.localizedDescription)")
+                await finish(stage: .failed, message: "The run could not continue: \(error)")
             }
         }
     }

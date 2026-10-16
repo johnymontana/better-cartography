@@ -294,6 +294,14 @@ public enum ConversationStoreError: Error, Sendable, Equatable {
     case notFound(String)
     /// A value is larger than the bound it must fit (bytes).
     case overBudget(limit: Int)
+    /// A live run, pending approval or unsettled effect still needs this history.
+    case protectedHistory
+    /// Unreadable history cannot prove that all bound facts were revoked.
+    case protectedStateUnknown
+    /// Exact durable facts would retain credentials; neither store nor alter them.
+    case credentialFactPersistenceRefused
+    case protectedExportDestination
+    case publicationRefused
 }
 
 extension ConversationStoreError: LocalizedError {
@@ -309,6 +317,16 @@ extension ConversationStoreError: LocalizedError {
             "\(what) was not found in the conversation history."
         case .overBudget(let limit):
             "The item is larger than the \(limit)-byte limit of the conversation history."
+        case .protectedHistory:
+            "This history has an active constraint, active or pending run, approval or unsettled effect. Revoke its constraints and finish or inspect its work before removing its evidence."
+        case .protectedStateUnknown:
+            "This history cannot be cleared because its active constraint state is unreadable. Its files remain intact for recovery; absence of readable facts does not mean those facts were revoked."
+        case .credentialFactPersistenceRefused:
+            "The actual constraint completed, but its exact durable facts contain credentials and were not stored. The active in-memory constraint is unchanged; inspect and revise it before continuing."
+        case .protectedExportDestination:
+            "Choose an export destination outside the private conversation history directory."
+        case .publicationRefused:
+            "The history operation was stopped or its document changed before publication."
         }
     }
 }
