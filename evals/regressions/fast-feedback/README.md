@@ -78,6 +78,25 @@ continuations from the runner's separate generation count. The SDK can report
 counts for scripted providers too; retain the surrounding provider/model identity
 and never count mock measurements as actual-model qualification.
 
+Each generation measurement also carries `actual_requests`: one entry for each
+actual executor request, including SDK-internal tool continuations. It records the
+configured context ceiling, effective provider ceiling, reserved output headroom,
+forwarded output cap, enabled tool/schema size and prepared input counts. MLX
+counts the real tokenizer/template result; `baseline` preparations marked
+`selected: false` are not the admitted tool-aware input. An admitted request fits
+that configured request budget; it does not establish goal completion, response
+quality or the performance gate. Refused continuations retain earlier actual
+effects and their tool outputs without replaying them. Explicit infrastructure
+models remain unqualified and cannot supply a production fit witness.
+
+The shipped defaults remain 4,096 context tokens and a 512-token output reserve.
+A larger physical model window, a smaller requested answer or repeated SDK usage
+snapshots do not raise the configured budget. Record each actual request and its
+selected input when comparing the feedback attempts; do not infer request fit from
+a cumulative or latest stream-usage count. Unsupported MLX schema/tool or
+reasoning/tool combinations refuse before generation pending their own exact
+boundary proof.
+
 The feedback implementation keeps supported ID reads in the existing tool budget,
 prioritizes explicit operations and ordered action hints, and distinguishes
 discovery domains from phase names. Unsupported nested JSON fields retain their
