@@ -9,6 +9,7 @@ let package = Package(
         .executableTarget(
             name: "CartographyConcept",
             swiftSettings: [.swiftLanguageMode(.v5)]
-        )
+        ),
+        .testTarget(name: "CartographyConceptTests", dependencies: ["CartographyConcept"])
     ]
 )

@@ -104,10 +104,58 @@ All six recommendations were accepted by the owner on 2026-10-16.
 |---|---|---|
 | D1 | Where does the Chat transcript live once the composer and cards are primary? | An inspector **Assistant** tab next to Style · Data · History, holding the conversation, questions, approvals and history. This is the shared utility area #726 already specifies. |
 | D2 | Escape (the #507 / #726 conflict) | Escape dismisses the topmost transient (card, menu, composer focus) or cancels a drag. It never stops the assistant; Stop is ⌘. and the Stop buttons. |
-| D3 | Compact window | The app minimum stays 800×500 but the concept needs about 1040 wide. Collapse the inspector first, then the sidebar; the composer narrows; cards anchor to the composer. Thresholds near 1100 and 900 pt; a panel holding an unsaved edit never collapses. Needs a design pass and the readiness review's native measurements before #726 ships. |
+| D3 | Compact window | The outer native window minimum is 800×500 logical points. Inspector docks at widths ≥1100 pt; Layers docks at ≥900 pt. Below those thresholds the toolbar buttons open one temporary overlay at a time. The composer narrows with its canvas and compact cards anchor above it with bounded scrolling. An unsaved inspector edit keeps that panel docked; the unedited sidebar yields first. Escape never accepts or discards the draft. See the D3 handoff below and concept boards 11–13. #764 does not gate #726: #726 starts with these constants and adopts the measured thresholds when available. |
 | D4 | Workspace tabs before their milestones | Hidden until the first capability ships: Geoprocessing in M3.5, Catalog in M4. |
 | D5 | Page metaphor before M5 | Keep the canvas full bleed until #61; do not fake a page. |
 | D6 | Glass budget | DS-GLASS as above. |
+
+### D3 compact handoff (#764)
+
+The concept's `--size WxH` measures the **outer NSWindow frame**, including its titlebar and
+unified toolbar. These deterministic widths are in logical points: inspector collapse
+`width < 1100`; sidebar collapse `width < 900`. Equality retains a requested docked panel.
+The edit-preservation exception overrides that order: an inspector with pending text remains
+docked even at 800 pt, and its unedited sidebar collapses first. Only explicit Commit Draft
+or Discard Draft ends the concept's simulated draft; this is not production Save validation.
+At most one temporary overlay opens at a time. Hiding an overlay/card preserves selection,
+pending permission/proposal and text. D2 continues to reserve cancellation for Stop buttons/⌘.
+
+Boards [11](../../../design/native-v0.2/boards/11-compact-800.jpg),
+[12](../../../design/native-v0.2/boards/12-compact-900.jpg) and
+[13](../../../design/native-v0.2/boards/13-compact-1100.jpg) correspond to
+`--demo compact-800/compact-900/compact-1100 --size 800x500/900x500/1100x500` respectively.
+`--demo compact-edit --size 800x500` exercises the retained pending inspector text.
+They are scripted concept captures, distinct from the actual native measurements below.
+Owner board review remains pending. The 1100/900 constants are the initial D3 design
+thresholds; the production shell must verify its own control layout and preserve draft owners.
+#764 does not gate #726 and does not qualify native focus, accessibility or model behavior.
+
+Native 800×500 measurements: **UNMET, 2026-10-16**. The untouched Debug/ad-hoc runtime
+from source `f773c323c0b64e092ee4faaac6491cb9af5518b8`, tree
+`b23a8741d1901809d14ff03db8fe4afa4240a1b0`, was checked on macOS 27.0.1 (26A434),
+M3 Max/64 GiB. Its launcher SHA-256 was
+`88e131111833e223237abaffd200863cbe8bcb4ed92a11234854f7d9ddbe78e9` and Debug dylib
+SHA-256 was `0bbb00d4b324066b5174516bacb54904eb0add8c0e4c2265e6fd14596bf95a17`,
+both verified against the frozen runtime metadata before launch. Only an owned temporary
+copy of the bundled Tetons sample and a private `--agent-qa-root` were used.
+
+The window server reported **1120×684 pt** for that sample window. A launch-only
+`NSWindow Frame MapWindow` argument requested 800×500, but the observed frame stayed
+1120×684. A temporary helper scoped to the exact PID, bundle/executable and sample window
+checked the public ApplicationServices AXSize path; `AXIsProcessTrusted()` was false, so
+it refused without prompting or changing permissions. This does not establish why the
+requested size was not observed. **No toolbar, attribute-table or canvas heights at
+800×500 were measured.** Neither source minimums nor concept rectangles replace them.
+Consequently 1100/900 remain provisional production thresholds, pending that native check.
+
+Manual completion when the Mac is available: open the named frozen build (or identify a
+new build separately), create a private copy of its bundled Tetons sample, select Lakes,
+choose View → Attribute Table (⌥⌘T), and set/verify an 800×500 outer window frame. Read
+actual toolbar/content-layout, table and canvas rectangles through the native view debugger
+or an already-authorized accessibility client; record those values, source/build and macOS
+here. Check both panel buttons, scrolling, the narrower composer and reachable card actions
+against boards 11–13 in #726's implementation, then confirm or revise the 1100/900 constants.
+Owner review of boards 11–13 and the exact native geometry check remain open.
 
 ## Process changes
 

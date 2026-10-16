@@ -27,6 +27,9 @@ Annotated boards in `boards/`; each callout cites the requirement or issue it il
 | [08 Geometry proposal](boards/08-geometry-proposal.jpg) | Ghost path, geometry diff, deviation from source |
 | [09 Geoprocessing](boards/09-geoprocessing.jpg) | Goal → recipe → run → review |
 | [10 Derived layer](boards/10-derived-layer.jpg) | Classified route, legend, lineage, reopen recipe |
+| [11 Compact 800](boards/11-compact-800.jpg) | Minimum 800×500 outer frame; both panels collapsed, proposal anchored above composer |
+| [12 Compact 900](boards/12-compact-900.jpg) | Sidebar docked; inspector opened as an overlay |
+| [13 Threshold 1100](boards/13-compact-1100.jpg) | Both panels docked; pending-edit resize exercise |
 | [14 Catalog: elevation](boards/14-catalog-elevation.jpg) | Surface vs bare earth, vertical datum, native vs delivered resolution, pinned release |
 | [15 Catalog: connect](boards/15-catalog-connect.jpg) | "Requires API key" state, Keychain connection, what the plan shows |
 | [16 Source refresh](boards/16-source-refresh.jpg) | Release-to-release preview, schema changes, your edits, one Undo step |
@@ -47,7 +50,28 @@ design/native-v0.2/run.sh                     # build (release) and open as an .
                                               #    processing | terrain | viewshed | facilities | derived
                                               #    elevation | connect | refresh | local
                                               # add --dark for dark appearance
+.build/release/CartographyConcept --demo compact-800 --size 800x500
+.build/release/CartographyConcept --demo compact-900 --size 900x500
+.build/release/CartographyConcept --demo compact-1100 --size 1100x500
+.build/release/CartographyConcept --demo compact-edit --size 800x500
+swift test --package-path design/native-v0.2  # parser, threshold and retained-draft checks
 ```
+
+`--size WxH` sets the **outer native window frame** in logical points, including the toolbar.
+Positive finite sizes clamp to the 800×500 minimum; malformed sizes fail with exit 64.
+Explicit `--size` overrides a compact demo's default size; other demos retain the existing
+1440×900 content default. Below 1100 pt the inspector opens as a trailing overlay; below
+900 pt Layers opens as a leading overlay. Equality keeps the requested panel docked.
+`compact-edit` holds simulated unfinished inspector text. Resizing preserves its exact text
+and keeps the inspector docked; the unedited sidebar yields first. Commit Draft and Discard
+Draft are explicit simulation controls, and Escape never invokes them.
+
+Run `tools/capture.sh --compact-only` to regenerate boards 11–13 without rewriting the
+other boards. The capture script checks at least 120 seconds of HID idle time before each
+launch/capture and stops if user input resumes; it owns only the exact launched PID.
+Captures show the scripted concept, not production app or model qualification. The real-app
+measurements and provisional-versus-measured thresholds are recorded under D3 in the
+[adoption plan](../../docs/design/reviews/698-native-adoption-plan.md). #764 does not gate #726.
 
 Requires macOS 26+ (Liquid Glass APIs) and Xcode 26+.
 

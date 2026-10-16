@@ -5,10 +5,12 @@ struct ContentView: View {
     @FocusState private var composerFocused: Bool
 
     var body: some View {
-        NavigationSplitView {
-            SidebarView(model: model)
-                .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 320)
-        } detail: {
+        HStack(spacing: 0) {
+            if model.layout.sidebarDocked {
+                SidebarView(model: model).frame(width: 250)
+                    .background(.regularMaterial)
+                Divider()
+            }
             ZStack {
                 switch model.workspace {
                 case .map: workspace.transition(.opacity)
@@ -17,13 +19,25 @@ struct ContentView: View {
                 }
                 fetchAndToast
             }
-            .frame(minWidth: 560, idealWidth: 760, maxWidth: .infinity)
-            .toolbar { toolbar }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if model.layout.inspectorDocked {
+                Divider()
+                inspector.frame(width: 310).background(.regularMaterial)
+            }
         }
-        .inspector(isPresented: $model.showInspector) {
-            InspectorView(model: model)
-                .inspectorColumnWidth(min: 270, ideal: 310, max: 400)
+        .overlay(alignment: .leading) {
+            if model.panelOverlay == .sidebar && !model.layout.sidebarDocked {
+                panel("Layers", panel: .sidebar) { SidebarView(model: model) }
+                    .frame(width: 250).shadow(radius: 12, x: 4)
+            }
         }
+        .overlay(alignment: .trailing) {
+            if model.panelOverlay == .inspector && !model.layout.inspectorDocked {
+                panel("Inspector", panel: .inspector) { inspector }
+                    .frame(width: 310).shadow(radius: 12, x: -4)
+            }
+        }
+        .toolbar { toolbar }
         .navigationTitle(model.workspace == .map ? "Larkspur Range" : model.workspace == .catalog ? "Catalog" : "Geoprocessing")
         .navigationSubtitle(subtitle)
         .sheet(isPresented: Binding(get: { model.connectFor != nil }, set: { if !$0 { model.connectFor = nil } })) {
@@ -33,7 +47,58 @@ struct ContentView: View {
             RefreshSheet(model: model)
         }
         .onChange(of: model.composerFocusRequest) { composerFocused = true }
-        .frame(minWidth: 1040, minHeight: 680)
+        .onExitCommand {
+            if !model.dismissTransient() { composerFocused = false }
+        }
+        // The native bridge owns the 800×500 OUTER-frame minimum. Do not impose a
+        // 500-point content minimum as well: the toolbar needs part of that height.
+        .frame(minWidth: 800, maxWidth: .infinity, minHeight: 380, maxHeight: .infinity)
+    }
+
+    private func panel<Content: View>(_ title: String, panel: ConceptPanel,
+                                     @ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(title).font(.headline)
+                Spacer()
+                Button { model.panelOverlay = nil } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Close \(title) overlay")
+            }.padding(12)
+            Divider()
+            content()
+        }
+        .frame(maxHeight: .infinity)
+        .background(.regularMaterial)
+        .overlay(Rectangle().stroke(.separator.opacity(0.5)))
+    }
+
+    private var inspector: some View {
+        VStack(spacing: 0) {
+            if let draft = model.pendingInspectorEdit {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Inspector kept open", systemImage: "pencil.line")
+                        .font(.headline)
+                    Text("Simulated pending edit · resizing and Escape preserve this text.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    TextField("Uncommitted inspector text", text: Binding(
+                        get: { model.pendingInspectorEdit ?? draft },
+                        set: { model.pendingInspectorEdit = $0 }))
+                        .textFieldStyle(.roundedBorder)
+                    HStack {
+                        Button("Discard Draft") { model.finishInspectorEdit(discard: true) }
+                        Spacer()
+                        Button("Commit Draft") { model.finishInspectorEdit(discard: false) }
+                    }.controlSize(.small)
+                }.padding(12)
+                Divider()
+            } else {
+                Button("Simulate pending inspector edit") { model.beginInspectorEdit() }
+                    .controlSize(.small).padding(10)
+                Divider()
+            }
+            InspectorView(model: model)
+        }
     }
 
     private var subtitle: String {
@@ -50,50 +115,56 @@ struct ContentView: View {
     }
 
     private var workspace: some View {
-        ZStack {
-            Color(nsColor: .underPageBackgroundColor).ignoresSafeArea()
-
-            MapCanvasView(model: model)
-                .ignoresSafeArea(edges: .top)
-
-            VStack {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if model.isPreviewing {
-                            Label("Previewing — not applied", systemImage: "eye")
-                                .font(.callout.weight(.medium))
-                                .padding(.horizontal, 12).padding(.vertical, 7)
-                                .glassEffect(.regular.tint(.accentColor.opacity(0.25)), in: .capsule)
-                                .transition(.move(edge: .top).combined(with: .opacity))
+        GeometryReader { geo in
+            ZStack {
+                Color(nsColor: .underPageBackgroundColor).ignoresSafeArea()
+                MapCanvasView(model: model).ignoresSafeArea(edges: .top)
+                VStack {
+                    HStack(alignment: .top) {
+                        workspaceBadges
+                        Spacer(minLength: 4)
+                        if !model.layout.compactAssistant {
+                            AssistantCard(model: model, maximumWidth: min(330, geo.size.width - 32))
                         }
-                        if model.isEditingNodes {
-                            VectorBar(model: model)
-                            AnchorReadout(model: model)
-                        } else if model.tool == .direct || model.tool == .pen {
-                            Label("Select the High Route to edit its anchors", systemImage: "cursorarrow.and.square.on.square.dashed")
-                                .font(.callout)
-                                .padding(.horizontal, 12).padding(.vertical, 7)
-                                .glassEffect(.regular, in: .capsule)
+                    }.padding(16)
+                    Spacer(minLength: 4)
+                    VStack(alignment: .trailing, spacing: 10) {
+                        if model.layout.compactAssistant && !model.cardHidden && model.phase.hasCard {
+                            ScrollView {
+                                AssistantCard(model: model, maximumWidth: min(330, geo.size.width - 32))
+                            }
+                            .scrollBounceBehavior(.basedOnSize)
+                            .frame(width: min(330, geo.size.width - 32))
+                            .frame(maxHeight: max(140, geo.size.height - 150))
                         }
+                        ComposerView(model: model, focused: $composerFocused)
                     }
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    Spacer()
-                    AssistantCard(model: model)
-                        .transition(.asymmetric(insertion: .scale(scale: 0.92, anchor: .topTrailing).combined(with: .opacity),
-                                                removal: .opacity))
+                    .frame(maxWidth: min(600, geo.size.width - 32))
+                    .padding(16)
                 }
-                .padding(16)
-                .animation(.snappy, value: model.isEditingNodes)
-                Spacer()
-                ZStack(alignment: .bottom) {
-                    HStack(alignment: .bottom) {
-                        Spacer()
-                        zoomPill
-                    }
-                    ComposerView(model: model, focused: $composerFocused)
-                        .padding(.horizontal, 130)
-                }
-                .padding(16)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                zoomPill.padding(16).padding(.bottom, 68)
+            }
+        }
+    }
+
+    private var workspaceBadges: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if model.isPreviewing {
+                Label("Previewing — not applied", systemImage: "eye")
+                    .font(.callout.weight(.medium))
+                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .glassEffect(.regular.tint(.accentColor.opacity(0.25)), in: .capsule)
+            }
+            if model.isEditingNodes {
+                VectorBar(model: model)
+                AnchorReadout(model: model)
+            } else if model.tool == .direct || model.tool == .pen {
+                Label("Select the High Route to edit its anchors", systemImage: "cursorarrow.and.square.on.square.dashed")
+                    .font(.callout)
+                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .glassEffect(.regular, in: .capsule)
             }
         }
     }
@@ -142,6 +213,10 @@ struct ContentView: View {
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
+            Button { model.toggleSidebar() } label: { Label("Layers", systemImage: "sidebar.leading") }
+                .help("Show or hide Layers (⌥⌘S)")
+        }
+        ToolbarItem(placement: .navigation) {
             Picker("Tool", selection: $model.tool) {
                 ForEach(Tool.allCases) { t in
                     Image(systemName: t.symbol).help(t.name).tag(t)
@@ -174,7 +249,7 @@ struct ContentView: View {
         }
         ToolbarItem(placement: .primaryAction) {
             Button {
-                model.showInspector.toggle()
+                model.toggleInspector()
             } label: {
                 Label("Inspector", systemImage: "sidebar.trailing")
             }
