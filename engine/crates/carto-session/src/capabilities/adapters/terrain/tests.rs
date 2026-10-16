@@ -5,6 +5,8 @@
 //! each job row runs one inline job that a cancel, a stale revision, a
 //! missing source or an invalid unit leaves without any commit.
 
+mod lineage;
+mod lineage_sequence;
 mod source_stop;
 
 use std::path::Path;

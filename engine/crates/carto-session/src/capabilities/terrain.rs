@@ -4,6 +4,37 @@ use super::prelude::*;
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "terrain.vector_lineage.get",
+        version: 1,
+        domain: Domain::Terrain,
+        kind: Kind::Inspect,
+        summary: "Inspect complete recorded contour/class-vector lineage without reading geometry, database or sources. Ordinary vectors return lineage:null. Descriptors above 8192 native JSON bytes refuse wholly with result_limit; integers above Int64.max and native negative zero refuse wholly with numeric_precision. The shared model bridge separately admits whole result JSON after fence escaping, preserving native execution receipts when presentation is refused. This read does not verify readiness or authorize source acquisition.",
+        arguments: &[LAYER],
+        result: ValueType::Object {
+            doc: "{lineage: DerivedTerrainVector|null}. The complete stored descriptor includes version, frozen input, AOI, product/settings, fingerprint, content_revision and feature_count. Native descriptor admission bounds allocation before copying. Model delivery independently uses the existing 8192-byte whole-result bound after escaping; an omitted or refused result is not regeneration evidence. Typed finite native f64 values retain their binary values; unsigned integers above 9223372036854775807 and native negative zero refuse wholly rather than round. No field is clipped. Source-layer IDs are historical navigation references, not proof that inputs remain available.",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::VectorLayer],
+        cancellable: false,
+        undoable: false,
+        owner: "#610",
+        tests: &[
+            "terrain_vector_lineage_matches_stored_contours_and_classes",
+            "terrain_vector_lineage_is_metadata_only_and_checks_targets",
+            "terrain_vector_lineage_counts_encoded_bytes_before_copying",
+            "terrain_vector_lineage_refuses_unsigned_precision_loss_at_any_depth",
+            "terrain_vector_lineage_refuses_negative_zero_without_changing_recorded_identity",
+            "terrain_tool_sequence_preserves_lineage_edits_and_shared_export_after_reopen",
+        ],
+        bindings: Bindings {
+            session: &["Session.terrain_vector_lineage"],
+            ffi: &[],
+            cli: &["capability invoke"],
+            native: &[],
+        },
+    },
+    Capability {
         id: "terrain.source.describe",
         version: 1,
         domain: Domain::Terrain,
