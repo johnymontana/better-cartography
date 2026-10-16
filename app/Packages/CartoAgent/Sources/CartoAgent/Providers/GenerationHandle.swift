@@ -41,6 +41,7 @@ public final class GenerationHandle: Sendable {
         var turnStart = 0
         var sampledMeasurement: SampledMeasurement?
         var measurement: GenerationMeasurement?
+        var requestBudgets: [RequestBudgetMeasurement] = []
     }
 
     private struct SampledMeasurement {
@@ -111,6 +112,13 @@ public final class GenerationHandle: Sendable {
         }
     }
 
+    func recordRequestBudgets(_ measurements: [RequestBudgetMeasurement]) {
+        state.withLock {
+            guard !$0.finished else { return }
+            $0.requestBudgets = measurements
+        }
+    }
+
     /// Idempotent; a no-op once the generation finished.
     public func cancel() {
         let task: Task<GenerationResult, any Error>? = state.withLock { state in
@@ -159,7 +167,8 @@ public final class GenerationHandle: Sendable {
             if let sampled = $0.sampledMeasurement {
                 $0.measurement = GenerationMeasurement(generationID: id, terminal: terminalState,
                     firstVisibleOutput: sampled.firstVisibleOutput, total: sampled.total,
-                    snapshotCount: sampled.snapshotCount, lastSDKUsage: sampled.lastSDKUsage)
+                    snapshotCount: sampled.snapshotCount, lastSDKUsage: sampled.lastSDKUsage,
+                    actualRequests: $0.requestBudgets)
             }
             $0.finished = true
             return true
@@ -280,8 +289,12 @@ extension LanguageModelCapabilities.Capability {
 /// code for every provider (and the fakes), so events and results agree.
 enum SessionRunner {
     static func generate(model: some LanguageModel, declared: ProviderCapabilities,
-                         request: GenerationRequest) -> GenerationHandle {
-        GenerationHandle.start(declaredToolNames: Set(request.tools.map(\.name))) { handle in
+                         request: GenerationRequest,
+                         inputAccounting: RequestInputAccounting = .unqualified) -> GenerationHandle {
+        let ledger = RequestBudgetLedger(configured: request.contextBudget, declaredContextTokens: declared.contextTokens)
+        let checkedModel = BudgetedLanguageModel(base: model, ledger: ledger, accounting: inputAccounting)
+        return GenerationHandle.start(declaredToolNames: Set(request.tools.map(\.name))) { handle in
+            defer { handle.recordRequestBudgets(ledger.measurements) }
             try preflight(declared: declared, request: request)
             let session: LanguageModelSession
             let observedOutputs = Locked<[(call: Transcript.ToolCall, output: Transcript.ToolOutput)]>([])
@@ -290,7 +303,7 @@ enum SessionRunner {
                     Instructions(request.instructions ?? "")
                     request.tools
                 }
-                .model(model)
+                .model(checkedModel)
                 .onToolCall { call in try profile.willCall(call) }
                 .onToolOutput { call, output in
                     // macOS 27 calls this hook before appending the output. A thrown
@@ -306,9 +319,9 @@ enum SessionRunner {
                 }
                 session = LanguageModelSession(profile: dynamic, history: history)
             } else if let transcript = request.transcript, !transcript.isEmpty {
-                session = LanguageModelSession(model: model, tools: request.tools, transcript: transcript)
+                session = LanguageModelSession(model: checkedModel, tools: request.tools, transcript: transcript)
             } else {
-                session = LanguageModelSession(model: model, tools: request.tools,
+                session = LanguageModelSession(model: checkedModel, tools: request.tools,
                                                instructions: request.instructions.map { Instructions($0) })
             }
             // Keep what a cancelled or failed turn already did (tool calls and their

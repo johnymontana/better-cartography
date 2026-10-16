@@ -159,6 +159,14 @@ public struct MLXModelProvider: MeasurableProvider, TokenCountingProvider {
         do {
             try await model.preload()
             let container = try await model.loadContainer()
+            // The adapter renders both baseline and tool-aware inputs through
+            // this processor on every executor request, including continuations.
+            // Preserve the real processor/template rather than reconstructing it.
+            await container.update { context in
+                if !(context.processor is BudgetedInputProcessor) {
+                    context.processor = BudgetedInputProcessor(base: context.processor)
+                }
+            }
             let tokenizer = await container.tokenizer
             state.withLock {
                 $0.loaded = true
@@ -188,8 +196,9 @@ public struct MLXModelProvider: MeasurableProvider, TokenCountingProvider {
         guard state.withLock({ $0.loaded }) else { throw ProviderError.notLoaded }
         broadcaster.send(.loading(LoadProgress(stage: .compilingShaders)))
         do {
-            try await LanguageModelSession(model: model)
-                .respond(to: "Reply with OK.", options: GenerationOptions(maximumResponseTokens: 1))
+            _ = try await generate(GenerationRequest(prompt: Prompt("Reply with OK."),
+                options: GenerationOptions(maximumResponseTokens: 1),
+                contextBudget: ContextBudget(contextTokens: AgentRunLimits().contextTokens, reservedOutputTokens: 1))).result()
         } catch {
             throw ProviderError(error)
         }
@@ -216,7 +225,14 @@ public struct MLXModelProvider: MeasurableProvider, TokenCountingProvider {
         guard state.withLock({ $0.loaded }) else {
             return GenerationHandle.start { _ in throw ProviderError.notLoaded }
         }
-        return SessionRunner.generate(model: model, declared: declared, request: request)
+        let model = self.model
+        return SessionRunner.generate(model: model, declared: declared, request: request,
+            inputAccounting: .preparedMLXInput(ensureInstalled: {
+                let container = try await model.loadContainer()
+                guard await container.processor is BudgetedInputProcessor else {
+                    throw ProviderError.generationFailed("request_budget.missing_processor")
+                }
+            }))
     }
 
     public var lifecycleEvents: AsyncStream<ProviderLifecycleEvent> { broadcaster.stream() }

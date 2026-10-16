@@ -1,0 +1,202 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import Foundation
+import FoundationModels
+import MLXLMCommon
+
+/// One actual executor request, not a sum of SDK continuation usage. Counts carry
+/// no prompt, argument, result or reasoning content.
+public struct RequestBudgetMeasurement: Codable, Sendable, Equatable {
+    public struct PreparedInput: Codable, Sendable, Equatable {
+        public enum Kind: String, Codable, Sendable { case baseline, toolAware, plain, systemSDK }
+        public let kind: Kind
+        public let tokens: Int
+        public let selected: Bool
+    }
+
+    public enum Status: String, Codable, Sendable { case unmeasured, admitted, refused, missingPreparedInput }
+    public let requestID: UUID
+    public let configuredContextTokens: Int
+    public let declaredContextTokens: Int?
+    public let effectiveContextTokens: Int
+    public let reservedOutputTokens: Int
+    public let maximumResponseTokens: Int
+    public let enabledToolCount: Int
+    public let argumentSchemaBytes: Int
+    public let preparedInputs: [PreparedInput]
+    public let status: Status
+}
+
+/// The SDK model wrapper receives the actual request even if the framework used a
+/// detached task. It installs this scope immediately around that executor call.
+/// Missing scope at the production input processor refuses before any forward pass.
+enum RequestInputScope {
+    @TaskLocal static var current: RequestBudgetAttempt?
+}
+
+final class RequestBudgetAttempt: Sendable {
+    let requestID: UUID
+    let configured: ContextBudget
+    let declaredContextTokens: Int?
+    let effectiveContextTokens: Int
+    let maximumResponseTokens: Int
+    let enabledToolCount: Int
+    let argumentSchemaBytes: Int
+    let requiresToolAwareInput: Bool
+    private struct State {
+        var inputs: [RequestBudgetMeasurement.PreparedInput] = []
+        var status: RequestBudgetMeasurement.Status = .unmeasured
+    }
+    private let state = Locked(State())
+
+    init(request: LanguageModelExecutorGenerationRequest, configured: ContextBudget,
+         declaredContextTokens: Int?) throws {
+        self.requestID = request.id
+        self.configured = configured
+        self.declaredContextTokens = declaredContextTokens
+        self.effectiveContextTokens = min(configured.contextTokens, declaredContextTokens ?? configured.contextTokens)
+        self.maximumResponseTokens = request.generationOptions.maximumResponseTokens ?? configured.reservedOutputTokens
+        switch request.generationOptions.toolCallingMode?.kind {
+        case nil, .allowed?, .required?:
+            self.enabledToolCount = request.enabledToolDefinitions.count
+        case .disallowed?: self.enabledToolCount = 0
+        @unknown default: throw ProviderError.generationFailed("request_budget.unsupported_tool_mode")
+        }
+        self.requiresToolAwareInput = enabledToolCount > 0
+        self.argumentSchemaBytes = try request.enabledToolDefinitions.prefix(enabledToolCount).reduce(0) {
+            try $0 + JSONEncoder().encode($1.parameters).count
+        }
+    }
+
+    func observe(tokens: Int, kind: RequestBudgetMeasurement.PreparedInput.Kind, selected: Bool) throws {
+        try state.withLock { value in
+            guard value.inputs.count < 16, tokens >= 0 else {
+                value.status = .refused
+                throw ProviderError.contextExceeded
+            }
+            value.inputs.append(.init(kind: kind, tokens: tokens, selected: selected))
+            guard selected else { return }
+            guard effectiveContextTokens > 0, configured.reservedOutputTokens >= 0,
+                  configured.reservedOutputTokens < effectiveContextTokens,
+                  tokens <= effectiveContextTokens - configured.reservedOutputTokens else {
+                value.status = .refused
+                throw ProviderError.contextExceeded
+            }
+            value.status = .admitted
+        }
+    }
+
+    func requireValidatedInput() throws {
+        try state.withLock { value in
+            guard value.status == .admitted else {
+                value.status = .missingPreparedInput
+                throw ProviderError.generationFailed("request_budget.missing_prepared_input")
+            }
+        }
+    }
+
+    var measurement: RequestBudgetMeasurement {
+        state.withLock { value in
+            RequestBudgetMeasurement(requestID: requestID, configuredContextTokens: configured.contextTokens,
+                declaredContextTokens: declaredContextTokens, effectiveContextTokens: effectiveContextTokens,
+                reservedOutputTokens: configured.reservedOutputTokens, maximumResponseTokens: maximumResponseTokens,
+                enabledToolCount: enabledToolCount, argumentSchemaBytes: argumentSchemaBytes,
+                preparedInputs: value.inputs, status: value.status)
+        }
+    }
+}
+
+final class RequestBudgetLedger: Sendable {
+    let configured: ContextBudget
+    let declaredContextTokens: Int?
+    private let attempts = Locked<[RequestBudgetAttempt]>([])
+
+    init(configured: ContextBudget, declaredContextTokens: Int?) {
+        self.configured = configured
+        self.declaredContextTokens = declaredContextTokens
+    }
+
+    func begin(_ request: LanguageModelExecutorGenerationRequest) throws -> RequestBudgetAttempt {
+        let attempt = try RequestBudgetAttempt(request: request, configured: configured,
+                                               declaredContextTokens: declaredContextTokens)
+        try attempts.withLock { values in
+            guard values.count < 256 else { throw ProviderError.contextExceeded }
+            values.append(attempt)
+        }
+        return attempt
+    }
+
+    var measurements: [RequestBudgetMeasurement] { attempts.withLock { $0.map(\.measurement) } }
+}
+
+/// Delegates the real tokenizer/template/media processing unchanged, then checks
+/// the actual prepared input. Tool-free baseline preparations are measured but do
+/// not masquerade as the tool-aware input selected by the MLX executor.
+struct BudgetedInputProcessor: UserInputProcessor {
+    let base: any UserInputProcessor
+
+    func prepare(input: UserInput) async throws -> LMInput {
+        guard let attempt = RequestInputScope.current else {
+            throw ProviderError.generationFailed("request_budget.missing_scope")
+        }
+        let prepared = try await base.prepare(input: input)
+        let toolAware = input.tools?.isEmpty == false
+        let selected = !attempt.requiresToolAwareInput || toolAware
+        let kind: RequestBudgetMeasurement.PreparedInput.Kind = toolAware ? .toolAware
+            : (selected ? .plain : .baseline)
+        try attempt.observe(tokens: prepared.text.tokens.size, kind: kind, selected: selected)
+        return prepared
+    }
+}
+
+enum RequestInputAccounting: Sendable {
+    /// Explicit infrastructure models only; never a production fit witness.
+    case unqualified
+    case preparedMLXInput(ensureInstalled: @Sendable () async throws -> Void)
+    case systemSDK(count: @Sendable (LanguageModelExecutorGenerationRequest) async throws -> Int)
+}
+
+/// Each internal SDK continuation crosses this executor before reaching the real
+/// provider. Model cache identity remains the underlying configuration; budgets
+/// belong to this actual model instance/request, never process-global settings.
+struct BudgetedLanguageModel<Base: FoundationModels.LanguageModel>: FoundationModels.LanguageModel {
+    let base: Base
+    let ledger: RequestBudgetLedger
+    let accounting: RequestInputAccounting
+
+    var capabilities: LanguageModelCapabilities { base.capabilities }
+    var executorConfiguration: Base.Executor.Configuration { base.executorConfiguration }
+
+    struct Executor: LanguageModelExecutor {
+        typealias Model = BudgetedLanguageModel<Base>
+        typealias Configuration = Base.Executor.Configuration
+        private let base: Base.Executor
+
+        init(configuration: Configuration) throws { base = try Base.Executor(configuration: configuration) }
+
+        func respond(to request: LanguageModelExecutorGenerationRequest, model: Model,
+                     streamingInto channel: LanguageModelExecutorGenerationChannel) async throws {
+            var request = request
+            let reserve = model.ledger.configured.reservedOutputTokens
+            guard model.ledger.configured.contextTokens > 0, reserve >= 0,
+                  reserve < model.ledger.configured.contextTokens,
+                  (request.generationOptions.maximumResponseTokens ?? reserve) >= 0 else {
+                throw ProviderError.contextExceeded
+            }
+            request.generationOptions.maximumResponseTokens = min(request.generationOptions.maximumResponseTokens ?? reserve, reserve)
+            let attempt = try model.ledger.begin(request)
+            switch model.accounting {
+            case .unqualified:
+                try await base.respond(to: request, model: model.base, streamingInto: channel)
+            case .preparedMLXInput(let ensureInstalled):
+                try await ensureInstalled()
+                try await RequestInputScope.$current.withValue(attempt) {
+                    try await base.respond(to: request, model: model.base, streamingInto: channel)
+                }
+                try attempt.requireValidatedInput()
+            case .systemSDK(let count):
+                try attempt.observe(tokens: await count(request), kind: .systemSDK, selected: true)
+                try await base.respond(to: request, model: model.base, streamingInto: channel)
+            }
+        }
+    }
+}
