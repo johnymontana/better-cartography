@@ -365,7 +365,9 @@ public actor AgentRunner {
                                                                            priority: .userRequest, label: "Visual critique \(current.id)"))
             send(.model(lease.identity), runID: current.id)
             let request = GenerationRequest(instructions: "Inspect this preview locally. Describe visible evidence and uncertainty. Do not claim that you changed the map.",
-                                            prompt: prompt)
+                prompt: prompt, options: GenerationOptions(maximumResponseTokens: current.limits.reservedOutputTokens),
+                contextBudget: ContextBudget(contextTokens: current.limits.contextTokens,
+                                             reservedOutputTokens: current.limits.reservedOutputTokens))
             current.monitor.beginCompute()
             let timer = Task {
                 do { try await Task.sleep(for: .seconds(max(0, current.limits.activeSeconds - current.monitor.snapshot.activeSeconds))) }
@@ -733,7 +735,10 @@ public actor AgentRunner {
                 }
             }
             let request = GenerationRequest(transcript: transcript, instructions: instructions,
-                                            prompt: Prompt(prompt), tools: tools, profile: profile)
+                prompt: Prompt(prompt), tools: tools,
+                options: GenerationOptions(maximumResponseTokens: current.limits.reservedOutputTokens), profile: profile,
+                contextBudget: ContextBudget(contextTokens: current.limits.contextTokens,
+                                             reservedOutputTokens: current.limits.reservedOutputTokens))
             monitor.beginCompute()
             let remaining = max(0, current.limits.activeSeconds - monitor.snapshot.activeSeconds)
             let timer = Task {
