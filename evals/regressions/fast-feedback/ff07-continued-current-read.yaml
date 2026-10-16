@@ -1,5 +1,7 @@
 # UNEXECUTED / UNQUALIFIED. Requires #666 v2 actual prompt attribution.
 # Motivated by #682 cycles12-14; fixture/oracles come from shared conformance.
+# Countries starts at revision 0 in EPSG:3857; same-CRS setup is a no-op,
+# and its one import (including view fitting) is one committed transaction.
 schema_version: 1
 id: ff07-continued-current-read
 title: Make a fresh current read when a follow-up refers to earlier layer names
@@ -9,6 +11,11 @@ inputs:
   - path: testdata/natural-earth/ne_110m_admin_0_countries.geojson
     sha256: "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
 preconditions:
+  - assert: engine
+    operation_id: document.revision.get
+    arguments: {}
+    pointer: ""
+    expect: {equals: {value: 1}}
   - assert: engine
     operation_id: layer.tree.list
     pointer: ""
@@ -49,6 +56,12 @@ expected:
       turn_index: 1
       pointer: /0/name
       expect: {equals: {value: Countries}}
+    # Monotonic project revision catches committed edits even if later undone.
+    - assert: engine
+      operation_id: document.revision.get
+      arguments: {}
+      pointer: ""
+      expect: {equals: {value: 1}}
     - assert: engine
       operation_id: layer.tree.list
       pointer: /0/name

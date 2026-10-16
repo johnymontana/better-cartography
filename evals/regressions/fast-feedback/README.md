@@ -15,7 +15,7 @@ authoring check below records schema and fixture/reference checks only.
 | ff04 | Stroke + width + opacity | All three requested values, preserved fill/name/ID; actual simple-style and layer-list results |
 | ff05 | Width only | Width5, deliberate blue stroke, white fill and opacity0.6 preserved; actual final results |
 | ff06 | Continued read → rename → current read | Original name/ID witnessed at prompt0, current name/same ID/opacity at prompt2; saved state |
-| ff07 | Fresh read → current read in continued history | Separate actual name/ID witnesses at prompts0 and1; read-only state throughout |
+| ff07 | Fresh read → current read in continued history | Separate actual name/ID witnesses at prompts0 and1; document revision 1 before/after; final name/count |
 
 All cases reuse the existing `countries` recipe and its recorded Natural Earth
 input hash. Polygon border stroke exercises the same shared simple-style width
@@ -99,6 +99,15 @@ qualification corpus without separate human validation/freeze/coverage review.
   restore/reopen, forced compaction, preserved transcript contents nor absence
   of duplicate calls. No unsupported history/prose/order/negative-count assertion
   is invented, and no Stop → fresh-run sequence is scripted.
+- `read_only`/`read_only_turns` require actual inspection evidence; they do not
+  reject mutations. FF07 separately asserts project revision 1 before and after
+  the task. The countries recipe starts at revision 0 in default EPSG:3857;
+  setting that same CRS is a no-op, and its single import/view publication is
+  one transaction. `document_revision_get_matches_session`, the shared fixture
+  generator and History's monotonic commit contract derive this literal baseline.
+  A committed edit, Undo or Redo changes that revision. This bounded guard is not
+  a byte comparison of packages/assets or proof against unrevisioned integrity
+  defects and external effects; wider preservation gates remain separate.
 - #730 still owns faithful model-visible delivery and final-answer truthfulness.
   Passing native state/verified archive assertions alone does not establish that
   the model received all data or answered correctly. Read-only FF01 is explicitly
@@ -130,3 +139,10 @@ Large resolved task bodies are not copied into the repository. This is authoring
 feedback, not six successful agent tasks, frozen expectations or qualification.
 All actual-model, #666 v2/#730 integration, human/oracle and full-corpus gates
 remain pending as described above.
+
+FF07's revision-preservation assertions were added after authoring source
+`d5f8e148`; its separate receipt in `docs/m3/48-ff07-authoring-check01.json`
+remains evidence for the original task SHA-256
+`e3d15a5a9d65ba42b27114de5705cc0140bf2fa163cbfcbebe02727839f8cc12`.
+It does not validate the changed task. Fresh schema/fixture checks, actual
+precondition/postcondition execution and model/oracle qualification are pending.

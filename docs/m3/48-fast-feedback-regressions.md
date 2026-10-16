@@ -103,8 +103,9 @@ confirmed SDK `malformed_syntax` rejection before reading current map facts.
 Those attempts remain failures. FF07 uses the same ordinary prompts with the
 existing countries fixture and conformance-derived expected name/ID; it does not
 copy model output into an oracle or add a fixture. It requires separate actual
-reads at prompt0 and prompt1 and unchanged state, so historical prose cannot
-satisfy the second requested read.
+reads at prompt0 and prompt1, so historical prose cannot satisfy the second
+requested read. Its final name/count checks are narrow; the revision guard below
+separately covers committed project edits.
 
 This reduced fixture is a proposed regression for the observed failure class,
 not an established reproduction on the one-layer fixture. It remains outside the
@@ -123,3 +124,31 @@ CLI retains its historical #666 build identity (`0f128ce3`, executable
 `aa3c0648…`); this is no current-main CI or v2 producer qualification. The new
 scenario remains unexecuted/unqualified, with human/oracle and alternate-read
 review pending. Private raw outputs remain in the receipt's named directory.
+
+## FF07 committed-project preservation guard
+
+Source review found that `read_only`/`read_only_turns` require requested-read
+witnesses but do not enforce absence of mutations. FF07 now uses the existing
+`document.revision.get` inspection as both a precondition and final-state
+assertion, each requiring integer 1. This literal comes from the unchanged
+countries recipe: Project starts at revision 0/default EPSG:3857; its explicit
+same-CRS setup is a no-op; the single vector import groups AddLayer and initial
+view fitting into one publication. `document_revision_get_matches_session`
+covers the actual revision inspection, and shared History increments revision
+on each committed edit, Undo and Redo. No model response supplies this oracle.
+
+This detects committed project changes even if names/count are restored. It
+remains a bounded revision oracle, not full package/asset byte equality, external
+side-effect proof or evidence against unrevisioned integrity defects. README's
+"read-only state throughout" claim has been replaced by the precise checks.
+No prompt, fixture, input pin, per-prompt witness or full-corpus requirement changed.
+
+The existing FF07 authoring receipt and task source `d5f8e148`/archive commit
+`77e5f632` are preserved unchanged. They cover only the earlier task SHA-256
+`e3d15a5a9d65ba42b27114de5705cc0140bf2fa163cbfcbebe02727839f8cc12`.
+The modified task needs a fresh authoring check from root; the old receipt is
+not relabelled as its validation. Only source review and `git diff --check` were
+performed here. No parser, generator, test, model, GUI or scenario/oracle execution
+was run. The one-layer fixture remains an unproven reproduction, and complete
+native/manual preservation, delivery/answer, current-main CI and qualification
+remain pending.
