@@ -1,0 +1,19 @@
+Better Cartography Beta 0.5 — Tetons sample
+
+Sample data: U.S. Geological Survey (U.S. public domain).
+Terrain: 3D Elevation Program, 1 arc-second DEM, tile n44w111.
+Towns: Geographic Names Information System, Domestic Names, Wyoming.
+Water: National Hydrography Dataset, HU8 17040101 and 17040103.
+Copyright/credit policy: https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits
+
+sources.json records the owner-reviewed provenance, source identities and
+attribution. derived.json records the committed vector derivations.
+SHA256SUMS.json identifies this build's package and PNG/SVG reference outputs.
+The managed terrain crop is pinned to SHA-256
+9183eb1f6939633ed425e91941e9cb2aa5f9f58ce5bcf915ba15bb45a8ae171f.
+No font files are redistributed; the map uses the system font family.
+
+Open Sample creates a fresh, unsaved working map. Save it to your own location.
+Choose Welcome… → Open Sample again to start over without changing your saved map.
+Manual editing, Save and File → Export… work without installing a model.
+This example is not independent cartographer or hardware qualification.

@@ -409,6 +409,10 @@ jobs:
           key: release-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
       - name: Build engine XCFramework and Swift bindings
         run: scripts/build-engine.sh release
+      - name: Prepare bundled Beta sample
+        run: |
+          python3 scripts/prepare-beta-sample.py --fetch-inputs
+          python3 scripts/prepare-beta-sample.py --profile release
       - name: Generate and build the app
         working-directory: app
         run: |

@@ -59,6 +59,9 @@ targets:
     platform: macOS
     sources:
       - path: Sources
+      - path: build/SampleResources/Samples
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: CartoEngine
         product: CartoEngine
@@ -110,6 +113,9 @@ targets:
         excludes:
           - App/main.swift
           - Info.plist
+      - path: build/SampleResources/Samples
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: CartoEngine
         product: CartoEngine

@@ -85,7 +85,15 @@ final class AgentChatModel {
         self.backend = backend
         boundDocumentID = backend.documentID; boundIncarnation = backend.incarnation
     }
-    var documentName: String { backend.documentName }
+    var documentName: String {
+        access(keyPath: \.documentName)
+        return backend.documentName
+    }
+    /// The native backend reads AppKit's live name but is not observable.
+    /// Publish that derived value after a successful save without resetting Chat.
+    func refreshDocumentName() {
+        withMutation(keyPath: \.documentName) {}
+    }
     var documentID: String { boundDocumentID }
     var preparationHoldMessage: String? {
         backend.nativePreparationInFlight ? AgentNativePreparationActivity.holdMessage : nil

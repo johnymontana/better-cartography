@@ -90,7 +90,13 @@ class AppJobNeeded(unittest.TestCase):
                      "app/Packages/CartoAgent/Package.swift", "engine/crates/carto-ffi/src/lib.rs",
                      "engine/Cargo.lock", "engine/Cargo.toml", "engine/.cargo/config.toml",
                      "scripts/build-engine.sh", "Makefile", ".github/workflows/ci.yml",
-                     "scripts/local-ci.sh", "deps/build.sh", "vendor/skia-bindings/build.rs"]:
+                     "scripts/local-ci.sh", "deps/build.sh", "vendor/skia-bindings/build.rs",
+                     "scripts/prepare-beta-sample.py", "testdata/tetons/lakes.geojson",
+                     "testdata/tetons/sources.json", "testdata/terrain/fetch.py",
+                     "engine/crates/carto-session/examples/tetons_map.rs",
+                     "engine/crates/carto-session/examples/support/tetons_map.rs",
+                     "docs/qa/tetons-fixture/rivers-style.json",
+                     "docs/qa/tetons-fixture/terrain-import.json.in"]:
             self.assertTrue(plan.app_job_needed(["docs/x.md", path]), path)
 
 
