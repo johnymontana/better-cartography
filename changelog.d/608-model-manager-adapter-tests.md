@@ -1,0 +1,1 @@
+- Verify the Models window's production adapter mapping, cancellation races, consent checks and timing cleanup with isolated local fixtures.
