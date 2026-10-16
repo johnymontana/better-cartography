@@ -1,3 +1,7 @@
+> **2026-10-15:** Beta 0.5 (`docs/beta-0.5.md`) is the active milestone and its process rules
+> override the loop conventions below: no loop-filed issues (triage #731), one
+> reviewer, no evidence documents, unattended merging (#732).
+>
 > Current checkpoint (2026-10-14): the pause handover below is historical. M3 is now
 > the owner-approved Interactive Agent Preview. The implementation/app evidence is
 > [the preview closeout](m3/685-preview-closeout.md), with [user steps](releases/m3-preview.md).

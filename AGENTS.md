@@ -2,13 +2,33 @@
 
 Read this before changing anything. It applies to humans and coding agents alike.
 
+## Beta 0.5 overrides (active 2026-10-15 to 2026-10-29)
+
+The owner redefined the next release on 2026-10-15: **Beta 0.5**, a signed, notarized build
+for five to ten invited testers, due 2026-10-29. `docs/beta-0.5.md` is the definition, scope,
+acceptance and process; epic #733 tracks it. While its milestone is open these rules
+override anything below that conflicts:
+
+- Pick only issues in the **Beta 0.5** milestone. M3.1 and every later milestone are post-beta.
+- Do not file issues from a branch. Fix a small out-of-scope defect in the pull request;
+  otherwise post one line on the triage issue #731. The owner triages weekly.
+- One correctness review per pull request; only must-fix findings block.
+- No per-issue evidence documents. The pull request body carries what changed, the
+  verification commands and results, and the app click path.
+- Pull requests that change only `docs/`, `changelog.d/` or Markdown files merge without
+  local CI. Reviewed pull requests get the `approved` label and are merged by the unattended
+  queue (#732).
+- Known gaps off the tester journey go in the release notes, not in blocking issues.
+- Local-only inference and truthful reporting stay mandatory.
+
 ## What this is
 
 Better Cartography: a Mac-native cartography app. `PLAN.md` is the product and engineering
 plan; `docs/adr/` holds the architecture decisions. GitHub milestones M0–M7, their
 intermediate milestones and issues track execution. Each issue has Context, Tasks, Acceptance and Pointers sections and names
-the issues it depends on. Pick issues labelled `agent-ready` in the earliest open milestone
-in the approved execution sequence below, not by GitHub milestone number.
+the issues it depends on. While Beta 0.5 is open, pick issues labelled `agent-ready` in the Beta 0.5 milestone only
+(`docs/beta-0.5.md`). Afterwards, pick issues labelled `agent-ready` in the earliest open
+milestone in the approved execution sequence below, not by GitHub milestone number.
 `docs/m1-status.md` records the accepted baseline, retained limitations and local merge policy.
 `docs/m2-status.md` tracks the active terrain work and its engineering/native/human gates.
 Read both first. The owner-approved October 14 sequence is **M2 Terrain v1 → M3 Interactive
@@ -131,8 +151,11 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   `engine/target` and `app/build` from the worktree when you are done.
 - Start from current `origin/main` (`git fetch origin` and rebase onto it). If `git rev-parse
   --is-shallow-repository` prints `true`, run `git fetch --unshallow origin` before rebasing.
-- Merge only after CI passes on the merge commit with the current `main` (the hosted checks,
-  or `scripts/local-ci.sh <pr>` while they can't run). Run it again if `main` moved after the
+- Pull requests that change only `docs/`, `changelog.d/` or Markdown files merge without
+  local CI. For everything else, merge only after CI passes on the merge commit with the
+  current `main` (the hosted checks, or `scripts/local-ci.sh <pr>` while they can't run).
+  A reviewed pull request gets the `approved` label; the unattended merge queue
+  (#732) runs local CI on trains of them and merges the green ones. Run it again if `main` moved after the
   run. A train (`scripts/local-ci.sh A B C`) gates several pull requests with one run: merge
   them in that order, then check that `main`'s tree equals the `LOCAL CI tree` the receipt
   printed; if it differs, run CI again before merging anything else. `docs/m1-status.md` lists the files that usually
@@ -141,8 +164,9 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   screen may be in use: don't drive the GUI (System Events, synthetic clicks) unless the Mac
   has been idle for a while, and never while someone is typing. Put exact click-by-click steps
   in the pull request so whoever checks can follow them.
-- File bugs you find outside your issue's scope as new issues, with Context, Repro, Tasks,
-  Acceptance and Pointers, in the milestone where they belong.
+- Do not file issues from a branch. Fix a defect outside your issue in the pull request when
+  it is small; otherwise post one line on the Beta 0.5 triage issue #731 (area, one
+  sentence, pull request number, file and line). The owner files real issues from there.
 
 ## Conventions
 
@@ -162,11 +186,11 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   make tests that need fetched fixtures skip and pass when they are absent.
 - Decisions that change §4.2 of the plan get an ADR in `docs/adr/` (template there).
 - Commit messages: imperative subject, body explains why; reference the issue (`Closes #N`).
-- Changelog and evidence from a branch go in new files, never in shared ones: the changelog
-  entry in `changelog.d/<issue>-<slug>.md` (folded into `CHANGELOG.md` at release time) and,
-  for M3, the issue's evidence in `docs/m3/<issue>-<slug>.md`. `docs/m3-status.md` and
-  `CHANGELOG.md` are edited only when merging, so concurrent branches and CI trains do not
-  conflict on them.
+- The changelog entry from a branch goes in a new file `changelog.d/<issue>-<slug>.md`
+  (folded into `CHANGELOG.md` at release time), never in a shared one. No per-issue evidence
+  documents: the pull request body carries what changed, the verification commands and
+  results, and the app click path. `docs/m3-status.md` and `CHANGELOG.md` are edited only
+  when merging, so concurrent branches and CI trains do not conflict on them.
 - Do not commit anything under `app/build`, generated bindings, model weights or data; see
   `.gitignore`.
 

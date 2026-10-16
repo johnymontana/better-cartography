@@ -604,6 +604,14 @@ The October 14 split moves unfinished full-agent issues to milestone14 and prese
 their original requirements and evidence. See `docs/m3/671-interactive-preview-scope.md`
 for the audited mapping; no incomplete acceptance or missing hardware becomes a pass.
 
+**October 15 beta redefinition (owner-approved).** Beta 0.5 is a controlled tester build due
+2026-10-29: a Developer ID signed, notarized DMG for five to ten invited testers covering
+import, styling, labels, Terrain v1, export and the local agent over the implemented v1
+operations. It is the controlled beta artifact M6 [#78](https://github.com/johnymontana/better-cartography/issues/78)
+permits, not the M6 broad beta, and it waives no later gate. While its milestone is open it is
+the only active milestone; the sequence above resumes afterwards. Definition, scope, process
+rules and schedule: `docs/beta-0.5.md`.
+
 | Milestone | Required scope | Acceptance authority / boundary |
 |---|---|---|
 | [M0 Foundations](https://github.com/johnymontana/better-cartography/milestone/1) | Rust/Swift/UniFFI, project persistence, import/projection, canvas and engine foundations | Historical foundation evidence and ADRs; not full-product qualification |
