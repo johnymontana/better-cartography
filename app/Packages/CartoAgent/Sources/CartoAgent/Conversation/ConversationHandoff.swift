@@ -3,7 +3,7 @@ import Foundation
 import FoundationModels
 
 /// The target model's context window and the share kept free for its answer.
-public struct ContextBudget: Sendable {
+public struct ContextBudget: Codable, Sendable, Equatable {
     public var contextTokens: Int
     public var reservedOutputTokens: Int
 
@@ -14,6 +14,13 @@ public struct ContextBudget: Sendable {
 
     /// Tokens the handed-off transcript may use.
     public var promptTokens: Int { max(0, contextTokens - reservedOutputTokens) }
+
+    /// The shipped runner defaults, also used by standalone provider requests.
+    /// A model's larger physical window never raises these configured limits.
+    public static var agentDefault: ContextBudget {
+        let limits = AgentRunLimits()
+        return ContextBudget(contextTokens: limits.contextTokens, reservedOutputTokens: limits.reservedOutputTokens)
+    }
 }
 
 /// How many tokens a transcript takes, and how that was counted.

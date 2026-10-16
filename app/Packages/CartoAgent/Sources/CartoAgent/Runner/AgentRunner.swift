@@ -365,7 +365,9 @@ public actor AgentRunner {
                                                                            priority: .userRequest, label: "Visual critique \(current.id)"))
             send(.model(lease.identity), runID: current.id)
             let request = GenerationRequest(instructions: "Inspect this preview locally. Describe visible evidence and uncertainty. Do not claim that you changed the map.",
-                                            prompt: prompt)
+                prompt: prompt, options: GenerationOptions(maximumResponseTokens: current.limits.reservedOutputTokens),
+                contextBudget: ContextBudget(contextTokens: current.limits.contextTokens,
+                                             reservedOutputTokens: current.limits.reservedOutputTokens))
             current.monitor.beginCompute()
             let timer = Task {
                 do { try await Task.sleep(for: .seconds(max(0, current.limits.activeSeconds - current.monitor.snapshot.activeSeconds))) }
@@ -683,7 +685,12 @@ public actor AgentRunner {
                 Inspect relevant read-only facts before asking a question when useful.
                 Ask only about ambiguity that materially affects the result. End after ask_user.
                 Respect policy refusals and wait for explicit approvals. Never repeat a completed external effect.
-                Use finish when done, blocked or refused. Report verified outcomes, not intended changes.
+                Call the finish tool when done, blocked or refused. Writing its JSON arguments as assistant text
+                does not call it. Report verified outcomes, not intended changes.
+                Call an already exposed tool directly; discovery and inspection are for missing tool information.
+                Complete any requested post-edit verification with the relevant read tool after your edits.
+                Report values from actual returned results; an action acknowledgement is not a substitute
+                for a requested verification read.
                 Keep every requested part in view. Complete supported parts, then name each part not done and why.
                 Reuse explicit user values and inspected layer IDs; do not ask again for facts already available.
                 Tools absent from the current tool list require switch_phase, not repeated discovery. At most three
@@ -728,7 +735,10 @@ public actor AgentRunner {
                 }
             }
             let request = GenerationRequest(transcript: transcript, instructions: instructions,
-                                            prompt: Prompt(prompt), tools: tools, profile: profile)
+                prompt: Prompt(prompt), tools: tools,
+                options: GenerationOptions(maximumResponseTokens: current.limits.reservedOutputTokens), profile: profile,
+                contextBudget: ContextBudget(contextTokens: current.limits.contextTokens,
+                                             reservedOutputTokens: current.limits.reservedOutputTokens))
             monitor.beginCompute()
             let remaining = max(0, current.limits.activeSeconds - monitor.snapshot.activeSeconds)
             let timer = Task {

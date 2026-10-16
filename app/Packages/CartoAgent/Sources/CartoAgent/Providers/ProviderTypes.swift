@@ -172,17 +172,22 @@ public struct GenerationRequest: Sendable {
     /// May carry image attachments.
     public var prompt: Prompt
     public var tools: [any Tool]
-    /// `maximumResponseTokens` and `toolCallingMode` pass through.
+    /// `maximumResponseTokens` is capped by `contextBudget.reservedOutputTokens`;
+    /// smaller explicit limits and `toolCallingMode` are preserved.
     public var options: GenerationOptions
     /// Structured output when non-nil.
     public var schema: GenerationSchema?
     /// When present, use the macOS 27 DynamicProfile session and its trusted runtime
     /// hooks. Tool routing still comes from the bridge's tools for this turn.
     public var profile: GenerationProfile?
+    /// Configured input ceiling and output reserve, distinct from a model's
+    /// physical context window. Providers enforce this on every SDK request.
+    public var contextBudget: ContextBudget
 
     public init(transcript: Transcript? = nil, instructions: String? = nil, prompt: Prompt,
                 tools: [any Tool] = [], options: GenerationOptions = GenerationOptions(),
-                schema: GenerationSchema? = nil, profile: GenerationProfile? = nil) {
+                schema: GenerationSchema? = nil, profile: GenerationProfile? = nil,
+                contextBudget: ContextBudget = .agentDefault) {
         self.transcript = transcript
         self.instructions = instructions
         self.prompt = prompt
@@ -190,6 +195,7 @@ public struct GenerationRequest: Sendable {
         self.options = options
         self.schema = schema
         self.profile = profile
+        self.contextBudget = contextBudget
     }
 }
 

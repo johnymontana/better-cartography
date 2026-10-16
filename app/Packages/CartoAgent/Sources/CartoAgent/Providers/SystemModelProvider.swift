@@ -70,8 +70,9 @@ public struct SystemModelProvider: MeasurableProvider {
     /// One response token, so the OS model is resident and its first-use cost is paid.
     public func warmUp() async throws {
         do {
-            try await LanguageModelSession(model: model)
-                .respond(to: "Reply with OK.", options: GenerationOptions(maximumResponseTokens: 1))
+            _ = try await generate(GenerationRequest(prompt: Prompt("Reply with OK."),
+                options: GenerationOptions(maximumResponseTokens: 1),
+                contextBudget: ContextBudget(contextTokens: AgentRunLimits().contextTokens, reservedOutputTokens: 1))).result()
         } catch {
             throw ProviderError(error)
         }
@@ -83,7 +84,22 @@ public struct SystemModelProvider: MeasurableProvider {
     }
 
     public func generate(_ request: GenerationRequest) -> GenerationHandle {
-        SessionRunner.generate(model: model, declared: declared, request: request)
+        let model = self.model
+        return SessionRunner.generate(model: model, declared: declared, request: request,
+            inputAccounting: .systemSDK(count: { actual in
+                // Count the exact current definitions, not stale tools retained
+                // in older instruction entries. The SDK owns this tokenizer.
+                let enabled = actual.generationOptions.toolCallingMode?.kind == .disallowed
+                    ? [] : actual.enabledToolDefinitions
+                let entries = actual.transcript.map { entry -> Transcript.Entry in
+                    guard case .instructions(var instructions) = entry else { return entry }
+                    instructions.toolDefinitions = enabled
+                    return .instructions(instructions)
+                }
+                var tokens = try await model.tokenCount(for: entries)
+                if let schema = actual.schema { tokens += try await model.tokenCount(for: schema) }
+                return tokens
+            }))
     }
 
     public var lifecycleEvents: AsyncStream<ProviderLifecycleEvent> { broadcaster.stream() }

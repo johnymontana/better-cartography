@@ -525,6 +525,26 @@ operations may accompany layer work in another phase; keep the actual ID read
 available. The host-filtered catalog, shared dispatch/policy/revision gates and
 ordinary phase switching for other work remain authoritative (ADR 0012).
 
+Ordinary simple fill/stroke/width/opacity requests present their implemented narrow
+tools and actual reads without filling spare slots with whole vector-style schemas.
+Explicit full-style, rules, SQL and symbol requests retain the complete typed tools;
+all rows remain discoverable through the same manifest and bounded phase routing.
+Requested post-edit verification uses actual reads, and the `finish` control
+is a tool call rather than JSON prose. These presentation rules do not grant authority
+or replace the shared validation, policy and revision checks.
+
+The configured context/output defaults remain 4,096/512 tokens. Every production
+executor request, including internal tool continuations, checks the complete actual
+prepared input before a model forward pass. MLX uses its unchanged local tokenizer
+and chat template, including typed tool schemas and retained results; the system
+provider uses its SDK token counter. A provider's larger physical window cannot
+raise these limits. Output requests are capped by the reserve, any smaller explicit
+request and a declared provider ceiling. Overflow refuses without replaying prior
+committed effects; the partial transcript and actual receipts remain available.
+MLX combinations whose alternate input cannot yet be checked refuse before generation.
+Per-request counts and fit status are distinct from cumulative SDK usage and task,
+performance or hardware qualification (ADR 0004).
+
 **Execution and collaboration.** Separate inference/planning from prepare/preview
 and short revision-checked commits. No history transaction spans inference or an
 approval wait. Clear small requests execute with an accurate summary/undo; broad

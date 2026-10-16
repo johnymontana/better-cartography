@@ -872,6 +872,18 @@ permission, approval, idempotency, revision or Stop admission, and performs no
 automatic SDK retry or effect replay. Actual-model completion still requires
 separate observed effects, complete results and a correct final answer.
 
+**Amended 2026-10-16 (#48), simple-style presentation:** actual local-model feedback
+showed an unused whole-style schema contributing 24.6 KB of a 31.5 KB tool list for
+simple stroke/width edits. For ordinary supported simple fields, present the narrow
+implemented setters and actual reads from the same host-filtered catalog, plus other
+explicitly requested or hinted work, instead of unrelated default fillers. Explicit
+full-style IDs and advanced rules/SQL/symbol intent retain the complete typed tools.
+Missing or unavailable shorthand does not hide an available full tool. The existing
+five domain/five control budget, typed schemas and dispatch authority do not change.
+The model is directed to use already exposed tools, perform requested verification reads
+and invoke the real `finish` tool. JSON prose is not a control call, and no continuation
+replays a mutation. Actual provider outcomes and qualification remain separate gates.
+
 A schema-validated, policy-checked dispatch by stable operation id is the intended
 mechanism, not the forbidden generic escape hatch. What remains forbidden is an
 unvalidated JSON/SQL mutation, a `configure_*` tool without tested parameter coverage,
