@@ -2,6 +2,9 @@
 //! commit it as one undo step after checking it still applies, revert it
 //! by a compensating commit, cancel it, and read the records. See
 //! `carto_session::changeset`.
+//! Records belong to a live Session. CLI `changeset apply` prepares and commits
+//! in one process; separate CLI invocations cannot access that process's ledger,
+//! so revert/cancel/get/list advertise Session/FFI bindings only.
 
 use super::prelude::*;
 
@@ -21,8 +24,6 @@ const OPERATION_ID: Parameter = arg(
     Unit::None,
     "The change-set's operation id, as agent.changeset.begin was given it.",
 );
-
-const CLI: &[&str] = &["capability invoke"];
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
@@ -131,7 +132,7 @@ pub(super) const ROWS: &[Capability] = &[
         bindings: Bindings {
             session: &["Session.revert_change_set"],
             ffi: &["Engine.revert_change_set"],
-            cli: CLI,
+            cli: &[],
             native: &[],
         },
     },
@@ -153,7 +154,7 @@ pub(super) const ROWS: &[Capability] = &[
         bindings: Bindings {
             session: &["Session.cancel_change_set"],
             ffi: &["Engine.cancel_change_set"],
-            cli: CLI,
+            cli: &[],
             native: &[],
         },
     },
@@ -175,7 +176,7 @@ pub(super) const ROWS: &[Capability] = &[
         bindings: Bindings {
             session: &["Session.change_set"],
             ffi: &["Engine.change_set_json"],
-            cli: CLI,
+            cli: &[],
             native: &[],
         },
     },
@@ -213,7 +214,7 @@ pub(super) const ROWS: &[Capability] = &[
         bindings: Bindings {
             session: &["Session.change_sets"],
             ffi: &["Engine.change_sets_json"],
-            cli: CLI,
+            cli: &[],
             native: &[],
         },
     },

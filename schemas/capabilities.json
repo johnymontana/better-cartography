@@ -157,9 +157,7 @@
         "ffi": [
           "Engine.cancel_change_set"
         ],
-        "cli": [
-          "capability invoke"
-        ],
+        "cli": [],
         "native": []
       }
     },
@@ -252,9 +250,7 @@
         "ffi": [
           "Engine.change_set_json"
         ],
-        "cli": [
-          "capability invoke"
-        ],
+        "cli": [],
         "native": []
       }
     },
@@ -310,9 +306,7 @@
         "ffi": [
           "Engine.change_sets_json"
         ],
-        "cli": [
-          "capability invoke"
-        ],
+        "cli": [],
         "native": []
       }
     },
@@ -357,9 +351,7 @@
         "ffi": [
           "Engine.revert_change_set"
         ],
-        "cli": [
-          "capability invoke"
-        ],
+        "cli": [],
         "native": []
       }
     },

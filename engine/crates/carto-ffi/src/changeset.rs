@@ -199,4 +199,75 @@ mod tests {
         );
         assert_eq!(engine.revision(), revision);
     }
+
+    #[test]
+    fn engine_revert_to_saved_preserves_records_and_reports_document_replaced() {
+        let (engine, dir, layer) = engine_with_layer();
+        let package = dir
+            .path()
+            .join("saved.bcarto")
+            .to_string_lossy()
+            .into_owned();
+        engine.save_package(package.clone()).unwrap();
+        let spec = json!({
+            "operation_id":"before-revert-to-saved", "label":"Fade",
+            "steps":[{"operation":"layer.opacity.set", "arguments":{"layer_id":layer,"opacity":0.5}}],
+        });
+        engine.begin_change_set(spec.to_string()).unwrap();
+        engine
+            .commit_change_set("before-revert-to-saved".into())
+            .unwrap();
+        let record = engine
+            .change_set_json("before-revert-to-saved".into())
+            .unwrap();
+        let revision = engine.revision();
+        // This is the actual Engine path used by native document read/Revert.
+        engine.open_package(package).unwrap();
+        assert!(engine.revision() > revision);
+        assert_eq!(
+            engine
+                .change_set_json("before-revert-to-saved".into())
+                .as_deref(),
+            Some(record.as_str())
+        );
+        let all = outcome(&engine.change_sets_json());
+        assert_eq!(all.as_array().unwrap().len(), 1);
+        let revision = engine.revision();
+        for result in [
+            engine
+                .revert_change_set("before-revert-to-saved".into())
+                .unwrap(),
+            engine
+                .commit_change_set("before-revert-to-saved".into())
+                .unwrap(),
+        ] {
+            let result = outcome(&result);
+            assert_eq!(result["outcome"], "stale_revision", "{result}");
+        }
+        let record = outcome(
+            &engine
+                .change_set_json("before-revert-to-saved".into())
+                .unwrap(),
+        );
+        assert_eq!(record["conflicts"][0]["kind"], "document_replaced");
+        assert_eq!(record["state"], "committed");
+        assert_eq!(engine.revision(), revision);
+        assert_eq!(
+            engine
+                .list_layers()
+                .iter()
+                .find(|row| row.id == layer)
+                .unwrap()
+                .opacity,
+            1.0
+        );
+        assert!(engine.undo().unwrap().is_none());
+        engine.new_project("Different map".into()).unwrap();
+        assert!(
+            engine
+                .change_set_json("before-revert-to-saved".into())
+                .is_none()
+        );
+        assert_eq!(outcome(&engine.change_sets_json()), json!([]));
+    }
 }
