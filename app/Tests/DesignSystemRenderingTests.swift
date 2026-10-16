@@ -1,0 +1,117 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import SwiftUI
+import Testing
+
+/// These render presentation fixtures without presenting a window or running an assistant.
+/// They do not qualify live VoiceOver interaction or glass over the Metal canvas.
+@MainActor @Suite(.serialized)
+struct DesignSystemRenderingTests {
+    private func render<V: View>(_ view: V, width: CGFloat, name: String,
+                                appearance: NSAppearance.Name = .aqua) throws -> Data {
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: view.frame(width: width).padding(16)
+            .background(Color(nsColor: .windowBackgroundColor)))
+        host.appearance = NSAppearance(named: appearance)
+        host.setFrameSize(host.fittingSize)
+        // Native TextField/Picker controls cannot be rendered by ImageRenderer.
+        // A backing window supplies their AppKit environment but is NEVER ordered
+        // on screen, made key or activated. No app window is launched by this test.
+        let window = NSWindow(contentRect: host.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = host.appearance
+        window.contentView = host
+        defer { window.close() }
+        #expect(!window.isVisible)
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.effectiveAppearance.performAsCurrentDrawingAppearance {
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+        }
+        let image = try #require(bitmap.cgImage, "\(name) must render headlessly")
+        #expect(host.bounds.width == width + 32, "\(name) must honor its proposed width")
+        #expect(host.bounds.height > 32 && host.bounds.height < 2_000, "\(name) must have finite useful height")
+        #expect(image.width > 0 && image.height > 0)
+        let data = try #require(bitmap.representation(using: .png, properties: [:]))
+        // Sample the actual rendered pixels; a successfully allocated blank image
+        // is not sufficient evidence that the controls and text rendered.
+        var colors = Set<UInt32>()
+        for y in stride(from: 0, to: image.height, by: 3) {
+            for x in stride(from: 0, to: image.width, by: 3) {
+                if let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) {
+                    let red = UInt32((color.redComponent * 255).rounded())
+                    let green = UInt32((color.greenComponent * 255).rounded())
+                    let blue = UInt32((color.blueComponent * 255).rounded())
+                    colors.insert(red << 16 | green << 8 | blue)
+                }
+            }
+        }
+        #expect(colors.count > 8, "\(name) must contain rendered component pixels")
+        if let directory = ProcessInfo.processInfo.environment["CARTO_DESIGN_SYSTEM_RENDER_DIR"] {
+            let root = URL(fileURLWithPath: directory, isDirectory: true)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try data.write(to: root.appendingPathComponent("\(name).png"))
+        }
+        return data
+    }
+
+    @Test func boardStatesRenderInBothAppearances() throws {
+        for state in CartoDesignSystemPreview.State.allCases {
+            let light = try render(CartoDesignSystemPreview(state: state).environment(\.colorScheme, .light),
+                                   width: 680, name: "\(state.rawValue)-light")
+            let dark = try render(CartoDesignSystemPreview(state: state).environment(\.colorScheme, .dark),
+                                  width: 680, name: "\(state.rawValue)-dark", appearance: .darkAqua)
+            #expect(light != dark, "Appearance must change chrome for \(state.rawValue)")
+        }
+    }
+
+    @Test func accessibilityVariantsRenderActualComponents() throws {
+        for appearance in [ColorScheme.light, .dark] {
+            _ = try render(CartoDesignSystemPreview(state: .proposal)
+                .environment(\.colorScheme, appearance)
+                .environment(\.cartoAccessibilityPreview, .init(increasedContrast: true)),
+                           width: 680, name: "contrast-\(appearance)",
+                           appearance: appearance == .dark ? .darkAqua : .aqua)
+            _ = try render(CartoDesignSystemPreview(state: .preparing)
+                .environment(\.colorScheme, appearance)
+                .environment(\.cartoAccessibilityPreview, .init(reduceMotion: true, reduceTransparency: true)),
+                           width: 680, name: "reduced-\(appearance)",
+                           appearance: appearance == .dark ? .darkAqua : .aqua)
+        }
+    }
+
+    @Test func tableRendersEmptyLongAndSwatchValuesAtNarrowWidth() throws {
+        let empty = try render(CartoProposalChangeTable(changes: []), width: 230, name: "empty-table")
+        let changes = [CartoProposalChange(id: "long", label: "A long changed property on a protected artwork layer",
+                                           before: "A deliberately long previous value with units and context",
+                                           after: "A deliberately long proposed value which must remain readable"),
+                       CartoProposalChange(id: "swatch", label: "Route color", before: "Teal", after: "Warm red",
+                                           beforeSwatch: .teal, afterSwatch: .red)]
+        let populated = try render(CartoProposalChangeTable(changes: changes), width: 230, name: "long-table")
+        #expect(empty != populated)
+        _ = try render(CartoFloatingCard(title: "Proposal", subtitle: "Preview only") {
+            CartoProposalChangeTable(changes: changes)
+            CartoBeforeAfterControl(selection: .constant(.before), isEnabled: false)
+        }, width: 260, name: "narrow-card")
+    }
+
+    @Test func activityAndLayerStatesRenderWithoutRuntime() throws {
+        let ready = try render(CartoActivityPill(title: "Proposal ready", onShow: {}),
+                               width: 260, name: "ready-activity")
+        let stopping = try render(CartoActivityPill(title: "Stopping", detail: "Waiting for actual completion",
+                                                   progress: nil, isBusy: true, onShow: {})
+            .environment(\.cartoAccessibilityPreview, .init(reduceMotion: true)), width: 260, name: "stopping-activity")
+        #expect(ready != stopping)
+        _ = try render(VStack {
+            CartoLayerRow(title: "Hidden group", subtitle: "Layer group", systemImage: "folder",
+                          isVisible: .constant(false), isLocked: .constant(false), isGroup: true)
+            CartoLayerRow(title: "Missing protected source", systemImage: "externaldrive",
+                          isVisible: .constant(true), isLocked: .constant(true),
+                          hasProposal: true, isMissing: true, visibilityEnabled: false, lockingEnabled: false)
+            CartoLayerRow(title: "Busy layer", systemImage: "square.3.layers.3d",
+                          isVisible: .constant(true), isLocked: .constant(false), isBusy: true)
+        }.environment(\.cartoAccessibilityPreview, .init(reduceMotion: true)), width: 260, name: "layer-states")
+    }
+}
