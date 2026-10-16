@@ -168,7 +168,14 @@ impl Session {
         if row.availability != Availability::HostOnly
             && !matches!(
                 row.id,
-                "document.package.open" | "document.package.save" | "document.project.open_blank"
+                "document.package.open"
+                    | "document.package.save"
+                    | "document.project.open_blank"
+                    | "model.catalog.list"
+                    | "model.provider.list"
+                    | "model.profile.get"
+                    | "model.profile.set"
+                    | "model.weights.verify"
             )
         {
             return Outcome::Denied {

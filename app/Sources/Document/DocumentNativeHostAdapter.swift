@@ -19,7 +19,7 @@ final class DocumentNativeHostAdapter {
     private var closed = false
 
     convenience init(document: MapDocument) throws {
-        self.init(document: document, router: try NativeHostRouter(engine: document.engine))
+        self.init(document: document, router: try NativeHostRouter(engine: document.engine, modelManagement: AgentResources.modelManagement()))
     }
     /// The router may be prepared on a worker before this UI adapter is adopted.
     init(document: MapDocument, router: NativeHostRouter) {

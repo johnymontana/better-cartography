@@ -178,14 +178,16 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
     private let identity = UUID()
     private let state = Mutex(State())
     private let hostOperations: Set<String>
+    private let modelAdapter: ModelHostAdapter?
     public static let capacity = 256
 
-    public init(engine: any NativeHostEngine) throws {
+    public init(engine: any NativeHostEngine, modelManagement: ModelManagement? = nil) throws {
         self.engine = engine
+        modelAdapter = modelManagement.map { ModelHostAdapter(management: $0) }
         target = engine.documentId()
         defaultOwner = RunOwner(invoker: try engine.beginNativeAgentRun(documentID: target))
         let manifest = try CapabilityManifest(json: engine.capabilitiesJson())
-        hostOperations = Set(manifest.rows.filter { $0.availability.state == "host-only" }.map(\.id)).union(["document.package.open", "document.package.save", "document.project.open_blank", "capability.registry.run"])
+        hostOperations = Set(manifest.rows.filter { $0.availability.state == "host-only" }.map(\.id)).union(["document.package.open", "document.package.save", "document.project.open_blank", "capability.registry.run"]).union(ModelHostAdapter.operationIDs)
     }
 
     public var boundDocumentID: String { target }
@@ -382,6 +384,10 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
     private func prepare(_ text: String, owner: RunOwner) throws -> String {
         guard !owner.invoker.isStopped else { return denied("host.native_permission_revoked", target) }
         guard isCurrent else { return denied("host.document_closed_or_replaced", target) }
+        if let request = try? JSONValue.parse(text), ModelHostAdapter.accepts(request) {
+            guard let modelAdapter else { return try owner.invoker.invokeAuthorized(requestJSON: text) }
+            return try modelAdapter.invoke(requestJSON: text, invoker: owner.invoker, owner: owner.id)
+        }
         // Known completed calls are replayed before a now-stale revision or
         // consumed approval is checked. The exact original payload stays bound.
         let allowed = Set(["operation_id", "arguments", "expected_revision", "idempotency_key", "approval_id"])

@@ -134,6 +134,8 @@ pub enum JobKind {
     /// benchmarks. Elevation-source imports remain `Import`, canvas terrain
     /// renders remain `TerrainRender`, and map output remains `Export` (#612).
     Terrain,
+    /// Local model verification owned by a typed host worker.
+    Model,
 }
 
 /// Where a job is. Terminal: `completed`, `failed`, `cancelled`,
@@ -200,6 +202,7 @@ impl JobKind {
             JobKind::TerrainRender => "terrain_render",
             JobKind::Import => "import",
             JobKind::Terrain => "terrain",
+            JobKind::Model => "model",
         }
     }
 }
@@ -406,6 +409,10 @@ impl JobSpec {
 
     pub fn import(operation_id: &'static str, request: JobRequest) -> Self {
         Self::with(JobKind::Import, Some(operation_id), request)
+    }
+
+    pub(crate) fn model_verification(request: JobRequest) -> Self {
+        Self::with(JobKind::Model, Some("model.weights.verify"), request)
     }
 
     pub fn terrain_render(request: JobRequest) -> Self {

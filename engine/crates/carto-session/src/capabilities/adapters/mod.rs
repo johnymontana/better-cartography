@@ -18,6 +18,7 @@ mod jobs;
 mod label;
 mod layer;
 mod meta;
+mod model;
 pub(crate) mod output;
 mod policy;
 mod render;
@@ -33,6 +34,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     eval::HANDLERS,
     layer::HANDLERS,
     meta::HANDLERS,
+    model::HANDLERS,
     jobs::HANDLERS,
     output::HANDLERS,
     policy::HANDLERS,

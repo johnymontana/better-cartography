@@ -44,6 +44,7 @@ pub enum JobKind {
     /// Contour/class generation, verification, pipeline runs and benchmarks.
     /// Elevation-source imports remain `Import`; canvas rendering is `TerrainRender`.
     Terrain,
+    Model,
 }
 
 impl From<core::JobKind> for JobKind {
@@ -53,6 +54,7 @@ impl From<core::JobKind> for JobKind {
             core::JobKind::TerrainRender => JobKind::TerrainRender,
             core::JobKind::Import => JobKind::Import,
             core::JobKind::Terrain => JobKind::Terrain,
+            core::JobKind::Model => JobKind::Model,
         }
     }
 }

@@ -125,7 +125,7 @@ public actor ModelManagement {
     /// verification of it fails with `.busy`), and the hashing runs off the actor, so
     /// `list`, `cancel` and other entries' operations answer while gigabytes are read.
     /// A record written for a snapshot that had none says `.unknown` as its source.
-    public func verify(entryID: String) async throws -> VerificationReport {
+    public func verify(entryID: String, admitPublication: @Sendable () -> Bool = { true }) async throws -> VerificationReport {
         guard let entry = catalog.entry(id: entryID) else { throw InstallError.notInCatalog(entryID) }
         try refuseIfBusy(entry.id)
         verifying.insert(entry.id)
@@ -135,7 +135,9 @@ public actor ModelManagement {
         let results = try await Self.hash(entry.files, in: snapshot, with: hashFile)
         let duration = (ContinuousClock.now - start).milliseconds
         var report = VerificationReport(entryID: entry.id, commit: entry.commit, files: results, durationMs: duration)
+        try Task.checkCancellation()
         let existing = store.installRecord(repo: entry.repo, commit: entry.commit)
+        guard admitPublication() else { throw CancellationError() }
         if report.allOK {
             let record = InstallRecord(repo: entry.repo, commit: entry.commit, entryID: entry.id, files: entry.files,
                                        source: existing?.source ?? .unknown,
@@ -285,7 +287,7 @@ public actor ModelManagement {
     /// Select a catalog profile. Every MLX model it names must be verified at its pinned
     /// commit; Apple's system model needs no install.
     @discardableResult
-    public func setProfile(id: String) throws -> ModelProfile {
+    public func setProfile(id: String, admitPublication: @Sendable () -> Bool = { true }) throws -> ModelProfile {
         guard let profile = catalog.profile(id: id) else { throw ProfileError.unknownProfile(id) }
         for (_, reference) in profile.references where reference.kind == .mlx {
             guard let entry = catalog.entry(repo: reference.repo), entry.reference == reference,
@@ -293,6 +295,7 @@ public actor ModelManagement {
                 throw ProfileError.notVerified(repo: reference.repo)
             }
         }
+        guard admitPublication() else { throw CancellationError() }
         try ProfileStore(url: store.profileURL).save(profile)
         return profile
     }
