@@ -291,7 +291,8 @@ enum SessionRunner {
     static func generate(model: some LanguageModel, declared: ProviderCapabilities,
                          request: GenerationRequest,
                          inputAccounting: RequestInputAccounting = .unqualified) -> GenerationHandle {
-        let ledger = RequestBudgetLedger(configured: request.contextBudget, declaredContextTokens: declared.contextTokens)
+        let ledger = RequestBudgetLedger(configured: request.contextBudget, declaredContextTokens: declared.contextTokens,
+                                         declaredMaxOutputTokens: declared.maxOutputTokens)
         let checkedModel = BudgetedLanguageModel(base: model, ledger: ledger, accounting: inputAccounting)
         return GenerationHandle.start(declaredToolNames: Set(request.tools.map(\.name))) { handle in
             defer { handle.recordRequestBudgets(ledger.measurements) }

@@ -17,6 +17,7 @@ public struct RequestBudgetMeasurement: Codable, Sendable, Equatable {
     public let requestID: UUID
     public let configuredContextTokens: Int
     public let declaredContextTokens: Int?
+    public let declaredMaxOutputTokens: Int?
     public let effectiveContextTokens: Int
     public let reservedOutputTokens: Int
     public let maximumResponseTokens: Int
@@ -37,6 +38,7 @@ final class RequestBudgetAttempt: Sendable {
     let requestID: UUID
     let configured: ContextBudget
     let declaredContextTokens: Int?
+    let declaredMaxOutputTokens: Int?
     let effectiveContextTokens: Int
     let maximumResponseTokens: Int
     let enabledToolCount: Int
@@ -49,10 +51,11 @@ final class RequestBudgetAttempt: Sendable {
     private let state = Locked(State())
 
     init(request: LanguageModelExecutorGenerationRequest, configured: ContextBudget,
-         declaredContextTokens: Int?) throws {
+         declaredContextTokens: Int?, declaredMaxOutputTokens: Int?) throws {
         self.requestID = request.id
         self.configured = configured
         self.declaredContextTokens = declaredContextTokens
+        self.declaredMaxOutputTokens = declaredMaxOutputTokens
         self.effectiveContextTokens = min(configured.contextTokens, declaredContextTokens ?? configured.contextTokens)
         self.maximumResponseTokens = request.generationOptions.maximumResponseTokens ?? configured.reservedOutputTokens
         switch request.generationOptions.toolCallingMode?.kind {
@@ -99,7 +102,8 @@ final class RequestBudgetAttempt: Sendable {
     var measurement: RequestBudgetMeasurement {
         state.withLock { value in
             RequestBudgetMeasurement(requestID: requestID, configuredContextTokens: configured.contextTokens,
-                declaredContextTokens: declaredContextTokens, effectiveContextTokens: effectiveContextTokens,
+                declaredContextTokens: declaredContextTokens, declaredMaxOutputTokens: declaredMaxOutputTokens,
+                effectiveContextTokens: effectiveContextTokens,
                 reservedOutputTokens: configured.reservedOutputTokens, maximumResponseTokens: maximumResponseTokens,
                 enabledToolCount: enabledToolCount, argumentSchemaBytes: argumentSchemaBytes,
                 preparedInputs: value.inputs, status: value.status)
@@ -110,16 +114,18 @@ final class RequestBudgetAttempt: Sendable {
 final class RequestBudgetLedger: Sendable {
     let configured: ContextBudget
     let declaredContextTokens: Int?
+    let declaredMaxOutputTokens: Int?
     private let attempts = Locked<[RequestBudgetAttempt]>([])
 
-    init(configured: ContextBudget, declaredContextTokens: Int?) {
+    init(configured: ContextBudget, declaredContextTokens: Int?, declaredMaxOutputTokens: Int? = nil) {
         self.configured = configured
         self.declaredContextTokens = declaredContextTokens
+        self.declaredMaxOutputTokens = declaredMaxOutputTokens
     }
 
     func begin(_ request: LanguageModelExecutorGenerationRequest) throws -> RequestBudgetAttempt {
         let attempt = try RequestBudgetAttempt(request: request, configured: configured,
-                                               declaredContextTokens: declaredContextTokens)
+            declaredContextTokens: declaredContextTokens, declaredMaxOutputTokens: declaredMaxOutputTokens)
         try attempts.withLock { values in
             guard values.count < 256 else { throw ProviderError.contextExceeded }
             values.append(attempt)
@@ -181,10 +187,12 @@ struct BudgetedLanguageModel<Base: FoundationModels.LanguageModel>: FoundationMo
             let reserve = model.ledger.configured.reservedOutputTokens
             guard model.ledger.configured.contextTokens > 0, reserve >= 0,
                   reserve < model.ledger.configured.contextTokens,
+                  model.ledger.declaredMaxOutputTokens.map({ $0 >= 0 }) != false,
                   (request.generationOptions.maximumResponseTokens ?? reserve) >= 0 else {
                 throw ProviderError.contextExceeded
             }
-            request.generationOptions.maximumResponseTokens = min(request.generationOptions.maximumResponseTokens ?? reserve, reserve)
+            request.generationOptions.maximumResponseTokens = min(request.generationOptions.maximumResponseTokens ?? reserve,
+                reserve, model.ledger.declaredMaxOutputTokens ?? reserve)
             let attempt = try model.ledger.begin(request)
             switch model.accounting {
             case .unqualified:
