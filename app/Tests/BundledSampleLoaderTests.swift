@@ -95,6 +95,41 @@ struct BundledSampleLoaderTests {
         #expect(try second.engine.projectJson() == secondBefore)
     }
 
+    @Test func anotherReadOnlyInstallationIsAnImmutableTemplateNotAFinderCopy() async throws {
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let original = root.appendingPathComponent("First installation.bcarto")
+        try FileManager.default.copyItem(at: sample(), to: original)
+        let registryDirectory = root.appendingPathComponent("IdentityRegistry")
+        let identities = DocumentFileIdentityRegistry(directory: registryDirectory)
+        let firstInstallation = Engine()
+        try identities.read(engine: firstInstallation, from: original)
+        let templateID = firstInstallation.documentId()
+        let registryBefore = try Data(contentsOf: registryDirectory.appendingPathComponent("registry.json"))
+        let secondInstallation = root.appendingPathComponent("Read-only installation.bcarto")
+        try FileManager.default.copyItem(at: original, to: secondInstallation)
+        let project = secondInstallation.appendingPathComponent("project.json")
+        let before = try Data(contentsOf: project)
+        // A different physical package carrying this ID ordinarily requires a
+        // durable Finder-copy fork. A bundled installation must never do that.
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: project.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: secondInstallation.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: secondInstallation.path)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: project.path)
+        }
+        let document = try await BundledSampleLoader.makeDocument(sampleURL: secondInstallation,
+                                                                 identityRegistry: identities)
+        defer { document.close() }
+        #expect(document.engine.documentId() != templateID)
+        #expect(document.engine.parentDocumentId() == templateID)
+        #expect(document.fileURL == nil && document.isDocumentEdited)
+        #expect(document.engine.listLayers().count == 4)
+        #expect(try Data(contentsOf: project) == before)
+        #expect(try Data(contentsOf: original.appendingPathComponent("project.json")) == before)
+        #expect(try Data(contentsOf: registryDirectory.appendingPathComponent("registry.json")) == registryBefore)
+    }
+
     @Test func missingOrDamagedSampleReportsRecoveryWithoutChangingAnExistingDocument() async throws {
         let root = try directory()
         defer { try? FileManager.default.removeItem(at: root) }

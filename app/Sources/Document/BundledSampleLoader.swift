@@ -16,18 +16,19 @@ enum BundledSampleLoader {
 
     /// The URL entry also lets native tests exercise the actual packaged sample
     /// without depending on the test runner's main bundle.
-    static func makeDocument(sampleURL: URL) async throws -> MapDocument {
+    static func makeDocument(sampleURL: URL,
+                             identityRegistry: DocumentFileIdentityRegistry = .app) async throws -> MapDocument {
         guard sampleURL.isFileURL else {
             throw failure(detail: "The sample must be a local bundled map. Choose New Map or Open Map to continue with your own files.")
         }
-        let document = MapDocument()
+        let document = MapDocument(identityRegistry: identityRegistry)
         let engine = document.engine
         let preparation = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
-            // The normal document reader privately copies the database and
-            // managed terrain assets and resets native history/lifecycle state.
-            // No controller, window or editable document URL sees the template.
-            try document.read(from: sampleURL, ofType: "com.bettercartography.bcarto.project")
+            // Templates can have the same identity in several installations
+            // and on a read-only disk image. Privately read their data without
+            // claiming or durably forking the bundled package.
+            try document.readTemplate(from: sampleURL, ofType: "com.bettercartography.bcarto.project")
             try Task.checkCancellation()
             _ = engine.forkDocumentIdentity()
             try engine.setDocumentPackageLocation(path: nil)
