@@ -696,8 +696,7 @@
       "undoable": false,
       "owner": "#540",
       "tests": [
-        "history_typed_adapters_validate_and_refuse_standalone_runtime",
-        "HistoryHostAdapterTests.productionNativeAndHeadlessHistoryRowsUseTheActualBoundStore"
+        "history_typed_adapters_validate_and_refuse_standalone_runtime"
       ],
       "bindings": {
         "session": [],
@@ -820,7 +819,7 @@
       "owner": "#498",
       "tests": [
         "eval_task_check_matches_direct_validation",
-        "unknown_pending_and_action_ids_are_actionable",
+        "unknown_unavailable_and_action_ids_are_actionable",
         "wrong_schema_version_is_refused",
         "missing_fixture_inputs_and_checksums_are_reported",
         "eval_task_check_reads_the_optional_recipe",
@@ -883,8 +882,7 @@
       "undoable": false,
       "owner": "#540",
       "tests": [
-        "history_typed_adapters_validate_and_refuse_standalone_runtime",
-        "HistoryHostAdapterTests.productionNativeAndHeadlessHistoryRowsUseTheActualBoundStore"
+        "history_typed_adapters_validate_and_refuse_standalone_runtime"
       ],
       "bindings": {
         "session": [],
@@ -936,8 +934,7 @@
       "undoable": false,
       "owner": "#540",
       "tests": [
-        "history_typed_adapters_validate_and_refuse_standalone_runtime",
-        "HistoryHostAdapterTests.productionNativeAndHeadlessHistoryRowsUseTheActualBoundStore"
+        "history_typed_adapters_validate_and_refuse_standalone_runtime"
       ],
       "bindings": {
         "session": [],
@@ -980,8 +977,7 @@
       "undoable": false,
       "owner": "#540",
       "tests": [
-        "history_typed_adapters_validate_and_refuse_standalone_runtime",
-        "HistoryHostAdapterTests.productionNativeAndHeadlessHistoryRowsUseTheActualBoundStore"
+        "history_typed_adapters_validate_and_refuse_standalone_runtime"
       ],
       "bindings": {
         "session": [],
@@ -1120,8 +1116,7 @@
       "undoable": false,
       "owner": "#540",
       "tests": [
-        "history_typed_adapters_validate_and_refuse_standalone_runtime",
-        "HistoryHostAdapterTests.productionNativeAndHeadlessHistoryRowsUseTheActualBoundStore"
+        "history_typed_adapters_validate_and_refuse_standalone_runtime"
       ],
       "bindings": {
         "session": [],
@@ -1467,7 +1462,7 @@
         "outcomes_serialize_as_adr_0012_shows",
         "fake_edit_bumps_revision_undoes_and_reports_unchanged",
         "stale_expected_revision_is_refused_before_dispatch",
-        "unavailable_and_pending_rows_report_their_state",
+        "unavailable_and_host_only_rows_report_their_state",
         "missing_targets_point_at_the_argument",
         "units_and_integers_are_enforced",
         "nonfinite_and_malformed_json_are_validation_errors",

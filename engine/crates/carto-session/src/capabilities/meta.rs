@@ -120,7 +120,7 @@ pub(super) const ROWS: &[Capability] = &[
             "outcomes_serialize_as_adr_0012_shows",
             "fake_edit_bumps_revision_undoes_and_reports_unchanged",
             "stale_expected_revision_is_refused_before_dispatch",
-            "unavailable_and_pending_rows_report_their_state",
+            "unavailable_and_host_only_rows_report_their_state",
             "missing_targets_point_at_the_argument",
             "units_and_integers_are_enforced",
             "nonfinite_and_malformed_json_are_validation_errors",

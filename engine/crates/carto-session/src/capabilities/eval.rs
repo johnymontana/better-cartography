@@ -45,7 +45,7 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#498",
         tests: &[
             "eval_task_check_matches_direct_validation",
-            "unknown_pending_and_action_ids_are_actionable",
+            "unknown_unavailable_and_action_ids_are_actionable",
             "wrong_schema_version_is_refused",
             "missing_fixture_inputs_and_checksums_are_reported",
             "eval_task_check_reads_the_optional_recipe",

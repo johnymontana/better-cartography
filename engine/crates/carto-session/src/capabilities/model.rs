@@ -324,7 +324,7 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: false,
         owner: "#540",
-        tests: &["history_typed_adapters_validate_and_refuse_standalone_runtime", "HistoryHostAdapterTests.productionNativeAndHeadlessHistoryRowsUseTheActualBoundStore"],
+        tests: &["history_typed_adapters_validate_and_refuse_standalone_runtime"],
         bindings: HISTORY_SHEET,
     },
     Capability {
@@ -351,7 +351,7 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: false,
         owner: "#540",
-        tests: &["history_typed_adapters_validate_and_refuse_standalone_runtime", "HistoryHostAdapterTests.productionNativeAndHeadlessHistoryRowsUseTheActualBoundStore"],
+        tests: &["history_typed_adapters_validate_and_refuse_standalone_runtime"],
         bindings: HISTORY_SHEET,
     },
     Capability {
@@ -375,7 +375,7 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: false,
         owner: "#540",
-        tests: &["history_typed_adapters_validate_and_refuse_standalone_runtime", "HistoryHostAdapterTests.productionNativeAndHeadlessHistoryRowsUseTheActualBoundStore"],
+        tests: &["history_typed_adapters_validate_and_refuse_standalone_runtime"],
         bindings: HISTORY_SHEET,
     },
     Capability {
@@ -399,7 +399,7 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: false,
         owner: "#540",
-        tests: &["history_typed_adapters_validate_and_refuse_standalone_runtime", "HistoryHostAdapterTests.productionNativeAndHeadlessHistoryRowsUseTheActualBoundStore"],
+        tests: &["history_typed_adapters_validate_and_refuse_standalone_runtime"],
         bindings: HISTORY_SHEET,
     },
     Capability {
@@ -423,7 +423,7 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: false,
         owner: "#540",
-        tests: &["history_typed_adapters_validate_and_refuse_standalone_runtime", "HistoryHostAdapterTests.productionNativeAndHeadlessHistoryRowsUseTheActualBoundStore"],
+        tests: &["history_typed_adapters_validate_and_refuse_standalone_runtime"],
         bindings: HISTORY_SHEET,
     },
 ];
