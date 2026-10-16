@@ -113,7 +113,7 @@ public struct PhaseRanking: Sendable {
         }
         let needsLayerID = selected.contains { id in
             guard let row = catalog.manifest.row(id: id), row.isImplemented else { return false }
-            return row.arguments.contains { $0.required && $0.type == "layer_id" }
+            return Self.requiresLayerID(row)
         }
         // Use only this host's catalog, never fetch or expose an operation outside
         // its selected scope. One ID read replaces the lowest-ranked slot; the
