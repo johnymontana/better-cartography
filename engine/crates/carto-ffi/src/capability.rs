@@ -5,9 +5,21 @@
 
 use carto_session::capabilities::{self, registry};
 use carto_session::policy::ScopeGrant;
-use carto_session::{InvokeRequest, InvokeTransport, PreparedInvocation};
+use carto_session::{InvokeRequest, InvokeTransport, Outcome, PreparedInvocation};
 
 use crate::{Engine, EngineError};
+
+/// Construct the split-argument FFI request before entering the engine. The
+/// retry key is opaque metadata; JSON and revision handling remain shared.
+pub(super) fn request(
+    operation_id: &str,
+    arguments_json: &str,
+    expected_revision: Option<u64>,
+    idempotency_key: Option<String>,
+) -> Result<InvokeRequest, Outcome> {
+    InvokeRequest::from_json(operation_id, arguments_json, expected_revision)
+        .map(|request| request.with_idempotency_key(idempotency_key))
+}
 
 #[uniffi::export]
 impl Engine {
@@ -49,13 +61,15 @@ impl Engine {
         expected_revision: Option<u64>,
         idempotency_key: Option<String>,
     ) -> Result<String, EngineError> {
-        let outcome =
-            match InvokeRequest::from_json(&operation_id, &arguments_json, expected_revision)
-                .map(|r| r.with_idempotency_key(idempotency_key))
-            {
-                Ok(request) => self.invoke_agent_call(None, request)?,
-                Err(invalid) => invalid.into(),
-            };
+        let outcome = match request(
+            &operation_id,
+            &arguments_json,
+            expected_revision,
+            idempotency_key,
+        ) {
+            Ok(request) => self.invoke_agent_call(None, request)?,
+            Err(invalid) => invalid.into(),
+        };
         Ok(outcome.to_json())
     }
 
@@ -69,13 +83,15 @@ impl Engine {
         expected_revision: Option<u64>,
         idempotency_key: Option<String>,
     ) -> Result<String, EngineError> {
-        let outcome =
-            match InvokeRequest::from_json(&operation_id, &arguments_json, expected_revision)
-                .map(|r| r.with_idempotency_key(idempotency_key))
-            {
-                Ok(request) => self.invoke_agent_call(Some(&document_id), request)?,
-                Err(invalid) => invalid.into(),
-            };
+        let outcome = match request(
+            &operation_id,
+            &arguments_json,
+            expected_revision,
+            idempotency_key,
+        ) {
+            Ok(request) => self.invoke_agent_call(Some(&document_id), request)?,
+            Err(invalid) => invalid.into(),
+        };
         Ok(outcome.to_json())
     }
 
@@ -86,16 +102,18 @@ impl Engine {
         expected_revision: Option<u64>,
         idempotency_key: Option<String>,
     ) -> Result<String, EngineError> {
-        let outcome =
-            match InvokeRequest::from_json(&operation_id, &arguments_json, expected_revision)
-                .map(|r| r.with_idempotency_key(idempotency_key))
-            {
-                Ok(request) => self.with(|s| {
-                    let outcome = s.prepare_invocation(request);
-                    Ok(outcome)
-                })?,
-                Err(invalid) => PreparedInvocation::Complete(invalid.into()),
-            };
+        let outcome = match request(
+            &operation_id,
+            &arguments_json,
+            expected_revision,
+            idempotency_key,
+        ) {
+            Ok(request) => self.with(|s| {
+                let outcome = s.prepare_invocation(request);
+                Ok(outcome)
+            })?,
+            Err(invalid) => PreparedInvocation::Complete(invalid.into()),
+        };
         Ok(self.complete_prepared_invocation(outcome)?.to_json())
     }
 }
@@ -280,6 +298,52 @@ mod tests {
 
     fn outcome(text: &str) -> Value {
         serde_json::from_str(text).unwrap_or_else(|e| panic!("{text}: {e}"))
+    }
+
+    #[test]
+    fn ffi_request_builder_preserves_supplied_and_absent_idempotency_keys() {
+        for key in [
+            None,
+            Some("op:ffi:1".into()),
+            Some(String::new()),
+            Some("  op:ffi:α\\\"\n\0  ".into()),
+        ] {
+            for revision in [None, Some(17), Some(u64::MAX)] {
+                let request = super::request(
+                    "layer.opacity.set",
+                    r#"{"layer_id":"target","opacity":0.5}"#,
+                    revision,
+                    key.clone(),
+                )
+                .unwrap();
+                assert_eq!(request.idempotency_key, key);
+                assert_eq!(request.expected_revision, revision);
+                assert_eq!(request.operation_id, "layer.opacity.set");
+                assert_eq!(
+                    request.arguments,
+                    json!({"layer_id":"target","opacity":0.5})
+                );
+                assert_eq!(request.approval_id, None);
+            }
+        }
+    }
+
+    #[test]
+    fn ffi_request_builder_preserves_invalid_json_and_defers_shape_validation() {
+        for text in ["{", "NaN", "1e999"] {
+            let Err(carto_session::Outcome::ValidationError { errors }) =
+                super::request("document.revision.get", text, Some(7), Some("retry".into()))
+            else {
+                panic!("invalid JSON became a request: {text}");
+            };
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0].path, "");
+            assert_eq!(errors[0].code, "invalid_json");
+        }
+        // Row schemas validate argument shape after construction, as before.
+        let request = super::request("document.revision.get", "[]", None, None).unwrap();
+        assert_eq!(request.arguments, json!([]));
+        assert_eq!(request.idempotency_key, None);
     }
 
     #[test]
@@ -496,13 +560,8 @@ mod tests {
         assert_eq!(o["errors"][0]["code"], "unknown_operation");
     }
 
-    /// The key crosses the FFI and changes nothing for a row that starts no
-    /// job. The round trip that shows a repeated key returning the same job
-    /// lives in carto-session (`invoke::tests::same_key_twice_is_the_same_job`):
-    /// its fake job row is `cfg(test)` there and `Registry::with_fakes` is
-    /// crate-private, and production rows are not faked here. The same
-    /// `job_id` back through `Engine.invoke` waits for #497's first
-    /// implemented `kind: job` row.
+    /// Compatibility for an inspection that ignores retry metadata. The request
+    /// builder test above directly asserts the key, which this outcome cannot.
     #[test]
     fn idempotency_key_is_accepted_at_the_ffi() {
         let engine = Engine::new();

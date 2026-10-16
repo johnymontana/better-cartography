@@ -93,6 +93,18 @@ fn arguments_text(args: String) -> Result<String> {
     }
 }
 
+/// Construct the capability request after reading --args or stdin. Retry keys
+/// stay opaque; the shared parser retains JSON and expected-revision behavior.
+fn request(
+    operation_id: &str,
+    arguments_json: &str,
+    expected_revision: Option<u64>,
+    idempotency_key: Option<String>,
+) -> std::result::Result<InvokeRequest, Outcome> {
+    InvokeRequest::from_json(operation_id, arguments_json, expected_revision)
+        .map(|request| request.with_idempotency_key(idempotency_key))
+}
+
 /// Print `line`, and leave with status 1 unless `ok`.
 fn finish(line: &str, ok: bool) {
     println!("{line}");
@@ -180,8 +192,7 @@ pub fn run(action: CapabilityAction, events: bool) -> Result<()> {
             host_context,
         } => {
             let text = arguments_text(args)?;
-            let request = InvokeRequest::from_json(&id, &text, expected_revision)
-                .map(|r| r.with_idempotency_key(idempotency_key));
+            let request = request(&id, &text, expected_revision, idempotency_key);
             let outcome = match request {
                 Err(invalid) => invalid,
                 // Every failure, opening and saving the package included, is
@@ -312,5 +323,57 @@ mod approval_tests {
         assert_eq!(session.revision(), before + 1);
         assert_eq!(session.crs(), "EPSG:4326");
         assert!(session.can_redo());
+    }
+}
+
+#[cfg(test)]
+mod request_tests {
+    use super::request;
+    use carto_session::Outcome;
+    use serde_json::json;
+
+    #[test]
+    fn cli_request_builder_preserves_supplied_and_absent_idempotency_keys() {
+        for key in [
+            None,
+            Some("op:cli:1".into()),
+            Some(String::new()),
+            Some("  op:cli:α\\\"\n\0  ".into()),
+        ] {
+            for revision in [None, Some(17), Some(u64::MAX)] {
+                let request = request(
+                    "layer.opacity.set",
+                    r#"{"layer_id":"target","opacity":0.5}"#,
+                    revision,
+                    key.clone(),
+                )
+                .unwrap();
+                assert_eq!(request.idempotency_key, key);
+                assert_eq!(request.expected_revision, revision);
+                assert_eq!(request.operation_id, "layer.opacity.set");
+                assert_eq!(
+                    request.arguments,
+                    json!({"layer_id":"target","opacity":0.5})
+                );
+                assert_eq!(request.approval_id, None);
+            }
+        }
+    }
+
+    #[test]
+    fn cli_request_builder_preserves_invalid_json_and_defers_shape_validation() {
+        for text in ["{", "NaN", "1e999"] {
+            let Err(Outcome::ValidationError { errors }) =
+                request("document.revision.get", text, Some(7), Some("retry".into()))
+            else {
+                panic!("invalid JSON became a request: {text}");
+            };
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0].path, "");
+            assert_eq!(errors[0].code, "invalid_json");
+        }
+        let request = request("document.revision.get", "[]", None, None).unwrap();
+        assert_eq!(request.arguments, json!([]));
+        assert_eq!(request.idempotency_key, None);
     }
 }
