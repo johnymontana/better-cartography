@@ -75,6 +75,18 @@ struct SimpleStyleCandidatesTests {
         #expect(tools.count <= PhaseRouter.maximumTools)
     }
 
+    @Test func anExplicitSimpleReadKeepsItsTypedContractWithoutAddingAMutation() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "Use style.simple.get.")
+        let tools = bridge.generationTools(phase: bridge.router.initialPhase(for: request), request: request)
+        let names = Set(tools.map(\.name))
+        #expect(names.contains("style_simple_get") && names.contains("layer_tree_list"))
+        #expect(!names.contains("style_simple_set") && !names.contains("layer_style_set"))
+        let read = try #require(tools.compactMap { $0 as? ManifestTool }.first { $0.name == "style_simple_get" })
+        #expect(read.bridged.jsonTextProperties.isEmpty)
+        #expect(try SchemaBridgeTests.encoded(read.parameters)["required"] == .array([.string("layer_id")]))
+    }
+
     @Test func missingShorthandDoesNotHideTheAvailableFullStyleTool() throws {
         let engine = Engine()
         let manifest = try CapabilityManifest.load(from: engine)
