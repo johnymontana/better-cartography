@@ -7,7 +7,11 @@ license.workspace = true
 # Golden-image and deterministic eval support; not part of rendering behavior.
 publish = false
 
+[features]
+sql-probe = ["dep:duckdb"]
+
 [dependencies]
+duckdb = { version = "1", features = ["vscalar"], optional = true }
 png = "0.18"
 
 [dev-dependencies]

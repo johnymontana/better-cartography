@@ -348,19 +348,10 @@ fn database_import(s: &mut Session, args: &mut Arguments) -> Result<Reply, Sessi
 
 /// `carto sql`: one guarded `SELECT` (`Database::query_json`), its rows as
 /// JSON objects. A database file that does not exist is not made.
-fn database_query(_: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
-    let database = args.local_path("database")?;
-    let query = args.str("query")?;
-    let lines = crate::query_database(Path::new(&database), &query)?;
-    let summary = if lines.truncated {
-        format!(
-            "{} row(s) returned; result truncated, inspect truncation_reason",
-            lines.returned_rows
-        )
-    } else {
-        format!("{} row(s)", lines.returned_rows)
-    };
-    Ok(Reply::value(result_json(&lines)?, summary))
+fn database_query(session: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let query = crate::database_read::prepare(session, args)?;
+    let completed = query.run();
+    Ok(Reply::Transport(session.finish_database_query(completed)))
 }
 
 /// `carto table`'s `--sort`: `COL`, `COL:desc` or `COL:asc`.

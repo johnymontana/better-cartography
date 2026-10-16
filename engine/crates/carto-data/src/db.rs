@@ -20,7 +20,8 @@ mod bounded_query;
 mod export_rows;
 mod import_diagnostics;
 pub use bounded_query::{
-    BoundedQueryResult, DATABASE_QUERY_LIMITS, QueryResultLimits, QueryTruncation,
+    BoundedQueryResult, CancellableDatabaseRead, DATABASE_QUERY_LIMITS, QueryResultLimits,
+    QueryTruncation,
 };
 mod read_snapshot;
 pub use read_snapshot::{DatabaseReadCapture, DatabaseReadSnapshot};
@@ -253,11 +254,14 @@ impl Database {
     /// through the same initialization as project connections. Never install or
     /// automatically download an extension for an inspection.
     pub fn open_read_only(path: &Path) -> Result<Self, DataError> {
+        let conn = Self::read_only_connection(path)?;
+        Self::init(conn, DATABASES_OPENED.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+    fn read_only_connection(path: &Path) -> Result<Connection, DataError> {
         let flags = config()?
             .access_mode(duckdb::AccessMode::ReadOnly)?
             .enable_autoload_extension(false)?;
-        let conn = Connection::open_with_flags(path, flags)?;
-        Self::init(conn, DATABASES_OPENED.fetch_add(1, Ordering::Relaxed) + 1)
+        Ok(Connection::open_with_flags(path, flags)?)
     }
 
     /// Another connection to the same database, for another thread.
@@ -299,10 +303,14 @@ impl Database {
         id: u64,
         project_catalog: ProjectCatalog,
     ) -> Result<Self, DataError> {
+        Self::initialize_connection(&conn)?;
+        Ok(Self::initialized(conn, id, project_catalog))
+    }
+    fn initialize_connection(conn: &Connection) -> Result<(), DataError> {
         // Packaged apps load the signed extension by absolute bundle path;
         // development retains DuckDB's normal per-user installation cache.
         if let Some(resources) = crate::runtime::resources() {
-            resources.load_spatial(&conn)?;
+            resources.load_spatial(conn)?;
         } else {
             conn.execute_batch("LOAD spatial;").map_err(spatial_error)?;
         }
@@ -314,14 +322,17 @@ impl Database {
                 ))
             })?;
         }
-        Ok(Database {
+        Ok(())
+    }
+    fn initialized(conn: Connection, id: u64, project_catalog: ProjectCatalog) -> Self {
+        Database {
             conn,
             project_catalog,
             id,
             parser: OnceCell::new(),
             export_rows: None,
             file_owner: None,
-        })
+        }
     }
 
     /// The raw connection. Unlike this type's methods it does not recover

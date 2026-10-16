@@ -95,33 +95,65 @@ pub fn query_database(
     database: &Path,
     query: &str,
 ) -> Result<carto_data::BoundedQueryResult, SessionError> {
+    query_database_with(database, query, None, |_| Ok(()))
+}
+
+pub(crate) fn query_database_with(
+    database: &Path,
+    query: &str,
+    control: Option<&carto_terrain::TerrainReadControl>,
+    configure: impl FnOnce(&Database) -> Result<(), SessionError>,
+) -> Result<carto_data::BoundedQueryResult, SessionError> {
+    let check = || -> Result<(), SessionError> {
+        if let Some(control) = control {
+            control
+                .check_cancelled()
+                .map_err(|_| SessionError::Cancelled)?;
+        }
+        Ok(())
+    };
+    check()?;
     if !database.is_file() {
         return Err(SessionError::Other(format!(
             "no database file at {}",
             database.display()
         )));
     }
-    let db = Database::open_read_only(database).map_err(|error| SessionError::DatabaseOpen {
+    let opening = |error| SessionError::DatabaseOpen {
         path: database.to_path_buf(),
         error,
-    })?;
-    db.query_json_bounded_classified(query)
-        .map_err(|error| match error {
-            QueryJsonError::Input(error) => {
-                SessionError::Validation(vec![crate::invoke::ValidationProblem {
-                    path: "/query".into(),
-                    code: "format".into(),
-                    message: error
-                        .to_string()
-                        .lines()
-                        .next()
-                        .unwrap_or_default()
-                        .trim_end()
-                        .to_string(),
-                }])
-            }
-            QueryJsonError::Failed(error) => SessionError::Data(error),
-        })
+    };
+    let result = match control {
+        Some(control) => {
+            let read =
+                carto_data::CancellableDatabaseRead::open(database, control).map_err(opening)?;
+            check()?;
+            configure(read.database())?;
+            check()?;
+            read.query(query)
+        }
+        None => {
+            let db = Database::open_read_only(database).map_err(opening)?;
+            configure(&db)?;
+            db.query_json_bounded_classified(query)
+        }
+    };
+    result.map_err(|error| match error {
+        QueryJsonError::Input(error) => {
+            SessionError::Validation(vec![crate::invoke::ValidationProblem {
+                path: "/query".into(),
+                code: "format".into(),
+                message: error
+                    .to_string()
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .trim_end()
+                    .to_string(),
+            }])
+        }
+        QueryJsonError::Failed(error) => SessionError::Data(error),
+    })
 }
 
 #[cfg(test)]

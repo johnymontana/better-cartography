@@ -395,12 +395,81 @@ fn borrowed_text(values: &StringArray, index: usize, limit: usize) -> Result<&st
     std::str::from_utf8(bytes).map_err(invalid)
 }
 
+/// One dedicated read-only connection. Fields drop in declaration order: join
+/// the watcher before closing the native connection, including initialization
+/// failure. Consuming query() prevents cancelled connections from being reused.
+pub struct CancellableDatabaseRead {
+    _interrupt: crate::interrupt_guard::InterruptGuard,
+    database: Database,
+    control: carto_terrain::TerrainReadControl,
+}
+struct InitializingRead {
+    interrupt: crate::interrupt_guard::InterruptGuard,
+    connection: Connection,
+}
+impl CancellableDatabaseRead {
+    pub fn open(
+        path: &Path,
+        control: &carto_terrain::TerrainReadControl,
+    ) -> Result<Self, DataError> {
+        let check = || {
+            control
+                .check_cancelled()
+                .map_err(|error| DataError::Other(error.to_string()))
+        };
+        check()?;
+        let connection = Database::read_only_connection(path)?;
+        check()?;
+        let interrupt = crate::interrupt_guard::InterruptGuard::new(
+            &connection,
+            Arc::clone(control.cancellation_token()),
+            "external-query-cancel",
+        )
+        .map_err(|error| {
+            DataError::Other(format!(
+                "could not start external query cancellation: {error}"
+            ))
+        })?;
+        let owned = InitializingRead {
+            interrupt,
+            connection,
+        };
+        let catalog = ProjectCatalog::capture(&owned.connection)?;
+        Database::initialize_connection(&owned.connection)?;
+        check()?;
+        let InitializingRead {
+            interrupt,
+            connection,
+        } = owned;
+        Ok(Self {
+            _interrupt: interrupt,
+            database: Database::initialized(
+                connection,
+                DATABASES_OPENED.fetch_add(1, Ordering::Relaxed) + 1,
+                catalog,
+            ),
+            control: control.clone(),
+        })
+    }
+    pub fn database(&self) -> &Database {
+        &self.database
+    }
+    pub fn query(self, sql: &str) -> Result<BoundedQueryResult, QueryJsonError> {
+        self.control
+            .check_cancelled()
+            .map_err(|error| QueryJsonError::Failed(DataError::Other(error.to_string())))?;
+        // The dedicated connection closes after this returns, without running
+        // recovery SQL under a cancelled watcher or exposing it to another caller.
+        self.database.query_json_bounded_inner(sql)
+    }
+}
+
 impl Database {
     fn bounded_query_tables(&self) -> Result<Vec<String>, DataError> {
         // Bound the allow-list inventory as well: no metadata String is copied
         // before its native byte length is admitted.
         let max_tables = DATABASE_QUERY_LIMITS.tables;
-        let result = (|| {
+        (|| {
             let mut statement = self.conn.prepare(&format!("SELECT CASE WHEN strlen(table_name) <= {} THEN table_name ELSE NULL END AS table_name FROM duckdb_tables() WHERE NOT internal AND database_name = current_database() LIMIT {}", DATABASE_QUERY_LIMITS.value_bytes, max_tables + 1))?;
             drop(statement.stream_arrow([])?);
             let mut names = Vec::new();
@@ -430,11 +499,7 @@ impl Database {
                 }
             }
             Ok(names)
-        })();
-        if result.is_err() {
-            self.recover();
-        }
-        result
+        })()
     }
 
     /// A bounded faithful prefix for external callers. No full result collection
@@ -451,6 +516,14 @@ impl Database {
         &self,
         sql: &str,
     ) -> Result<BoundedQueryResult, QueryJsonError> {
+        let result = self.query_json_bounded_inner(sql);
+        if result.is_err() {
+            self.recover();
+        }
+        result
+    }
+
+    fn query_json_bounded_inner(&self, sql: &str) -> Result<BoundedQueryResult, QueryJsonError> {
         let inner = sql.trim().trim_end_matches(';');
         // Native strlen is byte length in the pinned DuckDB. Oversized encoded
         // rows become a NULL sentinel before any Arrow payload transfer/copy.
@@ -469,7 +542,7 @@ impl Database {
             &tables.iter().map(String::as_str).collect::<Vec<_>>(),
         )
         .map_err(QueryJsonError::guard)?;
-        let result = (|| {
+        (|| {
             let mut statement = self
                 .conn
                 .prepare(&wrapped)
@@ -522,11 +595,7 @@ impl Database {
                 Ok(result)
             })();
             fetched.map_err(QueryJsonError::Failed)
-        })();
-        if result.is_err() {
-            self.recover();
-        }
-        result
+        })()
     }
 }
 
