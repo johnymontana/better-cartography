@@ -1,0 +1,7 @@
+{
+  "status": "source_preflight_refused",
+  "tests_started": false,
+  "reason": "The command supplied an incorrect full commit suffix; exact source guard refused before project generation, tests or runner build.",
+  "requested_head": "e05d0bbf06143f17eaf10abc3e8e668bcd82d15d",
+  "helper_sha256": "15afb86848667d904641ae1040be1d74e03d314c0fb85dbdd300e2d3bc354fc1"
+}

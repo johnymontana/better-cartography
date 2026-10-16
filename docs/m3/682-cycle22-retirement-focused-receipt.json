@@ -1,0 +1,124 @@
+{
+  "source_head": "47a0583489997f6186f87d22f05fdfd58ee4aefb",
+  "app_tree": "089c263541aeb753f3e8c02627fc1a3a27108073",
+  "engine_tree": "ba371742a111d6a960d63f7573578165de8cf62d",
+  "paired_artifacts_before": [
+    {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/carto",
+      "sha256": "9407e12c9560172615e98da15807278e56873ebb3d7ba37e780e1f8b926c9697",
+      "bytes": 104308072
+    },
+    {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/libcarto_ffi.dylib",
+      "sha256": "d16adc45bb240df0992d9b1ed4ce55b9be8228a8e234b7498b5e1ebeaf8c4c8c",
+      "bytes": 101613472
+    },
+    {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a",
+      "sha256": "70cb5b9294d003c8e62264d8d4e4bfaebad7c07edcf93fab6c0015829220dd0b",
+      "bytes": 2776538720
+    },
+    {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+      "sha256": "85298e5a458665247b315577fd6ad03895c06e6f1c0f3eb1c1073134bdc052a3",
+      "bytes": 872753
+    }
+  ],
+  "started_at": "2026-10-16T02:42:55.095232+00:00",
+  "scope": "Retired greedy option: provider-default actual option/audit forwarding and actual input admission; no actual model generation",
+  "steps": [
+    {
+      "name": "project",
+      "command": [
+        "xcodegen",
+        "generate"
+      ],
+      "exit_code": 0,
+      "seconds": 0.05671170799905667,
+      "log": "/private/tmp/m31-682-cycle22-retirement-focused-attempt01/project.log",
+      "sha256": "3e89dd2d03810fc584d92c558641609ba9d8be479db4cc3870a3e39ab5593728"
+    },
+    {
+      "name": "focused",
+      "command": [
+        "xcodebuild",
+        "-project",
+        "BetterCartography.xcodeproj",
+        "-destination",
+        "platform=macOS",
+        "-configuration",
+        "Debug",
+        "-derivedDataPath",
+        "build",
+        "-disableAutomaticPackageResolution",
+        "-onlyUsePackageVersionsFromResolvedFile",
+        "CODE_SIGN_IDENTITY=-",
+        "CODE_SIGNING_REQUIRED=YES",
+        "-scheme",
+        "BetterCartography",
+        "-only-testing:CartoAgentTests/GuidedToolModeTests",
+        "-only-testing:CartoAgentTests/ActualModelInputAdmissionTests",
+        "test"
+      ],
+      "exit_code": 0,
+      "seconds": 16.285215834002884,
+      "log": "/private/tmp/m31-682-cycle22-retirement-focused-attempt01/focused.log",
+      "sha256": "9c9a7a56145263264125d92ef7c36eeac07291612b6ce2f74dfec5287cd65927"
+    },
+    {
+      "name": "runner-build",
+      "command": [
+        "xcodebuild",
+        "-project",
+        "BetterCartography.xcodeproj",
+        "-destination",
+        "platform=macOS",
+        "-configuration",
+        "Debug",
+        "-derivedDataPath",
+        "build",
+        "-disableAutomaticPackageResolution",
+        "-onlyUsePackageVersionsFromResolvedFile",
+        "CODE_SIGN_IDENTITY=-",
+        "CODE_SIGNING_REQUIRED=YES",
+        "-scheme",
+        "CartoAgentRunner",
+        "build"
+      ],
+      "exit_code": 0,
+      "seconds": 5.484577957999136,
+      "log": "/private/tmp/m31-682-cycle22-retirement-focused-attempt01/runner-build.log",
+      "sha256": "8e9c03fc2c7876ea5d81bbb90f08b2ad6855d96d6f8c33c52a727a86c95f370b"
+    }
+  ],
+  "paired_artifacts_after": [
+    {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/carto",
+      "sha256": "9407e12c9560172615e98da15807278e56873ebb3d7ba37e780e1f8b926c9697",
+      "bytes": 104308072
+    },
+    {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/libcarto_ffi.dylib",
+      "sha256": "d16adc45bb240df0992d9b1ed4ce55b9be8228a8e234b7498b5e1ebeaf8c4c8c",
+      "bytes": 101613472
+    },
+    {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a",
+      "sha256": "70cb5b9294d003c8e62264d8d4e4bfaebad7c07edcf93fab6c0015829220dd0b",
+      "bytes": 2776538720
+    },
+    {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+      "sha256": "85298e5a458665247b315577fd6ad03895c06e6f1c0f3eb1c1073134bdc052a3",
+      "bytes": 872753
+    }
+  ],
+  "source_unchanged": true,
+  "finished_at": "2026-10-16T02:43:18.195980+00:00",
+  "status": "passed",
+  "runner": {
+    "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Products/Debug/carto-agent-runner",
+    "bytes": 228996496,
+    "sha256": "1f8143405432e2bd03c73e184e34cb1ee87d34eff4fe73e84b9810cd6097fdbf"
+  }
+}

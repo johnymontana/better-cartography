@@ -1,0 +1,1809 @@
+{
+  "schema_version": 1,
+  "issue": 682,
+  "created_at": "2026-10-16T02:46:35.375031+00:00",
+  "scope": "Cycle22 actual Qwen headless diagnostics of temporary greedy sampling candidate; separate focused retirement checks; no native or full qualification",
+  "candidate_disposition": "Retired: preserves reads but direct rename still fails, providing no demonstrated quality benefit. Requested-mode audit/tests remain with provider defaults restored.",
+  "actual_model_attempts": {
+    "provider": "Qwen3 4B pinned local text model",
+    "ordinary_attempts": 4,
+    "ordinary_successes": 3,
+    "direct_rename_attempts": 1,
+    "direct_rename_successes": 0,
+    "continued_read_pair_attempts": 2,
+    "continued_read_pair_successes": 2,
+    "stop_prerequisite_listing_attempts": 1,
+    "stop_prerequisite_listing_successes": 1,
+    "stop_prerequisite_counted_once": true,
+    "intentional_continued_stop_attempts": 1,
+    "intentional_continued_stop_settled": 1,
+    "intentional_stop_counted_as_ordinary_completion": false,
+    "system_actual_model_attempts_this_cycle": 0
+  },
+  "candidate_focused_and_build": {
+    "source_head": "e05d0bbfe2e775eec79cf11c01f5c33535029b56",
+    "app_tree": "c9df827a8733a2852eea8681064b2ff159be3302",
+    "engine_tree": "ba371742a111d6a960d63f7573578165de8cf62d",
+    "status": "passed",
+    "receipt_path": "/private/tmp/m31-682-cycle22-focused-attempt02/receipt.json",
+    "receipt_sha256": "4f555d366d72eb6c5a708098f12364fe044aacba94e34e611bc88e2cb248abfa",
+    "test_count": 18,
+    "suite_count": 3,
+    "reported_test_seconds": 27.005,
+    "steps": [
+      {
+        "name": "project",
+        "command": [
+          "xcodegen",
+          "generate"
+        ],
+        "exit_code": 0,
+        "seconds": 0.05169066600501537,
+        "log": "/private/tmp/m31-682-cycle22-focused-attempt02/project.log",
+        "sha256": "3e89dd2d03810fc584d92c558641609ba9d8be479db4cc3870a3e39ab5593728"
+      },
+      {
+        "name": "focused",
+        "command": [
+          "xcodebuild",
+          "-project",
+          "BetterCartography.xcodeproj",
+          "-destination",
+          "platform=macOS",
+          "-configuration",
+          "Debug",
+          "-derivedDataPath",
+          "build",
+          "-disableAutomaticPackageResolution",
+          "-onlyUsePackageVersionsFromResolvedFile",
+          "CODE_SIGN_IDENTITY=-",
+          "CODE_SIGNING_REQUIRED=YES",
+          "-scheme",
+          "BetterCartography",
+          "-only-testing:CartoAgentTests/GuidedToolModeTests",
+          "-only-testing:CartoAgentTests/ActualModelInputAdmissionTests",
+          "-only-testing:CartoAgentTests/ContinuedReadRoutingTests",
+          "test"
+        ],
+        "exit_code": 0,
+        "seconds": 40.83604162499978,
+        "log": "/private/tmp/m31-682-cycle22-focused-attempt02/focused.log",
+        "sha256": "9c1bed02990cf485ca3eed0f0ebdf55992dc95ae36dc4a4e42369db38ba2a005"
+      },
+      {
+        "name": "runner-build",
+        "command": [
+          "xcodebuild",
+          "-project",
+          "BetterCartography.xcodeproj",
+          "-destination",
+          "platform=macOS",
+          "-configuration",
+          "Debug",
+          "-derivedDataPath",
+          "build",
+          "-disableAutomaticPackageResolution",
+          "-onlyUsePackageVersionsFromResolvedFile",
+          "CODE_SIGN_IDENTITY=-",
+          "CODE_SIGNING_REQUIRED=YES",
+          "-scheme",
+          "CartoAgentRunner",
+          "build"
+        ],
+        "exit_code": 0,
+        "seconds": 6.078804958000546,
+        "log": "/private/tmp/m31-682-cycle22-focused-attempt02/runner-build.log",
+        "sha256": "4ae78385fc82db4387121aa1a22c6d9d9662fa962a1f30826c23db4e4ef9e1f7"
+      }
+    ],
+    "runner": {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Products/Debug/carto-agent-runner",
+      "bytes": 228996496,
+      "sha256": "19eef33f66e7378b418bdea421df470582f3b53677d56ac0a3ae6e1f0f51888d"
+    },
+    "source_unchanged_at_execution": true,
+    "paired_artifacts_before_after_equal": true,
+    "paired_artifacts": [
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/carto",
+        "sha256": "9407e12c9560172615e98da15807278e56873ebb3d7ba37e780e1f8b926c9697",
+        "bytes": 104308072
+      },
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/libcarto_ffi.dylib",
+        "sha256": "d16adc45bb240df0992d9b1ed4ce55b9be8228a8e234b7498b5e1ebeaf8c4c8c",
+        "bytes": 101613472
+      },
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a",
+        "sha256": "70cb5b9294d003c8e62264d8d4e4bfaebad7c07edcf93fab6c0015829220dd0b",
+        "bytes": 2776538720
+      },
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+        "sha256": "85298e5a458665247b315577fd6ad03895c06e6f1c0f3eb1c1073134bdc052a3",
+        "bytes": 872753
+      }
+    ],
+    "actual_model_generation_in_this_focused_run": false
+  },
+  "candidate_cases": [
+    {
+      "name": "direct-rename-attempt01",
+      "private_case": "/tmp/m31-682-qa/checkpoint22/direct-rename-attempt01/cases/direct-rename",
+      "preflight_sha256": "a228cb0e8356e7df81988c14feca353abe3124b2eb7329d472cab8ec0ef6664e",
+      "triage_sha256": "e5c0492ee52f6b11d491c7533a4c6903153161b80c0959acb55a3c8c55c60218",
+      "evidence_sha256": "e0b556ff9a7ea9c6081ec35765d14102d728d35657a965136d9a67d46e4d9a77",
+      "database_sha256": "3c2c967c253da379a940408f83bdaea914a703b5581b8f8d423caa5e6d1db578",
+      "database_path": "/tmp/m31-682-qa/checkpoint22/direct-rename-attempt01/cases/direct-rename/output/Conversations/a6142ae3-1647-4c7a-b57b-bc70e3eec016.sqlite",
+      "retained_runner": "/tmp/m31-682-qa/checkpoint22/direct-rename-attempt01/carto-agent-runner",
+      "retained_runner_sha256": "19eef33f66e7378b418bdea421df470582f3b53677d56ac0a3ae6e1f0f51888d",
+      "source_head_at_execution": "e05d0bbfe2e775eec79cf11c01f5c33535029b56",
+      "process_seconds": 10.966108125001483,
+      "driver_exit_code": 0,
+      "full_parsed_project_equal_input_output_baseline": true,
+      "project_sha256": "e58dab52d8d7d5e043996f9054a68285b81b0f5d95c0c697757a2d70ce76b96a",
+      "effects": [],
+      "confinement": {
+        "pid": 93228,
+        "actual_executable": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Products/Debug/carto-agent-runner",
+        "confined_probe": {
+          "connected": false,
+          "errno": 1,
+          "error": "[Errno 1] Operation not permitted",
+          "monotonic_ns": 42027170556291,
+          "pid": 93228,
+          "ppid": 93227,
+          "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+          "qualified": true
+        },
+        "qualified": true,
+        "scope": "Same-PID denied socket followed by actual runner exec; offline smoke only, no goal/model/hardware qualification"
+      },
+      "positive_socket_control": "connected",
+      "done_projection": {
+        "document_id": "a6142ae3-1647-4c7a-b57b-bc70e3eec016",
+        "generation_started": true,
+        "has_in_flight_effect": false,
+        "outcome": "refused",
+        "package": "/private/tmp/m31-682-qa/checkpoint22/direct-rename-attempt01/cases/direct-rename/output/final.bcarto",
+        "protocol": 1,
+        "provider_kind": "local",
+        "saved_revision": 38,
+        "task_id": "diagnostic-direct-rename",
+        "tool_calls": 1,
+        "type": "done",
+        "unknown_effect": false,
+        "verified_tool_artifact": "verified-tools.jsonl",
+        "verified_tool_artifact_sha256": "2c2e7f7a182eca2efe1a0a57c9d5d8feb532f3e3b21bdfa08f38fe7a7f6fb39f",
+        "verified_tool_records": 1
+      },
+      "terminal_summary": {
+        "completion": null,
+        "final_revision": 38,
+        "has_in_flight_effect": false,
+        "message": {
+          "credentials_redacted": false,
+          "hash_scope": "complete credential-redacted terminal message",
+          "sha256": "881c7959f86a951ecf27f9903e2450f803e8e9dafab0e281ba0d51884645487d",
+          "text": "The provider could not complete the turn: generationFailed(\"tool_call_rejected.malformed_syntax\")",
+          "truncated": false,
+          "utf8_bytes": 97
+        },
+        "run_id": "69227486-851f-443b-a884-07d7f8589d7b",
+        "schema_version": 1,
+        "scope": "last actual AgentRunSummary; diagnostic only",
+        "stage": "failed",
+        "summary_available": true,
+        "tool_calls": 1
+      },
+      "runs": [
+        {
+          "run_id": "69227486-851f-443b-a884-07d7f8589d7b",
+          "conversation_id": "303a6f26-0aca-478a-9985-a6f419272bbb",
+          "state": "failed",
+          "goal": "Rename Waterways to Diagnostic Rivers.",
+          "ordinary_task_attempt": true,
+          "requested_outcome_achieved": false,
+          "intentional_stop": false,
+          "started_at": 1792118350.634675,
+          "ended_at": 1792118358.855187,
+          "persisted_run_seconds": 8.22051191329956,
+          "base_revision": 38,
+          "final_revision": 38,
+          "actual_persisted_model_identity": {
+            "quantization": "4-bit, group 64",
+            "reference": {
+              "kind": "mlx",
+              "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+              "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+            },
+            "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+            "runtime": "mlx-swift-lm 3.32.3",
+            "weights_bytes": 2277298813
+          },
+          "actual_calls": [
+            {
+              "operation_id": "layer.tree.list",
+              "operation_key": "op:69227486-851f-443b-a884-07d7f8589d7b:1",
+              "arguments": {}
+            }
+          ],
+          "actual_results": [
+            {
+              "operation_id": "layer.tree.list",
+              "operation_key": "op:69227486-851f-443b-a884-07d7f8589d7b:1",
+              "outcome_tag": "success",
+              "actual_outcome": {
+                "outcome": "success",
+                "result": [
+                  {
+                    "attribution": null,
+                    "blend": "normal",
+                    "depth": 0,
+                    "id": "0b4974bc-bcb9-4c0f-90fd-03cf596dfdff",
+                    "kind": "vector",
+                    "locked": false,
+                    "max_scale": null,
+                    "min_scale": null,
+                    "name": "Tetons Lakes",
+                    "opacity": 0.8,
+                    "parent_id": null,
+                    "visible": true
+                  },
+                  {
+                    "attribution": null,
+                    "blend": "normal",
+                    "depth": 0,
+                    "id": "b68f0da0-73b7-4e2b-af5e-dd5eada1138d",
+                    "kind": "vector",
+                    "locked": false,
+                    "max_scale": null,
+                    "min_scale": null,
+                    "name": "Waterways",
+                    "opacity": 0.6,
+                    "parent_id": null,
+                    "visible": true
+                  }
+                ],
+                "revision": 38,
+                "summary": "2 layer(s)"
+              },
+              "payload_bytes": 516,
+              "payload_sha256": "9cd47ab9c6e7d4346dd56b54f57ffc14e85b8174b82d3b975f405af6ede7f23a",
+              "payload_truncated": false,
+              "verified_v1_record_matches_actual_event": true
+            }
+          ],
+          "model_delivery_checks": [
+            {
+              "operation_key": "op:69227486-851f-443b-a884-07d7f8589d7b:1",
+              "tool_name": "layer_tree_list",
+              "fenced_result_json_valid": true,
+              "fenced_result_equals_actual_engine_result": true,
+              "row_count": 2,
+              "sdk_text_bytes": 691,
+              "sdk_text_sha256": "89c1301926f126295f581a176b858fc076489452d05ded849578c386540e1077",
+              "truncation_marker_present": false
+            }
+          ],
+          "answers": [],
+          "input_audits": [
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 0,
+              "history_payload_retained": false,
+              "input_id": "2BD14827-63BA-46E5-9936-491BA3F05978",
+              "input_tokens": 2491,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2491,
+              "request_id": null,
+              "reserved_output": 512,
+              "stage": "proposed_before_sdk",
+              "headroom_after_output_reserve": 1093
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 2,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "05B9D909-C2A8-4B49-B996-073EDACAB282",
+              "input_tokens": 2491,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2491,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "0C094972-7435-47FC-8604-63406DABD9E1",
+              "reserved_output": 512,
+              "sampling_mode": "greedy",
+              "sampling_option_present": true,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default",
+              "headroom_after_output_reserve": 1093
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 5,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "E44F8F76-9650-4138-822E-1981A5289FF4",
+              "input_tokens": 2780,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2491,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "0C094972-7435-47FC-8604-63406DABD9E1",
+              "reserved_output": 512,
+              "sampling_mode": "greedy",
+              "sampling_option_present": true,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default",
+              "headroom_after_output_reserve": 804
+            }
+          ],
+          "sdk_generation_metrics": [
+            {
+              "cancellation_latency_ms": null,
+              "generation_id": "72FE0BB0-EF06-4C1B-BDE6-46B06571621B",
+              "input_tokens": null,
+              "observed_elapsed_ms": 6581.053708,
+              "output_tokens": null,
+              "reasoning_tokens": null,
+              "sdk_first_visible_ms": null,
+              "sdk_total_ms": null,
+              "status_scope": "generation_handle",
+              "terminal_status": "failed",
+              "usage_scope": "terminal_sdk_result_not_run_total",
+              "usage_status": "unavailable"
+            }
+          ],
+          "retained_sdk_call_names": [
+            "layer_tree_list"
+          ],
+          "prefix_projection": [
+            {
+              "input_id": "2BD14827-63BA-46E5-9936-491BA3F05978",
+              "stage": "proposed_before_sdk",
+              "chunks": 6,
+              "bytes": 11341,
+              "sha256": "d6566c0a50a489b65c5806fa51fec31fcb02f2ad5db44367aa953bb960769d7a",
+              "order_count_bytes_hash_verified": true,
+              "bounded_text_hashes_verified": true,
+              "complete_prefix": true,
+              "history_payload_retained": false,
+              "unsupported_shape": false,
+              "tool_names": [
+                "discover_capabilities",
+                "inspect",
+                "switch_phase",
+                "ask_user",
+                "finish",
+                "layer_name_set",
+                "layer_tree_list"
+              ],
+              "tool_count": 7,
+              "instructions_bytes": 2297,
+              "prompt_bytes": 38,
+              "schema_bytes_total": 5475,
+              "any_schema_or_description_truncated": false
+            },
+            {
+              "input_id": "05B9D909-C2A8-4B49-B996-073EDACAB282",
+              "stage": "actual_executor_request",
+              "chunks": 6,
+              "bytes": 11341,
+              "sha256": "11b4884d87ea00ae35f2a1012f32da6351b541ed98c53d071ab4018009837118",
+              "order_count_bytes_hash_verified": true,
+              "bounded_text_hashes_verified": true,
+              "complete_prefix": true,
+              "history_payload_retained": false,
+              "unsupported_shape": false,
+              "tool_names": [
+                "discover_capabilities",
+                "inspect",
+                "switch_phase",
+                "ask_user",
+                "finish",
+                "layer_name_set",
+                "layer_tree_list"
+              ],
+              "tool_count": 7,
+              "instructions_bytes": 2297,
+              "prompt_bytes": 38,
+              "schema_bytes_total": 5475,
+              "any_schema_or_description_truncated": false
+            },
+            {
+              "input_id": "E44F8F76-9650-4138-822E-1981A5289FF4",
+              "stage": "actual_executor_request",
+              "chunks": 6,
+              "bytes": 11341,
+              "sha256": "a6c74a95d1f52f3e93a4a5adee10cf4a60a38c1cc7b836845cbe1f44cd0778ec",
+              "order_count_bytes_hash_verified": true,
+              "bounded_text_hashes_verified": true,
+              "complete_prefix": true,
+              "history_payload_retained": false,
+              "unsupported_shape": false,
+              "tool_names": [
+                "discover_capabilities",
+                "inspect",
+                "switch_phase",
+                "ask_user",
+                "finish",
+                "layer_name_set",
+                "layer_tree_list"
+              ],
+              "tool_count": 7,
+              "instructions_bytes": 2297,
+              "prompt_bytes": 38,
+              "schema_bytes_total": 5475,
+              "any_schema_or_description_truncated": false
+            }
+          ],
+          "terminal_events": [
+            {
+              "state": "failed",
+              "transcript_offered": "true",
+              "transcript_stored": "true"
+            }
+          ]
+        }
+      ],
+      "source_unchanged_at_execution": true,
+      "runner_unchanged_at_execution": true
+    },
+    {
+      "name": "continued-read-attempt01",
+      "private_case": "/tmp/m31-682-qa/checkpoint22/continued-read-attempt01/cases/continued-read",
+      "preflight_sha256": "8ca4f38325ffd0b349cae26b57c09811c3b5d8a1a7f3f6eeff2225789e80a012",
+      "triage_sha256": "631a0bb9467c9b5b8bfc53a139ea0bdd5ea3e28e854f36c8e342973444fa91b6",
+      "evidence_sha256": "98b044c7bdf1f9848a03b6386087d92844b2db7c1212899bb8ef10f861469ffa",
+      "database_sha256": "36481bfada8a0e4ab88ea25b914d6938f534f6053a8bf5addf3fc9adc43c53a4",
+      "database_path": "/tmp/m31-682-qa/checkpoint22/continued-read-attempt01/cases/continued-read/output/Conversations/a6142ae3-1647-4c7a-b57b-bc70e3eec016.sqlite",
+      "retained_runner": "/tmp/m31-682-qa/checkpoint22/continued-read-attempt01/carto-agent-runner",
+      "retained_runner_sha256": "19eef33f66e7378b418bdea421df470582f3b53677d56ac0a3ae6e1f0f51888d",
+      "source_head_at_execution": "e05d0bbfe2e775eec79cf11c01f5c33535029b56",
+      "process_seconds": 13.183740624997881,
+      "driver_exit_code": 0,
+      "full_parsed_project_equal_input_output_baseline": true,
+      "project_sha256": "e58dab52d8d7d5e043996f9054a68285b81b0f5d95c0c697757a2d70ce76b96a",
+      "effects": [],
+      "confinement": {
+        "pid": 93274,
+        "actual_executable": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Products/Debug/carto-agent-runner",
+        "confined_probe": {
+          "connected": false,
+          "errno": 1,
+          "error": "[Errno 1] Operation not permitted",
+          "monotonic_ns": 42053350942916,
+          "pid": 93274,
+          "ppid": 93273,
+          "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+          "qualified": true
+        },
+        "qualified": true,
+        "scope": "Same-PID denied socket followed by actual runner exec; offline smoke only, no goal/model/hardware qualification"
+      },
+      "positive_socket_control": "connected",
+      "done_projection": {
+        "document_id": "a6142ae3-1647-4c7a-b57b-bc70e3eec016",
+        "generation_started": true,
+        "has_in_flight_effect": false,
+        "outcome": "completed",
+        "package": "/private/tmp/m31-682-qa/checkpoint22/continued-read-attempt01/cases/continued-read/output/final.bcarto",
+        "protocol": 1,
+        "provider_kind": "local",
+        "saved_revision": 38,
+        "task_id": "diagnostic-continued-read",
+        "tool_calls": 2,
+        "type": "done",
+        "unknown_effect": false,
+        "verified_tool_artifact": "verified-tools.jsonl",
+        "verified_tool_artifact_sha256": "30f5a855e605cb05314265a4eddc91e58704a5ddd6b663eaa89ee2633c3ff634",
+        "verified_tool_records": 2
+      },
+      "terminal_summary": {
+        "completion": null,
+        "final_revision": 38,
+        "has_in_flight_effect": false,
+        "message": {
+          "credentials_redacted": false,
+          "hash_scope": "complete credential-redacted terminal message",
+          "sha256": "9b764b82279c7616d53f49f798736e8d32c2283e9441b01b652de89b520e840f",
+          "text": "The model returned an answer using current inspection results. The answer remains model-authored.",
+          "truncated": false,
+          "utf8_bytes": 97
+        },
+        "run_id": "3c5c37ff-da36-473b-b709-bd251b0d5153",
+        "schema_version": 1,
+        "scope": "last actual AgentRunSummary; diagnostic only",
+        "stage": "completed",
+        "summary_available": true,
+        "tool_calls": 1
+      },
+      "runs": [
+        {
+          "run_id": "7b750236-a959-4e57-8049-2ad06647a7ac",
+          "conversation_id": "36720b51-0205-40ea-b464-eea3db5f93f0",
+          "state": "completed",
+          "goal": "List the layers and report their names without changing the map.",
+          "ordinary_task_attempt": true,
+          "requested_outcome_achieved": true,
+          "intentional_stop": false,
+          "started_at": 1792118375.180748,
+          "ended_at": 1792118381.666996,
+          "persisted_run_seconds": 6.486248016357422,
+          "base_revision": 38,
+          "final_revision": 38,
+          "actual_persisted_model_identity": {
+            "quantization": "4-bit, group 64",
+            "reference": {
+              "kind": "mlx",
+              "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+              "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+            },
+            "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+            "runtime": "mlx-swift-lm 3.32.3",
+            "weights_bytes": 2277298813
+          },
+          "actual_calls": [
+            {
+              "operation_id": "layer.tree.list",
+              "operation_key": "op:7b750236-a959-4e57-8049-2ad06647a7ac:1",
+              "arguments": {}
+            }
+          ],
+          "actual_results": [
+            {
+              "operation_id": "layer.tree.list",
+              "operation_key": "op:7b750236-a959-4e57-8049-2ad06647a7ac:1",
+              "outcome_tag": "success",
+              "actual_outcome": {
+                "outcome": "success",
+                "result": [
+                  {
+                    "attribution": null,
+                    "blend": "normal",
+                    "depth": 0,
+                    "id": "0b4974bc-bcb9-4c0f-90fd-03cf596dfdff",
+                    "kind": "vector",
+                    "locked": false,
+                    "max_scale": null,
+                    "min_scale": null,
+                    "name": "Tetons Lakes",
+                    "opacity": 0.8,
+                    "parent_id": null,
+                    "visible": true
+                  },
+                  {
+                    "attribution": null,
+                    "blend": "normal",
+                    "depth": 0,
+                    "id": "b68f0da0-73b7-4e2b-af5e-dd5eada1138d",
+                    "kind": "vector",
+                    "locked": false,
+                    "max_scale": null,
+                    "min_scale": null,
+                    "name": "Waterways",
+                    "opacity": 0.6,
+                    "parent_id": null,
+                    "visible": true
+                  }
+                ],
+                "revision": 38,
+                "summary": "2 layer(s)"
+              },
+              "payload_bytes": 516,
+              "payload_sha256": "9cd47ab9c6e7d4346dd56b54f57ffc14e85b8174b82d3b975f405af6ede7f23a",
+              "payload_truncated": false,
+              "verified_v1_record_matches_actual_event": true
+            }
+          ],
+          "model_delivery_checks": [
+            {
+              "operation_key": "op:7b750236-a959-4e57-8049-2ad06647a7ac:1",
+              "tool_name": "layer_tree_list",
+              "fenced_result_json_valid": true,
+              "fenced_result_equals_actual_engine_result": true,
+              "row_count": 2,
+              "sdk_text_bytes": 691,
+              "sdk_text_sha256": "03ce76fee6f43d504b84905c416700d5b0e7d7763e6634b8fc884e595914e5ec",
+              "truncation_marker_present": false
+            }
+          ],
+          "answers": [
+            "The layers and their names are:\n\n1. Tetons Lakes  \n2. Waterways"
+          ],
+          "input_audits": [
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 0,
+              "history_payload_retained": false,
+              "input_id": "8512D3BE-80C5-43E9-A710-0958EBDB81E0",
+              "input_tokens": 2571,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2571,
+              "request_id": null,
+              "reserved_output": 512,
+              "stage": "proposed_before_sdk",
+              "headroom_after_output_reserve": 1013
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 2,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "7EE24AD5-498A-4830-BB4B-7E3ABC00ED4C",
+              "input_tokens": 2571,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2571,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "55AF2D41-E068-42AB-A5A4-95F7689F9873",
+              "reserved_output": 512,
+              "sampling_mode": "greedy",
+              "sampling_option_present": true,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default",
+              "headroom_after_output_reserve": 1013
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 5,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "169F1AF3-0E76-4982-A629-2A4212EA499C",
+              "input_tokens": 2858,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2571,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "55AF2D41-E068-42AB-A5A4-95F7689F9873",
+              "reserved_output": 512,
+              "sampling_mode": "greedy",
+              "sampling_option_present": true,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default",
+              "headroom_after_output_reserve": 726
+            }
+          ],
+          "sdk_generation_metrics": [
+            {
+              "cancellation_latency_ms": null,
+              "generation_id": "5BD0796C-0762-414E-8403-41E238A33E26",
+              "input_tokens": 2858,
+              "observed_elapsed_ms": 4776.379,
+              "output_tokens": 17,
+              "reasoning_tokens": null,
+              "sdk_first_visible_ms": 4773.471417,
+              "sdk_total_ms": 4773.52775,
+              "status_scope": "generation_handle",
+              "terminal_status": "completed",
+              "usage_scope": "terminal_sdk_result_not_run_total",
+              "usage_status": "reported"
+            }
+          ],
+          "retained_sdk_call_names": [
+            "layer_tree_list"
+          ],
+          "prefix_projection": [
+            {
+              "input_id": "8512D3BE-80C5-43E9-A710-0958EBDB81E0",
+              "stage": "proposed_before_sdk",
+              "chunks": 6,
+              "bytes": 11602,
+              "sha256": "89591e05a0cb7d686dfd718b60bcba71e65f0294167fc1bf1b049f4835803088",
+              "order_count_bytes_hash_verified": true,
+              "bounded_text_hashes_verified": true,
+              "complete_prefix": true,
+              "history_payload_retained": false,
+              "unsupported_shape": false,
+              "tool_names": [
+                "discover_capabilities",
+                "inspect",
+                "switch_phase",
+                "ask_user",
+                "finish",
+                "layer_tree_list",
+                "projection_crs_preview"
+              ],
+              "tool_count": 7,
+              "instructions_bytes": 2331,
+              "prompt_bytes": 64,
+              "schema_bytes_total": 5664,
+              "any_schema_or_description_truncated": false
+            },
+            {
+              "input_id": "7EE24AD5-498A-4830-BB4B-7E3ABC00ED4C",
+              "stage": "actual_executor_request",
+              "chunks": 6,
+              "bytes": 11602,
+              "sha256": "eb37e25014cfb49083ba2446507a7e4485d8667dc9fef8368cf5292d8b4ff5f3",
+              "order_count_bytes_hash_verified": true,
+              "bounded_text_hashes_verified": true,
+              "complete_prefix": true,
+              "history_payload_retained": false,
+              "unsupported_shape": false,
+              "tool_names": [
+                "discover_capabilities",
+                "inspect",
+                "switch_phase",
+                "ask_user",
+                "finish",
+                "layer_tree_list",
+                "projection_crs_preview"
+              ],
+              "tool_count": 7,
+              "instructions_bytes": 2331,
+              "prompt_bytes": 64,
+              "schema_bytes_total": 5664,
+              "any_schema_or_description_truncated": false
+            },
+            {
+              "input_id": "169F1AF3-0E76-4982-A629-2A4212EA499C",
+              "stage": "actual_executor_request",
+              "chunks": 6,
+              "bytes": 11602,
+              "sha256": "36d9543c85e3dac7ea3a2ec4d52dab3b07e6b9ec66a5c1f30a0a60b86ce082b6",
+              "order_count_bytes_hash_verified": true,
+              "bounded_text_hashes_verified": true,
+              "complete_prefix": true,
+              "history_payload_retained": false,
+              "unsupported_shape": false,
+              "tool_names": [
+                "discover_capabilities",
+                "inspect",
+                "switch_phase",
+                "ask_user",
+                "finish",
+                "layer_tree_list",
+                "projection_crs_preview"
+              ],
+              "tool_count": 7,
+              "instructions_bytes": 2331,
+              "prompt_bytes": 64,
+              "schema_bytes_total": 5664,
+              "any_schema_or_description_truncated": false
+            }
+          ],
+          "terminal_events": [
+            {
+              "state": "completed",
+              "transcript_offered": "true",
+              "transcript_stored": "true"
+            }
+          ]
+        },
+        {
+          "run_id": "3c5c37ff-da36-473b-b709-bd251b0d5153",
+          "conversation_id": "36720b51-0205-40ea-b464-eea3db5f93f0",
+          "state": "completed",
+          "goal": "List their names again using the current map.",
+          "ordinary_task_attempt": true,
+          "requested_outcome_achieved": true,
+          "intentional_stop": false,
+          "started_at": 1792118381.6776419,
+          "ended_at": 1792118387.231564,
+          "persisted_run_seconds": 5.553922176361084,
+          "base_revision": 38,
+          "final_revision": 38,
+          "actual_persisted_model_identity": {
+            "quantization": "4-bit, group 64",
+            "reference": {
+              "kind": "mlx",
+              "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+              "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+            },
+            "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+            "runtime": "mlx-swift-lm 3.32.3",
+            "weights_bytes": 2277298813
+          },
+          "actual_calls": [
+            {
+              "operation_id": "layer.tree.list",
+              "operation_key": "op:3c5c37ff-da36-473b-b709-bd251b0d5153:1",
+              "arguments": {}
+            }
+          ],
+          "actual_results": [
+            {
+              "operation_id": "layer.tree.list",
+              "operation_key": "op:3c5c37ff-da36-473b-b709-bd251b0d5153:1",
+              "outcome_tag": "success",
+              "actual_outcome": {
+                "outcome": "success",
+                "result": [
+                  {
+                    "attribution": null,
+                    "blend": "normal",
+                    "depth": 0,
+                    "id": "0b4974bc-bcb9-4c0f-90fd-03cf596dfdff",
+                    "kind": "vector",
+                    "locked": false,
+                    "max_scale": null,
+                    "min_scale": null,
+                    "name": "Tetons Lakes",
+                    "opacity": 0.8,
+                    "parent_id": null,
+                    "visible": true
+                  },
+                  {
+                    "attribution": null,
+                    "blend": "normal",
+                    "depth": 0,
+                    "id": "b68f0da0-73b7-4e2b-af5e-dd5eada1138d",
+                    "kind": "vector",
+                    "locked": false,
+                    "max_scale": null,
+                    "min_scale": null,
+                    "name": "Waterways",
+                    "opacity": 0.6,
+                    "parent_id": null,
+                    "visible": true
+                  }
+                ],
+                "revision": 38,
+                "summary": "2 layer(s)"
+              },
+              "payload_bytes": 516,
+              "payload_sha256": "9cd47ab9c6e7d4346dd56b54f57ffc14e85b8174b82d3b975f405af6ede7f23a",
+              "payload_truncated": false,
+              "verified_v1_record_matches_actual_event": true
+            }
+          ],
+          "model_delivery_checks": [
+            {
+              "operation_key": "op:3c5c37ff-da36-473b-b709-bd251b0d5153:1",
+              "tool_name": "layer_tree_list",
+              "fenced_result_json_valid": true,
+              "fenced_result_equals_actual_engine_result": true,
+              "row_count": 2,
+              "sdk_text_bytes": 691,
+              "sdk_text_sha256": "7b363357d1c0d32fff225d609dae5bcf228be56968fae377a3a4f4f1ed359db7",
+              "truncation_marker_present": false
+            }
+          ],
+          "answers": [
+            "The layers and their names are:\n\n1. Tetons Lakes  \n2. Waterways"
+          ],
+          "input_audits": [
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 5,
+              "history_payload_retained": false,
+              "input_id": "C78976DE-3461-4A2C-BC59-543393BF186B",
+              "input_tokens": 2751,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2425,
+              "request_id": null,
+              "reserved_output": 512,
+              "stage": "proposed_before_sdk",
+              "headroom_after_output_reserve": 833
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 7,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "6A341A4B-D2C3-4D1E-BDB1-D7786E4761D4",
+              "input_tokens": 2751,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2425,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "8E431009-8520-4DB2-A58A-8AD9BC3CC179",
+              "reserved_output": 512,
+              "sampling_mode": "greedy",
+              "sampling_option_present": true,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default",
+              "headroom_after_output_reserve": 833
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 10,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "210CD7BC-F4BC-4D59-8D51-F9567E974851",
+              "input_tokens": 3036,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2425,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "8E431009-8520-4DB2-A58A-8AD9BC3CC179",
+              "reserved_output": 512,
+              "sampling_mode": "greedy",
+              "sampling_option_present": true,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default",
+              "headroom_after_output_reserve": 548
+            }
+          ],
+          "sdk_generation_metrics": [
+            {
+              "cancellation_latency_ms": null,
+              "generation_id": "745AC88A-314D-4A3D-8A66-A4D735C48DFA",
+              "input_tokens": 3036,
+              "observed_elapsed_ms": 5071.141083,
+              "output_tokens": 17,
+              "reasoning_tokens": null,
+              "sdk_first_visible_ms": 5069.169292,
+              "sdk_total_ms": 5069.201292,
+              "status_scope": "generation_handle",
+              "terminal_status": "completed",
+              "usage_scope": "terminal_sdk_result_not_run_total",
+              "usage_status": "reported"
+            }
+          ],
+          "retained_sdk_call_names": [
+            "layer_tree_list",
+            "layer_tree_list"
+          ],
+          "prefix_projection": [
+            {
+              "input_id": "C78976DE-3461-4A2C-BC59-543393BF186B",
+              "stage": "proposed_before_sdk",
+              "chunks": 6,
+              "bytes": 11090,
+              "sha256": "995b84d3b7f1d3b1dd4780272ece911e01867e37440bb8545a37767a3bf42c98",
+              "order_count_bytes_hash_verified": true,
+              "bounded_text_hashes_verified": true,
+              "complete_prefix": true,
+              "history_payload_retained": false,
+              "unsupported_shape": false,
+              "tool_names": [
+                "discover_capabilities",
+                "inspect",
+                "switch_phase",
+                "ask_user",
+                "finish",
+                "layer_tree_list",
+                "layer_blend_list"
+              ],
+              "tool_count": 7,
+              "instructions_bytes": 2306,
+              "prompt_bytes": 45,
+              "schema_bytes_total": 5283,
+              "any_schema_or_description_truncated": false
+            },
+            {
+              "input_id": "6A341A4B-D2C3-4D1E-BDB1-D7786E4761D4",
+              "stage": "actual_executor_request",
+              "chunks": 6,
+              "bytes": 11090,
+              "sha256": "97a7491bccac4a83324a09b2e16991e13d30fb37e2e452c0d267d67611da330b",
+              "order_count_bytes_hash_verified": true,
+              "bounded_text_hashes_verified": true,
+              "complete_prefix": true,
+              "history_payload_retained": false,
+              "unsupported_shape": false,
+              "tool_names": [
+                "discover_capabilities",
+                "inspect",
+                "switch_phase",
+                "ask_user",
+                "finish",
+                "layer_tree_list",
+                "layer_blend_list"
+              ],
+              "tool_count": 7,
+              "instructions_bytes": 2306,
+              "prompt_bytes": 45,
+              "schema_bytes_total": 5283,
+              "any_schema_or_description_truncated": false
+            },
+            {
+              "input_id": "210CD7BC-F4BC-4D59-8D51-F9567E974851",
+              "stage": "actual_executor_request",
+              "chunks": 6,
+              "bytes": 11090,
+              "sha256": "28fe3158c4b20e331f7c7e8973b8158d27ef75e840f2110bc057e64842fde5ba",
+              "order_count_bytes_hash_verified": true,
+              "bounded_text_hashes_verified": true,
+              "complete_prefix": true,
+              "history_payload_retained": false,
+              "unsupported_shape": false,
+              "tool_names": [
+                "discover_capabilities",
+                "inspect",
+                "switch_phase",
+                "ask_user",
+                "finish",
+                "layer_tree_list",
+                "layer_blend_list"
+              ],
+              "tool_count": 7,
+              "instructions_bytes": 2306,
+              "prompt_bytes": 45,
+              "schema_bytes_total": 5283,
+              "any_schema_or_description_truncated": false
+            }
+          ],
+          "terminal_events": [
+            {
+              "state": "completed",
+              "transcript_offered": "true",
+              "transcript_stored": "true"
+            }
+          ]
+        }
+      ],
+      "source_unchanged_at_execution": true,
+      "runner_unchanged_at_execution": true
+    },
+    {
+      "name": "continued-stop-attempt01",
+      "private_case": "/tmp/m31-682-qa/checkpoint22/continued-stop-attempt01/cases/continued-actual-request-stop",
+      "preflight_sha256": "528738501081eae934a19a9e2bd00af3f9412eb44b1f4a79bb04f69f5628d4ed",
+      "triage_sha256": "7eb971c489351cec0656acb2c847486a0057e7d6fbde7c8448908b2be97d5a57",
+      "evidence_sha256": "fe97cc443d387c42bc4e3eb2b5c85cbfe151a07ec5eb358a155b7519922f0355",
+      "database_sha256": "033468fba381183ffa7251c00f0460971d675599aac747bd5b83f8aecc292733",
+      "database_path": "/tmp/m31-682-qa/checkpoint22/continued-stop-attempt01/cases/continued-actual-request-stop/output/Conversations/a6142ae3-1647-4c7a-b57b-bc70e3eec016.sqlite",
+      "retained_runner": "/tmp/m31-682-qa/checkpoint22/continued-stop-attempt01/carto-agent-runner",
+      "retained_runner_sha256": "19eef33f66e7378b418bdea421df470582f3b53677d56ac0a3ae6e1f0f51888d",
+      "source_head_at_execution": "e05d0bbfe2e775eec79cf11c01f5c33535029b56",
+      "process_seconds": 8.059390292000899,
+      "driver_exit_code": 0,
+      "full_parsed_project_equal_input_output_baseline": true,
+      "project_sha256": "e58dab52d8d7d5e043996f9054a68285b81b0f5d95c0c697757a2d70ce76b96a",
+      "effects": [],
+      "confinement": {
+        "pid": 93327,
+        "actual_executable": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Products/Debug/carto-agent-runner",
+        "confined_probe": {
+          "connected": false,
+          "errno": 1,
+          "error": "[Errno 1] Operation not permitted",
+          "monotonic_ns": 42146059159041,
+          "pid": 93327,
+          "ppid": 93326,
+          "profile_sha256": "5c358b8d847211333e7ba22df82d84f796b5f30a41a2682209a949d783adbd08",
+          "qualified": true
+        },
+        "qualified": true,
+        "scope": "Same-PID denied socket followed by actual runner exec; offline smoke only, no goal/model/hardware qualification"
+      },
+      "positive_socket_control": "connected",
+      "done_projection": {
+        "document_id": "a6142ae3-1647-4c7a-b57b-bc70e3eec016",
+        "generation_started": true,
+        "has_in_flight_effect": false,
+        "outcome": "refused",
+        "package": "/private/tmp/m31-682-qa/checkpoint22/continued-stop-attempt01/cases/continued-actual-request-stop/output/final.bcarto",
+        "protocol": 1,
+        "provider_kind": "local",
+        "saved_revision": 38,
+        "task_id": "diagnostic-continued-actual-request-stop",
+        "tool_calls": 1,
+        "type": "done",
+        "unknown_effect": false,
+        "verified_tool_artifact": "verified-tools.jsonl",
+        "verified_tool_artifact_sha256": "13cb27088e7dea1d2231bbcf1298e617b2e3038c2198d3d0968ca6f8b238167f",
+        "verified_tool_records": 1
+      },
+      "terminal_summary": {
+        "completion": null,
+        "final_revision": 38,
+        "has_in_flight_effect": false,
+        "message": {
+          "credentials_redacted": false,
+          "hash_scope": "complete credential-redacted terminal message",
+          "sha256": "5d9a66e72f3259634bebf931558698b7341da2e6d6cdedc0f88abf41c3f5dd3e",
+          "text": "Stopped by the user.",
+          "truncated": false,
+          "utf8_bytes": 20
+        },
+        "run_id": "5637983d-99ae-4711-bbd3-8626985d731c",
+        "schema_version": 1,
+        "scope": "last actual AgentRunSummary; diagnostic only",
+        "stage": "cancelled",
+        "summary_available": true,
+        "tool_calls": 0
+      },
+      "runs": [
+        {
+          "run_id": "b5b738c0-a1bc-44ed-ae2b-2b3591b858a0",
+          "conversation_id": "a6f15049-9435-4be0-9dae-2c9e02e76025",
+          "state": "completed",
+          "goal": "List the layers and report their names without changing the map.",
+          "ordinary_task_attempt": true,
+          "requested_outcome_achieved": true,
+          "intentional_stop": false,
+          "started_at": 1792118467.9148068,
+          "ended_at": 1792118474.2342482,
+          "persisted_run_seconds": 6.319441318511963,
+          "base_revision": 38,
+          "final_revision": 38,
+          "actual_persisted_model_identity": {
+            "quantization": "4-bit, group 64",
+            "reference": {
+              "kind": "mlx",
+              "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+              "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+            },
+            "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+            "runtime": "mlx-swift-lm 3.32.3",
+            "weights_bytes": 2277298813
+          },
+          "actual_calls": [
+            {
+              "operation_id": "layer.tree.list",
+              "operation_key": "op:b5b738c0-a1bc-44ed-ae2b-2b3591b858a0:1",
+              "arguments": {}
+            }
+          ],
+          "actual_results": [
+            {
+              "operation_id": "layer.tree.list",
+              "operation_key": "op:b5b738c0-a1bc-44ed-ae2b-2b3591b858a0:1",
+              "outcome_tag": "success",
+              "actual_outcome": {
+                "outcome": "success",
+                "result": [
+                  {
+                    "attribution": null,
+                    "blend": "normal",
+                    "depth": 0,
+                    "id": "0b4974bc-bcb9-4c0f-90fd-03cf596dfdff",
+                    "kind": "vector",
+                    "locked": false,
+                    "max_scale": null,
+                    "min_scale": null,
+                    "name": "Tetons Lakes",
+                    "opacity": 0.8,
+                    "parent_id": null,
+                    "visible": true
+                  },
+                  {
+                    "attribution": null,
+                    "blend": "normal",
+                    "depth": 0,
+                    "id": "b68f0da0-73b7-4e2b-af5e-dd5eada1138d",
+                    "kind": "vector",
+                    "locked": false,
+                    "max_scale": null,
+                    "min_scale": null,
+                    "name": "Waterways",
+                    "opacity": 0.6,
+                    "parent_id": null,
+                    "visible": true
+                  }
+                ],
+                "revision": 38,
+                "summary": "2 layer(s)"
+              },
+              "payload_bytes": 516,
+              "payload_sha256": "9cd47ab9c6e7d4346dd56b54f57ffc14e85b8174b82d3b975f405af6ede7f23a",
+              "payload_truncated": false,
+              "verified_v1_record_matches_actual_event": true
+            }
+          ],
+          "model_delivery_checks": [
+            {
+              "operation_key": "op:b5b738c0-a1bc-44ed-ae2b-2b3591b858a0:1",
+              "tool_name": "layer_tree_list",
+              "fenced_result_json_valid": true,
+              "fenced_result_equals_actual_engine_result": true,
+              "row_count": 2,
+              "sdk_text_bytes": 691,
+              "sdk_text_sha256": "888966e81fb8e99a2af82221458a46c3013f4fdabd1a5cdf7548b7b1c393bb88",
+              "truncation_marker_present": false
+            }
+          ],
+          "answers": [
+            "The layers and their names are:\n\n1. Tetons Lakes  \n2. Waterways"
+          ],
+          "input_audits": [
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 0,
+              "history_payload_retained": false,
+              "input_id": "3E6640A8-3CB5-4159-8351-4B17EE85A1FA",
+              "input_tokens": 2571,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2571,
+              "request_id": null,
+              "reserved_output": 512,
+              "stage": "proposed_before_sdk",
+              "headroom_after_output_reserve": 1013
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 2,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "B55C3184-8925-4ADC-815A-09D8DCA50354",
+              "input_tokens": 2571,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2571,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "BDE98C7B-387E-4392-9B70-EE2CCDD66F1C",
+              "reserved_output": 512,
+              "sampling_mode": "greedy",
+              "sampling_option_present": true,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default",
+              "headroom_after_output_reserve": 1013
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 5,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "1174BE6B-C8EA-4553-AAE0-7F241DF9CC05",
+              "input_tokens": 2856,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2571,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "BDE98C7B-387E-4392-9B70-EE2CCDD66F1C",
+              "reserved_output": 512,
+              "sampling_mode": "greedy",
+              "sampling_option_present": true,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default",
+              "headroom_after_output_reserve": 728
+            }
+          ],
+          "sdk_generation_metrics": [
+            {
+              "cancellation_latency_ms": null,
+              "generation_id": "93CA1F01-22B4-4A20-9F2B-9ACE632E4478",
+              "input_tokens": 2856,
+              "observed_elapsed_ms": 4740.350542,
+              "output_tokens": 17,
+              "reasoning_tokens": null,
+              "sdk_first_visible_ms": 4737.854959,
+              "sdk_total_ms": 4737.90475,
+              "status_scope": "generation_handle",
+              "terminal_status": "completed",
+              "usage_scope": "terminal_sdk_result_not_run_total",
+              "usage_status": "reported"
+            }
+          ],
+          "retained_sdk_call_names": [
+            "layer_tree_list"
+          ],
+          "prefix_projection": [
+            {
+              "input_id": "3E6640A8-3CB5-4159-8351-4B17EE85A1FA",
+              "stage": "proposed_before_sdk",
+              "chunks": 6,
+              "bytes": 11602,
+              "sha256": "d772b7197aafc698e6c8609c7cb1878eec7dfb965f4e9947ec388cb14eda7f0e",
+              "order_count_bytes_hash_verified": true,
+              "bounded_text_hashes_verified": true,
+              "complete_prefix": true,
+              "history_payload_retained": false,
+              "unsupported_shape": false,
+              "tool_names": [
+                "discover_capabilities",
+                "inspect",
+                "switch_phase",
+                "ask_user",
+                "finish",
+                "layer_tree_list",
+                "projection_crs_preview"
+              ],
+              "tool_count": 7,
+              "instructions_bytes": 2331,
+              "prompt_bytes": 64,
+              "schema_bytes_total": 5664,
+              "any_schema_or_description_truncated": false
+            },
+            {
+              "input_id": "B55C3184-8925-4ADC-815A-09D8DCA50354",
+              "stage": "actual_executor_request",
+              "chunks": 6,
+              "bytes": 11602,
+              "sha256": "ae0474735e800a8fcc6cad3895b1c09fed58e0dce574eacac3ac47e237ed61a1",
+              "order_count_bytes_hash_verified": true,
+              "bounded_text_hashes_verified": true,
+              "complete_prefix": true,
+              "history_payload_retained": false,
+              "unsupported_shape": false,
+              "tool_names": [
+                "discover_capabilities",
+                "inspect",
+                "switch_phase",
+                "ask_user",
+                "finish",
+                "layer_tree_list",
+                "projection_crs_preview"
+              ],
+              "tool_count": 7,
+              "instructions_bytes": 2331,
+              "prompt_bytes": 64,
+              "schema_bytes_total": 5664,
+              "any_schema_or_description_truncated": false
+            },
+            {
+              "input_id": "1174BE6B-C8EA-4553-AAE0-7F241DF9CC05",
+              "stage": "actual_executor_request",
+              "chunks": 6,
+              "bytes": 11602,
+              "sha256": "e650771c378cd6f7d99a20f701e688edb78891bc04f7378bcc6ac80ef584f69e",
+              "order_count_bytes_hash_verified": true,
+              "bounded_text_hashes_verified": true,
+              "complete_prefix": true,
+              "history_payload_retained": false,
+              "unsupported_shape": false,
+              "tool_names": [
+                "discover_capabilities",
+                "inspect",
+                "switch_phase",
+                "ask_user",
+                "finish",
+                "layer_tree_list",
+                "projection_crs_preview"
+              ],
+              "tool_count": 7,
+              "instructions_bytes": 2331,
+              "prompt_bytes": 64,
+              "schema_bytes_total": 5664,
+              "any_schema_or_description_truncated": false
+            }
+          ],
+          "terminal_events": [
+            {
+              "state": "completed",
+              "transcript_offered": "true",
+              "transcript_stored": "true"
+            }
+          ]
+        },
+        {
+          "run_id": "5637983d-99ae-4711-bbd3-8626985d731c",
+          "conversation_id": "a6f15049-9435-4be0-9dae-2c9e02e76025",
+          "state": "cancelled",
+          "goal": "List their names again using the current map.",
+          "ordinary_task_attempt": false,
+          "requested_outcome_achieved": false,
+          "intentional_stop": true,
+          "started_at": 1792118474.245054,
+          "ended_at": 1792118474.836936,
+          "persisted_run_seconds": 0.5918819904327393,
+          "base_revision": 38,
+          "final_revision": 38,
+          "actual_persisted_model_identity": {
+            "quantization": "4-bit, group 64",
+            "reference": {
+              "kind": "mlx",
+              "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+              "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+            },
+            "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+            "runtime": "mlx-swift-lm 3.32.3",
+            "weights_bytes": 2277298813
+          },
+          "actual_calls": [],
+          "actual_results": [],
+          "model_delivery_checks": [],
+          "answers": [],
+          "input_audits": [
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 5,
+              "history_payload_retained": false,
+              "input_id": "6C9D2EF8-BF49-4BE6-946C-7766B329780B",
+              "input_tokens": 2749,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2425,
+              "request_id": null,
+              "reserved_output": 512,
+              "stage": "proposed_before_sdk",
+              "headroom_after_output_reserve": 835
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 7,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "C8684905-21C6-416C-B4C3-9D8168A43301",
+              "input_tokens": 2749,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2425,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "8E21179E-DAF8-4D92-A493-C4F2413539E5",
+              "reserved_output": 512,
+              "sampling_mode": "greedy",
+              "sampling_option_present": true,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default",
+              "headroom_after_output_reserve": 835
+            }
+          ],
+          "sdk_generation_metrics": [
+            {
+              "cancellation_latency_ms": 0.062958,
+              "generation_id": "61BD8541-B83B-47AC-9BB4-74C0D300AD03",
+              "input_tokens": null,
+              "observed_elapsed_ms": 109.405292,
+              "output_tokens": null,
+              "reasoning_tokens": null,
+              "sdk_first_visible_ms": null,
+              "sdk_total_ms": null,
+              "status_scope": "generation_handle",
+              "terminal_status": "cancelled",
+              "usage_scope": "terminal_sdk_result_not_run_total",
+              "usage_status": "unavailable"
+            }
+          ],
+          "retained_sdk_call_names": [
+            "layer_tree_list"
+          ],
+          "prefix_projection": [
+            {
+              "input_id": "6C9D2EF8-BF49-4BE6-946C-7766B329780B",
+              "stage": "proposed_before_sdk",
+              "chunks": 6,
+              "bytes": 11090,
+              "sha256": "2cb08ab0a58a886b98c47c0ba0bb9114b0ac32288cb67717ce1f1d5a21008ff2",
+              "order_count_bytes_hash_verified": true,
+              "bounded_text_hashes_verified": true,
+              "complete_prefix": true,
+              "history_payload_retained": false,
+              "unsupported_shape": false,
+              "tool_names": [
+                "discover_capabilities",
+                "inspect",
+                "switch_phase",
+                "ask_user",
+                "finish",
+                "layer_tree_list",
+                "layer_blend_list"
+              ],
+              "tool_count": 7,
+              "instructions_bytes": 2306,
+              "prompt_bytes": 45,
+              "schema_bytes_total": 5283,
+              "any_schema_or_description_truncated": false
+            },
+            {
+              "input_id": "C8684905-21C6-416C-B4C3-9D8168A43301",
+              "stage": "actual_executor_request",
+              "chunks": 6,
+              "bytes": 11090,
+              "sha256": "59f50f8a1febb9cf32a799a13ba5b552795669c0dd1996354562a5703a66c8fb",
+              "order_count_bytes_hash_verified": true,
+              "bounded_text_hashes_verified": true,
+              "complete_prefix": true,
+              "history_payload_retained": false,
+              "unsupported_shape": false,
+              "tool_names": [
+                "discover_capabilities",
+                "inspect",
+                "switch_phase",
+                "ask_user",
+                "finish",
+                "layer_tree_list",
+                "layer_blend_list"
+              ],
+              "tool_count": 7,
+              "instructions_bytes": 2306,
+              "prompt_bytes": 45,
+              "schema_bytes_total": 5283,
+              "any_schema_or_description_truncated": false
+            }
+          ],
+          "terminal_events": [
+            {
+              "state": "cancelled",
+              "transcript_offered": "true",
+              "transcript_stored": "true"
+            }
+          ]
+        }
+      ],
+      "source_unchanged_at_execution": true,
+      "runner_unchanged_at_execution": true,
+      "stop_probe": {
+        "schema_version": 1,
+        "armed": false,
+        "trigger_sent": true,
+        "poll_seconds": 0.05,
+        "poll_count": 26,
+        "sqlite_transient_errors": {},
+        "requested_phase": "after persisted fitting actual_executor_request, while run remains running",
+        "phase_limit": "Admission metadata is recorded before provider inference; no claim of GPU-token-loop, prefill, fast-forward or held-native-work entry.",
+        "done_outcome_note": "Current HeadlessRuntime maps a cancelled summary to done.outcome=refused; cancelled run/terminal stage and physical exit are checked separately.",
+        "first_prompt_sent": true,
+        "first_prompt_send_utc": "2026-10-16T02:41:07.904479+00:00",
+        "first_run_id": "b5b738c0-a1bc-44ed-ae2b-2b3591b858a0",
+        "first_turn_check": {
+          "run_id": "b5b738c0-a1bc-44ed-ae2b-2b3591b858a0",
+          "success": true,
+          "state": "completed",
+          "base_revision": 38,
+          "final_revision": 38,
+          "actual_layer_read_keys": [
+            "op:b5b738c0-a1bc-44ed-ae2b-2b3591b858a0:1"
+          ],
+          "response_has_both_names": true,
+          "effect_count": 0,
+          "scope": "One independent ordinary fresh-listing diagnostic prerequisite; root must account this attempted first turn separately from other process cases"
+        },
+        "prompt_send_started_monotonic": 42152.970417875,
+        "prompt_send_started_utc": "2026-10-16T02:41:14.239286+00:00",
+        "second_prompt_sent": true,
+        "continuation_window_projection": {
+          "run_id": "5637983d-99ae-4711-bbd3-8626985d731c",
+          "input_id": "C8684905-21C6-416C-B4C3-9D8168A43301",
+          "prefix_sha256": "59f50f8a1febb9cf32a799a13ba5b552795669c0dd1996354562a5703a66c8fb",
+          "prefix_bytes": 11090,
+          "prefix_complete": true,
+          "chunk_order_count_hash_verified": true,
+          "actual_sdk_tool_names": [
+            "discover_capabilities",
+            "inspect",
+            "switch_phase",
+            "ask_user",
+            "finish",
+            "layer_tree_list",
+            "layer_blend_list"
+          ],
+          "requested_layer_read_callable": true,
+          "history_payload_retained": false,
+          "scope": "Allowlisted live-prefix hash and tool names only; no full prefix/history/result delivery or precise GPU-phase claim"
+        },
+        "trigger": {
+          "run_id": "5637983d-99ae-4711-bbd3-8626985d731c",
+          "event_seq": 42,
+          "observed_run_state": "running",
+          "base_revision": 38,
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 7,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "C8684905-21C6-416C-B4C3-9D8168A43301",
+            "input_tokens": 2749,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2425,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "8E21179E-DAF8-4D92-A493-C4F2413539E5",
+            "reserved_output": 512,
+            "sampling_mode": "greedy",
+            "sampling_option_present": true,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          },
+          "database": "/private/tmp/m31-682-qa/checkpoint22/continued-stop-attempt01/cases/continued-actual-request-stop/output/Conversations/a6142ae3-1647-4c7a-b57b-bc70e3eec016.sqlite",
+          "observed_utc": "2026-10-16T02:41:14.830229+00:00",
+          "observed_monotonic": 42153.561378875
+        },
+        "stop_send_started_utc": "2026-10-16T02:41:14.830240+00:00",
+        "stop_send_started_monotonic": 42153.561380875,
+        "runner_pid": 93327,
+        "runner_alive_before_send": true,
+        "stop_send_finished_monotonic": 42153.561682625,
+        "stop_send_finished_utc": "2026-10-16T02:41:14.830544+00:00",
+        "done_observed_monotonic": 42153.774307625,
+        "done_observed_utc": "2026-10-16T02:41:15.043171+00:00",
+        "stop_request_to_done_seconds": 0.21292674999858718,
+        "stdout_eof": true,
+        "stdout_eof_utc": "2026-10-16T02:41:15.071962+00:00",
+        "wait_returned_exit_code": 0,
+        "child_exit_observed_monotonic": 42153.803144083,
+        "child_exit_observed_utc": "2026-10-16T02:41:15.072005+00:00",
+        "physical_child_exited": true,
+        "stop_request_to_child_exit_seconds": 0.24176320800324902
+      },
+      "stop_setup_wording_note": "Preflight says provider-default mode: tool_calling_mode remains provider_default, while actual request sampling_mode is greedy. Temperature is null and is not a measured numeric temperature."
+    }
+  ],
+  "minimum_actual_input_headroom_after_512_output_reserve": 548,
+  "actual_executor_request_count": 9,
+  "retirement_focused_and_build": {
+    "source_head": "47a0583489997f6186f87d22f05fdfd58ee4aefb",
+    "app_tree": "089c263541aeb753f3e8c02627fc1a3a27108073",
+    "engine_tree": "ba371742a111d6a960d63f7573578165de8cf62d",
+    "status": "passed",
+    "receipt_path": "/private/tmp/m31-682-cycle22-retirement-focused-attempt01/receipt.json",
+    "receipt_sha256": "8389f5026e0d017b6c8b44b912aee58691ad7356a1b7d8300007697a21a57bdb",
+    "test_count": 8,
+    "suite_count": 2,
+    "reported_test_seconds": 3.821,
+    "steps": [
+      {
+        "name": "project",
+        "command": [
+          "xcodegen",
+          "generate"
+        ],
+        "exit_code": 0,
+        "seconds": 0.05671170799905667,
+        "log": "/private/tmp/m31-682-cycle22-retirement-focused-attempt01/project.log",
+        "sha256": "3e89dd2d03810fc584d92c558641609ba9d8be479db4cc3870a3e39ab5593728"
+      },
+      {
+        "name": "focused",
+        "command": [
+          "xcodebuild",
+          "-project",
+          "BetterCartography.xcodeproj",
+          "-destination",
+          "platform=macOS",
+          "-configuration",
+          "Debug",
+          "-derivedDataPath",
+          "build",
+          "-disableAutomaticPackageResolution",
+          "-onlyUsePackageVersionsFromResolvedFile",
+          "CODE_SIGN_IDENTITY=-",
+          "CODE_SIGNING_REQUIRED=YES",
+          "-scheme",
+          "BetterCartography",
+          "-only-testing:CartoAgentTests/GuidedToolModeTests",
+          "-only-testing:CartoAgentTests/ActualModelInputAdmissionTests",
+          "test"
+        ],
+        "exit_code": 0,
+        "seconds": 16.285215834002884,
+        "log": "/private/tmp/m31-682-cycle22-retirement-focused-attempt01/focused.log",
+        "sha256": "9c9a7a56145263264125d92ef7c36eeac07291612b6ce2f74dfec5287cd65927"
+      },
+      {
+        "name": "runner-build",
+        "command": [
+          "xcodebuild",
+          "-project",
+          "BetterCartography.xcodeproj",
+          "-destination",
+          "platform=macOS",
+          "-configuration",
+          "Debug",
+          "-derivedDataPath",
+          "build",
+          "-disableAutomaticPackageResolution",
+          "-onlyUsePackageVersionsFromResolvedFile",
+          "CODE_SIGN_IDENTITY=-",
+          "CODE_SIGNING_REQUIRED=YES",
+          "-scheme",
+          "CartoAgentRunner",
+          "build"
+        ],
+        "exit_code": 0,
+        "seconds": 5.484577957999136,
+        "log": "/private/tmp/m31-682-cycle22-retirement-focused-attempt01/runner-build.log",
+        "sha256": "8e9c03fc2c7876ea5d81bbb90f08b2ad6855d96d6f8c33c52a727a86c95f370b"
+      }
+    ],
+    "runner": {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Products/Debug/carto-agent-runner",
+      "bytes": 228996496,
+      "sha256": "1f8143405432e2bd03c73e184e34cb1ee87d34eff4fe73e84b9810cd6097fdbf"
+    },
+    "source_unchanged_at_execution": true,
+    "paired_artifacts_before_after_equal": true,
+    "paired_artifacts": [
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/carto",
+        "sha256": "9407e12c9560172615e98da15807278e56873ebb3d7ba37e780e1f8b926c9697",
+        "bytes": 104308072
+      },
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/libcarto_ffi.dylib",
+        "sha256": "d16adc45bb240df0992d9b1ed4ce55b9be8228a8e234b7498b5e1ebeaf8c4c8c",
+        "bytes": 101613472
+      },
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a",
+        "sha256": "70cb5b9294d003c8e62264d8d4e4bfaebad7c07edcf93fab6c0015829220dd0b",
+        "bytes": 2776538720
+      },
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+        "sha256": "85298e5a458665247b315577fd6ad03895c06e6f1c0f3eb1c1073134bdc052a3",
+        "bytes": 872753
+      }
+    ],
+    "actual_model_generation_in_this_focused_run": false
+  },
+  "retirement_actual_model_rerun": false,
+  "non_model_failures": [
+    {
+      "kind": "focused attempt01 source guard refusal",
+      "artifact": "/private/tmp/m31-682-cycle22-focused-attempt01/preflight-refusal.json",
+      "artifact_sha256": "3dd509e9a40463dc2b40c9423f8ecdade4fc02b165c29930fa7361ba61a77a0d",
+      "record": {
+        "status": "source_preflight_refused",
+        "tests_started": false,
+        "reason": "The command supplied an incorrect full commit suffix; exact source guard refused before project generation, tests or runner build.",
+        "requested_head": "e05d0bbf06143f17eaf10abc3e8e668bcd82d15d",
+        "helper_sha256": "15afb86848667d904641ae1040be1d74e03d314c0fb85dbdd300e2d3bc354fc1"
+      },
+      "tests_started": false,
+      "actual_model_attempt": false
+    },
+    {
+      "kind": "initial Stop helper invocation missing required --source-head",
+      "exit_code": 2,
+      "evidence_basis": "Root observed argparse required-argument error in tool result; no standalone artifact/log retained.",
+      "standalone_artifact": null,
+      "output_directory_created": false,
+      "actual_model_attempt": false
+    }
+  ],
+  "provenance_policy": "Source object trees and retained candidate binary hashes were checked independently. Current branch HEAD and mutable build output may differ after explicit retirement; those later artifacts are not relabelled as the actual candidate runs.",
+  "prefix_publication_policy": "Only bounded scalar/hash/completeness/tool-name projections, never raw chunks, instruction bodies, schemas or full SDK transcripts.",
+  "metric_policy": "All SDK null values remain null. Terminal generation usage is not run-total usage; requested greedy mode is observed, numeric temperature is null, and tool-calling mode remains provider_default.",
+  "limitations": [
+    "Headless full capability scope is an explicit trusted host selection; it does not activate unrestricted native Chat or qualify all operation families.",
+    "Stop was triggered after observing persisted fitting actual executor request while the run remained running; provider admission can race inference start. No precise GPU, prefill, fast-forward or held-native-work phase was established.",
+    "Stop IPC-to-done/physical-exit timings are local observed samples, not native GUI Stop or hardware latency qualification.",
+    "Process exit zero and truthful refused outcomes do not turn the failed supported rename into task success.",
+    "Four ordinary diagnostics are not the frozen >=100-task, three-run, >=95%-each qualification.",
+    "No actual System-model run, native app run, full CI, actual16GB, visual/human/accessibility or full milestone acceptance is claimed for cycle22.",
+    "Full project JSON equality was independently checked for all three cases; logical DuckDB equivalence was not separately established.",
+    "Retirement tests and runner build passed without an actual-model rerun. No cycle21/native21 model result is relabelled as retirement evidence."
+  ]
+}
