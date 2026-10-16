@@ -78,6 +78,7 @@ import Testing
         #expect(model.trace.forwards == 1)
         #expect(fitting.measurement?.actualRequests.first?.preparedInputs.first(where: \.selected)?.tokens == count)
         fit.contextBudget.contextTokens -= 1
+        fit.options.maximumResponseTokens = 1
         let refusedModel = BudgetControlModel(tokenizer: tokenizer)
         let refused = await run(refusedModel, request: fit)
         await #expect(throws: ProviderError.self) { try await refused.result() }
@@ -90,6 +91,7 @@ import Testing
         _ = directory
         let engine = Engine()
         let beforeCRS = engine.crs()
+        #expect(beforeCRS != "EPSG:8857", "The fixture must execute a changing Command")
         let beforeRevision = engine.revision()
         let tool = BudgetEffectTool(engine: engine)
         let model = BudgetControlModel(tokenizer: tokenizer, script: [
@@ -101,7 +103,7 @@ import Testing
         await #expect(throws: ProviderError.self) { try await handle.result() }
         #expect(model.trace.forwards == 1)
         #expect(tool.calls.withLock { $0 } == 1)
-        #expect(engine.crs() == "EPSG:3857")
+        #expect(engine.crs() == "EPSG:8857")
         #expect(engine.revision() == beforeRevision + 1)
         let actual = try #require(handle.measurement?.actualRequests)
         #expect(actual.count == 2)
@@ -114,12 +116,12 @@ import Testing
         #expect(committed.first?.toolName == tool.name)
         let retained = try #require(handle.partialTranscript)
         let encoded = String(decoding: try JSONEncoder().encode(retained), as: UTF8.self)
-        #expect(encoded.contains("EPSG:3857"))
+        #expect(encoded.contains("EPSG:8857"))
         #expect(encoded.contains("fake-call-0-0"))
         _ = try engine.undo()
         #expect(engine.crs() == beforeCRS)
         _ = try engine.redo()
-        #expect(engine.crs() == "EPSG:3857")
+        #expect(engine.crs() == "EPSG:8857")
         #expect(tool.calls.withLock { $0 } == 1, "Overflow never retries the committed effect")
     }
 
@@ -146,6 +148,20 @@ import Testing
         }
     }
 
+    @Test func missingInstalledProcessorRefusesBeforeTheUnderlyingExecutor() async throws {
+        let (directory, tokenizer) = try await fixture()
+        _ = directory
+        let model = BudgetControlModel(tokenizer: tokenizer)
+        let handle = SessionRunner.generate(model: model, declared: ProviderCapabilities(model.capabilities),
+            request: GenerationRequest(prompt: Prompt("Read.")),
+            inputAccounting: .preparedMLXInput(ensureInstalled: {
+                throw ProviderError.generationFailed("request_budget.missing_processor")
+            }))
+        _ = await Fixtures.events(handle)
+        await #expect(throws: ProviderError.self) { try await handle.result() }
+        #expect(model.trace.forwards == 0 && model.trace.prepares == 0)
+    }
+
     @Test func pinnedSDKAlternateInputsFailClosedBeforeAnyForward() async throws {
         let (directory, tokenizer) = try await fixture()
         _ = directory
@@ -156,7 +172,8 @@ import Testing
         // outside prepare and floor phase-two output above the original cap.
         for reasoning in [false, true] {
             let model = BudgetControlModel(tokenizer: tokenizer, reasoning: reasoning)
-            let request = GenerationRequest(prompt: Prompt("Read."), tools: [tool], schema: reasoning ? nil : schema)
+            let request = GenerationRequest(prompt: Prompt("Read."), tools: [tool],
+                options: GenerationOptions(toolCallingMode: reasoning ? .required : .allowed), schema: reasoning ? nil : schema)
             let handle = await run(model, request: request)
             await #expect(throws: ProviderError.self) { try await handle.result() }
             #expect(model.trace.forwards == 0)
@@ -229,7 +246,7 @@ private struct BudgetEffectTool: FoundationModels.Tool {
     @Generable struct Arguments {}
     func call(arguments: Arguments) async throws -> String {
         calls.withLock { $0 += 1 }
-        _ = try engine.setCrs(crs: "EPSG:3857")
+        _ = try engine.setCrs(crs: "EPSG:8857")
         return try engine.projectJson() + "\n" + String(repeating: "fixture-result abc ", count: 512)
     }
 }
@@ -257,14 +274,33 @@ private struct BudgetControlModel: FoundationModels.LanguageModel {
         typealias Configuration = FakeExecutor.Configuration
         let fake: FakeExecutor
         init(configuration: Configuration) { fake = FakeExecutor(configuration: configuration) }
+        private static func text(_ segments: [Transcript.Segment]) -> String {
+            segments.compactMap { segment -> String? in
+                switch segment {
+                case .text(let value): value.content
+                case .structure(let value): value.content.jsonString
+                default: nil
+                }
+            }.joined(separator: "\n")
+        }
         func respond(to request: LanguageModelExecutorGenerationRequest, model: Model,
                      streamingInto channel: LanguageModelExecutorGenerationChannel) async throws {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
             // Preserve all actual protected instructions, typed schemas and tool
             // results in this fixture's real template. It is not Qwen's template.
-            let text = String(decoding: try encoder.encode(request.transcript), as: UTF8.self)
-            let messages: [[String: any Sendable]] = [["role": "user", "content": text]]
+            let messages: [[String: any Sendable]] = request.transcript.compactMap { entry in
+                switch entry {
+                case .instructions(let value): ["role": "system", "content": Self.text(value.segments)]
+                case .prompt(let value): ["role": "user", "content": Self.text(value.segments)]
+                case .response(let value): ["role": "assistant", "content": Self.text(value.segments)]
+                case .toolOutput(let value): ["role": "tool", "content": Self.text(value.segments)]
+                case .toolCalls(let calls): ["role": "assistant", "content": calls.map {
+                    $0.id + ":" + $0.toolName + ":" + $0.arguments.jsonString
+                }.joined(separator: "\n")]
+                default: nil
+                }
+            }
             model.trace.state.withLock { $0.prepares += 1 }
             _ = try await model.processor.prepare(input: UserInput(messages: messages))
             if !request.enabledToolDefinitions.isEmpty {
