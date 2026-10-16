@@ -29,6 +29,30 @@ public struct ManifestTool: Tool, Sendable {
         self.turn = turn
     }
 
+    private init(copying tool: Self, description: String) {
+        self.row = tool.row
+        self.name = tool.name
+        self.description = description
+        self.parameters = tool.parameters
+        self.bridged = tool.bridged
+        self.invoker = tool.invoker
+        self.turn = tool.turn
+    }
+
+    /// An immutable description for this outer generation, not admission or
+    /// permission. The monitor still resolves the actual inner row and arguments.
+    func presenting(_ presentation: GoalPlanPresentation) -> Self {
+        var prefix = ""
+        if presentation == .needsPlan {
+            if row.id == "capability.registry.run" {
+                prefix = "Runner prerequisite: inner effects require goal_plan admitted via switch_phase; inner reads do not. "
+            } else if row.kind != "inspect" {
+                prefix = "Runner prerequisite: admit goal_plan via switch_phase before this effect. "
+            }
+        }
+        return Self(copying: self, description: prefix + Self.description(of: row))
+    }
+
     /// The summary, then what kind of call it is and whether it can run now.
     static func description(of row: CapabilityRow) -> String {
         var text = row.summary

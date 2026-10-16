@@ -7,6 +7,49 @@ import Testing
 
 /// Provider-facing schema and literal round trips, not actual-model quality.
 struct GoalControlArgumentsTests {
+    @Test func actualSDKEffectDescriptionsAdvertiseTheExistingPlanPrerequisiteInAnImmutableWindow() async throws {
+        let engine = Engine()
+        let bridge = try ToolBridge(invoker: engine, runID: UUID())
+        let request = RoutingRequest(text: "layer_name_set layer_tree_list")
+        let initial = bridge.generationTools(phase: .documentData, request: request, presentation: .needsPlan)
+        let frozen = bridge.generationTools(phase: .documentData, request: request, presentation: .frozen(epoch: 0))
+        let edit = try #require(initial.first { $0.name == "layer_name_set" })
+        let read = try #require(initial.first { $0.name == "layer_tree_list" })
+        let admittedEdit = try #require(frozen.first { $0.name == edit.name })
+        #expect(edit.description.hasPrefix("Runner prerequisite: admit goal_plan via switch_phase before this effect."))
+        #expect(!read.description.contains("goal_plan"), "Actual inspections remain usable before plan admission")
+        #expect(!admittedEdit.description.contains("goal_plan"))
+        #expect(initial.map(\.name) == frozen.map(\.name) && initial.count == 7, "Presentation does not change the ranked domain window")
+        #expect(try SchemaBridgeTests.encoded(edit.parameters) == SchemaBridgeTests.encoded(admittedEdit.parameters))
+
+        let seen = Locked<[LanguageModelExecutorGenerationRequest]>([])
+        let provider = Fixtures.textProvider([FakeTurn(steps: [
+            .observeRequest { value in seen.withLock { $0.append(value) } }, .text("Presentation probe ended."),
+        ])])
+        _ = try await provider.generate(GenerationRequest(instructions: "Inspect the unchanged tool presentation",
+            prompt: FoundationModels.Prompt("Presentation probe"), tools: initial, profile: GenerationProfile())).result()
+        let actual = try #require(seen.withLock { $0.first })
+        #expect(actual.enabledToolDefinitions == initial.map { Transcript.ToolDefinition(tool: $0) },
+                "The actual SDK request retains the pre-admission snapshot after another presentation was constructed")
+        #expect(engine.revision() == 0 && !engine.canUndo())
+    }
+
+    @Test func registryWrapperDescriptionKeepsItsInnerReadEffectDistinction() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let wrapper = try #require(bridge.catalog.tool(named: "capability_registry_run"))
+        let initial = wrapper.presenting(.needsPlan)
+        #expect(initial.description.hasPrefix("Runner prerequisite: inner effects require goal_plan admitted via switch_phase; inner reads do not."))
+        #expect(wrapper.presenting(.frozen(epoch: 0)).description == wrapper.description)
+        #expect(initial.presenting(.needsPlan).description == initial.description, "Re-presentation cannot duplicate the prerequisite")
+        #expect(try SchemaBridgeTests.encoded(initial.parameters) == SchemaBridgeTests.encoded(wrapper.parameters))
+        #expect(EffectiveInvocation.resolve(operationID: wrapper.row.id,
+            arguments: .object(["id": .string("layer.tree.list"), "arguments": .object([:])]),
+            manifest: bridge.catalog.manifest)?.row.kind == "inspect")
+        #expect(EffectiveInvocation.resolve(operationID: wrapper.row.id,
+            arguments: .object(["id": .string("layer.name.set"), "arguments": .object([:])]),
+            manifest: bridge.catalog.manifest)?.row.kind == "action")
+    }
+
     @Test func frozenPresentationRetainsUnexpectedPlanPresenceThroughActualSDKDecoding() async throws {
         for supplied in [JSONValue.null, .object(["malformed": .bool(true)])] {
             let bridge = try ToolBridge(invoker: Engine(), runID: UUID())

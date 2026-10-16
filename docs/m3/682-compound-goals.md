@@ -1,18 +1,18 @@
 # #682 compound goals: execution evidence and retained qualification
 
 This branch remains an unqualified implementation draft and #682 stays open.
-[Checkpoint12](682-actual-read-checkpoint12.md) now passes3/3 fresh headless reads
-on the recorded default Qwen profile. A continued request still fails0/1 by
-reusing history without a current read; direct rename fails0/1 before any edit at
-3593 input tokens against3584 allowed. Earlier checkpoint09–11 failures remain
-0/3, unrescored. [Native12](682-native12.md) separately passes2/2 actual native
+[Checkpoints13–14](682-actual-checkpoints13-14.md) bring the recorded default-Qwen
+fresh headless reads to 5/5 across 12–14. Continued reads fail 0/3 and direct rename
+fails0/3: the latest rename grounded its ID in an actual read, but omitted the
+required plan and was refused before engine dispatch. Earlier checkpoint09–11
+failures remain 0/3, unrescored. [Native12](682-native12.md) separately passes2/2 actual native
 reads and1/1 Stop scenario, including save/close/reopen without replay. It does
 not qualify full native scope, physical Stop timing or16GiB hardware.
 
-The next unexecuted source candidate clarifies that current-map questions require
-a read for this user request, shortens redundant phase output and privately
-retains actual terminal SDK usage/timing as non-tool metadata. Budgets, routing,
-permissions, effect plans and verification are unchanged.
+The next unexecuted source candidate advertises the existing plan prerequisite on
+an effect tool's immutable pre-admission description. Budgets, routing, schemas,
+permissions, effect plans and verification are unchanged. Actual terminal SDK
+usage/timing is retained as non-tool metadata, without claiming run totals.
 
 [Checkpoint11](682-actual-read-checkpoint11.md) failed its actual ordinary read,
 making the retained checkpoint09–11 total **0/3 tasks achieved**. A real successful

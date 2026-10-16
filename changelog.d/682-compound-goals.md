@@ -19,3 +19,9 @@ Fresh reads now pass on the recorded Qwen profile, while continuation and rename
 failures remain open. Clarify current-request reads, trim redundant phase output,
 and retain raw terminal SDK usage/timing as private non-tool metadata; these next
 changes await execution with unchanged budgets and effect safeguards.
+
+Distinguish schema inspection from map reads and retain only the fixed typed SDK
+tool-call rejection reason. Fresh headless reads pass 5/5 across checkpoints 12–14;
+continued reads and rename each remain 0/3. Advertise the existing goal-plan
+prerequisite on effect tools before admission; this description-only follow-up
+awaits focused and actual-model execution.
