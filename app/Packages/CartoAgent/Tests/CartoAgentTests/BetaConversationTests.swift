@@ -106,6 +106,11 @@ struct BetaConversationTests {
     @Test func oneActualActionAndFalseDoneCannotVerifyOtherRequestedChanges() async throws {
         let claim = "The stroke is blue, width is 3 points and opacity is 70 percent."
         let fixture = try await AgentRunnerTests.harness([
+            // The goal starts with styling. Move to the actual opacity phase
+            // before the scripted one-part edit; the false all-parts claim must
+            // still never enter the verified effect summary.
+            .init(steps: [.toolCall(name: "switch_phase", argumentsJSON:
+                #"{"phase":"document_data","reason":"Set layer opacity to 70 percent"}"#)]),
             .init(steps: [.toolCall(name: "layer_opacity_set", argumentsJSON: #"{"layer_id":"layer","opacity":0.7}"#)]),
             AgentFinishSummaryTests.finish(claim),
         ], outcomes: ["layer.opacity.set": [.success(revision: 1, result: .bool(true), summary: "Opacity changed to 0.7")]])
