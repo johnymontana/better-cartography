@@ -71,7 +71,8 @@ discovery domains from phase names. Unsupported nested JSON fields retain their
 own JSON-text fallback without erasing typed surrounding scope/provenance fields.
 Actual document identity in run instructions is context, never authorization;
 trusted fresh-user-event and engine validation checks still govern constraints.
-SDK rejection diagnostics retain only a fixed reason and bounded tool identifier,
+SDK rejection diagnostics retain only a fixed reason and a bounded identifier
+matching that request's trusted tool declarations (otherwise unknown),
 never raw previews, argument values or private diagnostic details.
 
 Grade the final answer separately against actual receipts and saved state:

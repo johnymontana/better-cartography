@@ -61,7 +61,8 @@ struct ObservedInputContractTests {
     @Test func discoverySchemaSeparatesManifestDomainsFromPhaseNames() throws {
         let schema = try SchemaBridgeTests.encoded(DiscoverCapabilitiesTool.Arguments.generationSchema)
         let domains = Set(schema["properties"]?["domain"]?["enum"]?.arrayValue?.compactMap(\.stringValue) ?? [])
-        #expect(domains == Set(ToolPhase.allCases.flatMap(\.domains)))
+        let actualDomains = Set(try CapabilityManifest.load(from: Engine()).rows.map(\.domain))
+        #expect(domains == actualDomains)
         #expect(domains.contains("style") && domains.contains("label") && !domains.contains("style_labels"))
         #expect(schema["required"]?.arrayValue?.isEmpty == true)
     }
@@ -77,13 +78,21 @@ struct ObservedInputContractTests {
         #expect(problems.count == 1 && problems[0].path == "/steps/1/payload")
     }
 
-    @Test func rejectedSDKCallsRetainOnlyReasonAndBoundedIdentifier() {
-        for name in ["style_simple_get", "private path/secret", String(repeating: "x", count: 129)] {
+    @Test func rejectedSDKCallsRetainOnlyReasonAndTrustedDeclaredIdentifier() async {
+        for name in ["style_simple_get", "CustomerSecret123", "private path/secret", String(repeating: "x", count: 129)] {
             let rejected = RejectedToolCall(reason: .undeclaredTool, format: .json, toolName: name,
                 rawText: "private argument and model prose", detail: "private diagnostic detail")
-            let error = ProviderError(RejectedToolCallError(rejected))
             let expectedName = name == "style_simple_get" ? name : "unknown"
-            #expect(error == .generationFailed("toolCallRejected: undeclared_tool tool=\(expectedName)"))
+            let expected = ProviderError.generationFailed("toolCallRejected: undeclared_tool tool=\(expectedName)")
+            #expect(ProviderError(RejectedToolCallError(rejected))
+                == .generationFailed("toolCallRejected: undeclared_tool tool=unknown"))
+            let handle = GenerationHandle.start(declaredToolNames: ["style_simple_get"]) { _ in
+                throw RejectedToolCallError(rejected)
+            }
+            var failures: [ProviderError] = []
+            for await event in handle.events { if case .failed(let error) = event { failures.append(error) } }
+            #expect(failures == [expected])
+            await #expect(throws: expected) { try await handle.result() }
         }
     }
 }

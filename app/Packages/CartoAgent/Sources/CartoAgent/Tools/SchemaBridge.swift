@@ -111,6 +111,7 @@ public enum SchemaBridge {
         func fallBack(_ index: Int, reason: String) {
             let name = converted[index].name
             jsonText.insert(name)
+            fallbacks.removeAll { $0.argument == name }
             fallbacks.append((name, reason))
             converted[index] = (name, jsonTextProperty(name: name, schema: properties[name] ?? .object([:]),
                                                        isRequired: required.contains(name)), [:], [])

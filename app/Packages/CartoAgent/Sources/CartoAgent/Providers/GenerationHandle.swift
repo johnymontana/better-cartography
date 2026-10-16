@@ -56,9 +56,10 @@ public final class GenerationHandle: Sendable {
     }
 
     /// Start `body` in a task; it reports progress through `emit` and returns the result.
-    static func start(_ body: @escaping @Sendable (GenerationHandle) async throws -> GenerationResult) -> GenerationHandle {
+    static func start(declaredToolNames: Set<String> = [],
+                      _ body: @escaping @Sendable (GenerationHandle) async throws -> GenerationResult) -> GenerationHandle {
         let handle = GenerationHandle(id: ID())
-        let task = Task { try await handle.drive(body) }
+        let task = Task { try await handle.drive(body, declaredToolNames: declaredToolNames) }
         let cancelEarly = handle.state.withLock { state in
             state.task = task
             return state.cancelRequestedAt != nil
@@ -130,7 +131,8 @@ public final class GenerationHandle: Sendable {
         continuation.yield(event)
     }
 
-    private func drive(_ body: @Sendable (GenerationHandle) async throws -> GenerationResult) async throws -> GenerationResult {
+    private func drive(_ body: @Sendable (GenerationHandle) async throws -> GenerationResult,
+                       declaredToolNames: Set<String>) async throws -> GenerationResult {
         emit(.started(id, at: .now))
         do {
             let result = try await body(self)
@@ -139,7 +141,7 @@ public final class GenerationHandle: Sendable {
             return result
         } catch {
             if let latency = finishIfCanceled() { finish(.canceled(latency: latency), state: .cancelled); throw CancellationError() }
-            let failure = ProviderError(error)
+            let failure = ProviderError(error, declaredToolNames: declaredToolNames)
             finish(.failed(failure), state: .failed)
             throw failure
         }
@@ -170,10 +172,10 @@ public final class GenerationHandle: Sendable {
 
 extension ProviderError {
     /// Map a Foundation Models or loader error onto the provider vocabulary. The
-    /// messages name the error kind only, never prompt or response text: no error
-    /// value, associated value or description is interpolated, since a decoding or
-    /// loader error can carry generated JSON or file contents.
-    init(_ error: any Error) {
+    /// messages use fixed error kinds and trusted declared tool names, never prompt
+    /// or response text. Other associated values and descriptions can carry
+    /// generated JSON or file contents and are not interpolated.
+    init(_ error: any Error, declaredToolNames: Set<String> = []) {
         switch error {
         case let error as ProviderError:
             self = error
@@ -195,9 +197,10 @@ extension ProviderError {
         case let error as RejectedToolCallError:
             // The SDK's raw preview, detail, call ID and arguments can contain
             // private model/user data. Retain only its fixed reason and a bounded
-            // identifier; rejection never means the tool ran or was authorized.
+            // identifier from this request's trusted declarations. A syntactically
+            // valid model-provided name can itself be private data.
             let name = error.rejection.toolName.flatMap { value -> String? in
-                guard !value.isEmpty, value.utf8.count <= 128,
+                guard declaredToolNames.contains(value), !value.isEmpty, value.utf8.count <= 128,
                       value.unicodeScalars.allSatisfy({ scalar in
                           ("a"..."z").contains(scalar) || ("A"..."Z").contains(scalar)
                               || ("0"..."9").contains(scalar) || scalar == "_" || scalar == "."
@@ -278,7 +281,7 @@ extension LanguageModelCapabilities.Capability {
 enum SessionRunner {
     static func generate(model: some LanguageModel, declared: ProviderCapabilities,
                          request: GenerationRequest) -> GenerationHandle {
-        GenerationHandle.start { handle in
+        GenerationHandle.start(declaredToolNames: Set(request.tools.map(\.name))) { handle in
             try preflight(declared: declared, request: request)
             let session: LanguageModelSession
             let observedOutputs = Locked<[(call: Transcript.ToolCall, output: Transcript.ToolOutput)]>([])
