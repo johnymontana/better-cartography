@@ -573,7 +573,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 2,
         domain: Domain::Data,
         kind: Kind::Inspect,
-        summary: "Run one guarded SELECT against a standalone DuckDB database and return a bounded whole-row prefix with explicit truncation metadata. At most 1000 rows, 256 KiB encoded rows, 32 KiB/row, 8 KiB/scalar or key, 16K cells, 64 columns and depth 16; narrow the query or paginate explicitly for more. A truncated reply is not the complete result.",
+        summary: "Run one guarded SELECT against a standalone DuckDB database and return a bounded whole-row prefix with explicit truncation metadata. At most 1000 rows, 256 KiB encoded rows, 32 KiB/row, 8 KiB/scalar or key, 16K cells, 64 columns and depth 16; narrow the query or paginate explicitly for more. A truncated reply is not the complete result. Native/headless prepared calls execute a dedicated read-only connection outside the document mutex; host Stop signals the originating run's read token independently. Completion waits for the native query and interrupt watcher to settle; reply bounds do not bound query execution memory.",
         arguments: &[
             arg("database", ValueType::Path, Unit::None, "The DuckDB file."),
             arg(
@@ -595,6 +595,10 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &[
             "data_database_import_and_query_match_carto_import_and_sql",
             "external_query_invoke_returns_the_bounded_v2_envelope_without_a_project_edit",
+            "external_query_actual_ffi_stop_interrupts_aggregate_and_fetch_without_document_lock",
+            "external_query_controlled_authority_refuses_before_acquisition",
+            "external_query_settled_result_survives_later_stop_but_not_stale_or_replaced_context",
+            "external_query_actual_ffi_bounds_numeric_fidelity_errors_and_read_only_file",
             "external_query_invoke_omits_numbers_the_swift_carrier_would_change",
             "standalone_queries_distinguish_input_refusals_from_runtime_failures",
             "path_arguments_refuse_remote_locations",

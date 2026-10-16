@@ -19,7 +19,8 @@ serde_json = { workspace = true }
 base64 = "0.22"
 
 [dev-dependencies]
-carto-testkit = { workspace = true }
+carto-session = { workspace = true, features = ["test-support"] }
+carto-testkit = { workspace = true, features = ["sql-probe"] }
 # Writes the test rasters (`carto_data::raster::test_rasters`).
 carto-data = { workspace = true }
 # Offscreen Metal targets for the canvas test.

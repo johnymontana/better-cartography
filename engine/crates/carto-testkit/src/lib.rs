@@ -76,6 +76,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub mod golden;
+#[cfg(feature = "sql-probe")]
+pub mod sql_probe;
 pub mod svg;
 pub mod terrain;
 pub mod tiles;

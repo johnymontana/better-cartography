@@ -381,6 +381,13 @@ impl AgentRunControl {
     pub(crate) fn commit(&self) -> CommitControl {
         self.state.commit.clone()
     }
+    /// A settled native read has an actual result. Publish only that bounded
+    /// receipt claim, so a later Stop preserves it through synchronous dispatch.
+    pub(crate) fn accept_read_completion(&self) -> Result<(), SessionError> {
+        let mut permit = self.state.commit.admit()?;
+        permit.published();
+        Ok(())
+    }
     pub(crate) fn approval_owner(&self) -> AgentApprovalOwner {
         AgentApprovalOwner(Arc::downgrade(&self.state))
     }

@@ -28,6 +28,8 @@ jsonschema = { workspace = true }
 uuid = { workspace = true }
 
 [features]
+# Per-session native read instrumentation for cross-crate correctness tests only.
+test-support = []
 # `Session::render_png_gpu` (`carto render --gpu`): draw through the Metal
 # backend into an offscreen texture. The app draws into its own MTKView and
 # leaves it off.

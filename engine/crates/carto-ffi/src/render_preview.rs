@@ -14,6 +14,10 @@ impl Engine {
     ) -> Result<InvokeTransport, EngineError> {
         let preview = match prepared {
             PreparedInvocation::Complete(outcome) => return Ok(outcome),
+            PreparedInvocation::DatabaseQuery(query) => {
+                let completed = query.run();
+                return self.with(|session| Ok(session.finish_database_query(completed)));
+            }
             PreparedInvocation::Preview(preview) => preview,
             PreparedInvocation::Extent(invocation) => {
                 let prepared = match invocation.prepare() {

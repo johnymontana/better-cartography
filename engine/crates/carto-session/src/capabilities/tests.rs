@@ -41,6 +41,14 @@ const EXCLUDED: &[(&str, &str)] = &[
         "#506 exact-source finish of off-lock extent inspection; no model authority",
     ),
     (
+        "Session.finish_database_query",
+        "#728 exact-origin finish of off-lock ordinary SQL inspection; no model authority",
+    ),
+    (
+        "Session.set_database_query_test_configuration",
+        "#728 test-support-only per-Session native execution fixture; absent from production and model authority",
+    ),
+    (
         "Session.validate_local_terrain_input",
         "#611 shared transitive source authorization preflight; source reads belong to their operation rows",
     ),

@@ -700,3 +700,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "external_query_tests.rs"]
+mod external_query_tests;

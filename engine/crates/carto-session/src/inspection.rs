@@ -10,6 +10,7 @@ use crate::{AgentRunControl, InvokeRequest, InvokeTransport, Outcome, Session, S
 
 pub enum PreparedInvocation {
     Complete(InvokeTransport),
+    DatabaseQuery(Box<crate::DatabaseQueryInvocation>),
     Preview(Box<PreviewInvocation>),
     Output(Box<crate::OutputInvocation>),
     Extent(Box<crate::ExtentInvocation>),
@@ -131,6 +132,18 @@ impl Session {
             return match crate::capabilities::prepare_registry_target(&mut arguments) {
                 Ok(inner) => self.prepare_invocation_in(inner, registry),
                 Err(outcome) => PreparedInvocation::Complete(outcome.into()),
+            };
+        }
+        if row.id == "data.database.query" {
+            return match crate::database_read::prepare(self, &mut arguments) {
+                Ok(query) => PreparedInvocation::DatabaseQuery(Box::new(query)),
+                Err(error) => PreparedInvocation::Complete(
+                    match arguments.take_decode_problem() {
+                        Some(problem) => Outcome::validation(vec![problem]),
+                        None => outcome_of_error(row, &request.arguments, error),
+                    }
+                    .into(),
+                ),
             };
         }
         if matches!(row.id, "export.extent.check" | "export.extent_remote.check") {

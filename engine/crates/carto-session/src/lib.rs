@@ -41,7 +41,12 @@ mod constraint_edits;
 use constraint_edits::EditIntent;
 mod data_commands;
 mod database_files;
+mod database_read;
 pub use database_files::{default_table_name, import_into_database, query_database};
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub use database_read::QueryTestConfiguration;
+pub use database_read::{CompletedDatabaseQuery, DatabaseQueryInvocation};
 pub mod derived_terrain;
 pub mod map_export;
 mod pmtiles;
@@ -1598,6 +1603,8 @@ pub struct Session {
     #[cfg(test)]
     terrain_inspection_test_url_resolver:
         Option<std::sync::Arc<carto_data::terrain::TerrainUrlResolver>>,
+    #[cfg(any(test, feature = "test-support"))]
+    database_query_test_configuration: Option<database_read::QueryTestConfiguration>,
 }
 
 impl Session {
@@ -1649,6 +1656,8 @@ impl Session {
             terrain_inspection_test_control: None,
             #[cfg(test)]
             terrain_inspection_test_url_resolver: None,
+            #[cfg(any(test, feature = "test-support"))]
+            database_query_test_configuration: None,
         }
     }
 

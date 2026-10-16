@@ -721,6 +721,7 @@ dependencies = [
 name = "carto-testkit"
 version = "0.1.0"
 dependencies = [
+ "duckdb",
  "png",
  "tempfile",
 ]
@@ -1086,6 +1087,7 @@ dependencies = [
  "fallible-streaming-iterator",
  "hashlink",
  "libduckdb-sys",
+ "num",
  "num-integer",
  "strum 0.27.2",
 ]
