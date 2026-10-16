@@ -344,6 +344,7 @@ private extension CartoAgent.JSONValue {
         case .null: Optional<String>.none
         case .bool(let value): value
         case .integer(let value): value
+        case .unsignedInteger(let value): value
         case .number(let value): value
         case .string(let value): value
         case .array(let value): value.map(\.fixtureSendable)
