@@ -50,12 +50,14 @@ expected:
       pointer: ""
       expect: {count: {count: 1}}
     - assert: verified_tool
+      require_delivery: true
       operation_id: style.simple.get
       turn_index: 2
       arguments_subset: {layer_id: "$layer:Countries"}
       pointer: ""
       expect: {equals: {value: {fill: "#ffffff", stroke: "#0000ff", width: 5}}}
     - assert: verified_tool
+      require_delivery: true
       operation_id: layer.tree.list
       turn_index: 2
       pointer: /0/opacity

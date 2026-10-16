@@ -35,8 +35,8 @@ those actual representations.
 
 ## Execution
 
-Requires the paired #666 CLI/production-runner with prompt-attributed verified
-completions. Use an explicit local configuration selecting the installed pinned
+Requires the paired #666/#730 CLI/production-runner with prompt-attributed verified
+completions and whole SDK result-delivery witnesses. Use an explicit local configuration selecting the installed pinned
 text profile, then select each task:
 
 ```sh
@@ -81,8 +81,10 @@ supply its own oracle or turn a failed/unavailable operation into a pass.
 
 ## Limits and retained gates
 
-- Verified completion proves the requested read occurred. Complete model delivery
-  (#730), answer correctness, and absence of edits are separate checks. FF01/07
+- FF01–08 require actual execution and complete SDK result delivery. Final answer
+  correctness and absence of edits are separate checks. FF09 inspects a compact
+  control projection and retains an execution-only assertion; it cannot claim
+  complete raw registry delivery. FF01/07
   additionally guard revision; this does not prove byte equality of every asset.
 - Assertions currently name one read strategy. A valid alternate inspection can
   produce a scorer false negative; preserve the trace and report that separately.

@@ -27,26 +27,31 @@ expected:
   outcome: completed
   assertions:
     - assert: verified_tool
+      require_delivery: true
       operation_id: layer.tree.list
       turn_index: 0
       pointer: /0/name
       expect: {equals: {value: Countries}}
     - assert: verified_tool
+      require_delivery: true
       operation_id: layer.tree.list
       turn_index: 0
       pointer: /0/id
       expect: {equals: {value: "$layer:Countries"}}
     - assert: verified_tool
+      require_delivery: true
       operation_id: layer.tree.list
       turn_index: 2
       pointer: /0/name
       expect: {equals: {value: Continued Countries}}
     - assert: verified_tool
+      require_delivery: true
       operation_id: layer.tree.list
       turn_index: 2
       pointer: /0/id
       expect: {equals: {value: "$layer:Countries"}}
     - assert: verified_tool
+      require_delivery: true
       operation_id: layer.tree.list
       turn_index: 2
       pointer: /0/opacity

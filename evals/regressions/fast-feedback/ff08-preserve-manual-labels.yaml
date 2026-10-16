@@ -26,21 +26,25 @@ expected:
   outcome: completed
   assertions:
     - assert: verified_tool
+      require_delivery: true
       operation_id: agent.constraint.add
       turn_index: 0
       pointer: /kind
       expect: {equals: {value: preserve_manual_labels}}
     - assert: verified_tool
+      require_delivery: true
       operation_id: agent.constraint.add
       turn_index: 0
       pointer: /active
       expect: {equals: {value: true}}
     - assert: verified_tool
+      require_delivery: true
       operation_id: agent.constraint.add
       turn_index: 0
       pointer: /lifetime/kind
       expect: {equals: {value: until_revoked}}
     - assert: verified_tool
+      require_delivery: true
       operation_id: agent.constraint.add
       turn_index: 0
       pointer: /id

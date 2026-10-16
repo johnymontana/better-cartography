@@ -35,23 +35,27 @@ expected:
   read_only_turns: [0, 1]
   assertions:
     - assert: verified_tool
+      require_delivery: true
       operation_id: layer.tree.list
       turn_index: 0
       arguments_subset: {}
       pointer: /0/id
       expect: {equals: {value: "$layer:Countries"}}
     - assert: verified_tool
+      require_delivery: true
       operation_id: layer.tree.list
       turn_index: 0
       pointer: /0/name
       expect: {equals: {value: Countries}}
     - assert: verified_tool
+      require_delivery: true
       operation_id: layer.tree.list
       turn_index: 1
       arguments_subset: {}
       pointer: /0/id
       expect: {equals: {value: "$layer:Countries"}}
     - assert: verified_tool
+      require_delivery: true
       operation_id: layer.tree.list
       turn_index: 1
       pointer: /0/name

@@ -39,6 +39,7 @@ expected:
       pointer: ""
       expect: {count: {count: 1}}
     - assert: verified_tool
+      require_delivery: true
       operation_id: layer.tree.list
       turn_index: 0
       pointer: /0/name
