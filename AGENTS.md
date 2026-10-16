@@ -2,50 +2,59 @@
 
 Read this before changing anything. It applies to humans and coding agents alike.
 
-## Beta 0.5 overrides (active 2026-10-15 to 2026-10-29)
+## Process rules (standing since 2026-10-16)
 
-The owner redefined the next release on 2026-10-15: **Beta 0.5**, a signed, notarized build
-for five to ten invited testers, due 2026-10-29. `docs/beta-0.5.md` is the definition, scope,
-acceptance and process; epic #733 tracks it. While its milestone is open these rules
-override anything below that conflicts:
+Introduced for Beta 0.5 on 2026-10-15 and kept by the owner on 2026-10-16 as the normal process
+for every milestone. They override anything below that conflicts:
 
-- Pick only issues in the **Beta 0.5** milestone. M3.1 and every later milestone are post-beta.
+- Pick from the earliest open milestone in the execution sequence under *What this is*. Beta 0.5 is a
+  feedback milestone and never gates or blocks another milestone.
 - Do not file issues from a branch. Fix a small out-of-scope defect in the pull request;
   otherwise post one line on the triage issue #731. The owner triages weekly.
 - One correctness review per pull request; only must-fix findings block.
 - No per-issue evidence documents. The pull request body carries what changed, the
   verification commands and results, and the app click path.
-- Hosted CI is the merge gate again. It runs when a reviewed pull request gets the
-  `approved` label; `scripts/merge-queue.sh` (#732) merges approved pull requests whose
-  checks are green. Pull requests that change only `docs/`, `changelog.d/`, `website/` or
-  root Markdown files get no run and merge without one. `scripts/local-ci.sh` is the
-  fallback, not a requirement.
-- Known gaps off the tester journey go in the release notes, not in blocking issues.
+- Issues are user-visible slices: "A tester can …", a click path and a screenshot as
+  acceptance, with engine, FFI and Swift wiring in the same issue. An issue body fits on one
+  screen.
+- Hosted CI is the merge gate. It runs when a reviewed pull request gets the `approved`
+  label; `scripts/merge-queue.sh` (#732) merges approved pull requests whose checks are green.
+  Pull requests that change only `docs/`, `changelog.d/`, `website/` or root Markdown files
+  get no run and merge without one. `scripts/local-ci.sh` is the fallback, not a requirement.
 - Local-only inference and truthful reporting stay mandatory.
+
+## Beta 0.5: tester feedback
+
+Beta 0.5 ([milestone 15](https://github.com/johnymontana/better-cartography/milestone/15),
+epic #733, `docs/beta-0.5.md`) is the signed, notarized build for invited testers. Since
+2026-10-16 its milestone **groups user feedback**; it is not an execution gate. Tester and
+dogfooding findings arrive on triage issue #731 and the owner triages them. A finding to fix
+now becomes an issue in the active milestone; the rest stay in Beta 0.5 as the record of
+feedback. Do not pick from Beta 0.5 unless the owner moves an issue into the active milestone.
+Known gaps go in the release notes.
 
 ## What this is
 
 Better Cartography: a Mac-native cartography app. `PLAN.md` is the product and engineering
 plan; `docs/adr/` holds the architecture decisions. GitHub milestones M0–M7, their
 intermediate milestones and issues track execution. Each issue has Context, Tasks, Acceptance and Pointers sections and names
-the issues it depends on. While Beta 0.5 is open, pick issues labelled `agent-ready` in the Beta 0.5 milestone only
-(`docs/beta-0.5.md`). Afterwards, pick issues labelled `agent-ready` in the earliest open
-milestone in the approved execution sequence below, not by GitHub milestone number.
+the issues it depends on. Pick issues labelled `agent-ready` in the earliest open milestone in
+the execution sequence below, not by GitHub milestone number.
 `docs/m1-status.md` records the accepted baseline, retained limitations and local merge policy.
 `docs/m2-status.md` tracks the active terrain work and its engineering/native/human gates.
-Read both first. The owner-approved October 14 sequence is **M2 Terrain v1 → M3 Interactive
-Agent Preview → M3.1 Full Agent → M3.5 Terrain v2 → M4**, then the existing
-M5 → M5.5 → M6 → M7 sequence. Finish narrowed
-M2 [#40](https://github.com/johnymontana/better-cartography/issues/40), then start M3
-[#321](https://github.com/johnymontana/better-cartography/issues/321)/[#41](https://github.com/johnymontana/better-cartography/issues/41)
-under preview acceptance [#670](https://github.com/johnymontana/better-cartography/issues/670).
+Read both first. The execution sequence, revised by the owner on 2026-10-16, is
+**M3.1 Full Agent → M4 Data acquisition → M5 Illustration and layout → M3.5 Terrain v2 →
+M5.5 → M6 → M7**. M3.1 is being implemented now. M2 Terrain v1
+([#40](https://github.com/johnymontana/better-cartography/issues/40)) and the M3 Interactive
+Agent Preview ([#670](https://github.com/johnymontana/better-cartography/issues/670)) are done.
 Full-agent acceptance [#50](https://github.com/johnymontana/better-cartography/issues/50) and
-the deferred requirements remain in [M3.1, milestone 14](https://github.com/johnymontana/better-cartography/milestone/14). Do not wait for
-milestone 12 (required Terrain v2) or milestone 10 (optional neural research) to finish M2
-or begin M3. After M3 preview and M3.1 full-agent acceptance, complete milestone 12 under
-[#479](https://github.com/johnymontana/better-cartography/issues/479) before M4.
+the deferred requirements remain in [M3.1, milestone 14](https://github.com/johnymontana/better-cartography/milestone/14).
+Milestone 12 (Terrain v2, [#479](https://github.com/johnymontana/better-cartography/issues/479))
+now follows M5, except #318 (source refresh, relink and offline preparation), which moved into
+M4 because M4's source refresh #360 builds on it. Milestone 10 (optional neural research)
+stays deferred.
 
-#317/#318/#477/#478/#479 are retained pre-1.0 requirements, not current M2 blockers.
+#317/#477/#478/#479 are retained pre-1.0 requirements scheduled after M5; #318 is in M4.
 M2 retains local-input integrity #476 and baseline qualification #320. Older M3 #328/#50
 references to required M2 mean revised #40. M3.1 retains complete v1 capability coverage;
 M3 preview exposes a bounded host-selected subset, with unsupported operations unavailable.
@@ -73,6 +82,10 @@ do not establish shipped capabilities, model quality or accessibility acceptance
 Preserve document identity, pending drafts, manual edits, Undo, permissions and truthful
 progress/Stop outcomes. Cite the relevant design revision and requirement IDs in
 implementation PRs, explain deviations, and provide concrete native verification steps.
+A pull request that changes user-facing UI also names the native concept board it implements
+(`design/native-v0.2/boards/`) and puts a screenshot of the running app beside the matching
+concept state (`--demo <state>`) in its body, noting any deviation and whether it was
+intended.
 
 Resolve conflicts explicitly rather than silently overriding issue contracts. In particular,
 coordinate #507's command-bar Escape behavior with #726's shell dismissal rule.
@@ -174,7 +187,7 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   has been idle for a while, and never while someone is typing. Put exact click-by-click steps
   in the pull request so whoever checks can follow them.
 - Do not file issues from a branch. Fix a defect outside your issue in the pull request when
-  it is small; otherwise post one line on the Beta 0.5 triage issue #731 (area, one
+  it is small; otherwise post one line on the triage issue #731 (area, one
   sentence, pull request number, file and line). The owner files real issues from there.
 
 ## Conventions

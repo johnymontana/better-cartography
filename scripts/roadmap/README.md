@@ -1,3 +1,7 @@
+> **October 16:** Beta 0.5 is a feedback milestone and no longer the active one. The script's
+> default `milestone` is now `M3.1 - Full Agent`; pass the next milestone in the sequence
+> (M3.1 → M4 → M5 → M3.5 → M5.5) when M3.1 closes. Process rules are in AGENTS.md.
+
 > **October 15:** Beta 0.5 (`docs/beta-0.5.md`) is the active milestone. The script now takes
 > `milestone` (default `Beta 0.5 - Controlled tester build`), `triage` (the triage issue number,
 > default #731) and `reviewers: 'both'` to restore the second reviewer; by default it

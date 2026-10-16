@@ -14,8 +14,8 @@ const REPO = args.repo
 const TODAY = args.today
 const ISSUES = args.issues // [{number, hints}]
 const ROUND = args.round
-const MILESTONE = args.milestone || 'Beta 0.5 - Controlled tester build' // docs/beta-0.5.md rule 1
-const TRIAGE = args.triage || '731' // the triage issue; docs/beta-0.5.md rule 2
+const MILESTONE = args.milestone || 'M3.1 - Full Agent' // earliest open milestone in AGENTS.md's sequence (M3.1 → M4 → M5 → M3.5 → M5.5)
+const TRIAGE = args.triage || '731' // the triage issue; AGENTS.md process rules
 
 const PICK_SCHEMA = {
   type: 'object',
@@ -78,8 +78,8 @@ const ENV = `
 - CLI smoke for engine changes, from engine/ (unique NAME): 'cargo run -p carto-cli -- new /tmp/NAME.bcarto --name Demo --crs EPSG:8857', 'add' ../testdata/natural-earth/ne_110m_admin_0_countries.geojson, 'render /tmp/NAME.bcarto --out /tmp/NAME.png', 'export /tmp/NAME.bcarto -o /tmp/NAME.svg'. Look at the PNG with the Read tool.
 - Do not run scripts/local-ci.sh, never merge a PR, never push to main. The orchestrator runs local CI serially and merges.
 - Git conventions: imperative subject, body explains why, 'Closes #N' for the issue; end every commit message with the Co-Authored-By trailer your attribution rule specifies. PR bodies end with '🤖 Generated with [Claude Code](https://claude.com/claude-code)'.
-- Shared files: never edit CHANGELOG.md or docs/m3-status.md on your branch (every branch would conflict with every other and CI trains could not merge). Put your changelog entry in a new file changelog.d/<issue>-<slug>.md (one or two lines, ending with the issue reference). Do not write a per-issue evidence document: the PR body carries what shipped, the exact verification commands and results, the native check steps and the deferred items (docs/beta-0.5.md rule 4). If an existing file your issue must change is also changed by another in-flight issue (the risks section names them), keep your edits append-only and in your own module files where possible.
-- Keep GitHub truthful: when you start, add the label in-progress ('gh issue edit N --repo ${REPO} --add-label in-progress') and comment on the issue with the branch name and what you are about to do; when you open the PR, tick completed '- [ ]' tasks in the issue body and comment with PR link, verification and deferred items. If you discover a bug or gap outside your issue, fix it in your PR when that takes under half an hour; otherwise post one comment on the triage issue #${TRIAGE} ('<area> — <one sentence> — PR #N — <file:line>'). Never file a new issue; leave new_issues empty (docs/beta-0.5.md rule 2).
+- Shared files: never edit CHANGELOG.md or docs/m3-status.md on your branch (every branch would conflict with every other and CI trains could not merge). Put your changelog entry in a new file changelog.d/<issue>-<slug>.md (one or two lines, ending with the issue reference). Do not write a per-issue evidence document: the PR body carries what shipped, the exact verification commands and results, the native check steps and the deferred items (AGENTS.md process rules). If an existing file your issue must change is also changed by another in-flight issue (the risks section names them), keep your edits append-only and in your own module files where possible.
+- Keep GitHub truthful: when you start, add the label in-progress ('gh issue edit N --repo ${REPO} --add-label in-progress') and comment on the issue with the branch name and what you are about to do; when you open the PR, tick completed '- [ ]' tasks in the issue body and comment with PR link, verification and deferred items. If you discover a bug or gap outside your issue, fix it in your PR when that takes under half an hour; otherwise post one comment on the triage issue #${TRIAGE} ('<area> — <one sentence> — PR #N — <file:line>'). Never file a new issue; leave new_issues empty (AGENTS.md process rules).
 - When completely done (after pushing), free disk in YOUR worktree only, from its root: case "$PWD" in *"/.claude/worktrees/"*) rm -rf engine/target app/build app/Packages/CartoEngine/CartoEngineFFI.xcframework app/Packages/CartoEngine/Generated app/Packages/CartoEngine/Sources/CartoEngine/*.swift app/BetterCartography.xcodeproj ;; esac
   If that is refused, say so in your result.
 `
@@ -144,7 +144,9 @@ How to look: 'gh pr view ${impl.pr} --repo ${REPO}' and 'gh pr diff ${impl.pr} -
 Shared contracts the PR must follow:
 ${contracts}
 
-Severity: 'must_fix' = a bug, a convention AGENTS.md forbids, a contract deviation, a missing acceptance item the agent could have done, or a test that does not test; 'should_fix' = worth doing now but not blocking; 'nit' = style. Needing a rebase is not a must_fix. Be specific: file, function, what is wrong, what would fix it. Do not pad. Verdict 'approve' when there is no must_fix finding. If you find a real defect outside the PR's scope, post one comment on the triage issue #${TRIAGE} ('<area> — <one sentence> — PR #N — <file:line>') and mention it in 'acceptance'. Never file an issue (docs/beta-0.5.md rule 2).
+Severity: 'must_fix' = a bug, a convention AGENTS.md forbids, a contract deviation, a missing acceptance item the agent could have done, or a test that does not test; 'should_fix' = worth doing now but not blocking; 'nit' = style. Needing a rebase is not a must_fix. Be specific: file, function, what is wrong, what would fix it. Do not pad. Verdict 'approve' when there is no must_fix finding. If you find a real defect outside the PR's scope, post one comment on the triage issue #${TRIAGE} ('<area> — <one sentence> — PR #N — <file:line>') and mention it in 'acceptance'. Never file an issue (AGENTS.md process rules).
+
+User-facing UI: if the PR changes what a user sees in the app, it must name the native concept board it implements (design/native-v0.2/boards/) and include an app screenshot beside the matching concept --demo state, with deviations explained (AGENTS.md, Product design and UX references). A missing board citation or screenshot is a must_fix unless the PR body says why it cannot be captured headlessly and gives the click path instead.
 
 Return: verdict; findings; acceptance (one line per Task and Acceptance bullet: met / not met / cannot verify headlessly, with evidence).`
 }

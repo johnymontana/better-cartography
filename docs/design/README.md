@@ -13,7 +13,7 @@ Read [experience principles](experience-principles.md), [shell](application-shel
 On 2026-10-16 the owner adopted the runnable SwiftUI concept in [design/native-v0.2](../../design/native-v0.2/README.md) as the basis for the product design. It supersedes the v0.1 HTML fixtures as the visual and interaction reference for the shell, assistant surfaces, catalog, geoprocessing and vector editing. The v0.1 specifications below keep their requirement IDs as behavioural contracts.
 
 - **Boards:** ten annotated boards in [design/native-v0.2/boards](../../design/native-v0.2/boards/), each callout citing requirement IDs.
-- **Adoption:** [native adoption plan](reviews/698-native-adoption-plan.md). Documentation now; app work after Beta 0.5, in milestone order: M3.1 shell and assistant → M3.5 geoprocessing (terrain) → M4 catalog → M5 vector and page → M5.5 analysis.
+- **Adoption:** [native adoption plan](reviews/698-native-adoption-plan.md). In milestone order: M3.1 shell and assistant → M4 catalog → M5 vector and page → M3.5 geoprocessing (terrain) → M5.5 analysis (sequence revised 2026-10-16).
 - **Baseline:** [v0.3 consolidated baseline](baseline.md), decisions DB-13 to DB-19.
 
 The concept is a design artifact with fictional data, not production code or evidence of shipped capability.
