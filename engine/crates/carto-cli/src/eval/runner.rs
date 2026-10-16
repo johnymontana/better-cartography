@@ -142,11 +142,15 @@ fn run_in_directory(
     let recipe = super::load_recipe(root, &task.fixture).context("the validated fixture recipe")?;
     let package = output.join("fixture.bcarto");
     let fixture = generate_fixture(&recipe, root, &package)?;
+    private_json(
+        &output.join("fixture-receipt.json"),
+        &serde_json::to_value(&fixture)?,
+    )?;
     if fixture.project_sha256 != recipe.project_sha256 {
         bail!("generated fixture differs from its frozen project checksum");
     }
-    let task =
-        resolve_task(task, &recipe, &package).map_err(|r| super::report_error("task", &r))?;
+    let task = resolve_task(task, &recipe, &package, &fixture)
+        .map_err(|r| super::report_error("task", &r))?;
     // Preserve the exact user script/assertions actually sent, including resolved
     // fixture IDs. A later edit of the source YAML must not rewrite run evidence.
     private_json(

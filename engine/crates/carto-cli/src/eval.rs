@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use carto_core::eval::{EvalTask, FixtureRecipe};
 use carto_session::eval::{
-    EvalProblem, ValidationReport, generate_fixture, parse_fixture_recipe, parse_task,
-    resolve_task, task_references, validate_fixture_recipe, validate_task,
+    EvalProblem, FixtureReceipt, ValidationReport, generate_fixture, parse_fixture_recipe,
+    parse_task, resolve_task, task_references, validate_fixture_recipe, validate_task,
     validate_task_references,
 };
 use clap::Subcommand;
@@ -249,13 +249,13 @@ fn shown(path: &Path, root: &Path) -> String {
 }
 
 /// `carto eval check` of one task file: how many references it has and the
-/// resolved task, or its problems. `packages` holds each recipe's package,
+/// resolved task, or its problems. `packages` holds each recipe's actual receipt,
 /// generated once per run.
 fn check_file(
     path: &Path,
     root: &Path,
     scratch: &Path,
-    packages: &mut BTreeMap<String, Result<PathBuf, String>>,
+    packages: &mut BTreeMap<String, Result<FixtureReceipt, String>>,
 ) -> Result<(usize, EvalTask), ValidationReport> {
     let doc = read_yaml(path)?;
     let task = parse_task(&doc)?;
@@ -273,13 +273,11 @@ fn check_file(
             ),
         ));
     };
-    let package = packages
+    let receipt = packages
         .entry(recipe.id.clone())
         .or_insert_with(|| {
             let package = scratch.join(format!("{}.bcarto", recipe.id));
-            generate_fixture(&recipe, root, &package)
-                .map(|_| package)
-                .map_err(|e| e.to_string())
+            generate_fixture(&recipe, root, &package).map_err(|e| e.to_string())
         })
         .clone()
         .map_err(|e| {
@@ -289,7 +287,7 @@ fn check_file(
                 format!("fixture {} could not be generated: {e}", recipe.id),
             )
         })?;
-    let resolved = resolve_task(&task, &recipe, &package)?;
+    let resolved = resolve_task(&task, &recipe, Path::new(&receipt.package), &receipt)?;
     Ok((task_references(&task).len(), resolved))
 }
 

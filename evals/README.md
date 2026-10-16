@@ -167,17 +167,21 @@ a manual turn's arguments or an approval's arguments_subset, and any string unde
 precondition's or assertion's arguments and expect. Anywhere else (a title, a prompt,
 an input path) it is a layer_ref problem. The feature or label id beside a reference is
 the imported table's DuckDB rowid: 0-based, in the input file's feature order, never
-negative. Rowids are stable for a fresh import of the same file; a later invoke step that
-rewrites the table could renumber them, which resolution reports rather than guesses.
+negative. Rowids are stable for a fresh import of the same file. After a later invoke
+rewrites a table, resolution checks that the requested rowid still exists; it cannot
+prove that the row is the same input feature. Such recipes need frozen state assertions.
 
 `carto eval validate` checks each reference's form and place (layer_ref; a reference stands
 for a placeholder UUID while arguments are checked against the manifest) and that it names
 exactly one import step of the task's recipe (unresolved_reference, ambiguous_reference).
 `carto eval check` and the runner then resolve the references against the generated
-package with `carto_session::eval::resolve_task`: each name must be exactly one layer of
-the package and each referenced rowid a row of it, else unresolved_reference or
-ambiguous_reference at the reference's pointer. The runner (#331) calls
-generate_fixture, then resolve_task on the package, and runs the resolved task; it
+package with `carto_session::eval::resolve_task` and the receipt from that generation.
+The receipt captures each import step's actual layer ID and the actual document ID.
+A reference follows that imported ID through a rename; a layer created by an invoke
+or renamed to the same display name cannot substitute for a removed import. A receipt
+from another fixture or document generation is refused. Each referenced rowid must be
+a row of the imported layer, else unresolved_reference at the reference's pointer.
+The runner (#331) calls generate_fixture, then resolve_task with the receipt and package, and runs the resolved task; it
 never parses `$layer:` itself. The schema version stays 1: a reference is a string.
 
 ### Assertions
@@ -287,8 +291,9 @@ schema also covers a host_context turn without an extent or canvas size, or with
 degenerate extent or an empty canvas; approval_scope covers every scope no call can stage
 for approval (unknown, not implemented, or allowed by the policy). layer_ref covers a reference
 without a name, one where no layer id stands and a negative feature id beside one;
-unresolved_reference and ambiguous_reference say a name matches no import step (or no
-layer of the package, or a rowid no row) or several.
+unresolved_reference and ambiguous_reference say a name matches no import step or
+several. Resolution also refuses a wrong-generation receipt, a missing imported layer
+or a rowid with no row; matching display names never establish import provenance.
 
 ## Fixtures
 
@@ -368,7 +373,8 @@ qualify native Chat. Actual effective scope selections are recorded separately.
 
 The Rust harness validates the frozen task, prepares/resolves its fixture, checks
 preconditions, sends each scripted user turn and evaluates final package/file/image
-assertions itself. The executable adapts the **same production `AgentRunner`, providers,
+assertions itself. Its private `fixture-receipt.json` retains actual document/import IDs
+even when a later run step fails. The executable adapts the **same production `AgentRunner`, providers,
 control tools, scoped engine bindings, policy and resource/job coordinator** as the app.
 Implemented package/import/export operations use shared engine dispatch without a window.
 Native operations that require OS interaction return `"needs_user_interaction"`; scripted
