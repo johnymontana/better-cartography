@@ -8,6 +8,7 @@ use carto_core::eval::{Assertion, Expectation};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::VerifiedTools;
 use crate::capabilities::{Availability, Kind, find};
 use crate::{InvokeRequest, Outcome, Session};
 
@@ -19,6 +20,9 @@ pub struct AssertionResult {
     /// Diagnostic metadata, never a raw table value or transcript.
     pub message: String,
     pub score: Option<f64>,
+    /// The actual matched call, never a model-written witness.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation_key: Option<String>,
 }
 
 pub fn evaluate_assertions(
@@ -27,11 +31,46 @@ pub fn evaluate_assertions(
     repository: &Path,
     output: &Path,
 ) -> Vec<AssertionResult> {
+    evaluate_all(session, assertions, repository, output, None)
+}
+
+/// Final assertions with the artifact already authenticated by the shared
+/// bounded reader. This API never opens or substitutes a model-authored file.
+pub fn evaluate_assertions_with_tools(
+    session: &mut Session,
+    assertions: &[Assertion],
+    repository: &Path,
+    output: &Path,
+    tools: &VerifiedTools,
+) -> Vec<AssertionResult> {
+    evaluate_all(session, assertions, repository, output, Some(tools))
+}
+
+fn evaluate_all(
+    session: &mut Session,
+    assertions: &[Assertion],
+    repository: &Path,
+    output: &Path,
+    tools: Option<&VerifiedTools>,
+) -> Vec<AssertionResult> {
     assertions
         .iter()
         .enumerate()
         .map(|(index, assertion)| {
-            let answer = evaluate(session, assertion, repository, output);
+            let mut operation_key = None;
+            let answer = match assertion {
+                Assertion::VerifiedTool { operation_id, turn_index, arguments_subset, pointer, expect } => {
+                    tools.ok_or_else(|| failure("tool_evidence_missing", "no authenticated tool evidence was supplied"))
+                        .and_then(|tools| tools.latest_result(operation_id, arguments_subset, *turn_index)
+                            .map_err(|code| failure(code, "the latest matching actual tool call has no consistent successful result")))
+                        .and_then(|(result, key)| {
+                            operation_key = Some(key.to_owned());
+                            if expected(result.pointer(pointer), expect) { Ok(None) }
+                            else { Err(failure("tool_result_mismatch", "the actual tool result did not meet the frozen comparison")) }
+                        })
+                },
+                _ => evaluate(session, assertion, repository, output),
+            };
             match answer {
                 Ok(score) => AssertionResult {
                     index,
@@ -39,6 +78,7 @@ pub fn evaluate_assertions(
                     code: "passed".into(),
                     message: String::new(),
                     score,
+                    operation_key,
                 },
                 Err((code, message, score)) => AssertionResult {
                     index,
@@ -46,6 +86,7 @@ pub fn evaluate_assertions(
                     code,
                     message,
                     score,
+                    operation_key,
                 },
             }
         })
@@ -55,6 +96,24 @@ pub fn evaluate_assertions(
 type Failure = (String, String, Option<f64>);
 fn failure(code: &str, message: impl Into<String>) -> Failure {
     (code.into(), message.into(), None)
+}
+
+fn expected(value: Option<&serde_json::Value>, expect: &Expectation) -> bool {
+    match expect {
+        Expectation::Equals { value: expected } => value == Some(expected),
+        Expectation::Exists { exists } => value.is_some() == *exists,
+        Expectation::Count { count } => value
+            .and_then(|value| {
+                value
+                    .as_array()
+                    .map(Vec::len)
+                    .or_else(|| value.as_object().map(serde_json::Map::len))
+            })
+            .is_some_and(|length| length as u64 == *count),
+        Expectation::Contains { text } => value
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|value| value.contains(text)),
+    }
 }
 
 fn inspect(
@@ -90,6 +149,10 @@ fn evaluate(
     output: &Path,
 ) -> Result<Option<f64>, Failure> {
     match assertion {
+        Assertion::VerifiedTool { .. } => Err(failure(
+            "tool_evidence_missing",
+            "tool assertions require authenticated execution evidence",
+        )),
         Assertion::Engine {
             operation_id,
             arguments,
@@ -98,20 +161,7 @@ fn evaluate(
         } => {
             let result = inspect(session, operation_id, arguments)?;
             let value = result.pointer(pointer);
-            let passed = match expect {
-                Expectation::Equals { value: expected } => value == Some(expected),
-                Expectation::Exists { exists } => value.is_some() == *exists,
-                Expectation::Count { count } => value
-                    .and_then(|v| {
-                        v.as_array()
-                            .map(Vec::len)
-                            .or_else(|| v.as_object().map(serde_json::Map::len))
-                    })
-                    .is_some_and(|n| n as u64 == *count),
-                Expectation::Contains { text } => value
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(|s| s.contains(text)),
-            };
+            let passed = expected(value, expect);
             if passed {
                 Ok(None)
             } else {
@@ -288,6 +338,72 @@ fn contained_path(root: &Path, relative: &str) -> Result<PathBuf, Failure> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn tool_assertions_use_authenticated_results_without_repeating_the_query() {
+        let root = tempfile::tempdir().unwrap();
+        let key = format!("op:{}:1", uuid::Uuid::new_v4());
+        let record = json!({"schema_version":2,"operation_key":key,"operation_id":"data.database.query",
+            "arguments":{"sql":"SELECT 42"},"expected_revision":null,"turn_index":0,
+            "outcome":{"outcome":"success","revision":0,"result":{"rows":[[42]],"text":"actual read"},"summary":"Actual"}});
+        let bytes = format!("{record}\n");
+        std::fs::write(
+            root.path()
+                .join(super::super::verified_tools::VERIFIED_TOOL_ARTIFACT),
+            &bytes,
+        )
+        .unwrap();
+        let tools = super::super::read_verified_tools(
+            root.path(),
+            "verified-tools.jsonl",
+            &format!("{:x}", Sha256::digest(bytes.as_bytes())),
+            1,
+        )
+        .unwrap();
+        let assertion = |pointer: &str, expect| Assertion::VerifiedTool {
+            operation_id: "data.database.query".into(),
+            turn_index: Some(0),
+            arguments_subset: json!({"sql":"SELECT 42"}),
+            pointer: pointer.into(),
+            expect,
+        };
+        let cases = [
+            assertion("/rows/0/0", Expectation::Equals { value: json!(42) }),
+            assertion("/rows", Expectation::Count { count: 1 }),
+            assertion(
+                "/text",
+                Expectation::Contains {
+                    text: "read".into(),
+                },
+            ),
+            assertion("/absent", Expectation::Exists { exists: false }),
+            assertion("/absent", Expectation::Equals { value: json!(null) }),
+            assertion("/rows/0/0", Expectation::Equals { value: json!(7) }),
+        ];
+        // No database exists in this session. Re-running the supposed query
+        // would fail; passing can only use the authenticated structured record.
+        let mut session = Session::new("No database");
+        let before = session.project_json().unwrap();
+        let answer =
+            evaluate_assertions_with_tools(&mut session, &cases, root.path(), root.path(), &tools);
+        assert!(answer[..4].iter().all(|result| result.passed));
+        assert!(
+            answer[4..]
+                .iter()
+                .all(|result| !result.passed && result.code == "tool_result_mismatch")
+        );
+        assert!(
+            answer
+                .iter()
+                .all(|result| result.operation_key.as_deref() == Some(key.as_str()))
+        );
+        assert_eq!(
+            evaluate_assertions(&mut session, &cases[..1], root.path(), root.path())[0].code,
+            "tool_evidence_missing"
+        );
+        assert_eq!(session.project_json().unwrap(), before);
+        assert!(!session.can_undo() && session.pending_approvals().is_empty());
+    }
 
     #[test]
     fn assertions_cannot_mutate_or_turn_absent_pointers_into_null() {
