@@ -74,7 +74,8 @@ For user-facing work, start with [native concept v0.2](design/native-v0.2/README
 and [design index](docs/design/README.md). The [package registry](docs/design/package-registry.json)
 pins the reviewed specifications, prototypes and requirement IDs. For M3.1, prioritize
 the shell and collaboration/recovery packages and the
-[native readiness review](docs/design/reviews/698-native-readiness.md).
+[native readiness review](docs/design/reviews/698-native-readiness.md); where the readiness review and
+the adoption plan differ (layout, compact behaviour, design reference), the adoption plan wins.
 
 Use these references within the current issue scope and owner-directed execution plan.
 Accepted design direction is distinct from native qualification; simulated prototypes

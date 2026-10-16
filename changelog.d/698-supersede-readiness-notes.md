@@ -1,0 +1,1 @@
+Marked the parts of the native readiness review and the v0.1 shell spec that the native adoption plan supersedes, and pointed the roadmap implementer at the native concept and its boards for UI issues (#698).

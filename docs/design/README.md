@@ -28,7 +28,7 @@ The concept is a design artifact with fictional data, not production code or evi
 | Geoprocessing | [#702](https://github.com/johnymontana/better-cartography/issues/702) | [Geoprocessing](workflows/geoprocessing.md) | M5.5 #431/#432/#442–#445/#456/#457 |
 | Precise vector editing | [#703](https://github.com/johnymontana/better-cartography/issues/703) | [Vector editing](workflows/vector-editing.md) | M5 #365 and bounded children; #327/#330/#508; geographic editing #446/#447 |
 
-These design issues intentionally have no milestone: they form a cross-milestone track. They do not move engineering issues or create a blanket gate. Final handoffs must identify exact implementing children rather than leaving broad issue ranges.
+These design issues (#699–#703) intentionally have no milestone: they form a cross-milestone track. Their implementation children do have milestones (adoption plan). They do not move engineering issues or create a blanket gate. Final handoffs must identify exact implementing children rather than leaving broad issue ranges.
 
 ## Review and change process
 
@@ -76,7 +76,7 @@ This demonstrates the handoffs and recovery rules with fictional data, including
 
 ## Native implementation readiness
 
-The [source-based native readiness review](reviews/698-native-readiness.md) compares the design with main `b8010812e2c3680884c518378902b9b0b9d91082`. It narrows the first implementation to [#726](https://github.com/johnymontana/better-cartography/issues/726) (shared Inspector/Assistant shell) followed by [#727](https://github.com/johnymontana/better-cartography/issues/727) (persistent Assistant activity/Stop). Both remain outside milestone assignments; the approved execution sequence is unchanged. #507 retains keyboard/accessibility ownership, #508 proposals/constraints and #691 full-agent qualification. No native execution or app implementation is claimed by this review.
+The [source-based native readiness review](reviews/698-native-readiness.md) compares the design with main `b8010812e2c3680884c518378902b9b0b9d91082`. It narrows the first implementation to [#726](https://github.com/johnymontana/better-cartography/issues/726) (shared Inspector/Assistant shell) followed by [#727](https://github.com/johnymontana/better-cartography/issues/727) (persistent Assistant activity/Stop). Since 2026-10-16 both are scheduled in M3.1 with dependencies #759 and #764; the [adoption plan](reviews/698-native-adoption-plan.md) supersedes this review's layout details. #507 retains keyboard/accessibility ownership, #508 proposals/constraints and #691 full-agent qualification. No native execution or app implementation is claimed by this review.
 
 ## Consolidated baseline and complete journey audit
 

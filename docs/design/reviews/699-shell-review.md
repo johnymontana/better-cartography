@@ -1,5 +1,7 @@
 # Application shell review — v0.1
 
+> **Superseded in part (2026-10-16):** the layout geometry in SH-01 and the compact behaviour are replaced by native concept v0.2 (board 01) and decision D3 in the [adoption plan](698-native-adoption-plan.md). The SH requirement IDs and their behaviour rules remain in force.
+
 Status: **Draft for founder review; not approved or implemented.** Owner: #699 within #698. Date: 2026-10-15.
 
 This package turns the website's application concepts into a proposed native workspace contract. The cartographer directs the work; the local assistant helps with bounded, inspectable actions. A quiet shell leaves the map visually dominant. System typography and native controls take priority over reproducing marketing typography.
