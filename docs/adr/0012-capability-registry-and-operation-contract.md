@@ -1693,3 +1693,34 @@ The terminal report contains the actual pinned commit, per-file hashes, `all_ok`
 duration and install record (when valid); successful execution of verification
 with `all_ok:false` does not assert valid weights. A completed record publication
 reports its real completion even if Stop follows issuance.
+
+**Amended 2026-10-16 (#720): controlled Terrain v1 job publication.** The
+implemented benchmark, pipeline, mask/source verification, local/remote import,
+contour and class jobs use the same shared engine workers under full controlled
+dispatch. Admission does not expand the trusted client's immutable preview scope
+or grant Network authority to local source descriptors. The explicit remote-import
+row still requires its actual one-invocation Network approval; a consumed grant
+is refused, and a consented retry of its existing operation key reports the
+original job without another physical effect.
+
+Each controlled job owns an independent exact-run native cancellation lease before
+registration can deliver a callback. Stop signals the token without waiting for
+observers; registry ownership, native grants and the lease remain until actual
+worker and callback settlement. A completed publication remains factual success
+when Stop arrives later. Cancellation before an import/generation snapshot exists
+returns typed cancellation, not a synthetic native failure.
+
+Import prepares its replacement managed-asset inventory before final History
+admission. Derived vectors keep committed-but-unaccepted SQL cleanup armed through
+Command application and compensation, retaining data only if an actual surviving
+model reference requires integrity recovery. Source verification prepares bounded
+runtime state, rechecks its original document/incarnation/run/revision at the final
+publication gate and releases displaced source/render owners outside that gate.
+
+Automated Terrain import/generation checks source/replacement/destination locks
+before acquisition. It refuses an applicable live RestrictRegion when spatial
+confinement cannot be proven, including document-wide and inherited group scopes.
+Inspection remains available, and regeneration preserves explicit manual label
+overrides. This conservative refusal does not complete broader v1 constraint or
+model/native qualification under #50; Terrain v2 and the separate #328 remote
+generation counterparts remain outside this admission.

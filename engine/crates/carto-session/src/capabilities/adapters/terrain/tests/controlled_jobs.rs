@@ -168,7 +168,8 @@ impl Fixture {
         // Native vector-mask preparation reserves a 64 MiB geometry window
         // plus descriptor/projection overhead; the positive fixture must fit
         // that real contract. The exact 64 MiB refusal is tested separately.
-        let budget = TerrainMemoryBudget::new(128 << 20, 256 << 20).unwrap();
+        let budget = TerrainMemoryBudget::new(128 << 20, 512 << 20).unwrap();
+        assert_eq!(budget.limit(), 128 << 20);
         budget.install_resources(probe.clone()).unwrap();
         let control = budget.control();
         session.terrain_job_test_control = Some(control.clone());
@@ -834,6 +835,7 @@ fn controlled_terrain_writes_check_locks_and_readonly_before_source_acquisition(
 fn controlled_terrain_mask_reports_actual_bounded_memory_refusal_without_effects() {
     let mut f = Fixture::new("terrain.mask.verify");
     let budget = TerrainMemoryBudget::new(64 << 20, 256 << 20).unwrap();
+    assert_eq!(budget.limit(), 64 << 20);
     budget.install_resources(f.probe.clone()).unwrap();
     f.control = budget.control();
     f.session.terrain_job_test_control = Some(f.control.clone());
