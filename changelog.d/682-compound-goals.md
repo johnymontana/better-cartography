@@ -25,3 +25,8 @@ tool-call rejection reason. Fresh headless reads pass 5/5 across checkpoints 12â
 continued reads and rename each remain 0/3. Advertise the existing goal-plan
 prerequisite on effect tools before admission; this description-only follow-up
 awaits focused and actual-model execution.
+
+Retain checkpoint 15's 56 focused passes and fresh-read success alongside both
+rename failures and the continued-read failure. Cumulative fresh reads are 6/6;
+continued reads 0/4 and renames 0/5 remain unmet. Clarification harness cleanup is
+distinct from explicit Stop evidence; no full-agent quality gate is claimed.

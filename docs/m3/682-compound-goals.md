@@ -1,6 +1,14 @@
 # #682 compound goals: execution evidence and retained qualification
 
 This branch remains an unqualified implementation draft and #682 stays open.
+[Checkpoint15](682-actual-checkpoint15.md) records the plan-prerequisite candidate's
+56 focused tests/six suites passing and a fresh runner. Its fresh read passes 1/1;
+continued read fails 0/1 and rename fails 0/2. Cumulative checkpoints 12–15 are 6/6
+fresh reads, 0/4 continued reads and 0/5 renames. Rename02 asks a redundant question
+without a current read; harness clarification cleanup records cancellation and
+does not qualify an explicit Stop scenario. All runs retain revision 38 and zero
+effects. No model-quality or full-agent acceptance follows from this slice.
+
 [Checkpoints13–14](682-actual-checkpoints13-14.md) bring the recorded default-Qwen
 fresh headless reads to 5/5 across 12–14. Continued reads fail 0/3 and direct rename
 fails0/3: the latest rename grounded its ID in an actual read, but omitted the
@@ -9,10 +17,10 @@ failures remain 0/3, unrescored. [Native12](682-native12.md) separately passes2/
 reads and1/1 Stop scenario, including save/close/reopen without replay. It does
 not qualify full native scope, physical Stop timing or16GiB hardware.
 
-The next unexecuted source candidate advertises the existing plan prerequisite on
-an effect tool's immutable pre-admission description. Budgets, routing, schemas,
-permissions, effect plans and verification are unchanged. Actual terminal SDK
-usage/timing is retained as non-tool metadata, without claiming run totals.
+The plan-prerequisite description candidate is now exercised in checkpoint15,
+with its functional failures retained. Budgets, routing, schemas, permissions,
+effect plans and verification are unchanged. Actual terminal SDK usage/timing is
+retained as non-tool metadata, without claiming run totals.
 
 [Checkpoint11](682-actual-read-checkpoint11.md) failed its actual ordinary read,
 making the retained checkpoint09–11 total **0/3 tasks achieved**. A real successful

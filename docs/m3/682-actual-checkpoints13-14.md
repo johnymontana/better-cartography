@@ -4,7 +4,7 @@ Across checkpoints12–14, fresh headless reads pass **5/5**, continued reads fa
 **0/3**, and direct rename fails **0/3** on the recorded Qwen profile. The earlier
 checkpoint 09–11 fresh-read failures remain **0/3**, unrescored. Native12's 2/2 reads
 and 1/1 Stop scenario remain separate. #682 and full-agent acceptance remain open.
-[The bounded JSON archive](682-actual-checkpoints 13-14.json) contains allowlisted
+[The bounded JSON archive](682-actual-checkpoints13-14.json) contains allowlisted
 triage, actual map results/answers, request counts, terminal SDK metrics, identities,
 receipts and private artifact hashes. Full prefixes, SDK transcripts, stdout and
 SQLite remain private and unchanged.
