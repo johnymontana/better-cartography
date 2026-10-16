@@ -1,7 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import Foundation
 import FoundationModels
-import MLXLMCommon
+import struct MLXLMCommon.RejectedToolCallError
 import Synchronization
 
 /// A running generation: its events, its result and cancellation.

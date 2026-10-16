@@ -1,7 +1,8 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import Foundation
 import FoundationModels
-import MLXLMCommon
+import struct MLXLMCommon.RejectedToolCall
+import struct MLXLMCommon.RejectedToolCallError
 import Testing
 @testable import CartoAgent
 
