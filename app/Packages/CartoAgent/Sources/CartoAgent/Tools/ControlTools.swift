@@ -23,7 +23,9 @@ public struct DiscoverCapabilitiesTool: Tool, Sendable {
         List the map tools this app has, optionally of one domain (document, layer, view, projection, data, \
         table, asset, tile, style, label, terrain, render, export, job, capability, host, model, agent), one \
         availability state (implemented, pending-adapter, host-only, unavailable) or matching words. Each line \
-        is a tool name, what it does and whether it can run now. Use inspect for a tool's arguments.
+        is a tool name, what it does and whether it can run now. Use inspect only for available tools' arguments.
+        Discovery and inspection share a three-call request limit. Report an unavailable operation directly;
+        do not search repeatedly for a workaround.
         """
 
     @Generable
@@ -116,7 +118,7 @@ public struct DiscoverCapabilitiesTool: Tool, Sendable {
 /// prerequisites, from `capability.registry.describe`.
 public struct InspectTool: Tool, Sendable {
     public let name = ControlToolName.inspect
-    public let description = "Describe one tool: its arguments with types, units and whether each is required, whether it can run now, its effect and prerequisites."
+    public let description = "Describe one available tool's arguments, effect and prerequisites. Shares the three-call discovery limit. An unavailable result is final for that requested part; do not inspect it repeatedly."
 
     @Generable
     public struct Arguments {
@@ -271,7 +273,7 @@ public struct AskUserTool: Tool, Sendable {
 /// Ends the run with a summary.
 public struct FinishTool: Tool, Sendable {
     public let name = ControlToolName.finish
-    public let description = "End the request: done when it is complete, blocked when a tool is unavailable or failed, refused when it should not be done. Summarise what changed."
+    public let description = "End the request. Name actual receipt-backed changes and every requested part not done, with its reason. A successful read proves no edit. Use blocked for incomplete/unavailable/failed work or inability to answer; refused when it should not be done. Never substitute a request paraphrase for an answer."
 
     @Generable
     public struct Arguments {

@@ -379,6 +379,9 @@ final class AgentChatModel {
             return .init(kind: .verified, text: bounded((event.capabilityID ?? "Tool") + ": " + details), runID: event.runID, operationKey: event.operationKey?.description)
         case .runInterrupted, .effectUnknown:
             return .init(kind: .status, text: "Interrupted work requires inspection before an explicit resume.", runID: event.runID)
+        case .runEnded:
+            guard let text = event.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return .init(kind: .status, text: bounded(text), runID: event.runID)
         default: return nil
         }
     }
@@ -452,7 +455,7 @@ final class AgentChatModel {
         case .waitingForApproval: "Waiting for approval"
         case .cancelling: "Stopping"
         case .interrupted: "Interrupted"
-        case .completed: "Completed"
+        case .completed: "Finished"
         case .cancelled: "Stopped"
         case .failed: "Failed"
         }

@@ -8,6 +8,7 @@ import Synchronization
 /// A Swift stop prevents new admissions. An engine invocation already entered is an
 /// in-flight effect until its actual answer arrives, never a claimed rollback.
 final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable {
+    static let discoveryAttemptLimit = 3
     enum HaltKind: Sendable, Equatable { case user, budget, persistence, documentChanged, closed }
     let host: any AgentRunBinding
     private let scope: AgentCapabilityScope
@@ -48,6 +49,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         var completions: [AgentToolCompletion] = []
         var inFlight = Set<String>()
         var modelCalls = Set<String>()
+        var discoveryAttempts = 0
         var validations: [String: Int] = [:]
         var unresolvedValidation = Set<String>()
         var unresolvedFailures = Set<String>()
@@ -163,6 +165,8 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
 
     func admit(_ call: Transcript.ToolCall) throws {
         let id = CapabilityManifest.toolName(for: call.toolName)
+        let discovery = Self.isDiscoveryAttempt(call)
+        var discoveryExhausted = false
         let refusal = state.withLock { value -> String? in
             if value.stopped { return value.reason ?? "Stopped." }
             if value.pending != nil { return "Waiting for the user's input or approval." }
@@ -175,13 +179,60 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
                 value.reason = "The \(limits.toolCalls)-call tool budget was exhausted."
                 return value.reason
             }
+            if discovery {
+                guard value.discoveryAttempts < Self.discoveryAttemptLimit else {
+                    discoveryExhausted = true
+                    return "The \(Self.discoveryAttemptLimit)-call discovery limit was reached. Availability was not established; requested work remains incomplete. No further lookup or effect was issued."
+                }
+                value.discoveryAttempts += 1
+            }
             value.modelCalls.insert(call.id)
             value.stage = .preparing
             return nil
         }
-        if let refusal { throw ProviderError.generationFailed(refusal) }
+        if let refusal {
+            // SDKs may recover from a failed tool proposal. Revoke admission
+            // through the existing Stop path; an earlier user Stop still wins.
+            if discoveryExhausted { stop(reason: refusal, kind: .budget) }
+            throw ProviderError.generationFailed(refusal)
+        }
         emit(.stage(.preparing))
         emit(.proposed(callID: call.id, toolName: id, arguments: (try? JSONValue.parse(call.arguments.jsonString)) ?? .null))
+    }
+
+    private static func isDiscoveryAttempt(_ call: Transcript.ToolCall) -> Bool {
+        let name = CapabilityManifest.toolName(for: call.toolName)
+        let metadata = ["capability.registry.list", "capability.registry.describe"]
+        if name == ControlToolName.discover || name == ControlToolName.inspect
+            || metadata.contains(where: { CapabilityManifest.toolName(for: $0) == name }) { return true }
+        guard name == CapabilityManifest.toolName(for: "capability.registry.run"),
+              let arguments = try? JSONValue.parse(call.arguments.jsonString),
+              let target = arguments["id"]?.stringValue else { return false }
+        return metadata.contains(target)
+    }
+
+    /// Describe actual action receipts, never infer requested postconditions from
+    /// prose, successful inspections or a model's finish declaration.
+    func actionResults(in snapshot: Snapshot) -> [String] {
+        var latest: [OperationKey: AgentToolCompletion] = [:]
+        for completion in snapshot.completions { latest[completion.key] = completion }
+        var results: [Int: String] = [:]
+        for completion in latest.values {
+            let id = completion.operationID == "capability.registry.run"
+                ? completion.arguments["id"]?.stringValue ?? completion.operationID : completion.operationID
+            guard let capability = row(id: id), capability.kind != "inspect",
+                  case .success(_, _, let summary) = completion.outcome else { continue }
+            let detail = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+            results[completion.key.index] = id + ": " + (detail.isEmpty ? "succeeded" : String(detail.prefix(240)))
+        }
+        for job in snapshot.jobs where job.state == .completed {
+            guard let completion = latest.values.first(where: {
+                if case .jobStarted(let id, _) = $0.outcome { return id == job.id }
+                return false
+            }) else { continue }
+            results[completion.key.index] = completion.operationID + ": completed job " + job.id
+        }
+        return results.sorted { $0.key < $1.key }.map(\.value)
     }
 
     func correlate(_ call: Transcript.ToolCall, output: Transcript.ToolOutput) {

@@ -42,14 +42,15 @@ struct AgentFinishSummaryTests {
         #expect(reopened.effects(runID: run).isEmpty, "A generated answer cannot create an engine effect")
     }
 
-    @Test(arguments: ["", " \n\t "])
-    func emptyFinishDoesNotCreateAnEmptyResponse(text: String) async throws {
-        let fixture = try await AgentRunnerTests.harness([Self.finish(text)])
+    @Test(arguments: ["", " \n\t "], [CompletionKind.done, .blocked, .refused])
+    func emptyFinishDoesNotCreateAnEmptyResponse(text: String, outcome: CompletionKind) async throws {
+        let fixture = try await AgentRunnerTests.harness([Self.finish(text, outcome: outcome)])
         let events = fixture.runner.subscribe()
         let run = try await fixture.runner.start(goal: "Inspect", profile: AgentRunnerTests.profile)
         let (summary, _) = try await AgentRunnerTests.ended(events)
         let conversation = try #require(fixture.store.run(run)?.conversationID)
-        #expect(summary.stage == .completed && summary.finishSummary == nil)
+        #expect(summary.stage == .failed && summary.finishSummary == nil)
+        #expect(summary.message.contains("no answer") && summary.message.contains("incomplete"))
         #expect(fixture.store.events(conversationID: conversation).filter { $0.kind == .agentResponse }.isEmpty)
     }
 
@@ -130,7 +131,7 @@ struct AgentFinishSummaryTests {
         let events = fixture.runner.subscribe()
         _ = try await fixture.runner.start(goal: "Inspect terrain availability", profile: AgentRunnerTests.profile)
         let (summary, _) = try await AgentRunnerTests.ended(events)
-        #expect(summary.stage == .failed && summary.message == reason)
+        #expect(summary.stage == .failed && summary.message.hasPrefix(reason))
         #expect(summary.completion == disposition && summary.finishSummary == nil)
     }
 }
