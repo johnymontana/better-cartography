@@ -3,7 +3,8 @@ import Foundation
 
 /// Stage timings of one real run of an installed model on this Mac (#503): how long the
 /// weights took to load into a process that did not hold them, the first-token shader
-/// work (`warmUp()`, #522: the task's whole duration, not GPU compile time alone) and one
+/// work (a coordinator-tracked one-token generation, #522: the task's whole duration,
+/// not GPU compile time alone) and one
 /// short warm reply. Written only by the model manager's explicit Measure action from
 /// what that run measured; never filled from estimates. `host` names the hardware and
 /// build it was measured on (`cpu`, `memoryBytes`, `os`, `app`), so a reader can tell

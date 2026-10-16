@@ -365,6 +365,42 @@ struct ModelManagementTests {
         #expect(await management.list().last?.state.isVerified == true, "the other model is untouched")
     }
 
+    @Test func sharedDeletionRemovesCurrentAndSupersededTimingsAndRejectsLatePublication() async throws {
+        let setup = try Setup()
+        try await setup.installAll()
+        let old = setup.text
+        let new = try InstallFixture(commit: InstallFixture.commitB, seed: 9, sharing: old)
+        let updated = ModelCatalog(pinnedAt: "2026-11-01", entries: [new.entry, setup.vision.entry],
+            profiles: [ModelProfile(id: "fake-pair", name: "Fake pair", text: new.entry.reference,
+                                    vision: setup.vision.entry.reference)])
+        // A filesystem arrival after consent is outside this deletion. Keeping
+        // its repository proves timing cleanup does not rely on deleting the parent.
+        let retained = old.repoDirectory.appending(path: "snapshots/arrived-after-consent", directoryHint: .isDirectory)
+        let management = ModelManagement(store: old.store, catalog: updated,
+            installer: new.installer(new.transport()), unload: { _ in
+                try? FileManager.default.createDirectory(at: retained, withIntermediateDirectories: true)
+            })
+        let installed = try await management.install(entryID: new.entry.id, consent: new.consent)
+        #expect(await InstallFixture.events(installed).last?.installedRecord != nil)
+        let timings = [old, new].map { fixture in
+            MeasuredStageTimings(repo: fixture.entry.repo, commit: fixture.entry.commit,
+                coldLoadMs: 1, shaderCompileMs: 2, warmResponseMs: 3,
+                host: ["fixture": "owned temporary fake model"], appBuild: "unit-test")
+        }
+        for timing in timings { try old.store.writeMeasuredTimings(timing) }
+        let impact = try await management.deletionImpact(entryID: new.entry.id)
+        #expect(impact.supersededCommits == [InstallFixture.commitA])
+        try await management.remove(entryID: new.entry.id, consent: impact)
+        #expect(old.exists(retained))
+        for timing in timings {
+            #expect(old.store.measuredTimings(repo: timing.repo, commit: timing.commit) == nil)
+        }
+        await #expect(throws: ModelManagement.ProfileError.notVerified(repo: new.entry.repo)) {
+            try await management.recordMeasuredTimings(timings[1])
+        }
+        #expect(old.store.measuredTimings(repo: new.entry.repo, commit: new.entry.commit) == nil)
+    }
+
     @Test func anInstallWithAnotherEntrysConsentIsRefused() async throws {
         let setup = try Setup()
         await #expect(throws: InstallError.consentMismatch) {

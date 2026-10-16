@@ -196,7 +196,7 @@ final class ModelManagerController: ModelManagerBackend {
     init(management: ModelManagement, store: LocalModelStore, coordinator: ResourceCoordinator) {
         self.management = management
         self.store = store
-        timing = ModelTimingRunner(management: management, store: store, coordinator: coordinator)
+        timing = ModelTimingRunner(management: management, coordinator: coordinator)
     }
 
     // MARK: Backend
@@ -337,10 +337,6 @@ final class ModelManagerController: ModelManagerBackend {
         try await AgentNativePreparationActivity.shared.performModelTransition(
             stopChats: { MapDocument.stopChatsForNativeActivity() },
             operation: { try await self.management.remove(entryID: entryID, consent: consent) })
-        let repo = try entry(entryID).repo
-        for commit in [impact.commit] + impact.supersededCommits {
-            try? store.removeMeasuredTimings(repo: repo, commit: commit)
-        }
     }
 
     func setProfile(id: String) async throws {
