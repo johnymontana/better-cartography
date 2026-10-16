@@ -128,18 +128,19 @@ def executable_native_changes(deps, found):
     return changes
 
 
-def source_archives():
+def source_archives(archives=None):
     """Download separately in the build script; never fetch while packaging."""
+    archives = archives or ROOT / "deps/downloads/preview"
     for name, pin in PINS["homebrew"].items():
         if "source_url" not in pin:
             continue
-        path = ROOT / "deps/downloads/preview" / pin["source_url"].rsplit("/", 1)[1]
+        path = archives / pin["source_url"].rsplit("/", 1)[1]
         if not path.is_file() or sha256(path) != pin["source_sha256"]:
             raise ValueError(f"Missing or changed {name} source archive: {path}")
         yield name, path
 
 
-def copy_notices(resources, prefix, found):
+def copy_notices(resources, prefix, found, archives=None):
     folder = resources / "licenses/native"
     folder.mkdir(parents=True, exist_ok=True)
     used = {row["formula"] for row in found.values()}
@@ -155,7 +156,7 @@ def copy_notices(resources, prefix, found):
         # Exact bottle/build provenance and formula are useful for replacement.
         for file in (source / ".brew" / f"{name}.rb", source / "INSTALL_RECEIPT.json"):
             shutil.copy2(file, target / file.name)
-    for name, archive in source_archives():
+    for name, archive in source_archives(archives):
         target = folder / name
         target.mkdir(exist_ok=True)
         shutil.copy2(archive, target / archive.name)
@@ -238,6 +239,7 @@ def audit_macho(app, main):
             return Path(path)
         raise ValueError(f"Non-relocatable runtime path {path} in {owner}")
 
+    graph = {binary: set() for binary in binaries}
     seen = set()
     visited = set()
 
@@ -264,6 +266,8 @@ def audit_macho(app, main):
                 continue
             if candidate not in binaries:
                 raise ValueError(f"Missing/non-Mach-O dependency {dep} in {binary}: {candidate}")
+            if candidate != binary:
+                graph[binary].add(candidate)
             visit(candidate, executable, search)
 
     for binary, row in binaries.items():
@@ -274,7 +278,10 @@ def audit_macho(app, main):
         if binary not in visited:
             visit(binary, main, main_paths)
     return {"mach_o_count": len(binaries), "symlink_count": symlinks,
-            "mach_o_files": sorted(str(p.relative_to(app)) for p in binaries)}
+            "mach_o_files": sorted(str(p.relative_to(app)) for p in binaries),
+            "mach_o_executables": sorted(str(p.relative_to(app)) for p, row in binaries.items() if row["executable"]),
+            "mach_o_dependencies": {str(p.relative_to(app)): sorted(str(d.relative_to(app)) for d in edges)
+                                    for p, edges in sorted(graph.items())}}
 
 
 def verify_app(app):
@@ -295,11 +302,11 @@ def verify_app(app):
             "architecture": run("lipo", "-archs", str(main)), **audit}
 
 
-def bundle(app, prefix):
+def bundle(app, prefix, archives=None):
     prefix = prefix.resolve(strict=True)
     found = closure(prefix)
     # Validate archives and all inputs before touching the staging bundle.
-    list(source_archives())
+    list(source_archives(archives))
     frameworks = app / "Contents/Frameworks"
     resources = app / "Contents/Resources"
     frameworks.mkdir(parents=True, exist_ok=True)
@@ -328,7 +335,7 @@ def bundle(app, prefix):
         subprocess.run(changes + [str(main)], check=True)
     shutil.copytree(prefix / "share/gdal", resources / "gdal", dirs_exist_ok=True)
     shutil.copytree(formula_prefix("proj") / "share/proj", resources / "proj", dirs_exist_ok=True)
-    copy_notices(resources, prefix, found)
+    copy_notices(resources, prefix, found, archives)
     for row in entries:
         row["relocated_sha256_before_signing"] = sha256(frameworks / row["file"])
         original = Path(row["source"])
@@ -352,6 +359,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path)
     parser.add_argument("--prefix", type=Path)
+    parser.add_argument("--archives", type=Path, help="Read-only directory of manifest-pinned native notice archives")
     parser.add_argument("--report", type=Path)
     parser.add_argument("--audit-prefix", action="store_true")
     parser.add_argument("--verify-only", action="store_true")
@@ -372,7 +380,7 @@ def main():
         else:
             if args.app is None or args.prefix is None:
                 parser.error("packaging needs --app and --prefix")
-            result = bundle(args.app.resolve(strict=True), args.prefix)
+            result = bundle(args.app.resolve(strict=True), args.prefix, args.archives)
     if args.report:
         args.report.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result, indent=2))

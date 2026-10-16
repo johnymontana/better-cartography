@@ -73,12 +73,16 @@ def write_model_bundle(module, catalog, pins, source_store, destination):
     return module.bundle_record(destination.name, destination, catalog)
 
 
-def spatial_extension():
+def spatial_extension(existing=None):
     """Pin the official bytes, including DuckDB's own extension signature."""
     import tomllib
     lock = tomllib.loads((ROOT / "engine/Cargo.lock").read_text())
     actual = next(p["version"] for p in lock["package"] if p["name"] == "libduckdb-sys")
     require(actual == DUCKDB_CRATE_VERSION, "Update and validate the spatial extension pin for this DuckDB version")
+    if existing is not None:
+        require(existing.is_file() and sha256(existing) == SPATIAL_SHA256,
+                "Supplied spatial extension checksum mismatch")
+        return existing.resolve()
     cache = ROOT / "deps/downloads" / f"duckdb-{DUCKDB_VERSION}" / "extensions"
     cache.mkdir(parents=True, exist_ok=True)
     extension = cache / "spatial.duckdb_extension"
@@ -145,19 +149,20 @@ def package(args):
         staged_app = staging / "Better Cartography.app"
         run("ditto", app, staged_app)
         run("python3", ROOT / "scripts/bundle-preview-native.py", "--app", staged_app,
-            "--prefix", args.native_prefix.resolve())
+            "--prefix", args.native_prefix.resolve(), "--archives", args.native_archives.resolve())
         resources = staged_app / "Contents/Resources"
         duckdb = resources / "duckdb" / f"v{DUCKDB_VERSION}" / "osx_arm64"
         duckdb.mkdir(parents=True)
         bundled_extension = duckdb / "spatial.duckdb_extension"
-        shutil.copy2(spatial_extension(), bundled_extension)
+        shutil.copy2(spatial_extension(args.spatial_extension), bundled_extension)
         notices = resources / "licenses"
         notices.mkdir(exist_ok=True)
         for source, name in ((ROOT / "LICENSE", "Engine-APACHE-2.0.txt"),
                              (ROOT / "NOTICE", "Engine-NOTICE.txt"),
                              (ROOT / "app/LICENSE", "Application-LICENSE.txt")):
             shutil.copy2(source, notices / name)
-        run("python3", ROOT / "scripts/collect-preview-licenses.py", "--output", notices)
+        run("python3", ROOT / "scripts/collect-preview-licenses.py", "--output", notices,
+            "--cache", args.notice_cache.resolve())
         shutil.copy2(readme, resources / "Preview-Readme.md")
         info["CartoBundledRuntime"] = True
         (staged_app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
@@ -205,6 +210,11 @@ def main():
     parser.add_argument("--version", default="0.2.0-m2")
     parser.add_argument("--app", type=Path, default=ROOT / "app/build/Build/Products/Release/Better Cartography.app")
     parser.add_argument("--native-prefix", type=Path, default=ROOT / "deps/downloads/preview/install")
+    parser.add_argument("--native-archives", type=Path, default=ROOT / "deps/downloads/preview",
+                        help="Read-only manifest-pinned native notice archives")
+    parser.add_argument("--notice-cache", type=Path, default=ROOT / "deps/downloads/preview/license-sources")
+    parser.add_argument("--spatial-extension", type=Path,
+                        help="Use existing exact official bytes without downloading or changing their cache")
     parser.add_argument("--output", type=Path, default=ROOT / "dist/0.2.0-m2")
     parser.add_argument("--readme", type=Path,
                         help="Installation guide to embed; defaults to the matching M1 or M2 guide")

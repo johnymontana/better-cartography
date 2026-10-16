@@ -2,6 +2,19 @@
 # Build the internal preview locally; no hosted Actions or signing account needed.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+NATIVE_PREFIX=""
+NOTICE_CACHE="$ROOT/deps/downloads/preview/license-sources"
+NOTICE_FETCH=1
+while (($#)); do
+  case "$1" in
+    --native-prefix|--notice-cache)
+      if (($# < 2)); then echo "Missing value for $1" >&2; exit 2; fi
+      if [[ $1 == --native-prefix ]]; then NATIVE_PREFIX=$2; else NOTICE_CACHE=$2; fi
+      shift 2 ;;
+    --offline-notices) NOTICE_FETCH=0; shift ;;
+    *) echo "Usage: $0 [--native-prefix DIR] [--notice-cache DIR] [--offline-notices]" >&2; exit 2 ;;
+  esac
+done
 cd "$ROOT"
 if [[ -n $(git status --porcelain --untracked-files=normal) ]]; then
   echo "Commit the release source before building its distributable preview." >&2
@@ -13,16 +26,50 @@ if [[ $(uname -m) != arm64 ]]; then
 fi
 BUILD_COMMIT=$(git rev-parse HEAD)
 scripts/check-deployment-target.sh
-deps/build-preview-native.sh
+if [[ -n $NATIVE_PREFIX ]]; then
+  python3 scripts/bundle-preview-native.py --check-dependencies
+  python3 scripts/bundle-preview-native.py --prefix "$NATIVE_PREFIX" --audit-prefix
+else
+  deps/build-preview-native.sh
+  NATIVE_PREFIX="$ROOT/deps/downloads/preview/install"
+fi
+# Both Cargo builds use the audited driver build, including their native
+# headers. GDAL_STATIC is presence-based in gdal-sys and carto-data.
+NATIVE_PREFIX=$(cd "$NATIVE_PREFIX" && pwd -P)
+export GDAL_HOME="$NATIVE_PREFIX"
+export GDAL_INCLUDE_DIR="$NATIVE_PREFIX/include"
+export GDAL_LIB_DIR="$NATIVE_PREFIX/lib"
+export GDAL_VERSION
+GDAL_VERSION=$("$NATIVE_PREFIX/bin/gdal-config" --version)
+export GDAL_DYNAMIC=1
+unset GDAL_STATIC
+export PKG_CONFIG_PATH="$NATIVE_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+# The curated GDAL uses @rpath. Preserve existing Cargo flags and add a build
+# rpath for UniFFI and the sample generator, without a DYLD environment bypass.
+export CARGO_ENCODED_RUSTFLAGS
+CARGO_ENCODED_RUSTFLAGS=$(python3 - "$NATIVE_PREFIX" <<'PY'
+import os, sys
+existing = os.environ.get('CARGO_ENCODED_RUSTFLAGS')
+flags = existing.split('\x1f') if existing else os.environ.get('RUSTFLAGS', '').split()
+for argument in ('-Xlinker', '-rpath', '-Xlinker', sys.argv[1] + '/lib'):
+    flags.extend(('-C', 'link-arg=' + argument))
+print('\x1f'.join(flags))
+PY
+)
 scripts/build-engine.sh release
+python3 scripts/prepare-beta-sample.py --profile release
 cd app
 xcodegen generate
 xcodebuild -project BetterCartography.xcodeproj -scheme BetterCartography \
   -configuration Release -destination 'platform=macOS,arch=arm64' \
   -derivedDataPath "$ROOT/app/build" -jobs 4 \
-  ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES build
+  ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES \
+  "LIBRARY_SEARCH_PATHS=\"$NATIVE_PREFIX/lib\" \$(inherited)" \
+  "LD_RUNPATH_SEARCH_PATHS=\$(inherited) \"$NATIVE_PREFIX/lib\"" build
 cd "$ROOT"
-python3 scripts/collect-preview-licenses.py --fetch --output deps/downloads/preview/licenses
+NOTICE_ARGS=(--cache "$NOTICE_CACHE" --output deps/downloads/preview/licenses)
+if [[ $NOTICE_FETCH == 1 ]]; then NOTICE_ARGS+=(--fetch); fi
+python3 scripts/collect-preview-licenses.py "${NOTICE_ARGS[@]}"
 python3 - "$ROOT" "$BUILD_COMMIT" <<'PY'
 import hashlib, json, pathlib, subprocess, sys
 root = pathlib.Path(sys.argv[1])
