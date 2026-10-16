@@ -115,9 +115,20 @@ import Testing
         #expect(committed.count == 1)
         #expect(committed.first?.toolName == tool.name)
         let retained = try #require(handle.partialTranscript)
-        let encoded = String(decoding: try JSONEncoder().encode(retained), as: UTF8.self)
-        #expect(encoded.contains("EPSG:8857"))
-        #expect(encoded.contains("fake-call-0-0"))
+        let output = try #require(retained.compactMap { entry -> Transcript.ToolOutput? in
+            if case .toolOutput(let value) = entry { return value }
+            return nil
+        }.first)
+        #expect(output.id == committed.first?.callID)
+        let outputText = output.segments.compactMap { segment -> String? in
+            if case .text(let value) = segment { return value.content }
+            return nil
+        }.joined(separator: "\n")
+        let receiptText = try #require(outputText.components(separatedBy: "\nfixture-result").first)
+        let receipt = try CartoAgent.JSONValue.parse(receiptText)
+        #expect(receipt["crs"] == .object(["kind": .string("epsg"), "code": .integer(8857)]))
+        #expect(receipt["revision"] == .integer(Int64(beforeRevision + 1)))
+        #expect(receipt["document_id"] == .string(engine.documentId()))
         _ = try engine.undo()
         #expect(engine.crs() == beforeCRS)
         _ = try engine.redo()
