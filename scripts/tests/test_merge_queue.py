@@ -96,8 +96,8 @@ else:
         self.assert_not_merged(calls)
         self.assertTrue(any(call[:2] == ["pr", "edit"] and "ci-failed" in call for call in calls))
 
-    def test_successful_run_still_requires_actual_guard_and_engine(self):
-        for missing in ["Guard (Linux)", "Engine (Rust)"]:
+    def test_successful_run_still_requires_all_expected_jobs(self):
+        for missing in ["Guard (Linux)", "Engine (Rust)", "App (Xcode)"]:
             with self.subTest(missing=missing):
                 selected = {**run_record(1), "jobs": [job for job in jobs() if job["name"] != missing]}
                 self.assert_not_merged(self.queue([run_record(1)], selected))
@@ -113,6 +113,16 @@ else:
 
     def test_app_failure_blocks_even_an_inconsistent_successful_summary(self):
         self.assert_not_merged(self.queue([run_record(1)], {**run_record(1), "jobs": jobs("failure")}))
+
+    def test_app_pending_or_invalid_result_never_authorizes_merge(self):
+        for status, conclusion in [("queued", ""), ("in_progress", "success"),
+                                   ("completed", ""), ("completed", None),
+                                   ("completed", "neutral"), ("completed", "cancelled")]:
+            with self.subTest(status=status, conclusion=conclusion):
+                selected_jobs = jobs()
+                selected_jobs[-1].update(status=status, conclusion=conclusion)
+                self.assert_not_merged(self.queue([run_record(1)],
+                    {**run_record(1), "jobs": selected_jobs}))
 
     def test_path_filtered_app_skip_retains_required_guard_and_engine(self):
         calls = self.queue([run_record(1)], {**run_record(1), "jobs": jobs("skipped")})

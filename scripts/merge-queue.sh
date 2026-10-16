@@ -92,7 +92,9 @@ for pr in $prs; do
       continue
     fi
     if [ -n "$pending" ]; then say "#$pr: CI running ($(echo "$pending" | paste -sd, -)); next pass"; continue; fi
-    if ! grep -qx 'Guard (Linux)' <<<"$passed" || ! grep -qx 'Engine (Rust)' <<<"$passed"; then
+    if ! grep -qx 'Guard (Linux)' <<<"$passed" || ! grep -qx 'Engine (Rust)' <<<"$passed" ||
+       ! jq -e 'any(.[]; .name == "App (Xcode)" and .status == "completed" and
+          (.conclusion == "success" or .conclusion == "skipped"))' <<<"$ci" >/dev/null; then
       say "#$pr: no CI result on $head yet (is the \`approved\` label what triggered it?); next pass"
       continue
     fi
