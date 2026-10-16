@@ -1,34 +1,93 @@
-> **October 16:** Beta 0.5 is a feedback milestone and no longer the active one. The script's
-> default `milestone` is now `M3.1 - Full Agent`; pass the next milestone in the sequence
-> (M3.1 → M4 → M5 → M3.5 → M5.5) when M3.1 closes. Process rules are in AGENTS.md.
+# Roadmap scripts
 
-> **October 15:** Beta 0.5 (`docs/beta-0.5.md`) is the active milestone. The script now takes
-> `milestone` (default `Beta 0.5 - Controlled tester build`), `triage` (the triage issue number,
-> default #731) and `reviewers: 'both'` to restore the second reviewer; by default it
-> runs one correctness review, files no issues and writes no evidence documents.
->
-> October 14 scope update: `m3-round.js` is the historical full-M3 loop helper.
-> The owner now prioritizes M3 Interactive Agent Preview #670; unfinished full-agent
-> issues and #50 are in M3.1 milestone14. Read `docs/m3/671-interactive-preview-scope.md`
-> and the current issue milestones before selecting work or posting acceptance.
-> Do not infer full-agent completion from the narrower preview queue.
+| Script | Purpose |
+|---|---|
+| `m3-round.js` | Runs one round of the implementation loop: plan, implement, review and fix a batch of issues. |
+| `generate_issues.py` | Created the labels, milestones and issues from `PLAN.md` (October 2026). Idempotent (it matches by title and skips existing items); not part of normal work. `python3 scripts/roadmap/generate_issues.py [--repo owner/name] [--dry-run]` |
 
-# Roadmap loop scripts
+Process rules, the milestone sequence and the design references are in `AGENTS.md`; this file
+covers only how to run the loop.
 
-`m3-round.js` is the Claude Code Workflow script that ran rounds 1–7 of the M3 Agent v1
-implementation loop (2026-10-13/14). It is a plain-JavaScript orchestration script for the
-Claude Code `Workflow` tool (`agent()`, `parallel()`, `pipeline()`, `phase()`, `log()`);
-it is not a Node program. Launch it from a Claude Code session with:
+## Running a round
+
+`m3-round.js` is a script for the Claude Code `Workflow` tool, not a Node program. From a
+Claude Code session in an up-to-date `main` checkout, with `gh` authenticated:
 
 ```
 Workflow({ scriptPath: "scripts/roadmap/m3-round.js",
-           args: { repoDir: "<absolute main checkout>", repo: "johnymontana/better-cartography",
-                   today: "YYYY-MM-DD", round: N, batch: 4, issues: "auto" } })
+           args: { repoDir: "<absolute path to the main checkout>",
+                   repo: "johnymontana/better-cartography",
+                   today: "YYYY-MM-DD", round: N, issues: "auto" } })
 ```
 
-`issues: "auto"` makes a planner pick ready issues; `issues: [{number, hints}]` fixes the
-batch. The round returns one record per issue (PR number, approval, deferred items, new
-issues). Merging is deliberately outside the script: the orchestrator runs
-`scripts/local-ci.sh <pr> [<pr>...]` and merges by hand (see `docs/m3-handover.md`).
-Another coding agent without the Workflow tool can follow the same phases manually; the
-prompts in the script are the specification of each role.
+| Argument | Meaning |
+|---|---|
+| `repoDir` | Absolute path of the main checkout. Agents read it; they work in their own worktrees. |
+| `repo` | `johnymontana/better-cartography` |
+| `today` | Date used in comments and changelog entries. |
+| `round` | A label for agent names and logs. Any unused number works; rounds 1–15 are recorded in `docs/m3-status.md`. |
+| `issues` | `"auto"` lets a planner pick ready issues; `[{number, hints}]` fixes the batch and passes hints to the planner. |
+| `batch` | How many issues the planner picks with `"auto"` (default 6). |
+| `milestone` | Milestone to pick from (default `M3.1 - Full Agent`). |
+| `triage` | Triage issue for out-of-scope findings (default `731`). |
+| `reviewers` | `"both"` adds the acceptance reviewer; by default only the correctness reviewer runs. |
+
+### What a round does
+
+1. **Plan.** With `"auto"`, a planner picks ready issues. Then one planner per issue writes
+   code-level guidance and the contracts that parallel issues share.
+2. **Implement.** One agent per issue works in its own git worktree, runs the quality gates and
+   opens a pull request.
+3. **Review.** A correctness reviewer reads the pull request (plus an acceptance reviewer with
+   `reviewers: "both"`). Only `must_fix` findings block.
+4. **Fix.** Must-fix findings get up to two fix attempts, with a review after each.
+
+The round returns one record per issue: PR number, whether it was approved, a summary,
+deferred items, decisions, open must-fix and should-fix findings, and the native check steps.
+**The script never labels or merges anything.**
+
+### Which issues are ready
+
+The planner treats an issue as ready when:
+- it is open and in the chosen milestone;
+- it is not labelled `in-progress`, `blocked` or `type:epic`;
+- every issue under its `## Depends on` heading is closed, or is open but labelled `blocked`;
+- no open pull request references it.
+
+It does not require `agent-ready`. Dependencies decide the order, so keep the *Depends on*
+sections accurate: dated notes elsewhere in an issue body do not count. Pass `issues`
+explicitly to choose the batch yourself.
+
+## After a round
+
+- Add the `approved` label to each approved pull request. That starts one hosted CI run, and
+  `scripts/merge-queue.sh` (on a timer) merges approved pull requests whose checks pass.
+  Pull requests that change only `docs/`, `changelog.d/`, `website/` or root Markdown files
+  merge without a run.
+- A failed run adds `ci-failed` with the reason. Fix it, push, and remove the label.
+  `scripts/local-ci.sh <pr> [<pr>...]` is the fallback only when hosted runs cannot start.
+- Out-of-scope findings go as one line on the triage issue. Nobody files issues from a
+  branch, and there are no per-issue evidence documents.
+- UI pull requests name the native concept board (`design/native-v0.2/boards/`) and carry an
+  app screenshot or click path. The owner checks the running app from that click path; agents
+  do not drive the GUI while the Mac is in use.
+
+## Moving to the next milestone
+
+Pass `milestone` explicitly once M3.1 closes. The sequence and exact titles are:
+
+1. `M3.1 - Full Agent`
+2. `M4 Data acquisition`
+3. `M5 Illustration and layout`
+4. `M3.5 - Terrain v2`
+5. `M5.5 - Cartographic production and spatial data workflows`
+
+The prompts were written for M3. They call the work "the M3 Agent v1 implementation loop"
+and send agents to `docs/m3-readiness-review.md` for architecture decisions. Review and
+update them before the first M4 round.
+
+## Without the Workflow tool
+
+Another coding agent can run the same phases by hand. The prompt functions in `m3-round.js`
+(`pickPrompt`, `planPrompt`, `implementPrompt`, `reviewPrompt`, `fixPrompt`) are the
+specification of each role.
