@@ -152,3 +152,18 @@ performed here. No parser, generator, test, model, GUI or scenario/oracle execut
 was run. The one-layer fixture remains an unproven reproduction, and complete
 native/manual preservation, delivery/answer, current-main CI and qualification
 remain pending.
+
+
+## FF07 revised authoring check
+
+The [second authoring receipt](48-ff07-authoring-check02.json) checks task source
+`bdd02b0ce2e89729d6eff7001dc1873496b28bb7`, task SHA-256
+`161db95483c73619524a35d8c95110bca0a2f3f81ea4312abcfce4790e66fb48`.
+The frozen production CLI passes validation in 0.213 s and fixture/reference
+checking in 0.448 s, with no problems. The original authoring receipt remains
+unchanged and applies only to its original task hash.
+
+These checks construct the fixture and resolve references; they do not execute
+the revision precondition or final preservation assertion. Revision 1 remains a
+source-derived expected baseline awaiting a conformance run. No scenario, model,
+read-attribution, final-state or task-success qualification is claimed.
