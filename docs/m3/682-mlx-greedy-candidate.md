@@ -1,5 +1,13 @@
 # #682 allowed-mode MLX greedy candidate
 
+**Retired after cycle 22.** The actual Qwen rename again failed after its layer
+read on malformed tool syntax, with no effects. A fresh/continued read pair and
+the separate continued Stop probe passed, as did the Stop prerequisite listing;
+those read successes already worked under provider defaults. No new user task
+was demonstrated. Restore provider-default sampling and retain only bounded
+requested-mode audit metadata. The candidate's source and all attempts remain
+in history; this text does not rescore earlier failures.
+
 This candidate changes one requested generation option for acquired MLX providers:
 `samplingMode: .greedy`. Apple System providers retain their default sampling.
 Tool mode remains the SDK's normal allowed mode, numeric temperature remains
@@ -13,7 +21,7 @@ The actual-executor audit now records the bounded requested `sampling_mode`,
 separately from the unspecified numeric temperature. It does not claim a measured
 backend temperature or deterministic GPU execution.
 
-The purpose is to measure whether the existing sampler improves the malformed
+The purpose was to measure whether the existing sampler improves the malformed
 mutation-tool syntax observed in ordinary rename requests. Quality benefit is
 unproven at this source checkpoint. Every actual attempt, including failures,
 must be recorded separately from scripted option-forwarding tests. Repeat the

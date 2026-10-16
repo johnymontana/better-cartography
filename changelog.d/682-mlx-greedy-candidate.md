@@ -1,4 +1,4 @@
-Request the existing greedy sampler for MLX agent runs while retaining normal
-tool mode, System defaults and the production response cap. Record the requested
-sampling mode separately in actual input audits; actual-model benefit remains
-subject to the issue's recorded attempts and qualification gates.
+Record the bounded requested sampling mode in actual input audits while keeping
+provider-default sampling, normal tool mode and the production response cap.
+The cycle 22 MLX greedy candidate was retired after it demonstrated no new task
+success; its source and attempted outcomes remain in issue evidence.

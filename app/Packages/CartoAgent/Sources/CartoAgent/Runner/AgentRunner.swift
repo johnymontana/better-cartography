@@ -765,10 +765,7 @@ public actor AgentRunner {
             // The provider's nil default may exceed the admitted output reserve
             // (pinned MLX defaults to 4096). Author the bound here; the executor
             // wrapper forwards these actual options unchanged on every request.
-            // Compare the pinned MLX backend's existing greedy sampler without
-            // enabling required/guided tool mode or changing System defaults.
-            let options = GenerationOptions(samplingMode: acquired.identity.reference.kind == .mlx ? .greedy : nil,
-                                            maximumResponseTokens: current.limits.reservedOutputTokens)
+            let options = GenerationOptions(maximumResponseTokens: current.limits.reservedOutputTokens)
             let request = GenerationRequest(transcript: transcript, instructions: instructions,
                                             prompt: Prompt(prompt), tools: tools, options: options, profile: profile)
             monitor.beginCompute()

@@ -10,7 +10,7 @@ import Testing
 @Suite(ConversationFixtureLifetime(), .timeLimit(.minutes(1)), .serialized)
 struct GuidedToolModeTests {
     @Test(arguments: [ProviderKind.mlx, .system])
-    func selectedProviderKeepsDefaultToolModeAndRequestsMLXGreedyAcrossActualReadContinuations(kind: ProviderKind) async throws {
+    func selectedProviderKeepsDefaultModeAndNaturalAnswersAcrossActualReadContinuations(kind: ProviderKind) async throws {
         let directory = try TemporaryDirectory()
         let source = directory.url.appending(path: "guided-read.geojson")
         try BridgeFixtures.squareGeoJSON.write(to: source, atomically: true, encoding: .utf8)
@@ -55,9 +55,9 @@ struct GuidedToolModeTests {
             return (0...512).contains(cap)
         }, "Internal SDK requests may lower their remaining cap, never exceed the admitted reserve")
         #expect(requests.allSatisfy { $0.generationOptions.toolCallingMode == nil })
-        #expect(requests.allSatisfy { $0.generationOptions.samplingMode == (kind == .mlx ? .greedy : nil) })
+        #expect(requests.allSatisfy { $0.generationOptions.samplingMode == nil })
         #expect(requests.allSatisfy { $0.generationOptions.temperature == nil },
-                "Greedy is requested as a mode; no numeric backend temperature is fabricated")
+                "Numeric backend temperature is not fabricated from provider defaults")
         #expect(requests[0].enabledToolDefinitions == requests[1].enabledToolDefinitions,
                 "An internal SDK continuation retains the actual immutable tool window")
         #expect(CommittedToolCall.committed(in: requests[1].transcript).map(\.toolName) == ["layer_tree_list"])
@@ -77,8 +77,8 @@ struct GuidedToolModeTests {
         #expect(reports.count == requests.count)
         for request in requests {
             let report = try #require(reports.first { $0["request_id"] == .string(request.id.uuidString) })
-            #expect(report["sampling_mode"] == .string(kind == .mlx ? "greedy" : "provider_default"))
-            #expect(report["sampling_option_present"] == .bool(kind == .mlx))
+            #expect(report["sampling_mode"] == .string("provider_default"))
+            #expect(report["sampling_option_present"] == .bool(false))
             #expect(report["temperature"] == .null && report["tool_calling_mode"] == .string("provider_default"))
             #expect(report["reserved_output"] == .integer(512))
             let cap = try #require(request.generationOptions.maximumResponseTokens)
