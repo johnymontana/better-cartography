@@ -94,6 +94,8 @@ final class RequestBudgetAttempt: Sendable {
         }
     }
 
+    func refuse() { state.withLock { $0.status = .refused } }
+
     var measurement: RequestBudgetMeasurement {
         state.withLock { value in
             RequestBudgetMeasurement(requestID: requestID, configuredContextTokens: configured.contextTokens,
@@ -188,6 +190,16 @@ struct BudgetedLanguageModel<Base: FoundationModels.LanguageModel>: FoundationMo
             case .unqualified:
                 try await base.respond(to: request, model: model.base, streamingInto: channel)
             case .preparedMLXInput(let ensureInstalled):
+                // mlx-swift-lm 3.32.3 can fall back from a tool-aware input to
+                // a baseline schema input, or append reasoning to a second-phase
+                // input without calling the processor again. Those combinations
+                // need their own exact boundary proof; do not infer it from the
+                // supported non-reasoning tool-aware path's count.
+                if attempt.enabledToolCount > 0,
+                   request.schema != nil || model.base.capabilities.contains(.reasoning) {
+                    attempt.refuse()
+                    throw ProviderError.generationFailed("request_budget.unsupported_mlx_combination")
+                }
                 try await ensureInstalled()
                 try await RequestInputScope.$current.withValue(attempt) {
                     try await base.respond(to: request, model: model.base, streamingInto: channel)
