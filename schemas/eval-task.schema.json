@@ -94,8 +94,49 @@
       ]
     },
     "Assertion": {
-      "description": "What must hold. Never code: an inspection id, a pointer and an expected\nvalue; a file; or an image and a metric.",
+      "description": "What must hold. Never code: saved state, an actual verified tool result,\na file, or an image and a metric.",
       "oneOf": [
+        {
+          "description": "An actual production-runner tool result, never a fresh inspection or\ngenerated prose. The latest matching call must have a verified successful\nresolution; its structured result is compared with the same typed rules\nas an engine assertion. Valid only after execution, not as a precondition.",
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "type": "string"
+            },
+            "turn_index": {
+              "description": "Trusted script prompt index (0-based among all turns, not only\nprompts). Required in a multi-prompt read-only task.\nLegacy v1 artifacts have no attribution and cannot satisfy it.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0,
+              "default": null
+            },
+            "arguments_subset": {
+              "description": "Top-level argument fields that must occur with equal JSON values in\nthe actual call. Omitted/null matches any arguments; strings may be\nfixture layer references. Nested values compare exactly.",
+              "default": null
+            },
+            "pointer": {
+              "description": "RFC 6901 pointer into the actual successful result, not the outcome.",
+              "type": "string"
+            },
+            "expect": {
+              "$ref": "#/$defs/Expectation"
+            },
+            "assert": {
+              "type": "string",
+              "const": "verified_tool"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "assert",
+            "operation_id",
+            "pointer",
+            "expect"
+          ]
+        },
         {
           "description": "Engine state: run the inspection `operation_id` with `arguments` on\nthe saved package and compare the value at `pointer` in its\n`success` result.",
           "type": "object",
@@ -536,6 +577,21 @@
       "properties": {
         "outcome": {
           "$ref": "#/$defs/ExpectedOutcome"
+        },
+        "read_only": {
+          "description": "A query/inspection task whose success requires actual tool evidence.\nCorpus authors must mark read-only tasks; final fixture state alone does\nnot prove that the agent read it. Existing mutation tasks default false.",
+          "type": "boolean",
+          "default": false
+        },
+        "read_only_turns": {
+          "description": "Prompt indices whose requested reads need verified evidence. Mandatory\nfor a multi-prompt read-only task, at most 128 distinct prompt turns.\nClarification prompts need not be declared as requested reads. Corpus\nreview must declare every requested query; prose is never guessed at.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "default": []
         },
         "assertions": {
           "type": "array",

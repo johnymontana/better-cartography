@@ -1,5 +1,8 @@
-//! Private production-runner evidence (#331). This reader verifies transport
-//! integrity only; #666 owns assertions against the observed tool results.
+//! Private production-runner evidence (#331/#666). Only the integrity-checked
+//! reader constructs evidence accepted by tool assertions. Legacy v1 records
+//! remain unscoped; v2 binds each record to a trusted script prompt and can carry
+//! an actual job resolution without fabricating a replacement engine outcome.
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
@@ -7,7 +10,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::Outcome;
+use crate::{JobState, Outcome};
 
 pub const VERIFIED_TOOL_ARTIFACT: &str = "verified-tools.jsonl";
 pub const MAX_VERIFIED_TOOL_BYTES: u64 = 32 << 20;
@@ -25,6 +28,147 @@ pub struct VerifiedToolRecord {
     pub arguments: serde_json::Value,
     pub expected_revision: Option<u64>,
     pub outcome: Outcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_index: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<VerifiedToolJob>,
+}
+
+/// A registry snapshot attached to its actual `job_started` call. The native
+/// job operation name is provenance, not a guessed manifest-row mapping.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerifiedToolJob {
+    pub job_id: String,
+    pub operation_key: String,
+    pub operation_id: Option<String>,
+    pub state: JobState,
+    pub result: Option<serde_json::Value>,
+}
+
+/// Read-only evidence with private construction. A model-authored JSON value or
+/// a caller-created record vector cannot be supplied as verified evidence.
+#[derive(Debug)]
+pub struct VerifiedTools {
+    records: Vec<VerifiedToolRecord>,
+}
+
+impl VerifiedTools {
+    pub fn len(&self) -> usize {
+        self.records.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.records.is_empty()
+    }
+
+    /// Check attribution against the trusted resolved script, not a model field.
+    pub fn validate_task_turns(&self, task: &carto_core::eval::EvalTask) -> Result<(), String> {
+        for record in &self.records {
+            if let Some(index) = record.turn_index
+                && !matches!(
+                    task.turns.get(index as usize),
+                    Some(carto_core::eval::Turn::Prompt { .. })
+                )
+            {
+                return Err("verified-tool evidence names no scripted prompt turn".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn latest_result(
+        &self,
+        operation: &str,
+        subset: &serde_json::Value,
+        turn: Option<u32>,
+    ) -> Result<(&serde_json::Value, &str), &'static str> {
+        if !subset.is_null() && !subset.is_object() {
+            return Err("tool_arguments");
+        }
+        // Select the last matching *attempt*, then resolve only that key. A
+        // late resolution of an older job cannot select an older attempt.
+        let mut seen = HashSet::new();
+        let mut selected = None;
+        for record in &self.records {
+            if !seen.insert(&record.operation_key) {
+                continue;
+            }
+            let matches_arguments = subset.is_null()
+                || subset.as_object().is_some_and(|fields| {
+                    record.arguments.as_object().is_some_and(|actual| {
+                        fields
+                            .iter()
+                            .all(|(key, value)| actual.get(key) == Some(value))
+                    })
+                });
+            if record.operation_id == operation
+                && turn.is_none_or(|index| record.turn_index == Some(index))
+                && matches_arguments
+            {
+                selected = Some(record);
+            }
+        }
+        let selected = selected.ok_or("tool_missing")?;
+        let records: Vec<_> = self
+            .records
+            .iter()
+            .filter(|record| record.operation_key == selected.operation_key)
+            .collect();
+        // A job supplement retains the original JobStarted outcome for
+        // provenance; it does not replace a newer native/approval completion.
+        let latest = records
+            .iter()
+            .rev()
+            .find(|record| record.job.is_none())
+            .or_else(|| records.last())
+            .ok_or("tool_missing")?;
+        let mut terminal = None;
+        let mut job = None;
+        let mut started = false;
+        for record in &records {
+            match &record.outcome {
+                Outcome::JobStarted { .. } => {
+                    started = true;
+                }
+                Outcome::NeedsApproval { .. }
+                | Outcome::NeedsInput { .. }
+                | Outcome::JobProgress { .. } => {}
+                outcome => {
+                    if terminal.is_some_and(|previous| previous != outcome) {
+                        return Err("tool_conflict");
+                    }
+                    terminal = Some(outcome);
+                }
+            }
+            if let Some(resolution) = &record.job {
+                if job.is_some_and(|previous| previous != resolution) {
+                    return Err("tool_conflict");
+                }
+                job = Some(resolution);
+            }
+        }
+        if started {
+            let resolution = job.ok_or("tool_unresolved")?;
+            if resolution.state != JobState::Completed {
+                return Err("tool_unsuccessful");
+            }
+        }
+        match &latest.outcome {
+            Outcome::Success { result, .. } => Ok((result, &selected.operation_key)),
+            Outcome::JobStarted { .. } | Outcome::JobProgress { .. } => {
+                if terminal.is_some() {
+                    return Err("tool_conflict");
+                }
+                let job = job.ok_or("tool_unresolved")?;
+                if job.state != JobState::Completed {
+                    return Err("tool_unsuccessful");
+                }
+                let result = job.result.as_ref().ok_or("tool_result_missing")?;
+                Ok((result, &selected.operation_key))
+            }
+            _ => Err("tool_unsuccessful"),
+        }
+    }
 }
 
 /// Open the one fixed artifact without following a symlink. Hash, count, strict
@@ -34,7 +178,7 @@ pub fn read_verified_tools(
     artifact: &str,
     expected_sha256: &str,
     expected_records: usize,
-) -> Result<Vec<VerifiedToolRecord>, String> {
+) -> Result<VerifiedTools, String> {
     if artifact != VERIFIED_TOOL_ARTIFACT
         || expected_records > MAX_VERIFIED_TOOL_RECORDS
         || expected_sha256.len() != 64
@@ -81,8 +225,38 @@ pub fn read_verified_tools(
         hash.update(&line);
         let record: VerifiedToolRecord =
             serde_json::from_slice(&line).map_err(|_| "invalid verified-tool record")?;
+        let shape: serde_json::Value =
+            serde_json::from_slice(&line).map_err(|_| "invalid verified-tool JSON")?;
+        if record.schema_version == 1
+            && (shape.get("turn_index").is_some() || shape.get("job").is_some())
+        {
+            return Err("version 1 verified-tool records cannot carry version 2 fields".into());
+        }
+        let outcome = shape
+            .get("outcome")
+            .and_then(serde_json::Value::as_object)
+            .ok_or("invalid verified outcome")?;
+        let allowed: &[&str] = match record.outcome {
+            Outcome::Success { .. } => &["outcome", "revision", "result", "summary"],
+            Outcome::Unchanged { .. } => &["outcome", "revision"],
+            Outcome::ValidationError { .. } => &["outcome", "errors"],
+            Outcome::StaleRevision { .. } => &["outcome", "expected", "actual"],
+            Outcome::Denied { .. } => &["outcome", "reason_code", "scope", "diagnostic"],
+            Outcome::NeedsInput { .. } => &["outcome", "field", "question"],
+            Outcome::NeedsApproval { .. } => &["outcome", "approval_id", "effect", "scope"],
+            Outcome::Unavailable { .. } => &["outcome", "state", "owner", "milestone"],
+            Outcome::Cancelled { .. } => &["outcome", "job_id"],
+            Outcome::JobStarted { .. } => &["outcome", "job_id", "kind"],
+            Outcome::JobProgress { .. } => &["outcome", "job_id", "stage", "done", "total"],
+            Outcome::Failed { .. } => &["outcome", "message"],
+        };
+        if outcome.keys().any(|key| !allowed.contains(&key.as_str())) {
+            return Err("verified outcome contains fields outside its schema".into());
+        }
         let parts: Vec<_> = record.operation_key.split(':').collect();
-        if record.schema_version != 1
+        if !matches!(record.schema_version, 1 | 2)
+            || (record.schema_version == 1 && (record.turn_index.is_some() || record.job.is_some()))
+            || (record.schema_version == 2 && record.turn_index.is_none())
             || parts.len() != 3
             || parts[0] != "op"
             || uuid::Uuid::parse_str(parts[1]).is_err()
@@ -97,13 +271,263 @@ pub fn read_verified_tools(
     if records.len() != expected_records || format!("{:x}", hash.finalize()) != expected_sha256 {
         return Err("verified-tool artifact hash or count differs from its receipt".into());
     }
-    Ok(records)
+    let mut keys: HashMap<&str, &VerifiedToolRecord> = HashMap::new();
+    let mut jobs: HashMap<&str, &str> = HashMap::new();
+    let mut started_jobs: HashMap<&str, &str> = HashMap::new();
+    for record in &records {
+        if let Some(original) = keys.insert(&record.operation_key, record)
+            && (original.operation_id != record.operation_id
+                || original.arguments != record.arguments
+                || original.expected_revision != record.expected_revision
+                || original.turn_index != record.turn_index
+                || original.schema_version != record.schema_version)
+        {
+            return Err("verified-tool key changes its original call provenance".into());
+        }
+        if let Outcome::JobStarted { job_id, .. } | Outcome::JobProgress { job_id, .. } =
+            &record.outcome
+        {
+            if uuid::Uuid::parse_str(job_id).is_err() {
+                return Err("invalid verified job identity".into());
+            }
+            if let Some(owner) = jobs.insert(job_id, &record.operation_key)
+                && owner != record.operation_key
+            {
+                return Err("verified job identity collides across operation keys".into());
+            }
+            if matches!(record.outcome, Outcome::JobStarted { .. }) {
+                if let Some(original) = started_jobs.insert(&record.operation_key, job_id)
+                    && original != job_id
+                {
+                    return Err("verified operation key changes its original job identity".into());
+                }
+            } else if started_jobs.get(record.operation_key.as_str()).copied()
+                != Some(job_id.as_str())
+            {
+                return Err("verified job progress has no original job_started binding".into());
+            }
+        }
+        if let Some(job) = &record.job {
+            let id = match &record.outcome {
+                Outcome::JobStarted { job_id, .. } | Outcome::JobProgress { job_id, .. } => job_id,
+                _ => return Err("verified job resolution has no original job call".into()),
+            };
+            if job.job_id != *id || job.operation_key != record.operation_key {
+                return Err("verified job resolution differs from its original job/key".into());
+            }
+            if started_jobs.get(record.operation_key.as_str()).copied() != Some(job.job_id.as_str())
+            {
+                return Err("verified job resolution has no original job_started binding".into());
+            }
+        }
+    }
+    Ok(VerifiedTools { records })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn record(key: &str, outcome: serde_json::Value) -> serde_json::Value {
+        json!({"schema_version":2,"operation_key":key,"operation_id":"data.database.query",
+            "arguments":{"sql":"SELECT 42"},"expected_revision":0,"turn_index":0,"outcome":outcome})
+    }
+    fn read(records: &[serde_json::Value]) -> Result<VerifiedTools, String> {
+        let output = tempfile::tempdir().unwrap();
+        let bytes: String = records.iter().map(|record| format!("{record}\n")).collect();
+        std::fs::write(output.path().join(VERIFIED_TOOL_ARTIFACT), &bytes).unwrap();
+        read_verified_tools(
+            output.path(),
+            VERIFIED_TOOL_ARTIFACT,
+            &format!("{:x}", Sha256::digest(bytes.as_bytes())),
+            records.len(),
+        )
+    }
+    fn key(index: u64) -> String {
+        format!("op:00000000-0000-4000-8000-000000000001:{index}")
+    }
+    fn success(value: u32) -> serde_json::Value {
+        json!({"outcome":"success","revision":0,"result":{"rows":[[value]]},"summary":"Actual"})
+    }
+
+    #[test]
+    fn latest_matching_attempt_and_resolution_cannot_cherry_pick_success() {
+        let original = record(&key(1), success(42));
+        let wrong = record(&key(2), success(7));
+        let tools = read(&[original.clone(), wrong]).unwrap();
+        assert_eq!(
+            tools
+                .latest_result("data.database.query", &json!({"sql":"SELECT 42"}), Some(0))
+                .unwrap()
+                .0,
+            &json!({"rows":[[7]]})
+        );
+        assert!(
+            tools
+                .latest_result("data.database.query", &json!({"sql":"SELECT 7"}), Some(0))
+                .is_err()
+        );
+        assert!(
+            tools
+                .latest_result("layer.tree.list", &json!({}), Some(0))
+                .is_err()
+        );
+        assert!(
+            tools
+                .latest_result("data.database.query", &json!({}), Some(1))
+                .is_err()
+        );
+        for outcome in [
+            json!({"outcome":"denied","reason_code":"policy.test","scope":"data.database.query"}),
+            json!({"outcome":"failed","message":"No"}),
+            json!({"outcome":"stale_revision","expected":0,"actual":1}),
+            json!({"outcome":"unavailable","state":"unavailable"}),
+            json!({"outcome":"cancelled","job_id":null}),
+        ] {
+            let negative = record(&key(1), outcome);
+            for records in [
+                vec![original.clone(), negative.clone()],
+                vec![negative, original.clone()],
+            ] {
+                let tools = read(&records).unwrap();
+                assert_eq!(
+                    tools.latest_result("data.database.query", &json!({}), None),
+                    Err("tool_conflict")
+                );
+            }
+        }
+        for pending in [
+            json!({"outcome":"needs_input","field":"actual","question":"Continue?"}),
+            json!({"outcome":"needs_approval","approval_id":"actual","effect":"download","scope":"data.database.query"}),
+        ] {
+            let tools = read(&[record(&key(1), pending), original.clone()]).unwrap();
+            assert!(
+                tools
+                    .latest_result("data.database.query", &json!({}), Some(0))
+                    .is_ok()
+            );
+        }
+    }
+
+    #[test]
+    fn job_resolution_requires_exact_started_id_key_and_successful_actual_state() {
+        let job_id = "00000000-0000-4000-8000-000000000002";
+        let start = record(
+            &key(1),
+            json!({"outcome":"job_started","job_id":job_id,"kind":"native.actual-name"}),
+        );
+        let mut resolved = start.clone();
+        resolved["job"] = json!({"job_id":job_id,"operation_key":key(1),"operation_id":"native.other-name",
+            "state":"completed","result":{"rows":[[42]]}});
+        let tools = read(&[start.clone(), resolved.clone()]).unwrap();
+        assert_eq!(
+            tools
+                .latest_result("data.database.query", &json!({}), Some(0))
+                .unwrap()
+                .0,
+            &json!({"rows":[[42]]})
+        );
+        let completion = record(&key(1), success(42));
+        assert!(
+            read(&[start.clone(), completion, resolved.clone()])
+                .unwrap()
+                .latest_result("data.database.query", &json!({}), Some(0))
+                .is_ok()
+        );
+        assert_eq!(
+            read(std::slice::from_ref(&start)).unwrap().latest_result(
+                "data.database.query",
+                &json!({}),
+                None
+            ),
+            Err("tool_unresolved")
+        );
+        for state in ["running", "failed", "cancelled", "unknown_effect"] {
+            let mut failed = resolved.clone();
+            failed["job"]["state"] = json!(state);
+            let tools = read(&[start.clone(), failed.clone()]).unwrap();
+            assert_eq!(
+                tools.latest_result("data.database.query", &json!({}), None),
+                Err("tool_unsuccessful")
+            );
+            assert_eq!(
+                read(&[start.clone(), failed, resolved.clone()])
+                    .unwrap()
+                    .latest_result("data.database.query", &json!({}), None),
+                Err("tool_conflict")
+            );
+        }
+        let mut foreign = resolved.clone();
+        foreign["job"]["operation_key"] = json!(key(2));
+        assert!(read(&[start.clone(), foreign]).is_err());
+        let mut foreign = resolved.clone();
+        foreign["job"]["job_id"] = json!("00000000-0000-4000-8000-000000000003");
+        assert!(read(&[start.clone(), foreign]).is_err());
+        let mut collision = start.clone();
+        collision["operation_key"] = json!(key(2));
+        assert!(read(&[start.clone(), collision]).is_err());
+        let mut progress = resolved.clone();
+        progress["outcome"] =
+            json!({"outcome":"job_progress","job_id":job_id,"stage":"write","done":1,"total":1});
+        assert!(read(&[progress.clone()]).is_err());
+        assert!(read(&[start, progress]).is_ok());
+    }
+
+    #[test]
+    fn denied_diagnostics_remain_native_evidence_without_becoming_success() {
+        let denied = record(
+            &key(1),
+            json!({"outcome":"denied", "reason_code":"policy.constraint",
+            "scope":"data.database.query", "diagnostic":"Use a permitted inspection."}),
+        );
+        let tools = read(&[denied]).unwrap();
+        assert_eq!(
+            tools.latest_result("data.database.query", &json!({}), Some(0)),
+            Err("tool_unsuccessful")
+        );
+    }
+
+    #[test]
+    fn versions_and_prompt_provenance_are_explicit() {
+        let actual = record(&key(1), success(42));
+        let mut legacy = actual.clone();
+        legacy["schema_version"] = json!(1);
+        legacy.as_object_mut().unwrap().remove("turn_index");
+        let tools = read(&[legacy.clone()]).unwrap();
+        assert!(
+            tools
+                .latest_result("data.database.query", &json!({}), None)
+                .is_ok()
+        );
+        assert_eq!(
+            tools.latest_result("data.database.query", &json!({}), Some(0)),
+            Err("tool_missing")
+        );
+        let mut invalid = actual.clone();
+        invalid["schema_version"] = json!(3);
+        assert!(read(&[invalid]).is_err());
+        let mut invalid = actual.clone();
+        invalid.as_object_mut().unwrap().remove("turn_index");
+        assert!(read(&[invalid]).is_err());
+        let mut invalid = actual.clone();
+        invalid["schema_version"] = json!(1);
+        assert!(read(&[invalid]).is_err());
+        for field in [
+            "arguments",
+            "operation_id",
+            "expected_revision",
+            "turn_index",
+        ] {
+            let mut changed = actual.clone();
+            changed[field] = match field {
+                "arguments" => json!({"sql":"SELECT 7"}),
+                "operation_id" => json!("layer.tree.list"),
+                _ => json!(1),
+            };
+            assert!(read(&[actual.clone(), changed]).is_err(), "{field}");
+        }
+    }
 
     #[test]
     fn tool_evidence_requires_exact_receipt_schema_and_regular_owned_path() {
