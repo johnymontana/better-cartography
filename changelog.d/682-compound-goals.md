@@ -39,9 +39,6 @@ Keep explicit finish witnesses and all effect/Stop/final
 verification guards. Source regressions and actual-model/native execution are
 pending; no additional task success or qualification is claimed.
 
-Select the pinned SDK's guided required tool mode for MLX agent requests with
-enabled tools, retaining default System behavior and unchanged budgets. Present
-explicit read-only finish guidance for MLX and refuse missing guided capability
-before inference. Keep every existing effect/completion guard. This source
-experiment retains the SDK's known 512-token closing-bias and incomplete-output
-limitations; focused tests, actual-model trials, Stop and native checks are pending.
+Keep provider-default generation after actual-model comparison of guided mode.
+The guided-capability preflight remains available for explicitly required requests;
+no guided mode is automatically selected by the production runner.

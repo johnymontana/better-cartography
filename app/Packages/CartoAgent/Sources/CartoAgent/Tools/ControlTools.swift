@@ -125,7 +125,6 @@ public struct InspectTool: Tool, Sendable {
     private let ranking: PhaseRanking?
     private let controls: ControlState?
     private let domainWindow: DomainToolWindow
-    private let eligibility: DomainToolEligibility
 
     init(invoker: any CapabilityInvoker, manifest: CapabilityManifest, turn: TurnContext,
          ranking: PhaseRanking? = nil, controls: ControlState? = nil, domainWindow: DomainToolWindow = .two) {
@@ -135,16 +134,7 @@ public struct InspectTool: Tool, Sendable {
         self.ranking = ranking
         self.controls = controls
         self.domainWindow = domainWindow
-        self.eligibility = .inspections
     }
-
-    private init(_ original: Self, presentation: GoalPlanPresentation) {
-        invoker = original.invoker; manifest = original.manifest; turn = original.turn
-        ranking = original.ranking; controls = original.controls; domainWindow = original.domainWindow
-        eligibility = presentation.domainEligibility
-    }
-
-    func presenting(_ presentation: GoalPlanPresentation) -> Self { Self(self, presentation: presentation) }
 
     /// Runs in the run's action slot, like every engine call of the run (#564).
     public func call(arguments: Arguments) async throws -> String {
@@ -213,9 +203,7 @@ public struct InspectTool: Tool, Sendable {
         }
         if let active = controls?.activeTools {
             lines.append("callable_in_current_turn: \(active.names.contains(row.toolName))")
-            if !eligibility.includes(row), row.isImplemented || row.availability.state == "host-only" {
-                lines.append("Runner prerequisite: submit the complete goal_plan through switch_phase before effects become callable. This schema inspection does not admit a plan or change the tool window.")
-            } else if row.isImplemented || row.availability.state == "host-only", !active.names.contains(row.toolName), let ranking, let controls {
+            if row.isImplemented || row.availability.state == "host-only", !active.names.contains(row.toolName), let ranking, let controls {
                 // An inspected row must be reachable, including one crowded out of
                 // its own phase's five domain slots. Carry the original goal and
                 // pin the exact inspected operation; do not treat discovery as an
@@ -224,8 +212,7 @@ public struct InspectTool: Tool, Sendable {
                     ? active.phase : ToolPhase.phase(forDomain: row.domain)
                 var request = active.request
                 request.requestedOperationIDs = [row.id]
-                let names = ControlToolName.all + ranking.domainTools(for: phase, request: request,
-                    limit: domainWindow.rawValue, eligibility: eligibility).map(\.name)
+                let names = ControlToolName.all + ranking.domainTools(for: phase, request: request, limit: domainWindow.rawValue).map(\.name)
                 if names.contains(row.toolName) {
                     controls.record(PhaseSwitch(phase: phase, reason: "Present the inspected tool \(row.toolName)",
                                                 request: request, toolNames: names))
@@ -335,36 +322,22 @@ public struct SwitchPhaseTool: Tool, Sendable {
         guard let phase = ToolPhase(rawValue: raw.trimmingCharacters(in: .whitespaces).lowercased()) else {
             return "Unknown phase \(raw). Phases: \(ToolPhase.allCases.map(\.rawValue).joined(separator: ", "))."
         }
-        let named = ranking.explicitlyNamedOperationIDs(for: phase, text: reason)
-        let eligibility = presentation.domainEligibility
-        let needsPlan = named.contains { id in
-            ranking.catalog.manifest.row(id: id).map { !eligibility.includes($0) } ?? false
-        }
-        let prerequisite = needsPlan ? "\nEffects become callable only after the complete goal_plan is admitted through switch_phase." : ""
         if goalPlanJSON == nil, let active = state.activeTools, active.phase == phase {
-            let missing = named.contains { id in
-                guard let row = ranking.catalog.manifest.row(id: id), eligibility.includes(row) else { return false }
-                return !active.names.contains(row.toolName)
+            let missing = ranking.explicitlyNamedOperationIDs(for: phase, text: reason).contains {
+                !active.names.contains(CapabilityManifest.toolName(for: $0))
             }
             if !missing {
-                return "Already active; no transition was made. Current tools: " + active.names.sorted().joined(separator: ", ") + prerequisite
+                return "Already active; no transition was made. Current tools: " + active.names.sorted().joined(separator: ", ")
             }
         }
         // Ranked once: the answer and the next turn's tools come from the same request
         // (`ToolBridge.generationTools(for:)`, #564).
         let request = RoutingRequest(text: reason)
-        // A submitted plan does not alter this SDK window. These next-window
-        // names are conditional: classifyAfterTurn must first admit the plan.
-        let nextEligibility: DomainToolEligibility = goalPlanJSON == nil ? eligibility : .all
-        let names = ControlToolName.all + ranking.domainTools(for: phase, request: request,
-            limit: domainWindow.rawValue, eligibility: nextEligibility).map(\.name)
+        let names = ControlToolName.all + ranking.domainTools(for: phase, request: request, limit: domainWindow.rawValue).map(\.name)
         state.record(PhaseSwitch(phase: phase, reason: reason, request: request, toolNames: names))
         if let goalPlanJSON { state.proposePlan(goalPlanJSON) }
-        if goalPlanJSON != nil {
-            return "The model-authored goal plan is submitted for runner validation; it is not yet admitted or permission. If admitted, the next turn uses phase \(phase.rawValue); tools: " + names.joined(separator: ", ")
-        }
-        return (needsPlan ? "Effects become callable only after the complete goal_plan is admitted through switch_phase.\n" : "")
-            + "phase \(phase.rawValue) is active from the next turn; tools: " + names.joined(separator: ", ")
+        return "phase \(phase.rawValue) is active from the next turn; tools: " + names.joined(separator: ", ")
+            + (goalPlanJSON == nil ? "" : "\nThe model-authored goal plan is submitted for runner validation; it is not yet admitted or permission.")
             }()
     }
 }

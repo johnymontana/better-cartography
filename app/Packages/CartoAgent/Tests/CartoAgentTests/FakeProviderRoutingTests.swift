@@ -22,14 +22,13 @@ struct FakeProviderRoutingTests {
         }
     }
 
-    static func run(_ calls: [(String, String)], bridge: ToolBridge, phase: ToolPhase, text: String,
-                    presentation: GoalPlanPresentation = .needsPlan) async throws -> GenerationResult {
+    static func run(_ calls: [(String, String)], bridge: ToolBridge, phase: ToolPhase, text: String) async throws -> GenerationResult {
         // One model turn per call, so calls run in order; then the answer.
         let script = calls.map { FakeTurn(steps: [.toolCall(name: $0.0, argumentsJSON: $0.1)]) }
             + [FakeTurn(steps: [.text("Done.")])]
         let provider = Fixtures.textProvider(script)
         bridge.beginTurn()
-        let tools = bridge.generationTools(phase: phase, request: RoutingRequest(text: text), presentation: presentation)
+        let tools = bridge.generationTools(phase: phase, request: RoutingRequest(text: text))
         for (name, _) in calls {
             #expect(tools.contains { $0.name == name }, "\(name) is routed to \(phase)")
         }
@@ -88,7 +87,7 @@ struct FakeProviderRoutingTests {
             let tool = try #require(routed.first, "\(phase)")
             let domain = try #require(phase.domains.sorted().first)
             let result = try await Self.run([("discover_capabilities", #"{"domain": "\#(domain)"}"#), (tool.name, "{}")],
-                                            bridge: bridge, phase: phase, text: "", presentation: .frozen(epoch: 0))
+                                            bridge: bridge, phase: phase, text: "")
             let outputs = Self.outputs(result)
             #expect(outputs.map(\.tool) == ["discover_capabilities", tool.name], "\(phase)")
             #expect(outputs.first?.text.isEmpty == false)
@@ -107,7 +106,7 @@ struct FakeProviderRoutingTests {
         _ = directory
         let bridge = try ToolBridge(invoker: engine, runID: UUID())
         let result = try await Self.run([("terrain_retouch_apply", #"{"layer_id": "\#(layer.id)"}"#)], bridge: bridge,
-                                        phase: .terrain, text: "retouch the terrain", presentation: .frozen(epoch: 0))
+                                        phase: .terrain, text: "retouch the terrain")
         let output = try #require(Self.outputs(result).first)
         #expect(output.text.hasPrefix("outcome: unavailable\noperation: terrain.retouch.apply\nstate: unavailable\nmilestone: M3.5"))
     }
@@ -150,10 +149,10 @@ struct FakeProviderRoutingTests {
         let arguments = JSONValue.object(["path": .string(path), "format": .string("png")]).jsonText
         let bridge = try ToolBridge(invoker: engine, runID: UUID())
         _ = try await Self.run([("switch_phase", #"{"phase": "output", "reason": "export a PNG"}"#)], bridge: bridge,
-                               phase: .documentData, text: "reproject, then export a PNG", presentation: .frozen(epoch: 0))
+                               phase: .documentData, text: "reproject, then export a PNG")
         let next = try #require(bridge.controls.takePhaseSwitch())
         let result = try await Self.run([("export_raster_run", arguments)], bridge: bridge,
-                                        phase: next.phase, text: next.reason, presentation: .frozen(epoch: 0))
+                                        phase: next.phase, text: next.reason)
         let output = try #require(Self.outputs(result).first)
         #expect(output.text.hasPrefix("outcome: needs_approval\noperation: export.raster.run\napproval_id: "))
         #expect(output.text.contains("effect: file_overwrite\nscope: export.raster.run"))

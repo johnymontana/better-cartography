@@ -201,14 +201,12 @@ struct CompoundGoalRecoveryTests {
         #expect(summary.finalRevision == 0 && fixture.host.engine.revision() == 0 && !summary.hasInFlightEffect)
     }
 
-    @Test func withheldInnerEffectCannotBecomeAnUnplannedObservationAnswer() async throws {
+    @Test func deniedInnerEffectCannotBecomeAnUnplannedObservationAnswer() async throws {
         let fixture = try await AgentRunnerTests.harness([
             FakeTurn(steps: [.observeRequest { try GoalScript.requireCallable("layer_tree_list", in: $0) },
                 .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
             GoalScript.inspect("capability_registry_run"),
-            FakeTurn(steps: [.observeRequest { request in
-                #expect(!request.enabledToolDefinitions.contains { $0.name == "capability_registry_run" })
-            },
+            FakeTurn(steps: [.observeRequest { try GoalScript.requireCallable("capability_registry_run", in: $0) },
                 .toolCall(name: "capability_registry_run", argumentsJSON: #"{"id":"layer.opacity.set","arguments":{"layer_id":"guessed","opacity":0.6}}"#)]),
             Self.observationFinish("The layer list is empty."),
             Self.observationFinish("The layer list is empty."),
@@ -217,8 +215,8 @@ struct CompoundGoalRecoveryTests {
         _ = try await fixture.runner.start(goal: "Read layer_tree_list and report layer names", profile: AgentRunnerTests.profile, limits: Self.limits)
         let (summary, _) = try await AgentRunnerTests.ended(events)
         #expect(summary.stage == .failed && summary.finishSummary == nil && summary.goalEvidence == nil)
-        #expect(!summary.toolCompletions.contains { $0.operationID == "capability.registry.run" },
-                "A withheld wrapper cannot reach model tool dispatch; the monitor gate is tested separately")
+        let wrapper = try #require(summary.toolCompletions.last { $0.operationID == "capability.registry.run" })
+        #expect(wrapper.outcome == .denied(reasonCode: "runner.goal_plan_required", scope: "capability.registry.run"))
         #expect(!fixture.host.calls.contains { $0.operationID == "capability.registry.run" || $0.operationID == "layer.opacity.set" })
         #expect(summary.finalRevision == 0 && fixture.host.engine.revision() == 0)
     }
@@ -232,15 +230,9 @@ struct CompoundGoalRecoveryTests {
         #expect(!tools.map(\.name).contains("layer_name_set"))
         #expect(control.switchPhase(to: "document_data", reason: "Use layer_tree_list").contains("no transition was made"))
         #expect(bridge.controls.pendingPhaseSwitch == nil)
-        let hidden = control.switchPhase(to: "document_data", reason: "Need layer_name_set")
-        #expect(hidden.contains("no transition was made") && hidden.contains("complete goal_plan"))
-        #expect(bridge.controls.pendingPhaseSwitch == nil)
-        let missing = try #require(bridge.router.ranking.candidates(for: .documentData).first {
-            $0.kind == "inspect" && $0.id != "capability.registry.run" && !tools.map(\.name).contains($0.toolName)
-        })
-        _ = control.switchPhase(to: "document_data", reason: "Need " + missing.toolName)
+        _ = control.switchPhase(to: "document_data", reason: "Need layer_name_set")
         let promised = try #require(bridge.controls.pendingPhaseSwitch)
-        #expect(promised.toolNames.contains(missing.toolName))
+        #expect(promised.toolNames.contains("layer_name_set"))
         #expect(bridge.nextTurnTools(phase: .documentData, request: request).map(\.name) == promised.toolNames)
         _ = control.switchPhase(to: "style_labels", reason: "style_simple_get")
         #expect(bridge.controls.takePhaseSwitch()?.phase == .styleLabels)
@@ -279,10 +271,10 @@ struct CompoundGoalRecoveryTests {
         _ = try store.endRun(run, state: .cancelled, finalRevision: engine.revision(), transcript: nil)
     }
 
-    @Test func postPlanInspectionPresentsAnImplementedToolOutsideTheCurrentWindow() throws {
+    @Test func inspectionPresentsAnImplementedToolOutsideTheCurrentWindow() throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let request = RoutingRequest(text: "Set river stroke color, width and opacity")
-        let first = bridge.generationTools(phase: .documentData, request: request, presentation: .frozen(epoch: 0))
+        let first = bridge.generationTools(phase: .documentData, request: request)
         #expect(!first.map(\.name).contains("style_simple_set"))
         let inspect = try #require(first.compactMap { $0 as? InspectTool }.first)
         let answer = inspect.inspect(toolName: "style_simple_set")
@@ -292,17 +284,17 @@ struct CompoundGoalRecoveryTests {
         #expect(next.request.text == request.text)
         #expect(next.request.requestedOperationIDs == ["style.simple.set"])
         #expect(next.toolNames.contains("style_simple_set"))
-        let tools = bridge.nextTurnTools(phase: .documentData, request: request, presentation: .frozen(epoch: 0))
+        let tools = bridge.nextTurnTools(phase: .documentData, request: request)
         #expect(tools.map(\.name) == next.toolNames)
         #expect((6...10).contains(tools.count))
         #expect(Array(tools.prefix(5).map(\.name)) == ControlToolName.all)
         #expect(bridge.controls.pendingPhaseSwitch == nil)
     }
 
-    @Test func postPlanInspectionAlsoReranksAnImplementedToolCrowdedOutOfItsOwnPhase() throws {
+    @Test func inspectionAlsoReranksAnImplementedToolCrowdedOutOfItsOwnPhase() throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let request = RoutingRequest(text: "list layers, opacity, reproject, visibility and import")
-        let tools = bridge.generationTools(phase: .documentData, request: request, presentation: .frozen(epoch: 0))
+        let tools = bridge.generationTools(phase: .documentData, request: request)
         #expect(!tools.map(\.name).contains("layer_name_set"))
         let inspect = try #require(tools.compactMap { $0 as? InspectTool }.first)
         _ = inspect.inspect(toolName: "layer_name_set")
@@ -324,7 +316,7 @@ struct CompoundGoalRecoveryTests {
         #expect(!tools.map(\.name).contains("export_raster_run"))
     }
 
-    @Test func withheldMutationNeverReachesInvocationThroughTheActualSDK() async throws {
+    @Test func missingPlanMutationIsNotInvokedAndGetsOnlyOneBoundedRecovery() async throws {
         let args = #"{"layer_id":"45f5fa7b-6d20-4423-8667-2d943607bcb8","opacity":0.6}"#
         let fixture = try await AgentRunnerTests.harness([
             FakeTurn(steps: [.toolCall(name: "layer_opacity_set", argumentsJSON: args)]),
@@ -336,9 +328,12 @@ struct CompoundGoalRecoveryTests {
         let (summary, _) = try await AgentRunnerTests.ended(events)
         #expect(fixture.host.calls.isEmpty)
         #expect(fixture.host.engine.revision() == 0 && summary.finalRevision == 0)
-        #expect(summary.stage == .failed && summary.finishSummary == nil)
-        #expect(!summary.toolCompletions.contains { $0.operationID == "layer.opacity.set" })
-        #expect(!summary.hasInFlightEffect)
+        #expect(summary.stage == .failed && summary.toolCalls == 2)
+        #expect(summary.toolCompletions.map(\.outcome) == [
+            .denied(reasonCode: "runner.goal_plan_required", scope: "layer.opacity.set"),
+            .denied(reasonCode: "runner.goal_plan_required", scope: "layer.opacity.set")])
+        #expect(summary.message.contains("No such effect was invoked"))
+        #expect(fixture.provider.model.turnsPlayed == 2)
     }
 
     @Test func proseAloneNeverEstablishesCompletionOrInventsAnAnswer() async throws {

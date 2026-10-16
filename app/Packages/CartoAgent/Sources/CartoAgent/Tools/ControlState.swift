@@ -7,22 +7,16 @@ import Synchronization
 enum GoalPlanPresentation: Sendable, Equatable {
     case needsPlan
     case frozen(epoch: Int)
-
-    var domainEligibility: DomainToolEligibility {
-        self == .needsPlan ? .inspections : .all
-    }
 }
 
 /// A `switch_phase` call: the phase the next turn presents, the routing request its
 /// tools were ranked for and the tool names the `switch_phase` answer promised (#564).
-/// For a proposed plan, the names are conditional on runner admission; otherwise
-/// the next window uses the current runner-selected eligibility.
+/// `ToolBridge.generationTools(for:)` presents exactly `toolNames`.
 public struct PhaseSwitch: Sendable, Equatable {
     public let phase: ToolPhase
     public let reason: String
     public let request: RoutingRequest
-    /// Controls then ranked domain names; a plan-bearing switch promises these
-    /// only if the runner admits that plan before the next generation.
+    /// `ControlToolName.all` then the ranked domain tool names, as the answer listed them.
     public let toolNames: [String]
 
     public init(phase: ToolPhase, reason: String, request: RoutingRequest, toolNames: [String]) {

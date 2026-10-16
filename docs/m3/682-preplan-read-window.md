@@ -1,3 +1,7 @@
+# Retired after actual-model comparison
+
+The production presentation experiment described below was retired after cycle20 showed no requested-task improvement over the isolated allowed baseline. Its source commit, focused test receipt and every actual failure remain in history and [cycle20 evidence](682-actual-checkpoint20.md). The current app restores the allowed baseline presentation; this document records the experiment, not active behavior or acceptance.
+
 # #682 pre-plan read window candidate
 
 This is a bounded experiment after the separately committed allowed-mode baseline

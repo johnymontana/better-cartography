@@ -7,20 +7,20 @@ import Testing
 
 /// Provider-facing schema and literal round trips, not actual-model quality.
 struct GoalControlArgumentsTests {
-    @Test func actualSDKPrePlanWindowWithholdsEffectsAndKeepsItsReadSnapshotImmutable() async throws {
+    @Test func actualSDKEffectDescriptionsAdvertiseTheExistingPlanPrerequisiteInAnImmutableWindow() async throws {
         let engine = Engine()
         let bridge = try ToolBridge(invoker: engine, runID: UUID())
         let request = RoutingRequest(text: "layer_name_set layer_tree_list")
         let initial = bridge.generationTools(phase: .documentData, request: request, presentation: .needsPlan)
         let frozen = bridge.generationTools(phase: .documentData, request: request, presentation: .frozen(epoch: 0))
-        #expect(!initial.contains { $0.name == "layer_name_set" })
+        let edit = try #require(initial.first { $0.name == "layer_name_set" })
         let read = try #require(initial.first { $0.name == "layer_tree_list" })
-        let admittedEdit = try #require(frozen.first { $0.name == "layer_name_set" })
+        let admittedEdit = try #require(frozen.first { $0.name == edit.name })
+        #expect(edit.description.hasPrefix("Runner prerequisite: admit goal_plan via switch_phase before this effect."))
         #expect(!read.description.contains("goal_plan"), "Actual inspections remain usable before plan admission")
         #expect(!admittedEdit.description.contains("goal_plan"))
-        #expect(initial.count == 7 && frozen.count == 7, "Hidden effects cannot consume the two read slots")
-        let catalogEdit = try #require(bridge.catalog.tool(named: "layer_name_set"))
-        #expect(try SchemaBridgeTests.encoded(admittedEdit.parameters) == SchemaBridgeTests.encoded(catalogEdit.parameters))
+        #expect(initial.map(\.name) == frozen.map(\.name) && initial.count == 7, "Presentation does not change the ranked domain window")
+        #expect(try SchemaBridgeTests.encoded(edit.parameters) == SchemaBridgeTests.encoded(admittedEdit.parameters))
 
         let seen = Locked<[LanguageModelExecutorGenerationRequest]>([])
         let provider = Fixtures.textProvider([FakeTurn(steps: [
