@@ -296,3 +296,38 @@ separates source/fixture evidence from running-app proof. Current-main full CI,
 the default v2 process controls and applicable actual-model/native qualification
 remain pending. The one-time design-PR CI exception does not apply here; #50's
 full corpus, three >=95% runs and actual16GB gates remain unchanged.
+
+## Require physical completion for every scorer control
+
+The default v2 controls previously checked scorer rejections without explicitly
+requiring the runner's intended terminal outcome. Their shared `run_case` now
+requires the same `runner-done.json` evidence as the six single-prompt controls:
+provider `mock`, the task's declared outcome and false in-flight/unknown flags,
+before reading scoring artifacts. The existing return tuple, eight default
+controls/six methods, v2 attribution, assertions and outcomes are unchanged.
+
+Source inspection at `650d7c6a` confirms the CLI writes `runner-done.json` only
+after `done`, stdout EOF and successful child exit. Startup/protocol/timeout or
+unsuccessful-exit paths may retain `partial.json`, which is not accepted here.
+HeadlessRuntime separately waits for physical bridge settlement before saving
+and publishing `done`. This shared gate requires actual completion for expected
+scorer negatives; missing/malformed receipts or wrong states fail the harness.
+
+Pending integration recipe: root chooses a clean #682 checkpoint and this #666
+branch for a temporary QA merge, preserving both issue branches. The source-only
+comparison at #682 `0805150747b01c32249a91b9166c73e5798e0c48` and #666
+`650d7c6ae38db8a352a55965b2a80fcb945e1524` over `39d1cc83` found no textual
+conflicts; recheck updated heads. Retain #682's structured plan/witness fixture
+migration and diagnostics with #666's v2 archive/turn attribution. Seed through
+`worktree-cache.py`, build paired engine bindings, CLI and CartoAgentRunner,
+then run focused Rust `eval::` and Swift archive/witness/runtime/goal-plan tests.
+Run `test-headless-assertions.py` with explicit QA `--root`, `--carto`, original
+built `--runner` and fresh private `--artifacts-dir`, without
+`--single-prompt-scoring`. Expected: two valid-read passes and six expected
+rejections, not eight model-task successes. Retain Stop/EOF/SIGTERM checks and
+normal current-main full CI before merge; a v1-only runner cannot qualify v2.
+
+Only source review and `git diff --check` were performed. Syntax execution,
+builds, tests and all eight default v2 controls remain unexecuted here. No model,
+GUI, integration checkout, push or GitHub operation occurred. Runtime, delivery,
+corpus, native/human and actual 16 GB qualification remain separate and pending.

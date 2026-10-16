@@ -113,6 +113,14 @@ class ProcessCases(unittest.TestCase):
             result = subprocess.run([str(OPTIONS.carto), "eval", "run", "--root", str(OPTIONS.root),
                 "--task", str(task_file), "--runner", str(OPTIONS.runner), "--runner-arg=--configuration",
                 f"--runner-arg={config}", "--out", str(output)], stdout=log, stderr=log, timeout=40)
+        # The pinned CLI writes this only after done, EOF and successful child
+        # exit. Startup/protocol failures and forced runner termination cannot create it.
+        # Require physical completion before a scorer rejection can pass a test.
+        done = json.loads((output / "runner-done.json").read_text())
+        self.assertEqual(done["provider_kind"], "mock")
+        self.assertEqual(done["outcome"], outcome)
+        self.assertIs(done["has_in_flight_effect"], False)
+        self.assertIs(done["unknown_effect"], False)
         receipt = json.loads((output / "result.json").read_text())
         checks = json.loads((output / "assertions.json").read_text())
         records = [json.loads(line) for line in (output / "verified-tools.jsonl").read_text().splitlines()]
@@ -203,10 +211,8 @@ class SinglePromptScoringTests(ProcessCases):
 
     def score(self, script, *, expected_code=1, diagnostic="tool_missing", **kwargs):
         code, result, checks, records, output = self.run_case(script, turn_scoped=False, **kwargs)
-        # Even a negative scoring case must have physically completed the
-        # production runner. A startup/protocol failure is not a passing negative.
+        # run_case has already checked physical completion and intended outcome.
         done = json.loads((output / "runner-done.json").read_text())
-        self.assertEqual(done["provider_kind"], "mock")
         self.assertEqual(code, expected_code)
         self.assertEqual(len(checks), 1)
         self.assertEqual(checks[0]["code"], diagnostic)
