@@ -1,0 +1,465 @@
+{
+  "kind": "historical combined development validation; not exact-main full CI or native/model qualification",
+  "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+  "ordered_issues": [
+    604,
+    683,
+    605,
+    602,
+    611
+  ],
+  "attempts": [
+    {
+      "original_receipt_sha256": "edfb6a09f43b10e67cadb96903706b998e658578cbc48b994a78a31a586e6ba0",
+      "receipt": {
+        "kind": "combined pre-PR workspace validation; not full merge CI or native acceptance",
+        "config": {
+          "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+          "output": "/tmp/m31-prepr-foundations01-20261015",
+          "candidates": [
+            {
+              "issue": 604,
+              "worktree": "codex-604-keyed-job-retention",
+              "head": "88f9f66fb7fe45a2ad5cb2ba4b7a188d65c84a5c"
+            },
+            {
+              "issue": 683,
+              "worktree": "codex-683-owner-bound-cancel",
+              "head": "8296b64b8b2f0732ca9b8accd0dafda4dc02a386"
+            },
+            {
+              "issue": 605,
+              "worktree": "codex-605-query-import-diagnostics",
+              "head": "cbd20907822499b68549a236985b2abdba0d5dbd"
+            },
+            {
+              "issue": 602,
+              "worktree": "codex-602-constraints",
+              "head": "0140f37a2af6e6b50d7a6c44828a12884c4998f8"
+            },
+            {
+              "issue": 611,
+              "worktree": "codex-611-terrain-local-sources",
+              "head": "711abd656be6303f99164daeb7f9222cfa9a72be"
+            }
+          ]
+        },
+        "config_sha256": "7c53ffaae28b43e97a1f4a492fa6bc455b8310d40900a1eff9b2e3f2aa95287c",
+        "script_sha256": "c99d977b3599aa6f189df70c2823be7f3d6bfbfc2d9f4e6b9e0f13dd166dee9b",
+        "status": "failed",
+        "steps": [
+          {
+            "name": "format",
+            "command": [
+              "cargo",
+              "fmt",
+              "--all",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 1.444516208001005,
+            "log": "/tmp/m31-prepr-foundations01-20261015/format.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "clippy",
+            "command": [
+              "cargo",
+              "clippy",
+              "--workspace",
+              "--all-targets",
+              "--",
+              "-D",
+              "warnings"
+            ],
+            "exit_code": 0,
+            "seconds": 17.955319417000283,
+            "log": "/tmp/m31-prepr-foundations01-20261015/clippy.log",
+            "sha256": "71f7ce3f71f0058efbcf14c752e1b9eba1479d12fcc51c1bc50274a4ae5f184b"
+          },
+          {
+            "name": "core-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-core",
+              "--example",
+              "schemas",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 0.6719040420030069,
+            "log": "/tmp/m31-prepr-foundations01-20261015/core-schemas.log",
+            "sha256": "630c67d65a96bd63c3f2d3e09ad601910b42a0acadcdd9e54de5e167466cab58"
+          },
+          {
+            "name": "capability-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-session",
+              "--example",
+              "capabilities",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 18.218737874998624,
+            "log": "/tmp/m31-prepr-foundations01-20261015/capability-schemas.log",
+            "sha256": "72d3c2d9cd822c998cb33b0180ce404fa1d095f770538c6e4219f2e034aca7ce"
+          },
+          {
+            "name": "workspace-tests",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace"
+            ],
+            "exit_code": 101,
+            "seconds": 250.7678449999985,
+            "log": "/tmp/m31-prepr-foundations01-20261015/workspace-tests.log",
+            "sha256": "d22449fe8faa03208e851e7423970e7865775a38bb5be431536584ad270b38ed",
+            "summaries": 45,
+            "passed": 1793,
+            "failed": 1,
+            "ignored": 6
+          }
+        ],
+        "required_gpu": true,
+        "required_terrain_fixtures": true,
+        "prefixes": [
+          {
+            "issue": 604,
+            "head": "88f9f66fb7fe45a2ad5cb2ba4b7a188d65c84a5c",
+            "merge": "ef714dadb8abe4f600c959321abff208f61d7c6f",
+            "tree": "9dfea1a9e20513daeb0da70effb98d177710fe7a"
+          },
+          {
+            "issue": 683,
+            "head": "8296b64b8b2f0732ca9b8accd0dafda4dc02a386",
+            "merge": "4d6de7f8d694160945d4d488d4f6b7c3a02fd0d0",
+            "tree": "53af6e6a5ad2d163a27c0a2b435ed853db03659a"
+          },
+          {
+            "issue": 605,
+            "head": "cbd20907822499b68549a236985b2abdba0d5dbd",
+            "merge": "bb3ecb0332803f9aa939e3392b2faa9d821e3a16",
+            "tree": "3000daf16b26ef71c6eb79df42a3dd650b7143d3"
+          },
+          {
+            "issue": 602,
+            "head": "0140f37a2af6e6b50d7a6c44828a12884c4998f8",
+            "merge": "0c24bfc8505efeb0c3e282955c482f6a464dfb63",
+            "tree": "ab3eb38554ed8b3b1ccb84e516d44ade5ec29502"
+          },
+          {
+            "issue": 611,
+            "head": "711abd656be6303f99164daeb7f9222cfa9a72be",
+            "merge": "f4a25f56b7d07e2693e7ca5d21bd36036a637507",
+            "tree": "2effccc05cdc038c57aaf7a4b4881b31d5e30a16"
+          }
+        ],
+        "tested_merge": "f4a25f56b7d07e2693e7ca5d21bd36036a637507",
+        "tested_tree": "2effccc05cdc038c57aaf7a4b4881b31d5e30a16"
+      },
+      "script": "from pathlib import Path\nimport hashlib\nimport json\nimport os\nimport re\nimport subprocess\nimport time\n\nroot = Path('/Users/lyonwj/github/johnymontana/better-cartography')\nworktree = root / '.claude/worktrees/localci'\nconfig_path = Path('/tmp/m31-prepr-foundations01-config.json')\nconfig = json.loads(config_path.read_text())\nout = Path(config['output'])\nout.mkdir(exist_ok=False)\n\ndef git(path, *args):\n    return subprocess.check_output(['git', *args], cwd=path, text=True).strip()\n\nreceipt = {\n    'kind': 'combined pre-PR workspace validation; not full merge CI or native acceptance',\n    'config': config,\n    'config_sha256': hashlib.sha256(config_path.read_bytes()).hexdigest(),\n    'script_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),\n    'status': 'preflight',\n    'steps': [],\n    'required_gpu': True,\n    'required_terrain_fixtures': True,\n}\n\ndef save():\n    (out / 'receipt.json').write_text(json.dumps(receipt, indent=2) + '\\n')\n\nsave()\ntry:\n    assert git(root, 'rev-parse', 'HEAD') == config['base']\n    assert not git(root, 'status', '--porcelain')\n    assert not git(worktree, 'status', '--porcelain')\n    subprocess.run(['git', 'fetch', 'origin'], cwd=root, check=True, capture_output=True)\n    assert git(root, 'rev-parse', 'origin/main') == config['base'], 'main moved; rebase first'\n    assert git(root, 'rev-parse', '--is-shallow-repository') == 'false'\n    for candidate in config['candidates']:\n        path = root / '.claude/worktrees' / candidate['worktree']\n        assert not git(path, 'status', '--porcelain')\n        assert git(path, 'rev-parse', 'HEAD') == candidate['head']\n        assert git(path, 'merge-base', config['base'], 'HEAD') == config['base']\n    subprocess.run(['git', 'checkout', '--detach', config['base']], cwd=worktree,\n                   check=True, capture_output=True)\n    receipt['prefixes'] = []\n    for candidate in config['candidates']:\n        subprocess.run(['git', '-c', 'user.name=development-validation', '-c',\n                        'user.email=development-validation@localhost', 'merge',\n                        '--no-ff', '--no-edit', candidate['head']], cwd=worktree,\n                       check=True, capture_output=True)\n        receipt['prefixes'].append({\n            'issue': candidate['issue'], 'head': candidate['head'],\n            'merge': git(worktree, 'rev-parse', 'HEAD'),\n            'tree': git(worktree, 'rev-parse', 'HEAD^{tree}'),\n        })\n    receipt['tested_merge'] = git(worktree, 'rev-parse', 'HEAD')\n    receipt['tested_tree'] = git(worktree, 'rev-parse', 'HEAD^{tree}')\n    receipt['status'] = 'running'\n    save()\n    env = dict(os.environ, CARTO_REQUIRE_GPU='1', CARTO_REQUIRE_TERRAIN_FIXTURES='1')\n    env.pop('CARGO_TARGET_DIR', None)\n    steps = [\n        ('format', ['cargo', 'fmt', '--all', '--check']),\n        ('clippy', ['cargo', 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings']),\n        ('core-schemas', ['cargo', 'run', '-p', 'carto-core', '--example', 'schemas', '--', '--check']),\n        ('capability-schemas', ['cargo', 'run', '-p', 'carto-session', '--example', 'capabilities', '--', '--check']),\n        ('workspace-tests', ['cargo', 'test', '--workspace']),\n    ]\n    for name, command in steps:\n        log = out / f'{name}.log'\n        started = time.monotonic()\n        with log.open('w') as stream:\n            result = subprocess.run(command, cwd=worktree / 'engine', env=env,\n                                    stdout=stream, stderr=subprocess.STDOUT)\n        raw = log.read_bytes()\n        step = {'name': name, 'command': command, 'exit_code': result.returncode,\n                'seconds': time.monotonic() - started, 'log': str(log),\n                'sha256': hashlib.sha256(raw).hexdigest()}\n        if name == 'workspace-tests':\n            summaries = re.findall(r'test result: (\\w+)\\. (\\d+) passed; (\\d+) failed; (\\d+) ignored',\n                                   raw.decode(errors='replace'))\n            step['summaries'] = len(summaries)\n            step['passed'] = sum(int(row[1]) for row in summaries)\n            step['failed'] = sum(int(row[2]) for row in summaries)\n            step['ignored'] = sum(int(row[3]) for row in summaries)\n        receipt['steps'].append(step)\n        save()\n        print(json.dumps(step), flush=True)\n        if result.returncode:\n            receipt['status'] = 'failed'\n            save()\n            raise SystemExit(result.returncode)\n    assert not git(worktree, 'status', '--porcelain')\n    receipt['status'] = 'passed'\n    save()\n    print('Combined foundation pre-PR workspace validation passed; full CI/native gates remain.', flush=True)\nexcept Exception as error:\n    receipt.update(status='setup-error', error=repr(error))\n    save()\n    raise\n",
+      "wrapper": "#!/bin/bash\nset -euo pipefail\nexec python3 /tmp/m31-prepr-foundations01.py\n",
+      "nonempty_summaries": [
+        "test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.69s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.97s",
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.01s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.05s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.09s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.91s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.41s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.65s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.98s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 165 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s",
+        "test result: ok. 217 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 3.84s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.66s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s",
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.17s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s",
+        "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.99s",
+        "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.46s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.92s",
+        "test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s",
+        "test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s",
+        "test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.23s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.98s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.97s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.96s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.17s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 117 filtered out; finished in 1.12s",
+        "test result: ok. 118 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.33s",
+        "test result: ok. 50 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 213 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.58s",
+        "test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.61s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.80s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 818 filtered out; finished in 0.60s",
+        "test result: FAILED. 815 passed; 1 failed; 3 ignored; 0 measured; 0 filtered out; finished in 56.29s"
+      ],
+      "failure_section": "---- capabilities::tests::pending_rows_are_reported_by_owner stdout ----\n\nthread 'capabilities::tests::pending_rows_are_reported_by_owner' (2704777) panicked at crates/carto-session/src/capabilities/tests.rs:844:13:\njob.owner.cancel: pending on #629, not an M3 adapter issue\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n    capabilities::tests::pending_rows_are_reported_by_owner\n\ntest result: FAILED. 815 passed; 1 failed; 3 ignored; 0 measured; 0 filtered out; finished in 56.29s\n\nerror: test failed, to rerun pass `-p carto-session --lib`\n"
+    },
+    {
+      "original_receipt_sha256": "d8f0ce140c96bd5d50c936b5b87802807d1d078b12fa1f5b1dd26e20253470f5",
+      "receipt": {
+        "kind": "combined pre-PR workspace validation; not full merge CI or native acceptance",
+        "config": {
+          "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+          "output": "/tmp/m31-prepr-foundations02-20261015",
+          "candidates": [
+            {
+              "issue": 604,
+              "worktree": "codex-604-keyed-job-retention",
+              "head": "88f9f66fb7fe45a2ad5cb2ba4b7a188d65c84a5c"
+            },
+            {
+              "issue": 683,
+              "worktree": "codex-683-owner-bound-cancel",
+              "head": "a0e600ccb00c09abd5042fbce4ca51eef1f8f6bd"
+            },
+            {
+              "issue": 605,
+              "worktree": "codex-605-query-import-diagnostics",
+              "head": "cbd20907822499b68549a236985b2abdba0d5dbd"
+            },
+            {
+              "issue": 602,
+              "worktree": "codex-602-constraints",
+              "head": "0140f37a2af6e6b50d7a6c44828a12884c4998f8"
+            },
+            {
+              "issue": 611,
+              "worktree": "codex-611-terrain-local-sources",
+              "head": "711abd656be6303f99164daeb7f9222cfa9a72be"
+            }
+          ],
+          "prior_attempt": {
+            "receipt": "/tmp/m31-prepr-foundations01-20261015/receipt.json",
+            "result": "1793 passed, one stale adapter-owner allowlist failed, six existing ignored; no subsequent workspace harnesses ran. Append only legitimate pending owner #629 in the existing test list, independently reviewed; no production behavior changed."
+          }
+        },
+        "config_sha256": "3cf9fb3199b45e697bcb5457b261d28741e36c3c374f1569135d70efca4dad6b",
+        "script_sha256": "0cac3d8437c59c894437f71576d771a13189ded2ea6cf6e739c06148cd5817bc",
+        "status": "passed",
+        "steps": [
+          {
+            "name": "format",
+            "command": [
+              "cargo",
+              "fmt",
+              "--all",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 1.4501177920028567,
+            "log": "/tmp/m31-prepr-foundations02-20261015/format.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "clippy",
+            "command": [
+              "cargo",
+              "clippy",
+              "--workspace",
+              "--all-targets",
+              "--",
+              "-D",
+              "warnings"
+            ],
+            "exit_code": 0,
+            "seconds": 10.442369332999078,
+            "log": "/tmp/m31-prepr-foundations02-20261015/clippy.log",
+            "sha256": "88526a307ff36655453609001ec64ab699958ba7a7ce4d44398fccbfa15c076b"
+          },
+          {
+            "name": "core-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-core",
+              "--example",
+              "schemas",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 0.513113708999299,
+            "log": "/tmp/m31-prepr-foundations02-20261015/core-schemas.log",
+            "sha256": "968fde1ab9e10c9cf02cec2be059b2ed38d7a9d957db1b5fdd7d17bea05bc1c2"
+          },
+          {
+            "name": "capability-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-session",
+              "--example",
+              "capabilities",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 4.08219354099856,
+            "log": "/tmp/m31-prepr-foundations02-20261015/capability-schemas.log",
+            "sha256": "c6a332fafea6a2c2d922aa3d428e6bab0dc8888d678cb313b4aa70a4fa7c0db4"
+          },
+          {
+            "name": "workspace-tests",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace"
+            ],
+            "exit_code": 0,
+            "seconds": 260.83790574999875,
+            "log": "/tmp/m31-prepr-foundations02-20261015/workspace-tests.log",
+            "sha256": "93f838c0f668558e72013ee0b09e3bb6bc26c2221246599ec8c89df856cbdb9d",
+            "summaries": 74,
+            "passed": 2026,
+            "failed": 0,
+            "ignored": 8
+          }
+        ],
+        "required_gpu": true,
+        "required_terrain_fixtures": true,
+        "prefixes": [
+          {
+            "issue": 604,
+            "head": "88f9f66fb7fe45a2ad5cb2ba4b7a188d65c84a5c",
+            "merge": "8eda4b5d586124242ece535e1a3ac7a08c7e9468",
+            "tree": "9dfea1a9e20513daeb0da70effb98d177710fe7a"
+          },
+          {
+            "issue": 683,
+            "head": "a0e600ccb00c09abd5042fbce4ca51eef1f8f6bd",
+            "merge": "e26e67ca327c546851bd58049b380a97acb637c7",
+            "tree": "3482b59bfbbeba6e27d7a6dab71a7942edaf95bc"
+          },
+          {
+            "issue": 605,
+            "head": "cbd20907822499b68549a236985b2abdba0d5dbd",
+            "merge": "0dafe57a8d27cc05e3130fa055ae0166cdf59198",
+            "tree": "b700a7eadfdc1682368dc6478dd9e2f972404659"
+          },
+          {
+            "issue": 602,
+            "head": "0140f37a2af6e6b50d7a6c44828a12884c4998f8",
+            "merge": "4e783b409ac3c66bacc9ef7134447e4f1df621a7",
+            "tree": "42d6d54f6cee4b5348d0e6afe65117984c530319"
+          },
+          {
+            "issue": 611,
+            "head": "711abd656be6303f99164daeb7f9222cfa9a72be",
+            "merge": "86387d9f635168b4f04bd8d2065a1c7b69aebccf",
+            "tree": "4023852ebc09ee67f5488b4e20edb3cae07b5652"
+          }
+        ],
+        "tested_merge": "86387d9f635168b4f04bd8d2065a1c7b69aebccf",
+        "tested_tree": "4023852ebc09ee67f5488b4e20edb3cae07b5652"
+      },
+      "script": "from pathlib import Path\nimport hashlib\nimport json\nimport os\nimport re\nimport subprocess\nimport time\n\nroot = Path('/Users/lyonwj/github/johnymontana/better-cartography')\nworktree = root / '.claude/worktrees/localci'\nconfig_path = Path('/tmp/m31-prepr-foundations02-config.json')\nconfig = json.loads(config_path.read_text())\nout = Path(config['output'])\nout.mkdir(exist_ok=False)\n\ndef git(path, *args):\n    return subprocess.check_output(['git', *args], cwd=path, text=True).strip()\n\nreceipt = {\n    'kind': 'combined pre-PR workspace validation; not full merge CI or native acceptance',\n    'config': config,\n    'config_sha256': hashlib.sha256(config_path.read_bytes()).hexdigest(),\n    'script_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),\n    'status': 'preflight',\n    'steps': [],\n    'required_gpu': True,\n    'required_terrain_fixtures': True,\n}\n\ndef save():\n    (out / 'receipt.json').write_text(json.dumps(receipt, indent=2) + '\\n')\n\nsave()\ntry:\n    assert git(root, 'rev-parse', 'HEAD') == config['base']\n    assert not git(root, 'status', '--porcelain')\n    assert not git(worktree, 'status', '--porcelain')\n    subprocess.run(['git', 'fetch', 'origin'], cwd=root, check=True, capture_output=True)\n    assert git(root, 'rev-parse', 'origin/main') == config['base'], 'main moved; rebase first'\n    assert git(root, 'rev-parse', '--is-shallow-repository') == 'false'\n    for candidate in config['candidates']:\n        path = root / '.claude/worktrees' / candidate['worktree']\n        assert not git(path, 'status', '--porcelain')\n        assert git(path, 'rev-parse', 'HEAD') == candidate['head']\n        assert git(path, 'merge-base', config['base'], 'HEAD') == config['base']\n    subprocess.run(['git', 'checkout', '--detach', config['base']], cwd=worktree,\n                   check=True, capture_output=True)\n    receipt['prefixes'] = []\n    for candidate in config['candidates']:\n        subprocess.run(['git', '-c', 'user.name=development-validation', '-c',\n                        'user.email=development-validation@localhost', 'merge',\n                        '--no-ff', '--no-edit', candidate['head']], cwd=worktree,\n                       check=True, capture_output=True)\n        receipt['prefixes'].append({\n            'issue': candidate['issue'], 'head': candidate['head'],\n            'merge': git(worktree, 'rev-parse', 'HEAD'),\n            'tree': git(worktree, 'rev-parse', 'HEAD^{tree}'),\n        })\n    receipt['tested_merge'] = git(worktree, 'rev-parse', 'HEAD')\n    receipt['tested_tree'] = git(worktree, 'rev-parse', 'HEAD^{tree}')\n    receipt['status'] = 'running'\n    save()\n    env = dict(os.environ, CARTO_REQUIRE_GPU='1', CARTO_REQUIRE_TERRAIN_FIXTURES='1')\n    env.pop('CARGO_TARGET_DIR', None)\n    steps = [\n        ('format', ['cargo', 'fmt', '--all', '--check']),\n        ('clippy', ['cargo', 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings']),\n        ('core-schemas', ['cargo', 'run', '-p', 'carto-core', '--example', 'schemas', '--', '--check']),\n        ('capability-schemas', ['cargo', 'run', '-p', 'carto-session', '--example', 'capabilities', '--', '--check']),\n        ('workspace-tests', ['cargo', 'test', '--workspace']),\n    ]\n    for name, command in steps:\n        log = out / f'{name}.log'\n        started = time.monotonic()\n        with log.open('w') as stream:\n            result = subprocess.run(command, cwd=worktree / 'engine', env=env,\n                                    stdout=stream, stderr=subprocess.STDOUT)\n        raw = log.read_bytes()\n        step = {'name': name, 'command': command, 'exit_code': result.returncode,\n                'seconds': time.monotonic() - started, 'log': str(log),\n                'sha256': hashlib.sha256(raw).hexdigest()}\n        if name == 'workspace-tests':\n            summaries = re.findall(r'test result: (\\w+)\\. (\\d+) passed; (\\d+) failed; (\\d+) ignored',\n                                   raw.decode(errors='replace'))\n            step['summaries'] = len(summaries)\n            step['passed'] = sum(int(row[1]) for row in summaries)\n            step['failed'] = sum(int(row[2]) for row in summaries)\n            step['ignored'] = sum(int(row[3]) for row in summaries)\n        receipt['steps'].append(step)\n        save()\n        print(json.dumps(step), flush=True)\n        if result.returncode:\n            receipt['status'] = 'failed'\n            save()\n            raise SystemExit(result.returncode)\n    assert not git(worktree, 'status', '--porcelain')\n    receipt['status'] = 'passed'\n    save()\n    print('Combined foundation pre-PR workspace validation passed; full CI/native gates remain.', flush=True)\nexcept Exception as error:\n    receipt.update(status='setup-error', error=repr(error))\n    save()\n    raise\n",
+      "wrapper": "#!/bin/bash\nset -euo pipefail\nexec python3 /tmp/m31-prepr-foundations02.py\n",
+      "nonempty_summaries": [
+        "test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.78s",
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.83s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.06s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.99s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.86s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.99s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.43s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.48s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.96s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 165 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 217 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 3.73s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s",
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.14s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s",
+        "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.05s",
+        "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.65s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.93s",
+        "test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.65s",
+        "test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s",
+        "test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.23s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.37s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.92s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.27s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.26s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 117 filtered out; finished in 1.14s",
+        "test result: ok. 118 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.27s",
+        "test result: ok. 50 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s",
+        "test result: ok. 213 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.64s",
+        "test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.42s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.87s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 818 filtered out; finished in 0.58s",
+        "test result: ok. 816 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 54.27s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.45s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.69s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 77 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.16s",
+        "test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s",
+        "test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s",
+        "test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.60s",
+        "test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s",
+        "test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.52s",
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.23s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.59s",
+        "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.20s",
+        "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.59s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.14s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.64s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.49s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.70s",
+        "test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+      ]
+    }
+  ],
+  "limits": [
+    "The passed command qualifies only the exact recorded composition and test assertions. Later source changes need new checks.",
+    "Six pre-existing test ignores and two ignored doctests remain ignores, not passes.",
+    "The subsequently reviewed #605 Swift numeric-carrier fidelity defect remains separate from this historical command pass and needs correction plus validation.",
+    "Full exact-current-main local CI, paired app/native integration, actual local-model qualification and actual 16 GB/human gates remain unmet."
+  ]
+}

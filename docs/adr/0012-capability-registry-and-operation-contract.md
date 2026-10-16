@@ -1367,3 +1367,25 @@ AppKit await, no new document/window is silently substituted, and no blind retry
 follows an unknown completion. Map Undo remains distinct from saved external files.
 The agent FFI invocation stamps and queues Agent-origin events under one engine
 lock, restoring the previous origin before release.
+
+**Amended 2026-10-15 (#604): bounded keyed outcome retention.** Terminal records
+now occupy three independent windows of 64: jobs with an idempotency key,
+unkeyed non-canvas jobs, and unkeyed terrain renders. A present key takes
+precedence over kind, including a caller-keyed `JobSpec::terrain_render`;
+actual mirrored canvas statuses have no key. Arbitrary unkeyed import or
+canvas churn cannot evict a recorded key. Later keyed completions can evict
+the oldest keyed outcome, so this is a bounded retry window, not permanent
+key retention. Live jobs and the existing physical callback retention are
+unchanged. Listings merge retained terminal records by their original end
+sequence, after live records in registration order.
+
+Journal `read_others` applies the same independent terminal windows across
+all foreign files, retaining each file's existing live-then-terminal order.
+All import events are still journaled. Exact journal record/key lookup and
+`read_all` retain their existing stronger access to recorded history while
+its file exists; displayed-window eviction does not truncate the file,
+rewrite an outcome or authorize a replay. Gone-file pruning (seven days,
+64 newest gone files), liveness, ownership, cross-process key races and
+physical completion rules are unchanged. Mirrored canvas events remain
+excluded from the journal. The wire schemas and operation arguments do
+not change.

@@ -58,6 +58,7 @@ use serde::{Deserialize, Serialize};
 use crate::SessionError;
 use crate::jobs::{
     JobEvent, JobId, JobInspection, JobKind, JobObserver, JobRecord, JobState, TERMINAL_RECORDS,
+    TerminalClass,
 };
 
 /// The journal format version a header carries.
@@ -172,18 +173,30 @@ impl JobJournal {
     /// The records of every other journal file of this document (other
     /// processes, earlier sessions): per file in name order (oldest first),
     /// its live jobs, then its terminal ones; at most [`TERMINAL_RECORDS`]
-    /// terminal records in all, the oldest dropped first. A gone writer's
-    /// unfinished jobs read `unknown_effect`.
+    /// terminal records per retention class across all files, oldest of
+    /// each class dropped first. In particular, unkeyed imports cannot hide
+    /// keyed outcomes. Exact record/key lookups still read retained-file
+    /// history, beyond this displayed window. A gone writer's unfinished
+    /// jobs read `unknown_effect`.
     pub fn read_others(&self) -> Vec<JobRecord> {
         let files = self.others();
-        let terminal: usize = files.iter().map(|f| f.terminal.len()).sum();
-        let mut skip = terminal.saturating_sub(TERMINAL_RECORDS);
+        let mut counts = [0usize; TerminalClass::COUNT];
+        for record in files.iter().flat_map(|file| &file.terminal) {
+            counts[record.terminal_class() as usize] += 1;
+        }
+        let mut skip = counts.map(|count| count.saturating_sub(TERMINAL_RECORDS));
         let mut out = Vec::new();
         for file in files {
             out.extend(file.live);
-            let dropped = skip.min(file.terminal.len());
-            skip -= dropped;
-            out.extend(file.terminal.into_iter().skip(dropped));
+            out.extend(file.terminal.into_iter().filter(|record| {
+                let remaining = &mut skip[record.terminal_class() as usize];
+                if *remaining == 0 {
+                    true
+                } else {
+                    *remaining -= 1;
+                    false
+                }
+            }));
         }
         out
     }
@@ -215,20 +228,30 @@ impl JobJournal {
             &mut cache,
             |record, _, _| record.id.clone(),
         );
-        let mut skip_terminal = if job_id.is_some() {
-            0
-        } else {
-            files
-                .iter()
-                .map(|file| file.terminal.len())
-                .sum::<usize>()
-                .saturating_sub(TERMINAL_RECORDS)
-        };
+        let mut counts = [0usize; TerminalClass::COUNT];
+        if job_id.is_none() {
+            for file in &files {
+                let parsed = &cache.files[&file.path];
+                for id in &file.terminal {
+                    counts[parsed.jobs[id].3.terminal_class() as usize] += 1;
+                }
+            }
+        }
+        let mut skip_terminal = counts.map(|count| count.saturating_sub(TERMINAL_RECORDS));
         let mut page = std::collections::BTreeMap::new();
         for file in &files {
-            let dropped = skip_terminal.min(file.terminal.len());
-            skip_terminal -= dropped;
-            for id in file.live.iter().chain(file.terminal.iter().skip(dropped)) {
+            let parsed = &cache.files[&file.path];
+            let retained_terminal = file.terminal.iter().filter(|id| {
+                let class = parsed.jobs[*id].3.terminal_class() as usize;
+                let remaining = &mut skip_terminal[class];
+                if *remaining == 0 {
+                    true
+                } else {
+                    *remaining -= 1;
+                    false
+                }
+            });
+            for id in file.live.iter().chain(retained_terminal) {
                 if own.contains(id)
                     || job_id.is_some_and(|wanted| id.as_str() != wanted)
                     || after_job_id.is_some_and(|after| id.as_str() <= after)
@@ -237,7 +260,6 @@ impl JobJournal {
                 {
                     continue;
                 }
-                let parsed = &cache.files[&file.path];
                 let record = &parsed.jobs[id].3;
                 let mut inspection = JobInspection::capture(record);
                 // The metadata projection already classified a disappeared

@@ -1,0 +1,108 @@
+{
+  "issue": 604,
+  "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+  "head": "0d4928e89d43b5460e415aa6e29777d642ccbe82",
+  "merge": "a9c35f80b596998c61c863c14508929e26a748e3",
+  "tree": "05f072a8d3982daa3f5ae2b566c210acda5c79ab",
+  "kind": "development focused; not full CI",
+  "status": "passed",
+  "steps": [
+    {
+      "name": "format",
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--check"
+      ],
+      "exit_code": 0,
+      "seconds": 1.5051140840005246,
+      "log": "/tmp/m31-dev604-20261015-attempt01/format.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--workspace",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit_code": 0,
+      "seconds": 14.059889541000302,
+      "log": "/tmp/m31-dev604-20261015-attempt01/clippy.log",
+      "sha256": "76ddd0d0b164492c90afa9d1d82f62c3508fead273fc42353b68e0feb4883cd7"
+    },
+    {
+      "name": "core-schemas",
+      "command": [
+        "cargo",
+        "run",
+        "-p",
+        "carto-core",
+        "--example",
+        "schemas",
+        "--",
+        "--check"
+      ],
+      "exit_code": 0,
+      "seconds": 0.7735754579989589,
+      "log": "/tmp/m31-dev604-20261015-attempt01/core-schemas.log",
+      "sha256": "630c67d65a96bd63c3f2d3e09ad601910b42a0acadcdd9e54de5e167466cab58"
+    },
+    {
+      "name": "capability-schemas",
+      "command": [
+        "cargo",
+        "run",
+        "-p",
+        "carto-session",
+        "--example",
+        "capabilities",
+        "--",
+        "--check"
+      ],
+      "exit_code": 0,
+      "seconds": 12.383108292000543,
+      "log": "/tmp/m31-dev604-20261015-attempt01/capability-schemas.log",
+      "sha256": "9e133b71abbcb5f6f581ddf4a0c6232376953c00f41b352446c3c9fe962e207b"
+    },
+    {
+      "name": "jobs",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "carto-session",
+        "jobs::",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 30.175230749999173,
+      "log": "/tmp/m31-dev604-20261015-attempt01/jobs.log",
+      "sha256": "57a2aa1dd7540c8b37052e9edf84aa3db3cd7cb155aba5cdd2c75dd96d37f3d5"
+    },
+    {
+      "name": "journal",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "carto-session",
+        "job_journal::",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 11.562103749998641,
+      "log": "/tmp/m31-dev604-20261015-attempt01/journal.log",
+      "sha256": "e3adf852737d28d0bb4646b182a9b6b6ab4192bccc08d15eb1a3bda4c27f82fc"
+    }
+  ],
+  "required_gpu": true,
+  "required_terrain_fixtures": true
+}
