@@ -24,7 +24,7 @@ import Testing
                                      "fuse_unk": false, "byte_fallback": true, "unk_token": "<unk>"]
         let template = "{% for message in messages %}{{ message['role'] }}:{{ message['content'] }}\n{% endfor %}{% if tools %}TOOLS={{ tools | tojson }}\n{% endif %}assistant:"
         try JSONSerialization.data(withJSONObject: ["model": model]).write(to: directory.url.appending(path: "tokenizer.json"))
-        try JSONSerialization.data(withJSONObject: ["unk_token": "<unk>", "chat_template": template])
+        try JSONSerialization.data(withJSONObject: ["tokenizer_class": "PreTrainedTokenizer", "unk_token": "<unk>", "chat_template": template])
             .write(to: directory.url.appending(path: "tokenizer_config.json"))
         return (directory, try await TransformersTokenizerLoader().load(from: directory.url))
     }
