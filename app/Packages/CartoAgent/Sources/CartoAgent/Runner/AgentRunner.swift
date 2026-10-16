@@ -768,6 +768,9 @@ public actor AgentRunner {
             if let transcript = generation.partialTranscript {
                 monitor.observeContinuationPrompts(in: transcript)
             }
+            if context?.id == runID, context?.epoch == epoch, let measurement = generation.measurement {
+                send(.generationMeasured(measurement), runID: runID)
+            }
             // A finish/ask_user boundary can end the SDK stream with .failed even
             // after visible prose. Keep accepted prose once for reopen, including
             // partial/recovery text before Stop; never adopt later provider output.

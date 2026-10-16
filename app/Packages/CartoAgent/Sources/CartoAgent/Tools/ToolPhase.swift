@@ -2,7 +2,7 @@
 import Foundation
 
 /// The agent's phases (#502, PLAN §4.9): each presents the five control tools and at most
-/// five tools of its domains, so a turn sees 6 to 10 tools however large the manifest
+/// five tools of its domains or an ID prerequisite read, so a turn sees 6 to 10 tools however large the manifest
 /// grows. A phase is a set of manifest domains; the rows themselves come from the
 /// manifest, never from a list here.
 public enum ToolPhase: String, CaseIterable, Codable, Sendable {
@@ -51,7 +51,7 @@ public enum ToolPhase: String, CaseIterable, Codable, Sendable {
             ["export", "png", "pdf", "svg", "tiff", "geotiff", "jpeg", "jpg", "render", "layout", "dpi",
              "job", "jobs", "cancel"]
         case .control:
-            ["capability", "capabilities", "tool", "tools", "model", "models", "agent", "history", "conversation",
+            ["capability", "capabilities", "tool", "tools", "model", "models", "agent", "constraint", "constraints", "history", "conversation",
              "settings", "preferences", "help", "window", "sidebar", "clipboard", "selection", "selected"]
         }
     }

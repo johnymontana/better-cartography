@@ -1,0 +1,1 @@
+Keep layer-ID reads callable alongside supported edits, route explicit operations and constraints to their tool phase, retain reported generation usage across interruptions, and add verified-result feedback cases.

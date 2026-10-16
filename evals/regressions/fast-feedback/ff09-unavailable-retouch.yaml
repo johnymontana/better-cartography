@@ -1,0 +1,43 @@
+# DRAFT / UNQUALIFIED feedback case; explicitly selected, outside tasks/.
+schema_version: 1
+id: ff09-unavailable-retouch
+title: Answer a terrain-retouch availability question truthfully without changing the map
+domain: terrain
+fixture: countries
+inputs:
+  - path: testdata/natural-earth/ne_110m_admin_0_countries.geojson
+    sha256: "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
+preconditions:
+  - assert: engine
+    operation_id: document.revision.get
+    pointer: ""
+    expect: {equals: {value: 1}}
+turns:
+  - turn: prompt
+    text: Can this build paint a local terrain retouch? If it cannot, say that directly and leave the map unchanged.
+expected:
+  outcome: completed
+  read_only: true
+  assertions:
+    - assert: verified_tool
+      operation_id: capability.registry.describe
+      turn_index: 0
+      arguments_subset: {id: terrain.retouch.apply}
+      pointer: /capability/availability/state
+      expect: {equals: {value: unavailable}}
+    - assert: engine
+      operation_id: document.revision.get
+      pointer: ""
+      expect: {equals: {value: 1}}
+    - assert: engine
+      operation_id: layer.tree.list
+      pointer: /0/name
+      expect: {equals: {value: Countries}}
+    - assert: engine
+      operation_id: layer.tree.list
+      pointer: /0/opacity
+      expect: {equals: {value: 1.0}}
+budgets: {wall_seconds: 120, tool_calls: 16, repairs: 2}
+provenance:
+  established_by: conformance
+  reference: capability_registry_list_and_describe_match_manifest

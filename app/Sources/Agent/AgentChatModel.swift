@@ -324,7 +324,7 @@ final class AgentChatModel {
                 streamingRowID = row.id; append(row)
             }
         case .proposed(_, let name, _): append(.init(kind: .proposed, text: name, runID: event.runID))
-        case .correlated: break
+        case .correlated, .generationMeasured: break
         case .verified(let completion):
             append(.init(kind: .verified, text: Self.outcomeText(completion), runID: event.runID, operationKey: completion.key.description))
             if !stopping, case .needsInput = completion.outcome, backend.hasNativeRequest(completion) { nativeInput = completion }

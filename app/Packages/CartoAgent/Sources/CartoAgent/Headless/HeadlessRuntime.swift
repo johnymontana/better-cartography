@@ -42,6 +42,8 @@ public actor HeadlessRuntime {
     private var toolCalls = 0
     private var actualModels: [ModelIdentity] = []
     private var scopeSelections: [JSONValue] = []
+    private var generationMeasurements: [JSONValue] = []
+    private var measuredGenerations: Set<GenerationHandle.ID> = []
     private var generationStarted = false
     private var prerequisiteUnavailable = false
     private var toolArchive: HeadlessToolArchive?
@@ -238,6 +240,16 @@ public actor HeadlessRuntime {
                 actualModels.append(model)
             }
         case .generationStarted: generationStarted = true
+        case .generationMeasured(let measurement):
+            guard generationMeasurements.count < 128 else { throw HeadlessProtocolError.outputLimit }
+            guard measuredGenerations.insert(measurement.generationID).inserted,
+                  !completedRuns.contains(event.runID), event.documentID == engine?.documentId(),
+                  let index = activePromptIndex else { throw HeadlessRuntimeError.artifactWriteFailed }
+            let measured = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(measurement))
+            generationMeasurements.append(.object([
+                "run_id": .string(event.runID.uuidString), "document_id": .string(event.documentID),
+                "turn_index": .integer(Int64(index)), "provider_stream": measured,
+            ]))
         case .question:
             waitingForQuestion = true
             try acknowledgeTurn()
@@ -319,6 +331,7 @@ public actor HeadlessRuntime {
             .map { String(format: "%02x", $0) }.joined())
         metadataFields["skill_identities"] = .array([])
         metadataFields["effective_scopes"] = .array(scopeSelections)
+        metadataFields["generation_measurements"] = .array(generationMeasurements)
         let metadata = JSONValue.object(metadataFields)
         try Self.writePrivate(metadata, to: directory.appending(path: "metadata.json"))
         let toolArchiveHash = try toolArchive?.finish()
@@ -375,6 +388,7 @@ public actor HeadlessRuntime {
         switch event {
         case .stage: "stage"; case .loading: "loading"; case .model: "model"
         case .generation: "generation"; case .generationStarted: "generation_started"
+        case .generationMeasured: "generation_measured"
         case .modelText: "model_text_redacted"; case .proposed: "proposed"
         case .correlated: "correlated"; case .verified: "verified"; case .job: "job"
         case .compacted: "compacted"; case .question: "question"; case .approval: "approval"
