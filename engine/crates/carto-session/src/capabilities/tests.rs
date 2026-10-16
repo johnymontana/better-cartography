@@ -706,7 +706,7 @@ fn rows_serialize_as_adr_0012_shows() {
     let unavailable = find("terrain.retouch.apply").unwrap();
     assert_eq!(
         serde_json::to_value(unavailable.availability).unwrap(),
-        serde_json::json!({"state": "unavailable", "milestone": "M3.5 #317/#318/#477"})
+        serde_json::json!({"state": "unavailable", "milestone": "M3.5 #317/#477"})
     );
     let object = serde_json::to_value(ValueType::Object { doc: "x" }).unwrap();
     assert_eq!(object, serde_json::json!({"type": "object", "shape": "x"}));

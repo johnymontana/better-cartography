@@ -1782,7 +1782,7 @@ mod tests {
             ]
         );
         let m = |i: usize| report.problems[i].message.as_str();
-        assert!(m(0).contains("M3.5"), "{}", m(0));
+        assert!(m(0).contains("M4 #318"), "{}", m(0));
         assert!(m(1).contains("carto capability list"), "{}", m(1));
         assert!(m(2).contains("#324"), "{}", m(2));
         assert!(m(2).contains(LIST_IMPLEMENTED), "{}", m(2));

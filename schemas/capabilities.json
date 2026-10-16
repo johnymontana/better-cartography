@@ -10032,7 +10032,7 @@
       },
       "availability": {
         "state": "unavailable",
-        "milestone": "M3.5 #317/#318/#477"
+        "milestone": "M4 #318"
       },
       "effect": "file_overwrite",
       "prerequisites": [],
@@ -11081,7 +11081,7 @@
       },
       "availability": {
         "state": "unavailable",
-        "milestone": "M3.5 #317/#318/#477"
+        "milestone": "M3.5 #317/#477"
       },
       "effect": "reversible_edit",
       "prerequisites": [],
@@ -11116,7 +11116,7 @@
       },
       "availability": {
         "state": "unavailable",
-        "milestone": "M3.5 #317/#318/#477"
+        "milestone": "M3.5 #317/#477"
       },
       "effect": "reversible_edit",
       "prerequisites": [],
@@ -11271,7 +11271,7 @@
       },
       "availability": {
         "state": "unavailable",
-        "milestone": "M3.5 #317/#318/#477"
+        "milestone": "M4 #318"
       },
       "effect": "reversible_edit",
       "prerequisites": [],
@@ -11364,7 +11364,7 @@
       },
       "availability": {
         "state": "unavailable",
-        "milestone": "M3.5 #317/#318/#477"
+        "milestone": "M4 #318"
       },
       "effect": "inspect",
       "prerequisites": [],
@@ -11399,7 +11399,7 @@
       },
       "availability": {
         "state": "unavailable",
-        "milestone": "M3.5 #317/#318/#477"
+        "milestone": "M4 #318"
       },
       "effect": "reversible_edit",
       "prerequisites": [],
