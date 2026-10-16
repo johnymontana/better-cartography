@@ -1,3 +1,8 @@
+> **October 15:** Beta 0.5 (`docs/beta-0.5.md`) is the active milestone. The script now takes
+> `milestone` (default `Beta 0.5 - Controlled tester build`), `triage` (the triage issue number,
+> default #731) and `reviewers: 'both'` to restore the second reviewer; by default it
+> runs one correctness review, files no issues and writes no evidence documents.
+>
 > October 14 scope update: `m3-round.js` is the historical full-M3 loop helper.
 > The owner now prioritizes M3 Interactive Agent Preview #670; unfinished full-agent
 > issues and #50 are in M3.1 milestone14. Read `docs/m3/671-interactive-preview-scope.md`
