@@ -311,7 +311,22 @@
             "summary": "2 layer(s)"
           }
         }
-      ]
+      ],
+      "actual_models": [
+        {
+          "quantization": "4-bit, group 64",
+          "reference": {
+            "kind": "mlx",
+            "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+            "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+          },
+          "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+          "runtime": "mlx-swift-lm 3.32.3",
+          "weights_bytes": 2277298813
+        }
+      ],
+      "profile": "qwen3-4b-pair",
+      "confinement_qualified": true
     },
     {
       "requested": [
@@ -733,7 +748,22 @@
           "canonical_outcome_bytes": 1165,
           "result_body_omitted": "Registry metadata; private original retained"
         }
-      ]
+      ],
+      "actual_models": [
+        {
+          "quantization": "4-bit, group 64",
+          "reference": {
+            "kind": "mlx",
+            "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+            "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+          },
+          "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+          "runtime": "mlx-swift-lm 3.32.3",
+          "weights_bytes": 2277298813
+        }
+      ],
+      "profile": "qwen3-4b-pair",
+      "confinement_qualified": true
     }
   ],
   "private_debugger_diagnostic": {
