@@ -18,7 +18,7 @@ public struct ToolCatalog: Sendable {
     public let tools: [String: ManifestTool]
     /// Tool names in manifest order.
     public let names: [String]
-    /// Every argument carried as JSON text, and why (`BridgedSchema.fallbacks`).
+    /// Arguments containing whole or nested JSON-text fallback, and why.
     public let fallbacks: [(operationID: String, argument: String, reason: String)]
 
     public init(manifest: CapabilityManifest, invoker: any CapabilityInvoker, turn: TurnContext) throws {

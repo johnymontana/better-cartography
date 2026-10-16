@@ -30,9 +30,11 @@ public struct DiscoverCapabilitiesTool: Tool, Sendable {
 
     @Generable
     public struct Arguments {
-        @Guide(description: "A manifest domain such as layer, style or terrain; omit for every domain")
+        @Guide(description: "A manifest domain, not a phase name; style_labels is a phase, style and label are domains. Omit for every domain.",
+               .anyOf(ToolPhase.allCases.flatMap(\.domains).sorted()))
         public var domain: String?
-        @Guide(description: "implemented, pending-adapter, host-only or unavailable; omit for every state")
+        @Guide(description: "Availability; omit for every state",
+               .anyOf(["implemented", "pending-adapter", "host-only", "unavailable"]))
         public var state: String?
         @Guide(description: "Words the tool's name or summary must contain; omit to list all")
         public var query: String?

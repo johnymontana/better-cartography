@@ -22,7 +22,7 @@ import Testing
         #expect(FileManager.default.createFile(atPath: protocolFile.path, contents: nil))
         let file = try FileHandle(forWritingTo: protocolFile)
         defer { try? file.close() }
-        let configuration = try HeadlessConfiguration.decode(Data(#"{"schema_version":1,"provider":"mock","capability_scope":"full","script":[[{"tool":"projection_crs_set","arguments":{"crs":"EPSG:4326"}}],[{"text":"The verified CRS change completed."}]]}"#.utf8))
+        let configuration = try HeadlessConfiguration.decode(Data(#"{"schema_version":1,"provider":"mock","capability_scope":"full","script":[[{"tool":"switch_phase","arguments":{"phase":"document_data","reason":"Use the document tools to reproject."}}],[{"tool":"projection_crs_set","arguments":{"crs":"EPSG:4326"}}],[{"text":"The verified CRS change completed."}]]}"#.utf8))
         let catalog = try ModelCatalog.shipped()
         let runtimeCoordinator = ResourceCoordinator(profile:configuration.resourceProfile,pressure:FakeMemoryPressureSource())
         let runtime = HeadlessRuntime(configuration: configuration, output: HeadlessOutput(file:file), catalog:catalog,
@@ -64,6 +64,14 @@ import Testing
         #expect(done["generation_started"] == .bool(true))
         #expect(done["unknown_effect"] == .bool(false))
         #expect(done["verified_tool_records"] == .integer(1))
+        let measurements = try #require(done["metadata"]?["generation_measurements"]?.arrayValue)
+        #expect(measurements.count == 2, "The phase boundary and its continuation each retain a measurement")
+        #expect(measurements.allSatisfy { $0["turn_index"] == .integer(0) && $0["document_id"] == .string(initial.documentId()) })
+        #expect(measurements.allSatisfy { $0["run_id"] == done["metadata"]?["effective_scopes"]?.arrayValue?.first?["run_id"] })
+        #expect(measurements.first?["provider_stream"]?["terminal"] == .string("failed"))
+        #expect(measurements.last?["provider_stream"]?["terminal"] == .string("completed"))
+        #expect(done["metadata"]?["provider_kind"] == .string("mock"),
+                "SDK-reported scripted counts remain explicitly mock provenance, not actual-model evidence")
         let actual = Engine()
         try actual.openPackage(path: out.appending(path:"final.bcarto").path)
         #expect(actual.documentId() == initial.documentId())
@@ -89,10 +97,15 @@ import Testing
         scope.track(runner, coordinator: coordinator)
         let events = runner.subscribe()
         _ = try await runner.start(goal:goal,profile:profile)
-        let (summary,_) = try await AgentRunnerTests.ended(events)
+        let (summary,nativeEvents) = try await AgentRunnerTests.ended(events)
         #expect(summary.stage == .completed)
         #expect(summary.toolCompletions.map(\.operationID) == ["projection.crs.set"])
         #expect(summary.toolCompletions.first?.outcome.tag == "success")
+        let nativeMeasurements = nativeEvents.compactMap { event -> GenerationMeasurement? in
+            if case .generationMeasured(let measured) = event.value { return measured }
+            return nil
+        }
+        #expect(nativeMeasurements.map(\.terminal) == [.failed, .completed])
         #expect(try native.projectJson() == actual.projectJson())
     }
 

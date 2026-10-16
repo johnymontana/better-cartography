@@ -25,12 +25,46 @@ extension RoutingRequest: Equatable {}
 /// (`ToolPhase.hints`); rows whose id and summary share the most informative request
 /// words (words most of the phase's rows share, and filler, are ignored); implemented
 /// defaults, then other implemented rows; the remaining defaults; then the other rows in
-/// manifest order. At most `PhaseRouter.maximumDomainTools`.
+/// manifest order. A selected implemented operation that requires a layer ID keeps
+/// one tree read available within the same budget. At most `PhaseRouter.maximumDomainTools`.
 public struct PhaseRanking: Sendable {
     public let catalog: ToolCatalog
 
     public init(catalog: ToolCatalog) {
         self.catalog = catalog
+    }
+
+    /// Known operation IDs/tool names explicitly cited by the request, in text
+    /// order. Whole tokens keep a longer unknown name from naming a real tool.
+    func citedRows(in text: String) -> [CapabilityRow] {
+        var seen: Set<String> = []
+        return Self.literalTokens(of: text).compactMap { token in
+            guard let row = catalog.manifest.rows.first(where: { $0.id == token || $0.toolName == token }),
+                  seen.insert(row.id).inserted else { return nil }
+            return row
+        }
+    }
+
+    /// Intent words retain the user's action order. A generic "layer" or "map"
+    /// noun must not make every compound style request begin in document_data.
+    func hintedRows(in text: String) -> [CapabilityRow] {
+        var seen: Set<String> = []
+        return text.lowercased().split { !$0.isLetter && !$0.isNumber }.flatMap { word in
+            var hints = ToolPhase.hints[String(word)] ?? []
+            if ToolPhase.colourWords.contains(String(word)) { hints.append("layer.style.set") }
+            return hints.compactMap { id -> CapabilityRow? in
+                guard seen.insert(id).inserted else { return nil }
+                return catalog.manifest.row(id: id)
+            }
+        }
+    }
+
+    /// Preserve identifier punctuation when looking for an explicit citation or
+    /// natural constraint noun, rather than a component of an unknown identifier.
+    static func literalTokens(of text: String) -> [String] {
+        text.lowercased().split {
+            !$0.isLetter && !$0.isNumber && $0 != "_" && $0 != "."
+        }.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
     }
 
     /// The rows a phase may present.
@@ -43,6 +77,7 @@ public struct PhaseRanking: Sendable {
 
     public func domainTools(for phase: ToolPhase, request: RoutingRequest,
                             limit: Int = PhaseRouter.maximumDomainTools) -> [ManifestTool] {
+        guard limit > 0 else { return [] }
         let rows = candidates(for: phase)
         guard !rows.isEmpty else { return [] }
         let ids = Set(rows.map(\.id))
@@ -53,7 +88,7 @@ public struct PhaseRanking: Sendable {
             for id in candidates where ids.contains(id) && !ranked.contains(id) { ranked.append(id) }
         }
         add(rows.map(\.id).filter { request.requestedOperationIDs.contains($0) })
-        add(rows.filter { text.contains($0.toolName) || text.contains($0.id) }.map(\.id))
+        add(citedRows(in: text).map(\.id))
         var hinted = words.sorted().flatMap { ToolPhase.hints[$0] ?? [] }
         if !words.isDisjoint(with: ToolPhase.colourWords) { hinted.append("layer.style.set") }
         add(hinted)
@@ -69,7 +104,25 @@ public struct PhaseRanking: Sendable {
         add(rows.filter(\.isImplemented).map(\.id))
         add(phase.defaults)
         add(rows.map(\.id))
-        return ranked.prefix(limit).compactMap { catalog.tool(named: CapabilityManifest.toolName(for: $0)) }
+        var selected = Array(ranked.prefix(limit))
+        let layerReads: Set<String> = ["layer.tree.list", "layer.tree.query"]
+        let hasLayerRead = selected.contains { id in
+            guard layerReads.contains(id), let row = catalog.manifest.row(id: id) else { return false }
+            return row.isImplemented && row.kind == "inspect"
+        }
+        let needsLayerID = selected.contains { id in
+            guard let row = catalog.manifest.row(id: id), row.isImplemented else { return false }
+            return row.arguments.contains { $0.required && $0.type == "layer_id" }
+        }
+        // Use only this host's catalog, never fetch or expose an operation outside
+        // its selected scope. One ID read replaces the lowest-ranked slot; the
+        // requested operation and the existing tool limit remain intact.
+        if limit > 1, needsLayerID, !hasLayerRead,
+           let read = catalog.manifest.row(id: "layer.tree.list"), read.isImplemented, read.kind == "inspect" {
+            if selected.count == limit { selected.removeLast() }
+            selected.append(read.id)
+        }
+        return selected.compactMap { catalog.tool(named: CapabilityManifest.toolName(for: $0)) }
     }
 
     /// Lower-case words of at least three letters.
@@ -92,13 +145,19 @@ public struct PhaseRanking: Sendable {
     }
 }
 
-/// Presents each turn the five control tools and one to five domain tools of a phase
+/// Presents each turn the five control tools and one to five phase tools, including
+/// a tree read when the selected implemented operations require layer IDs
 /// (#502, PLAN §4.9): between 6 and 10 tools, however large the manifest grows. A request
 /// that spans domains is planned as several phases, so no capability it names is lost to
 /// the first phase's routing; `switch_phase` moves between them.
 public struct PhaseRouter: Sendable {
     public static let maximumTools = 10
     public static let maximumDomainTools = maximumTools - ControlToolName.all.count
+    private static let constraintWords: Set<String> = ["constraint", "constraints"]
+
+    private static func namesConstraint(in text: String) -> Bool {
+        PhaseRanking.literalTokens(of: text).contains { constraintWords.contains($0) }
+    }
 
     public let ranking: PhaseRanking
     /// The five control tools, in `ControlToolName.all` order.
@@ -118,9 +177,9 @@ public struct PhaseRouter: Sendable {
         ranking.domainTools(for: phase, request: request, limit: Self.maximumTools - controlTools.count)
     }
 
-    /// Every phase the text points at, in `ToolPhase.allCases` order: by its vocabulary,
-    /// by a cited tool name or id, or by a hint word. Never empty: a request that names no
-    /// domain plans `document_data`.
+    /// Explicit operation citations come first, then constraint intent and hinted
+    /// actions in text order. Other vocabulary phases follow. Never empty: a request
+    /// that names no domain plans `document_data`.
     public func plan(for text: String) -> [ToolPhase] {
         let lower = text.lowercased()
         let words = PhaseRanking.words(of: lower)
@@ -128,15 +187,28 @@ public struct PhaseRouter: Sendable {
         for phase in ToolPhase.allCases where !words.isDisjoint(with: phase.vocabulary) {
             phases.insert(phase)
         }
-        for row in ranking.catalog.manifest.rows where lower.contains(row.toolName) || lower.contains(row.id) {
-            phases.formUnion(Self.phases(of: row.id, domain: row.domain))
-        }
+        let cited = ranking.citedRows(in: lower)
         for word in words {
             for id in ToolPhase.hints[word] ?? [] {
                 if let row = ranking.catalog.manifest.row(id: id) { phases.formUnion(Self.phases(of: id, domain: row.domain)) }
             }
         }
-        let ordered = ToolPhase.allCases.filter { phases.contains($0) }
+        var ordered: [ToolPhase] = []
+        for row in cited {
+            let citedPhases = Self.phases(of: row.id, domain: row.domain)
+            for phase in ToolPhase.allCases where citedPhases.contains(phase) && !ordered.contains(phase) {
+                ordered.append(phase)
+            }
+        }
+        if Self.namesConstraint(in: lower), !ordered.contains(.control) {
+            ordered.append(.control)
+        }
+        for row in ranking.hintedRows(in: lower) {
+            let preferred = ToolPhase.allCases.first { $0.defaults.contains(row.id) }
+                ?? ToolPhase.phase(forDomain: row.domain)
+            if !ordered.contains(preferred) { ordered.append(preferred) }
+        }
+        ordered += ToolPhase.allCases.filter { phases.contains($0) && !ordered.contains($0) }
         return ordered.isEmpty ? [.documentData] : ordered
     }
 
@@ -145,10 +217,19 @@ public struct PhaseRouter: Sendable {
         Set([ToolPhase.phase(forDomain: domain)] + ToolPhase.allCases.filter { $0.defaults.contains(id) })
     }
 
-    /// The phase to start a turn in: a pending `switch_phase` decides elsewhere (#329);
-    /// otherwise the first planned phase, or the previous one when the text names none.
+    /// Known operation requests precede vocabulary. Explicit constraints belong to
+    /// control; otherwise use the planned phase or the previous unnamed phase.
     public func initialPhase(for request: RoutingRequest) -> ToolPhase {
+        // Known host requests and explicit citations outrank incidental words
+        // such as "map" or "labels"; they must be callable in the first phase.
+        if let requested = ranking.catalog.manifest.rows.first(where: { request.requestedOperationIDs.contains($0.id) }) {
+            return ToolPhase.phase(forDomain: requested.domain)
+        }
+        if let cited = ranking.citedRows(in: request.text).first {
+            return ToolPhase.phase(forDomain: cited.domain)
+        }
         let words = PhaseRanking.words(of: request.text)
+        if Self.namesConstraint(in: request.text) { return .control }
         let named = ToolPhase.allCases.contains { !words.isDisjoint(with: $0.vocabulary) }
         if !named, let previous = request.previousPhase { return previous }
         return plan(for: request.text).first ?? .documentData

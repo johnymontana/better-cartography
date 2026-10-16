@@ -76,7 +76,7 @@ XCODEBUILD := xcodebuild -project BetterCartography.xcodeproj -scheme BetterCart
 
 app: bindings
 	python3 $(ROOT)scripts/prepare-beta-sample.py
-	cd $(ROOT)app && xcodegen generate && $(XCODEBUILD) build 2>&1 | grep -E "error:|warning: .*\.swift|BUILD (SUCCEEDED|FAILED)" | grep -v CoreSimulator || true
+	cd $(ROOT)app && xcodegen generate && $(XCODEBUILD) build 2>&1 | grep -E "error:|warning: .*\.swift|BUILD (SUCCEEDED|FAILED)" | grep -v CoreSimulator; test $${PIPESTATUS[0]} -eq 0
 
 # The unit-test bundle compiles the app files it tests itself (app/project.yml), so this
 # never launches the app.

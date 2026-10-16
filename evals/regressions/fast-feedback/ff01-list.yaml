@@ -1,0 +1,74 @@
+# DRAFT / UNQUALIFIED feedback case; explicitly selected, outside tasks/.
+schema_version: 1
+id: ff01-list
+title: List the actual layer name and opacity in a fresh conversation
+domain: layer
+fixture: countries
+inputs:
+  - path: testdata/natural-earth/ne_110m_admin_0_countries.geojson
+    sha256: "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
+preconditions:
+  - assert: engine
+    operation_id: document.revision.get
+    arguments: {}
+    pointer: ""
+    expect: {equals: {value: 1}}
+  - assert: engine
+    operation_id: layer.tree.list
+    pointer: ""
+    expect: {count: {count: 1}}
+  - assert: engine
+    operation_id: layer.tree.list
+    pointer: /0/name
+    expect: {equals: {value: Countries}}
+  - assert: engine
+    operation_id: layer.tree.list
+    pointer: /0/opacity
+    expect: {equals: {value: 1.0}}
+turns:
+  - turn: prompt
+    text: List the layers in this map and their current opacity.
+expected:
+  outcome: completed
+  read_only: true
+  assertions:
+    - assert: engine
+      operation_id: document.revision.get
+      arguments: {}
+      pointer: ""
+      expect: {equals: {value: 1}}
+    - assert: verified_tool
+      require_delivery: true
+      operation_id: layer.tree.list
+      turn_index: 0
+      arguments_subset: {}
+      pointer: /0/id
+      expect: {equals: {value: "$layer:Countries"}}
+    - assert: verified_tool
+      require_delivery: true
+      operation_id: layer.tree.list
+      turn_index: 0
+      pointer: /0/name
+      expect: {equals: {value: Countries}}
+    - assert: verified_tool
+      require_delivery: true
+      operation_id: layer.tree.list
+      turn_index: 0
+      pointer: /0/opacity
+      expect: {equals: {value: 1}}
+    - assert: engine
+      operation_id: layer.tree.list
+      pointer: /0/name
+      expect: {equals: {value: Countries}}
+    - assert: engine
+      operation_id: layer.tree.list
+      pointer: /0/opacity
+      expect: {equals: {value: 1.0}}
+    - assert: engine
+      operation_id: layer.tree.list
+      pointer: ""
+      expect: {count: {count: 1}}
+budgets: {wall_seconds: 120, tool_calls: 16, repairs: 2}
+provenance:
+  established_by: conformance
+  reference: layer_tree_list_matches_session

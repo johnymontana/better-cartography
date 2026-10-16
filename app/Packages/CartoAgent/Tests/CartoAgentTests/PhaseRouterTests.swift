@@ -22,10 +22,12 @@ struct PhaseRouterTests {
                 #expect((6...PhaseRouter.maximumTools).contains(names.count), "\(phase) \(text): \(names)")
                 #expect(Array(names.prefix(5)) == ControlToolName.all, "\(phase)")
                 #expect(Set(names).count == names.count)
-                // Domain tools belong to the phase: its domains or its pinned defaults.
+                // Phase tools belong to its domains/defaults, or supply the actual
+                // layer IDs its selected operations require.
                 for name in names.dropFirst(5) {
                     let row = try #require(bridge.catalog.tool(named: name)).row
-                    #expect(phase.domains.contains(row.domain) || phase.defaults.contains(row.id), "\(name) in \(phase)")
+                    #expect(phase.domains.contains(row.domain) || phase.defaults.contains(row.id)
+                        || (row.id == "layer.tree.list" && row.isImplemented && row.kind == "inspect"), "\(name) in \(phase)")
                 }
             }
         }
@@ -98,5 +100,90 @@ struct PhaseRouterTests {
         #expect(router.initialPhase(for: RoutingRequest(text: "add a hillshade")) == .terrain)
         #expect(router.initialPhase(for: RoutingRequest(text: "and again", previousPhase: .output)) == .output)
         #expect(router.initialPhase(for: RoutingRequest(text: "and again")) == .documentData)
+    }
+
+    @Test func explicitConstraintOperationOutranksIncidentalMapAndLabelWords() throws {
+        let bridge = try Self.bridge()
+        let text = "Add an active preserve_manual_labels constraint for this map, lasting until revoked: keep my manual label placements. Use agent.constraint.add and verify its constraint ID. Do not edit the map."
+        let request = RoutingRequest(text: text, previousPhase: .styleLabels)
+        #expect(bridge.router.initialPhase(for: request) == .control)
+        #expect(bridge.router.plan(for: text).first == .control)
+        #expect(Self.names(bridge.generationTools(phase: .control, request: request))[5] == "agent_constraint_add")
+        #expect(bridge.router.initialPhase(for: RoutingRequest(text: "Keep my labels unchanged",
+            requestedOperationIDs: ["agent.constraint.add"])) == .control)
+        let ordinary = RoutingRequest(text: "Add an active user constraint to preserve my manual labels in this document.")
+        #expect(bridge.router.initialPhase(for: ordinary) == .control)
+        #expect(bridge.router.plan(for: ordinary.text).first == .control)
+        #expect(Self.names(bridge.generationTools(phase: .control, request: ordinary)).contains("agent_constraint_add"))
+    }
+
+    @Test func explicitOperationsKeepTextOrderAndRequireCompleteNames() throws {
+        let router = try Self.bridge().router
+        #expect(Array(router.plan(for: "Use export_svg_run, then terrain_mask_list for this layer.").prefix(2))
+            == [.output, .terrain])
+        #expect(router.initialPhase(for: RoutingRequest(text: "Use terrain_mask_list.", previousPhase: .output)) == .terrain)
+        #expect(router.initialPhase(for: RoutingRequest(text: "Inspect the layer using agent_constraint_additional.")) == .documentData)
+    }
+
+    @Test func layerIDOperationsKeepARealTreeReadWithinTheSameToolBudget() throws {
+        let bridge = try Self.bridge()
+        for (phase, text, action) in [
+            (ToolPhase.documentData, "Rename Countries to QA Countries and confirm its current name.", "layer_name_set"),
+            (.styleLabels, "Set Countries stroke color and width.", "style_simple_set"),
+            (.terrain, "Use terrain.pipeline.get for this map.", "terrain_pipeline_get"),
+        ] {
+            let request = RoutingRequest(text: text)
+            let names = Self.names(bridge.generationTools(phase: phase, request: request))
+            #expect(names.contains(action))
+            #expect(names.contains("layer_tree_list"))
+            #expect(names.count <= PhaseRouter.maximumTools)
+            #expect(Set(names).count == names.count)
+        }
+        let query = RoutingRequest(text: "Use layer.tree.query then layer.name.set.")
+        let names = bridge.router.ranking.domainTools(for: .documentData, request: query, limit: 2).map(\.name)
+        #expect(names == ["layer_tree_query", "layer_name_set"], "An already-selected paged ID read needs no extra slot")
+    }
+
+    @Test func compoundStylingStartsWithTheFirstRequestedActionAndKeepsLaterPhases() throws {
+        let bridge = try Self.bridge()
+        let text = "Set Countries stroke color to '#E11D48', stroke width to 3 points, and layer opacity to 70 percent. Keep its fill unchanged. Then report all three resulting values."
+        let request = RoutingRequest(text: text)
+        #expect(bridge.router.initialPhase(for: request) == .styleLabels)
+        #expect(bridge.router.plan(for: text).prefix(2) == [.styleLabels, .documentData])
+        let names = Self.names(bridge.generationTools(phase: .styleLabels, request: request))
+        #expect(names.contains("style_simple_set") && names.contains("layer_tree_list"))
+        #expect(names.count <= PhaseRouter.maximumTools)
+        #expect(bridge.router.plan(for: "Set opacity to 70 percent, then change the stroke color.").prefix(2)
+            == [.documentData, .styleLabels])
+        #expect(bridge.router.plan(for: "Export a PNG, then reproject the layer.").prefix(2)
+            == [.output, .documentData])
+    }
+
+    @Test func prerequisiteReadsCannotEscapeTheHostCatalogOrAddUnavailableTools() throws {
+        let engine = Engine()
+        let manifest = try CapabilityManifest.load(from: engine)
+        let rename = try #require(manifest.row(id: "layer.name.set"))
+        let style = try #require(manifest.row(id: "style.simple.set"))
+        let missing = try ToolCatalog(manifest: CapabilityManifest(rows: [rename]), invoker: engine,
+                                      turn: TurnContext(runID: UUID(), startingRevision: 0))
+        #expect(PhaseRanking(catalog: missing).domainTools(for: .documentData,
+            request: RoutingRequest(text: "Rename Countries")).map(\.name) == ["layer_name_set"])
+        let unavailableRead = CapabilityRow(id: "layer.tree.list", domain: "layer", kind: "inspect", summary: "Unavailable control",
+            availability: .init(state: "unavailable"))
+        let scoped = try ToolCatalog(manifest: CapabilityManifest(rows: [style, unavailableRead]), invoker: engine,
+                                     turn: TurnContext(runID: UUID(), startingRevision: 0))
+        #expect(PhaseRanking(catalog: scoped).domainTools(for: .styleLabels,
+            request: RoutingRequest(text: "Set the stroke width")).map(\.name) == ["style_simple_set"])
+        let availableRead = try #require(manifest.row(id: "layer.tree.list"))
+        let unavailableQuery = CapabilityRow(id: "layer.tree.query", domain: "layer", kind: "inspect", summary: "Unavailable control",
+            availability: .init(state: "unavailable"))
+        let fillers = try ["asset.file.import", "asset.file.list", "data.file.import"].map { try #require(manifest.row(id: $0)) }
+        let fallback = try ToolCatalog(manifest: CapabilityManifest(rows: [rename] + fillers + [unavailableQuery, availableRead]),
+            invoker: engine, turn: TurnContext(runID: UUID(), startingRevision: 0))
+        let names = PhaseRanking(catalog: fallback).domainTools(for: .documentData,
+            request: RoutingRequest(text: "Use layer.name.set, asset.file.import, asset.file.list, data.file.import, then layer.tree.query.")).map(\.name)
+        #expect(names.count == PhaseRouter.maximumDomainTools)
+        #expect(names.first == "layer_name_set" && names.last == "layer_tree_list")
+        #expect(!names.contains("layer_tree_query"), "An unavailable query cannot stand in for an actual ID read")
     }
 }

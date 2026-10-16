@@ -1,6 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import Foundation
 import FoundationModels
+import struct MLXLMCommon.RejectedToolCallError
 import Synchronization
 
 /// A running generation: its events, its result and cancellation.
@@ -38,6 +39,15 @@ public final class GenerationHandle: Sendable {
         var finished = false
         var transcript: Transcript?
         var turnStart = 0
+        var sampledMeasurement: SampledMeasurement?
+        var measurement: GenerationMeasurement?
+    }
+
+    private struct SampledMeasurement {
+        let firstVisibleOutput: Duration?
+        let total: Duration
+        let snapshotCount: Int
+        let lastSDKUsage: GenerationUsage?
     }
 
     private init(id: ID) {
@@ -46,9 +56,10 @@ public final class GenerationHandle: Sendable {
     }
 
     /// Start `body` in a task; it reports progress through `emit` and returns the result.
-    static func start(_ body: @escaping @Sendable (GenerationHandle) async throws -> GenerationResult) -> GenerationHandle {
+    static func start(declaredToolNames: Set<String> = [],
+                      _ body: @escaping @Sendable (GenerationHandle) async throws -> GenerationResult) -> GenerationHandle {
         let handle = GenerationHandle(id: ID())
-        let task = Task { try await handle.drive(body) }
+        let task = Task { try await handle.drive(body, declaredToolNames: declaredToolNames) }
         let cancelEarly = handle.state.withLock { state in
             state.task = task
             return state.cancelRequestedAt != nil
@@ -67,6 +78,10 @@ public final class GenerationHandle: Sendable {
     /// case the caller's transcript is unchanged.
     public var partialTranscript: Transcript? { state.withLock { $0.transcript } }
 
+    /// Set before the terminal event, also after failure/cancellation. Nil if no
+    /// SessionRunner stream started (for example, capability preflight refused).
+    public var measurement: GenerationMeasurement? { state.withLock { $0.measurement } }
+
     /// The tool calls of this turn whose outputs the session recorded, in order: those
     /// tools ran and their effects are committed, also after a cancel or a failure.
     /// Calls from earlier turns of `partialTranscript` are not listed.
@@ -82,6 +97,17 @@ public final class GenerationHandle: Sendable {
         state.withLock {
             $0.transcript = transcript
             $0.turnStart = turnStart
+        }
+    }
+
+    /// Called by the shared SessionRunner's defer, while its actual SDK snapshots
+    /// and timings are still available, even when a tool boundary throws.
+    func recordMeasurement(firstVisibleOutput: Duration?, total: Duration,
+                           snapshotCount: Int, lastSDKUsage: GenerationUsage?) {
+        state.withLock {
+            guard !$0.finished else { return }
+            $0.sampledMeasurement = SampledMeasurement(firstVisibleOutput: firstVisibleOutput,
+                total: total, snapshotCount: snapshotCount, lastSDKUsage: lastSDKUsage)
         }
     }
 
@@ -105,17 +131,18 @@ public final class GenerationHandle: Sendable {
         continuation.yield(event)
     }
 
-    private func drive(_ body: @Sendable (GenerationHandle) async throws -> GenerationResult) async throws -> GenerationResult {
+    private func drive(_ body: @Sendable (GenerationHandle) async throws -> GenerationResult,
+                       declaredToolNames: Set<String>) async throws -> GenerationResult {
         emit(.started(id, at: .now))
         do {
             let result = try await body(self)
-            if let latency = finishIfCanceled() { finish(.canceled(latency: latency)); throw CancellationError() }
-            finish(.completed(result))
+            if let latency = finishIfCanceled() { finish(.canceled(latency: latency), state: .cancelled); throw CancellationError() }
+            finish(.completed(result), state: .completed)
             return result
         } catch {
-            if let latency = finishIfCanceled() { finish(.canceled(latency: latency)); throw CancellationError() }
-            let failure = ProviderError(error)
-            finish(.failed(failure))
+            if let latency = finishIfCanceled() { finish(.canceled(latency: latency), state: .cancelled); throw CancellationError() }
+            let failure = ProviderError(error, declaredToolNames: declaredToolNames)
+            finish(.failed(failure), state: .failed)
             throw failure
         }
     }
@@ -126,8 +153,18 @@ public final class GenerationHandle: Sendable {
         return requested.map { $0.duration(to: .now) }
     }
 
-    private func finish(_ terminal: GenerationEvent) {
-        state.withLock { $0.finished = true }
+    private func finish(_ terminal: GenerationEvent, state terminalState: GenerationMeasurement.Terminal) {
+        let firstTerminal = state.withLock {
+            guard !$0.finished else { return false }
+            if let sampled = $0.sampledMeasurement {
+                $0.measurement = GenerationMeasurement(generationID: id, terminal: terminalState,
+                    firstVisibleOutput: sampled.firstVisibleOutput, total: sampled.total,
+                    snapshotCount: sampled.snapshotCount, lastSDKUsage: sampled.lastSDKUsage)
+            }
+            $0.finished = true
+            return true
+        }
+        guard firstTerminal else { return }
         continuation.yield(terminal)
         continuation.finish()
     }
@@ -135,10 +172,10 @@ public final class GenerationHandle: Sendable {
 
 extension ProviderError {
     /// Map a Foundation Models or loader error onto the provider vocabulary. The
-    /// messages name the error kind only, never prompt or response text: no error
-    /// value, associated value or description is interpolated, since a decoding or
-    /// loader error can carry generated JSON or file contents.
-    init(_ error: any Error) {
+    /// messages use fixed error kinds and trusted declared tool names, never prompt
+    /// or response text. Other associated values and descriptions can carry
+    /// generated JSON or file contents and are not interpolated.
+    init(_ error: any Error, declaredToolNames: Set<String> = []) {
         switch error {
         case let error as ProviderError:
             self = error
@@ -157,6 +194,20 @@ extension ProviderError {
             }
         case let error as LanguageModelSession.ToolCallError:
             self = .generationFailed("toolCallFailed: \(error.tool.name)")
+        case let error as RejectedToolCallError:
+            // The SDK's raw preview, detail, call ID and arguments can contain
+            // private model/user data. Retain only its fixed reason and a bounded
+            // identifier from this request's trusted declarations. A syntactically
+            // valid model-provided name can itself be private data.
+            let name = error.rejection.toolName.flatMap { value -> String? in
+                guard declaredToolNames.contains(value), !value.isEmpty, value.utf8.count <= 128,
+                      value.unicodeScalars.allSatisfy({ scalar in
+                          ("a"..."z").contains(scalar) || ("A"..."Z").contains(scalar)
+                              || ("0"..."9").contains(scalar) || scalar == "_" || scalar == "."
+                      }) else { return nil }
+                return value
+            }
+            self = .generationFailed("toolCallRejected: \(error.rejection.reason.rawValue) tool=\(name ?? "unknown")")
         case let error as LanguageModelSession.Error:
             switch error {
             case .concurrentRequests: self = .generationFailed("session.concurrentRequests")
@@ -230,7 +281,7 @@ extension LanguageModelCapabilities.Capability {
 enum SessionRunner {
     static func generate(model: some LanguageModel, declared: ProviderCapabilities,
                          request: GenerationRequest) -> GenerationHandle {
-        GenerationHandle.start { handle in
+        GenerationHandle.start(declaredToolNames: Set(request.tools.map(\.name))) { handle in
             try preflight(declared: declared, request: request)
             let session: LanguageModelSession
             let observedOutputs = Locked<[(call: Transcript.ToolCall, output: Transcript.ToolOutput)]>([])
@@ -318,8 +369,14 @@ enum SessionRunner {
         var text = ""
         var structured: GeneratedContent?
         var usage: LanguageModelSession.Usage?
+        var lastSDKUsage: GenerationUsage?
+        var snapshotCount = 0
         var seenCalls = Set<String>()
         var names: [String] = []
+        defer {
+            handle.recordMeasurement(firstVisibleOutput: firstVisible, total: start.duration(to: .now),
+                                     snapshotCount: snapshotCount, lastSDKUsage: lastSDKUsage)
+        }
 
         func observe(_ entries: some Sequence<Transcript.Entry>) {
             for case .toolCalls(let calls) in entries {
@@ -342,6 +399,8 @@ enum SessionRunner {
             for try await snapshot in stream {
                 observe(snapshot.transcriptEntries)
                 usage = snapshot.usage
+                snapshotCount += 1
+                if let reported = GenerationUsage(snapshot.usage) { lastSDKUsage = reported }
                 structured = snapshot.rawContent
                 if !snapshot.rawContent.jsonString.isEmpty { visible() }
             }
@@ -351,6 +410,8 @@ enum SessionRunner {
             for try await snapshot in stream {
                 observe(snapshot.transcriptEntries)
                 usage = snapshot.usage
+                snapshotCount += 1
+                if let reported = GenerationUsage(snapshot.usage) { lastSDKUsage = reported }
                 if !snapshot.content.isEmpty, snapshot.content != text {
                     visible()
                     text = snapshot.content

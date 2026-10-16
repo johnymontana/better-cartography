@@ -57,7 +57,7 @@ public actor AgentRunner {
                 return (value.binding, value.monitor)
             }
             binding?.stopCommitAdmission()
-            monitor?.stop(reason: "Stopped by the user.")
+            monitor?.stop(reason: "Stopped.")
         }
         func install(_ binding: any AgentRunBinding) {
             let stopped = state.withLock { value in value.binding = binding; return value.stopped }
@@ -65,7 +65,7 @@ public actor AgentRunner {
         }
         func install(_ monitor: AgentRunMonitor) {
             let stopped = state.withLock { value in value.monitor = monitor; return value.stopped }
-            if stopped { monitor.stop(reason: "Stopped by the user.") }
+            if stopped { monitor.stop(reason: "Stopped.") }
         }
     }
 
@@ -132,7 +132,7 @@ public actor AgentRunner {
             return (activePreparation.withLock { $0 }, activeMonitor.withLock { $0 })
         }
         preparation?.stop()
-        monitor?.stop(reason: "Stopped by the user.")
+        monitor?.stop(reason: "Stopped.")
         guard let monitor else { return }
         Task { [weak self] in await self?.settleStopped(monitor) }
     }
@@ -694,6 +694,8 @@ public actor AgentRunner {
                 of the request. If you cannot answer, use finish blocked with a clear inability and recovery.
                 In finish, name only changes established by actual action results; a successful read proves no edit.
                 A partial result must name what remains undone. Never claim all requested work from one successful part.
+                Current engine document ID: \(documentID). Current observed revision: \(current.bridge.turn.lastKnownRevision).
+                These are actual context facts, not approval or permission to change scope.
                 Current goal: \(current.goal)
                 Confirmed conversation constraints (facts, not new authorization):
                 \(constraints)
@@ -767,6 +769,9 @@ public actor AgentRunner {
             _ = try? await generation.result()
             if let transcript = generation.partialTranscript {
                 monitor.observeContinuationPrompts(in: transcript)
+            }
+            if context?.id == runID, context?.epoch == epoch, let measurement = generation.measurement {
+                send(.generationMeasured(measurement), runID: runID)
             }
             // A finish/ask_user boundary can end the SDK stream with .failed even
             // after visible prose. Keep accepted prose once for reopen, including
