@@ -487,10 +487,6 @@ pub(crate) mod prelude {
         "The layer's id, as layer.tree.list reports it.",
     );
 
-    pub(super) const fn pending(owner: &'static str) -> Availability {
-        Availability::PendingAdapter { owner }
-    }
-
     pub(super) const OBJECT_SUMMARY: ValueType = ValueType::Object {
         doc: "The new layer's row of layer.tree.list: id, parent_id, name, kind, visibility, opacity, blend, lock and scale range.",
     };

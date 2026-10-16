@@ -837,14 +837,10 @@ fn skill_and_eval_tool_references_resolve() {
     );
 }
 
-/// Pending rows are reported apart from host-only and unavailable ones, by
-/// the issue that owes the adapter, and only M3 issues owe adapters.
+/// All supported v1 rows now have adapters. This structural manifest assertion
+/// does not establish complete parameter, native or actual-model qualification.
 #[test]
-fn pending_rows_are_reported_by_owner() {
-    const ADAPTER_OWNERS: &[&str] = &[
-        "#41", "#42", "#43", "#323", "#324", "#326", "#327", "#328", "#496", "#497", "#502",
-        "#505", "#506", "#629",
-    ];
+fn implemented_v1_manifest_has_no_pending_adapter_rows() {
     let counts = counts_by_state();
     assert_eq!(
         counts.iter().map(|(_, n)| n).sum::<usize>(),
@@ -854,16 +850,10 @@ fn pending_rows_are_reported_by_owner() {
         .iter()
         .find(|(state, _)| *state == "pending-adapter")
         .map_or(0, |(_, n)| *n);
-    assert!(pending > 0);
-    for row in manifest() {
-        if let Availability::PendingAdapter { owner } = row.availability {
-            assert!(
-                ADAPTER_OWNERS.contains(&owner),
-                "{}: pending on {owner}, not an M3 adapter issue",
-                row.id
-            );
-        }
-    }
+    assert_eq!(
+        pending, 0,
+        "Every supported v1 row needs its actual adapter"
+    );
 }
 
 /// Edit rows whose state an inspect row of another object reports, as
