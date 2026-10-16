@@ -1,0 +1,1 @@
+Admit terrain comparison, render cancellation/retry and originating-run operation cancellation to controlled assistant dispatch, with final Stop/Close admission and independent callback settlement. Reuse the previously delivered terrain check jobs; native Chat/model task verification remains pending. (#720)

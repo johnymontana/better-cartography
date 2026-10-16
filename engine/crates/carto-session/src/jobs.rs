@@ -36,6 +36,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::job_journal::{JobJournal, JournalHeader};
+mod agent_cancel;
 use crate::terrain_render::{TerrainRenderStage, TerrainRenderStatus};
 use crate::{Session, SessionError};
 
@@ -2930,6 +2931,34 @@ impl Session {
             return Ok(acknowledged);
         }
         self.jobs.cancel(id)
+    }
+
+    /// The agent terrain control cannot select another run's jobs or a
+    /// journaled/retargeted registration. General native cancellation is unchanged.
+    pub(crate) fn cancel_terrain_operation(&mut self, id: &str) -> Result<bool, SessionError> {
+        if let Some(control) = self.active_agent_run() {
+            // Tool cancellation is scoped to this run's actual registrations.
+            // Native/general cancellation and post-Stop cleanup keep their
+            // existing broader contracts.
+            let registry = control.owned_job_registry(id)?;
+            let document = self.agent_document_control();
+            let revision = self.revision();
+            let mut prepared = Some(registry.prepare_agent_cancellation(id)?);
+            #[cfg(test)]
+            if let Some(gate) = self.terrain_job_before_publication.take() {
+                gate.hold();
+            }
+            let publication =
+                self.publish_captured_runtime_state(&document, Some((&control, revision)), || {
+                    Ok(prepared
+                        .take()
+                        .expect("cancellation publishes once")
+                        .publish())
+                });
+            drop(prepared);
+            return Ok(publication?.finish());
+        }
+        self.cancel_job(id)
     }
 
     /// The live jobs, then the recent terminal ones; terrain renders are

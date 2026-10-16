@@ -167,29 +167,83 @@ impl Session {
         baseline: &TerrainEditorBaseline,
         enabled: bool,
     ) -> Result<bool, SessionError> {
+        self.publish_terrain_comparison(baseline, enabled, false)
+    }
+    /// The controlled adapter captures its original and changes presentation in
+    /// one admission. A refused toggle must not leave an editor baseline behind.
+    pub(crate) fn set_terrain_comparison(
+        &mut self,
+        id: &str,
+        enabled: bool,
+    ) -> Result<bool, SessionError> {
+        let baseline = match self.terrain_comparison_baseline(id) {
+            Some(baseline) => baseline,
+            None => self.capture_terrain_editor_baseline(id)?,
+        };
+        self.publish_terrain_comparison(&baseline, enabled, true)
+    }
+    fn publish_terrain_comparison(
+        &mut self,
+        baseline: &TerrainEditorBaseline,
+        enabled: bool,
+        capture: bool,
+    ) -> Result<bool, SessionError> {
         self.check_terrain_baseline(baseline)?;
         let changed = if enabled {
-            if self
+            !self
                 .terrain_authoring
                 .comparisons
                 .get(&baseline.layer)
                 .is_some_and(|old| old.document == baseline.document)
-            {
-                false
-            } else {
-                self.terrain_authoring
-                    .comparisons
-                    .insert(baseline.layer, baseline.clone());
-                true
-            }
         } else {
             self.terrain_authoring
                 .comparisons
-                .remove(&baseline.layer)
-                .is_some()
+                .contains_key(&baseline.layer)
         };
+        let original = capture.then(|| baseline.clone());
+        let comparison = (enabled && changed).then(|| baseline.clone());
+        // Prepare the only potentially allocating insertions before admission;
+        // the gate moves at most two baselines, never clones whole layer maps.
+        if capture {
+            self.terrain_authoring.editor_baselines.reserve(1);
+        }
+        if comparison.is_some() {
+            self.terrain_authoring.comparisons.reserve(1);
+        }
+        #[cfg(test)]
+        if let Some(gate) = self.terrain_job_before_publication.take() {
+            gate.hold();
+        }
+        let retired = self.publish_agent_state(|session| {
+            let original = original.and_then(|original| {
+                session
+                    .terrain_authoring
+                    .editor_baselines
+                    .insert(baseline.layer, original)
+            });
+            let comparison = if let Some(comparison) = comparison {
+                session
+                    .terrain_authoring
+                    .comparisons
+                    .insert(baseline.layer, comparison)
+            } else if changed {
+                session
+                    .terrain_authoring
+                    .comparisons
+                    .remove(&baseline.layer)
+            } else {
+                None
+            };
+            if changed {
+                session.terrain_authoring.generation =
+                    session.terrain_authoring.generation.wrapping_add(1);
+            }
+            (comparison, original)
+        })?;
+        drop(retired);
         if changed {
-            self.terrain_authoring.generation = self.terrain_authoring.generation.wrapping_add(1);
+            // Controller locking, scheduler cleanup and large drops are outside
+            // the run permit. The comparison itself is already published.
             self.terrain_model_changed();
         }
         Ok(changed)
@@ -215,21 +269,6 @@ impl Session {
             .get(&layer)
             .filter(|b| b.matches(self, layer, &document))
             .cloned()
-    }
-    /// The comparison original of layer `id`: the stored one while it still
-    /// matches, else the document now, captured and stored.
-    pub(crate) fn capture_terrain_comparison_baseline(
-        &mut self,
-        id: &str,
-    ) -> Result<TerrainEditorBaseline, SessionError> {
-        if let Some(baseline) = self.terrain_comparison_baseline(id) {
-            return Ok(baseline);
-        }
-        let baseline = self.capture_terrain_editor_baseline(id)?;
-        self.terrain_authoring
-            .editor_baselines
-            .insert(baseline.layer, baseline.clone());
-        Ok(baseline)
     }
     pub fn terrain_comparing_original(&self, id: &str) -> Result<bool, SessionError> {
         let layer = self.existing_layer(id)?;

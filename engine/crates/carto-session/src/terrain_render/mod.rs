@@ -4,6 +4,7 @@
 //! cancellation: #315 captures its own immutable lifetime and explicit token.
 #[cfg(test)]
 mod bounds_tests;
+mod controls;
 #[cfg(test)]
 mod quality_tests;
 mod reporting;
@@ -728,49 +729,6 @@ impl TerrainSceneController {
         walk(&list.root, project, &mut state.entries);
     }
 
-    fn set_user_cancelled(&self, layer: LayerId, expected: &str, cancelled: bool) -> Result<bool> {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.closed {
-            return Err(TerrainReadError::Cancelled);
-        }
-        let entry = state
-            .entries
-            .get_mut(&layer)
-            .ok_or_else(|| invalid("terrain render request no longer exists"))?;
-        if request_id(entry) != expected {
-            return Err(invalid(
-                "terrain render request changed; reload its current status",
-            ));
-        }
-        if cancelled && entry.user_cancelled {
-            return Ok(false);
-        }
-        let next_channel = PreviewChannel::unique()?;
-        let previous_channel = entry.channel;
-        let handle = entry.handle.take();
-        entry.channel = next_channel;
-        entry.generation = 0;
-        entry.user_cancelled = cancelled;
-        entry.blocked_capacity_epoch = None;
-        entry.blocked_resource_epoch = None;
-        entry.stage = if cancelled {
-            TerrainRenderStage::Cancelled
-        } else {
-            TerrainRenderStage::Idle
-        };
-        entry.error = None;
-        if !cancelled {
-            entry.requested = None;
-        }
-        self.changed(entry);
-        drop(state);
-        // Neither scheduler cleanup nor captured result destruction occurs with
-        // the controller state locked. A new channel rejects old late delivery.
-        let _ = self.scheduler.release_channel(previous_channel);
-        drop(handle);
-        self.wake.notify_all();
-        Ok(true)
-    }
     pub(crate) fn statuses(&self) -> Vec<TerrainRenderStatus> {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut statuses: Vec<_> = state
@@ -1439,26 +1397,52 @@ impl Session {
         layer: &str,
         request: &str,
     ) -> std::result::Result<bool, SessionError> {
-        self.terrain_read_guard()?.check()?;
-        let id = self.existing_layer(layer)?;
-        self.terrain_scene
-            .as_ref()
-            .ok_or_else(|| SessionError::Other("terrain renderer has not started".into()))?
-            .set_user_cancelled(id, request, true)
-            .map_err(Into::into)
+        self.set_terrain_render_cancelled(layer, request, true)
     }
     pub fn retry_terrain_render(
         &mut self,
         layer: &str,
         request: &str,
     ) -> std::result::Result<bool, SessionError> {
+        self.set_terrain_render_cancelled(layer, request, false)
+    }
+    fn set_terrain_render_cancelled(
+        &mut self,
+        layer: &str,
+        request: &str,
+        cancelled: bool,
+    ) -> std::result::Result<bool, SessionError> {
         self.terrain_read_guard()?.check()?;
         let id = self.existing_layer(layer)?;
-        self.terrain_scene
-            .as_ref()
-            .ok_or_else(|| SessionError::Other("terrain renderer has not started".into()))?
-            .set_user_cancelled(id, request, false)
-            .map_err(Into::into)
+        let controller = self
+            .terrain_scene
+            .clone()
+            .ok_or_else(|| SessionError::Other("terrain renderer has not started".into()))?;
+        let document = self.agent_document_control();
+        let agent = self.active_agent_run();
+        let revision = self.revision();
+        let mut prepared = Some(controller.prepare_user_cancelled(id, request, cancelled)?);
+        #[cfg(test)]
+        if let Some(gate) = self.terrain_job_before_publication.take() {
+            gate.hold();
+        }
+        let publication = self.publish_captured_runtime_state(
+            &document,
+            agent.as_ref().map(|agent| (agent, revision)),
+            || {
+                Ok(prepared
+                    .take()
+                    .expect("render control publishes once")
+                    .publish())
+            },
+        );
+        // A refused preparation still owns the controller lock; its Drop is
+        // outside both admission gates.
+        drop(prepared);
+        let published = publication?;
+        let changed = published.changed();
+        published.finish();
+        Ok(changed)
     }
     /// Read-only progress, including the actual quality of the current request.
     /// Each call also mirrors the statuses as terrain render jobs (#497),
