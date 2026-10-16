@@ -50,7 +50,7 @@ The tester journey. Every step must work in the shipped build for someone other 
 | #76 | Welcome window, bundled sample project, first export. Model download stays optional. |
 | #293 | Save hang: reproduce or rule out. A save blocker cannot ship to testers. |
 | #537 | A Finder-copied package gets its own identity on open. |
-| #732 | Unattended local CI and merge of approved trains. |
+| #732 | Unattended merging of approved pull requests whose hosted CI passed. |
 | #733 | Definition, tester list, screenshots, owner acceptance. |
 | #731 | The one place findings go. |
 
@@ -111,11 +111,14 @@ These override AGENTS.md and the M3 loop prompts where they conflict.
 5. **Issues are user-visible slices.** "A tester can …", the click path, a screenshot or GIF
    as acceptance. Engine, FFI and Swift wiring live in the same issue so a review cannot split
    off a native follow-up. An issue body fits on one screen.
-6. **Merging.** The `scripts/local-ci.sh` train rules are unchanged for code. Pull requests that
-   change only `docs/`, `changelog.d/` or Markdown files merge without local CI. A reviewed pull
-   request carries the `approved` label; the unattended queue (#732) runs local CI on
-   trains and merges green ones. A failed train marks the failing pull request `ci-failed` and
-   merges the rest.
+6. **Merging.** Hosted CI is the gate. A reviewed pull request gets the `approved` label, which
+   starts one hosted run (a Linux guard job, then the macOS Engine job, then the App job only
+   when an app-affecting path changed). `scripts/merge-queue.sh` (#732), on a timer, merges
+   approved pull requests whose checks are green. Pull requests that change only `docs/`,
+   `changelog.d/`, `website/` or root Markdown files get no run and merge without one. A
+   failed run labels the pull request `ci-failed` with the reason; fix, push, remove the
+   label. `scripts/local-ci.sh` is the fallback for an exhausted budget or a batch that
+   should be tested together.
 7. **Known gaps are release notes.** A behaviour that is wrong but not on the tester journey
    goes into the release notes' known-limitations list, not into a blocking issue.
 8. **Truthfulness rules stay.** Local-only inference, no mocked evidence presented as
@@ -126,7 +129,8 @@ These override AGENTS.md and the M3 loop prompts where they conflict.
 Only the owner can do these. The loop records them as pending until they are done.
 
 - Apple Developer ID certificate and notarization credentials for #73.
-- Restore the GitHub Actions budget, or accept the unattended local queue as the merge gate.
+- Keep the GitHub Actions budget funded (restored 2026-10-15; the `approved`-label trigger
+  keeps it to one run per pull request). Start `scripts/merge-queue.sh` on a timer.
 - Invite five to ten testers; keep the list in #733.
 - A 16 GB Apple silicon Mac for #509, later. Not a beta gate.
 - Triage #731 weekly.

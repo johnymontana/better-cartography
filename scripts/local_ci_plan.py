@@ -4,6 +4,7 @@ needs the app job, and the job scripts generated from .github/workflows/ci.yml.
 
 Usage (from local-ci.sh):
   local_ci_plan.py app-needed [--null]   # paths on stdin; prints "yes" or "no"
+  local_ci_plan.py ci-needed [--null]    # paths on stdin; "no" when hosted CI ignores them all
   local_ci_plan.py job-mode [--serial] JOB...
                                         # NUL-separated paths on stdin
   local_ci_plan.py steps CI_YML OUT_DIR [--nextest]
@@ -29,6 +30,18 @@ APP_PATHS = re.compile(
 
 def app_job_needed(paths):
     return any(APP_PATHS.match(p.strip()) for p in paths if p.strip())
+
+
+# The paths hosted CI ignores (`paths-ignore` in .github/workflows/ci.yml; the two lists
+# must agree, test_local_ci_plan checks it). A change that stays inside them gets no
+# hosted run and merges without one (docs/beta-0.5.md rule 6, scripts/merge-queue.sh).
+CI_IGNORED = re.compile(
+    r"^(docs/|changelog\.d/|website/|[^/]+\.md$|\.github/workflows/website\.yml$)"
+)
+
+
+def ci_needed(paths):
+    return any(not CI_IGNORED.match(p.strip()) for p in paths if p.strip())
 
 
 def scheduling_mode(paths, jobs, force_serial=False):
@@ -133,6 +146,11 @@ def main(argv):
         paths = sys.stdin.read()
         changed = paths.split("\0") if "--null" in argv[2:] else paths.splitlines()
         print("yes" if app_job_needed(changed) else "no")
+        return 0
+    if len(argv) >= 2 and argv[1] == "ci-needed":
+        paths = sys.stdin.read()
+        changed = paths.split("\0") if "--null" in argv[2:] else paths.splitlines()
+        print("yes" if ci_needed(changed) else "no")
         return 0
     if len(argv) >= 3 and argv[1] == "job-mode":
         arguments = argv[2:]

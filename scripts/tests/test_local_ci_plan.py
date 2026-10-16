@@ -46,6 +46,39 @@ CI = textwrap.dedent("""\
     """)
 
 
+class HostedCiNeeded(unittest.TestCase):
+    """Hosted CI ignores documentation paths; the merge queue must agree with ci.yml."""
+
+    def test_documentation_only_changes_need_no_hosted_run(self):
+        self.assertFalse(plan.ci_needed([
+            "docs/beta-0.5.md", "docs/adr/0001-x.md", "changelog.d/1-x.md", "website/src/a.ts",
+            "README.md", "AGENTS.md", ".github/workflows/website.yml", ""]))
+
+    def test_anything_tests_can_read_needs_one(self):
+        for path in ["skills/relief.md", "evals/smoke/x.yaml", "testdata/README.md",
+                     "engine/crates/carto-core/src/lib.rs", "app/project.yml",
+                     ".github/workflows/ci.yml", "scripts/merge-queue.sh"]:
+            self.assertTrue(plan.ci_needed([path]), path)
+
+    def test_ci_yml_ignores_exactly_the_same_paths(self):
+        ci_yml = (Path(__file__).parents[2] / ".github/workflows/ci.yml").read_text()
+        head = ci_yml.split("\njobs:", 1)[0]
+        globs = [line.strip()[3:-1] for line in head.splitlines()
+                 if line.strip().startswith("- '")]
+        self.assertEqual(len(globs), 10, "two trigger blocks of five patterns")
+        self.assertEqual(globs[:5], globs[5:], "push and pull_request ignore the same paths")
+        for glob in globs[:5]:
+            sample = glob.replace("**", "x/y").replace("*", "x")
+            self.assertFalse(plan.ci_needed([sample]), f"{glob!r} ignored by ci.yml but not CI_IGNORED")
+        # Nothing CI_IGNORED ignores escapes ci.yml's five patterns.
+        for sample in ["docs/x.md", "changelog.d/x.md", "website/x", "x.md",
+                       ".github/workflows/website.yml"]:
+            self.assertTrue(any(
+                (g.endswith("/**") and sample.startswith(g[:-2]))
+                or (g == "*.md" and "/" not in sample and sample.endswith(".md"))
+                or g == sample for g in globs[:5]), sample)
+
+
 class AppJobNeeded(unittest.TestCase):
     def test_engine_only_and_docs_changes_skip_the_app_job(self):
         self.assertFalse(plan.app_job_needed([

@@ -15,9 +15,11 @@ override anything below that conflicts:
 - One correctness review per pull request; only must-fix findings block.
 - No per-issue evidence documents. The pull request body carries what changed, the
   verification commands and results, and the app click path.
-- Pull requests that change only `docs/`, `changelog.d/` or Markdown files merge without
-  local CI. Reviewed pull requests get the `approved` label and are merged by the unattended
-  queue (#732).
+- Hosted CI is the merge gate again. It runs when a reviewed pull request gets the
+  `approved` label; `scripts/merge-queue.sh` (#732) merges approved pull requests whose
+  checks are green. Pull requests that change only `docs/`, `changelog.d/`, `website/` or
+  root Markdown files get no run and merge without one. `scripts/local-ci.sh` is the
+  fallback, not a requirement.
 - Known gaps off the tester journey go in the release notes, not in blocking issues.
 - Local-only inference and truthful reporting stay mandatory.
 
@@ -118,9 +120,12 @@ renders and a CLI smoke export on Natural Earth, then builds the app. `xcodebuil
 harmless CoreSimulator noise on this toolchain; ignore it. The app links MLX, whose Metal
 shaders need Xcode's Metal toolchain: `xcodebuild -downloadComponent MetalToolchain` once per
 Xcode install.
-When the hosted runners can't be used (an exhausted Actions budget, say), `scripts/local-ci.sh
-<pr> [<pr>...]` is the stand-in: it builds the merge commit GitHub would test and runs every `run:`
-step of `ci.yml` from it in a persistent worktree (`.claude/worktrees/localci`). Several approved
+Hosted CI runs once per pull request, when the `approved` label is added, and on every push
+to main; a Linux guard job (deployment targets, local-only guard, `cargo fmt`) runs first and
+the App job is skipped when no app-affecting path changed. When the hosted runners can't be
+used, `scripts/local-ci.sh <pr> [<pr>...]` is the fallback: it builds the merge commit GitHub
+would test and runs every `run:` step of `ci.yml` from it in a persistent worktree
+(`.claude/worktrees/localci`). Several approved
 pull requests form a train: each head is merged in turn and the steps run once. It runs the engine
 and app jobs concurrently unless the train changes `engine/` or `vendor/`: those runs are serial
 because the scene A/B gate temporarily checks out the base in the shared worktree (#697).
@@ -151,15 +156,19 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   `engine/target` and `app/build` from the worktree when you are done.
 - Start from current `origin/main` (`git fetch origin` and rebase onto it). If `git rev-parse
   --is-shallow-repository` prints `true`, run `git fetch --unshallow origin` before rebasing.
-- Pull requests that change only `docs/`, `changelog.d/` or Markdown files merge without
-  local CI. For everything else, merge only after CI passes on the merge commit with the
-  current `main` (the hosted checks, or `scripts/local-ci.sh <pr>` while they can't run).
-  A reviewed pull request gets the `approved` label; the unattended merge queue
-  (#732) runs local CI on trains of them and merges the green ones. Run it again if `main` moved after the
-  run. A train (`scripts/local-ci.sh A B C`) gates several pull requests with one run: merge
-  them in that order, then check that `main`'s tree equals the `LOCAL CI tree` the receipt
-  printed; if it differs, run CI again before merging anything else. `docs/m1-status.md` lists the files that usually
-  conflict and how to resolve them.
+- A reviewed pull request gets the `approved` label. That label starts hosted CI on it
+  (`.github/workflows/ci.yml`: a Linux guard job, then the Engine and App jobs on macOS,
+  the App job only when an app-affecting path changed), and `scripts/merge-queue.sh`
+  (#732), run on a timer, merges it once the checks are green. Pull requests that change
+  only `docs/`, `changelog.d/`, `website/` or root Markdown files get no run and merge
+  without one. A failed run labels the pull request `ci-failed` with the reason; fix,
+  push, and remove the label. Hosted CI tests each pull request against main as it was
+  when the run started; the run on main after the merge, which also carries the scene
+  regression gate, catches what two merges in a row break together. `scripts/local-ci.sh
+  <pr> [<pr>...]` is the fallback when the hosted runners cannot be used, or when a batch
+  should be tested together as a train before it merges: merge the train in order, then
+  check that `main`'s tree equals the `LOCAL CI tree` the receipt printed. Run it again if `main` moved after the
+  `docs/m1-status.md` lists the files that usually conflict and how to resolve them.
 - App changes need a check in the running app before or soon after merging. The developer's
   screen may be in use: don't drive the GUI (System Events, synthetic clicks) unless the Mac
   has been idle for a while, and never while someone is typing. Put exact click-by-click steps
@@ -210,8 +219,11 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   Only DuckDB's `v1.5.0` storage format keeps that type in a file, so every database file is
   written in it (`carto_data::STORAGE_VERSION`, #186). A package from before keeps plain
   `GEOMETRY` columns; its layers' CRS is still in `project.json`, which is what rendering uses.
-- The GitHub Actions budget ran out on 2026-10-10: hosted CI jobs fail in seconds without
-  starting. Until the budget is raised, merges are gated on `scripts/local-ci.sh` (above).
+- The GitHub Actions budget ran out on 2026-10-10 after two days of running both macOS jobs
+  on every push; the owner restored it on 2026-10-15 with the `approved`-label trigger,
+  the Linux guard job and the paths filter in place. If hosted runs fail in seconds without
+  starting, the budget is exhausted again: gate merges on `scripts/local-ci.sh` until it is
+  raised.
 - The agent runs local models only (ADR 0004, amendment of 2026-10-13): no cloud provider,
   Private Cloud Compute or download in its inference path. `scripts/check-agent-local-only.sh`
   (CI and `make test`) enforces it; only `app/Packages/CartoAgent/Sources/CartoAgent/Install`
