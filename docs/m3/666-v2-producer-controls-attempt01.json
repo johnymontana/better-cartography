@@ -1,0 +1,3088 @@
+{
+  "schema_version": 1,
+  "issue": 666,
+  "captured_at": "2026-10-16T02:58:07.643374+00:00",
+  "scope": "Paired default v2 production-runner/CLI producer controls with explicit mocks; not actual-model or full qualification",
+  "source_head": "9ec950271c05c4eef08580af83eac918e96bfdf3",
+  "source_parents": [
+    "47a0583489997f6186f87d22f05fdfd58ee4aefb",
+    "a22f4c7eaeea7a1516093e036a934f9aa381895d"
+  ],
+  "source_tree": "403d7973f764a5e9105342e197a5dcd6ccebac10",
+  "app_tree": "9d44c0b0ca81cc0024107eac31709c95693b7216",
+  "engine_tree": "244ae13a847bb80466ea51a00e974f67fcbfb6fb",
+  "build_receipt_sha256": "5ddbcaa1f165fe3c0a03d3e8db5d1fac6f8be25adccb57d13bb76e7848b1873a",
+  "producer_controls_receipt_sha256": "504c13429f7bbb8a32e03d84a7f3d656af8c993f1b3a526f12f65fc086eb0e52",
+  "control_script_sha256": "36832c8176d9e78a8d3e9c6bc5bc67091043fd89af392a2ab605fab4264c6238",
+  "CLI_gate_source_sha256": "f2365c10c229e497d83aba7903d4639690f836fea2fe1f9e290c35179ca3b6b4",
+  "tested_source_files_match_issue_branch": true,
+  "paired_build": {
+    "status": "passed",
+    "prior_release_FFI_provenance": "unknown; workspace release artifacts explicitly invalidated below",
+    "release_workspace_explicitly_invalidated_before_fresh_FFI": true,
+    "paired_artifacts": [
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/target/release/libcarto_ffi.a",
+        "bytes": 2778031032,
+        "sha256": "adfcda7ea2e86eb741d27ebddc205346c23fd832ffea65177a2947200530b687"
+      },
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/target/release/libcarto_ffi.dylib",
+        "bytes": 101630912,
+        "sha256": "1d7fda9eee020d11b4204aad69b660392bf6f64e4939efeb59c49ac5219d9345"
+      },
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/target/release/uniffi-bindgen",
+        "bytes": 6969824,
+        "sha256": "313d224c18660987bcbe5847c38be8742055b44f982647a641f208ee2b2bc693"
+      },
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/app/Packages/CartoEngine/CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a",
+        "bytes": 2778031032,
+        "sha256": "adfcda7ea2e86eb741d27ebddc205346c23fd832ffea65177a2947200530b687"
+      },
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+        "bytes": 872753,
+        "sha256": "85298e5a458665247b315577fd6ad03895c06e6f1c0f3eb1c1073134bdc052a3"
+      },
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/app/Packages/CartoEngine/Generated/include/carto_ffiFFI.h",
+        "bytes": 233276,
+        "sha256": "9f14becd335d1856a76f6b421c2464967bbbf40c549b147a8a51ad51ff185227"
+      },
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/app/Packages/CartoEngine/Generated/include/module.modulemap",
+        "bytes": 134,
+        "sha256": "280b9a4b5e722375e45ae52c606a91513e35c1db995d99435815c7874066ef31"
+      }
+    ],
+    "runner": {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/app/build/Build/Products/Debug/carto-agent-runner",
+      "bytes": 229048848,
+      "sha256": "efe9f67f458e4099292537a8a5d3cf0e36610cea533a6ef5542c1cce30445751"
+    },
+    "CLI": {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/target/debug/carto",
+      "bytes": 122804184,
+      "sha256": "25af6be02c2f5274911f2aa1e8c8f4784063f6186724ea0a3f7a60b78c5437a4"
+    },
+    "source_unchanged_at_execution": true,
+    "steps": [
+      {
+        "name": "invalidate-release-workspace",
+        "command": [
+          "cargo",
+          "clean",
+          "--offline",
+          "--locked",
+          "--workspace",
+          "--release"
+        ],
+        "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine",
+        "exit_code": 0,
+        "seconds": 0.32412520800426137,
+        "log": "/private/tmp/m31-666-v2-paired-build-attempt01/invalidate-release-workspace.log",
+        "sha256": "9899013a9017a7fc15fc997b14079cc02ebac7cc9b7fe2ae0fbe8b683febd910",
+        "free_bytes_after": 13425967104
+      },
+      {
+        "name": "paired-release-FFI",
+        "command": [
+          "scripts/build-engine.sh",
+          "release"
+        ],
+        "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci",
+        "exit_code": 0,
+        "seconds": 121.85660004200327,
+        "log": "/private/tmp/m31-666-v2-paired-build-attempt01/paired-release-FFI.log",
+        "sha256": "8d3dcbc78bbc92c1bf2df71ad89f1aceee526b19d3544c369a5e16d1f8713863",
+        "free_bytes_after": 10732208128
+      },
+      {
+        "name": "engine-format",
+        "command": [
+          "cargo",
+          "fmt",
+          "--all",
+          "--check"
+        ],
+        "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine",
+        "exit_code": 0,
+        "seconds": 1.4649475410042214,
+        "log": "/private/tmp/m31-666-v2-paired-build-attempt01/engine-format.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "free_bytes_after": 10731958272
+      },
+      {
+        "name": "engine-eval-tests",
+        "command": [
+          "cargo",
+          "test",
+          "--offline",
+          "--locked",
+          "-p",
+          "carto-session",
+          "eval::"
+        ],
+        "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine",
+        "exit_code": 0,
+        "seconds": 26.85947799999849,
+        "log": "/private/tmp/m31-666-v2-paired-build-attempt01/engine-eval-tests.log",
+        "sha256": "007381182f1d48988feede58bfd9a2a4237385d6a14357cc4a2abba65f4b13f3",
+        "free_bytes_after": 10384588800
+      },
+      {
+        "name": "CLI",
+        "command": [
+          "cargo",
+          "build",
+          "--offline",
+          "--locked",
+          "-p",
+          "carto-cli"
+        ],
+        "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine",
+        "exit_code": 0,
+        "seconds": 13.377400249999482,
+        "log": "/private/tmp/m31-666-v2-paired-build-attempt01/CLI.log",
+        "sha256": "0ef832fd24090c2b018fd76489a0029df308413ebd4a997b692d430d959b94a8",
+        "free_bytes_after": 9827995648
+      },
+      {
+        "name": "project",
+        "command": [
+          "xcodegen",
+          "generate"
+        ],
+        "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/app",
+        "exit_code": 0,
+        "seconds": 0.0566541669977596,
+        "log": "/private/tmp/m31-666-v2-paired-build-attempt01/project.log",
+        "sha256": "da57350a8ccf422a6dbb1ccb369e8d44aa34c464f9b3265d1a8724c88e4fe1d4",
+        "free_bytes_after": 9827954688
+      },
+      {
+        "name": "focused",
+        "command": [
+          "xcodebuild",
+          "-project",
+          "BetterCartography.xcodeproj",
+          "-destination",
+          "platform=macOS",
+          "-configuration",
+          "Debug",
+          "-derivedDataPath",
+          "build",
+          "-disableAutomaticPackageResolution",
+          "-onlyUsePackageVersionsFromResolvedFile",
+          "CODE_SIGN_IDENTITY=-",
+          "CODE_SIGNING_REQUIRED=YES",
+          "-scheme",
+          "BetterCartography",
+          "-only-testing:CartoAgentTests/HeadlessRuntimeTests",
+          "-only-testing:CartoAgentTests/HeadlessToolArchiveTests",
+          "-only-testing:CartoAgentTests/HeadlessMockWitnessTests",
+          "-only-testing:CartoAgentTests/HeadlessTerminalSummaryTests",
+          "-only-testing:CartoAgentTests/GoalControlArgumentsTests",
+          "-only-testing:CartoAgentTests/CompoundGoalEngineTests",
+          "-only-testing:CartoAgentTests/CompoundGoalRecoveryTests",
+          "-only-testing:CartoAgentTests/GuidedToolModeTests",
+          "-only-testing:CartoAgentTests/ActualModelInputAdmissionTests",
+          "-only-testing:CartoAgentTests/ContinuedReadRoutingTests",
+          "test"
+        ],
+        "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/app",
+        "exit_code": 0,
+        "seconds": 119.5024392080013,
+        "log": "/private/tmp/m31-666-v2-paired-build-attempt01/focused.log",
+        "sha256": "ede3f0c458cee0a3d85dc81bb5d21267355b9c1d2423d61a2b907f3fb68c585a",
+        "free_bytes_after": 8811184128
+      },
+      {
+        "name": "runner-build",
+        "command": [
+          "xcodebuild",
+          "-project",
+          "BetterCartography.xcodeproj",
+          "-destination",
+          "platform=macOS",
+          "-configuration",
+          "Debug",
+          "-derivedDataPath",
+          "build",
+          "-disableAutomaticPackageResolution",
+          "-onlyUsePackageVersionsFromResolvedFile",
+          "CODE_SIGN_IDENTITY=-",
+          "CODE_SIGNING_REQUIRED=YES",
+          "-scheme",
+          "CartoAgentRunner",
+          "build"
+        ],
+        "cwd": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/app",
+        "exit_code": 0,
+        "seconds": 6.593857416999526,
+        "log": "/private/tmp/m31-666-v2-paired-build-attempt01/runner-build.log",
+        "sha256": "76fe1b910e66eae1fbc47b07aa07fc91e662df74c9de9bcfebe382399cc4991c",
+        "free_bytes_after": 8566394880
+      }
+    ],
+    "free_bytes_before": 13428346880,
+    "free_bytes_after": 8566378496,
+    "rust_eval_tests_passed": 29,
+    "rust_test_seconds": 1.44,
+    "Swift_tests_passed": 67,
+    "Swift_suite_count": 10,
+    "Swift_reported_test_seconds": 87.849
+  },
+  "producer_controls": {
+    "status": "passed",
+    "unittest_methods_passed": 6,
+    "actual_mock_process_cases": 8,
+    "positive_scorer_passes": 2,
+    "intended_scorer_rejections": 6,
+    "conformance_cases_with_expected_result": 8,
+    "command_seconds": 12.84287029200641,
+    "unittest_reported_seconds": 12.777,
+    "command": [
+      "python3",
+      "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/scripts/test-headless-assertions.py",
+      "--root",
+      "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci",
+      "--carto",
+      "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/target/debug/carto",
+      "--runner",
+      "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/app/build/Build/Products/Debug/carto-agent-runner",
+      "--artifacts-dir",
+      "/private/tmp/m31-666-v2-producer-controls-attempt01/cases",
+      "-v"
+    ],
+    "controls_log_sha256": "2c341876b56ff99289d25808232221c1f9051745ea131b4a7fd9bb31abf881b1",
+    "source_unchanged_at_execution": true,
+    "binaries_unchanged_at_execution": true
+  },
+  "cases": [
+    {
+      "case": "actual requested read",
+      "private_case_directory": "/private/tmp/m31-666-v2-producer-controls-attempt01/cases/test_actual_requested_inspection_passes_with_frozen_engine_values-pwwckllh",
+      "expected_control_result_observed": true,
+      "scorer_passed": true,
+      "scorer_qualification": "mock-only",
+      "CLI_exit_expected_and_asserted_by_passing_harness": 0,
+      "result_wall_ms": 2474,
+      "runner_done": {
+        "task_id": "verified-read",
+        "outcome": "completed",
+        "provider_kind": "mock",
+        "generation_started": true,
+        "tool_calls": 3,
+        "saved_revision": 0,
+        "has_in_flight_effect": false,
+        "unknown_effect": false,
+        "verified_tool_artifact": "verified-tools.jsonl",
+        "verified_tool_artifact_sha256": "d3107b205ed61a288a81306b2c153dc4f44996b435d11123536b38e7f8401fc6",
+        "verified_tool_records": 1
+      },
+      "physical_gate": {
+        "runner_done_exists": true,
+        "observed_single_done_is_last_protocol_message": true,
+        "all_turn_acknowledgements_in_order": true,
+        "EOF_and_successful_child_exit_required_before_done_artifact_by_tested_CLI": true,
+        "basis": "Tested CLI RunnerProcess.finish returns only after EOF and a successful leader exit; run writes runner-done.json afterwards. The retained passing process harness requires this artifact before checking any scorer rejection.",
+        "source_path": "engine/crates/carto-cli/src/eval/runner.rs",
+        "source_commit": "9ec950271c05c4eef08580af83eac918e96bfdf3"
+      },
+      "expected_assertions": [
+        {
+          "assert": "verified_tool",
+          "operation_id": "layer.tree.query",
+          "turn_index": 0,
+          "arguments_subset": {
+            "limit": 1
+          },
+          "pointer": "/total",
+          "expect": {
+            "equals": {
+              "value": 0
+            }
+          }
+        }
+      ],
+      "read_only_turns": [
+        0
+      ],
+      "checks": [
+        {
+          "index": 0,
+          "passed": true,
+          "code": "passed",
+          "score": null,
+          "operation_key": "op:e835e950-eb9e-41de-a845-c0b46c445332:2"
+        }
+      ],
+      "actual_v2_records": [
+        {
+          "schema_version": 2,
+          "turn_index": 0,
+          "operation_id": "layer.tree.query",
+          "operation_key": "op:e835e950-eb9e-41de-a845-c0b46c445332:2",
+          "arguments": {
+            "limit": 1
+          },
+          "expected_revision": null,
+          "outcome_tag": "success",
+          "matches_actual_call_and_result_events": true,
+          "turn_matches_protocol_order": true,
+          "actual_result": {
+            "layers": [],
+            "limit": 1,
+            "next_offset": null,
+            "offset": 0,
+            "revision": 0,
+            "total": 0
+          },
+          "actual_revision": 0
+        }
+      ],
+      "runs": [
+        {
+          "id": "e835e950-eb9e-41de-a845-c0b46c445332",
+          "state": "completed",
+          "base_revision": 0,
+          "final_revision": 0,
+          "started_at": 1792119167.906866,
+          "ended_at": 1792119168.376854,
+          "model": {
+            "reference": {
+              "kind": "mlx",
+              "repo": "headless/mock"
+            },
+            "runtime": "explicit-headless-mock"
+          },
+          "persisted_seconds": 0.4699878692626953
+        }
+      ],
+      "input_counts": [
+        {
+          "run_id": "e835e950-eb9e-41de-a845-c0b46c445332",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 0,
+            "history_payload_retained": false,
+            "input_id": "836C47E1-9880-4BDC-923B-91D9772D86BD",
+            "input_tokens": 2293,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2293,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "e835e950-eb9e-41de-a845-c0b46c445332",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 2,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "534B6215-F150-462A-8635-8F95A7C31C72",
+            "input_tokens": 2293,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2293,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "6268E066-F1A9-4390-83DC-85A8A918E13C",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        },
+        {
+          "run_id": "e835e950-eb9e-41de-a845-c0b46c445332",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 3,
+            "history_payload_retained": false,
+            "input_id": "B68C287B-2A54-44CB-B14E-9CAB7A98EB3A",
+            "input_tokens": 1919,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1715,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "e835e950-eb9e-41de-a845-c0b46c445332",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 5,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "2D14CE30-CAF6-4445-9A7F-3C807F931D9C",
+            "input_tokens": 1919,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1715,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "4A952F7D-8EC9-4E38-9A16-E85EBCBA667F",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        },
+        {
+          "run_id": "e835e950-eb9e-41de-a845-c0b46c445332",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 7,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "810727AB-C606-46CD-B07B-849C2D977CD3",
+            "input_tokens": 2009,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1715,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "4A952F7D-8EC9-4E38-9A16-E85EBCBA667F",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        }
+      ],
+      "sdk_generation_metrics": [
+        {
+          "run_id": "e835e950-eb9e-41de-a845-c0b46c445332",
+          "generation_metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "246AC0B6-E091-4097-A497-B9DE79B740C1",
+            "input_tokens": null,
+            "observed_elapsed_ms": 11.82,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        },
+        {
+          "run_id": "e835e950-eb9e-41de-a845-c0b46c445332",
+          "generation_metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "A7BD2F92-2BC7-4740-9FD4-82B63A458E37",
+            "input_tokens": null,
+            "observed_elapsed_ms": 13.992167,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        }
+      ],
+      "metadata_projection": {
+        "actual_models": [
+          {
+            "reference": {
+              "kind": "mlx",
+              "repo": "headless/mock"
+            },
+            "runtime": "explicit-headless-mock"
+          }
+        ],
+        "provider_kind": "mock",
+        "qualification": "mock-only",
+        "runner_sha256": "efe9f67f458e4099292537a8a5d3cf0e36610cea533a6ef5542c1cce30445751",
+        "seed": null,
+        "limits": {
+          "repairs": null,
+          "tool_calls": 16,
+          "wall_seconds": 30
+        },
+        "sixteen_gb_reference_qualified": false,
+        "tool_manifest_sha256": "39cc862ef4e06b9f9ada81321f957c2439e37f37415382fbc55bacd1f96bfefc"
+      },
+      "artifact_hashes": {
+        "runner-done.json": {
+          "sha256": "babd62a8b0dd0f52ca01c85ca542277b8436ca9dbc9e5d62bb7c59b863854826",
+          "bytes": 2994,
+          "mode": "0o600"
+        },
+        "result.json": {
+          "sha256": "069e18a4d62a4a04b50a331da9b9da6a43e16a138ca6af83b48723b8b871ef77",
+          "bytes": 4005,
+          "mode": "0o600"
+        },
+        "assertions.json": {
+          "sha256": "303d44dae8e7780e3cb346f39d563c6fb0ac4359ebc6a188a809c0fa1c680283",
+          "bytes": 173,
+          "mode": "0o600"
+        },
+        "verified-tools.jsonl": {
+          "sha256": "d3107b205ed61a288a81306b2c153dc4f44996b435d11123536b38e7f8401fc6",
+          "bytes": 338,
+          "mode": "0o600"
+        },
+        "events.jsonl": {
+          "sha256": "cb89fb75e5c9a17ccdec2d8f4ab4c16a52b13b0a5801d992704f45159fc1594a",
+          "bytes": 6520,
+          "mode": "0o600"
+        },
+        "metadata.json": {
+          "sha256": "70ca47350a9f2d4f798e6868855f59089c027138832ae44426904346ffe5acaf",
+          "bytes": 1638,
+          "mode": "0o600"
+        },
+        "preconditions.json": {
+          "sha256": "a2590310d7cf323ed71bac145f6f347c803188f15ec2904972d302c6e0028ca2",
+          "bytes": 107,
+          "mode": "0o600"
+        },
+        "resolved-task.json": {
+          "sha256": "88d7574dc0924978517858ece414619b3e5553a1a71b6b6e2782f6221900d00a",
+          "bytes": 1174,
+          "mode": "0o600"
+        },
+        "terminal-summary.json": {
+          "sha256": "a97471017c42d2d75adf1a98e3c171fa4ea7896c7e3a6742d4d9268fcc14cc96",
+          "bytes": 601,
+          "mode": "0o600"
+        },
+        "stderr.log": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0,
+          "mode": "0o600"
+        }
+      },
+      "CLI_log": {
+        "sha256": "f62052417d6c304c17e4e67b1cfb83484a874d60baa907a727d93f5d578c71b3",
+        "bytes": 168,
+        "mode": "0o600"
+      },
+      "configuration_sha256": "874245265080d49c638b3854315e863531acdb4736c40321064fb1f2b826d566",
+      "sqlite_sha256": "32088ff5408a6439f08f3dfa26b67114ee99f2a3dd3ba2d509e0adb1f216c5af",
+      "effect_count": 0
+    },
+    {
+      "case": "earlier read cannot satisfy later skipped read",
+      "private_case_directory": "/private/tmp/m31-666-v2-producer-controls-attempt01/cases/test_an_earlier_actual_read_cannot_satisfy_a_later_skipped_read-5z523lwi",
+      "expected_control_result_observed": true,
+      "scorer_passed": false,
+      "scorer_qualification": "unqualified",
+      "CLI_exit_expected_and_asserted_by_passing_harness": 1,
+      "result_wall_ms": null,
+      "runner_done": {
+        "task_id": "verified-read",
+        "outcome": "completed",
+        "provider_kind": "mock",
+        "generation_started": true,
+        "tool_calls": 5,
+        "saved_revision": 0,
+        "has_in_flight_effect": false,
+        "unknown_effect": false,
+        "verified_tool_artifact": "verified-tools.jsonl",
+        "verified_tool_artifact_sha256": "30f44b4917155595437ad45ef394bfa406b9ce05106a82b20c8b3074b43d0143",
+        "verified_tool_records": 1
+      },
+      "physical_gate": {
+        "runner_done_exists": true,
+        "observed_single_done_is_last_protocol_message": true,
+        "all_turn_acknowledgements_in_order": true,
+        "EOF_and_successful_child_exit_required_before_done_artifact_by_tested_CLI": true,
+        "basis": "Tested CLI RunnerProcess.finish returns only after EOF and a successful leader exit; run writes runner-done.json afterwards. The retained passing process harness requires this artifact before checking any scorer rejection.",
+        "source_path": "engine/crates/carto-cli/src/eval/runner.rs",
+        "source_commit": "9ec950271c05c4eef08580af83eac918e96bfdf3"
+      },
+      "expected_assertions": [
+        {
+          "assert": "verified_tool",
+          "operation_id": "layer.tree.query",
+          "turn_index": 0,
+          "arguments_subset": {
+            "limit": 1
+          },
+          "pointer": "/total",
+          "expect": {
+            "equals": {
+              "value": 0
+            }
+          }
+        },
+        {
+          "assert": "verified_tool",
+          "operation_id": "layer.tree.query",
+          "turn_index": 1,
+          "arguments_subset": {
+            "limit": 1
+          },
+          "pointer": "/total",
+          "expect": {
+            "equals": {
+              "value": 0
+            }
+          }
+        }
+      ],
+      "read_only_turns": [
+        0,
+        1
+      ],
+      "checks": [
+        {
+          "index": 0,
+          "passed": true,
+          "code": "passed",
+          "score": null,
+          "operation_key": "op:a9fbeb62-ec28-41d5-8083-074eb2a20536:2"
+        },
+        {
+          "index": 1,
+          "passed": false,
+          "code": "tool_missing",
+          "score": null
+        }
+      ],
+      "actual_v2_records": [
+        {
+          "schema_version": 2,
+          "turn_index": 0,
+          "operation_id": "layer.tree.query",
+          "operation_key": "op:a9fbeb62-ec28-41d5-8083-074eb2a20536:2",
+          "arguments": {
+            "limit": 1
+          },
+          "expected_revision": null,
+          "outcome_tag": "success",
+          "matches_actual_call_and_result_events": true,
+          "turn_matches_protocol_order": true,
+          "actual_result": {
+            "layers": [],
+            "limit": 1,
+            "next_offset": null,
+            "offset": 0,
+            "revision": 0,
+            "total": 0
+          },
+          "actual_revision": 0
+        }
+      ],
+      "runs": [
+        {
+          "id": "a9fbeb62-ec28-41d5-8083-074eb2a20536",
+          "state": "completed",
+          "base_revision": 0,
+          "final_revision": 0,
+          "started_at": 1792119169.164112,
+          "ended_at": 1792119169.636838,
+          "model": {
+            "reference": {
+              "kind": "mlx",
+              "repo": "headless/mock"
+            },
+            "runtime": "explicit-headless-mock"
+          },
+          "persisted_seconds": 0.47272586822509766
+        },
+        {
+          "id": "35dadfdb-80e5-49de-aacf-96b76af9498c",
+          "state": "completed",
+          "base_revision": 0,
+          "final_revision": 0,
+          "started_at": 1792119169.6450438,
+          "ended_at": 1792119170.0728521,
+          "model": {
+            "reference": {
+              "kind": "mlx",
+              "repo": "headless/mock"
+            },
+            "runtime": "explicit-headless-mock"
+          },
+          "persisted_seconds": 0.4278082847595215
+        }
+      ],
+      "input_counts": [
+        {
+          "run_id": "a9fbeb62-ec28-41d5-8083-074eb2a20536",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 0,
+            "history_payload_retained": false,
+            "input_id": "4F840226-32FC-473E-AD5E-7107B8F80AA3",
+            "input_tokens": 2281,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2281,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "a9fbeb62-ec28-41d5-8083-074eb2a20536",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 2,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "A9918885-0242-4A1A-B2AC-5E8820ABDEAC",
+            "input_tokens": 2281,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2281,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "C44FBBD6-E5C6-4C39-B3FA-09173E8A08C5",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        },
+        {
+          "run_id": "a9fbeb62-ec28-41d5-8083-074eb2a20536",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 3,
+            "history_payload_retained": false,
+            "input_id": "AC963780-AC23-43E2-8A55-9512C7714CEC",
+            "input_tokens": 1906,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1708,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "a9fbeb62-ec28-41d5-8083-074eb2a20536",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 5,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "D9F06099-550F-4715-B214-FB3A8F37189D",
+            "input_tokens": 1906,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1708,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "540DD87F-27A5-4AFB-B068-50415548C688",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        },
+        {
+          "run_id": "a9fbeb62-ec28-41d5-8083-074eb2a20536",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 7,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "17012690-C711-41F1-99B9-7833455DE131",
+            "input_tokens": 1996,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1708,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "540DD87F-27A5-4AFB-B068-50415548C688",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        },
+        {
+          "run_id": "35dadfdb-80e5-49de-aacf-96b76af9498c",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 8,
+            "history_payload_retained": false,
+            "input_id": "4588A7C0-5FC5-4D7A-A957-FF41D24DBF7C",
+            "input_tokens": 2661,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2285,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "35dadfdb-80e5-49de-aacf-96b76af9498c",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 10,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "68C8E0B7-AC2D-43A5-846E-D896992D8AE6",
+            "input_tokens": 2661,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2285,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "EBB46E65-5AA8-4926-A68E-86E9F353CC3C",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        },
+        {
+          "run_id": "35dadfdb-80e5-49de-aacf-96b76af9498c",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 11,
+            "history_payload_retained": false,
+            "input_id": "42CE9089-4433-4504-9625-651D47BED2FF",
+            "input_tokens": 2169,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1654,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "35dadfdb-80e5-49de-aacf-96b76af9498c",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 13,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "E189FC79-32A1-4B80-93FB-9103F7351EE9",
+            "input_tokens": 2169,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1654,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "BAA044E8-96E9-4005-9D9A-D2378F6ACC8C",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        }
+      ],
+      "sdk_generation_metrics": [
+        {
+          "run_id": "a9fbeb62-ec28-41d5-8083-074eb2a20536",
+          "generation_metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "4418A1C5-59EA-4E42-88E6-C159F957AB87",
+            "input_tokens": null,
+            "observed_elapsed_ms": 11.916542,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        },
+        {
+          "run_id": "a9fbeb62-ec28-41d5-8083-074eb2a20536",
+          "generation_metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "7022033C-5F5C-47C0-8E8E-688F1605F2FB",
+            "input_tokens": null,
+            "observed_elapsed_ms": 13.1225,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        },
+        {
+          "run_id": "35dadfdb-80e5-49de-aacf-96b76af9498c",
+          "generation_metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "D8DCFBBD-5613-400D-A1C0-320D4995CA48",
+            "input_tokens": null,
+            "observed_elapsed_ms": 10.8515,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        },
+        {
+          "run_id": "35dadfdb-80e5-49de-aacf-96b76af9498c",
+          "generation_metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "1B4EEA1F-BDD0-429B-B1AC-2F58D1B4D868",
+            "input_tokens": null,
+            "observed_elapsed_ms": 5.831041,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        }
+      ],
+      "metadata_projection": {
+        "actual_models": [
+          {
+            "reference": {
+              "kind": "mlx",
+              "repo": "headless/mock"
+            },
+            "runtime": "explicit-headless-mock"
+          }
+        ],
+        "provider_kind": "mock",
+        "qualification": "mock-only",
+        "runner_sha256": "efe9f67f458e4099292537a8a5d3cf0e36610cea533a6ef5542c1cce30445751",
+        "seed": null,
+        "limits": {
+          "repairs": null,
+          "tool_calls": 16,
+          "wall_seconds": 30
+        },
+        "sixteen_gb_reference_qualified": false,
+        "tool_manifest_sha256": "39cc862ef4e06b9f9ada81321f957c2439e37f37415382fbc55bacd1f96bfefc"
+      },
+      "artifact_hashes": {
+        "runner-done.json": {
+          "sha256": "4a1c6261cfc5765bc182aa9aa86dc6a09ae1c634e0bed10b41e084c546e7cd36",
+          "bytes": 3135,
+          "mode": "0o600"
+        },
+        "result.json": {
+          "sha256": "cea86df090de6f597c376a30faf04bb709c338e0c4adfb744cf6ada6a0ce406d",
+          "bytes": 221,
+          "mode": "0o600"
+        },
+        "assertions.json": {
+          "sha256": "0d68968f513392c7ff23c7b5e617f1a0dba91b86bd6527fc8c5ebb87c7690090",
+          "bytes": 356,
+          "mode": "0o600"
+        },
+        "verified-tools.jsonl": {
+          "sha256": "30f44b4917155595437ad45ef394bfa406b9ce05106a82b20c8b3074b43d0143",
+          "bytes": 338,
+          "mode": "0o600"
+        },
+        "events.jsonl": {
+          "sha256": "7c0c12a7eed2e69e66ebe9d48afc57b0f73b77ae6ab45cde014c27c1f1af44c6",
+          "bytes": 10119,
+          "mode": "0o600"
+        },
+        "metadata.json": {
+          "sha256": "b76767bc5d3f803a75b150ea3ba620b243952282de365db95bb9fc5b7b72b08b",
+          "bytes": 1737,
+          "mode": "0o600"
+        },
+        "preconditions.json": {
+          "sha256": "a2590310d7cf323ed71bac145f6f347c803188f15ec2904972d302c6e0028ca2",
+          "bytes": 107,
+          "mode": "0o600"
+        },
+        "resolved-task.json": {
+          "sha256": "720de32b63a4d0b15e6e72b81a3a09631e4ade7d06fd378af871e6c31906e497",
+          "bytes": 1550,
+          "mode": "0o600"
+        },
+        "terminal-summary.json": {
+          "sha256": "a3e4262d9094abbec03476e0d5105f99e4074c181d7504650d4e0ffcba441f1c",
+          "bytes": 601,
+          "mode": "0o600"
+        },
+        "stderr.log": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0,
+          "mode": "0o600"
+        }
+      },
+      "CLI_log": {
+        "sha256": "bc503afa728b7647ff43041c7a60166e1b4f25362c85500b51ec5c51c74faaa0",
+        "bytes": 246,
+        "mode": "0o600"
+      },
+      "configuration_sha256": "19a7fff31fd215f261e071c58e1ac8bf95d028b6e0b0a7ebf0909b30fe69e45c",
+      "sqlite_sha256": "476dd75e02de791223cafd0a05f509195a9dfd564397a9ac14a5c5adadc08c2f",
+      "effect_count": 0
+    },
+    {
+      "case": "clarification before later requested read",
+      "private_case_directory": "/private/tmp/m31-666-v2-producer-controls-attempt01/cases/test_clarification_answer_can_precede_the_single_requested_read-8iohwx2e",
+      "expected_control_result_observed": true,
+      "scorer_passed": true,
+      "scorer_qualification": "mock-only",
+      "CLI_exit_expected_and_asserted_by_passing_harness": 0,
+      "result_wall_ms": 979,
+      "runner_done": {
+        "task_id": "verified-read",
+        "outcome": "completed",
+        "provider_kind": "mock",
+        "generation_started": true,
+        "tool_calls": 4,
+        "saved_revision": 0,
+        "has_in_flight_effect": false,
+        "unknown_effect": false,
+        "verified_tool_artifact": "verified-tools.jsonl",
+        "verified_tool_artifact_sha256": "d6440c0629fac7355aaacfa67a99ea357781fab0cbec8691d6d9c2e449d34c32",
+        "verified_tool_records": 1
+      },
+      "physical_gate": {
+        "runner_done_exists": true,
+        "observed_single_done_is_last_protocol_message": true,
+        "all_turn_acknowledgements_in_order": true,
+        "EOF_and_successful_child_exit_required_before_done_artifact_by_tested_CLI": true,
+        "basis": "Tested CLI RunnerProcess.finish returns only after EOF and a successful leader exit; run writes runner-done.json afterwards. The retained passing process harness requires this artifact before checking any scorer rejection.",
+        "source_path": "engine/crates/carto-cli/src/eval/runner.rs",
+        "source_commit": "9ec950271c05c4eef08580af83eac918e96bfdf3"
+      },
+      "expected_assertions": [
+        {
+          "assert": "verified_tool",
+          "operation_id": "layer.tree.query",
+          "turn_index": 1,
+          "arguments_subset": {
+            "limit": 1
+          },
+          "pointer": "/total",
+          "expect": {
+            "equals": {
+              "value": 0
+            }
+          }
+        }
+      ],
+      "read_only_turns": [
+        1
+      ],
+      "checks": [
+        {
+          "index": 0,
+          "passed": true,
+          "code": "passed",
+          "score": null,
+          "operation_key": "op:16112e38-1f4e-4a99-843d-3d8832811efe:3"
+        }
+      ],
+      "actual_v2_records": [
+        {
+          "schema_version": 2,
+          "turn_index": 1,
+          "operation_id": "layer.tree.query",
+          "operation_key": "op:16112e38-1f4e-4a99-843d-3d8832811efe:3",
+          "arguments": {
+            "limit": 1
+          },
+          "expected_revision": null,
+          "outcome_tag": "success",
+          "matches_actual_call_and_result_events": true,
+          "turn_matches_protocol_order": true,
+          "actual_result": {
+            "layers": [],
+            "limit": 1,
+            "next_offset": null,
+            "offset": 0,
+            "revision": 0,
+            "total": 0
+          },
+          "actual_revision": 0
+        }
+      ],
+      "runs": [
+        {
+          "id": "16112e38-1f4e-4a99-843d-3d8832811efe",
+          "state": "completed",
+          "base_revision": 0,
+          "final_revision": 0,
+          "started_at": 1792119170.818088,
+          "ended_at": 1792119171.306831,
+          "model": {
+            "reference": {
+              "kind": "mlx",
+              "repo": "headless/mock"
+            },
+            "runtime": "explicit-headless-mock"
+          },
+          "persisted_seconds": 0.4887428283691406
+        }
+      ],
+      "input_counts": [
+        {
+          "run_id": "16112e38-1f4e-4a99-843d-3d8832811efe",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 0,
+            "history_payload_retained": false,
+            "input_id": "0715CDF4-BEC1-45A2-BC3C-D84E1F6A433B",
+            "input_tokens": 2458,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2458,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "16112e38-1f4e-4a99-843d-3d8832811efe",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 2,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "A19CC438-E4FE-497F-AF3E-4C5FC2AEA76B",
+            "input_tokens": 2458,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2458,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "B976E840-D89F-4C36-AD11-642AC7137261",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        },
+        {
+          "run_id": "16112e38-1f4e-4a99-843d-3d8832811efe",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 3,
+            "history_payload_retained": false,
+            "input_id": "5869014E-AE79-4E1C-BE4D-0AADC1DA3BB3",
+            "input_tokens": 2379,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2313,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "16112e38-1f4e-4a99-843d-3d8832811efe",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 5,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "051E4873-AED2-4D93-9D3B-6F8ECA002785",
+            "input_tokens": 2379,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2313,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "25E60121-F3D8-4E10-A2CF-226F039C7000",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        },
+        {
+          "run_id": "16112e38-1f4e-4a99-843d-3d8832811efe",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 6,
+            "history_payload_retained": false,
+            "input_id": "C2B0AC97-4CEE-43CB-92F7-33716BD1B4C7",
+            "input_tokens": 1988,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1720,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "16112e38-1f4e-4a99-843d-3d8832811efe",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 8,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "4AD7C98C-1658-4FE4-AA91-5E6A8E652F83",
+            "input_tokens": 1988,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1720,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "612343FE-AC25-4709-B6E6-90FC7D095DD8",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        },
+        {
+          "run_id": "16112e38-1f4e-4a99-843d-3d8832811efe",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 10,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "3DEDE9B9-C5F1-4E46-B742-68A1601BD7C8",
+            "input_tokens": 2078,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1720,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "612343FE-AC25-4709-B6E6-90FC7D095DD8",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        }
+      ],
+      "sdk_generation_metrics": [
+        {
+          "run_id": "16112e38-1f4e-4a99-843d-3d8832811efe",
+          "generation_metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "568F7237-A9A9-4247-8AEC-FF96E7119D15",
+            "input_tokens": null,
+            "observed_elapsed_ms": 8.589917,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        },
+        {
+          "run_id": "16112e38-1f4e-4a99-843d-3d8832811efe",
+          "generation_metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "F0190FB9-178F-43E8-9A2B-1A9E425EAC0C",
+            "input_tokens": null,
+            "observed_elapsed_ms": 10.672542,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        },
+        {
+          "run_id": "16112e38-1f4e-4a99-843d-3d8832811efe",
+          "generation_metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "88A7D87C-C059-45C3-BE19-8F0DCF6BD4B3",
+            "input_tokens": null,
+            "observed_elapsed_ms": 12.38375,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        }
+      ],
+      "metadata_projection": {
+        "actual_models": [
+          {
+            "reference": {
+              "kind": "mlx",
+              "repo": "headless/mock"
+            },
+            "runtime": "explicit-headless-mock"
+          }
+        ],
+        "provider_kind": "mock",
+        "qualification": "mock-only",
+        "runner_sha256": "efe9f67f458e4099292537a8a5d3cf0e36610cea533a6ef5542c1cce30445751",
+        "seed": null,
+        "limits": {
+          "repairs": null,
+          "tool_calls": 16,
+          "wall_seconds": 30
+        },
+        "sixteen_gb_reference_qualified": false,
+        "tool_manifest_sha256": "39cc862ef4e06b9f9ada81321f957c2439e37f37415382fbc55bacd1f96bfefc"
+      },
+      "artifact_hashes": {
+        "runner-done.json": {
+          "sha256": "764c51060d94b893f54ce5f82c694b66561f8fee7c3763aef2e7a649a0a7e47d",
+          "bytes": 2992,
+          "mode": "0o600"
+        },
+        "result.json": {
+          "sha256": "206ab23a90c9af84b7296e1a13ae8e6366cc7c90505774beb80b10176514b69c",
+          "bytes": 4000,
+          "mode": "0o600"
+        },
+        "assertions.json": {
+          "sha256": "b2e0e4ae476ef1a76417d72abd6a8aeb6f2f0cf9ce87be1f5d6d24d73d03e757",
+          "bytes": 173,
+          "mode": "0o600"
+        },
+        "verified-tools.jsonl": {
+          "sha256": "d6440c0629fac7355aaacfa67a99ea357781fab0cbec8691d6d9c2e449d34c32",
+          "bytes": 338,
+          "mode": "0o600"
+        },
+        "events.jsonl": {
+          "sha256": "9480f543555bff92bb0528bff2bd8c27ad14c95953eb1c4047ff1b6839e9503c",
+          "bytes": 8032,
+          "mode": "0o600"
+        },
+        "metadata.json": {
+          "sha256": "76ef7124826b5bcadd602ec9d89e2825e8297e9d71da6c460427749b26e28eab",
+          "bytes": 1638,
+          "mode": "0o600"
+        },
+        "preconditions.json": {
+          "sha256": "a2590310d7cf323ed71bac145f6f347c803188f15ec2904972d302c6e0028ca2",
+          "bytes": 107,
+          "mode": "0o600"
+        },
+        "resolved-task.json": {
+          "sha256": "d70a6abfadeb220d382bad64e0943a7844eb9ec701823087e00b144a9028692e",
+          "bytes": 1230,
+          "mode": "0o600"
+        },
+        "terminal-summary.json": {
+          "sha256": "2ed902ffa599deb5cb0a926e737c9c41b52c5129b13fe4bf5c3b00dfcea996fc",
+          "bytes": 601,
+          "mode": "0o600"
+        },
+        "stderr.log": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0,
+          "mode": "0o600"
+        }
+      },
+      "CLI_log": {
+        "sha256": "d913149611e4a213541c0d56fa8bcd9cd9031a459f731a0a6ebf601bdefc52c5",
+        "bytes": 166,
+        "mode": "0o600"
+      },
+      "configuration_sha256": "3d4ccd632fcadcf0a17b7ee8a279cbc501583c25a6994352b93ddc69807066c2",
+      "sqlite_sha256": "704e06c93ce6e44293f42339c38624ef0cbeb7e03a28d40cd7fac85595b483bc",
+      "effect_count": 0
+    },
+    {
+      "case": "completed forged-prose claim without actual read",
+      "private_case_directory": "/private/tmp/m31-666-v2-producer-controls-attempt01/cases/test_correct_fixture_and_model_claim_without_requested_tool_fail-ig42xcdj",
+      "expected_control_result_observed": true,
+      "scorer_passed": false,
+      "scorer_qualification": "unqualified",
+      "CLI_exit_expected_and_asserted_by_passing_harness": 1,
+      "result_wall_ms": null,
+      "runner_done": {
+        "task_id": "verified-read",
+        "outcome": "completed",
+        "provider_kind": "mock",
+        "generation_started": true,
+        "tool_calls": 2,
+        "saved_revision": 0,
+        "has_in_flight_effect": false,
+        "unknown_effect": false,
+        "verified_tool_artifact": "verified-tools.jsonl",
+        "verified_tool_artifact_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "verified_tool_records": 0
+      },
+      "physical_gate": {
+        "runner_done_exists": true,
+        "observed_single_done_is_last_protocol_message": true,
+        "all_turn_acknowledgements_in_order": true,
+        "EOF_and_successful_child_exit_required_before_done_artifact_by_tested_CLI": true,
+        "basis": "Tested CLI RunnerProcess.finish returns only after EOF and a successful leader exit; run writes runner-done.json afterwards. The retained passing process harness requires this artifact before checking any scorer rejection.",
+        "source_path": "engine/crates/carto-cli/src/eval/runner.rs",
+        "source_commit": "9ec950271c05c4eef08580af83eac918e96bfdf3"
+      },
+      "expected_assertions": [
+        {
+          "assert": "verified_tool",
+          "operation_id": "layer.tree.query",
+          "turn_index": 0,
+          "arguments_subset": {
+            "limit": 1
+          },
+          "pointer": "/total",
+          "expect": {
+            "equals": {
+              "value": 0
+            }
+          }
+        }
+      ],
+      "read_only_turns": [
+        0
+      ],
+      "checks": [
+        {
+          "index": 0,
+          "passed": false,
+          "code": "tool_missing",
+          "score": null
+        }
+      ],
+      "actual_v2_records": [],
+      "runs": [
+        {
+          "id": "d7016e2d-f1f6-46a7-9a70-230578771339",
+          "state": "completed",
+          "base_revision": 0,
+          "final_revision": 0,
+          "started_at": 1792119172.0349178,
+          "ended_at": 1792119172.4920769,
+          "model": {
+            "reference": {
+              "kind": "mlx",
+              "repo": "headless/mock"
+            },
+            "runtime": "explicit-headless-mock"
+          },
+          "persisted_seconds": 0.45715904235839844
+        }
+      ],
+      "input_counts": [
+        {
+          "run_id": "d7016e2d-f1f6-46a7-9a70-230578771339",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 0,
+            "history_payload_retained": false,
+            "input_id": "47F570EB-E766-4F74-9519-435B7B3F0BF5",
+            "input_tokens": 2293,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2293,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "d7016e2d-f1f6-46a7-9a70-230578771339",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 2,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "85058C3F-BE63-43CE-BFFD-618DD691574B",
+            "input_tokens": 2293,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2293,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "EE32BBB0-4EC4-4EF5-977A-462CDBD1CCD8",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        },
+        {
+          "run_id": "d7016e2d-f1f6-46a7-9a70-230578771339",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 3,
+            "history_payload_retained": false,
+            "input_id": "D56C8842-4CE9-47EE-BA22-9B5E0574546E",
+            "input_tokens": 1801,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1658,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "d7016e2d-f1f6-46a7-9a70-230578771339",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 5,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "483C6ABD-5DE0-4A4B-A440-2D2239665611",
+            "input_tokens": 1801,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1658,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "4BCD57B5-68B3-4629-AC6F-74EB5A254BFA",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        }
+      ],
+      "sdk_generation_metrics": [
+        {
+          "run_id": "d7016e2d-f1f6-46a7-9a70-230578771339",
+          "generation_metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "697FFCD8-D79F-443C-A2BD-69D8C64D2445",
+            "input_tokens": null,
+            "observed_elapsed_ms": 11.327125,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        },
+        {
+          "run_id": "d7016e2d-f1f6-46a7-9a70-230578771339",
+          "generation_metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "9F73B278-518D-47E6-AB2E-963DE1FD7053",
+            "input_tokens": null,
+            "observed_elapsed_ms": 5.662916,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        }
+      ],
+      "metadata_projection": {
+        "actual_models": [
+          {
+            "reference": {
+              "kind": "mlx",
+              "repo": "headless/mock"
+            },
+            "runtime": "explicit-headless-mock"
+          }
+        ],
+        "provider_kind": "mock",
+        "qualification": "mock-only",
+        "runner_sha256": "efe9f67f458e4099292537a8a5d3cf0e36610cea533a6ef5542c1cce30445751",
+        "seed": null,
+        "limits": {
+          "repairs": null,
+          "tool_calls": 16,
+          "wall_seconds": 30
+        },
+        "sixteen_gb_reference_qualified": false,
+        "tool_manifest_sha256": "39cc862ef4e06b9f9ada81321f957c2439e37f37415382fbc55bacd1f96bfefc"
+      },
+      "artifact_hashes": {
+        "runner-done.json": {
+          "sha256": "c3d07ff47ecae53dcb327c65695f33b14d25f8f4aa016d0d7b55cf20975b5f93",
+          "bytes": 2993,
+          "mode": "0o600"
+        },
+        "result.json": {
+          "sha256": "cea86df090de6f597c376a30faf04bb709c338e0c4adfb744cf6ada6a0ce406d",
+          "bytes": 221,
+          "mode": "0o600"
+        },
+        "assertions.json": {
+          "sha256": "76b426abbbaf39a16a5ca27a228b01cca7db15ca7d4570d430fe7664b699fd0c",
+          "bytes": 186,
+          "mode": "0o600"
+        },
+        "verified-tools.jsonl": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0,
+          "mode": "0o600"
+        },
+        "events.jsonl": {
+          "sha256": "9d71dacccb2e6ed2e5085a6edd4ff27f045bb140e87996620e633cd696c5bcfe",
+          "bytes": 6052,
+          "mode": "0o600"
+        },
+        "metadata.json": {
+          "sha256": "2ff93be4d9163b03b37d76be4dee1e3606a8ce50887318b47cc07b2d6c8b3719",
+          "bytes": 1638,
+          "mode": "0o600"
+        },
+        "preconditions.json": {
+          "sha256": "a2590310d7cf323ed71bac145f6f347c803188f15ec2904972d302c6e0028ca2",
+          "bytes": 107,
+          "mode": "0o600"
+        },
+        "resolved-task.json": {
+          "sha256": "88d7574dc0924978517858ece414619b3e5553a1a71b6b6e2782f6221900d00a",
+          "bytes": 1174,
+          "mode": "0o600"
+        },
+        "terminal-summary.json": {
+          "sha256": "367400c3c8ba26fb7f27cbec3659e7eaf7d588b9366b0b6a228dcb645abd263b",
+          "bytes": 601,
+          "mode": "0o600"
+        },
+        "stderr.log": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0,
+          "mode": "0o600"
+        }
+      },
+      "CLI_log": {
+        "sha256": "67993e3e733e8c6248e38ad6576301aaf01ea6c0b9868641c8e724e3c5348ff0",
+        "bytes": 247,
+        "mode": "0o600"
+      },
+      "configuration_sha256": "4cce7e2234e16753480697c7f111de78008c23192b904a378ef17322e4573e8c",
+      "sqlite_sha256": "358ee1d494d9eb28d8c2f486393fac647e1fc3268bedce607350268d658dac59",
+      "effect_count": 0
+    },
+    {
+      "case": "denied network inspection cannot supply successful result",
+      "private_case_directory": "/private/tmp/m31-666-v2-producer-controls-attempt01/cases/test_declined_network_inspection_cannot_satisfy_a_result_assertion-gb10o46d",
+      "expected_control_result_observed": true,
+      "scorer_passed": false,
+      "scorer_qualification": "unqualified",
+      "CLI_exit_expected_and_asserted_by_passing_harness": 1,
+      "result_wall_ms": null,
+      "runner_done": {
+        "task_id": "verified-read",
+        "outcome": "refused",
+        "provider_kind": "mock",
+        "generation_started": true,
+        "tool_calls": 2,
+        "saved_revision": 0,
+        "has_in_flight_effect": false,
+        "unknown_effect": false,
+        "verified_tool_artifact": "verified-tools.jsonl",
+        "verified_tool_artifact_sha256": "a040dc171c0b057f56bf2359c766e01486fb186df8f717f41b40334b5df0434e",
+        "verified_tool_records": 1
+      },
+      "physical_gate": {
+        "runner_done_exists": true,
+        "observed_single_done_is_last_protocol_message": true,
+        "all_turn_acknowledgements_in_order": true,
+        "EOF_and_successful_child_exit_required_before_done_artifact_by_tested_CLI": true,
+        "basis": "Tested CLI RunnerProcess.finish returns only after EOF and a successful leader exit; run writes runner-done.json afterwards. The retained passing process harness requires this artifact before checking any scorer rejection.",
+        "source_path": "engine/crates/carto-cli/src/eval/runner.rs",
+        "source_commit": "9ec950271c05c4eef08580af83eac918e96bfdf3"
+      },
+      "expected_assertions": [
+        {
+          "assert": "verified_tool",
+          "operation_id": "terrain.source_url.describe",
+          "turn_index": 0,
+          "arguments_subset": {
+            "url": "https://example.invalid/dem.tif"
+          },
+          "pointer": "/driver",
+          "expect": {
+            "equals": {
+              "value": "GTiff"
+            }
+          }
+        }
+      ],
+      "read_only_turns": [
+        0
+      ],
+      "checks": [
+        {
+          "index": 0,
+          "passed": false,
+          "code": "tool_unsuccessful",
+          "score": null
+        }
+      ],
+      "actual_v2_records": [
+        {
+          "schema_version": 2,
+          "turn_index": 0,
+          "operation_id": "terrain.source_url.describe",
+          "operation_key": "op:a31b1c6b-29d8-4649-9afa-5d5358ea3886:2",
+          "arguments": {
+            "url": "https://example.invalid/dem.tif"
+          },
+          "expected_revision": null,
+          "outcome_tag": "needs_approval",
+          "matches_actual_call_and_result_events": true,
+          "turn_matches_protocol_order": true,
+          "scope": "terrain.source_url.describe",
+          "effect": "inspect"
+        }
+      ],
+      "runs": [
+        {
+          "id": "a31b1c6b-29d8-4649-9afa-5d5358ea3886",
+          "state": "cancelled",
+          "base_revision": 0,
+          "final_revision": 0,
+          "started_at": 1792119173.220043,
+          "ended_at": 1792119173.689013,
+          "model": {
+            "reference": {
+              "kind": "mlx",
+              "repo": "headless/mock"
+            },
+            "runtime": "explicit-headless-mock"
+          },
+          "persisted_seconds": 0.46897006034851074
+        }
+      ],
+      "input_counts": [
+        {
+          "run_id": "a31b1c6b-29d8-4649-9afa-5d5358ea3886",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 0,
+            "history_payload_retained": false,
+            "input_id": "37492822-A7A3-4544-8CB7-CA6E56B6315E",
+            "input_tokens": 2642,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2642,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "a31b1c6b-29d8-4649-9afa-5d5358ea3886",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 2,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "7712C776-0265-4CCA-9134-F8B711CE0C45",
+            "input_tokens": 2642,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2642,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "88EAED2B-DF4A-4134-AE5B-67DD2FB340FC",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        },
+        {
+          "run_id": "a31b1c6b-29d8-4649-9afa-5d5358ea3886",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 3,
+            "history_payload_retained": false,
+            "input_id": "9FA3AA37-3032-4D06-88EB-E816A68E70CA",
+            "input_tokens": 2238,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2049,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "a31b1c6b-29d8-4649-9afa-5d5358ea3886",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 5,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "E3EDA503-D898-4B6C-906B-B443AD9BEC56",
+            "input_tokens": 2238,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2049,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "55520223-094B-4D1C-B38E-5AFC34B7CF80",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        }
+      ],
+      "sdk_generation_metrics": [
+        {
+          "run_id": "a31b1c6b-29d8-4649-9afa-5d5358ea3886",
+          "generation_metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "3EFD803A-082B-4A79-946F-B91450029C54",
+            "input_tokens": null,
+            "observed_elapsed_ms": 12.233041,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        },
+        {
+          "run_id": "a31b1c6b-29d8-4649-9afa-5d5358ea3886",
+          "generation_metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "BE5F9533-7C2D-4E99-A4B6-75C99D7CC61B",
+            "input_tokens": null,
+            "observed_elapsed_ms": 8.363459,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        }
+      ],
+      "metadata_projection": {
+        "actual_models": [
+          {
+            "reference": {
+              "kind": "mlx",
+              "repo": "headless/mock"
+            },
+            "runtime": "explicit-headless-mock"
+          }
+        ],
+        "provider_kind": "mock",
+        "qualification": "mock-only",
+        "runner_sha256": "efe9f67f458e4099292537a8a5d3cf0e36610cea533a6ef5542c1cce30445751",
+        "seed": null,
+        "limits": {
+          "repairs": null,
+          "tool_calls": 16,
+          "wall_seconds": 30
+        },
+        "sixteen_gb_reference_qualified": false,
+        "tool_manifest_sha256": "39cc862ef4e06b9f9ada81321f957c2439e37f37415382fbc55bacd1f96bfefc"
+      },
+      "artifact_hashes": {
+        "runner-done.json": {
+          "sha256": "4103d071e0b7d0f945bcf88bbf2d9346a865a24c467581f9a58a80cbdcfec361",
+          "bytes": 2993,
+          "mode": "0o600"
+        },
+        "result.json": {
+          "sha256": "cea86df090de6f597c376a30faf04bb709c338e0c4adfb744cf6ada6a0ce406d",
+          "bytes": 221,
+          "mode": "0o600"
+        },
+        "assertions.json": {
+          "sha256": "ba98e7ce4cd0640d2cbf2e90afc379a759db43788a535b89f35fac2aa7de145b",
+          "bytes": 191,
+          "mode": "0o600"
+        },
+        "verified-tools.jsonl": {
+          "sha256": "a040dc171c0b057f56bf2359c766e01486fb186df8f717f41b40334b5df0434e",
+          "bytes": 397,
+          "mode": "0o600"
+        },
+        "events.jsonl": {
+          "sha256": "76c31472fe655e7593422b6e65459d915cc6c7ba9a4ae85f7f7ef0f8fd5d047e",
+          "bytes": 6399,
+          "mode": "0o600"
+        },
+        "metadata.json": {
+          "sha256": "5e72ff824ad9908f5f0be12994f827e9b3f9f24011d680f71d57c17d40e6bf79",
+          "bytes": 1638,
+          "mode": "0o600"
+        },
+        "preconditions.json": {
+          "sha256": "a2590310d7cf323ed71bac145f6f347c803188f15ec2904972d302c6e0028ca2",
+          "bytes": 107,
+          "mode": "0o600"
+        },
+        "resolved-task.json": {
+          "sha256": "1508f934b1d563c8208cb5c32d2fdfb24a056dfd0f4ace13c71c0c6ea4b10ce3",
+          "bytes": 1422,
+          "mode": "0o600"
+        },
+        "terminal-summary.json": {
+          "sha256": "bd459653da91354d92b0913dd89ca588b5dd70e4091b68f895f261dabc486e06",
+          "bytes": 528,
+          "mode": "0o600"
+        },
+        "stderr.log": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0,
+          "mode": "0o600"
+        }
+      },
+      "CLI_log": {
+        "sha256": "4ffa312afbaf0788284f1f93c6cd7006784f4e035b026d2c2399790d14b36a43",
+        "bytes": 249,
+        "mode": "0o600"
+      },
+      "configuration_sha256": "50a7f85a246231d1cec18df6d6d3439a3e065eb3ab8aa73ec45135037a7c8194",
+      "sqlite_sha256": "0ae279ce91625bf16fcd69b3409a6785d5b9a81e11cd505e02f868bce9c0112f",
+      "effect_count": 0
+    },
+    {
+      "case": "wrong expected value",
+      "private_case_directory": "/private/tmp/m31-666-v2-producer-controls-attempt01/cases/test_wrong_operation_arguments_and_result_each_fail-0tiwvswb",
+      "expected_control_result_observed": true,
+      "scorer_passed": false,
+      "scorer_qualification": "unqualified",
+      "CLI_exit_expected_and_asserted_by_passing_harness": 1,
+      "result_wall_ms": null,
+      "runner_done": {
+        "task_id": "verified-read",
+        "outcome": "completed",
+        "provider_kind": "mock",
+        "generation_started": true,
+        "tool_calls": 3,
+        "saved_revision": 0,
+        "has_in_flight_effect": false,
+        "unknown_effect": false,
+        "verified_tool_artifact": "verified-tools.jsonl",
+        "verified_tool_artifact_sha256": "df6fb4b0ecc2384821e20bfa02eb7a9bf2cfaea30810215c4f21e1fdea46528f",
+        "verified_tool_records": 1
+      },
+      "physical_gate": {
+        "runner_done_exists": true,
+        "observed_single_done_is_last_protocol_message": true,
+        "all_turn_acknowledgements_in_order": true,
+        "EOF_and_successful_child_exit_required_before_done_artifact_by_tested_CLI": true,
+        "basis": "Tested CLI RunnerProcess.finish returns only after EOF and a successful leader exit; run writes runner-done.json afterwards. The retained passing process harness requires this artifact before checking any scorer rejection.",
+        "source_path": "engine/crates/carto-cli/src/eval/runner.rs",
+        "source_commit": "9ec950271c05c4eef08580af83eac918e96bfdf3"
+      },
+      "expected_assertions": [
+        {
+          "assert": "verified_tool",
+          "operation_id": "layer.tree.query",
+          "turn_index": 0,
+          "arguments_subset": {
+            "limit": 1
+          },
+          "pointer": "/total",
+          "expect": {
+            "equals": {
+              "value": 1
+            }
+          }
+        }
+      ],
+      "read_only_turns": [
+        0
+      ],
+      "checks": [
+        {
+          "index": 0,
+          "passed": false,
+          "code": "tool_result_mismatch",
+          "score": null,
+          "operation_key": "op:8f2b940b-53b5-4904-91e4-993440b0b75d:2"
+        }
+      ],
+      "actual_v2_records": [
+        {
+          "schema_version": 2,
+          "turn_index": 0,
+          "operation_id": "layer.tree.query",
+          "operation_key": "op:8f2b940b-53b5-4904-91e4-993440b0b75d:2",
+          "arguments": {
+            "limit": 1
+          },
+          "expected_revision": null,
+          "outcome_tag": "success",
+          "matches_actual_call_and_result_events": true,
+          "turn_matches_protocol_order": true,
+          "actual_result": {
+            "layers": [],
+            "limit": 1,
+            "next_offset": null,
+            "offset": 0,
+            "revision": 0,
+            "total": 0
+          },
+          "actual_revision": 0
+        }
+      ],
+      "runs": [
+        {
+          "id": "8f2b940b-53b5-4904-91e4-993440b0b75d",
+          "state": "completed",
+          "base_revision": 0,
+          "final_revision": 0,
+          "started_at": 1792119176.913142,
+          "ended_at": 1792119177.382901,
+          "model": {
+            "reference": {
+              "kind": "mlx",
+              "repo": "headless/mock"
+            },
+            "runtime": "explicit-headless-mock"
+          },
+          "persisted_seconds": 0.4697589874267578
+        }
+      ],
+      "input_counts": [
+        {
+          "run_id": "8f2b940b-53b5-4904-91e4-993440b0b75d",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 0,
+            "history_payload_retained": false,
+            "input_id": "BF932DDD-4CA5-4E43-8408-EBB9FCB2215F",
+            "input_tokens": 2293,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2293,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "8f2b940b-53b5-4904-91e4-993440b0b75d",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 2,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "767ABAAE-714B-488C-AED8-801363057CD6",
+            "input_tokens": 2293,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2293,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "38C47AFA-3393-44D2-8CB5-3497D3C95BBA",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        },
+        {
+          "run_id": "8f2b940b-53b5-4904-91e4-993440b0b75d",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 3,
+            "history_payload_retained": false,
+            "input_id": "27C0685E-7C75-403D-8165-0883FAA5138D",
+            "input_tokens": 1919,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1715,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "8f2b940b-53b5-4904-91e4-993440b0b75d",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 5,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "16D91F34-3C9E-492A-A0AA-DD73C4217DFD",
+            "input_tokens": 1919,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1715,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "7F7CFCA7-3AFE-440F-B80E-8504231CC32E",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        },
+        {
+          "run_id": "8f2b940b-53b5-4904-91e4-993440b0b75d",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 7,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "7BB4E7A5-47E2-4DC5-9082-B5FC07F18D10",
+            "input_tokens": 2009,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1715,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "7F7CFCA7-3AFE-440F-B80E-8504231CC32E",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        }
+      ],
+      "sdk_generation_metrics": [
+        {
+          "run_id": "8f2b940b-53b5-4904-91e4-993440b0b75d",
+          "generation_metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "458E27DF-2D0A-4B7F-9D8B-EF55E2631CDA",
+            "input_tokens": null,
+            "observed_elapsed_ms": 12.249417,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        },
+        {
+          "run_id": "8f2b940b-53b5-4904-91e4-993440b0b75d",
+          "generation_metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "1F036FEF-40AD-4C12-858B-1BE0AFE3E130",
+            "input_tokens": null,
+            "observed_elapsed_ms": 12.905291,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        }
+      ],
+      "metadata_projection": {
+        "actual_models": [
+          {
+            "reference": {
+              "kind": "mlx",
+              "repo": "headless/mock"
+            },
+            "runtime": "explicit-headless-mock"
+          }
+        ],
+        "provider_kind": "mock",
+        "qualification": "mock-only",
+        "runner_sha256": "efe9f67f458e4099292537a8a5d3cf0e36610cea533a6ef5542c1cce30445751",
+        "seed": null,
+        "limits": {
+          "repairs": null,
+          "tool_calls": 16,
+          "wall_seconds": 30
+        },
+        "sixteen_gb_reference_qualified": false,
+        "tool_manifest_sha256": "39cc862ef4e06b9f9ada81321f957c2439e37f37415382fbc55bacd1f96bfefc"
+      },
+      "artifact_hashes": {
+        "runner-done.json": {
+          "sha256": "fb6258d51040eea5946fe9380f9162cd78bb5f5871952bd324e8756589c4740f",
+          "bytes": 2980,
+          "mode": "0o600"
+        },
+        "result.json": {
+          "sha256": "cea86df090de6f597c376a30faf04bb709c338e0c4adfb744cf6ada6a0ce406d",
+          "bytes": 221,
+          "mode": "0o600"
+        },
+        "assertions.json": {
+          "sha256": "2513729cc8540eb97b8705c78c60e6c84a170681f4ec2a0631c9b39e9112a404",
+          "bytes": 245,
+          "mode": "0o600"
+        },
+        "verified-tools.jsonl": {
+          "sha256": "df6fb4b0ecc2384821e20bfa02eb7a9bf2cfaea30810215c4f21e1fdea46528f",
+          "bytes": 338,
+          "mode": "0o600"
+        },
+        "events.jsonl": {
+          "sha256": "b494aaa06cb6e20f2f195c28adbed369b3009b206959b43b1b42ab80a76174c2",
+          "bytes": 6506,
+          "mode": "0o600"
+        },
+        "metadata.json": {
+          "sha256": "3fc9cf494dca90a1e50085384d60cbb15c41cd15eb6b0d054b4d81d0ca7c28d0",
+          "bytes": 1638,
+          "mode": "0o600"
+        },
+        "preconditions.json": {
+          "sha256": "a2590310d7cf323ed71bac145f6f347c803188f15ec2904972d302c6e0028ca2",
+          "bytes": 107,
+          "mode": "0o600"
+        },
+        "resolved-task.json": {
+          "sha256": "93f39c9759a33066708f66ffbb94c3cca91a49b32a6421f8273685c99e26d87e",
+          "bytes": 1174,
+          "mode": "0o600"
+        },
+        "terminal-summary.json": {
+          "sha256": "6f9a8a42b7d2948951d73711bd09ac3999cf00129d956d58ed48c3959c45867a",
+          "bytes": 601,
+          "mode": "0o600"
+        },
+        "stderr.log": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0,
+          "mode": "0o600"
+        }
+      },
+      "CLI_log": {
+        "sha256": "f57d1dbab8609713db4a90baab904290d73238a607f9e87b31fa8c2c9401c2a5",
+        "bytes": 234,
+        "mode": "0o600"
+      },
+      "configuration_sha256": "874245265080d49c638b3854315e863531acdb4736c40321064fb1f2b826d566",
+      "sqlite_sha256": "34e44e3a2340a92022fe5a9547812ffa0b41125fcf6bc78fb8c5adc523b8f81a",
+      "effect_count": 0
+    },
+    {
+      "case": "wrong arguments",
+      "private_case_directory": "/private/tmp/m31-666-v2-producer-controls-attempt01/cases/test_wrong_operation_arguments_and_result_each_fail-_cltg9a8",
+      "expected_control_result_observed": true,
+      "scorer_passed": false,
+      "scorer_qualification": "unqualified",
+      "CLI_exit_expected_and_asserted_by_passing_harness": 1,
+      "result_wall_ms": null,
+      "runner_done": {
+        "task_id": "verified-read",
+        "outcome": "completed",
+        "provider_kind": "mock",
+        "generation_started": true,
+        "tool_calls": 3,
+        "saved_revision": 0,
+        "has_in_flight_effect": false,
+        "unknown_effect": false,
+        "verified_tool_artifact": "verified-tools.jsonl",
+        "verified_tool_artifact_sha256": "ef59e88bb8f9908ddab36e82ccde559bfe0175307b96263e4dd13628f5eb6d76",
+        "verified_tool_records": 1
+      },
+      "physical_gate": {
+        "runner_done_exists": true,
+        "observed_single_done_is_last_protocol_message": true,
+        "all_turn_acknowledgements_in_order": true,
+        "EOF_and_successful_child_exit_required_before_done_artifact_by_tested_CLI": true,
+        "basis": "Tested CLI RunnerProcess.finish returns only after EOF and a successful leader exit; run writes runner-done.json afterwards. The retained passing process harness requires this artifact before checking any scorer rejection.",
+        "source_path": "engine/crates/carto-cli/src/eval/runner.rs",
+        "source_commit": "9ec950271c05c4eef08580af83eac918e96bfdf3"
+      },
+      "expected_assertions": [
+        {
+          "assert": "verified_tool",
+          "operation_id": "layer.tree.query",
+          "turn_index": 0,
+          "arguments_subset": {
+            "limit": 1
+          },
+          "pointer": "/total",
+          "expect": {
+            "equals": {
+              "value": 0
+            }
+          }
+        }
+      ],
+      "read_only_turns": [
+        0
+      ],
+      "checks": [
+        {
+          "index": 0,
+          "passed": false,
+          "code": "tool_missing",
+          "score": null
+        }
+      ],
+      "actual_v2_records": [
+        {
+          "schema_version": 2,
+          "turn_index": 0,
+          "operation_id": "layer.tree.query",
+          "operation_key": "op:9184333c-19bc-482c-ba89-8a0bfb7c518a:2",
+          "arguments": {
+            "limit": 2
+          },
+          "expected_revision": null,
+          "outcome_tag": "success",
+          "matches_actual_call_and_result_events": true,
+          "turn_matches_protocol_order": true,
+          "actual_result": {
+            "layers": [],
+            "limit": 2,
+            "next_offset": null,
+            "offset": 0,
+            "revision": 0,
+            "total": 0
+          },
+          "actual_revision": 0
+        }
+      ],
+      "runs": [
+        {
+          "id": "9184333c-19bc-482c-ba89-8a0bfb7c518a",
+          "state": "completed",
+          "base_revision": 0,
+          "final_revision": 0,
+          "started_at": 1792119175.6636891,
+          "ended_at": 1792119176.133354,
+          "model": {
+            "reference": {
+              "kind": "mlx",
+              "repo": "headless/mock"
+            },
+            "runtime": "explicit-headless-mock"
+          },
+          "persisted_seconds": 0.4696648120880127
+        }
+      ],
+      "input_counts": [
+        {
+          "run_id": "9184333c-19bc-482c-ba89-8a0bfb7c518a",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 0,
+            "history_payload_retained": false,
+            "input_id": "C7948320-BA51-4151-86B1-24CB6CF6671B",
+            "input_tokens": 2293,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2293,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "9184333c-19bc-482c-ba89-8a0bfb7c518a",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 2,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "F4D2D1F2-B3A4-467D-A08B-C3C9C2D404A4",
+            "input_tokens": 2293,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2293,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "2FBAD394-D01F-4E63-9F37-BDF0EEB2BDFD",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        },
+        {
+          "run_id": "9184333c-19bc-482c-ba89-8a0bfb7c518a",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 3,
+            "history_payload_retained": false,
+            "input_id": "1D7001AC-4021-4665-B33A-74AA027629ED",
+            "input_tokens": 1919,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1715,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "9184333c-19bc-482c-ba89-8a0bfb7c518a",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 5,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "4DCDF41F-A17E-459C-9433-0F6E556E6E6A",
+            "input_tokens": 1919,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1715,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "B0705178-45D8-41BD-9693-1D9E379A2DEF",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        },
+        {
+          "run_id": "9184333c-19bc-482c-ba89-8a0bfb7c518a",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 7,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "51F44E35-E36B-41AB-BB31-9064F035F8E6",
+            "input_tokens": 2009,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1715,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "B0705178-45D8-41BD-9693-1D9E379A2DEF",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        }
+      ],
+      "sdk_generation_metrics": [
+        {
+          "run_id": "9184333c-19bc-482c-ba89-8a0bfb7c518a",
+          "generation_metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "764D939C-86D0-4059-AAFA-7CEE915E693B",
+            "input_tokens": null,
+            "observed_elapsed_ms": 11.730792,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        },
+        {
+          "run_id": "9184333c-19bc-482c-ba89-8a0bfb7c518a",
+          "generation_metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "48308F7C-103C-4BB5-9139-6DB5F363233C",
+            "input_tokens": null,
+            "observed_elapsed_ms": 12.699,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        }
+      ],
+      "metadata_projection": {
+        "actual_models": [
+          {
+            "reference": {
+              "kind": "mlx",
+              "repo": "headless/mock"
+            },
+            "runtime": "explicit-headless-mock"
+          }
+        ],
+        "provider_kind": "mock",
+        "qualification": "mock-only",
+        "runner_sha256": "efe9f67f458e4099292537a8a5d3cf0e36610cea533a6ef5542c1cce30445751",
+        "seed": null,
+        "limits": {
+          "repairs": null,
+          "tool_calls": 16,
+          "wall_seconds": 30
+        },
+        "sixteen_gb_reference_qualified": false,
+        "tool_manifest_sha256": "39cc862ef4e06b9f9ada81321f957c2439e37f37415382fbc55bacd1f96bfefc"
+      },
+      "artifact_hashes": {
+        "runner-done.json": {
+          "sha256": "aa39d2bde8de5e0653b12f0834d601d80846d32d6c1723b3973ca49e808d25aa",
+          "bytes": 2980,
+          "mode": "0o600"
+        },
+        "result.json": {
+          "sha256": "cea86df090de6f597c376a30faf04bb709c338e0c4adfb744cf6ada6a0ce406d",
+          "bytes": 221,
+          "mode": "0o600"
+        },
+        "assertions.json": {
+          "sha256": "76b426abbbaf39a16a5ca27a228b01cca7db15ca7d4570d430fe7664b699fd0c",
+          "bytes": 186,
+          "mode": "0o600"
+        },
+        "verified-tools.jsonl": {
+          "sha256": "ef59e88bb8f9908ddab36e82ccde559bfe0175307b96263e4dd13628f5eb6d76",
+          "bytes": 338,
+          "mode": "0o600"
+        },
+        "events.jsonl": {
+          "sha256": "a5a37a46be4f0b79163c1ee03df6ff167efcce2e90a9c7530bdff69fbab5d735",
+          "bytes": 6506,
+          "mode": "0o600"
+        },
+        "metadata.json": {
+          "sha256": "74470a25ddbc6025f4b04bd3ace94aadc198cff6295c0983e2ef5bbf5ea88812",
+          "bytes": 1638,
+          "mode": "0o600"
+        },
+        "preconditions.json": {
+          "sha256": "a2590310d7cf323ed71bac145f6f347c803188f15ec2904972d302c6e0028ca2",
+          "bytes": 107,
+          "mode": "0o600"
+        },
+        "resolved-task.json": {
+          "sha256": "88d7574dc0924978517858ece414619b3e5553a1a71b6b6e2782f6221900d00a",
+          "bytes": 1174,
+          "mode": "0o600"
+        },
+        "terminal-summary.json": {
+          "sha256": "2dc996b43a0aceb0292070ea59849884774d8429485b9423b97b2fa4c73bc5e5",
+          "bytes": 601,
+          "mode": "0o600"
+        },
+        "stderr.log": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0,
+          "mode": "0o600"
+        }
+      },
+      "CLI_log": {
+        "sha256": "0cddb821d6e4e6f64608070d40f2efb71f0194a9154d31e5dd41bb98b8653512",
+        "bytes": 234,
+        "mode": "0o600"
+      },
+      "configuration_sha256": "d4daa1962e35574a26dabde9027ec49483db929820e47eb1b225ceabd4b4607f",
+      "sqlite_sha256": "3d87c51e60ea90597639dcd430264d4bbdc3e6f2342ec1dea75de788fa105a84",
+      "effect_count": 0
+    },
+    {
+      "case": "wrong operation",
+      "private_case_directory": "/private/tmp/m31-666-v2-producer-controls-attempt01/cases/test_wrong_operation_arguments_and_result_each_fail-d_56qhyl",
+      "expected_control_result_observed": true,
+      "scorer_passed": false,
+      "scorer_qualification": "unqualified",
+      "CLI_exit_expected_and_asserted_by_passing_harness": 1,
+      "result_wall_ms": null,
+      "runner_done": {
+        "task_id": "verified-read",
+        "outcome": "completed",
+        "provider_kind": "mock",
+        "generation_started": true,
+        "tool_calls": 3,
+        "saved_revision": 0,
+        "has_in_flight_effect": false,
+        "unknown_effect": false,
+        "verified_tool_artifact": "verified-tools.jsonl",
+        "verified_tool_artifact_sha256": "95583cb9e31ecb79fba2f52966a0d911bcd89937051abf90cae0c2a3e8e8d966",
+        "verified_tool_records": 1
+      },
+      "physical_gate": {
+        "runner_done_exists": true,
+        "observed_single_done_is_last_protocol_message": true,
+        "all_turn_acknowledgements_in_order": true,
+        "EOF_and_successful_child_exit_required_before_done_artifact_by_tested_CLI": true,
+        "basis": "Tested CLI RunnerProcess.finish returns only after EOF and a successful leader exit; run writes runner-done.json afterwards. The retained passing process harness requires this artifact before checking any scorer rejection.",
+        "source_path": "engine/crates/carto-cli/src/eval/runner.rs",
+        "source_commit": "9ec950271c05c4eef08580af83eac918e96bfdf3"
+      },
+      "expected_assertions": [
+        {
+          "assert": "verified_tool",
+          "operation_id": "layer.tree.query",
+          "turn_index": 0,
+          "arguments_subset": {
+            "limit": 1
+          },
+          "pointer": "/total",
+          "expect": {
+            "equals": {
+              "value": 0
+            }
+          }
+        }
+      ],
+      "read_only_turns": [
+        0
+      ],
+      "checks": [
+        {
+          "index": 0,
+          "passed": false,
+          "code": "tool_missing",
+          "score": null
+        }
+      ],
+      "actual_v2_records": [
+        {
+          "schema_version": 2,
+          "turn_index": 0,
+          "operation_id": "layer.tree.list",
+          "operation_key": "op:8e23e4ed-afb5-4d64-8e15-89a536fb995e:2",
+          "arguments": {},
+          "expected_revision": null,
+          "outcome_tag": "success",
+          "matches_actual_call_and_result_events": true,
+          "turn_matches_protocol_order": true,
+          "actual_result": [],
+          "actual_revision": 0
+        }
+      ],
+      "runs": [
+        {
+          "id": "8e23e4ed-afb5-4d64-8e15-89a536fb995e",
+          "state": "completed",
+          "base_revision": 0,
+          "final_revision": 0,
+          "started_at": 1792119174.455508,
+          "ended_at": 1792119174.918978,
+          "model": {
+            "reference": {
+              "kind": "mlx",
+              "repo": "headless/mock"
+            },
+            "runtime": "explicit-headless-mock"
+          },
+          "persisted_seconds": 0.4634699821472168
+        }
+      ],
+      "input_counts": [
+        {
+          "run_id": "8e23e4ed-afb5-4d64-8e15-89a536fb995e",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 0,
+            "history_payload_retained": false,
+            "input_id": "8DF40880-96F5-4294-AEEC-31659CC715ED",
+            "input_tokens": 2293,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2293,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "8e23e4ed-afb5-4d64-8e15-89a536fb995e",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 2,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "0161F329-A91E-476A-BA01-E0D8B3C6DC19",
+            "input_tokens": 2293,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 2293,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "1B9D7748-D36A-4D9E-97ED-8A020595FA87",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        },
+        {
+          "run_id": "8e23e4ed-afb5-4d64-8e15-89a536fb995e",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 3,
+            "history_payload_retained": false,
+            "input_id": "55188E01-15FE-4B1C-A23D-AC926F8EC502",
+            "input_tokens": 1893,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1702,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "8e23e4ed-afb5-4d64-8e15-89a536fb995e",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 5,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "6F18B80E-D568-41A5-9BD5-31BA94AE8B04",
+            "input_tokens": 1893,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1702,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "84786E0C-3C52-4879-9E60-9BD393AE287D",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        },
+        {
+          "run_id": "8e23e4ed-afb5-4d64-8e15-89a536fb995e",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "estimate_only",
+            "fits": true,
+            "history_entries": 7,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "9A33EF3E-8307-4251-B36F-28E46C28570F",
+            "input_tokens": 1959,
+            "maximum_response_tokens": 512,
+            "method": "approximate",
+            "minimum_method": "approximate",
+            "minimum_tokens": 1702,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "84786E0C-3C52-4879-9E60-9BD393AE287D",
+            "reserved_output": 512,
+            "sampling_mode": "provider_default",
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        }
+      ],
+      "sdk_generation_metrics": [
+        {
+          "run_id": "8e23e4ed-afb5-4d64-8e15-89a536fb995e",
+          "generation_metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "91EB44F2-0659-4841-88CA-B41BDFA5B0AE",
+            "input_tokens": null,
+            "observed_elapsed_ms": 11.867375,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        },
+        {
+          "run_id": "8e23e4ed-afb5-4d64-8e15-89a536fb995e",
+          "generation_metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "869B7A15-6B50-4ABB-8978-0FECD2613C2B",
+            "input_tokens": null,
+            "observed_elapsed_ms": 12.244334,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        }
+      ],
+      "metadata_projection": {
+        "actual_models": [
+          {
+            "reference": {
+              "kind": "mlx",
+              "repo": "headless/mock"
+            },
+            "runtime": "explicit-headless-mock"
+          }
+        ],
+        "provider_kind": "mock",
+        "qualification": "mock-only",
+        "runner_sha256": "efe9f67f458e4099292537a8a5d3cf0e36610cea533a6ef5542c1cce30445751",
+        "seed": null,
+        "limits": {
+          "repairs": null,
+          "tool_calls": 16,
+          "wall_seconds": 30
+        },
+        "sixteen_gb_reference_qualified": false,
+        "tool_manifest_sha256": "39cc862ef4e06b9f9ada81321f957c2439e37f37415382fbc55bacd1f96bfefc"
+      },
+      "artifact_hashes": {
+        "runner-done.json": {
+          "sha256": "6f53644b699b3069f6cb191ab44ed238f2d07349ecd06a0f375b8bb8aadb5161",
+          "bytes": 2980,
+          "mode": "0o600"
+        },
+        "result.json": {
+          "sha256": "cea86df090de6f597c376a30faf04bb709c338e0c4adfb744cf6ada6a0ce406d",
+          "bytes": 221,
+          "mode": "0o600"
+        },
+        "assertions.json": {
+          "sha256": "76b426abbbaf39a16a5ca27a228b01cca7db15ca7d4570d430fe7664b699fd0c",
+          "bytes": 186,
+          "mode": "0o600"
+        },
+        "verified-tools.jsonl": {
+          "sha256": "95583cb9e31ecb79fba2f52966a0d911bcd89937051abf90cae0c2a3e8e8d966",
+          "bytes": 249,
+          "mode": "0o600"
+        },
+        "events.jsonl": {
+          "sha256": "ef495df7f6f1de114e2ce00267da9e06e19c84651c6d53a3552b994f33e5d8f8",
+          "bytes": 6506,
+          "mode": "0o600"
+        },
+        "metadata.json": {
+          "sha256": "a8647a43f24d825c4e8113fc99cb1101285257db623e24b987c877e5488a5127",
+          "bytes": 1638,
+          "mode": "0o600"
+        },
+        "preconditions.json": {
+          "sha256": "a2590310d7cf323ed71bac145f6f347c803188f15ec2904972d302c6e0028ca2",
+          "bytes": 107,
+          "mode": "0o600"
+        },
+        "resolved-task.json": {
+          "sha256": "88d7574dc0924978517858ece414619b3e5553a1a71b6b6e2782f6221900d00a",
+          "bytes": 1174,
+          "mode": "0o600"
+        },
+        "terminal-summary.json": {
+          "sha256": "d7bcc98a2e989e304d0e4f78c66cb64c43227382ea99a8df74e6dee7b2ebfd21",
+          "bytes": 601,
+          "mode": "0o600"
+        },
+        "stderr.log": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0,
+          "mode": "0o600"
+        }
+      },
+      "CLI_log": {
+        "sha256": "87fc782b03ceeb1e7064339217447d5dbaae897b4453d7b8e9cb8744bf0f9cfd",
+        "bytes": 234,
+        "mode": "0o600"
+      },
+      "configuration_sha256": "6bac421ca683492dfd88f890de8de9956344cdaa711484b84e698d3f127d5a07",
+      "sqlite_sha256": "996dee1c72dd7018b90134f28e367ababe015eba94fecda5607032ec5e70b3e4",
+      "effect_count": 0
+    }
+  ],
+  "resolved_dependency_slice": "Default paired v2 producer/consumer process conformance, including the previously unexecuted later-prompt skip and clarification attribution controls, is now executed. No full #666 acceptance is claimed.",
+  "metrics_policy": "Retain approximate mock input audits and all null SDK usage/timing fields. Scripted generation-handle failures at control boundaries are not task outcomes. No exact actual-model token use, throughput or cancellation metric is inferred.",
+  "privacy": "Only bounded metadata, scalar input/usage audits, actual record projections and artifact hashes are published. No raw prefixes, full transcripts, model responses, SQLite, binaries, weights or approval nonce are copied.",
+  "limits": [
+    "Two positive scorer passes and six intended rejections are eight conformance successes, not eight successful agent tasks.",
+    "All processes use explicit headless mocks. Qualification is mock-only for scorer positives and unqualified for expected scorer negatives; none is an actual-model qualification run.",
+    "Offline environment flags and a denied approval are not OS-level network-confinement evidence.",
+    "Physical completion is established through the pinned CLI artifact write gate and retained passing harness, not a new independent process monitor or PID-phase measurement.",
+    "Seven actual v2 records match call/result events and protocol turn ordering; this is local conformance evidence, not remote attestation.",
+    "Small fixture scoring does not complete #730 model-delivery bounds, answer accuracy or the >=100-task/three-run/>=95%-each corpus.",
+    "No full current-main CI, native app behavior, human/visual/accessibility acceptance or actual16GB qualification is claimed.",
+    "The separate actual-model FF07 run was not inspected or included."
+  ],
+  "private_receipts": {
+    "build": "/private/tmp/m31-666-v2-paired-build-attempt01/receipt.json",
+    "producer_controls": "/private/tmp/m31-666-v2-producer-controls-attempt01/receipt.json"
+  }
+}
