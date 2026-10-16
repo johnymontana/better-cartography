@@ -632,6 +632,65 @@ mod tests {
     }
 
     #[test]
+    fn card_keeps_current_pending_approval_when_required_context_exceeds_budget() {
+        let mut session = Session::new("Approval context");
+        let pending = session.invoke(InvokeRequest::new(
+            "agent.constraint.add",
+            json!({"record":constraint(&session,"units","use metres",json!({"unit":"metres"}))}),
+        ));
+        assert!(matches!(pending, Outcome::NeedsApproval { .. }));
+        let card = session.project_card(1);
+        assert!(card.over_budget);
+        assert!(card.text.contains("## Pending approvals (1)"));
+        assert!(card.text.contains("agent.constraint.add at revision 0"));
+        // A current fact cannot make an earlier revision's decision current.
+        session.set_crs("EPSG:4326").unwrap();
+        assert!(
+            session
+                .project_card(1)
+                .text
+                .contains("## Pending approvals (0)")
+        );
+    }
+
+    #[test]
+    fn foreign_document_at_equal_revision_cannot_inherit_pending_card_decisions() {
+        let mut session = Session::new("Original");
+        let request = InvokeRequest::new(
+            "agent.constraint.add",
+            json!({"record":constraint(&session,"units","use metres",json!({"unit":"metres"}))}),
+        );
+        let Outcome::NeedsApproval { approval_id, .. } = session.invoke(request) else {
+            panic!("constraint must require a real user approval");
+        };
+        assert!(
+            session
+                .project_card(1)
+                .text
+                .contains("## Pending approvals (1)")
+        );
+        let foreign = Session::new("Other UUID, same revision");
+        assert_eq!(session.revision(), foreign.revision());
+        session
+            .load_project_json(&foreign.project_json().unwrap())
+            .unwrap();
+        assert!(session.pending_approvals().is_empty());
+        assert!(session.grant_approval(&approval_id).is_err());
+        assert!(
+            session
+                .project_card(1)
+                .text
+                .contains("## Pending approvals (0)")
+        );
+        assert!(
+            !session
+                .project_card(1)
+                .text
+                .contains("agent.constraint.add")
+        );
+    }
+
+    #[test]
     fn context_reports_running_jobs() {
         let (mut s, _dir, _) = session(&["Rivers"]);
         let crate::JobTicket::New(handle) = s

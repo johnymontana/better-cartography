@@ -220,7 +220,7 @@ pub struct Omitted {
 }
 
 /// The compact project card: deterministic text within a character budget.
-/// Selection, locks, constraints, warnings and jobs are never shortened;
+/// Selection, locks, constraints, pending approvals, warnings and jobs are never shortened;
 /// layers, then recent changes, are, each recorded in `omitted`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ProjectCard {
@@ -539,6 +539,15 @@ fn layer_name(project: &Project, id: &str) -> Option<String> {
 }
 
 impl ContextState {
+    /// Keep confirmed facts and their history when the same document is
+    /// reverted. Selection and constraint scopes must be checked against the
+    /// replacement contents; their old revision remains visibly stale.
+    pub(crate) fn for_replacement(&self, project: &Project, revision: u64) -> Self {
+        let mut context = self.clone();
+        context.mark_removed(project, revision);
+        context
+    }
+
     /// Copies drained events into the ring and marks what they removed.
     pub(crate) fn observe<'a>(
         &mut self,
@@ -1035,6 +1044,22 @@ impl Session {
             ));
         }
         req.push(cons.join("\n"));
+        // Pending decisions are required context, never expendable transcript
+        // history. A stale revision cannot still be approved (#555 separately
+        // owns pruning the policy store itself).
+        let pending: Vec<_> = self
+            .pending_approvals()
+            .into_iter()
+            .filter(|approval| approval.revision == snap.revision)
+            .collect();
+        let mut approvals = vec![format!("## Pending approvals ({})", pending.len())];
+        approvals.extend(pending.iter().map(|approval| {
+            format!(
+                "- {} at revision {}: {}",
+                approval.operation_id, approval.revision, approval.summary
+            )
+        }));
+        req.push(approvals.join("\n"));
         let mut warn = vec![format!("## Warnings ({})", snap.warnings.len())];
         warn.extend(snap.warnings.iter().map(|w| format!("- {w}")));
         req.push(warn.join("\n"));

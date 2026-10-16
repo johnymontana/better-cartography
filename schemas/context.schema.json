@@ -898,7 +898,7 @@
       ]
     },
     "ProjectCard": {
-      "description": "The compact project card: deterministic text within a character budget.\nSelection, locks, constraints, warnings and jobs are never shortened;\nlayers, then recent changes, are, each recorded in `omitted`.",
+      "description": "The compact project card: deterministic text within a character budget.\nSelection, locks, constraints, pending approvals, warnings and jobs are never shortened;\nlayers, then recent changes, are, each recorded in `omitted`.",
       "type": "object",
       "properties": {
         "document_id": {

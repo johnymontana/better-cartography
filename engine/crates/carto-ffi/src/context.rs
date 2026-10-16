@@ -97,6 +97,146 @@ mod tests {
         serde_json::from_str(text).unwrap_or_else(|e| panic!("{text}: {e}"))
     }
 
+    /// Uses the same Engine.open_package replacement as native Revert. The
+    /// constraint fact survives; a layer that only existed after Save does not
+    /// remain a selected or enforceable target in the restored document.
+    #[test]
+    fn same_document_reopen_preserves_constraints_context_and_change_ring() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("square.geojson");
+        std::fs::write(
+            &path,
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
+            "geometry":{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1],[0,0]]]}}]}"#,
+        )
+        .unwrap();
+        let engine = Engine::new();
+        let source = path.to_string_lossy().into_owned();
+        let saved = engine
+            .import_vector(source.clone(), Some("Saved".into()))
+            .unwrap()
+            .id;
+        let package = dir.path().join("Map.bcarto").to_string_lossy().into_owned();
+        engine.save_package(package.clone()).unwrap();
+        let unsaved = engine
+            .import_vector(source, Some("Unsaved".into()))
+            .unwrap()
+            .id;
+        let document = engine.document_id();
+        let record = serde_json::from_value(json!({
+            "kind":"preserve_manual_labels", "text":"keep my placements", "active":true,
+            "scope":{"document_id":document,"layer_ids":[saved,unsaved]},
+            "provenance":{"source":"user_explicit","event_id":7},
+            "lifetime":{"kind":"until_revoked"}
+        }))
+        .unwrap();
+        let record = engine
+            .with(|session| session.add_constraint(record))
+            .unwrap();
+        engine
+            .set_host_context(
+                json!({
+                    "document_id":document, "revision":engine.revision(),
+                    "selected_layer_ids":[saved,unsaved], "selected_feature_ids":[[unsaved,0]],
+                    "selected_label_ids":[],
+                    "view_extent":{"min_x":0,"min_y":0,"max_x":1,"max_y":1},
+                    "canvas_size":[640,480]
+                })
+                .to_string(),
+            )
+            .unwrap();
+        engine.set_layer_opacity(saved.clone(), 0.5).unwrap();
+        let before: Value = serde_json::from_str(&engine.context_snapshot_json()).unwrap();
+        let old_revision = engine.revision();
+        // A failed load must keep even the unsaved context intact.
+        assert!(
+            engine
+                .open_package(dir.path().join("missing").to_string_lossy().into_owned())
+                .is_err()
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&engine.context_snapshot_json()).unwrap(),
+            before
+        );
+
+        engine.open_package(package.clone()).unwrap();
+        assert_eq!(engine.document_id(), document);
+        assert!(engine.revision() > old_revision);
+        let listed = outcome(
+            &engine
+                .invoke("agent.constraint.list".into(), "{}".into(), None, None)
+                .unwrap(),
+        );
+        assert_eq!(listed["result"][0]["id"], record.id);
+        assert_eq!(listed["result"][0]["scope"]["layer_ids"], json!([saved]));
+        assert_eq!(
+            listed["result"][0]["scope"]["stale_layer_ids"],
+            json!([unsaved])
+        );
+        assert_eq!(listed["result"][0]["provenance"]["event_id"], 7);
+        let restored: Value = serde_json::from_str(&engine.context_snapshot_json()).unwrap();
+        assert_eq!(restored["host"]["selected_layer_ids"], json!([saved]));
+        assert_eq!(restored["host"]["selected_feature_ids"], json!([]));
+        assert_eq!(restored["host_is_stale"], true);
+        let stale = restored["selection"]["stale"].as_array().unwrap();
+        assert_eq!(stale.len(), 2);
+        assert!(stale.iter().all(|reference| {
+            reference["layer_id"] == unsaved
+                && reference["last_name"] == "Unsaved"
+                && reference["removed_at_revision"] == engine.revision()
+        }));
+        let changes = restored["recent_changes"].as_array().unwrap();
+        assert!(changes.starts_with(before["recent_changes"].as_array().unwrap()));
+        assert_eq!(
+            changes.len(),
+            before["recent_changes"].as_array().unwrap().len() + 1
+        );
+
+        // Repeating Revert preserves a single record and its stale target.
+        engine.open_package(package).unwrap();
+        assert_eq!(engine.with(|s| Ok(s.constraints().len())).unwrap(), 1);
+        let again: Value = serde_json::from_str(&engine.context_snapshot_json()).unwrap();
+        assert_eq!(again["selection"]["stale"], restored["selection"]["stale"]);
+        let other = Engine::new();
+        let other_package = dir
+            .path()
+            .join("Other.bcarto")
+            .to_string_lossy()
+            .into_owned();
+        other.save_package(other_package.clone()).unwrap();
+        engine.open_package(other_package).unwrap();
+        assert!(engine.host_context_json().is_none());
+        assert_eq!(engine.with(|s| Ok(s.constraints().len())).unwrap(), 0);
+        let fresh: Value = serde_json::from_str(&engine.context_snapshot_json()).unwrap();
+        assert_eq!(fresh["recent_changes"], json!([]));
+    }
+
+    #[test]
+    fn json_replacement_preserves_same_document_constraints_and_clears_foreign_context() {
+        let engine = Engine::new();
+        let record = serde_json::from_value(json!({
+            "kind":"units", "text":"use metres", "value":{"unit":"metres"}, "active":true,
+            "scope":{"document_id":engine.document_id()},
+            "provenance":{"source":"user_explicit","event_id":7},
+            "lifetime":{"kind":"until_revoked"}
+        }))
+        .unwrap();
+        let record = engine
+            .with(|session| session.add_constraint(record))
+            .unwrap();
+        engine
+            .load_project_json(engine.project_json().unwrap())
+            .unwrap();
+        assert_eq!(
+            engine.with(|s| Ok(s.constraints().to_vec())).unwrap(),
+            vec![record]
+        );
+        engine
+            .load_project_json(Engine::new().project_json().unwrap())
+            .unwrap();
+        assert!(engine.with(|s| Ok(s.constraints().is_empty())).unwrap());
+    }
+
     #[test]
     fn eval_context_uses_actual_identity_and_refuses_stale_or_injected_records() {
         let engine = Engine::new();

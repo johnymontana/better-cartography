@@ -1728,6 +1728,11 @@ impl Session {
         let journal_root = self.job_journal_root.clone();
         replacement.set_change_origin(self.change_origin());
         replacement.continue_revision(self.document_id(), self.revision());
+        if replacement.document_id() == self.document_id() {
+            replacement.context = self
+                .context
+                .for_replacement(&replacement.project, replacement.revision());
+        }
         replacement
             .history
             .inherit_native_ordering(&self.history.native_history_control());
@@ -1908,7 +1913,7 @@ impl Session {
         }
         // All validation, authoring teardown and metadata copies precede the
         // bounded owner move. Close acknowledgement never waits for this work.
-        self.approvals.invalidate_trusted();
+        let approvals = self.approvals.for_document_replacement();
         self.close_terrain_authoring();
         let authoring = terrain::TerrainAuthoringState::default();
         let assets = TerrainAssetStore::default();
@@ -1929,6 +1934,11 @@ impl Session {
             );
         }
         history.inherit_native_ordering(&self.history.native_history_control());
+        let context = if project.document_id == self.document_id() {
+            self.context.for_replacement(&project, project.revision)
+        } else {
+            host_context::ContextState::default()
+        };
         let next_epoch = std::sync::Arc::new(agent_control::AgentEpoch::default());
         let publication = epoch.publication();
         if epoch.is_invalidated() {
@@ -1943,6 +1953,8 @@ impl Session {
             std::mem::replace(&mut self.terrain_authoring, authoring),
             std::mem::replace(&mut self.terrain_assets, assets),
             std::mem::replace(&mut self.agent_epoch, next_epoch),
+            std::mem::replace(&mut self.context, context),
+            std::mem::replace(&mut self.approvals, approvals),
         );
         epoch.mark_invalidated();
         drop(publication);
