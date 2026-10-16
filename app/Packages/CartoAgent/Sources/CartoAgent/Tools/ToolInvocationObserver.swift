@@ -13,4 +13,11 @@ public protocol ToolInvocationObserver: Sendable {
     /// Includes local normalization failures as well as actual engine answers.
     func resolved(operationID: String, argumentsJSON: String,
                   expectedRevision: UInt64?, key: String, outcome: Outcome)
+    /// The actual whole-value representation prepared by ManifestTool. Native
+    /// execution and transformed discovery-control text are separate contracts.
+    func preparedPresentation(_ representation: OutcomeRepresentation)
+}
+
+public extension ToolInvocationObserver {
+    func preparedPresentation(_ representation: OutcomeRepresentation) {}
 }

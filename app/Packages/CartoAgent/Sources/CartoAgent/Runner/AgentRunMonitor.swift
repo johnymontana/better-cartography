@@ -29,6 +29,8 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         let reason: String?
         let pending: AgentToolCompletion?
         let completions: [AgentToolCompletion]
+        let presentationObservedKeys: Set<OperationKey>
+        let resultDeliveries: [OperationKey: ResultDelivery]
         let inFlight: Set<String>
         let calls: Int
         let unresolvedValidation: Set<String>
@@ -37,6 +39,12 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         let jobs: [JobRecord]
         let pendingJobIDs: [String]
         let reconcilingJobIDs: Set<String>
+
+        var hasUnobservedResult: Bool {
+            resultDeliveries.contains { entry in
+                entry.value.status == .complete && !presentationObservedKeys.contains(entry.key)
+            }
+        }
     }
 
     private struct State {
@@ -47,6 +55,9 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         var reason: String?
         var pending: AgentToolCompletion?
         var completions: [AgentToolCompletion] = []
+        var presentationObservedKeys: Set<OperationKey> = []
+        var presentations: [OperationKey: OutcomeRepresentation] = [:]
+        var continuationPrompts: [OperationKey: String] = [:]
         var inFlight = Set<String>()
         var modelCalls = Set<String>()
         var discoveryAttempts = 0
@@ -93,7 +104,8 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
     var snapshot: Snapshot {
         state.withLock { value in
             Snapshot(stopped: value.stopped, stage: value.stage, haltKind: value.haltKind, reason: value.reason, pending: value.pending,
-                     completions: value.completions, inFlight: value.inFlight,
+                     completions: value.completions, presentationObservedKeys: value.presentationObservedKeys,
+                     resultDeliveries: value.presentations.mapValues(\.delivery), inFlight: value.inFlight,
                      calls: value.modelCalls.count, unresolvedValidation: value.unresolvedValidation, unresolvedFailures: value.unresolvedFailures,
                      activeSeconds: value.activeSeconds + Self.elapsed(value.computingSince),
                      jobs: value.latestJobs.values.map(\.job).sorted { $0.id < $1.id },
@@ -242,7 +254,15 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         }.joined(separator: "\n")
         guard let line = text.split(separator: "\n").first(where: { $0.hasPrefix("operation_key: ") }),
               let key = OperationKey(string: String(line.dropFirst("operation_key: ".count))), key.runID == runID else { return }
-        let payload = JSONValue.object(["model_call_id": .string(call.id), "operation_key": .string(key.description)])
+        let delivery = state.withLock { value -> ResultDelivery? in
+            guard let expected = value.presentations[key] else { return nil }
+            guard text == expected.text else { return nil }
+            value.presentationObservedKeys.insert(key)
+            return expected.delivery
+        }
+        var fields: [String: JSONValue] = ["model_call_id": .string(call.id), "operation_key": .string(key.description)]
+        if let delivery { fields["result_delivery"] = delivery.metadata }
+        let payload = JSONValue.object(fields)
         emit(.correlated(callID: call.id, key: key))
         do {
             try store.record(ConversationEvent(conversationID: conversationID, runID: runID, kind: .toolResult,
@@ -251,6 +271,45 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
     }
 
     func capabilitiesJSON() -> String { metadata.withLock { $0?.json ?? "" } }
+
+    func preparedPresentation(_ representation: OutcomeRepresentation) {
+        guard let raw = representation.operationKey, let key = OperationKey(string: raw), key.runID == runID else { return }
+        state.withLock { value in
+            guard value.completions.contains(where: { $0.key == key && $0.operationID == representation.operationID
+                && $0.outcome == representation.outcome }) else { return }
+            if value.presentations[key]?.text != representation.text {
+                value.presentationObservedKeys.remove(key)
+                value.continuationPrompts.removeValue(forKey: key)
+            }
+            value.presentations[key] = representation
+        }
+    }
+
+    /// An approved/native replay is returned in the next explicit prompt rather
+    /// than replaying a model tool. Verify that prompt in the actual SDK transcript.
+    func prepareContinuation(_ pending: AgentToolCompletion, outcome: Outcome) -> String {
+        let representation = OutcomeRepresentation(operationID: pending.operationID,
+            toolName: CapabilityManifest.toolName(for: pending.operationID), outcome: outcome,
+            operationKey: pending.key.description)
+        preparedPresentation(representation)
+        let prompt = "Verified native host result; preserve its operation key and continue without replaying the effect.\n" + representation.text
+        state.withLock { $0.continuationPrompts[pending.key] = prompt }
+        return prompt
+    }
+
+    func observeContinuationPrompts(in transcript: Transcript) {
+        for case .prompt(let prompt) in transcript {
+            let text = prompt.segments.compactMap { segment -> String? in
+                if case .text(let value) = segment { return value.content }
+                return nil
+            }.joined(separator: "\n")
+            state.withLock { value in
+                for (key, expected) in value.continuationPrompts where text == expected {
+                    value.presentationObservedKeys.insert(key)
+                }
+            }
+        }
+    }
     func describeCapability(id: String) throws -> String { try host.describeCapability(id: id) }
     func currentRevision() -> UInt64 { host.currentRevision() }
 

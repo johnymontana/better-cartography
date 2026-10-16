@@ -91,6 +91,8 @@ public struct ManifestTool: Tool, Sendable {
         turn.observe(outcome)
         observer?.resolved(operationID: row.id, argumentsJSON: normalizedJSON,
                            expectedRevision: expectedRevision, key: key, outcome: outcome)
-        return OutcomeRepresentation(operationID: row.id, toolName: name, outcome: outcome, operationKey: key)
+        let representation = OutcomeRepresentation(operationID: row.id, toolName: name, outcome: outcome, operationKey: key)
+        observer?.preparedPresentation(representation)
+        return representation
     }
 }
