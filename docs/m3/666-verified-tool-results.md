@@ -331,3 +331,39 @@ Only source review and `git diff --check` were performed. Syntax execution,
 builds, tests and all eight default v2 controls remain unexecuted here. No model,
 GUI, integration checkout, push or GitHub operation occurred. Runtime, delivery,
 corpus, native/human and actual 16 GB qualification remain separate and pending.
+
+## Shared completion gate exercised — scoring attempt02
+
+Root executed the six unscoped compatibility controls using the exact
+[shared harness change](https://github.com/johnymontana/better-cartography/commit/22130743d66ceb90a2aba336782940f59097d4be),
+script SHA-256 `36832c8176d9e78a8d3e9c6bc5bc67091043fd89af392a2ab605fab4264c6238`.
+The [bounded archive](666-single-prompt-scoring-attempt02.json) retains the original
+receipt/preflight/log hashes and each case's terminal flags, actual record keys
+and raw-artifact hashes. The receipt is SHA-256
+`a733932691498c8d66341bd720dfe2551cffdc41cdc587e28e4afdc29cd9ac37`;
+private originals remain under `/private/tmp/m31-666-scoring-attempt02`.
+
+All **6/6 expected controls** passed in 8.4667 s: one actual-read positive and five
+intended scorer rejections (missing read, wrong operation, wrong arguments,
+wrong expected value and denied read). The first five runners completed; the
+denied-read runner refused. Every case supplied actual `runner-done.json` after
+EOF/successful child exit, with its intended outcome and false in-flight/unknown
+flags checked by the new shared gate. The answer-only negative retained zero
+actual read records. This is scorer mechanism evidence, not six successful model
+tasks or actual-model inference.
+
+The frozen CLI remains `aa3c0648…`, originally compiled at `0f128ce3` and tested
+on merge `99a6e318`/tree `e9d090a2`; the #666 engine tree is unchanged at
+`244ae13a847bb80466ea51a00e974f67fcbfb6fb`. No new CLI build at 22130743 is claimed.
+The separate production runner was built at
+`adcedd464f2d016b34dd66e7fa6bb08c20750e61`, SHA-256
+`7f9beda371bc7c19400f1d2d22744ea13685d0737b2b28d6e3351f48d85fecbe`.
+All actual tool archives are legacy v1 and remain unmodified. Postflight records
+confirm the runner and harness were unchanged during this run.
+
+The default eight v2/turn-attribution controls have **never been run** in this
+workstream. The temporary merged v2 producer/evaluator QA recipe above, normal
+current-main full CI, #730 delivery/answer qualification and all actual-model,
+corpus, native/human and actual 16 GB gates remain pending. This archival follow-up
+only read, hashed and projected existing evidence and checked its diff; it ran
+no new harness, model, build, test, GUI, push or GitHub operation.

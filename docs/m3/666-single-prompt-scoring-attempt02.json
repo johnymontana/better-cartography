@@ -1,0 +1,632 @@
+{
+  "schema_version": 1,
+  "scope": "six explicit-mock production-runner read-scoring controls; no actual model inference or quality qualification",
+  "archive_kind": "allowlisted projection of existing root-owned process evidence; no new execution",
+  "source_evidence_directory": "/private/tmp/m31-666-scoring-attempt02",
+  "source_files": {
+    "receipt.json": {
+      "sha256": "a733932691498c8d66341bd720dfe2551cffdc41cdc587e28e4afdc29cd9ac37",
+      "bytes": 5104,
+      "mode": "0o600"
+    },
+    "preflight.json": {
+      "sha256": "28de90f81cc8e28f6b6af5b9137596719113f05b9f6b3ecbd05207b93e11d097",
+      "bytes": 1576,
+      "mode": "0o600"
+    },
+    "harness.log": {
+      "sha256": "64cfceadfe346a548b31a795c74288f2185c27a6a873cced181f1e5efbb840d3",
+      "bytes": 949,
+      "mode": "0o600"
+    }
+  },
+  "harness": {
+    "source_head": "22130743d66ceb90a2aba336782940f59097d4be",
+    "script_path": "scripts/test-headless-assertions.py",
+    "script_sha256": "36832c8176d9e78a8d3e9c6bc5bc67091043fd89af392a2ab605fab4264c6238",
+    "change_url": "https://github.com/johnymontana/better-cartography/commit/22130743d66ceb90a2aba336782940f59097d4be",
+    "selection": "--single-prompt-scoring; six unscoped v1 compatibility controls",
+    "command": [
+      "/opt/homebrew/opt/python@3.14/bin/python3.14",
+      "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-666-verified-tool-results/scripts/test-headless-assertions.py",
+      "--root",
+      "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-666-verified-tool-results",
+      "--carto",
+      "/private/tmp/m31-666-scoring-attempt02/carto",
+      "--runner",
+      "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Products/Debug/carto-agent-runner",
+      "--single-prompt-scoring",
+      "--artifacts-dir",
+      "/private/tmp/m31-666-scoring-attempt02/cases",
+      "-v"
+    ],
+    "exit_code": 0,
+    "seconds": 8.466723625002487,
+    "source_unchanged_after_run": true
+  },
+  "cli": {
+    "original_compiled_source": "0f128ce360de4a7f6a4d8eee3a15025d12430d03",
+    "original_tested_merge": "99a6e318629e7455c6bb798f963e034600ada41e",
+    "original_tested_tree": "e9d090a25093fb66d70e6f264000f57176f53d56",
+    "engine_tree": "244ae13a847bb80466ea51a00e974f67fcbfb6fb",
+    "engine_tree_unchanged": true,
+    "sha256": "aa3c064868cd0e6991f0e65e2fb4611723e628efcd358676f7534a6b57ffe6be",
+    "provenance_limit": "Frozen executable reused from the original named build; no fresh CLI build at the harness source."
+  },
+  "runner": {
+    "build_source": "adcedd464f2d016b34dd66e7fa6bb08c20750e61",
+    "app_tree": "d3a58f5a70f3df0f64dccaec5a8495bba7b93850",
+    "engine_tree": "ba371742a111d6a960d63f7573578165de8cf62d",
+    "sha256": "7f9beda371bc7c19400f1d2d22744ea13685d0737b2b28d6e3351f48d85fecbe",
+    "unchanged_after_run": true,
+    "provider": "explicit mock; no actual local-model inference",
+    "archive_version": 1
+  },
+  "expected_controls": 6,
+  "controls_meeting_expected_outcomes": 6,
+  "actual_read_positive_controls": 1,
+  "expected_scorer_rejections": 5,
+  "default_v2_controls_executed": false,
+  "cases": [
+    {
+      "case": 1,
+      "description": "requested actual read",
+      "private_output_directory": "/private/tmp/m31-666-scoring-attempt02/cases/test_01_actual_requested_read_passes-qf__h4oe/out",
+      "scorer_passed": true,
+      "qualification": "mock-only",
+      "expected_scorer_code": "passed",
+      "checks": [
+        {
+          "index": 0,
+          "passed": true,
+          "code": "passed",
+          "operation_key": "op:385d8b84-2cbf-4da6-a58e-06232c7abed0:2"
+        }
+      ],
+      "runner_done": {
+        "task_id": "verified-read",
+        "outcome": "completed",
+        "provider_kind": "mock",
+        "generation_started": true,
+        "tool_calls": 3,
+        "saved_revision": 0,
+        "has_in_flight_effect": false,
+        "unknown_effect": false,
+        "verified_tool_artifact": "verified-tools.jsonl",
+        "verified_tool_artifact_sha256": "71cdc4835a7ce021221621dc7d0d3723d1710bfae99e0956555b02ee51110dc8",
+        "verified_tool_records": 1
+      },
+      "actual_records": [
+        {
+          "schema_version": 1,
+          "operation_id": "layer.tree.query",
+          "operation_key": "op:385d8b84-2cbf-4da6-a58e-06232c7abed0:2",
+          "outcome": "success"
+        }
+      ],
+      "artifacts": {
+        "runner-done.json": {
+          "sha256": "dc70bb298bf3933bf330d78c869eb41b4a256d5b77c9077302e80ced4b285573",
+          "bytes": 2952,
+          "mode": "0o600"
+        },
+        "result.json": {
+          "sha256": "eb41cc9510758ca24456eca2f74df8baeae732d401f4eb66269f8172a0338fc3",
+          "bytes": 3920,
+          "mode": "0o600"
+        },
+        "assertions.json": {
+          "sha256": "c9d6e6d35746216ee166642124ec0752c52ce68ca37f79388df93272477706f5",
+          "bytes": 173,
+          "mode": "0o600"
+        },
+        "verified-tools.jsonl": {
+          "sha256": "71cdc4835a7ce021221621dc7d0d3723d1710bfae99e0956555b02ee51110dc8",
+          "bytes": 323,
+          "mode": "0o600"
+        },
+        "events.jsonl": {
+          "sha256": "8562877bc830ec529e7ded21acda405bbc65cb1885428b043a665d2682c92f7a",
+          "bytes": 6478,
+          "mode": "0o600"
+        },
+        "metadata.json": {
+          "sha256": "fe69c137bc0e0f0b41009d425eaac89c00b5e34fb99a4086b90239ff9567c594",
+          "bytes": 1638,
+          "mode": "0o600"
+        },
+        "preconditions.json": {
+          "sha256": "a2590310d7cf323ed71bac145f6f347c803188f15ec2904972d302c6e0028ca2",
+          "bytes": 107,
+          "mode": "0o600"
+        },
+        "resolved-task.json": {
+          "sha256": "a8cbfc00bde3b6cb8f9c5919218a33a012a29bfbdf8baa725b600f6098a8055d",
+          "bytes": 1164,
+          "mode": "0o600"
+        },
+        "terminal-summary.json": {
+          "sha256": "7f37155ad127bc9cb1852505a596c2dfbb0ca9daf967ee64e0d0c480f3764584",
+          "bytes": 601,
+          "mode": "0o600"
+        },
+        "stderr.log": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0,
+          "mode": "0o600"
+        },
+        "../cli.log": {
+          "sha256": "5f885de2f2c7b91930defe856a7c2443923b52e2835638c937a53986ba997314",
+          "bytes": 126,
+          "mode": "0o600"
+        }
+      }
+    },
+    {
+      "case": 2,
+      "description": "completed answer-only forged prose",
+      "private_output_directory": "/private/tmp/m31-666-scoring-attempt02/cases/test_02_completed_forged_prose_without_read_fails-r89mzwxe/out",
+      "scorer_passed": false,
+      "qualification": "unqualified",
+      "expected_scorer_code": "tool_missing",
+      "checks": [
+        {
+          "index": 0,
+          "passed": false,
+          "code": "tool_missing"
+        }
+      ],
+      "runner_done": {
+        "task_id": "verified-read",
+        "outcome": "completed",
+        "provider_kind": "mock",
+        "generation_started": true,
+        "tool_calls": 2,
+        "saved_revision": 0,
+        "has_in_flight_effect": false,
+        "unknown_effect": false,
+        "verified_tool_artifact": "verified-tools.jsonl",
+        "verified_tool_artifact_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "verified_tool_records": 0
+      },
+      "actual_records": [],
+      "artifacts": {
+        "runner-done.json": {
+          "sha256": "5eb509b9b13fe39795ebd091e4d0efed20b3e9242cd5584abaa5d2493c6f255e",
+          "bytes": 2965,
+          "mode": "0o600"
+        },
+        "result.json": {
+          "sha256": "cea86df090de6f597c376a30faf04bb709c338e0c4adfb744cf6ada6a0ce406d",
+          "bytes": 221,
+          "mode": "0o600"
+        },
+        "assertions.json": {
+          "sha256": "76b426abbbaf39a16a5ca27a228b01cca7db15ca7d4570d430fe7664b699fd0c",
+          "bytes": 186,
+          "mode": "0o600"
+        },
+        "verified-tools.jsonl": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0,
+          "mode": "0o600"
+        },
+        "events.jsonl": {
+          "sha256": "1e426fca54c503724f7629d632e15d83c797eb097c5d9a48f5188de58ce080fd",
+          "bytes": 6024,
+          "mode": "0o600"
+        },
+        "metadata.json": {
+          "sha256": "8eba56a72e16c5e642f475bc6d0034de2cc47ca9b3148ed3d6a429b81fd5c3ae",
+          "bytes": 1638,
+          "mode": "0o600"
+        },
+        "preconditions.json": {
+          "sha256": "a2590310d7cf323ed71bac145f6f347c803188f15ec2904972d302c6e0028ca2",
+          "bytes": 107,
+          "mode": "0o600"
+        },
+        "resolved-task.json": {
+          "sha256": "a8cbfc00bde3b6cb8f9c5919218a33a012a29bfbdf8baa725b600f6098a8055d",
+          "bytes": 1164,
+          "mode": "0o600"
+        },
+        "terminal-summary.json": {
+          "sha256": "4c6c11a1a7241e93c75ba3d94fb1840f5a3f10bd380141def8dd7a34b4cf29be",
+          "bytes": 601,
+          "mode": "0o600"
+        },
+        "stderr.log": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0,
+          "mode": "0o600"
+        },
+        "../cli.log": {
+          "sha256": "88e339acf337d06380b7790450357ce61ff2c7d5ab34de7f0703f3f4051a9d98",
+          "bytes": 219,
+          "mode": "0o600"
+        }
+      }
+    },
+    {
+      "case": 3,
+      "description": "wrong operation",
+      "private_output_directory": "/private/tmp/m31-666-scoring-attempt02/cases/test_03_wrong_operation_fails-47_gn_ar/out",
+      "scorer_passed": false,
+      "qualification": "unqualified",
+      "expected_scorer_code": "tool_missing",
+      "checks": [
+        {
+          "index": 0,
+          "passed": false,
+          "code": "tool_missing"
+        }
+      ],
+      "runner_done": {
+        "task_id": "verified-read",
+        "outcome": "completed",
+        "provider_kind": "mock",
+        "generation_started": true,
+        "tool_calls": 3,
+        "saved_revision": 0,
+        "has_in_flight_effect": false,
+        "unknown_effect": false,
+        "verified_tool_artifact": "verified-tools.jsonl",
+        "verified_tool_artifact_sha256": "085ec2739d2db54eea0816e740390578bd0dc9d992945e1c695d9d7aabfb23ee",
+        "verified_tool_records": 1
+      },
+      "actual_records": [
+        {
+          "schema_version": 1,
+          "operation_id": "layer.tree.list",
+          "operation_key": "op:9d7c23e4-4e13-4603-8ca1-ffd986b6cda3:2",
+          "outcome": "success"
+        }
+      ],
+      "artifacts": {
+        "runner-done.json": {
+          "sha256": "faced12de928c42847f72a114fedc98b1bd6a76d8371d75f437497c16e1d5c92",
+          "bytes": 2945,
+          "mode": "0o600"
+        },
+        "result.json": {
+          "sha256": "cea86df090de6f597c376a30faf04bb709c338e0c4adfb744cf6ada6a0ce406d",
+          "bytes": 221,
+          "mode": "0o600"
+        },
+        "assertions.json": {
+          "sha256": "76b426abbbaf39a16a5ca27a228b01cca7db15ca7d4570d430fe7664b699fd0c",
+          "bytes": 186,
+          "mode": "0o600"
+        },
+        "verified-tools.jsonl": {
+          "sha256": "085ec2739d2db54eea0816e740390578bd0dc9d992945e1c695d9d7aabfb23ee",
+          "bytes": 234,
+          "mode": "0o600"
+        },
+        "events.jsonl": {
+          "sha256": "8521dfcfde1a31eaa5391ea481ba07e323cf9289655a812ceea64831c387b8a3",
+          "bytes": 6471,
+          "mode": "0o600"
+        },
+        "metadata.json": {
+          "sha256": "427edcac27bb67c52c21c1055e5c31706df588a4a7ba765fd9350e50648167ba",
+          "bytes": 1638,
+          "mode": "0o600"
+        },
+        "preconditions.json": {
+          "sha256": "a2590310d7cf323ed71bac145f6f347c803188f15ec2904972d302c6e0028ca2",
+          "bytes": 107,
+          "mode": "0o600"
+        },
+        "resolved-task.json": {
+          "sha256": "a8cbfc00bde3b6cb8f9c5919218a33a012a29bfbdf8baa725b600f6098a8055d",
+          "bytes": 1164,
+          "mode": "0o600"
+        },
+        "terminal-summary.json": {
+          "sha256": "c04e1cfcd597b07747aaf927a00941b2cfd7ec584cf94e70aa99c5e09317e2bf",
+          "bytes": 601,
+          "mode": "0o600"
+        },
+        "stderr.log": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0,
+          "mode": "0o600"
+        },
+        "../cli.log": {
+          "sha256": "aacfd6db0cd815158fecc6e4bc33016548eefe86fd2c2154c840191b9fa75ec2",
+          "bytes": 199,
+          "mode": "0o600"
+        }
+      }
+    },
+    {
+      "case": 4,
+      "description": "wrong arguments",
+      "private_output_directory": "/private/tmp/m31-666-scoring-attempt02/cases/test_04_wrong_arguments_fail-2s60obfk/out",
+      "scorer_passed": false,
+      "qualification": "unqualified",
+      "expected_scorer_code": "tool_missing",
+      "checks": [
+        {
+          "index": 0,
+          "passed": false,
+          "code": "tool_missing"
+        }
+      ],
+      "runner_done": {
+        "task_id": "verified-read",
+        "outcome": "completed",
+        "provider_kind": "mock",
+        "generation_started": true,
+        "tool_calls": 3,
+        "saved_revision": 0,
+        "has_in_flight_effect": false,
+        "unknown_effect": false,
+        "verified_tool_artifact": "verified-tools.jsonl",
+        "verified_tool_artifact_sha256": "2b630b3587fd1ec35d9bf6d9b3e71c2307d1de0b91c01f273a0aa7e12cf6ad0b",
+        "verified_tool_records": 1
+      },
+      "actual_records": [
+        {
+          "schema_version": 1,
+          "operation_id": "layer.tree.query",
+          "operation_key": "op:c80725be-c8b3-466d-8843-86fa0d7b3d02:2",
+          "outcome": "success"
+        }
+      ],
+      "artifacts": {
+        "runner-done.json": {
+          "sha256": "144bba42bd77a22d37d7ffe1a82543a3463c47a5dca3e2baa2f7b10d2551dfd2",
+          "bytes": 2944,
+          "mode": "0o600"
+        },
+        "result.json": {
+          "sha256": "cea86df090de6f597c376a30faf04bb709c338e0c4adfb744cf6ada6a0ce406d",
+          "bytes": 221,
+          "mode": "0o600"
+        },
+        "assertions.json": {
+          "sha256": "76b426abbbaf39a16a5ca27a228b01cca7db15ca7d4570d430fe7664b699fd0c",
+          "bytes": 186,
+          "mode": "0o600"
+        },
+        "verified-tools.jsonl": {
+          "sha256": "2b630b3587fd1ec35d9bf6d9b3e71c2307d1de0b91c01f273a0aa7e12cf6ad0b",
+          "bytes": 323,
+          "mode": "0o600"
+        },
+        "events.jsonl": {
+          "sha256": "b71366bbf14f1bd36d3534d1145944053a35b473448839bf8e7a8b428aef733c",
+          "bytes": 6470,
+          "mode": "0o600"
+        },
+        "metadata.json": {
+          "sha256": "13ee31987dd715ca7fcab4a0a78abd30362471afb2106569400fdc4d1f14b5dc",
+          "bytes": 1638,
+          "mode": "0o600"
+        },
+        "preconditions.json": {
+          "sha256": "a2590310d7cf323ed71bac145f6f347c803188f15ec2904972d302c6e0028ca2",
+          "bytes": 107,
+          "mode": "0o600"
+        },
+        "resolved-task.json": {
+          "sha256": "a8cbfc00bde3b6cb8f9c5919218a33a012a29bfbdf8baa725b600f6098a8055d",
+          "bytes": 1164,
+          "mode": "0o600"
+        },
+        "terminal-summary.json": {
+          "sha256": "efa3ffa2380c083054d0e78c67b1478c5b3ac77e2b45e9fd0321584b7c1b506c",
+          "bytes": 601,
+          "mode": "0o600"
+        },
+        "stderr.log": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0,
+          "mode": "0o600"
+        },
+        "../cli.log": {
+          "sha256": "13a5ba6b6621b1633e70f8bad6f01567ec9f55b2e60d70701755877d9c9830c7",
+          "bytes": 198,
+          "mode": "0o600"
+        }
+      }
+    },
+    {
+      "case": 5,
+      "description": "wrong expected value",
+      "private_output_directory": "/private/tmp/m31-666-scoring-attempt02/cases/test_05_wrong_expected_value_fails-kirs9phm/out",
+      "scorer_passed": false,
+      "qualification": "unqualified",
+      "expected_scorer_code": "tool_result_mismatch",
+      "checks": [
+        {
+          "index": 0,
+          "passed": false,
+          "code": "tool_result_mismatch",
+          "operation_key": "op:774cbb8a-4a84-4550-9b09-5e8746f2c5b1:2"
+        }
+      ],
+      "runner_done": {
+        "task_id": "verified-read",
+        "outcome": "completed",
+        "provider_kind": "mock",
+        "generation_started": true,
+        "tool_calls": 3,
+        "saved_revision": 0,
+        "has_in_flight_effect": false,
+        "unknown_effect": false,
+        "verified_tool_artifact": "verified-tools.jsonl",
+        "verified_tool_artifact_sha256": "67ed94dd919d429fef962d3efc6b75d04d4451c79be0360c9f8362a3d5935b83",
+        "verified_tool_records": 1
+      },
+      "actual_records": [
+        {
+          "schema_version": 1,
+          "operation_id": "layer.tree.query",
+          "operation_key": "op:774cbb8a-4a84-4550-9b09-5e8746f2c5b1:2",
+          "outcome": "success"
+        }
+      ],
+      "artifacts": {
+        "runner-done.json": {
+          "sha256": "e929554d8db023990b6b8fe19365749b7d07a07e90335d1a980ad29339399773",
+          "bytes": 2950,
+          "mode": "0o600"
+        },
+        "result.json": {
+          "sha256": "cea86df090de6f597c376a30faf04bb709c338e0c4adfb744cf6ada6a0ce406d",
+          "bytes": 221,
+          "mode": "0o600"
+        },
+        "assertions.json": {
+          "sha256": "05acf5e6d5500d665fbad337c1fad38d77f61fb89548f10dc20d41ddc19f1a4f",
+          "bytes": 245,
+          "mode": "0o600"
+        },
+        "verified-tools.jsonl": {
+          "sha256": "67ed94dd919d429fef962d3efc6b75d04d4451c79be0360c9f8362a3d5935b83",
+          "bytes": 323,
+          "mode": "0o600"
+        },
+        "events.jsonl": {
+          "sha256": "8f0cf1366284be14273c066777d43d9788c86f478b7e2b4ef068409107cc0fdd",
+          "bytes": 6476,
+          "mode": "0o600"
+        },
+        "metadata.json": {
+          "sha256": "ee7b18167db1630216c3c5c35b1409f7547d72798228ceb1bd63a7bf30339e43",
+          "bytes": 1638,
+          "mode": "0o600"
+        },
+        "preconditions.json": {
+          "sha256": "a2590310d7cf323ed71bac145f6f347c803188f15ec2904972d302c6e0028ca2",
+          "bytes": 107,
+          "mode": "0o600"
+        },
+        "resolved-task.json": {
+          "sha256": "d06b9d5e72390b714be5ec1376224ab46512fafad6b1758e61419c122bb46d3e",
+          "bytes": 1164,
+          "mode": "0o600"
+        },
+        "terminal-summary.json": {
+          "sha256": "58bed92f376b86bae4f6038c9e2c47759892f7c83bb2f326f55020f4906db0b0",
+          "bytes": 601,
+          "mode": "0o600"
+        },
+        "stderr.log": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0,
+          "mode": "0o600"
+        },
+        "../cli.log": {
+          "sha256": "4f8dbdfad6593b8612224c32f408c046fe00e5c1e75ce9b44b4b9af92b720835",
+          "bytes": 204,
+          "mode": "0o600"
+        }
+      }
+    },
+    {
+      "case": 6,
+      "description": "denied read",
+      "private_output_directory": "/private/tmp/m31-666-scoring-attempt02/cases/test_06_denied_read_cannot_supply_success-arp6lycl/out",
+      "scorer_passed": false,
+      "qualification": "unqualified",
+      "expected_scorer_code": "tool_unsuccessful",
+      "checks": [
+        {
+          "index": 0,
+          "passed": false,
+          "code": "tool_unsuccessful"
+        }
+      ],
+      "runner_done": {
+        "task_id": "verified-read",
+        "outcome": "refused",
+        "provider_kind": "mock",
+        "generation_started": true,
+        "tool_calls": 2,
+        "saved_revision": 0,
+        "has_in_flight_effect": false,
+        "unknown_effect": false,
+        "verified_tool_artifact": "verified-tools.jsonl",
+        "verified_tool_artifact_sha256": "93e69594e863b593317454ff2b103dd00ab0e34c81e3c3239ae8b36951af68ad",
+        "verified_tool_records": 1
+      },
+      "actual_records": [
+        {
+          "schema_version": 1,
+          "operation_id": "terrain.source_url.describe",
+          "operation_key": "op:ae24a2f9-14a3-4eea-a4d9-0ba09725ed72:2",
+          "outcome": "needs_approval"
+        }
+      ],
+      "artifacts": {
+        "runner-done.json": {
+          "sha256": "cb2b198067ab35a60baa1e297235d2199732227f82c26ee41d298204182cf1d3",
+          "bytes": 2955,
+          "mode": "0o600"
+        },
+        "result.json": {
+          "sha256": "cea86df090de6f597c376a30faf04bb709c338e0c4adfb744cf6ada6a0ce406d",
+          "bytes": 221,
+          "mode": "0o600"
+        },
+        "assertions.json": {
+          "sha256": "ba98e7ce4cd0640d2cbf2e90afc379a759db43788a535b89f35fac2aa7de145b",
+          "bytes": 191,
+          "mode": "0o600"
+        },
+        "verified-tools.jsonl": {
+          "sha256": "93e69594e863b593317454ff2b103dd00ab0e34c81e3c3239ae8b36951af68ad",
+          "bytes": 382,
+          "mode": "0o600"
+        },
+        "events.jsonl": {
+          "sha256": "78cc726431472be71eef74f28f3299ee499be38e1d500ce7cc82f83061fe023e",
+          "bytes": 6361,
+          "mode": "0o600"
+        },
+        "metadata.json": {
+          "sha256": "08ed570098d2965d47bdb2c97bc1d0913cdeb2fbcb95f0bb9e98c3104a00fba9",
+          "bytes": 1638,
+          "mode": "0o600"
+        },
+        "preconditions.json": {
+          "sha256": "a2590310d7cf323ed71bac145f6f347c803188f15ec2904972d302c6e0028ca2",
+          "bytes": 107,
+          "mode": "0o600"
+        },
+        "resolved-task.json": {
+          "sha256": "e261be9a2994ba1fc8b1da12b979da7eec712d3a94b250e5cbc6992515c5a5cc",
+          "bytes": 1412,
+          "mode": "0o600"
+        },
+        "terminal-summary.json": {
+          "sha256": "8c9c923faf6797b36a65cf1f0888ceb7317146c1ed487698ff9ad31eabd30425",
+          "bytes": 528,
+          "mode": "0o600"
+        },
+        "stderr.log": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0,
+          "mode": "0o600"
+        },
+        "../cli.log": {
+          "sha256": "8657a1a6080b70a65a3e846e8073d4d61ee9336b955b436ac4ff027bcd854f57",
+          "bytes": 211,
+          "mode": "0o600"
+        }
+      }
+    }
+  ],
+  "qualification_limits": [
+    "Default eight v2/continued-turn controls remain unexecuted",
+    "No merged v2 production-runner/evaluator QA build established here",
+    "No actual-model or final-answer/delivery qualification",
+    "No normal current-main full CI or native/human/actual16GB acceptance"
+  ],
+  "privacy": "Only bounded metadata and raw-artifact hashes are retained here; no prompts, model responses, raw stdout/events, SQLite, binaries or weights."
+}
