@@ -1,3 +1,5 @@
+> **Superseded visually (2026-10-16)** by [native concept v0.2](../native-v0.2/README.md). Kept for history; the specification's requirement IDs remain in force.
+
 # Geoprocessing review v0.1
 
 Draft package for #702. Read [the specification](../../docs/design/reviews/702-geoprocessing-review.md). Download/open `prototype.html` locally. No server or runtime dependencies. Every result is an in-memory fixture; no geometry engine, model, network or file operation runs.

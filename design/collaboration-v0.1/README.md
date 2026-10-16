@@ -1,3 +1,5 @@
+> **Superseded visually (2026-10-16)** by [native concept v0.2](../native-v0.2/README.md). Kept for history; the specification's requirement IDs remain in force.
+
 # Collaboration review v0.1
 
 Draft package for #700. Read [the workflow specification](../../docs/design/reviews/700-collaboration-review.md). Open `prototype.html` locally; no server or runtime dependencies are needed. Everything is a scripted in-memory fixture. No inference, network, credentials or real document writes occur.

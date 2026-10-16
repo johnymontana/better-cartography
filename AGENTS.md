@@ -61,7 +61,7 @@ apply; a scope move or this documentation handoff does not authorize code or rel
 
 ## Product design and UX references
 
-For user-facing work, start with [the consolidated design baseline](docs/design/baseline.md)
+For user-facing work, start with [native concept v0.2](design/native-v0.2/README.md) (the adopted design basis and its annotated boards), [the native adoption plan](docs/design/reviews/698-native-adoption-plan.md) and [the consolidated design baseline](docs/design/baseline.md)
 and [design index](docs/design/README.md). The [package registry](docs/design/package-registry.json)
 pins the reviewed specifications, prototypes and requirement IDs. For M3.1, prioritize
 the shell and collaboration/recovery packages and the

@@ -1,3 +1,5 @@
+> **Superseded visually (2026-10-16)** by [native concept v0.2](../native-v0.2/README.md). Kept for history; the specification's requirement IDs remain in force.
+
 # Catalog review v0.1
 
 Draft #701 package. [Read the workflow specification](../../docs/design/reviews/701-catalog-review.md). Download/open `prototype.html` locally; no server or runtime dependencies are needed. All provider names, metadata, estimates and outcomes are fictional; no network, inference, credentials or filesystem access occurs. Reload resets the fixture.

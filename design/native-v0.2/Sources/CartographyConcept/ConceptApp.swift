@@ -1,0 +1,87 @@
+import AppKit
+import SwiftUI
+
+@main
+struct ConceptApp: App {
+    @State private var model = ConceptModel()
+
+    init() {
+        NSApplication.shared.setActivationPolicy(.regular)
+        if ProcessInfo.processInfo.arguments.contains("--dark") {
+            NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+        }
+        DispatchQueue.main.async { NSApplication.shared.activate() }
+    }
+
+    var body: some Scene {
+        WindowGroup("Larkspur Range") {
+            ContentView(model: model)
+        }
+        .windowToolbarStyle(.unified)
+        .defaultSize(width: 1440, height: 900)
+        .commands {
+            CommandGroup(replacing: .undoRedo) {
+                Button(model.undoTitle) { model.undo() }
+                    .keyboardShortcut("z", modifiers: .command)
+                    .disabled(!model.canUndo)
+                Button(model.redoTitle) { model.redo() }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .disabled(!model.canRedo)
+            }
+            CommandMenu("Assistant") {
+                Button("Ask Assistant…") { model.focusComposer() }
+                    .keyboardShortcut("k", modifiers: .command)
+                Divider()
+                Button("Apply Proposal") { model.apply() }
+                    .disabled(model.proposal == nil || model.isStale)
+                Button("Compare Before and After") { model.showAfter.toggle() }
+                    .keyboardShortcut("'", modifiers: .command)
+                    .disabled(model.proposal == nil)
+                Button("Discard Proposal") { model.discard() }
+                    .disabled(model.proposal == nil)
+                Divider()
+                Button("Stop") { model.stop() }
+                    .keyboardShortcut(".", modifiers: .command)
+                    .disabled(!model.isBusy)
+            }
+            CommandMenu("Process") {
+                Button("Run Recipe") { model.runRecipe() }
+                    .keyboardShortcut("r", modifiers: .command)
+                    .disabled(model.workspace != .processing || !model.canRun)
+                Button("Stop Processing") { model.stopRun() }
+                    .disabled(!model.isRunning)
+                Button("Add Results to Map") { model.addResultToMap() }
+                    .disabled(model.result == nil || model.resultIsStale || model.recipe.output == nil)
+            }
+            CommandMenu("Path") {
+                Button("Edit Anchors") { model.selection = .trail; model.tool = .direct }
+                    .keyboardShortcut("a", modifiers: [.command, .option])
+                Divider()
+                ForEach(NodeKind.allCases) { kind in
+                    Button("Convert to \(kind.name)") {
+                        if let n = model.selectedNode { model.routeCommand("Convert to \(kind.name)") { $0.setKind(n, kind) } }
+                    }
+                    .disabled(model.selectedNode == nil || !model.isEditingNodes)
+                }
+                Button("Delete Anchor") {
+                    if let n = model.selectedNode { model.routeCommand("Delete Anchor") { $0.deleteNode(n) }; model.selectedNode = nil }
+                }
+                .disabled(model.selectedNode == nil || !model.isEditingNodes)
+                Button("Reverse Direction") { model.routeCommand("Reverse Direction") { $0.reverse() } }
+                Divider()
+                Toggle("Show Source Geometry", isOn: Bindable(model).showSource)
+                Toggle("Snap to Source", isOn: Bindable(model).snapToSource)
+            }
+            CommandGroup(after: .sidebar) {
+                Button(model.workspace == .catalog ? "Show Map" : "Show Catalog") {
+                    model.workspace = model.workspace == .catalog ? .map : .catalog
+                }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+                Button("Show Geoprocessing") { model.workspace = .processing }
+                    .keyboardShortcut("g", modifiers: [.command, .shift])
+                Button(model.showInspector ? "Hide Inspector" : "Show Inspector") { model.showInspector.toggle() }
+                    .keyboardShortcut("i", modifiers: [.command, .option])
+            }
+        }
+    }
+}

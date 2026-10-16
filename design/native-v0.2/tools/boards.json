@@ -1,0 +1,460 @@
+[
+  {
+    "image": "proposal.png",
+    "out": "01-shell-and-proposal.png",
+    "title": "Shell and collaborative proposal",
+    "subtitle": "Native window: source-list sidebar, unified toolbar, map on a print page, trailing inspector. The assistant is part of the workspace, not a chat pane.",
+    "callouts": [
+      {
+        "x": 248,
+        "y": 62,
+        "label": "Workspace switcher",
+        "text": "Layers · Catalog · Geoprocessing in the sidebar. Switching keeps the map selection. SH-01, CAT-01"
+      },
+      {
+        "x": 200,
+        "y": 268,
+        "label": "Layer state at a glance",
+        "text": "Sparkle = changed by the pending proposal; lock = protected from the assistant; eye = visibility. SH-03, COLLAB-002"
+      },
+      {
+        "x": 365,
+        "y": 46,
+        "label": "Tool picker",
+        "text": "Select, Edit Anchors, Add Anchor, Text, Pan in the unified toolbar. VEC-01"
+      },
+      {
+        "x": 640,
+        "y": 26,
+        "label": "Document state in the subtitle",
+        "text": "“Previewing proposal — not applied”, or selection · scale · CRS when idle. SH-06"
+      },
+      {
+        "x": 1240,
+        "y": 26,
+        "label": "Persistent activity",
+        "text": "Preparing n of m with Stop, Proposal ready, or a download/processing job. Visible with any panel hidden. #727, COLLAB-004"
+      },
+      {
+        "x": 250,
+        "y": 83,
+        "label": "Preview badge",
+        "text": "The canvas shows the proposed state with a soft glow on affected artwork. Nothing is committed. COLLAB-003, #501"
+      },
+      {
+        "x": 1122,
+        "y": 150,
+        "label": "Proposal card",
+        "text": "Title, rationale, before → after table, Before/After compare (⌘'), Apply as one Undo step (⌘↩), Discard (Esc). #330, #508"
+      },
+      {
+        "x": 700,
+        "y": 860,
+        "label": "Composer (⌘K)",
+        "text": "Floating glass field over the canvas. The selection is attached as a removable chip; suggestions appear on focus. #507"
+      },
+      {
+        "x": 1290,
+        "y": 250,
+        "label": "Inspector",
+        "text": "Native grouped form: appearance stack, stroke and casing, and a pending-proposal row. Style · Data · History tabs. SH-02, VEC-04"
+      },
+      {
+        "x": 330,
+        "y": 700,
+        "label": "Map on a print page",
+        "text": "Page and frame on a pasteboard, as in professional design tools. The real page model is M5 #61."
+      },
+      {
+        "x": 140,
+        "y": 866,
+        "label": "Local model status",
+        "text": "States plainly that the assistant runs on this Mac. DB-01, DB-08"
+      }
+    ]
+  },
+  {
+    "image": "proposal-dark.png",
+    "out": "02-shell-dark.png",
+    "title": "Dark appearance",
+    "subtitle": "System materials and semantic colors adapt automatically. Map artwork keeps its print colors; only chrome changes.",
+    "callouts": [
+      {
+        "x": 248,
+        "y": 62,
+        "label": "Sidebar material",
+        "text": "Standard source-list vibrancy in light and dark."
+      },
+      {
+        "x": 1122,
+        "y": 150,
+        "label": "Glass over the canvas",
+        "text": "Floating surfaces use Liquid Glass and stay legible over both the map and the pasteboard."
+      },
+      {
+        "x": 600,
+        "y": 470,
+        "label": "Document colors unchanged",
+        "text": "Appearance never recolors the map or its export. Design system: document vs chrome colors."
+      },
+      {
+        "x": 1290,
+        "y": 250,
+        "label": "Semantic controls",
+        "text": "Forms, sliders, toggles and color wells are system controls, so contrast and focus follow the platform."
+      }
+    ]
+  },
+  {
+    "image": "thinking.png",
+    "out": "03-assistant-preparing.png",
+    "title": "Assistant: preparing",
+    "subtitle": "Preparation streams its plan and never touches the map; Stop stays reachable from the card, the composer, the toolbar and ⌘.",
+    "callouts": [
+      {
+        "x": 1122,
+        "y": 100,
+        "label": "Plan steps stream in",
+        "text": "Reading context, keeping protected layers, comparing, drafting. Each step comes from the actual plan, not filler text. COLLAB-001"
+      },
+      {
+        "x": 1095,
+        "y": 216,
+        "label": "Stop is always one click",
+        "text": "Also ⌘. and in the toolbar. Stopping reports “the map was not changed”. COLLAB-004"
+      },
+      {
+        "x": 1240,
+        "y": 26,
+        "label": "Toolbar progress",
+        "text": "Preparing · 3 of 4 with Stop, even when the card scrolls away or the inspector is hidden. #727"
+      },
+      {
+        "x": 700,
+        "y": 860,
+        "label": "Composer while busy",
+        "text": "Shows “Working on it…”; manual editing stays available. DB-07"
+      }
+    ]
+  },
+  {
+    "image": "catalog.png",
+    "out": "04-catalog.png",
+    "title": "Catalog: find and add data",
+    "subtitle": "Natural-language search over cached descriptors, explained results and an honest acquisition plan. Nothing touches the network until Add to Map.",
+    "callouts": [
+      {
+        "x": 248,
+        "y": 62,
+        "label": "Catalog workspace",
+        "text": "Collections for Overture Maps, open data and the project folder. CAT-01"
+      },
+      {
+        "x": 690,
+        "y": 88,
+        "label": "Describe the data",
+        "text": "“huts, viewpoints and water sources along the route”, interpreted on device. CAT-01"
+      },
+      {
+        "x": 470,
+        "y": 130,
+        "label": "Understood as",
+        "text": "Editable chips for data, categories, area and release. The interpretation is visible, not hidden. COLLAB-002"
+      },
+      {
+        "x": 445,
+        "y": 205,
+        "label": "Explained result",
+        "text": "Provider, geometry, licence status, estimate for your area and why it matches. Unknown stays unknown. CAT-01"
+      },
+      {
+        "x": 880,
+        "y": 280,
+        "label": "Coverage preview",
+        "text": "Requested area (map extent, route corridor or view snapshot) drawn over the project's terrain. Labelled as not downloaded. CAT-02"
+      },
+      {
+        "x": 700,
+        "y": 640,
+        "label": "Facts, schema, sample rows",
+        "text": "Release, coverage, detail, estimates, licence and checked date; columns and sample rows. CAT-01"
+      },
+      {
+        "x": 1420,
+        "y": 306,
+        "label": "Acquisition plan in the inspector",
+        "text": "Destination, what is sent (byte ranges that may reveal the area), credentials, estimates and usage terms. CAT-03"
+      },
+      {
+        "x": 1000,
+        "y": 872,
+        "label": "Add to Map",
+        "text": "Authorizes and starts the disclosed plan. Disabled when the licence is unresolved. CAT-03, CAT-04"
+      }
+    ]
+  },
+  {
+    "image": "fetch.png",
+    "out": "05-catalog-fetch.png",
+    "title": "Acquisition job and provenance",
+    "subtitle": "A network job, distinct from the on-device assistant, with real stages. Nothing is published until validation passes, and Undo explains what it cannot recall.",
+    "callouts": [
+      {
+        "x": 1060,
+        "y": 50,
+        "label": "Job in the toolbar",
+        "text": "“Adding Places” with Cancel, alongside any assistant activity. CAT-04"
+      },
+      {
+        "x": 944,
+        "y": 600,
+        "label": "Real stages",
+        "text": "Resolve release → read GeoParquet footers → download row groups (KB progress) → verify schema/CRS/counts → clip and write a working copy → add layer. CAT-04"
+      },
+      {
+        "x": 1110,
+        "y": 596,
+        "label": "Network label",
+        "text": "Clearly separate from local inference. DB-08"
+      },
+      {
+        "x": 1110,
+        "y": 797,
+        "label": "Cancel",
+        "text": "Reports exactly what was discarded; nothing is added. CAT-05"
+      },
+      {
+        "x": 1420,
+        "y": 306,
+        "label": "Plan stays visible",
+        "text": "The disclosed plan remains inspectable while the job runs. CAT-03"
+      }
+    ]
+  },
+  {
+    "image": "imported.png",
+    "out": "06-imported-layers.png",
+    "title": "Imported Overture layers",
+    "subtitle": "Points of interest, buildings and roads arrive as editable working copies with pinned sources and attribution.",
+    "callouts": [
+      {
+        "x": 238,
+        "y": 275,
+        "label": "Imported layers",
+        "text": "Download badge, feature counts, and their own visibility. Undo removes the import in one step. CAT-06"
+      },
+      {
+        "x": 238,
+        "y": 800,
+        "label": "Pinned sources",
+        "text": "Overture Places, Buildings and Transportation at release 2026-09-17.0 (illustrative). CAT-06"
+      },
+      {
+        "x": 520,
+        "y": 600,
+        "label": "Cartographic symbols",
+        "text": "Badge, glyph or dot styles from SF Symbols, by category. Roads cased, tracks dashed. VEC-04"
+      },
+      {
+        "x": 940,
+        "y": 640,
+        "label": "Legend updates",
+        "text": "New symbol classes are added to the page legend."
+      },
+      {
+        "x": 1425,
+        "y": 330,
+        "label": "Symbol inspector",
+        "text": "Style, labels and categories with counts. CAT-06"
+      },
+      {
+        "x": 1425,
+        "y": 800,
+        "label": "Provenance",
+        "text": "Provider, dataset, release, requested vs delivered area, licence and attribution with Copy. CAT-06"
+      }
+    ]
+  },
+  {
+    "image": "nodes.png",
+    "out": "07-vector-editing.png",
+    "title": "Precise vector editing",
+    "subtitle": "Anchor editing with typed anchors, handles, numeric ground coordinates, source-aware snapping and an ordered appearance stack.",
+    "callouts": [
+      {
+        "x": 308,
+        "y": 26,
+        "label": "Edit Anchors tool",
+        "text": "Explicit entry into node editing (⌥⌘A). VEC-01, VEC-02"
+      },
+      {
+        "x": 456,
+        "y": 88,
+        "label": "Path bar",
+        "text": "Corner / smooth / symmetric, add anchor, delete, reverse, snap, show source, Assist ✦. VEC-02, VEC-03"
+      },
+      {
+        "x": 640,
+        "y": 128,
+        "label": "Anchor readout",
+        "text": "Anchor n of m, type, easting/northing and distance to source while editing. VEC-02"
+      },
+      {
+        "x": 659,
+        "y": 322,
+        "label": "Typed anchors and handles",
+        "text": "Square = corner, circle = smooth, diamond = symmetric. Smooth keeps handles collinear; each drag is one Undo step. VEC-02"
+      },
+      {
+        "x": 380,
+        "y": 620,
+        "label": "Source geometry",
+        "text": "The surveyed trails.gpkg line in magenta. Artwork and data stay visibly distinct, and anchors snap to source vertices. VEC-06"
+      },
+      {
+        "x": 1425,
+        "y": 158,
+        "label": "Numeric anchor editing",
+        "text": "Easting/northing in metres, handle length and bearing, Snap to Source, Delete. VEC-02"
+      },
+      {
+        "x": 1425,
+        "y": 486,
+        "label": "Path facts",
+        "text": "Anchor count, length and live maximum deviation from source. VEC-06"
+      },
+      {
+        "x": 1425,
+        "y": 745,
+        "label": "Appearance stack",
+        "text": "Ordered stroke and casing; casing is total outer width. VEC-04"
+      }
+    ]
+  },
+  {
+    "image": "bend.png",
+    "out": "08-geometry-proposal.png",
+    "title": "Assistant geometry proposal",
+    "subtitle": "“Ease the bend at the pass” previews as a ghost of the current path under the proposed one, with the effect on source fidelity stated.",
+    "callouts": [
+      {
+        "x": 1040,
+        "y": 120,
+        "label": "Geometry diff",
+        "text": "Anchor type change, endpoints fixed and max deviation from source before → after. VEC-05"
+      },
+      {
+        "x": 560,
+        "y": 330,
+        "label": "Ghost of the current path",
+        "text": "Dashed current path, proposed anchors shown in the accent color. VEC-05"
+      },
+      {
+        "x": 280,
+        "y": 128,
+        "label": "Editing stays available",
+        "text": "The path bar remains; editing makes the proposal out of date rather than overwritten. COLLAB-003"
+      }
+    ]
+  },
+  {
+    "image": "processing.png",
+    "out": "09-geoprocessing.png",
+    "title": "Geoprocessing: goal → recipe → run → review",
+    "subtitle": "The assistant drafts an editable recipe; it runs on this Mac; results are computed, charted, explained from the table and staged before they reach the map.",
+    "callouts": [
+      {
+        "x": 238,
+        "y": 264,
+        "label": "Recipes",
+        "text": "Terrain and analysis recipes, unsupported ones listed honestly, and recent runs. GEO-01"
+      },
+      {
+        "x": 262,
+        "y": 88,
+        "label": "Describe the analysis",
+        "text": "“How steep is each km of the High Route?” drafts a recipe step by step. GEO-01"
+      },
+      {
+        "x": 575,
+        "y": 296,
+        "label": "Inline decision",
+        "text": "Source line or edited artwork? Shows the measured deviation instead of guessing. GEO-01A"
+      },
+      {
+        "x": 570,
+        "y": 462,
+        "label": "Step cards",
+        "text": "Every step is visible and explained, including an explicit processing CRS in metres. GEO-02"
+      },
+      {
+        "x": 570,
+        "y": 808,
+        "label": "Staged output",
+        "text": "Not in the map until added; Add creates one undoable layer with its recipe. GEO-04"
+      },
+      {
+        "x": 1105,
+        "y": 204,
+        "label": "Computed figures",
+        "text": "Tiles from the actual result, not model prose. GEO-04"
+      },
+      {
+        "x": 1105,
+        "y": 584,
+        "label": "Summary from the table",
+        "text": "Written from computed values and labelled as such. COLLAB-001"
+      },
+      {
+        "x": 840,
+        "y": 744,
+        "label": "Charts and table",
+        "text": "Swift Charts profile and per-section bars with thresholds; table with Copy as CSV. GEO-03"
+      },
+      {
+        "x": 1280,
+        "y": 264,
+        "label": "Parameters and environment",
+        "text": "Editable parameters; runs on this Mac, no network, pinned inputs. Changing a parameter marks results out of date. GEO-05"
+      }
+    ]
+  },
+  {
+    "image": "derived.png",
+    "out": "10-derived-layer.png",
+    "title": "Derived layer with lineage",
+    "subtitle": "The analysis result becomes cartography: the route drawn by steepness class, with a legend and a recipe you can reopen.",
+    "callouts": [
+      {
+        "x": 238,
+        "y": 268,
+        "label": "Derived layer",
+        "text": "Marked as derived on this Mac. GEO-04"
+      },
+      {
+        "x": 720,
+        "y": 376,
+        "label": "Classified route",
+        "text": "Easy / moderate / steep per section, drawn from the source line."
+      },
+      {
+        "x": 956,
+        "y": 632,
+        "label": "Legend classes",
+        "text": "Added automatically for the new layer."
+      },
+      {
+        "x": 1425,
+        "y": 400,
+        "label": "Lineage",
+        "text": "Every recipe step with its parameters. GEO-04, #432"
+      },
+      {
+        "x": 1192,
+        "y": 677,
+        "label": "Open Recipe",
+        "text": "Returns to Geoprocessing with the same parameters for a rerun."
+      }
+    ]
+  }
+]

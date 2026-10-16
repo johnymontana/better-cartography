@@ -1,5 +1,7 @@
 # CAT — Catalog discovery and acquisition
 
+> **Native reference (v0.3):** [native concept v0.2](../../../design/native-v0.2/README.md), boards 04–06. Adoption: M4 #52/#51/#340 per the [adoption plan](../reviews/698-native-adoption-plan.md).
+
 Draft v0.1 · #701 · Approval pending · Implementation status: not assessed.
 Engineering: M4 #51 and provider/native/job children #335–#363; acceptance #58/#363.
 

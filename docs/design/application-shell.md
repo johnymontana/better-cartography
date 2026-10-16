@@ -1,5 +1,7 @@
 # Application shell
 
+> **v0.3 (2026-10-16):** the visual and interaction reference is [native concept v0.2](../../design/native-v0.2/README.md), board 01. Sidebar workspace switcher (Layers · Catalog · Geoprocessing), canvas with ⌘K composer and floating cards, trailing inspector with Style · Data · History (plus an Assistant tab per adoption decision D1), toolbar activity with Stop. The requirements below remain in force; the region table is superseded by DB-14 to DB-17 in the [baseline](baseline.md).
+
 Draft v0.1 · #699 · Approval: pending · Implementation: not assessed by this workstream.
 
 ## Proposed structure

@@ -1,3 +1,5 @@
+> **Superseded visually (2026-10-16)** by [native concept v0.2](../native-v0.2/README.md). Kept for history; the specification's requirement IDs remain in force.
+
 # Shell review v0.1
 
 Draft design package for #699. Start with [the review specification](../../docs/design/reviews/699-shell-review.md).

@@ -1,10 +1,10 @@
-# Consolidated design baseline — v0.2
+# Consolidated design baseline — v0.3
 
-Date: 2026-10-15. Owner/tracker: #698. This is the entry point for the design workstream, not a replacement for PLAN.md, ADRs or engineering acceptance.
+Date: 2026-10-15; v0.3 2026-10-16 (native concept adopted). Owner/tracker: #698. This is the entry point for the design workstream, not a replacement for PLAN.md, ADRs or engineering acceptance.
 
 ## Evidence and authority
 
-Reviewed PLAN.md at main `b8010812e2c3680884c518378902b9b0b9d91082`, live open issues, and the five pinned package specifications in package-registry.json. PRs #704/#705/#707/#708/#710/#711 remain open at this review. The registry preserves each package's original source baseline; this consolidation does not relabel old prototype tests as tests of current main.
+Reviewed PLAN.md at main `b8010812e2c3680884c518378902b9b0b9d91082`, live open issues, and the five pinned package specifications in package-registry.json. PRs #704/#705/#707/#708/#710/#711 merged on 2026-10-15. The registry preserves each package's original source baseline; this consolidation does not relabel old prototype tests as tests of current main.
 
 The founder repeatedly accepted the prototype direction, accepted the integrated review, and authorized the native readiness review and this consolidation/journey audit. Record that positive acceptance as acceptance of direction. Detailed native dimensions, shortcuts and every future control have not been independently qualified.
 
@@ -26,6 +26,13 @@ Use the following precedence: current explicit owner scope decisions → current
 | DB-10 | Catalog, processing and vector fixtures | Reviewed direction for later capabilities; not evidence those operations ship in the current preview. |
 | DB-11 | Whole-app finishing, lifecycle and first-use surfaces | Engineering requirements exist; unified detailed screen/interaction designs are partial. Follow journey audit priorities. |
 | DB-12 | Ordinary Undo, selective revert, canceled preparation and external effects use distinct language | Required shared vocabulary. Never imply Undo recalls a network request or reverses a paid transaction. |
+| DB-13 | Native concept v0.2 is the design basis | Adopted 2026-10-16. Supersedes the v0.1 fixtures visually; v0.1 requirement IDs remain the behavioural contracts. Boards in `design/native-v0.2/boards`. |
+| DB-14 | Sidebar workspace switcher: Layers · Catalog · Geoprocessing | Catalog and Geoprocessing take over sidebar, main area and inspector. Switching keeps the map selection. Tabs appear when their first capability ships (D4, accepted). |
+| DB-15 | The assistant lives in the workspace | ⌘K composer over the canvas with a selection chip; floating preparing/question/proposal cards; activity and Stop in the toolbar; transcript in an inspector Assistant tab (D1, accepted). Same document-scoped `AgentChatModel`. |
+| DB-16 | Proposals preview live on the canvas | Glow on affected artwork, change table, Before/After, Apply as one Undo step, out of date after newer manual edits. Depends on engine preview #501. |
+| DB-17 | Trailing inspector with Style · Data · History | Grouped native forms; ordered appearance stack; lineage for imported and derived layers. Replaces the Inspector–Assistant utility area of #726 with the same ownership rules. |
+| DB-18 | Liquid Glass only for floating surfaces (DS-GLASS) | Composer, cards, badges and zoom over document content. Sidebar and inspector use standard materials. Appearance never recolors the map. |
+| DB-19 | Processing and acquisition are explicit jobs | Recipes and acquisitions show real stages, run locally or disclose the network, stage results, and add one undoable layer with recipe or provenance. Assistant summaries are written from computed values. |
 
 ## Package register and reconciliation
 
@@ -38,12 +45,14 @@ Use the following precedence: current explicit owner scope decisions → current
 | Vector | #711 / 192d3cace0a9149db01ad98629a2d405366186ce / VEC-01–06 | Detailed curve/appearance scenario; not a complete typography/layout design. |
 | Integrated | #704 / design/integrated-v0.1 and reviews/698-integrated-review.md | Reviewed cross-workflow direction with simulated persistence; no native qualification. |
 | Native readiness | #704 / reviews/698-native-readiness.md | Source-based handoff into #726 → #727; implementation not performed here. |
+| Native concept | design/native-v0.2 · boards/ · reviews/698-native-adoption-plan.md | **Current design basis.** Ordered adoption after Beta 0.5 in milestone order; open decisions D1–D6 in the plan. |
 
 Earlier package headers saying “not approved” record their original review state. This register records the subsequent acceptance of direction without claiming blanket detailed approval. No histories or package heads are rewritten. Cite exact path, commit and requirement ID; similar seed IDs are not aliases.
 
 ### Open decisions requiring targeted resolution
 
-- **Escape behavior:** #507 allows cancel or dismiss according to visible state; #726 says Escape must not become agent Stop. Recommended reconciliation: shell Escape dismisses/cancels the active editor/transient; Stop Assistant stays explicit. The command bar must define its own visible Escape behavior with #507 before implementation. This is a tracked contract conflict, not permission to silently override #507.
+- **Native adoption decisions D1–D6 — accepted 2026-10-16** (see the [adoption plan](reviews/698-native-adoption-plan.md)): transcript in an inspector Assistant tab; Escape only dismisses, Stop is ⌘. or a Stop button; window minimum stays 800×500 with the inspector collapsing before the sidebar; workspace tabs appear when their first capability ships; no print page before #61; Liquid Glass only for floating surfaces. D2 resolves the Escape conflict below.
+- **Escape behavior (resolved by D2):** #507 allows cancel or dismiss according to visible state; #726 says Escape must not become agent Stop. Recommended reconciliation: shell Escape dismisses/cancels the active editor/transient; Stop Assistant stays explicit. The command bar must define its own visible Escape behavior with #507 before implementation. This is a tracked contract conflict, not permission to silently override #507.
 - **Compact layout:** measure titlebar, toolbar, table and editor content at minimum size. Never collapse an actively edited surface and lose its draft. Native-fit evidence can refine widths while preserving this invariant.
 - **Shared terminology:** standardize “source,” “working copy,” “representation,” “artwork,” “page,” “frame,” “proposal,” and “actual result” in the next designs. Technical revision IDs belong in inspectable details.
 - **Unavailable actions:** show a useful prerequisite/reason for relevant disabled actions; do not fill the shipping workspace with dead future controls. The exact discoverability rule needs first-use testing.
