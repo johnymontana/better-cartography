@@ -57,7 +57,7 @@ public actor AgentRunner {
                 return (value.binding, value.monitor)
             }
             binding?.stopCommitAdmission()
-            monitor?.stop(reason: "Stopped by the user.")
+            monitor?.stop(reason: "Stopped.")
         }
         func install(_ binding: any AgentRunBinding) {
             let stopped = state.withLock { value in value.binding = binding; return value.stopped }
@@ -65,7 +65,7 @@ public actor AgentRunner {
         }
         func install(_ monitor: AgentRunMonitor) {
             let stopped = state.withLock { value in value.monitor = monitor; return value.stopped }
-            if stopped { monitor.stop(reason: "Stopped by the user.") }
+            if stopped { monitor.stop(reason: "Stopped.") }
         }
     }
 
@@ -132,7 +132,7 @@ public actor AgentRunner {
             return (activePreparation.withLock { $0 }, activeMonitor.withLock { $0 })
         }
         preparation?.stop()
-        monitor?.stop(reason: "Stopped by the user.")
+        monitor?.stop(reason: "Stopped.")
         guard let monitor else { return }
         Task { [weak self] in await self?.settleStopped(monitor) }
     }
