@@ -185,6 +185,106 @@ struct CompoundGoalEngineTests {
         #expect(summary.toolCompletions.filter { $0.operationID == "style.simple.set" }.map(\.outcome.tag) == ["denied", "success"])
     }
 
+    @Test func compactRenameRunsThroughProductionAdmissionAndPersistsExpandedEvidenceWithoutChangingManualAppearance() async throws {
+        let directory = try TemporaryDirectory()
+        let source = directory.url.appending(path: "compact-rename.geojson")
+        try BridgeFixtures.squareGeoJSON.write(to: source, atomically: true, encoding: .utf8)
+        let host = RunnerHost()
+        let engine = host.engine
+        _ = try engine.importVector(path: source.path, name: "Tetons Lakes")
+        let layer = try engine.importVector(path: source.path, name: "Waterways").id
+        let manual = Outcome.decode(try engine.invoke(operationId: "style.simple.set", argumentsJson: JSONValue.object([
+            "layer_id": .string(layer), "fill": .string("#abcdef"), "stroke": .string("#e11d48"), "width": .integer(4)]).jsonText,
+            expectedRevision: engine.revision(), idempotencyKey: nil))
+        guard case .success = manual else { throw GoalScript.Missing(fact: "Manual appearance baseline") }
+        _ = try engine.setLayerOpacity(id: layer, opacity: 0.6)
+        let manualStyle = Outcome.decode(try engine.invoke(operationId: "style.simple.get",
+            argumentsJson: JSONValue.object(["layer_id": .string(layer)]).jsonText, expectedRevision: nil, idempotencyKey: nil))
+        guard case .success(_, let beforeStyle, _) = manualStyle else { throw GoalScript.Missing(fact: "Actual manual style") }
+        let baseline = engine.revision()
+        let submitted = Locked<JSONValue?>(nil)
+        let target: @Sendable (Transcript) throws -> (id: JSONValue, index: Int) = { transcript in
+            guard let rows = try GoalScript.result("layer_tree_list", in: transcript).arrayValue,
+                  let index = rows.firstIndex(where: { $0["name"] == .string("Waterways") }),
+                  let id = rows[index]["id"], id == .string(layer) else {
+                throw GoalScript.Missing(fact: "Actual current-run Waterways ID")
+            }
+            return (id, index)
+        }
+        let answer = "Renamed Waterways to Diagnostic Rivers and verified its current name."
+        let script: [FakeTurn] = [
+            GoalScript.inspect("layer_tree_list"),
+            FakeTurn(steps: [.observeRequest { try GoalScript.requireCallable("layer_tree_list", in: $0) },
+                .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.toolCallWithArguments(name: "switch_phase", arguments: { transcript in
+                let actual = try target(transcript)
+                let plan = JSONValue.object(["steps": .array([
+                    .object(["operation_id": .string("layer_name_set"),
+                        "arguments": .object(["layer_id": actual.id, "name": .string("Diagnostic Rivers")])]),
+                    .object(["operation_id": .string("layer.tree.list"), "arguments": .object([:]), "verifies": .array([.string("1")]),
+                        "result_checks": .array([
+                            .object(["pointer": .string("/\(actual.index)/id"), "equals": actual.id]),
+                            .object(["pointer": .string("/\(actual.index)/name"), "equals": .string("Diagnostic Rivers")]),
+                        ])]),
+                ])])
+                submitted.withLock { $0 = plan }
+                return JSONValue.object(["phase": .string("document_data"), "reason": .string("layer_name_set layer_tree_list"), "goal_plan": plan]).jsonText
+            })]),
+            FakeTurn(steps: [.observeRequest { try GoalScript.requireCallable("layer_name_set", in: $0) },
+                .toolCallWithArguments(name: "layer_name_set", arguments: { transcript in
+                    JSONValue.object(["layer_id": try target(transcript).id, "name": .string("Diagnostic Rivers")]).jsonText
+                })]),
+            FakeTurn(steps: [.observeRequest { try GoalScript.requireCallable("layer_tree_list", in: $0) },
+                .toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            GoalScript.finish(answer, witnesses: [("1", 4), ("2", 5)]),
+        ]
+        let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), engine.documentId())
+        let conversation = try store.createConversation(title: "Compact plan through actual engine")
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+        await coordinator.register(Fixtures.textProvider(script), role: .text)
+        let runner = AgentRunner(documentID: engine.documentId(), host: host, coordinator: coordinator,
+            store: store, conversationID: conversation, capabilityScope: .interactivePreview)
+        ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
+        let events = runner.subscribe()
+        let run = try await runner.start(goal: "Rename Waterways to Diagnostic Rivers and verify the name. Preserve manual appearance.",
+            profile: AgentRunnerTests.profile, limits: Self.limits)
+        let (summary, _) = try await AgentRunnerTests.ended(events)
+        #expect(summary.stage == .completed && summary.completion == .done, Comment(rawValue: summary.message))
+        #expect(summary.finishSummary == answer && summary.goalEvidence?.isComplete == true)
+        #expect(summary.goalEvidence?.verifiedStepIDs == ["1", "2"])
+        #expect(summary.finalRevision == baseline + 1 && engine.revision() == baseline + 1 && !summary.hasInFlightEffect)
+        #expect(engine.listLayers().map(\.name) == ["Tetons Lakes", "Diagnostic Rivers"])
+        #expect(engine.listLayers().first(where: { $0.id == layer })?.opacity == 0.6)
+        let finalStyle = Outcome.decode(try engine.invoke(operationId: "style.simple.get",
+            argumentsJson: JSONValue.object(["layer_id": .string(layer)]).jsonText, expectedRevision: nil, idempotencyKey: nil))
+        guard case .success(_, let afterStyle, _) = finalStyle else { throw GoalScript.Missing(fact: "Actual final style") }
+        #expect(afterStyle == beforeStyle, "Rename preserves every unrelated manual style property")
+        #expect(host.calls.filter { $0.operationID == "layer.name.set" }.count == 1)
+        #expect(host.calls.filter { $0.operationID == "style.simple.set" || $0.operationID == "layer.opacity.set" }.isEmpty)
+        let rename = summary.toolCompletions.filter { $0.operationID == "layer.name.set" }
+        #expect(rename.count == 1 && rename.first?.outcome.revision == baseline + 1)
+        let reads = summary.toolCompletions.filter { $0.operationID == "layer.tree.list" }
+        #expect(reads.count == 2 && reads.first?.outcome.revision == baseline && reads.last?.outcome.revision == baseline + 1)
+        let effects = store.effects(runID: run)
+        #expect(effects.count == 1 && effects.first?.status == .committed && effects.first?.revisionAfter == baseline + 1)
+        let raw = try #require(submitted.withLock { $0 })
+        #expect(raw["version"] == nil && raw["steps"]?.arrayValue?.count == 2)
+        #expect(raw["steps"]?.arrayValue?.allSatisfy { $0["id"] == nil && $0["kind"] == nil && $0["grounding"] == nil } == true)
+        let recorded = store.events(conversationID: conversation).compactMap { event -> JSONValue? in
+            guard event.runID == run, let json = event.payload?.json else { return nil }
+            return (try? JSONValue.parse(json))?["model_authored_goal_plan"]
+        }
+        try #require(recorded.count == 1)
+        let expanded = try #require(recorded.first)
+        #expect(expanded["version"] == .integer(1))
+        let steps = try #require(expanded["steps"]?.arrayValue)
+        #expect(steps.map { $0["id"] } == [.string("1"), .string("2")])
+        #expect(steps[0]["operation_id"] == .string("layer.name.set") && steps[0]["kind"] == .string("effect"))
+        #expect(steps[0]["arguments"] == raw["steps"]?.arrayValue?.first?["arguments"])
+        #expect(steps[0]["grounding"]?.arrayValue?.first?["operation_key"] == reads.first.map { .string($0.key.description) })
+        #expect(steps[1]["kind"] == .string("verification") && steps[1]["verifies"] == .array([.string("1")]))
+    }
+
     @Test func explicitIdenticalSynchronousImportsUseSeparateActualKeysAndBothCommit() async throws {
         let directory = try TemporaryDirectory()
         let source = directory.url.appending(path: "twice.geojson")

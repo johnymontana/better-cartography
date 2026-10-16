@@ -69,6 +69,11 @@ and original/expanded/traversal bounds. Duplicate current reads exercise newest-
 and deterministic escaped-pointer selection. SDK fixture tests exercise the actual
 compact control decoder while preserving raw legacy fields and refusing unknowns;
 existing frozen-plan/null/malformed/Stop/verification tests remain applicable.
+An additional complete-path mechanism regression goes through the actual SDK fake
+provider, production AgentRunner and real Engine: current read, compact two-step
+rename/verification without metadata or grounding, exactly one effect, explicit
+finish witnesses, preserved manual style/opacity, and the persisted expanded plan.
+Its roomy scripted fixture is not a production-budget or actual-model qualification.
 
 No new test has run at this source checkpoint. Root owns the exclusive build,
 actual-model and native windows. The next measurement target is the ordinary
