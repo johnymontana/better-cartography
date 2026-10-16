@@ -72,8 +72,8 @@ targets:
       properties:
         CFBundleName: Better Cartography
         CFBundleDisplayName: Better Cartography
-        CFBundleShortVersionString: "0.3.0"
-        CFBundleVersion: "3"
+        CFBundleShortVersionString: "0.5.0"
+        CFBundleVersion: "5"
         NSPrincipalClass: NSApplication
         NSHumanReadableCopyright: "Copyright © 2026 the Better Cartography authors."
         LSMinimumSystemVersion: "$(MACOSX_DEPLOYMENT_TARGET)"
@@ -97,6 +97,9 @@ targets:
         PRODUCT_NAME: Better Cartography
         PRODUCT_MODULE_NAME: BetterCartography
         SWIFT_OBJC_BRIDGING_HEADER: Sources/Document/DocumentCloseDecision.h
+      configs:
+        Release:
+          CODE_SIGN_ENTITLEMENTS: Release.entitlements
   # Hostless logic/native-boundary tests compile app files in their own bundle;
   # `xcodebuild test` (make app-test) never launches the app.
   BetterCartographyTests:

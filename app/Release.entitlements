@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- No hardened-runtime exceptions. Swift, Metal/MLX shaders and native libraries
+     must work with normal signed-code protections. Developer ID inference/import
+     qualification remains pending; do not add blanket library-validation, JIT,
+     unsigned-executable-memory, DYLD, or debugging exceptions to bypass it. -->
+<plist version="1.0"><dict/></plist>
