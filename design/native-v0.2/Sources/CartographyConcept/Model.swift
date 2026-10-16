@@ -251,6 +251,10 @@ final class ConceptModel {
     var area: AcquisitionArea = .mapExtent
     var clipToArea = true
     var fetch: FetchJob?
+    var connections: Set<String> = []
+    var connectFor: String?
+    var demoKeyFilled = false
+    var refreshSource: LayerID?
     private var fetchTask: Task<Void, Never>?
 
     // Geoprocessing
@@ -280,7 +284,7 @@ final class ConceptModel {
 
     private var undoStack: [Snapshot] = []
     private var redoStack: [Snapshot] = []
-    private var lastEdit: (label: String, at: Date)?
+    var lastEdit: (label: String, at: Date)?
     private var work: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
 
@@ -331,6 +335,17 @@ final class ConceptModel {
             recipe = r; tweak(&params); draftedFrom = goal
             if demo == "terrain" { refreshPreview() } else { result = Processor.run(r, params, route: state.route) }
             if demo == "derived" { addResultToMap() }
+        case "refresh":
+            state.imported = [.overtureRoads, .overtureBuildings, .overturePlaces]
+            selection = .overturePlaces
+            refreshSource = .placesSource
+        case "elevation":
+            workspace = .catalog; collection = .elevation; selectedDataset = "copernicus.glo30"
+        case "connect":
+            workspace = .catalog; collection = .elevation; selectedDataset = "opentopography.srtmgl1"
+            connectFor = "opentopography.srtmgl1"; demoKeyFilled = true
+        case "local":
+            workspace = .catalog; collection = .local; selectedDataset = "local.huts"
         case "imported":
             state.imported = [.overtureRoads, .overtureBuildings, .overturePlaces]
             selection = .overturePlaces
@@ -436,7 +451,7 @@ final class ConceptModel {
         if locked.contains(id) { locked.remove(id) } else { locked.insert(id) }
     }
 
-    private func push(_ label: String) {
+    func push(_ label: String) {
         undoStack.append(Snapshot(state: state, hidden: hidden, label: label))
         redoStack.removeAll()
     }
@@ -627,6 +642,17 @@ final class ConceptModel {
             tool = .select
         }
         flash("Added \(layer.name) · ⌘Z removes the layer; the download stays in the project")
+    }
+
+    func applyRefresh(keepEdits: Bool) {
+        guard let source = refreshSource else { return }
+        let layer: LayerID = source == .placesSource ? .overturePlaces : source == .buildingsSource ? .overtureBuildings : .overtureRoads
+        push("Refresh \(layer.name)")
+        lastEdit = nil
+        history.append(HistoryEntry(actor: .network, title: "Refreshed \(layer.name)",
+                                    detail: "Overture 2026-10-15.0 · +2 −1 ~4 · " + (keepEdits ? "your edits kept" : "new values taken"), date: .now))
+        refreshSource = nil
+        flash("Refreshed \(layer.name) · ⌘Z restores the previous snapshot")
     }
 
     func cancelFetch() {

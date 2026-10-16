@@ -26,6 +26,12 @@ struct ContentView: View {
         }
         .navigationTitle(model.workspace == .map ? "Larkspur Range" : model.workspace == .catalog ? "Catalog" : "Geoprocessing")
         .navigationSubtitle(subtitle)
+        .sheet(isPresented: Binding(get: { model.connectFor != nil }, set: { if !$0 { model.connectFor = nil } })) {
+            ConnectSheet(model: model)
+        }
+        .sheet(isPresented: Binding(get: { model.refreshSource != nil }, set: { if !$0 { model.refreshSource = nil } })) {
+            RefreshSheet(model: model)
+        }
         .onChange(of: model.composerFocusRequest) { composerFocused = true }
         .frame(minWidth: 1040, minHeight: 680)
     }

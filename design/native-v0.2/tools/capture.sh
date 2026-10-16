@@ -15,10 +15,19 @@ cap() {
   screencapture -x -o -l "$("$TMP/winid")" "$TMP/cap/$2.png"
   kill $PID; sleep 0.5
 }
-for s in none thinking proposal question stale nodes bend catalog fetch imported processing terrain viewshed facilities derived; do
+for s in none thinking proposal question stale nodes bend catalog fetch imported processing terrain viewshed facilities derived elevation local; do
   cap "$s" "$s"
 done
 for s in proposal catalog processing; do cap "$s" "$s-dark" --dark; done
+# States with a sheet: the sheet is its own window, so capture the main window's screen region.
+# The concept must be frontmost; check these two images before committing.
+swiftc -O tools/winbounds.swift -o "$TMP/winbounds"
+for s in connect refresh; do
+  "$BIN" --demo "$s" >/dev/null 2>&1 & PID=$!
+  sleep 4.5
+  screencapture -x -R "$("$TMP/winbounds")" "$TMP/cap/$s.png"
+  kill $PID; sleep 0.5
+done
 swift tools/annotate.swift tools/boards.json "$TMP/cap" "$TMP/boards"
 rm -f screenshots/* boards/*
 for f in "$TMP"/cap/*.png; do sips -Z 1280 -s format jpeg -s formatOptions 82 "$f" --out "screenshots/$(basename "$f" .png).jpg" >/dev/null; done

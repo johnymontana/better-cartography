@@ -1,0 +1,1 @@
+Filled the catalog design gaps found in the M4 review: elevation facts on cards, a credentials Connect flow, a source-refresh preview, Project Folder as local import, and pinned releases; boards 14–17.
