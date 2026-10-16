@@ -337,29 +337,19 @@ impl PreparedTerrainImport {
     }
 }
 
-/// The message of a remote input refused by [`local_only_url_resolver`].
-pub(crate) const REMOTE_INPUT_REFUSED: &str =
-    "remote elevation input refused: this operation reads local files only";
-
-/// A URL resolver that refuses every URL (#328): installed on the
-/// capability rows that read local sources only, so a linked VRT whose
-/// children are `https://` or `/vsicurl/` cannot reach the network.
+/// The shared local-only resolver, retained for callers configuring a snapshot.
 pub(crate) fn local_only_url_resolver() -> Arc<TerrainUrlResolver> {
-    Arc::new(|url: &str| {
-        Err(TerrainReadError::InvalidSource(format!(
-            "{REMOTE_INPUT_REFUSED} ({url})"
-        )))
-    })
+    TerrainResolver::local_only(None)
+        .url_resolver
+        .expect("local-only resolver")
 }
 
-/// Whether `error` is [`local_only_url_resolver`]'s refusal.
+/// Typed refusal from the source resolver; source diagnostics cannot invent it.
 pub(crate) fn is_remote_refusal(error: &SessionError) -> bool {
-    match error {
-        SessionError::Terrain(TerrainReadError::InvalidSource(m)) | SessionError::Other(m) => {
-            m.contains(REMOTE_INPUT_REFUSED)
-        }
-        _ => false,
-    }
+    matches!(
+        error,
+        SessionError::Terrain(TerrainReadError::NetworkRequired)
+    )
 }
 
 impl TerrainImportSnapshot {
@@ -694,46 +684,42 @@ impl Session {
     pub(crate) fn terrain_writable(&self) -> Result<(), SessionError> {
         self.terrain_authoring.lifecycle.check()
     }
-    /// The first remote input (#328) layer `id`'s terrain reads: a source
-    /// at an HTTPS or tile-template location, or an HTTPS member recorded in
-    /// a source's dependency manifest (a linked VRT's `https://` or
-    /// `/vsicurl/` child). Reopening such a layer contacts the network, so
-    /// the local-only capability rows refuse it before any job starts. A
-    /// manifest that cannot be read here is left to the job to report.
-    pub(crate) fn terrain_remote_input(&self, id: &str) -> Result<Option<String>, SessionError> {
-        let document = self.terrain_document(id)?;
-        for source in &document.sources {
-            match &source.location {
-                TerrainLocation::Https { url } => return Ok(Some(url.clone())),
-                TerrainLocation::TerrainTiles { template, .. } => {
-                    return Ok(Some(template.clone()));
-                }
-                _ => {}
-            }
-            let Some(preparation) = &source.preparation else {
-                continue;
-            };
-            let manifest = &preparation.dependency_manifest;
-            if manifest.bytes > 16 * 1024 * 1024 {
-                continue;
-            }
-            let Ok(leases) = self.terrain_assets.require(std::slice::from_ref(manifest)) else {
-                continue;
-            };
-            let Some(Ok(bytes)) = leases.first().map(|lease| std::fs::read(lease.path())) else {
-                continue;
-            };
-            let Ok(manifest) = serde_json::from_slice::<TerrainDependencyManifest>(&bytes) else {
-                continue;
-            };
-            if let Some(url) = manifest.members.into_iter().find_map(|m| match m.location {
-                TerrainLocation::Https { url } => Some(url),
-                _ => None,
-            }) {
-                return Ok(Some(url));
-            }
-        }
-        Ok(None)
+    /// Require local physical inputs for terrain or generated terrain vectors.
+    /// Traverses the actual linked VRT descriptors with the shared acquisition
+    /// parser. A saved dependency manifest is evidence of a previous preparation,
+    /// not authority for descriptor contents now. Missing/malformed inputs fail
+    /// closed. Workers must also retain a local-only resolver against races.
+    pub fn validate_local_terrain_input(
+        &self,
+        id: &str,
+        control: &TerrainReadControl,
+    ) -> Result<(), SessionError> {
+        let layer = self.existing_layer(id)?;
+        let (sources, files) = match &self
+            .project
+            .layer(layer)
+            .ok_or_else(|| error("terrain source layer disappeared"))?
+            .kind
+        {
+            LayerKind::Terrain { document } => (&document.sources, &document.managed_files),
+            LayerKind::Vector {
+                source:
+                    carto_core::VectorSource::Table {
+                        derived: Some(derived),
+                        ..
+                    },
+                ..
+            } => (&derived.input.sources, &derived.input.managed_files),
+            _ => return Err(error("select a terrain or generated terrain-vector layer")),
+        };
+        let materialized = self.terrain_assets.materialize(files, control)?;
+        let root = materialized.root()?;
+        carto_data::terrain::validate_local_elevation_sources(
+            sources,
+            Some(root.path().to_path_buf()),
+            control,
+        )?;
+        Ok(())
     }
     pub(crate) fn terrain_destination(
         &self,

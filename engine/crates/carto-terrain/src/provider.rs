@@ -29,6 +29,8 @@ pub enum TerrainReadError {
         scope_id: u64,
         capacity_epoch: u64,
     },
+    /// This operation has no network authority. Rejected before resolving or opening a URL.
+    NetworkRequired,
     InvalidSource(String),
     SourceChanged(String),
     InvalidConfiguration(String),
@@ -53,6 +55,9 @@ impl std::fmt::Display for TerrainReadError {
                 f,
                 "native resources unavailable: {reason}; free resources or retry when capacity recovers"
             ),
+            Self::NetworkRequired => {
+                f.write_str("remote elevation input refused: this operation reads local files only")
+            }
             Self::InvalidSource(s) => write!(f, "invalid elevation source: {s}"),
             Self::SourceChanged(s) => write!(f, "elevation source changed: {s}"),
             Self::InvalidConfiguration(s) => write!(f, "invalid terrain configuration: {s}"),

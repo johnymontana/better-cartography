@@ -37,6 +37,10 @@ const EXCLUDED: &[(&str, &str)] = &[
         "#506 exact-source finish of off-lock extent inspection; no model authority",
     ),
     (
+        "Session.validate_local_terrain_input",
+        "#611 shared transitive source authorization preflight; source reads belong to their operation rows",
+    ),
+    (
         "Session.set_native_host_context_for_lifecycle",
         "#504 native UI selection bound to captured lifecycle, no model authority; ADR0013",
     ),

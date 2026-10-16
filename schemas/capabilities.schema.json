@@ -275,6 +275,23 @@
         },
         "doc": {
           "type": "string"
+        },
+        "minimum": {
+          "description": "Inclusive integer bounds carried into runtime tool schemas and validation.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "maximum": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
         }
       },
       "required": [

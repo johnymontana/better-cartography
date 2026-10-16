@@ -729,6 +729,30 @@ impl crate::Session {
         control: TerrainReadControl,
         request: crate::JobRequest,
     ) -> Result<crate::Started<(crate::JobId, TerrainSourceVerification)>, SessionError> {
+        self.verify_terrain_sources_registered_with_resolver(id, control, request, None)
+    }
+
+    pub(crate) fn verify_terrain_sources_local_registered(
+        &mut self,
+        id: &str,
+        control: TerrainReadControl,
+        request: crate::JobRequest,
+    ) -> Result<crate::Started<(crate::JobId, TerrainSourceVerification)>, SessionError> {
+        self.verify_terrain_sources_registered_with_resolver(
+            id,
+            control,
+            request,
+            Some(crate::terrain::local_only_url_resolver()),
+        )
+    }
+
+    fn verify_terrain_sources_registered_with_resolver(
+        &mut self,
+        id: &str,
+        control: TerrainReadControl,
+        request: crate::JobRequest,
+        resolver: Option<Arc<carto_data::terrain::TerrainUrlResolver>>,
+    ) -> Result<crate::Started<(crate::JobId, TerrainSourceVerification)>, SessionError> {
         let cancel = control.clone();
         let mut spec = crate::JobSpec::import("terrain.source.verify", request)
             .labelled("Verify terrain sources")
@@ -753,7 +777,13 @@ impl crate::Session {
         job.progress("verify", 0, None);
         let result = self
             .snapshot_terrain_sources(id)
-            .and_then(|check| check.verify(&control))
+            .and_then(|check| {
+                let check = match resolver {
+                    Some(resolver) => check.with_url_resolver(resolver),
+                    None => check,
+                };
+                check.verify(&control)
+            })
             .and_then(|result| self.finish_terrain_source_verification(result))
             .map_err(cancelled);
         let value = result

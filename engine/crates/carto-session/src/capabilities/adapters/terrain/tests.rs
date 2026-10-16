@@ -1271,6 +1271,7 @@ fn terrain_layer_import_matches_session() {
 /// through the registry, before the observer returns.
 struct CancelOnPrepare {
     stage: &'static str,
+    minimum_done: u64,
     requests: Mutex<Option<mpsc::Sender<String>>>,
     done: Mutex<mpsc::Receiver<()>>,
 }
@@ -1280,13 +1281,18 @@ impl JobObserver for CancelOnPrepare {
             .job
             .progress
             .as_ref()
-            .is_some_and(|p| p.stage == self.stage);
+            .is_some_and(|p| p.stage == self.stage && p.done >= self.minimum_done);
         if !preparing {
             return;
         }
-        if let Some(requests) = self.requests.lock().unwrap().take() {
+        let requests = self.requests.lock().unwrap().take();
+        if let Some(requests) = requests {
             requests.send(event.job.id.to_string()).unwrap();
-            self.done.lock().unwrap().recv().unwrap();
+            self.done
+                .lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("registry cancellation hang ceiling");
         }
     }
 }
@@ -1303,16 +1309,29 @@ fn cancelled_during(
     args: Value,
     stage: &'static str,
 ) -> (Outcome, JobRecord) {
+    cancelled_during_progress(s, row, args, stage, 0)
+}
+
+fn cancelled_during_progress(
+    s: &mut Session,
+    row: &str,
+    args: Value,
+    stage: &'static str,
+    minimum_done: u64,
+) -> (Outcome, JobRecord) {
     let registry = s.jobs();
     let (requests, received) = mpsc::channel::<String>();
     let (done, finished) = mpsc::channel();
     s.set_job_observer(Some(Arc::new(CancelOnPrepare {
         stage,
+        minimum_done,
         requests: Mutex::new(Some(requests)),
         done: Mutex::new(finished),
     })));
     let canceller = std::thread::spawn(move || {
-        let id = received.recv().unwrap();
+        let id = received
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("terrain progress hang ceiling");
         assert!(registry.cancel(&id).unwrap(), "acknowledged at once");
         done.send(()).unwrap();
         id
@@ -2122,11 +2141,641 @@ fn terrain_job_discovery_exposes_inline_cancel_limits() {
         "capability.registry.describe",
         json!({"id": "terrain.benchmark.run"}),
     )));
-    assert_eq!(benchmark["capability"]["cancellable"], false);
-    assert!(
-        benchmark["capability"]["summary"]
-            .as_str()
+    assert_eq!(benchmark["capability"]["version"], 2);
+    assert_eq!(benchmark["capability"]["cancellable"], true);
+    let summary = benchmark["capability"]["summary"].as_str().unwrap();
+    for required in [
+        "1024 × 1024 by default",
+        "Runs inline",
+        "another invoke cannot interrupt",
+        "Host Stop/Engine.cancel_job",
+        "between tiles",
+        "acknowledgement does not mean physical completion",
+    ] {
+        assert!(summary.contains(required), "benchmark: missing {required}");
+    }
+}
+
+/// A listening socket independently proves that production local handlers do
+/// not connect. A URL in a comment is harmless; nested SourceFilename and the
+/// generated vector's own lineage determine whether the input is remote.
+#[test]
+fn terrain_local_rows_check_generated_lineage_and_current_nested_descriptors_without_connections() {
+    use carto_core::{LayerKind, VectorSource};
+    use std::net::{TcpListener, TcpStream};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let probe = TcpStream::connect(address).unwrap();
+    drop(listener.accept().unwrap());
+    drop(probe);
+    listener.set_nonblocking(true).unwrap();
+    let remote = format!("https://{address}/dem.tif");
+    let (dir, mut s, terrain) = terrain_session();
+    let generated = result(s.invoke(InvokeRequest::new(
+        "terrain.contours.run",
+        json!({"source_layer_id": terrain, "interval_m": 20.0, "name": "Contours"}),
+    )));
+    let generated_id = generated["layer"]["id"].as_str().unwrap().to_string();
+    let replay = InvokeRequest::new(
+        "terrain.contours.run",
+        json!({"source_layer_id": generated_id, "interval_m": 20.0, "name": "Second contours"}),
+    )
+    .with_idempotency_key(Some("generated-source-replay".into()));
+    let completed = result(s.invoke(replay.clone()));
+
+    let nested = dir.path().join("nested.dat");
+    let root = dir.path().join("hidden.tif");
+    let local = dir.path().join("dem.tif");
+    remote_child_vrt(&nested, local.to_str().unwrap());
+    remote_child_vrt(&root, nested.to_str().unwrap());
+    let xml = std::fs::read_to_string(&root)
+        .unwrap()
+        .replace("<SRS>", &format!("<!-- {remote} -->\n<SRS>"));
+    std::fs::write(&root, xml).unwrap();
+    let layer = s.existing_layer(&generated_id).unwrap();
+    let LayerKind::Vector {
+        source: VectorSource::Table {
+            derived: Some(derived),
+            ..
+        },
+        ..
+    } = &mut s.project.layer_mut(layer).unwrap().kind
+    else {
+        panic!("generated vector")
+    };
+    let original_location = derived.input.sources[0].location.clone();
+    derived.input.sources[0].location = TerrainLocation::LinkedFile {
+        path: root.to_string_lossy().into_owned(),
+    };
+    s.validate_local_terrain_input(&generated_id, &read_control())
+        .unwrap();
+    let revision = s.revision();
+    let jobs = s.job_list().len();
+    for location in [
+        TerrainLocation::Https {
+            url: remote.clone(),
+        },
+        TerrainLocation::TerrainTiles {
+            template: format!("https://{address}/{{z}}/{{x}}/{{y}}.png"),
+            encoding: TerrainEncoding::MapboxTerrainRgb,
+            tile_size: 256,
+            min_zoom: 0,
+            max_zoom: 14,
+        },
+        TerrainLocation::LinkedFile {
+            path: root.to_string_lossy().into_owned(),
+        },
+    ] {
+        // The saved manifests still describe the prior local preparation.
+        remote_child_vrt(&nested, &format!("/vsicurl/{remote}"));
+        let LayerKind::Vector {
+            source:
+                VectorSource::Table {
+                    derived: Some(derived),
+                    ..
+                },
+            ..
+        } = &mut s.project.layer_mut(layer).unwrap().kind
+        else {
+            unreachable!()
+        };
+        derived.input.sources[0].location = location;
+        let replayed = result(s.invoke(replay.clone()));
+        assert_eq!(
+            replayed["id"], completed["job_id"],
+            "replay reports the original completed job without reopening changed inputs"
+        );
+        for (row, args) in [
+            (
+                "terrain.contours.run",
+                json!({"source_layer_id": generated_id, "interval_m": 20.0, "name": "C"}),
+            ),
+            (
+                "terrain.classes.run",
+                json!({"source_layer_id": generated_id, "kind": "slope", "boundaries": [0.0, 15.0, 90.0], "name": "S"}),
+            ),
+        ] {
+            assert_eq!(
+                s.invoke(InvokeRequest::new(row, args)),
+                denied(row, "network"),
+                "{row}"
+            );
+        }
+        assert!(
+            matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock),
+            "no TCP connection"
+        );
+    }
+    assert_eq!(s.revision(), revision);
+    assert_eq!(s.job_list().len(), jobs, "denied before job registration");
+    let LayerKind::Vector {
+        source: VectorSource::Table {
+            derived: Some(derived),
+            ..
+        },
+        ..
+    } = &mut s.project.layer_mut(layer).unwrap().kind
+    else {
+        unreachable!()
+    };
+    derived.input.sources[0].location = original_location;
+    result(s.invoke(InvokeRequest::new("terrain.classes.run", json!({"source_layer_id": generated_id, "kind": "slope", "boundaries": [0.0, 15.0, 90.0], "name": "Local classes"}))));
+}
+
+mod preflight_stop {
+    use super::*;
+    use carto_terrain::{
+        NativeResourceAdmission, NativeResourceGrant, NativeResourceRequest, TerrainMemoryBudget,
+        TerrainReadError,
+    };
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+    enum PreflightEvent {
+        Entered,
+        Returned(String),
+    }
+    #[derive(Default)]
+    struct Host {
+        calls: AtomicUsize,
+        used: Arc<AtomicU64>,
+        gate: Mutex<Option<(mpsc::Sender<PreflightEvent>, mpsc::Receiver<()>)>>,
+    }
+    #[derive(Debug)]
+    struct Grant {
+        used: Arc<AtomicU64>,
+        bytes: u64,
+    }
+    impl NativeResourceGrant for Grant {}
+    impl Drop for Grant {
+        fn drop(&mut self) {
+            self.used.fetch_sub(self.bytes, Ordering::AcqRel);
+        }
+    }
+    impl NativeResourceAdmission for Host {
+        fn reserve(
+            &self,
+            request: NativeResourceRequest,
+        ) -> Result<Arc<dyn NativeResourceGrant>, TerrainReadError> {
+            self.calls.fetch_add(1, Ordering::AcqRel);
+            self.used.fetch_add(request.bytes, Ordering::AcqRel);
+            let grant = Arc::new(Grant {
+                used: self.used.clone(),
+                bytes: request.bytes,
+            });
+            // A fixture holds the actual acquisition reservation callback. No
+            // simulated parser, global hook or timing-based Stop is involved.
+            let gate = self.gate.lock().unwrap().take();
+            if let Some((reached, release)) = gate {
+                reached.send(PreflightEvent::Entered).unwrap();
+                release
+                    .recv_timeout(std::time::Duration::from_secs(30))
+                    .expect("release held descriptor reservation");
+            }
+            Ok(grant)
+        }
+        fn capacity_epoch(&self, _: u64) -> u64 {
+            0
+        }
+    }
+    #[derive(Default)]
+    struct JobAdmissionCalls(AtomicUsize);
+    impl crate::JobAdmission for JobAdmissionCalls {
+        fn admit(
+            &self,
+            _: &JobSpec,
+            _: &[JobRecord],
+            _: &crate::JobAdmissionIdentity,
+        ) -> crate::Admission {
+            self.0.fetch_add(1, Ordering::AcqRel);
+            crate::Admission::Admit
+        }
+    }
+    fn local_vrt_session() -> (tempfile::TempDir, Session, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let dem = dir.path().join("dem.tif");
+        gradient_geotiff(&dem);
+        let vrt = dir.path().join("local.vrt");
+        remote_child_vrt(&vrt, dem.to_str().unwrap());
+        let mut spec = crate::terrain::test_support::import_spec(&vrt);
+        spec.ownership = TerrainSourceOwnership::Linked;
+        let mut session = Session::new("Stopped local descriptor");
+        let prepared = session
+            .snapshot_terrain_import(spec, read_control())
             .unwrap()
-            .contains("currently has no cancellation point")
+            .prepare()
+            .unwrap();
+        let id = session
+            .commit_terrain_import(prepared, "Relief")
+            .unwrap()
+            .id;
+        session.take_change_events();
+        (dir, session, id)
+    }
+    fn rows(id: &str) -> [(&'static str, Value); 4] {
+        [
+            (
+                "terrain.contours.run",
+                json!({"source_layer_id": id, "interval_m": 20.0, "name": "Contours"}),
+            ),
+            (
+                "terrain.classes.run",
+                json!({"source_layer_id": id, "kind": "slope", "boundaries": [0.0, 15.0, 90.0], "name": "Slope"}),
+            ),
+            ("terrain.source.verify", json!({"layer_id": id})),
+            ("terrain.mask.verify", json!({"layer_id": id})),
+        ]
+    }
+    fn private_budget(host: &Arc<Host>) -> TerrainMemoryBudget {
+        let budget = TerrainMemoryBudget::new(128 << 20, u64::MAX).unwrap();
+        budget.install_resources(host.clone()).unwrap();
+        budget
+    }
+    #[test]
+    fn terrain_preflight_unit_stop_during_descriptor_reservation_starts_no_later_read() {
+        for index in 0..4 {
+            let (_dir, mut session, id) = local_vrt_session();
+            let (row, args) = rows(&id).into_iter().nth(index).unwrap();
+            let host = Arc::new(Host::default());
+            let budget = private_budget(&host);
+            let read = budget.control();
+            // A real VRT requires metadata, XML and child reservations. This
+            // positive control proves that a second reservation is reachable.
+            session.validate_local_terrain_input(&id, &read).unwrap();
+            assert!(host.calls.load(Ordering::Acquire) >= 3);
+            assert_eq!(budget.used_bytes(), 0);
+            assert_eq!(host.used.load(Ordering::Acquire), 0);
+            host.calls.store(0, Ordering::Release);
+            let (reached, events) = mpsc::channel();
+            let (release, resume) = mpsc::channel();
+            *host.gate.lock().unwrap() = Some((reached.clone(), resume));
+            session.terrain_source_validation_control = Some(read.clone());
+            let control = session
+                .begin_agent_run(&session.document_id().to_string())
+                .unwrap();
+            let worker_control = control.clone();
+            let worker = std::thread::spawn(move || {
+                // This is a private read-preflight unit, not authorized tool
+                // dispatch. No domain handler, registration or publisher runs.
+                // The separate public guard control below records that gap.
+                session.active_agent_control = Some(worker_control);
+                let args = crate::capabilities::registry::Arguments::new(
+                    args.as_object().unwrap().clone(),
+                    crate::capabilities::registry::Registry::PRODUCTION,
+                );
+                let result = super::super::remote_layer(&session, &args, &id, row);
+                reached
+                    .send(PreflightEvent::Returned(format!("{result:?}")))
+                    .unwrap();
+                (session, result, _dir)
+            });
+            match events.recv_timeout(std::time::Duration::from_secs(30)) {
+                Ok(PreflightEvent::Entered) => {}
+                Ok(PreflightEvent::Returned(result)) => {
+                    let (_session, _, _directory) = worker.join().unwrap();
+                    panic!(
+                        "{row} private preflight returned before descriptor reservation: {result}"
+                    );
+                }
+                Err(error) => panic!(
+                    "{row} reached neither descriptor reservation nor an early outcome: {error}"
+                ),
+            }
+            let held = budget.used_bytes();
+            assert!(held > 0);
+            assert_eq!(host.used.load(Ordering::Acquire), held);
+            assert_eq!(host.calls.load(Ordering::Acquire), 1);
+            assert!(control.stop());
+            assert!(matches!(
+                read.check_cancelled(),
+                Err(TerrainReadError::Cancelled)
+            ));
+            assert_eq!(budget.used_bytes(), held, "Stop retains entered callback");
+            assert_eq!(host.used.load(Ordering::Acquire), held);
+            assert_eq!(host.calls.load(Ordering::Acquire), 1);
+            release.send(()).unwrap();
+            let (_session, result, _directory) = worker.join().unwrap();
+            assert!(
+                matches!(&result, Err(crate::SessionError::Cancelled)),
+                "{row}: {result:?}"
+            );
+            assert_eq!(
+                host.calls.load(Ordering::Acquire),
+                1,
+                "no second reservation"
+            );
+            assert_eq!(budget.used_bytes(), 0);
+            assert_eq!(host.used.load(Ordering::Acquire), 0);
+        }
+    }
+
+    #[test]
+    fn terrain_controlled_job_rows_refuse_before_preflight_pending_publication_audit() {
+        for index in 0..4 {
+            let (_directory, mut session, id) = local_vrt_session();
+            let (row, args) = rows(&id).into_iter().nth(index).unwrap();
+            let host = Arc::new(Host::default());
+            let budget = private_budget(&host);
+            session.terrain_source_validation_control = Some(budget.control());
+            let jobs = session.jobs();
+            let before_jobs = jobs.list();
+            let admissions = Arc::new(JobAdmissionCalls::default());
+            jobs.set_admission(Some(admissions.clone()));
+            let before = session.project_json().unwrap();
+            let undo = session.history.undo_step_id();
+            let redo = session.history.redo_step_id();
+            let control = session
+                .begin_agent_run(&session.document_id().to_string())
+                .unwrap();
+            let outcome = session.invoke_agent_controlled(
+                &control,
+                InvokeRequest::new(row, args)
+                    .with_idempotency_key(Some("guarded-descriptor-read".into())),
+            );
+            assert_eq!(
+                outcome,
+                Outcome::Unavailable {
+                    state: "pending-adapter".into(),
+                    owner: Some("#44".into()),
+                    milestone: None,
+                },
+                "{row}: full scope does not waive controlled job publication audit"
+            );
+            assert_eq!(host.calls.load(Ordering::Acquire), 0);
+            assert_eq!(budget.used_bytes(), 0);
+            assert_eq!(host.used.load(Ordering::Acquire), 0);
+            assert_eq!(admissions.0.load(Ordering::Acquire), 0);
+            assert_eq!(jobs.list(), before_jobs);
+            assert_eq!(session.project_json().unwrap(), before);
+            assert_eq!(session.history.undo_step_id(), undo);
+            assert_eq!(session.history.redo_step_id(), redo);
+            assert!(session.take_change_events().is_empty());
+        }
+    }
+
+    #[test]
+    fn terrain_preflight_cancellation_is_not_source_verification_diagnostics() {
+        for index in 0..4 {
+            let (_dir, mut session, id) = local_vrt_session();
+            let (row, args) = rows(&id).into_iter().nth(index).unwrap();
+            let before = session.project_json().unwrap();
+            let before_jobs = session.job_list();
+            let read = read_control();
+            read.cancel();
+            session.terrain_source_validation_control = Some(read);
+            // No active run can mask a swallowed cancellation with the later
+            // registration gate: this exercises the adapter's typed result.
+            let outcome = call(&mut session, row, args);
+            assert!(
+                matches!(outcome, Outcome::Cancelled { job_id: None }),
+                "{row}: {outcome:?}"
+            );
+            assert_eq!(session.project_json().unwrap(), before);
+            assert_eq!(session.job_list(), before_jobs);
+            assert!(session.take_change_events().is_empty());
+        }
+        let (dir, mut session, id) = local_vrt_session();
+        std::fs::remove_file(dir.path().join("local.vrt")).unwrap();
+        let before = session.project_json().unwrap();
+        let verification = result(call(
+            &mut session,
+            "terrain.source.verify",
+            json!({"layer_id": id}),
+        ));
+        assert_eq!(verification["ready"], false);
+        assert!(!verification["diagnostics"].as_array().unwrap().is_empty());
+        assert_eq!(session.project_json().unwrap(), before);
+        assert_eq!(
+            job(&session, &verification["job_id"]).state,
+            JobState::Completed
+        );
+        assert!(session.take_change_events().is_empty());
+    }
+}
+
+#[test]
+fn terrain_benchmark_bounds_and_registry_cancellation() {
+    let mut s = Session::new("bounded benchmark");
+    for (args, field) in [
+        (json!({"width": 0}), "/width"),
+        (json!({"width": 2049}), "/width"),
+        (json!({"height": 18446744073709551615u64}), "/height"),
+        (json!({"tile_size": 0}), "/tile_size"),
+        (
+            json!({"width": 2048, "height": 2048, "tile_size": 1}),
+            "/tile_size",
+        ),
+    ] {
+        assert_eq!(
+            problems(&s.invoke(InvokeRequest::new("terrain.benchmark.run", args))),
+            vec![(field.into(), "range".into())]
+        );
+    }
+    assert!(s.job_list().is_empty(), "invalid work never admits a job");
+    let schema = crate::capabilities::registry::argument_schema(
+        crate::capabilities::find("terrain.benchmark.run").unwrap(),
     );
+    for name in ["width", "height"] {
+        assert_eq!(schema["properties"][name]["minimum"], 1);
+        assert_eq!(schema["properties"][name]["maximum"], 2048);
+    }
+    assert_eq!(schema["properties"]["tile_size"]["maximum"], 1024);
+    let (outcome, record) = cancelled_during_progress(
+        &mut s,
+        "terrain.benchmark.run",
+        json!({"width": 1024, "height": 1024, "tile_size": 128, "backend": "cpu"}),
+        "run",
+        1,
+    );
+    assert!(matches!(outcome, Outcome::Cancelled { .. }), "{outcome:?}");
+    assert_eq!(record.state, JobState::Cancelled);
+    assert_eq!(
+        record.progress.unwrap().done,
+        1,
+        "cancel after exactly one completed tile"
+    );
+    assert!(record.result.is_none(), "no partial success report");
+    assert_eq!(s.revision(), 0);
+    let defaults = result(s.invoke(InvokeRequest::new(
+        "terrain.benchmark.run",
+        json!({"backend": "cpu"}),
+    )));
+    assert_eq!(defaults["width"], 1024);
+    assert_eq!(defaults["height"], 1024);
+    assert_eq!(defaults["tiles"], 4);
+    assert!(crate::terrain_execution::validate_agent_benchmark(2048, 2048, 32).is_ok());
+    assert!(
+        s.terrain_benchmark_job(
+            (u64::MAX, 1),
+            512,
+            crate::terrain_execution::Backend::Cpu,
+            67108864,
+            JobRequest::default()
+        )
+        .is_err()
+    );
+}
+
+/// The authorized native source workflow remains usable. The same prepared
+/// HTTPS lineage is refused by local rows and by worker resolver defenses, with
+/// a real controlled HTTP source recording every successful request.
+#[test]
+fn terrain_local_worker_authority_is_retained_and_native_explicit_verification_works() {
+    use crate::derived_terrain::{ClassSettings, ClassSpec, ContourSettings, ContourSpec};
+    use carto_testkit::terrain::http::{HttpResource, TerrainHttpServer};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dem.tif");
+    gradient_geotiff(&path);
+    let server = TerrainHttpServer::start();
+    server.set(
+        "/dem.tif",
+        HttpResource::new(
+            std::fs::read(&path).unwrap(),
+            "\"terrain-v1\"",
+            "image/tiff",
+        ),
+    );
+    let local_url = server.url("/dem.tif");
+    let resolver: Arc<TerrainUrlResolver> = Arc::new(move |_| Ok(local_url.clone()));
+    let mut spec = crate::terrain::test_support::import_spec(&path);
+    spec.ownership = crate::TerrainSourceOwnership::Linked;
+    spec.sources[0].location = TerrainLocation::Https {
+        url: "https://terrain.example.invalid/dem.tif".into(),
+    };
+    let mut s = Session::new("remote native");
+    let prepared = s
+        .snapshot_terrain_import(spec, big_control())
+        .unwrap()
+        .with_url_resolver(resolver.clone())
+        .prepare()
+        .unwrap();
+    let terrain = s
+        .commit_terrain_import(prepared, "Remote terrain")
+        .unwrap()
+        .id;
+    assert!(!server.requests().is_empty(), "actual fixture acquisition");
+    let count = server.requests().len();
+    let refused = || super::local_only_url_resolver();
+    let contour_spec = ContourSpec {
+        source: terrain.parse().unwrap(),
+        aoi: None,
+        settings: ContourSettings::default(),
+        parent: None,
+        replace: None,
+    };
+    let error = s
+        .snapshot_contours(contour_spec.clone(), big_control())
+        .unwrap()
+        .with_url_resolver(refused())
+        .prepare()
+        .err()
+        .expect("local contour worker refused");
+    assert!(
+        matches!(
+            error,
+            crate::SessionError::Terrain(TerrainReadError::NetworkRequired)
+        ),
+        "{error}"
+    );
+    let class_spec = ClassSpec {
+        source: terrain.parse().unwrap(),
+        aoi: None,
+        settings: ClassSettings::slope(),
+        parent: None,
+        replace: None,
+    };
+    let error = s
+        .snapshot_classes(class_spec, big_control())
+        .unwrap()
+        .with_url_resolver(refused())
+        .prepare()
+        .err()
+        .expect("local class worker refused");
+    assert!(
+        matches!(
+            error,
+            crate::SessionError::Terrain(TerrainReadError::NetworkRequired)
+        ),
+        "{error}"
+    );
+    let control = big_control();
+    let error = s
+        .capture_terrain_render(&terrain, TerrainQuality::Final, &control)
+        .unwrap()
+        .with_url_resolver(refused())
+        .prepare(s.db.as_ref(), &control)
+        .err()
+        .expect("local render capture refused");
+    assert!(
+        matches!(error, TerrainReadError::NetworkRequired),
+        "{error}"
+    );
+    let error = s
+        .snapshot_terrain_sources(&terrain)
+        .unwrap()
+        .with_url_resolver(refused())
+        .verify(&big_control())
+        .expect_err("local verification refused");
+    assert!(
+        matches!(
+            error,
+            crate::SessionError::Terrain(TerrainReadError::NetworkRequired)
+        ),
+        "{error}"
+    );
+    assert_eq!(
+        server.requests().len(),
+        count,
+        "all local workers reject before HTTP"
+    );
+    let verification = s
+        .snapshot_terrain_sources(&terrain)
+        .unwrap()
+        .with_url_resolver(resolver.clone())
+        .verify(&big_control())
+        .unwrap();
+    assert!(
+        s.finish_terrain_source_verification(verification)
+            .unwrap()
+            .ready
+    );
+    assert!(
+        server.requests().len() > count,
+        "explicit native verification reopens actual HTTP source"
+    );
+    let prepared = s
+        .snapshot_contours(contour_spec, big_control())
+        .unwrap()
+        .with_url_resolver(resolver)
+        .prepare()
+        .unwrap();
+    let generated = s
+        .commit_contours(prepared, "Native remote contours")
+        .unwrap()
+        .id;
+    let count = server.requests().len();
+    let jobs = s.job_list().len();
+    for (row, args) in [
+        ("terrain.source.verify", json!({"layer_id": terrain})),
+        ("terrain.mask.verify", json!({"layer_id": terrain})),
+        (
+            "terrain.contours.run",
+            json!({"source_layer_id": generated, "interval_m": 20.0, "name": "C"}),
+        ),
+        (
+            "terrain.classes.run",
+            json!({"source_layer_id": generated, "kind": "slope", "boundaries": [0.0, 15.0, 90.0], "name": "S"}),
+        ),
+    ] {
+        assert_eq!(
+            s.invoke(InvokeRequest::new(row, args)),
+            denied(row, "network"),
+            "{row}"
+        );
+    }
+    assert_eq!(
+        server.requests().len(),
+        count,
+        "local rows add no HTTP request"
+    );
+    assert_eq!(s.job_list().len(), jobs, "local rows add no job");
 }

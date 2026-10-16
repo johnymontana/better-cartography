@@ -916,6 +916,15 @@ fn output_local_terrain_worker_refuses_changed_nested_vrt_before_any_connection(
     // Replace only its nested descriptor after capture, before worker traversal.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
+    // Capture both local-authority paths while the descriptor is still local.
+    // Mutating it afterward tests each worker's retained resolver independently
+    // of the now-shared preflight validator.
+    let PreparedInvocation::Preview(preview) = session.prepare_invocation(InvokeRequest::new(
+        "render.png.render",
+        json!({"width":32,"height":32}),
+    )) else {
+        panic!("local preview capture")
+    };
     write_vrt(
         &nested,
         &format!(
@@ -930,7 +939,7 @@ fn output_local_terrain_worker_refuses_changed_nested_vrt_before_any_connection(
     assert!(
         outcome
             .to_json()
-            .contains(crate::terrain::REMOTE_INPUT_REFUSED),
+            .contains(&carto_terrain::TerrainReadError::NetworkRequired.to_string()),
         "{}",
         outcome.to_json()
     );
@@ -944,12 +953,6 @@ fn output_local_terrain_worker_refuses_changed_nested_vrt_before_any_connection(
         .unwrap();
     assert_eq!(record.state, crate::JobState::Failed);
     // The same retained worker authority applies to read-only preview capture.
-    let PreparedInvocation::Preview(preview) = session.prepare_invocation(InvokeRequest::new(
-        "render.png.render",
-        json!({"width":32,"height":32}),
-    )) else {
-        panic!("local preview capture")
-    };
     let outcome = preview
         .prepare()
         .err()
@@ -957,7 +960,7 @@ fn output_local_terrain_worker_refuses_changed_nested_vrt_before_any_connection(
     assert!(
         outcome
             .to_json()
-            .contains(crate::terrain::REMOTE_INPUT_REFUSED),
+            .contains(&carto_terrain::TerrainReadError::NetworkRequired.to_string()),
         "{}",
         outcome.to_json()
     );

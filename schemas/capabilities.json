@@ -8024,31 +8024,37 @@
     },
     {
       "id": "terrain.benchmark.run",
-      "version": 1,
+      "version": 2,
       "domain": "terrain",
       "kind": "job",
-      "summary": "Stream a procedural classic workload (100M cells by default) and report stage timings. Runs inline and currently has no cancellation point; another invoke cannot interrupt it. The job ends after the workload returns.",
+      "summary": "Stream a bounded procedural classic workload (1024 × 1024 by default, at most 2048 × 2048 and 4096 tiles) and report stage timings. Runs inline; another invoke cannot interrupt it. Host Stop/Engine.cancel_job stops the shared control between tiles; acknowledgement does not mean physical completion.",
       "arguments": [
         {
           "name": "width",
           "type": "integer",
           "unit": "none",
           "required": false,
-          "doc": "Procedural grid columns (10000 by default)."
+          "doc": "Procedural grid columns, 1 to 2048 (1024 by default).",
+          "minimum": 1,
+          "maximum": 2048
         },
         {
           "name": "height",
           "type": "integer",
           "unit": "none",
           "required": false,
-          "doc": "Procedural grid rows (10000 by default)."
+          "doc": "Procedural grid rows, 1 to 2048 (1024 by default).",
+          "minimum": 1,
+          "maximum": 2048
         },
         {
           "name": "tile_size",
           "type": "integer",
           "unit": "none",
           "required": false,
-          "doc": "Execution tile size, 1 to 1024 (512 by default)."
+          "doc": "Execution tile size, 1 to 1024 (512 by default); the grid may contain at most 4096 tiles.",
+          "minimum": 1,
+          "maximum": 1024
         },
         {
           "name": "backend",
@@ -8079,11 +8085,12 @@
       },
       "effect": "inspect",
       "prerequisites": [],
-      "cancellable": false,
+      "cancellable": true,
       "undoable": false,
       "owner": "#328",
       "tests": [
-        "terrain_benchmark_run_reports_a_small_procedural_workload"
+        "terrain_benchmark_run_reports_a_small_procedural_workload",
+        "terrain_benchmark_bounds_and_registry_cancellation"
       ],
       "bindings": {
         "session": [
@@ -8370,10 +8377,15 @@
       "undoable": true,
       "owner": "#328",
       "tests": [
+        "terrain_local_rows_check_generated_lineage_and_current_nested_descriptors_without_connections",
+        "terrain_local_worker_authority_is_retained_and_native_explicit_verification_works",
         "classes_reject_closed_canceled_locked_stale_and_cross_product_publication",
         "classes_share_one_step_publication_and_keep_style_labels_and_retained_assets",
         "native_classes_match_shared_descriptor_and_reject_duplicate_or_canceled_publication",
-        "terrain_classes_run_matches_session"
+        "terrain_classes_run_matches_session",
+        "terrain_preflight_unit_stop_during_descriptor_reservation_starts_no_later_read",
+        "terrain_controlled_job_rows_refuse_before_preflight_pending_publication_audit",
+        "terrain_preflight_cancellation_is_not_source_verification_diagnostics"
       ],
       "bindings": {
         "session": [
@@ -8612,9 +8624,14 @@
       "undoable": true,
       "owner": "#328",
       "tests": [
+        "terrain_local_rows_check_generated_lineage_and_current_nested_descriptors_without_connections",
+        "terrain_local_worker_authority_is_retained_and_native_explicit_verification_works",
         "contour_command_is_one_step_and_regeneration_preserves_current_style_and_label_ids",
         "native_adapter_matches_shared_generation_and_rejects_canceled_late_commit",
         "terrain_contours_run_matches_session",
+        "terrain_preflight_unit_stop_during_descriptor_reservation_starts_no_later_read",
+        "terrain_controlled_job_rows_refuse_before_preflight_pending_publication_audit",
+        "terrain_preflight_cancellation_is_not_source_verification_diagnostics",
         "terrain_jobs_cancel_stale_missing_asset_and_invalid_units_commit_nothing"
       ],
       "bindings": {
@@ -9315,7 +9332,10 @@
       "tests": [
         "unrelated_data_changes_revalidate_without_discarding_prepared_masks",
         "mask_preset_remaps_every_typed_edge_and_preserves_explicit_vector_identity",
-        "terrain_mask_verify_runs_one_inline_job_and_changes_nothing"
+        "terrain_mask_verify_runs_one_inline_job_and_changes_nothing",
+        "terrain_preflight_unit_stop_during_descriptor_reservation_starts_no_later_read",
+        "terrain_controlled_job_rows_refuse_before_preflight_pending_publication_audit",
+        "terrain_preflight_cancellation_is_not_source_verification_diagnostics"
       ],
       "bindings": {
         "session": [
@@ -11221,8 +11241,13 @@
       "undoable": false,
       "owner": "#328",
       "tests": [
+        "terrain_local_rows_check_generated_lineage_and_current_nested_descriptors_without_connections",
+        "terrain_local_worker_authority_is_retained_and_native_explicit_verification_works",
         "linked_source_verification_is_explicit_and_never_changes_model_or_history",
-        "terrain_source_verify_runs_one_inline_job_and_changes_nothing"
+        "terrain_source_verify_runs_one_inline_job_and_changes_nothing",
+        "terrain_preflight_unit_stop_during_descriptor_reservation_starts_no_later_read",
+        "terrain_controlled_job_rows_refuse_before_preflight_pending_publication_audit",
+        "terrain_preflight_cancellation_is_not_source_verification_diagnostics"
       ],
       "bindings": {
         "session": [

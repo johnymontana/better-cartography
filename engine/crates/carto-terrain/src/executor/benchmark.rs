@@ -112,6 +112,29 @@ pub fn run(
     budget_bytes: u64,
     physical_ram: u64,
 ) -> Result<BenchmarkReport> {
+    let budget = TerrainMemoryBudget::new(budget_bytes, physical_ram)?;
+    run_with_control(
+        width,
+        height,
+        tile_size,
+        backend,
+        &budget.control(),
+        |_, _| {},
+    )
+}
+
+/// Use the caller's cancellation and accounting for every tile. The progress
+/// callback runs after a completed tile and can request cancellation before the
+/// next one; a stopped run never returns a partial report as success.
+pub fn run_with_control(
+    width: u64,
+    height: u64,
+    tile_size: u32,
+    backend: Backend,
+    control: &TerrainReadControl,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<BenchmarkReport> {
+    control.check_cancelled()?;
     if tile_size == 0 || tile_size > 1024 {
         return Err(invalid("benchmark tile size must be 1..1024"));
     }
@@ -128,8 +151,6 @@ pub fn run(
         TerrainQuality::Final,
         "analytic-sinusoids-r1",
     )?;
-    let budget = TerrainMemoryBudget::new(budget_bytes, physical_ram)?;
-    let control = budget.control();
     let mut provider = ProceduralElevation::new(grid);
     let mut executor = TerrainExecutor::new(backend, 0);
     let mut r = BenchmarkReport {
@@ -149,7 +170,7 @@ pub fn run(
         readback_ns: 0,
         sink_ns: 0,
         peak_terrain_bytes: 0,
-        budget_bytes: budget.limit(),
+        budget_bytes: control.max_bytes(),
         metal_nodes: 0,
         cpu_nodes: 0,
         checksum: 0.0,
@@ -160,16 +181,21 @@ pub fn run(
         )
         .into(),
     };
+    let total = width
+        .div_ceil(tile_size as u64)
+        .checked_mul(height.div_ceil(tile_size as u64))
+        .ok_or_else(|| invalid("benchmark tile count overflows"))?;
     let start = Instant::now();
     for y in (0..height).step_by(tile_size as usize) {
         for x in (0..width).step_by(tile_size as usize) {
+            control.check_cancelled()?;
             let w = GridWindow {
                 x: x as i64,
                 y: y as i64,
                 width: (width - x).min(tile_size as u64) as u32,
                 height: (height - y).min(tile_size as u64) as u32,
             };
-            let result = executor.execute_window(&plan, &mut provider, w, &control)?;
+            let result = executor.execute_window(&plan, &mut provider, w, control)?;
             r.tiles += 1;
             r.source_ns += result.stats.source_ns;
             for n in &result.stats.nodes {
@@ -193,6 +219,8 @@ pub fn run(
                 }
             }
             r.sink_ns += ns(sink);
+            progress(r.tiles, total);
+            control.check_cancelled()?;
         }
     }
     r.elapsed_ns = ns(start);

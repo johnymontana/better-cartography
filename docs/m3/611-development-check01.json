@@ -1,0 +1,1946 @@
+{
+  "evidence_version": 1,
+  "issue": 611,
+  "recorded_date": "2026-10-15",
+  "kind": "coordinated focused development checks; not full CI",
+  "latest_status": "passed selected development checks",
+  "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+  "latest_executed_source": "9f4c2c7636461ad71c3e4cf3875cc8587ad65df0",
+  "canonical_schema_head": "7504b34ad7846e692a8236a68c92d2f9c570e533",
+  "tested_merge": "7f624421e31780da162e027a861a7a11b5175f69",
+  "tested_tree": "cf3c2ed8cc7715dfaf709b1c35278d181df43fac",
+  "latest_receipt_sha256": "968601009455f1a17411274700225f899bd1a68ebd9529b9bce94d0a60222b31",
+  "latest_passing_named_test_executions": 156,
+  "latest_passing_named_test_executions_by_step": {
+    "terrain-adapters": 62,
+    "terrain-dependency-integration": 7,
+    "output-ownership": 16,
+    "render-adapters": 4,
+    "map-export": 67
+  },
+  "qualification_limits": [
+    "The held Stop regression calls the private production remote_layer read preflight with a private cfg(test) active-run setup. It proves exact leased-token cancellation, held reservation ownership until callback return, no later reservation and settled accounting. It does not exercise authorized controlled Job dispatch, job registration, a job worker or publication.",
+    "A separate actual public invoke_agent_controlled regression proves that four local terrain Job rows refuse pending-adapter, owner #44, before preflight/admission, with no acquisitions, jobs, project/history changes or change events.",
+    "SAFE_JOBS remains unchanged and contains the four audited export rows. All implemented Terrain v1 Job rows still require individual controlled publication/Stop audit under https://github.com/johnymontana/better-cartography/issues/720, now a dependency of #328 and #691. No production guard entry or dispatch authority was widened; the private preflight unit deliberately does not invoke dispatch.",
+    "The latest receipt requires GPU and terrain fixtures, but records only the selected commands. It is not a full cargo test --workspace run, benchmark/CLI smoke gate, paired bindings/app build, native app check, actual 16 GB qualification, model run, human acceptance or full M3.1 activation.",
+    "Full exact-current-main local CI and native/integration qualification remain pending for this branch. Historical pending statements in the accompanying Markdown describe their original checkpoints; the latest selected-check results here supersede them only for those explicitly executed commands."
+  ],
+  "attempts": [
+    {
+      "attempt": 1,
+      "original_receipt_path": "/tmp/m31-dev611-20261015-attempt01/receipt.json",
+      "original_receipt_sha256": "aafee94f47526f33803eda114774febfec5037acedb2761d0077afbc29f5f0e2",
+      "interpretation": "Failed before tests: removed terrain_remote_input output caller, removed REMOTE_INPUT_REFUSED test constants and an inaccessible argument_schema path prevented compilation. Formatting passed. No schema generation or runtime test step ran.",
+      "receipt": {
+        "issue": 611,
+        "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+        "head": "77abcce1fbef6ff6c8cefb616b40cc9f7320c2a4",
+        "merge": "5e571571be75c07f544dfffad494311945143454",
+        "initial_tree": "a2c0e66b383f0a1007d6824201ce35d1b5a2fea3",
+        "kind": "development focused; not full CI",
+        "status": "failed",
+        "steps": [
+          {
+            "name": "format",
+            "command": [
+              "cargo",
+              "fmt",
+              "--all",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 1.4615099579968955,
+            "log": "/tmp/m31-dev611-20261015-attempt01/format.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "clippy",
+            "command": [
+              "cargo",
+              "clippy",
+              "--workspace",
+              "--all-targets",
+              "--",
+              "-D",
+              "warnings"
+            ],
+            "exit_code": 101,
+            "seconds": 12.602139750000788,
+            "log": "/tmp/m31-dev611-20261015-attempt01/clippy.log",
+            "sha256": "eb235a1d236e69428ff9eac16e9aedbd50f8e62781bb20a9cd81030b60f30864"
+          }
+        ],
+        "required_gpu": true,
+        "required_terrain_fixtures": true,
+        "config": {
+          "issue": 611,
+          "worktree": "codex-611-terrain-local-sources",
+          "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+          "head": "77abcce1fbef6ff6c8cefb616b40cc9f7320c2a4",
+          "output": "/tmp/m31-dev611-20261015-attempt01",
+          "generate_schemas": true,
+          "schema_commit_subject": "Generate canonical local terrain source capability schemas",
+          "independent_stop_review": "Root reviewed 3de9d05b..77abcce1: private per-session test seam holds the actual native descriptor reservation; cancellation is propagated before diagnostic fallback, old missing-source semantics retained, no production P1/P2 found. New tests remain unexecuted until this run.",
+          "pre_schema_steps": [
+            [
+              "format",
+              [
+                "cargo",
+                "fmt",
+                "--all",
+                "--check"
+              ]
+            ],
+            [
+              "clippy",
+              [
+                "cargo",
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings"
+              ]
+            ]
+          ],
+          "post_schema_steps": [
+            [
+              "core-schemas",
+              [
+                "cargo",
+                "run",
+                "-p",
+                "carto-core",
+                "--example",
+                "schemas",
+                "--",
+                "--check"
+              ]
+            ],
+            [
+              "capability-schemas",
+              [
+                "cargo",
+                "run",
+                "-p",
+                "carto-session",
+                "--example",
+                "capabilities",
+                "--",
+                "--check"
+              ]
+            ],
+            [
+              "terrain-adapters",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "capabilities::adapters::terrain::",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "local-descriptors",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "local_input",
+                "--",
+                "--nocapture"
+              ]
+            ]
+          ]
+        },
+        "config_sha256": "fe2934d9f1cf43b73b81bec069695a6d1da003fd5077cb135ed31110b54b567a",
+        "script_sha256": "32836179ad423edea913ef3339b29134cf1b5d7721e5ceda3fa49e0e01ee5597"
+      },
+      "log_observations": [
+        {
+          "step": "format",
+          "log_sha256_verified": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "step": "clippy",
+          "log_sha256_verified": "eb235a1d236e69428ff9eac16e9aedbd50f8e62781bb20a9cd81030b60f30864",
+          "failure_log_utf8": "    Checking carto-terrain v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/crates/carto-terrain)\n    Checking carto-data v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/crates/carto-data)\n    Checking carto-render v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/crates/carto-render)\n    Checking carto-session v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/crates/carto-session)\nerror[E0425]: cannot find function `argument_schema` in module `crate::capabilities`\n    --> crates/carto-session/src/capabilities/adapters/terrain/tests.rs:2545:39\n     |\n2545 |     let schema = crate::capabilities::argument_schema(\n     |                                       ^^^^^^^^^^^^^^^ not found in `crate::capabilities`\n     |\nnote: function `crate::eval::tests::registry::argument_schema` exists but is inaccessible\n    --> crates/carto-session/src/capabilities/registry.rs:540:1\n     |\n 540 | pub fn argument_schema(row: &Capability) -> Value {\n     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not accessible\n\nerror[E0425]: cannot find value `REMOTE_INPUT_REFUSED` in module `crate::terrain`\n   --> crates/carto-session/src/map_export/tests.rs:933:39\n    |\n933 |             .contains(crate::terrain::REMOTE_INPUT_REFUSED),\n    |                                       ^^^^^^^^^^^^^^^^^^^^ not found in `crate::terrain`\n\nerror[E0425]: cannot find value `REMOTE_INPUT_REFUSED` in module `crate::terrain`\n   --> crates/carto-session/src/map_export/tests.rs:960:39\n    |\n960 |             .contains(crate::terrain::REMOTE_INPUT_REFUSED),\n    |                                       ^^^^^^^^^^^^^^^^^^^^ not found in `crate::terrain`\n\nerror[E0599]: no method named `terrain_remote_input` found for reference `&Session` in the current scope\n   --> crates/carto-session/src/output.rs:372:22\n    |\n371 |                   LayerKind::Terrain { .. } => s\n    |  ______________________________________________-\n372 | |                     .terrain_remote_input(&layer.id.to_string())\n    | |_____________________-^^^^^^^^^^^^^^^^^^^^\n    |\nhelp: there is a method `terrain_settings` with a similar name\n    |\n372 -                     .terrain_remote_input(&layer.id.to_string())\n372 +                     .terrain_settings(&layer.id.to_string())\n    |\n\nFor more information about this error, try `rustc --explain E0599`.\nerror: could not compile `carto-session` (lib) due to 1 previous error\nwarning: build failed, waiting for other jobs to finish...\nSome errors have detailed explanations: E0425, E0599.\nFor more information about an error, try `rustc --explain E0425`.\nerror: could not compile `carto-session` (lib test) due to 4 previous errors\n"
+        }
+      ]
+    },
+    {
+      "attempt": 2,
+      "original_receipt_path": "/tmp/m31-dev611-20261015-attempt02/receipt.json",
+      "original_receipt_sha256": "d42a32bd3f0f64670d0fa784f0d29dfab71315b5839400dbec8b5cedfb645410",
+      "interpretation": "Failed before tests: strict Clippy rejected one test err().expect() expression. Formatting passed. No schema generation or runtime test step ran.",
+      "receipt": {
+        "issue": 611,
+        "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+        "head": "8be649ca7c86cd206bacc847a0118a245dd038a5",
+        "merge": "3fc06584ab0723745278d261255bb6f06a9b82a3",
+        "initial_tree": "580bd062f43fbb80958c21fe9ea7708f36536c41",
+        "kind": "development focused; not full CI",
+        "status": "failed",
+        "steps": [
+          {
+            "name": "format",
+            "command": [
+              "cargo",
+              "fmt",
+              "--all",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 1.3965172919997713,
+            "log": "/tmp/m31-dev611-20261015-attempt02/format.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "clippy",
+            "command": [
+              "cargo",
+              "clippy",
+              "--workspace",
+              "--all-targets",
+              "--",
+              "-D",
+              "warnings"
+            ],
+            "exit_code": 101,
+            "seconds": 12.914227374996699,
+            "log": "/tmp/m31-dev611-20261015-attempt02/clippy.log",
+            "sha256": "f6be8362590f765d715624095f4b9a76ab603133ee64b8ffeab5b7776ea09e24"
+          }
+        ],
+        "required_gpu": true,
+        "required_terrain_fixtures": true,
+        "config": {
+          "issue": 611,
+          "worktree": "codex-611-terrain-local-sources",
+          "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+          "head": "8be649ca7c86cd206bacc847a0118a245dd038a5",
+          "output": "/tmp/m31-dev611-20261015-attempt02",
+          "generate_schemas": true,
+          "schema_commit_subject": "Generate canonical local terrain source capability schemas",
+          "independent_stop_review": "Root reviewed 3de9d05b..77abcce1: private per-session test seam holds the actual native descriptor reservation; cancellation is propagated before diagnostic fallback, old missing-source semantics retained, no production P1/P2 found. New tests remain unexecuted until this run.",
+          "pre_schema_steps": [
+            [
+              "format",
+              [
+                "cargo",
+                "fmt",
+                "--all",
+                "--check"
+              ]
+            ],
+            [
+              "clippy",
+              [
+                "cargo",
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings"
+              ]
+            ]
+          ],
+          "post_schema_steps": [
+            [
+              "core-schemas",
+              [
+                "cargo",
+                "run",
+                "-p",
+                "carto-core",
+                "--example",
+                "schemas",
+                "--",
+                "--check"
+              ]
+            ],
+            [
+              "capability-schemas",
+              [
+                "cargo",
+                "run",
+                "-p",
+                "carto-session",
+                "--example",
+                "capabilities",
+                "--",
+                "--check"
+              ]
+            ],
+            [
+              "terrain-adapters",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "capabilities::adapters::terrain::",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "terrain-dependency-integration",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "--test",
+                "terrain_dependencies",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "output-ownership",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "output::",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "render-adapters",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "capabilities::adapters::render::",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "map-export",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "map_export::",
+                "--",
+                "--nocapture"
+              ]
+            ]
+          ],
+          "prior_attempt": {
+            "receipt": "/tmp/m31-dev611-20261015-attempt01/receipt.json",
+            "sha256": "aafee94f47526f33803eda114774febfec5037acedb2761d0077afbc29f5f0e2",
+            "result": "compile failed before tests on removed output helper/string constant and unexported schema test path; reviewed integration corrects callers using their actual control and shared validator"
+          }
+        },
+        "config_sha256": "db239a18883fd5fc2998eb8758780fbbbb9832e33fb7c0c21ba2af72f4f9d165",
+        "script_sha256": "32836179ad423edea913ef3339b29134cf1b5d7721e5ceda3fa49e0e01ee5597"
+      },
+      "log_observations": [
+        {
+          "step": "format",
+          "log_sha256_verified": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "step": "clippy",
+          "log_sha256_verified": "f6be8362590f765d715624095f4b9a76ab603133ee64b8ffeab5b7776ea09e24",
+          "failure_log_utf8": "    Checking carto-terrain v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/crates/carto-terrain)\n    Checking carto-data v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/crates/carto-data)\n    Checking carto-render v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/crates/carto-render)\n    Checking carto-session v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/crates/carto-session)\n    Checking carto-cli v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/crates/carto-cli)\n    Checking carto-ffi v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/crates/carto-ffi)\nerror: called `.err().expect()` on a `Result` value\n    --> crates/carto-session/src/capabilities/adapters/terrain/tests.rs:2688:10\n     |\n2688 |           .err()\n     |  __________^\n2689 | |         .expect(\"local verification refused\");\n     | |_______________^ help: try: `expect_err`\n     |\n     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#err_expect\n     = note: `-D clippy::err-expect` implied by `-D warnings`\n     = help: to override `-D warnings` add `#[allow(clippy::err_expect)]`\n\nerror: could not compile `carto-session` (lib test) due to 1 previous error\n"
+        }
+      ]
+    },
+    {
+      "attempt": 3,
+      "original_receipt_path": "/tmp/m31-dev611-20261015-attempt03/receipt.json",
+      "original_receipt_sha256": "4268383d9ece8d9b766a41dc175bfdf4dd164ad0d223242f3203830c319dca2a",
+      "interpretation": "Formatting, strict workspace/all-target Clippy, core/capability generation and canonical checks passed. The terrain adapter suite passed 60 tests and failed one held fixture after its first-reservation wait timed out. Remaining configured runtime steps did not run. Source inspection found that the fixture incorrectly assumed a terrain Job row could enter public controlled dispatch; SAFE_JOBS still refuses it pending-adapter, owner #44. This failure is retained and is not a Stop/publication pass.",
+      "receipt": {
+        "issue": 611,
+        "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+        "head": "3ac5bff62635ce5f1948be7ab53327b94b1a5e2d",
+        "merge": "f2fb7c841d51fb60065e8b0805b42d0529feab19",
+        "initial_tree": "fb876a4d3163f9fde1f5ba69192795bc6aadc20d",
+        "kind": "development focused; not full CI",
+        "status": "failed",
+        "steps": [
+          {
+            "name": "format",
+            "command": [
+              "cargo",
+              "fmt",
+              "--all",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 1.4004803749994608,
+            "log": "/tmp/m31-dev611-20261015-attempt03/format.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "clippy",
+            "command": [
+              "cargo",
+              "clippy",
+              "--workspace",
+              "--all-targets",
+              "--",
+              "-D",
+              "warnings"
+            ],
+            "exit_code": 0,
+            "seconds": 12.91388150000057,
+            "log": "/tmp/m31-dev611-20261015-attempt03/clippy.log",
+            "sha256": "331779ea4a481b18ae84b87183330a360cc705687088bd80c64d17ed5bb611ed"
+          },
+          {
+            "name": "core-generate",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-core",
+              "--example",
+              "schemas"
+            ],
+            "exit_code": 0,
+            "seconds": 0.570309750000888,
+            "log": "/tmp/m31-dev611-20261015-attempt03/core-generate.log",
+            "sha256": "62a5aa3b8e8061bb62e3be1bd404d849428e8aa9102c852b00c538a18674c1e1"
+          },
+          {
+            "name": "capability-generate",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-session",
+              "--example",
+              "capabilities"
+            ],
+            "exit_code": 0,
+            "seconds": 15.663187666999875,
+            "log": "/tmp/m31-dev611-20261015-attempt03/capability-generate.log",
+            "sha256": "cb66ee307f08c0948ae6fd3b6165c183a3385aab55533d0fe696fd4b19469ec6"
+          },
+          {
+            "name": "core-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-core",
+              "--example",
+              "schemas",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 0.27832479200151283,
+            "log": "/tmp/m31-dev611-20261015-attempt03/core-schemas.log",
+            "sha256": "36cf0bd5441df7da02d4780fd9c1efac174104a37c01eefa3b3660af7e656c56"
+          },
+          {
+            "name": "capability-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-session",
+              "--example",
+              "capabilities",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 0.6769672500013257,
+            "log": "/tmp/m31-dev611-20261015-attempt03/capability-schemas.log",
+            "sha256": "0b85802b56630de8eac739ae0ed9f5aa05324a1f2d0fb1b41a214688bb1c5727"
+          },
+          {
+            "name": "terrain-adapters",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace",
+              "capabilities::adapters::terrain::",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": 101,
+            "seconds": 111.87794370800111,
+            "log": "/tmp/m31-dev611-20261015-attempt03/terrain-adapters.log",
+            "sha256": "3a69f12a4932c8f868f2c336bc866e02df24b38f675d7b55cf5010c3edb1d8a5"
+          }
+        ],
+        "required_gpu": true,
+        "required_terrain_fixtures": true,
+        "config": {
+          "issue": 611,
+          "worktree": "codex-611-terrain-local-sources",
+          "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+          "head": "3ac5bff62635ce5f1948be7ab53327b94b1a5e2d",
+          "output": "/tmp/m31-dev611-20261015-attempt03",
+          "generate_schemas": true,
+          "schema_commit_subject": "Generate canonical local terrain source capability schemas",
+          "independent_stop_review": "Root reviewed 3de9d05b..77abcce1: private per-session test seam holds the actual native descriptor reservation; cancellation is propagated before diagnostic fallback, old missing-source semantics retained, no production P1/P2 found. New tests remain unexecuted until this run.",
+          "pre_schema_steps": [
+            [
+              "format",
+              [
+                "cargo",
+                "fmt",
+                "--all",
+                "--check"
+              ]
+            ],
+            [
+              "clippy",
+              [
+                "cargo",
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings"
+              ]
+            ]
+          ],
+          "post_schema_steps": [
+            [
+              "core-schemas",
+              [
+                "cargo",
+                "run",
+                "-p",
+                "carto-core",
+                "--example",
+                "schemas",
+                "--",
+                "--check"
+              ]
+            ],
+            [
+              "capability-schemas",
+              [
+                "cargo",
+                "run",
+                "-p",
+                "carto-session",
+                "--example",
+                "capabilities",
+                "--",
+                "--check"
+              ]
+            ],
+            [
+              "terrain-adapters",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "capabilities::adapters::terrain::",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "terrain-dependency-integration",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "--test",
+                "terrain_dependencies",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "output-ownership",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "output::",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "render-adapters",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "capabilities::adapters::render::",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "map-export",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "map_export::",
+                "--",
+                "--nocapture"
+              ]
+            ]
+          ],
+          "prior_attempt": {
+            "receipt": "/tmp/m31-dev611-20261015-attempt01/receipt.json",
+            "sha256": "aafee94f47526f33803eda114774febfec5037acedb2761d0077afbc29f5f0e2",
+            "result": "compile failed before tests on removed output helper/string constant and unexported schema test path; reviewed integration corrects callers using their actual control and shared validator"
+          },
+          "prior_second_attempt": {
+            "receipt": "/tmp/m31-dev611-20261015-attempt02/receipt.json",
+            "sha256": "d42a32bd3f0f64670d0fa784f0d29dfab71315b5839400dbec8b5cedfb645410",
+            "result": "Strict Clippy rejected a test err().expect() expression before tests; changed only to expect_err, preserving typed refusal assertion"
+          }
+        },
+        "config_sha256": "9163152f443efd13abbc1d9ce89d0ce10eb476f5d23a1ff2d8845faf81023c6a",
+        "script_sha256": "32836179ad423edea913ef3339b29134cf1b5d7721e5ceda3fa49e0e01ee5597",
+        "generated_schemas": [
+          {
+            "path": "schemas/capabilities.json",
+            "sha256": "46ca0443c39c295688a4c47f0efa1a0f13a567b099e4f00dd36541f0484c978d"
+          },
+          {
+            "path": "schemas/capabilities.schema.json",
+            "sha256": "af5dfa8329bed3d8454b4583e017f43fcfcec3ba6b8e2de09e839fd28ab2ecbc"
+          }
+        ],
+        "schema_head": "b01d08d9155d63c5990e3811b22d83784e784953",
+        "tested_merge": "c40c8a21cf30c10c8ff75dd373d3bf0fc08ea72c",
+        "tested_tree": "4e0787aa90f0b3f3771d453ceef3a70fb88f11d0"
+      },
+      "log_observations": [
+        {
+          "step": "format",
+          "log_sha256_verified": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "step": "clippy",
+          "log_sha256_verified": "331779ea4a481b18ae84b87183330a360cc705687088bd80c64d17ed5bb611ed"
+        },
+        {
+          "step": "core-generate",
+          "log_sha256_verified": "62a5aa3b8e8061bb62e3be1bd404d849428e8aa9102c852b00c538a18674c1e1"
+        },
+        {
+          "step": "capability-generate",
+          "log_sha256_verified": "cb66ee307f08c0948ae6fd3b6165c183a3385aab55533d0fe696fd4b19469ec6"
+        },
+        {
+          "step": "core-schemas",
+          "log_sha256_verified": "36cf0bd5441df7da02d4780fd9c1efac174104a37c01eefa3b3660af7e656c56"
+        },
+        {
+          "step": "capability-schemas",
+          "log_sha256_verified": "0b85802b56630de8eac739ae0ed9f5aa05324a1f2d0fb1b41a214688bb1c5727"
+        },
+        {
+          "step": "terrain-adapters",
+          "log_sha256_verified": "3a69f12a4932c8f868f2c336bc866e02df24b38f675d7b55cf5010c3edb1d8a5",
+          "reported_nonempty_harness_results": [
+            "test result: FAILED. 60 passed; 1 failed; 0 ignored; 0 measured; 721 filtered out; finished in 30.23s"
+          ],
+          "actual_named_test_outcomes": [
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_builtin_preset_list_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_job_discovery_exposes_inline_cancel_limits",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_kernel_describe_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_catalog_list_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_benchmark_run_reports_a_small_procedural_workload",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_compare_toggle_after_an_edit_keeps_that_edit_in_the_original",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_class_source_describe_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_jobs_cancel_stale_missing_asset_and_invalid_units_commit_nothing",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_layer_url_import_refuses_a_managed_copy_before_any_download",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_layer_check_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_contour_source_describe_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_layer_get_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_local_rows_refuse_a_vrt_with_a_remote_child_without_network",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_compare_toggle_and_baseline_revert_restore_the_original",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_benchmark_bounds_and_registry_cancellation",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_mask_list_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_editor_preview_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_builtin_preset_apply_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_layer_import_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_node_describe_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_node_list_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_layer_remove_is_staged_and_one_undo_step",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::preflight_stop::terrain_preflight_cancellation_is_not_source_verification_diagnostics",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_operation_cancel_routes_to_the_job_registry",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_classes_run_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_node_add_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_job_rows_cancel_from_the_registry_and_replay_their_key",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_mask_verify_runs_one_inline_job_and_changes_nothing",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_local_rows_check_generated_lineage_and_current_nested_descriptors_without_connections",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_lake_flattening_add_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_pipeline_check_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_pipeline_get_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_node_move_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_node_remove_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_node_set_enabled_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_preset_list_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_node_set_parameter_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_node_set_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_local_worker_authority_is_retained_and_native_explicit_verification_works",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_node_set_port_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_source_describe_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_output_set_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_sources_refuse_remote_locations_on_local_rows",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_preset_import_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_preset_add_copy_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_render_status_get_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_url_rows_need_download_approval_and_validate_their_template",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_pipeline_set_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_preset_apply_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_preset_save_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_preset_rename_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_preset_set_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_contours_run_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_pipeline_run_streams_a_local_dem_without_document_edits",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_preset_remove_is_staged_and_one_undo_step",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_source_verify_runs_one_inline_job_and_changes_nothing",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_scale_set_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_tint_add_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_tone_add_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_render_cancel_retry_and_status_through_invoke",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::preflight_stop::terrain_preflight_stop_during_descriptor_reservation_starts_no_later_work",
+              "status": "FAILED"
+            }
+          ],
+          "explicit_skip_messages": [],
+          "counting_rule": "Only actual named test outcomes and nonempty harness results are counted; zero-test and filtered-out workspace harnesses are not passing test cases.",
+          "failure_log_utf8": "   Compiling carto-terrain v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/crates/carto-terrain)\n   Compiling carto-data v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/crates/carto-data)\n   Compiling carto-render v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/crates/carto-render)\n   Compiling carto-session v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/crates/carto-session)\n   Compiling carto-cli v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/crates/carto-cli)\n   Compiling carto-ffi v0.1.0 (/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/localci/engine/crates/carto-ffi)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 37.98s\n     Running unittests src/main.rs (target/debug/deps/carto-7139f5a4f97d46e0)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 46 filtered out; finished in 0.00s\n\n     Running tests/capability.rs (target/debug/deps/capability-025225d5be3086d8)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s\n\n     Running tests/eval.rs (target/debug/deps/eval-3ccb6c9065f7057c)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s\n\n     Running tests/events.rs (target/debug/deps/events-655609e297ca5a3d)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n\n     Running tests/jobs.rs (target/debug/deps/jobs-922c3103332c1d05)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n\n     Running tests/map_export.rs (target/debug/deps/map_export-befe62a932fa8e78)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s\n\n     Running tests/terrain_authoring.rs (target/debug/deps/terrain_authoring-0ef7d79e4dcaf7cb)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s\n\n     Running tests/terrain_capability_sequence.rs (target/debug/deps/terrain_capability_sequence-a4270073bad83abc)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\n     Running tests/tetons_recipe.rs (target/debug/deps/tetons_recipe-67b30aadb288d25b)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n\n     Running unittests src/lib.rs (target/debug/deps/carto_core-9c1af10931a3da26)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 165 filtered out; finished in 0.00s\n\n     Running tests/generalization_contract.rs (target/debug/deps/generalization_contract-e3a44ac5af4b4cd9)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s\n\n     Running tests/shading_contract.rs (target/debug/deps/shading_contract-df470394025dc7ab)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\n     Running tests/terrain_compatibility.rs (target/debug/deps/terrain_compatibility-fd509c124aa0c66a)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s\n\n     Running tests/tint_contract.rs (target/debug/deps/tint_contract-d779226dabec269b)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s\n\n     Running tests/tone_contract.rs (target/debug/deps/tone_contract-cd83378907482d3d)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\n     Running unittests src/lib.rs (target/debug/deps/carto_data-e04385fd060e1fb3)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 205 filtered out; finished in 0.00s\n\n     Running tests/contours.rs (target/debug/deps/contours-24cdec630f789c75)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s\n\n     Running tests/derived_publication.rs (target/debug/deps/derived_publication-4810e327194ad78b)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\n     Running tests/terrain_classes.rs (target/debug/deps/terrain_classes-b31caf891ea738ce)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s\n\n     Running tests/terrain_crs.rs (target/debug/deps/terrain_crs-b04cb0412549fbe4)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s\n\n     Running tests/terrain_dependencies.rs (target/debug/deps/terrain_dependencies-a1cf14bcd57e40fe)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s\n\n     Running tests/terrain_generalization.rs (target/debug/deps/terrain_generalization-7fbb5ce4a64c949d)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n\n     Running tests/terrain_http.rs (target/debug/deps/terrain_http-cb8d5e15d23f33f9)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s\n\n     Running tests/terrain_illumination.rs (target/debug/deps/terrain_illumination-0e9021583dd3b99f)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\n     Running tests/terrain_masks.rs (target/debug/deps/terrain_masks-25df22f8a5cffb53)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s\n\n     Running tests/terrain_numeric.rs (target/debug/deps/terrain_numeric-b47335b0610b6685)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s\n\n     Running tests/terrain_provider.rs (target/debug/deps/terrain_provider-26909aaf1df5a31a)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s\n\n     Running tests/terrain_real.rs (target/debug/deps/terrain_real-44a9651c2dbe44ff)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\n     Running tests/terrain_shading.rs (target/debug/deps/terrain_shading-3c650fc44c54b066)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\n     Running tests/terrain_tiles.rs (target/debug/deps/terrain_tiles-98faebd9a604f7be)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s\n\n     Running tests/terrain_tint.rs (target/debug/deps/terrain_tint-d351c6476d99700b)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n\n     Running tests/terrain_tone.rs (target/debug/deps/terrain_tone-072a34f709db9848)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n\n     Running unittests src/lib.rs (target/debug/deps/carto_ffi-9998ab2fab6a5fdd)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 118 filtered out; finished in 0.00s\n\n     Running unittests src/lib.rs (target/debug/deps/carto_labels-1a889319cf8eff78)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 50 filtered out; finished in 0.00s\n\n     Running unittests src/lib.rs (target/debug/deps/carto_render-26197f650476bc98)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 213 filtered out; finished in 0.00s\n\n     Running tests/golden.rs (target/debug/deps/golden-000dde5b5dca3942)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 36 filtered out; finished in 0.00s\n\n     Running tests/pmtiles_raster.rs (target/debug/deps/pmtiles_raster-8d1515996e2faf0b)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\n     Running tests/terrain_image_handoff.rs (target/debug/deps/terrain_image_handoff-dbadfbe8bc323c47)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n\n     Running tests/terrain_scene.rs (target/debug/deps/terrain_scene-48601d50295b1975)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s\n\n     Running tests/xyz.rs (target/debug/deps/xyz-5e003c43a29714e5)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\n     Running unittests src/lib.rs (target/debug/deps/carto_session-d7e460586ec8bf9a)\n\nrunning 61 tests\ntest capabilities::adapters::terrain::tests::terrain_builtin_preset_list_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_job_discovery_exposes_inline_cancel_limits ... ok\ntest capabilities::adapters::terrain::tests::terrain_kernel_describe_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_catalog_list_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_benchmark_run_reports_a_small_procedural_workload ... ok\ntest capabilities::adapters::terrain::tests::terrain_compare_toggle_after_an_edit_keeps_that_edit_in_the_original ... ok\ntest capabilities::adapters::terrain::tests::terrain_class_source_describe_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_jobs_cancel_stale_missing_asset_and_invalid_units_commit_nothing ... ok\ntest capabilities::adapters::terrain::tests::terrain_layer_url_import_refuses_a_managed_copy_before_any_download ... ok\ntest capabilities::adapters::terrain::tests::terrain_layer_check_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_contour_source_describe_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_layer_get_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_local_rows_refuse_a_vrt_with_a_remote_child_without_network ... ok\ntest capabilities::adapters::terrain::tests::terrain_compare_toggle_and_baseline_revert_restore_the_original ... ok\ntest capabilities::adapters::terrain::tests::terrain_benchmark_bounds_and_registry_cancellation ... ok\ntest capabilities::adapters::terrain::tests::terrain_mask_list_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_editor_preview_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_builtin_preset_apply_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_layer_import_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_node_describe_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_node_list_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_layer_remove_is_staged_and_one_undo_step ... ok\ntest capabilities::adapters::terrain::tests::preflight_stop::terrain_preflight_cancellation_is_not_source_verification_diagnostics ... ok\ntest capabilities::adapters::terrain::tests::terrain_operation_cancel_routes_to_the_job_registry ... ok\ntest capabilities::adapters::terrain::tests::terrain_classes_run_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_node_add_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_job_rows_cancel_from_the_registry_and_replay_their_key ... ok\ntest capabilities::adapters::terrain::tests::terrain_mask_verify_runs_one_inline_job_and_changes_nothing ... ok\ntest capabilities::adapters::terrain::tests::terrain_local_rows_check_generated_lineage_and_current_nested_descriptors_without_connections ... ok\ntest capabilities::adapters::terrain::tests::terrain_lake_flattening_add_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_pipeline_check_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_pipeline_get_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_node_move_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_node_remove_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_node_set_enabled_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_preset_list_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_node_set_parameter_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_node_set_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_local_worker_authority_is_retained_and_native_explicit_verification_works ... ok\ntest capabilities::adapters::terrain::tests::terrain_node_set_port_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_source_describe_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_output_set_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_sources_refuse_remote_locations_on_local_rows ... ok\ntest capabilities::adapters::terrain::tests::terrain_preset_import_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_preset_add_copy_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_render_status_get_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_url_rows_need_download_approval_and_validate_their_template ... ok\ntest capabilities::adapters::terrain::tests::terrain_pipeline_set_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_preset_apply_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_preset_save_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_preset_rename_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_preset_set_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_contours_run_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_pipeline_run_streams_a_local_dem_without_document_edits ... ok\ntest capabilities::adapters::terrain::tests::terrain_preset_remove_is_staged_and_one_undo_step ... ok\ntest capabilities::adapters::terrain::tests::terrain_source_verify_runs_one_inline_job_and_changes_nothing ... ok\ntest capabilities::adapters::terrain::tests::terrain_scale_set_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_tint_add_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_tone_add_matches_session ... ok\ntest capabilities::adapters::terrain::tests::terrain_render_cancel_retry_and_status_through_invoke ... ok\n\nthread 'capabilities::adapters::terrain::tests::preflight_stop::terrain_preflight_stop_during_descriptor_reservation_starts_no_later_work' (2461655) panicked at crates/carto-session/src/capabilities/adapters/terrain/tests.rs:2441:18:\nproduction descriptor acquisition reached first reservation: Timeout\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest capabilities::adapters::terrain::tests::preflight_stop::terrain_preflight_stop_during_descriptor_reservation_starts_no_later_work ... FAILED\n\nfailures:\n\nfailures:\n    capabilities::adapters::terrain::tests::preflight_stop::terrain_preflight_stop_during_descriptor_reservation_starts_no_later_work\n\ntest result: FAILED. 60 passed; 1 failed; 0 ignored; 0 measured; 721 filtered out; finished in 30.23s\n\nerror: test failed, to rerun pass `-p carto-session --lib`\n"
+        }
+      ]
+    },
+    {
+      "attempt": 4,
+      "original_receipt_path": "/tmp/m31-dev611-20261015-attempt04/receipt.json",
+      "original_receipt_sha256": "968601009455f1a17411274700225f899bd1a68ebd9529b9bce94d0a60222b31",
+      "interpretation": "Passed the selected development checks after splitting the held production-preflight unit from the public controlled-dispatch refusal regression. All selected runtime test outcomes are recorded below; this is not the full workspace suite, full local CI, native app qualification or end-to-end controlled terrain job publication.",
+      "receipt": {
+        "issue": 611,
+        "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+        "head": "9f4c2c7636461ad71c3e4cf3875cc8587ad65df0",
+        "merge": "c443174a780edf4e92ff99a827ef76bc34478859",
+        "initial_tree": "e755357e79fb9d468a2eee53c6231d3a4802ff93",
+        "kind": "development focused; not full CI",
+        "status": "passed",
+        "steps": [
+          {
+            "name": "format",
+            "command": [
+              "cargo",
+              "fmt",
+              "--all",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 1.4056450000025507,
+            "log": "/tmp/m31-dev611-20261015-attempt04/format.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "clippy",
+            "command": [
+              "cargo",
+              "clippy",
+              "--workspace",
+              "--all-targets",
+              "--",
+              "-D",
+              "warnings"
+            ],
+            "exit_code": 0,
+            "seconds": 10.91141258299831,
+            "log": "/tmp/m31-dev611-20261015-attempt04/clippy.log",
+            "sha256": "74494235e5e37e6af064517710de44b029f8353113a71663e6e9ee15025a3532"
+          },
+          {
+            "name": "core-generate",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-core",
+              "--example",
+              "schemas"
+            ],
+            "exit_code": 0,
+            "seconds": 0.46642579099716386,
+            "log": "/tmp/m31-dev611-20261015-attempt04/core-generate.log",
+            "sha256": "62a5aa3b8e8061bb62e3be1bd404d849428e8aa9102c852b00c538a18674c1e1"
+          },
+          {
+            "name": "capability-generate",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-session",
+              "--example",
+              "capabilities"
+            ],
+            "exit_code": 0,
+            "seconds": 4.27043308300199,
+            "log": "/tmp/m31-dev611-20261015-attempt04/capability-generate.log",
+            "sha256": "a045da2baa964df7e4d1d63afbb482bb18f20f73a4f5b096a8c5b4a66f66df85"
+          },
+          {
+            "name": "core-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-core",
+              "--example",
+              "schemas",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 0.2379741250006191,
+            "log": "/tmp/m31-dev611-20261015-attempt04/core-schemas.log",
+            "sha256": "36cf0bd5441df7da02d4780fd9c1efac174104a37c01eefa3b3660af7e656c56"
+          },
+          {
+            "name": "capability-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-session",
+              "--example",
+              "capabilities",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 0.6042957089994161,
+            "log": "/tmp/m31-dev611-20261015-attempt04/capability-schemas.log",
+            "sha256": "0b85802b56630de8eac739ae0ed9f5aa05324a1f2d0fb1b41a214688bb1c5727"
+          },
+          {
+            "name": "terrain-adapters",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace",
+              "capabilities::adapters::terrain::",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": 0,
+            "seconds": 79.8881362079992,
+            "log": "/tmp/m31-dev611-20261015-attempt04/terrain-adapters.log",
+            "sha256": "85bd891dade014eb2821e91b2825947a8b9dafcf050fd7e0cddff91c4d14bdf1"
+          },
+          {
+            "name": "terrain-dependency-integration",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace",
+              "--test",
+              "terrain_dependencies",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": 0,
+            "seconds": 0.7302272919987445,
+            "log": "/tmp/m31-dev611-20261015-attempt04/terrain-dependency-integration.log",
+            "sha256": "1edd28722721194496e603cc6478e233373a52344c55809a4b83b344694fb192"
+          },
+          {
+            "name": "output-ownership",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace",
+              "output::",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": 0,
+            "seconds": 7.976310416997876,
+            "log": "/tmp/m31-dev611-20261015-attempt04/output-ownership.log",
+            "sha256": "1972b90a44231f33ae438ae900511f352dc459d363b9e5420b6f66ac2dfc3af6"
+          },
+          {
+            "name": "render-adapters",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace",
+              "capabilities::adapters::render::",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": 0,
+            "seconds": 7.596857750002528,
+            "log": "/tmp/m31-dev611-20261015-attempt04/render-adapters.log",
+            "sha256": "4778acb1209e759f6cc6bd274cd35d3ad367cf83bf4d74372fb29ad80fbccb28"
+          },
+          {
+            "name": "map-export",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace",
+              "map_export::",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": 0,
+            "seconds": 39.483998250001605,
+            "log": "/tmp/m31-dev611-20261015-attempt04/map-export.log",
+            "sha256": "e30596d701ac9639cc1164aca35250b7e022fa04c7eb395b7a292dbcf9f26142"
+          }
+        ],
+        "required_gpu": true,
+        "required_terrain_fixtures": true,
+        "config": {
+          "issue": 611,
+          "worktree": "codex-611-terrain-local-sources",
+          "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+          "head": "9f4c2c7636461ad71c3e4cf3875cc8587ad65df0",
+          "output": "/tmp/m31-dev611-20261015-attempt04",
+          "generate_schemas": true,
+          "schema_commit_subject": "Generate canonical local terrain source capability schemas",
+          "independent_stop_review": "Root reviewed 3de9d05b..77abcce1: private per-session test seam holds the actual native descriptor reservation; cancellation is propagated before diagnostic fallback, old missing-source semantics retained, no production P1/P2 found. New tests remain unexecuted until this run.",
+          "pre_schema_steps": [
+            [
+              "format",
+              [
+                "cargo",
+                "fmt",
+                "--all",
+                "--check"
+              ]
+            ],
+            [
+              "clippy",
+              [
+                "cargo",
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings"
+              ]
+            ]
+          ],
+          "post_schema_steps": [
+            [
+              "core-schemas",
+              [
+                "cargo",
+                "run",
+                "-p",
+                "carto-core",
+                "--example",
+                "schemas",
+                "--",
+                "--check"
+              ]
+            ],
+            [
+              "capability-schemas",
+              [
+                "cargo",
+                "run",
+                "-p",
+                "carto-session",
+                "--example",
+                "capabilities",
+                "--",
+                "--check"
+              ]
+            ],
+            [
+              "terrain-adapters",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "capabilities::adapters::terrain::",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "terrain-dependency-integration",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "--test",
+                "terrain_dependencies",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "output-ownership",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "output::",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "render-adapters",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "capabilities::adapters::render::",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "map-export",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "map_export::",
+                "--",
+                "--nocapture"
+              ]
+            ]
+          ],
+          "prior_attempt": {
+            "receipt": "/tmp/m31-dev611-20261015-attempt01/receipt.json",
+            "sha256": "aafee94f47526f33803eda114774febfec5037acedb2761d0077afbc29f5f0e2",
+            "result": "compile failed before tests on removed output helper/string constant and unexported schema test path; reviewed integration corrects callers using their actual control and shared validator"
+          },
+          "prior_second_attempt": {
+            "receipt": "/tmp/m31-dev611-20261015-attempt02/receipt.json",
+            "sha256": "d42a32bd3f0f64670d0fa784f0d29dfab71315b5839400dbec8b5cedfb645410",
+            "result": "Strict Clippy rejected a test err().expect() expression before tests; changed only to expect_err, preserving typed refusal assertion"
+          },
+          "prior_third_attempt": {
+            "receipt": "/tmp/m31-dev611-20261015-attempt03/receipt.json",
+            "sha256": "4268383d9ece8d9b766a41dc175bfdf4dd164ad0d223242f3203830c319dca2a",
+            "result": "60/61 terrain adapter checks passed; controlled held test never entered because existing SAFE_JOBS refuses terrain jobs. Replaced by explicitly private preflight unit plus actual public guard-refusal control. End-to-end controlled publication remains unmet in #720, linked to #328/#691."
+          },
+          "independent_fixture_review": "Root reviewedb01d08d9..9f4c2c76: retains actual descriptor callback/Stop/token/resource unit proof, immediate early-outcome diagnostics, directory lifetime; separate controlled public refusal/current gap proven with no acquisitions/jobs/effects; no SAFE_JOBS/authority changes. No P1/P2 finding."
+        },
+        "config_sha256": "0b6c6f6a503b1e0761523ed28850e736bc994e3278945d1f05e34e3e34f67604",
+        "script_sha256": "32836179ad423edea913ef3339b29134cf1b5d7721e5ceda3fa49e0e01ee5597",
+        "generated_schemas": [
+          {
+            "path": "schemas/capabilities.json",
+            "sha256": "c0914c964eee5fca6feb53ec2b805832bdb8b049d5ddfefd224e44b86a938361"
+          }
+        ],
+        "schema_head": "7504b34ad7846e692a8236a68c92d2f9c570e533",
+        "tested_merge": "7f624421e31780da162e027a861a7a11b5175f69",
+        "tested_tree": "cf3c2ed8cc7715dfaf709b1c35278d181df43fac"
+      },
+      "log_observations": [
+        {
+          "step": "format",
+          "log_sha256_verified": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "step": "clippy",
+          "log_sha256_verified": "74494235e5e37e6af064517710de44b029f8353113a71663e6e9ee15025a3532"
+        },
+        {
+          "step": "core-generate",
+          "log_sha256_verified": "62a5aa3b8e8061bb62e3be1bd404d849428e8aa9102c852b00c538a18674c1e1"
+        },
+        {
+          "step": "capability-generate",
+          "log_sha256_verified": "a045da2baa964df7e4d1d63afbb482bb18f20f73a4f5b096a8c5b4a66f66df85"
+        },
+        {
+          "step": "core-schemas",
+          "log_sha256_verified": "36cf0bd5441df7da02d4780fd9c1efac174104a37c01eefa3b3660af7e656c56"
+        },
+        {
+          "step": "capability-schemas",
+          "log_sha256_verified": "0b85802b56630de8eac739ae0ed9f5aa05324a1f2d0fb1b41a214688bb1c5727"
+        },
+        {
+          "step": "terrain-adapters",
+          "log_sha256_verified": "85bd891dade014eb2821e91b2825947a8b9dafcf050fd7e0cddff91c4d14bdf1",
+          "reported_nonempty_harness_results": [
+            "test result: ok. 62 passed; 0 failed; 0 ignored; 0 measured; 721 filtered out; finished in 2.05s"
+          ],
+          "actual_named_test_outcomes": [
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_builtin_preset_list_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_job_discovery_exposes_inline_cancel_limits",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_catalog_list_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_kernel_describe_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_benchmark_run_reports_a_small_procedural_workload",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_compare_toggle_after_an_edit_keeps_that_edit_in_the_original",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_jobs_cancel_stale_missing_asset_and_invalid_units_commit_nothing",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_class_source_describe_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_contour_source_describe_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_layer_url_import_refuses_a_managed_copy_before_any_download",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_layer_check_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_layer_get_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_local_rows_refuse_a_vrt_with_a_remote_child_without_network",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_compare_toggle_and_baseline_revert_restore_the_original",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_builtin_preset_apply_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_benchmark_bounds_and_registry_cancellation",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::preflight_stop::terrain_controlled_job_rows_refuse_before_preflight_pending_publication_audit",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_node_list_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_editor_preview_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_mask_list_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::preflight_stop::terrain_preflight_unit_stop_during_descriptor_reservation_starts_no_later_read",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_layer_import_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_node_describe_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::preflight_stop::terrain_preflight_cancellation_is_not_source_verification_diagnostics",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_operation_cancel_routes_to_the_job_registry",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_layer_remove_is_staged_and_one_undo_step",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_classes_run_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_lake_flattening_add_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_job_rows_cancel_from_the_registry_and_replay_their_key",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_local_rows_check_generated_lineage_and_current_nested_descriptors_without_connections",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_pipeline_check_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_mask_verify_runs_one_inline_job_and_changes_nothing",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_pipeline_get_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_node_add_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_node_move_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_node_remove_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_node_set_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_preset_list_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_node_set_enabled_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_node_set_port_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_node_set_parameter_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_source_describe_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_render_status_get_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_sources_refuse_remote_locations_on_local_rows",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_output_set_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_preset_add_copy_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_url_rows_need_download_approval_and_validate_their_template",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_preset_import_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_local_worker_authority_is_retained_and_native_explicit_verification_works",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_pipeline_set_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_preset_save_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_preset_rename_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_preset_apply_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_preset_set_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_preset_remove_is_staged_and_one_undo_step",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_source_verify_runs_one_inline_job_and_changes_nothing",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_pipeline_run_streams_a_local_dem_without_document_edits",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_contours_run_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_scale_set_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_tint_add_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_tone_add_matches_session",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::terrain::tests::terrain_render_cancel_retry_and_status_through_invoke",
+              "status": "ok"
+            }
+          ],
+          "explicit_skip_messages": [],
+          "counting_rule": "Only actual named test outcomes and nonempty harness results are counted; zero-test and filtered-out workspace harnesses are not passing test cases."
+        },
+        {
+          "step": "terrain-dependency-integration",
+          "log_sha256_verified": "1edd28722721194496e603cc6478e233373a52344c55809a4b83b344694fb192",
+          "reported_nonempty_harness_results": [
+            "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s"
+          ],
+          "actual_named_test_outcomes": [
+            {
+              "name": "external_mask_file_is_pinned_or_refused_and_cannot_change_a_prepared_mask",
+              "status": "ok"
+            },
+            {
+              "name": "external_auxiliary_metadata_is_pinned_or_refused_before_native_open",
+              "status": "ok"
+            },
+            {
+              "name": "unsupported_vrt_control_paths_do_not_access_unpinned_remote_resources",
+              "status": "ok"
+            },
+            {
+              "name": "vrt_resampling_extensions_and_non_unit_source_windows_are_rejected_explicitly",
+              "status": "ok"
+            },
+            {
+              "name": "renamed_vrt_cannot_hide_a_relative_child_from_prepared_identity",
+              "status": "ok"
+            },
+            {
+              "name": "shared_cancellation_token_does_not_make_distinct_memory_ledgers_the_same_read_job",
+              "status": "ok"
+            },
+            {
+              "name": "relative_children_in_two_top_level_vrts_do_not_share_staged_root_filename",
+              "status": "ok"
+            }
+          ],
+          "explicit_skip_messages": [],
+          "counting_rule": "Only actual named test outcomes and nonempty harness results are counted; zero-test and filtered-out workspace harnesses are not passing test cases."
+        },
+        {
+          "step": "output-ownership",
+          "log_sha256_verified": "1972b90a44231f33ae438ae900511f352dc459d363b9e5420b6f66ac2dfc3af6",
+          "reported_nonempty_harness_results": [
+            "test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 767 filtered out; finished in 1.23s"
+          ],
+          "actual_named_test_outcomes": [
+            {
+              "name": "output::tests::output_extent_worker_is_jobless_cancelled_and_exact_revision_bound",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::output::tests::output_existing_key_reports_actual_job_before_reopening_changed_sources",
+              "status": "ok"
+            },
+            {
+              "name": "output::tests::output_actual_strip_progress_stop_settles_once_and_retry_never_writes",
+              "status": "ok"
+            },
+            {
+              "name": "output::tests::output_stale_source_and_preview_scope_refuse_before_output",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::output::tests::output_inspection_and_validation_cover_size_extent_and_terrain",
+              "status": "ok"
+            },
+            {
+              "name": "output::legacy::tests::output_tiny_legacy_files_use_bounded_live_ir_without_claiming_the_full_scene_allowance",
+              "status": "ok"
+            },
+            {
+              "name": "output::tests::output_controlled_registry_cancel_keeps_exact_physical_owner_and_never_writes",
+              "status": "ok"
+            },
+            {
+              "name": "output::tests::output_stop_after_issue_reports_actual_published_files",
+              "status": "ok"
+            },
+            {
+              "name": "output::tests::output_stop_during_tile_cache_preparation_retains_owner_and_starts_no_later_fetch",
+              "status": "ok"
+            },
+            {
+              "name": "output::tests::output_stop_during_real_network_preparation_retains_physical_owner_until_return",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::output::tests::output_network_capable_route_makes_no_request_before_explicit_approval",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::output::tests::output_remote_requires_distinct_approval_and_uses_shared_path",
+              "status": "ok"
+            },
+            {
+              "name": "output::tests::output_stop_at_capture_prepare_and_before_publication_preserves_old_files",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::output::tests::output_network_capable_route_preserves_local_raster_formats_and_worldfiles",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::output::tests::output_adapter_parameters_match_established_writers",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::output::tests::output_vector_tiles_require_network_authority_and_preserve_cached_compatibility",
+              "status": "ok"
+            }
+          ],
+          "explicit_skip_messages": [],
+          "counting_rule": "Only actual named test outcomes and nonempty harness results are counted; zero-test and filtered-out workspace harnesses are not passing test cases."
+        },
+        {
+          "step": "render-adapters",
+          "log_sha256_verified": "4778acb1209e759f6cc6bd274cd35d3ad367cf83bf4d74372fb29ad80fbccb28",
+          "reported_nonempty_harness_results": [
+            "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 779 filtered out; finished in 0.86s"
+          ],
+          "actual_named_test_outcomes": [
+            {
+              "name": "capabilities::adapters::render::tests::render_preview_bounds_and_closed_options_are_field_errors",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::render::tests::render_preview_warnings_are_actual_shared_scene_warnings",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::render::tests::render_remote_preview_requires_its_own_network_approval",
+              "status": "ok"
+            },
+            {
+              "name": "capabilities::adapters::render::tests::render_preview_adapters_match_shared_ir_without_mutation",
+              "status": "ok"
+            }
+          ],
+          "explicit_skip_messages": [],
+          "counting_rule": "Only actual named test outcomes and nonempty harness results are counted; zero-test and filtered-out workspace harnesses are not passing test cases."
+        },
+        {
+          "step": "map-export",
+          "log_sha256_verified": "e30596d701ac9639cc1164aca35250b7e022fa04c7eb395b7a292dbcf9f26142",
+          "reported_nonempty_harness_results": [
+            "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 112 filtered out; finished in 1.38s",
+            "test result: ok. 61 passed; 0 failed; 0 ignored; 0 measured; 722 filtered out; finished in 31.29s"
+          ],
+          "actual_named_test_outcomes": [
+            {
+              "name": "map_export::tests::coordinate_guard_is_atomic_and_document_specific_for_native_and_legacy_routes",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::tests::cancellation_after_metadata_capture_precedes_worker_preparation",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::tests::map_export_cancel_covers_preparation_and_preserves_existing_file",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::tests::main_actor_capture_is_one_shot_and_rejects_intervening_edit_or_other_engine",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::tests::accepted_editor_current_is_exported_after_original_comparison_without_extra_history",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::tests::map_export_ffi_pixels_and_georeferencing_equal_session_and_survive_a_newer_edit",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::layout::tests::finite_source_bounds_with_overflowing_aspect_fit_are_refused",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::layout::tests::physical_extent_precedes_dpi_rounding_and_both_axis_spacings_are_georeferenced",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::context::tests::all_worker_result_checks_current_metadata_and_releases_cancelled_snapshot",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::context::tests::raster_all_bounds_refuse_same_path_change_before_prepare_without_touching_outputs",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::context::tests::current_view_context_matches_exact_layout_and_rejects_intervening_change",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::context::tests::coordinate_context_never_opens_missing_raster_and_all_refuses_unverifiable_bounds",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::context::tests::legacy_bounds_verification_is_owned_leased_and_has_no_io_during_capture",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::publication::tests::case_variant_main_and_companion_names_refuse_before_replacing_any_bytes",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::publication::tests::cancel_and_publication_failure_preserve_existing_image_and_companions",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::publication::tests::failed_rollback_retains_recovery_and_never_reports_clean_cancellation",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::layout::tests::global_coordinates_are_bit_identical_across_odd_reverse_partitions",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::context::tests::all_context_requires_its_paired_lookup_and_rejects_database_epoch_change",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::cancel_tests::cancel_before_preparation_starts_returns_cancelled_without_running_sql",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::publication::tests::recovery_targets_exclude_companions_already_restored",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::render_preview::tests::bounded_preview_writer_refuses_before_unbounded_growth",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::publication::tests::successful_main_commit_is_not_relabelled_by_late_cancellation",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::publication::tests::export_parent_alias_change_does_not_publish_into_the_new_target_directory",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::context::tests::custom_and_all_refuse_wrong_session_crs_and_only_relevant_metadata_changes",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::publication::tests::external_edit_between_proof_and_exchange_retains_displaced_export_owner",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::publication::tests::concurrent_publications_cannot_rollback_another_committed_generation",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::publication::tests::user_filename_cannot_collide_with_internal_backup",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::row_admission_tests::generic_geometry_rows_still_refuse_at_the_original_allowance",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::row_admission_tests::many_symbols_refuse_in_the_separate_expansion_allowance",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::row_admission_tests::output_legacy_svg_refuses_xml_amplification_through_the_existing_writer",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::render_preview::tests::cancelled_or_insufficient_preview_releases_native_owners_and_keeps_document",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::render_preview::tests::host_preview_refusal_releases_actual_owners_without_hidden_fallback",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::row_admission_tests::output_legacy_svg_retains_small_workspace_until_actual_write_and_releases_on_failure",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::row_admission_tests::output_legacy_writers_refuse_actual_amplified_scene_before_publication",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::row_admission_tests::oversized_single_geometry_still_refuses_before_parsing",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::row_admission_tests::symbol_count_and_cancelled_capture_remain_guarded",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::render_preview::tests::terrain_svg_preview_uses_shared_fragment_writer_and_embedded_images",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::row_admission_tests::output_tiny_legacy_preview_admits_actual_ir_and_retains_only_live_owners_under_pressure",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::metadata_tests::cancellation_after_first_encoded_strip_preserves_main_and_georeferencing_files",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::row_admission_tests::labelled_contours_export_without_charging_symbol_copies_as_query_rows",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::cancel_tests::uncancelled_export_and_bounds_run_their_statements_under_the_guard",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::tests::map_export_preparation_refuses_cancel_rotation_and_insufficient_budget_without_outputs",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::metadata_tests::svg_physical_size_and_point_viewbox_are_independent_of_dpi_and_path_precision",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::metadata_tests::png_density_and_world_files_preserve_physical_page_before_pixel_rounding",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::render_preview::tests::terrain_preview_uses_final_export_pixels_without_files_jobs_or_history",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::metadata_tests::geotiff_has_independent_axis_spacings_corners_centres_crs_and_print_density",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::tests::map_export_cancelled_rows_preserve_target_and_history_and_release_leases",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::timing::tests::nested_phase_accounting_is_fixed_saturating_and_keeps_failures",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::cancel_tests::cancelled_export_job_interrupts_its_endless_overlay_query_wherever_the_cancel_lands",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::tests::map_export_uses_durable_final_and_transient_gesture_does_not_invalidate_capture",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::timing_tests::reporting_keeps_failed_preparation_and_releases_its_fixed_lease",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::cancel_tests::cancelled_bounds_preparation_interrupts_its_endless_extent_query_wherever_the_cancel_lands",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::tests::map_export_svg_stream_retains_vector_order_and_embeds_relief",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::render_preview::tests::terrain_gpu_preview_uses_actual_final_ir_and_releases_completed_owners",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::tests::output_standalone_local_relief_does_not_require_unrelated_raster_network_authority",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::tests::map_export_is_immutable_after_close_and_refuses_changed_linked_source",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::tests::output_local_terrain_worker_refuses_changed_nested_vrt_before_any_connection",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::tests::map_export_publication_refuses_durable_view_and_overlay_epoch_changes",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::timing_tests::export_reporting_preserves_actual_output_and_records_one_shared_job",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::timing_tests::progress_cancel_preserves_partial_run_and_encoder_evidence",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::tint_dpi_tests::varying_tint_preserves_fixed_lattice_rgb_alpha_and_modulation_at_three_dpis",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::tests::disk_full_during_png_encoding_preserves_existing_outputs_and_history",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::tests::output_terrain_settings_match_final_export_artifacts_and_georeferencing",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::tests::map_export_streamed_tiles_match_full_ir_and_independent_svg_without_alpha_seams",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::shoreline_tests::exported_hard_mask_rectangle_and_island_shorelines_stay_within_one_output_pixel",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::shoreline_tests::exported_symmetric_feather_centres_stay_within_one_output_pixel",
+              "status": "ok"
+            },
+            {
+              "name": "map_export::dpi_tests::immutable_map_export_preserves_physical_mask_modulation_and_alpha_at_three_dpis",
+              "status": "ok"
+            }
+          ],
+          "explicit_skip_messages": [],
+          "counting_rule": "Only actual named test outcomes and nonempty harness results are counted; zero-test and filtered-out workspace harnesses are not passing test cases."
+        }
+      ]
+    }
+  ]
+}

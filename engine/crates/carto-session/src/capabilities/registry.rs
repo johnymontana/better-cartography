@@ -522,6 +522,12 @@ fn parameter_schema(p: &Parameter, defs: &mut Map<String, Value>) -> Value {
         }
         _ => {}
     }
+    if let Some(minimum) = p.minimum {
+        s.insert("minimum".into(), minimum.into());
+    }
+    if let Some(maximum) = p.maximum {
+        s.insert("maximum".into(), maximum.into());
+    }
     Value::Object(s)
 }
 
@@ -981,6 +987,8 @@ pub(crate) mod tests {
             unit: Unit::None,
             required: true,
             doc: "Test-only shape sharing a real row id/version.",
+            minimum: None,
+            maximum: None,
         }];
         for (index, id) in ["layer.tree.list", "document.revision.check"]
             .into_iter()
