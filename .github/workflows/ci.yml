@@ -1,40 +1,120 @@
 name: CI
 
+# Hosted CI is the merge gate (docs/beta-0.5.md rule 6). It runs once per pull request,
+# when the `approved` label is added (and again if an approved pull request is pushed to),
+# on every push to main, and by hand. A pull request that only changes documentation gets
+# no run and merges without one; scripts/merge-queue.sh knows the same list
+# (scripts/local_ci_plan.py CI_IGNORED). scripts/local-ci.sh replays the `run:` steps of
+# every job below on a Mac when the hosted runners cannot be used.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'changelog.d/**'
+      - 'website/**'
+      - '*.md'
+      - '.github/workflows/website.yml'
   pull_request:
+    types: [labeled, synchronize]
+    paths-ignore:
+      - 'docs/**'
+      - 'changelog.d/**'
+      - 'website/**'
+      - '*.md'
+      - '.github/workflows/website.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# macOS arm64 runners queue, so a newer push to a pull request cancels the run it supersedes.
-# Runs on main always finish: every commit gets a result and the Rust caches get saved.
+# macOS arm64 runners are billed by the minute and queue, so a newer run of the same ref
+# cancels the one it supersedes: a later push to a pull request, or the next merge of a
+# train on main. The last run on main still saves the Rust caches.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
+  # `brew install` on a hosted runner otherwise spends up to a minute on `brew update`
+  # and a cleanup pass; the image's formulae are current enough for a CI run.
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
 
 jobs:
-  engine:
-    name: Engine (Rust)
-    # The macOS 27 image, like the App job: the engine targets 27.0 (engine/.cargo/config.toml,
-    # ADR 0006), and test binaries built for 27 do not launch on macOS 26 (#148).
-    runs-on: xcode-27
-    timeout-minutes: 45
+  guard:
+    name: Guard (Linux)
+    # The checks that need no build and no macOS, on the cheapest runner, before any
+    # macOS minute is spent. Also decides whether the App job has anything to build.
+    # On a pull request the job runs only when the `approved` label is on it, and for a
+    # `labeled` event only when that label is the one being added; the macOS jobs
+    # depend on this one, so they are skipped with it.
+    if: >-
+      github.event_name != 'pull_request'
+      || (contains(github.event.pull_request.labels.*.name, 'approved')
+          && (github.event.action != 'labeled' || github.event.label.name == 'approved'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      app: ${{ steps.changes.outputs.app }}
     steps:
       - uses: actions/checkout@v4
-      # The five copies of the minimum macOS agree (#175); cheap, so before anything builds.
+      # The five copies of the minimum macOS agree (#175).
       - name: Deployment targets
         run: scripts/check-deployment-target.sh
       # Local models only (#41): no cloud provider or download in the agent's inference path.
       - name: Agent local-only guard
         run: scripts/check-agent-local-only.sh
+      # rustfmt needs no dependencies; the toolchain pinned in rust-toolchain.toml installs
+      # itself on first use.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Format
+        working-directory: engine
+        run: cargo fmt --all --check
+      # The App job runs only when a path that can change what it builds or tests changed
+      # (scripts/local_ci_plan.py APP_PATHS), as local CI already does; a manual run builds
+      # everything. The base is the first parent of the checked-out commit: the pull
+      # request's base for a merge ref, the previous main for a merge pushed to main. Local
+      # CI names a train's original main instead.
+      - name: Changed paths
+        id: changes
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo "app=yes" >> "$GITHUB_OUTPUT"
+            echo "manual run: every job"
+            exit 0
+          fi
+          base=${CARTO_LOCAL_CI_BASE_SHA:-$(git cat-file -p HEAD | awk '/^parent /{ print $2; exit }')}
+          git fetch --no-tags --depth=1 origin "$base"
+          app=$(git diff --no-renames --name-only "$base" HEAD | python3 scripts/local_ci_plan.py app-needed)
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+          echo "app job: $app (changes against $base)"
+
+  engine:
+    name: Engine (Rust)
+    # The macOS 27 image, like the App job: the engine targets 27.0 (engine/.cargo/config.toml,
+    # ADR 0006), and test binaries built for 27 do not launch on macOS 26 (#148).
+    runs-on: xcode-27
+    # A green run takes 5 to 10 minutes from cache; a cold Rust cache about twice that.
+    timeout-minutes: 30
+    needs: guard
+    steps:
+      - uses: actions/checkout@v4
       - name: Build cache helper
         run: python3 -m unittest discover -s scripts/tests -v
       - uses: ./.github/actions/select-xcode
+      # carto-terrain's build script compiles its Metal shaders with Xcode's Metal compiler,
+      # which Xcode 27 ships as a separate component the image does not preinstall (the App
+      # job needs it for MLX too). Without it every cargo build of the workspace fails with
+      # "cannot inspect Xcode Metal compiler".
+      - name: Metal toolchain
+        run: |
+          xcrun -f metal >/dev/null 2>&1 && xcrun metal --version >/dev/null 2>&1 \
+            || xcodebuild -downloadComponent MetalToolchain
       # Installs stable for rustup; cargo then uses the toolchain pinned in rust-toolchain.toml.
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -62,9 +142,6 @@ jobs:
         with:
           workspaces: engine
           key: profile-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
-      - name: Format
-        working-directory: engine
-        run: cargo fmt --all --check
       - name: Clippy
         working-directory: engine
         run: cargo clippy --workspace --all-targets -- -D warnings
@@ -109,18 +186,20 @@ jobs:
         env:
           SCENE_BUDGET_FACTOR: "1.5"
         run: cargo bench --workspace --bench scene --profile dev -- --test
-      # #10's regression gate: on a pull request that changes the engine, the scene benchmarks
-      # of the commit it merges into and of the pull request, interleaved turn by turn on this
-      # runner (scripts/bench-scene-ab.sh); a benchmark whose median ratio over the rounds is
-      # more than 10 % slower fails. Run one after the other, as until #120, two runs of the
-      # same code here differed by up to 31 %; interleaved, by at most 2.6 %. A saved baseline
-      # from another run would not do: hosted runners differ from each other by more still.
-      # Checking out the base in place recompiles only the workspace crates the pull request
-      # changes. About a minute (two runs one after the other took about two). A base whose
-      # benchmarks fail to build passes, since a broken base is not the pull request's
+      # #10's regression gate: the scene benchmarks of the commit a merge came from and of
+      # the merge, interleaved turn by turn on this runner (scripts/bench-scene-ab.sh); a
+      # benchmark whose median ratio over the rounds is more than 10 % slower fails. Run one
+      # after the other, as until #120, two runs of the same code here differed by up to
+      # 31 %; interleaved, by at most 2.6 %. A saved baseline from another run would not do:
+      # hosted runners differ from each other by more still. Checking out the base in place
+      # recompiles only the workspace crates the change touches. About a minute. A base
+      # whose benchmarks fail to build passes, since a broken base is not the change's
       # regression, but the step says the gate was skipped and leaves a warning (#135).
+      # Runs after the merge, on main, so a pull request pays for one benchmark pass, not
+      # two; a regression shows on main's run and is reverted or fixed forward. Local CI
+      # runs it before the merge, on the train.
       - name: Scene regression gate
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'push'
         run: |
           # Hosted CI tests one merge. Local CI may test a train, whose original
           # main precedes every merge, including an engine change before a docs PR.
@@ -296,9 +375,12 @@ jobs:
     # image (macOS 27, public preview: actions/runner-images#14404) with 27.0 as
     # /Applications/Xcode_27.app plus 27.1 and a 27.2 beta. Cold about 12 min, from cache
     # about 4.5 (2.5 of them installing GDAL and xcodegen with Homebrew).
+    # Skipped when no path that can change what it builds or tests changed (the Guard
+    # job's decision); a manual run always builds it.
     runs-on: xcode-27
-    timeout-minutes: 60
-    needs: engine
+    timeout-minutes: 30
+    needs: [guard, engine]
+    if: needs.guard.outputs.app == 'yes'
     steps:
       - uses: actions/checkout@v4
       # Xcode 27.0, as in the Engine job (.github/actions/select-xcode).

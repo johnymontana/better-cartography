@@ -1,6 +1,7 @@
 #!/bin/bash
-# Runs CI for one pull request, or a train of them, on this Mac: a stand-in for GitHub
-# Actions when the hosted runners are unavailable (their budget is exhausted, say).
+# Runs CI for one pull request, or a train of them, on this Mac: the fallback for GitHub
+# Actions, which gates merges at the `approved` label (docs/beta-0.5.md rule 6), when the
+# hosted runners cannot be used or a batch should be tested together before it merges.
 #
 #   scripts/local-ci.sh <pr> [<pr>...]
 #
@@ -11,7 +12,9 @@
 # `run:` step of .github/workflows/ci.yml, generated from the YAML so it stays faithful
 # when CI changes (scripts/local_ci_plan.py). Skipped: steps that only `uses:` an action
 # (checkout, caches, uploads), `brew install` (the tools are installed here) and
-# `if: failure()` steps. The `pull_request` steps (the scene regression gate) run.
+# `if: failure()` steps. Conditional steps run regardless of their condition: the Guard
+# job's checks and the scene regression gate, which hosted CI runs after the merge on main,
+# run here before it, on the train.
 #
 # Local deviations from the hosted workflow, each named in the receipt:
 # - Engine and app jobs run concurrently for changes outside engine/vendor. Changes
