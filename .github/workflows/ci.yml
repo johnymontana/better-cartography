@@ -107,6 +107,14 @@ jobs:
       - name: Build cache helper
         run: python3 -m unittest discover -s scripts/tests -v
       - uses: ./.github/actions/select-xcode
+      # carto-terrain's build script compiles its Metal shaders with Xcode's Metal compiler,
+      # which Xcode 27 ships as a separate component the image does not preinstall (the App
+      # job needs it for MLX too). Without it every cargo build of the workspace fails with
+      # "cannot inspect Xcode Metal compiler".
+      - name: Metal toolchain
+        run: |
+          xcrun -f metal >/dev/null 2>&1 && xcrun metal --version >/dev/null 2>&1 \
+            || xcodebuild -downloadComponent MetalToolchain
       # Installs stable for rustup; cargo then uses the toolchain pinned in rust-toolchain.toml.
       - uses: dtolnay/rust-toolchain@stable
         with:
