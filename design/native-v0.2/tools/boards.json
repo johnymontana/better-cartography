@@ -464,13 +464,13 @@
     "subtitle": "Both panels collapse. Toolbar buttons reveal one overlay at a time; the proposal stays anchored above its narrower composer. D3, SH-01/02, COLLAB-003.",
     "callouts": [
       {
-        "x": 45,
+        "x": 114,
         "y": 25,
         "label": "Layers overlay",
         "text": "Below 900 pt Layers gives its width to the canvas. Its toolbar button opens a temporary leading overlay. D3, SH-01"
       },
       {
-        "x": 755,
+        "x": 773,
         "y": 25,
         "label": "Inspector overlay",
         "text": "Below 1100 pt the inspector is an overlay opened from its toolbar button. Selection and drafts retain the same owner. D3, SH-02"
@@ -508,7 +508,7 @@
         "text": "Opened explicitly by the trailing toolbar button. Closing this presentation changes neither map selection nor pending assistant work. D2, D3"
       },
       {
-        "x": 605,
+        "x": 430,
         "y": 455,
         "label": "Composer stays with the canvas",
         "text": "Its available width narrows with the canvas; cards share its trailing anchor above it. The overlay can be closed to return to the proposal. #507, COLLAB-003"
@@ -529,7 +529,7 @@
       },
       {
         "x": 945,
-        "y": 110,
+        "y": 72,
         "label": "Pending-edit exercise",
         "text": "Choose Simulate pending inspector edit, type valid or invalid unfinished text, then resize to 900 and 800. The inspector stays docked and Layers yields first. Escape never commits or discards. D2, D3"
       },
