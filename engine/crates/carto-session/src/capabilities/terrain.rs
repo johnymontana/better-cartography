@@ -1319,6 +1319,10 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: false,
         owner: "#328",
         tests: &[
+            "controlled_comparison_refuses_entered_close_before_run_stop_delivery",
+            "controlled_terrain_controls_run_through_both_entry_points_without_document_edits",
+            "controlled_terrain_controls_refuse_stopped_stale_closed_foreign_and_preview_calls",
+            "controlled_comparison_and_render_refuse_stop_and_entered_close_at_final_publication",
             "editor_compare_preserves_current_draft_and_reset_is_one_reversible_settings_edit",
             "terrain_compare_toggle_and_baseline_revert_restore_the_original",
         ],
@@ -1877,6 +1881,9 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: false,
         owner: "#328",
         tests: &[
+            "controlled_terrain_controls_run_through_both_entry_points_without_document_edits",
+            "controlled_terrain_controls_refuse_stopped_stale_closed_foreign_and_preview_calls",
+            "controlled_comparison_and_render_refuse_stop_and_entered_close_at_final_publication",
             "editor_cancel_is_retained_across_quality_only_replacement_and_pan",
             "editor_cancel_survives_redraw_and_retry_rejects_old_channel_identity",
             "editor_cancel_retires_worker_and_late_delivery_without_touching_other_document",
@@ -1907,6 +1914,9 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: false,
         owner: "#328",
         tests: &[
+            "controlled_terrain_controls_run_through_both_entry_points_without_document_edits",
+            "controlled_terrain_controls_refuse_stopped_stale_closed_foreign_and_preview_calls",
+            "controlled_comparison_and_render_refuse_stop_and_entered_close_at_final_publication",
             "editor_cancel_survives_redraw_and_retry_rejects_old_channel_identity",
             "terrain_render_cancel_retry_and_status_through_invoke",
         ],
@@ -1922,7 +1932,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Action,
-        summary: "Request cancellation by job id; acknowledgement does not mean physical completion. Terrain job rows run inline: another invoke cannot interrupt them. Host Stop/Engine.cancel_job uses registry control outside invoke; foreign-process cancellation remains unavailable.",
+        summary: "Request cancellation by job id; acknowledgement does not mean physical completion. Terrain job rows run inline: another invoke cannot interrupt them. Host Stop/Engine.cancel_job uses registry control outside invoke; foreign-process cancellation remains unavailable. Controlled agent calls cancel only jobs registered by that originating run.",
         arguments: &[arg(
             "job_id",
             ValueType::String,
@@ -1938,7 +1948,15 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: false,
         owner: "#328",
-        tests: &["terrain_operation_cancel_routes_to_the_job_registry"],
+        tests: &[
+            "terrain_operation_cancel_routes_to_the_job_registry",
+            "controlled_terrain_controls_run_through_both_entry_points_without_document_edits",
+            "controlled_terrain_controls_refuse_stopped_stale_closed_foreign_and_preview_calls",
+            "controlled_terrain_cancellation_cannot_target_another_run_or_replacement_registry",
+            "controlled_cancellation_callbacks_hold_physical_ownership_but_not_stop_admission",
+            "controlled_cancellation_stop_before_publication_has_only_the_independent_stop_effect",
+            "controlled_queued_cancellation_retains_terminal_identity_until_physical_settlement",
+        ],
         bindings: Bindings {
             session: &["Session.cancel_job"],
             ffi: &[

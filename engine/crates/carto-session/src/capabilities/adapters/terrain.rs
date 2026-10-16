@@ -943,8 +943,7 @@ fn compare_toggle(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionEr
         false
     ));
     let enabled = a.bool("enabled")?;
-    let baseline = s.capture_terrain_comparison_baseline(&id)?;
-    let changed = s.set_terrain_compare_original(&baseline, enabled)?;
+    let changed = s.set_terrain_comparison(&id, enabled)?;
     if !changed {
         return Ok(Reply::Outcome(Outcome::Unchanged {
             revision: s.revision(),
@@ -1213,7 +1212,7 @@ fn render_retry(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionErro
 
 fn operation_cancel(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let job = a.str("job_id")?;
-    let acknowledged = match s.cancel_job(&job) {
+    let acknowledged = match s.cancel_terrain_operation(&job) {
         Ok(acknowledged) => acknowledged,
         Err(SessionError::JobNotFound(_)) => {
             return Ok(Reply::Outcome(Outcome::problem(

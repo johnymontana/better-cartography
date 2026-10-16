@@ -367,6 +367,14 @@ impl AgentRunControl {
     /// registry/identity this exact run actually published. No Session lookup or
     /// fallback to a newer document's current registry is permitted.
     pub fn cancel_job(&self, job_id: &str) -> Result<bool, SessionError> {
+        let registry = self.owned_job_registry(job_id)?;
+        // Actual journal/observer/cancellation callbacks run after metadata unlock.
+        registry.cancel(job_id)
+    }
+    pub(crate) fn owned_job_registry(
+        &self,
+        job_id: &str,
+    ) -> Result<Arc<JobRegistry>, SessionError> {
         let registry = {
             let jobs = self
                 .state
@@ -377,9 +385,7 @@ impl AgentRunControl {
                 .find(|(_, id)| id == job_id)
                 .and_then(|(registry, _)| registry.upgrade())
         };
-        let registry = registry.ok_or_else(|| SessionError::JobNotFound(job_id.into()))?;
-        // Actual journal/observer/cancellation callbacks run after metadata unlock.
-        registry.cancel(job_id)
+        registry.ok_or_else(|| SessionError::JobNotFound(job_id.into()))
     }
     pub(crate) fn commit(&self) -> CommitControl {
         self.state.commit.clone()
@@ -553,8 +559,6 @@ impl Session {
         scope: &str,
         mark_owned_issued: impl FnOnce(&mut Self) -> T,
     ) -> Result<T, Outcome> {
-        let epoch = self.agent_epoch.clone();
-        let _epoch = epoch.publication();
         self.check_agent_control(control, scope)?;
         let previous = self.active_agent_control.replace(control.clone());
         let result = self
@@ -748,6 +752,11 @@ impl Session {
         &mut self,
         publish: impl FnOnce(&mut Self) -> T,
     ) -> Result<T, SessionError> {
+        let epoch = self.agent_epoch.clone();
+        let _epoch = epoch.publication();
+        if epoch.is_invalidated() {
+            return Err(SessionError::Cancelled);
+        }
         let control = self
             .active_agent_control
             .as_ref()
@@ -940,6 +949,11 @@ const SAFE_ACTIONS: &[&str] = &[
     "style.preset.apply",
     "style.raster.set",
     "style.simple.set",
+    // #720: bounded comparison/render publication and exact-run job cancellation.
+    "terrain.compare.toggle",
+    "terrain.render.cancel",
+    "terrain.render.retry",
+    "terrain.operation.cancel",
     "terrain.baseline.revert",
     "terrain.builtin_preset.apply",
     "terrain.lake_flattening.add",
