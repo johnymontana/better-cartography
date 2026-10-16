@@ -820,6 +820,32 @@ The source design and pending exact two-process/CI evidence are in
 [`docs/m3/683-owner-bound-cancel.md`](../m3/683-owner-bound-cancel.md). This amendment
 does not claim #683, #497's retained cancellation acceptance, or #50 passed.
 
+**Amended 2026-10-16 (#629): typed native owner cancellation.** The distinct
+`job.owner.cancel` row is host-only. The targeted document's native adapter asks
+for an explicit user decision; ordinary controlled `invoke` remains unavailable
+and ordinary `cancel_job` retains its process-local authority. The model supplies
+only the existing job UUID. An opaque native proof captures the original run,
+document/incarnation, revision and registry. Off MainActor and outside the session
+lock, it prepares one actual local or authenticated remote owner/registration/entry
+target, then claims the original Stop/lifecycle/revision admission immediately
+before cancelling that exact target. No later journal resolution or automatic
+effect retry occurs. Missing exact identities, ambiguous owners and unavailable
+transport refuse; a nonjournaled local job remains accessible only through its
+existing local registry path.
+
+The proof serializes concurrent callbacks and retains its first actual outcome,
+including preparation failures and unknown acknowledgements. A successful request
+receipt can say `cancelling` with physical `pending`; it never means the worker has
+settled. An authenticated `unknown_effect` observation is a denied outcome with
+the actual receipt diagnostic, never success. Known terminal observations preserve
+their true acknowledgement and physical state. Stop or replacement before issuance
+prevents cancellation; after issuance the original callback facts are retained.
+Save As keeps original live jobs under their original document identity, Close
+cannot erase physical ownership, and already published output is not undone.
+Actual separate-process staged exports exercise this native proof alongside CLI
+observations; AppKit/FFI tests additionally traverse the typed document adapter.
+These tests do not substitute for full-agent model, sandbox or hardware qualification.
+
 ### Registry ownership and `invoke`
 
 The registry and the dispatcher are Rust-owned, in `carto-session`, so that `cargo

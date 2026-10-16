@@ -25,6 +25,14 @@ fn owner_fixture_process() {
     let Some(root) = std::env::var_os(ENV).map(PathBuf::from) else {
         return;
     };
+    // The actual running-app handoff needs time for model generation and two
+    // explicit user decisions. CI keeps its ordinary 60-second hang deadline.
+    // This changes only the test publisher's first-strip barrier, never the
+    // production cancellation or publication path.
+    let hold = std::env::var("CARTO_TEST_OWNER_HOLD_SECONDS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .map_or(WAIT, |seconds| Duration::from_secs(seconds.clamp(1, 300)));
     let package = root.join("Original.bcarto");
     let output = root.join("output.png");
     let source = root.join("square.geojson");
@@ -69,7 +77,7 @@ fn owner_fixture_process() {
                 if progress.done_rows == 1 {
                     at_strip.send(()).unwrap();
                     released
-                        .recv_timeout(WAIT)
+                        .recv_timeout(hold)
                         .expect("owner callback released");
                 }
                 true
@@ -90,7 +98,7 @@ fn owner_fixture_process() {
     let mut release = Some(release);
     emit(
         json!({"event":"ready","pid":std::process::id(),"id":id,"document_id":document,
-        "package":package,"output":output,"physical":jobs.retirement_snapshot().physical_live_job_ids}),
+        "package":package,"output":output,"hold_seconds":hold.as_secs(),"physical":jobs.retirement_snapshot().physical_live_job_ids}),
     );
     for line in std::io::stdin().lock().lines() {
         match line.unwrap().as_str() {
@@ -490,4 +498,165 @@ fn owner_exit_leaves_unknown_and_never_retries_or_publishes_late_output() {
     );
     // A process exit skips destructors. Its private staged directory may remain;
     // that is unknown-effect recovery evidence, not clean-cancel qualification.
+}
+
+// The same real, separate-process publisher is also driven through the opaque
+// native proof used by FFI. No model-controlled address or transport is accepted.
+fn native_cancel_proof(
+    reader: &mut Session,
+    id: &str,
+    key: &str,
+) -> carto_session::AgentNativeEffectProof {
+    use carto_session::{InvokeRequest, Outcome};
+    let control = reader
+        .begin_agent_run(&reader.document_id().to_string())
+        .unwrap();
+    let mut request = InvokeRequest {
+        expected_revision: Some(reader.revision()),
+        idempotency_key: Some(key.into()),
+        ..InvokeRequest::new("job.owner.cancel", json!({"job_id":id}))
+    };
+    let prepared = reader.prepare_native_host_request_controlled(&control, request.clone());
+    if let Outcome::NeedsApproval { approval_id, .. } = prepared.outcome {
+        reader.grant_agent_approval(&control, &approval_id).unwrap();
+        request.approval_id = Some(approval_id);
+    }
+    reader
+        .prepare_native_effect(&control, request, "primary")
+        .unwrap()
+}
+
+fn native_reader(root: &Path, package: &str) -> Session {
+    let mut reader = Session::open_package(Path::new(package)).unwrap();
+    reader.set_job_journal_directory(Some(root.join("Jobs")));
+    reader
+}
+
+fn native_value(outcome: carto_session::Outcome) -> Value {
+    match outcome {
+        carto_session::Outcome::Success { result, .. } => result,
+        other => panic!("expected real owner receipt: {other:?}"),
+    }
+}
+
+#[test]
+fn native_control_cancels_separate_process_export_and_cli_observes_same_physical_result() {
+    let root = tempfile::tempdir().unwrap();
+    let mut owner = Owner::start(root.path());
+    let mut reader = native_reader(root.path(), owner.package());
+    let before = reader.project_json().unwrap();
+    let proof = native_cancel_proof(&mut reader, owner.id(), "native-export-stop");
+    let actual = proof.cancel_owner_job();
+    let first = native_value(actual.clone());
+    assert_eq!(first["acknowledged"], true);
+    assert_eq!(first["state"], "cancelling");
+    assert_eq!(first["physical_completion"], "pending");
+    assert_eq!(first["target"]["document_id"], owner.ready["document_id"]);
+    assert_eq!(proof.cancel_owner_job(), actual);
+    assert_eq!(cancel(root.path(), &owner, true), first);
+    let settled = owner.command("release", "settled");
+    assert_eq!(settled["success"], false);
+    assert_eq!(settled["record"]["state"], "cancelled");
+    assert!(settled["physical"].as_array().unwrap().is_empty());
+    assert_eq!(
+        std::fs::read(root.path().join("output.png")).unwrap(),
+        b"existing destination generation"
+    );
+    no_staged_export(root.path());
+    assert_eq!(reader.project_json().unwrap(), before);
+    let terminal = native_value(
+        native_cancel_proof(&mut reader, owner.id(), "native-settled").cancel_owner_job(),
+    );
+    assert_eq!(terminal, cancel(root.path(), &owner, true));
+    assert_eq!(terminal["acknowledged"], false);
+    assert_eq!(terminal["physical_completion"], "settled");
+    assert!(!retry(root.path(), &owner).status.success());
+    assert_eq!(
+        reader.job_list().len(),
+        1,
+        "one original keyed export, no retry effect"
+    );
+}
+
+#[test]
+fn native_control_preserves_save_as_close_exit_and_already_published_truth() {
+    for lifecycle in ["save_as", "close", "exit", "published"] {
+        let root = tempfile::tempdir().unwrap();
+        let mut owner = Owner::start(root.path());
+        let mut reader = native_reader(root.path(), owner.package());
+        let proof = native_cancel_proof(&mut reader, owner.id(), lifecycle);
+        match lifecycle {
+            "save_as" => {
+                let copy = owner.command("save_as", "saved_as");
+                let mut wrong = native_reader(root.path(), copy["package"].as_str().unwrap());
+                let wrong_proof = native_cancel_proof(&mut wrong, owner.id(), "wrong-copy");
+                assert!(matches!(
+                    wrong_proof.cancel_owner_job(),
+                    carto_session::Outcome::Failed { .. }
+                ));
+                let actual = native_value(proof.cancel_owner_job());
+                assert_eq!(actual["target"]["document_id"], owner.ready["document_id"]);
+                assert_eq!(actual["acknowledged"], true);
+                let settled = owner.command("release", "settled");
+                assert_eq!(settled["success"], false);
+                no_staged_export(root.path());
+            }
+            "close" => {
+                owner.command("close", "closed");
+                let outcome = proof.cancel_owner_job();
+                assert!(
+                    matches!(outcome, carto_session::Outcome::Denied { ref reason_code, .. }
+                    if reason_code == "host.owner_cancellation_unacknowledged")
+                );
+                let text = serde_json::to_string(&outcome).unwrap();
+                assert!(
+                    text.contains("unknown") && text.contains("pending"),
+                    "{text}"
+                );
+                assert_eq!(
+                    proof.cancel_owner_job(),
+                    outcome,
+                    "uncertain original callback is never repeated"
+                );
+                let settled = owner.command("release", "settled");
+                assert_eq!(
+                    settled["success"], true,
+                    "logical Close never invents cancellation"
+                );
+                assert!(
+                    std::fs::read(root.path().join("output.png"))
+                        .unwrap()
+                        .starts_with(b"\x89PNG")
+                );
+                no_staged_export(root.path());
+            }
+            "exit" => {
+                owner.exit();
+                let outcome = proof.cancel_owner_job();
+                assert!(matches!(outcome, carto_session::Outcome::Failed { .. }));
+                assert_eq!(proof.cancel_owner_job(), outcome);
+                assert_eq!(
+                    std::fs::read(root.path().join("output.png")).unwrap(),
+                    b"existing destination generation"
+                );
+                assert!(!retry(root.path(), &owner).status.success());
+            }
+            _ => {
+                assert_eq!(owner.command("release", "settled")["success"], true);
+                let bytes = std::fs::read(root.path().join("output.png")).unwrap();
+                let actual = native_value(proof.cancel_owner_job());
+                assert_eq!(actual["state"], "completed");
+                assert_eq!(actual["acknowledged"], false);
+                assert_eq!(actual["physical_completion"], "settled");
+                assert_eq!(actual, cancel(root.path(), &owner, true));
+                assert!(retry(root.path(), &owner).status.success());
+                assert_eq!(
+                    std::fs::read(root.path().join("output.png")).unwrap(),
+                    bytes
+                );
+                assert_eq!(reader.job_list().len(), 1);
+                no_staged_export(root.path());
+            }
+        }
+    }
 }

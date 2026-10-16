@@ -54,6 +54,12 @@ pub struct NativeEffectProof {
 
 #[uniffi::export]
 impl NativeEffectProof {
+    /// Execute only this captured, actually authorized native request. No
+    /// Engine.session lock or caller-controlled owner/transport fact is used.
+    pub fn cancel_owner_job(&self) -> String {
+        self.proof.cancel_owner_job().to_json()
+    }
+
     pub fn close_document(&self, control: Arc<DocumentLifecycleControl>) -> NativeEffectAdmission {
         self.proof.close_document(&control.control).into()
     }

@@ -1,6 +1,31 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import CartoAgent
 import SwiftUI
+
+/// Actual targeted controller state after a supported synchronous native action.
+/// No requested selector or model-supplied state can construct this receipt.
+enum NativeViewReceipt {
+    case labelsTool(active: Bool)
+    case layersSidebar(visible: Bool)
+    case attributeTable(visible: Bool)
+
+    var result: JSONValue {
+        switch self {
+        case .labelsTool(let active): .object(["view": .string("labels_tool"), "active": .bool(active)])
+        case .layersSidebar(let visible): .object(["view": .string("layers_sidebar"), "visible": .bool(visible)])
+        case .attributeTable(let visible): .object(["view": .string("attribute_table"), "visible": .bool(visible)])
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .labelsTool(let active): active ? "Enabled the target map's Labels Tool" : "Disabled the target map's Labels Tool"
+        case .layersSidebar(let visible): visible ? "Showed the target map's Layers sidebar" : "Hid the target map's Layers sidebar"
+        case .attributeTable(let visible): visible ? "Showed the target map's attribute table" : "Hid the target map's attribute table"
+        }
+    }
+}
 
 final class MapWindowController: NSWindowController {
     /// The canvas, which owns the viewport. The View menu's zoom items are
@@ -81,17 +106,25 @@ final class MapWindowController: NSWindowController {
 
     /// Explicit-document native dispatch reports absence rather than routing a
     /// void responder-chain action to another map's window.
-    func performNativeViewAction(_ operationID: String) -> Bool {
+    func performNativeViewAction(_ operationID: String) -> NativeViewReceipt? {
         switch operationID {
         case "host.view.toggle_labels_tool":
-            guard canvas != nil else { return false }; toggleLabels(nil)
+            guard let canvas else { return nil }
+            canvas.toggleLabels(nil)
+            return .labelsTool(active: canvas.labelsMode)
         case "host.view.toggle_layers_sidebar":
-            guard layersSidebar != nil else { return false }; toggleLayersSidebar(nil)
+            guard let layersSidebar else { return nil }
+            // Native tool completion needs settled controller state. The menu
+            // may animate, but this synchronous host action reads after setting
+            // the actual split item, not an animation proxy's requested value.
+            layersSidebar.isCollapsed.toggle()
+            return .layersSidebar(visible: !layersSidebar.isCollapsed)
         case "host.view.toggle_attribute_table":
-            guard attributeTable != nil else { return false }; toggleAttributeTable(nil)
-        default: return false
+            guard let attributeTable else { return nil }
+            attributeTable.isCollapsed.toggle()
+            return .attributeTable(visible: !attributeTable.isCollapsed)
+        default: return nil
         }
-        return true
     }
 
     @IBAction func zoomToFit(_ sender: Any?) { canvas?.zoomToFit(sender) }

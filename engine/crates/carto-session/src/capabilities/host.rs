@@ -283,7 +283,7 @@ pub(super) const ROWS: &[Capability] = &[
         summary: "Turn the canvas label-editing tool on or off (View > Labels Tool).",
         arguments: &[],
         result: ValueType::Object {
-            doc: "Nothing; success or an error.",
+            doc: "Actual native state after the action: {view: labels_tool, active: bool}. Bound to the targeted document/request; not a map Undo step.",
         },
         availability: Availability::HostOnly,
         effect: Effect::HostMediated,
@@ -312,7 +312,7 @@ pub(super) const ROWS: &[Capability] = &[
         summary: "Show or hide the layers sidebar (View > Layers).",
         arguments: &[],
         result: ValueType::Object {
-            doc: "Nothing; success or an error.",
+            doc: "Actual native state after the action: {view: layers_sidebar, visible: bool}. Bound to the targeted document/request; not a map Undo step.",
         },
         availability: Availability::HostOnly,
         effect: Effect::HostMediated,
@@ -340,7 +340,7 @@ pub(super) const ROWS: &[Capability] = &[
         summary: "Show or hide the attribute table (View > Attribute Table).",
         arguments: &[],
         result: ValueType::Object {
-            doc: "Nothing; success or an error.",
+            doc: "Actual native state after the action: {view: attribute_table, visible: bool}. Bound to the targeted document/request; not a map Undo step.",
         },
         availability: Availability::HostOnly,
         effect: Effect::HostMediated,

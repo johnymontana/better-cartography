@@ -1,0 +1,1 @@
+- Return actual native view state and support explicitly authorized, exact-owner job cancellation with truthful physical completion receipts.

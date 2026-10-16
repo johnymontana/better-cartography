@@ -2,7 +2,25 @@
 import AppKit
 import CartoAgent
 import CartoEngine
+import Synchronization
 import Testing
+
+/// A real FFI export is paused at its actual first strip, while its physical
+/// lease and private staging directory still belong to the original worker.
+private final class NativeOwnerExportBarrier: ExportListener, Sendable {
+    private let entered = Mutex(false)
+    private let release = DispatchSemaphore(value: 0)
+    var reached: Bool { entered.withLock { $0 } }
+    func progress(done: UInt32, total: UInt32) -> Bool {
+        if done == 1 {
+            entered.withLock { $0 = true }
+            return release.wait(timeout: .now() + 30) == .success
+        }
+        return true
+    }
+    func cancelRequested() -> Bool { false }
+    func resume() { release.signal() }
+}
 
 @MainActor
 struct DocumentNativeHostAdapterTests {
@@ -110,5 +128,159 @@ struct DocumentNativeHostAdapterTests {
         try second.engine.newProject(name:"Replacement")
         let next=try second.nativeAgentHost()
         #expect(next.router !== original.router);#expect(original.router.documentID().isEmpty)
+    }
+
+    /// Inspect the actual controller hierarchy independently of receipt encoding.
+    private func views(_ document: MapDocument) throws -> (NSSplitViewItem, NSSplitViewItem, MapCanvasViewController) {
+        let window = try #require(document.windowControllers.first?.window)
+        let shell = try #require(window.contentViewController as? NSSplitViewController)
+        let content = try #require(shell.splitViewItems[1].viewController as? NSSplitViewController)
+        let canvas = try #require(content.splitViewItems[0].viewController as? MapCanvasViewController)
+        return (shell.splitViewItems[0], content.splitViewItems[1], canvas)
+    }
+
+    @Test func actualViewReceiptsFollowTargetStateAndReplayDoesNotToggleAgain() async throws {
+        let first = MapDocument(), second = MapDocument()
+        defer { first.close(); second.close() }
+        try first.engine.newProject(name: "Same map")
+        try second.engine.newProject(name: "Same map")
+        first.makeWindowControllers(); second.makeWindowControllers()
+        let (sidebar, table, canvas) = try views(first)
+        let (otherSidebar, otherTable, otherCanvas) = try views(second)
+        let project = try first.engine.projectJson(), otherProject = try second.engine.projectJson()
+        let revision = first.engine.revision(), undo = first.engine.canUndo()
+        let adapter = try first.nativeAgentHost(), wrongAdapter = try second.nativeAgentHost()
+        let cases: [(String, String, String, () -> Bool)] = [
+            ("host.view.toggle_labels_tool", "labels_tool", "active", { canvas.labelsMode }),
+            ("host.view.toggle_layers_sidebar", "layers_sidebar", "visible", { !sidebar.isCollapsed }),
+            ("host.view.toggle_attribute_table", "attribute_table", "visible", { !table.isCollapsed }),
+        ]
+        for (operation, view, field, observed) in cases {
+            let initial = observed()
+            for attempt in 0..<2 {
+                let before = observed()
+                let request = try staged(adapter, operation: operation, key: "view-\(view)-\(attempt)")
+                let permission = try #require(adapter.router.authorize(requestID: request.id, decision: .perform))
+                #expect(Outcome.decode(await wrongAdapter.complete(permission: permission)).tag == "denied")
+                #expect(observed() == before, "A foreign router cannot consume or act on this permission")
+                let actual = await adapter.complete(permission: permission)
+                let receipt = try JSONValue.parse(actual)
+                #expect(receipt["outcome"] == .string("success"))
+                #expect(observed() != before)
+                #expect(receipt["result"] == .object(["view": .string(view), field: .bool(observed())]))
+                let replay = try adapter.router.invoke(operationID: operation, argumentsJSON: "{}",
+                    expectedRevision: request.revision, idempotencyKey: request.operationKey)
+                #expect(replay == actual)
+                #expect(observed() != before, "The duplicate key returns the receipt without a second toggle")
+                #expect(!otherCanvas.labelsMode && !otherSidebar.isCollapsed && otherTable.isCollapsed)
+            }
+            #expect(observed() == initial)
+        }
+        #expect(try first.engine.projectJson() == project)
+        #expect(try second.engine.projectJson() == otherProject)
+        #expect(first.engine.revision() == revision && first.engine.canUndo() == undo)
+    }
+
+    @Test(arguments: ["host.view.toggle_labels_tool", "host.view.toggle_layers_sidebar", "host.view.toggle_attribute_table"])
+    func staleClosedAndReplacedViewTargetsNeverAct(operation: String) async throws {
+        for invalidation in ["stop", "closed", "same-uuid", "different-uuid", "revision"] {
+            let document = MapDocument()
+            defer { document.close() }
+            document.makeWindowControllers()
+            let (sidebar, table, canvas) = try views(document)
+            let adapter = try document.nativeAgentHost()
+            let request = try staged(adapter, operation: operation, key: "view-\(invalidation)")
+            let permission = try #require(adapter.router.authorize(requestID: request.id, decision: .perform))
+            switch invalidation {
+            case "stop": adapter.router.revokeNativePermissions()
+            case "closed": document.close()
+            case "same-uuid": try document.engine.loadProjectJson(json: document.engine.projectJson())
+            case "different-uuid": try document.engine.newProject(name: "Replacement")
+            default: _ = try document.engine.setCrs(crs: "EPSG:4326")
+            }
+            let result = Outcome.decode(await adapter.complete(permission: permission))
+            #expect(result.tag == "denied" || result.tag == "stale_revision")
+            #expect(!canvas.labelsMode && !sidebar.isCollapsed && table.isCollapsed)
+        }
+    }
+
+    @Test func missingTargetViewReturnsFailureWithoutAStateReceipt() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let adapter = try document.nativeAgentHost()
+        for operation in ["host.view.toggle_labels_tool", "host.view.toggle_layers_sidebar", "host.view.toggle_attribute_table"] {
+            let request = try staged(adapter, operation: operation, key: "absent-\(operation)")
+            let permission = try #require(adapter.router.authorize(requestID: request.id, decision: .perform))
+            let result = try JSONValue.parse(await adapter.complete(permission: permission))
+            #expect(result["outcome"] == .string("failed"))
+            #expect(result["result"] == nil)
+        }
+    }
+
+    @Test func actualNativeAdapterCancelsRealFFIExportAndRetainsPhysicalTruth() async throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appendingPathComponent("square.geojson")
+        try Data(#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1],[0,0]]]}}]}"#.utf8).write(to: source)
+        let owner = MapDocument(), reader = MapDocument(), wrong = MapDocument()
+        defer { owner.close(); reader.close(); wrong.close() }
+        _ = try owner.engine.importVector(path: source.path, name: "Square")
+        let journal = dir.appendingPathComponent("Jobs").path
+        owner.engine.setJobJournalDirectory(path: journal)
+        try reader.engine.loadProjectJson(json: owner.engine.projectJson())
+        reader.engine.setJobJournalDirectory(path: journal)
+        let original = try reader.engine.projectJson(), revision = reader.engine.revision()
+        let undo = reader.engine.canUndo()
+        let barrier = NativeOwnerExportBarrier()
+        let target = dir.appendingPathComponent("output.png")
+        let previous = Data("previous destination generation".utf8)
+        try previous.write(to: target)
+        let job = try owner.engine.prepareRasterExport(options: RasterExportOptions(
+            format: .png, size: .pixels(width: 64, height: 2048, dpi: 72), bits: 8,
+            background: nil, worldFile: false, extent: nil))
+        let worker = Task.detached { () -> Bool in
+            do { _ = try job.run(path: target.path, listener: barrier); return true }
+            catch { return false }
+        }
+        defer { barrier.resume() }
+        for _ in 0..<500 {
+            if barrier.reached { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(barrier.reached, "actual first strip is held, without blocking MainActor")
+        let live = try #require(owner.engine.jobList().first { $0.kind == .export && $0.state == .running })
+        let adapter = try reader.nativeAgentHost(), foreign = try wrong.nativeAgentHost()
+        let request = try staged(adapter, operation: "job.owner.cancel",
+            arguments: .object(["job_id": .string(live.id)]), key: "native-real-export")
+        let permission = try #require(adapter.router.authorize(requestID: request.id, decision: .perform))
+        #expect(Outcome.decode(await foreign.complete(permission: permission)).tag == "denied")
+        #expect(owner.engine.jobRecord(jobId: live.id)?.state == .running)
+        let actual = await adapter.complete(permission: permission)
+        let receipt = try JSONValue.parse(actual)
+        #expect(receipt["outcome"] == .string("success"))
+        #expect(receipt["result"]?["acknowledged"] == .bool(true))
+        #expect(receipt["result"]?["state"] == .string("cancelling"))
+        #expect(receipt["result"]?["physical_completion"] == .string("pending"))
+        #expect(receipt["result"]?["target"]?["document_id"] == .string(owner.engine.documentId()))
+        #expect(owner.engine.jobRecord(jobId: live.id)?.state == .cancelling)
+        #expect(try Data(contentsOf: target) == previous)
+        let replay = try adapter.router.invoke(operationID: request.operationID,
+            argumentsJSON: request.arguments.jsonText, expectedRevision: request.revision,
+            idempotencyKey: request.operationKey)
+        #expect(replay == actual, "same key retains actual receipt without another cancellation")
+        barrier.resume()
+        #expect(await worker.value == false)
+        #expect(owner.engine.jobRecord(jobId: live.id)?.state == .cancelled)
+        #expect(try Data(contentsOf: target) == previous)
+        #expect(try !FileManager.default.contentsOfDirectory(atPath: dir.path).contains { $0.hasPrefix(".carto-export-") })
+        let terminal = try staged(adapter, operation: "job.owner.cancel",
+            arguments: .object(["job_id": .string(live.id)]), key: "native-real-settled")
+        let terminalPermission = try #require(adapter.router.authorize(requestID: terminal.id, decision: .perform))
+        let settled = try JSONValue.parse(await adapter.complete(permission: terminalPermission))
+        #expect(settled["result"]?["acknowledged"] == .bool(false))
+        #expect(settled["result"]?["state"] == .string("cancelled"))
+        #expect(settled["result"]?["physical_completion"] == .string("settled"))
+        #expect(try reader.engine.projectJson() == original)
+        #expect(reader.engine.revision() == revision && reader.engine.canUndo() == undo)
     }
 }

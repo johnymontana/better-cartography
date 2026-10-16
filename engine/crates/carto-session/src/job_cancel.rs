@@ -1,6 +1,7 @@
 //! Narrow OS-account-authenticated job cancellation for an explicit CLI host
-//! command (#683). Journal metadata addresses an owner; it confers no agent
-//! authority. Controlled invocation and FFI cancellation do not call this client.
+//! command (#683) and explicitly authorized typed native adapter (#629).
+//! Journal metadata addresses an owner; it confers no agent authority. Ordinary
+//! controlled invocation and registry/FFI cancellation do not call this client.
 
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -688,10 +689,67 @@ fn unknown_acknowledgement(observed: Option<JobCancellationObservation>) -> Sess
     ))
 }
 
+#[cfg(test)]
 pub(crate) fn cancel_remote(
     address: JobCancelAddress,
     job_id: JobId,
 ) -> Result<JobCancellationReceipt, SessionError> {
+    prepare_remote(address, job_id)?.cancel()
+}
+
+/// An authenticated owner/entry snapshot. Execution never resolves a newer
+/// journal owner after consent, replacement, or an unknown transport outcome.
+#[derive(Debug)]
+pub(crate) struct PreparedRemoteCancellation {
+    address: JobCancelAddress,
+    target: JobCancelTarget,
+}
+
+/// Trusted host preparation, never serialized or accepted as model input.
+pub(crate) enum PreparedOwnerCancellation {
+    Local {
+        owner: Arc<Shared>,
+        target: JobCancelTarget,
+    },
+    Remote {
+        remote: Box<PreparedRemoteCancellation>,
+        terminal_fallback: Option<JobCancellationReceipt>,
+    },
+    Terminal(JobCancellationReceipt),
+}
+
+impl PreparedOwnerCancellation {
+    pub(crate) fn cancel(self) -> Result<JobCancellationReceipt, SessionError> {
+        match self {
+            Self::Local { owner, target } => {
+                let actual = owner.cancel_exact(&target).map_err(|reason| {
+                    SessionError::Other(format!(
+                        "cancellation owner refused exact target: {reason:?}"
+                    ))
+                })?;
+                if actual.callback_panicked {
+                    return Err(unknown_acknowledgement(Some(
+                        (actual.receipt, actual.sequence).into(),
+                    )));
+                }
+                Ok(actual.receipt)
+            }
+            Self::Remote {
+                remote,
+                terminal_fallback,
+            } => match (*remote).cancel() {
+                Ok(receipt) => Ok(receipt),
+                Err(error) => terminal_fallback.ok_or(error),
+            },
+            Self::Terminal(receipt) => Ok(receipt),
+        }
+    }
+}
+
+pub(crate) fn prepare_remote(
+    address: JobCancelAddress,
+    job_id: JobId,
+) -> Result<PreparedRemoteCancellation, SessionError> {
     if address.protocol != PROTOCOL
         || address.registry_id.len() != 36
         || uuid::Uuid::parse_str(&address.registry_id).is_err()
@@ -732,33 +790,40 @@ pub(crate) fn cancel_remote(
             "owner supplied a different cancellation target; request refused".into(),
         ));
     }
-    match exchange(
-        &address,
-        Action::Cancel {
-            target: target.clone(),
-        },
-    )? {
-        ResponseOutcome::Receipt {
-            target: actual,
-            receipt,
-        } if actual == target
-            && receipt.job_id == target.job_id
-            && receipt.target.as_ref() == Some(&target) =>
-        {
-            Ok(receipt)
+    Ok(PreparedRemoteCancellation { address, target })
+}
+
+impl PreparedRemoteCancellation {
+    pub(crate) fn cancel(self) -> Result<JobCancellationReceipt, SessionError> {
+        let Self { address, target } = self;
+        match exchange(
+            &address,
+            Action::Cancel {
+                target: target.clone(),
+            },
+        )? {
+            ResponseOutcome::Receipt {
+                target: actual,
+                receipt,
+            } if actual == target
+                && receipt.job_id == target.job_id
+                && receipt.target.as_ref() == Some(&target) =>
+            {
+                Ok(receipt)
+            }
+            ResponseOutcome::Refused { reason } => Err(SessionError::Other(format!(
+                "cancellation owner refused exact target: {reason:?}"
+            ))),
+            ResponseOutcome::AcknowledgementUnknown { observed } => {
+                let observed = observed.filter(|observed| {
+                    observed.job_id == target.job_id && observed.target.as_ref() == Some(&target)
+                });
+                Err(unknown_acknowledgement(observed))
+            }
+            _ => Err(SessionError::Other(
+                "mismatched cancellation receipt; acknowledgement is unknown".into(),
+            )),
         }
-        ResponseOutcome::Refused { reason } => Err(SessionError::Other(format!(
-            "cancellation owner refused exact target: {reason:?}"
-        ))),
-        ResponseOutcome::AcknowledgementUnknown { observed } => {
-            let observed = observed.filter(|observed| {
-                observed.job_id == target.job_id && observed.target.as_ref() == Some(&target)
-            });
-            Err(unknown_acknowledgement(observed))
-        }
-        _ => Err(SessionError::Other(
-            "mismatched cancellation receipt; acknowledgement is unknown".into(),
-        )),
     }
 }
 
