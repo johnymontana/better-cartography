@@ -686,7 +686,7 @@ public actor AgentRunner {
                 Use finish when done, blocked or refused. Report verified outcomes, not intended changes.
                 Keep every requested part in view. Complete supported parts, then name each part not done and why.
                 Reuse explicit user values and inspected layer IDs; do not ask again for facts already available.
-                Tools outside the current phase require switch_phase, not repeated discovery. At most three
+                Tools absent from the current tool list require switch_phase, not repeated discovery. At most three
                 registry/discovery/inspection attempts are allowed for this request, across phase changes.
                 If a tool is unavailable, say so directly once for that part; do not discover workarounds or
                 retry it. Continue only other supported parts. Discovery exhaustion does not prove unavailability.
