@@ -880,7 +880,7 @@ explicitly requested or hinted work, instead of unrelated default fillers. Expli
 full-style IDs and advanced rules/SQL/symbol intent retain the complete typed tools.
 Missing or unavailable shorthand does not hide an available full tool. The existing
 five domain/five control budget, typed schemas and dispatch authority do not change.
-The model is directed to use already exposed tools, read resulting values after edits
+The model is directed to use already exposed tools, perform requested verification reads
 and invoke the real `finish` tool. JSON prose is not a control call, and no continuation
 replays a mutation. Actual provider outcomes and qualification remain separate gates.
 

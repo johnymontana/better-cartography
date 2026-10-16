@@ -529,7 +529,7 @@ Ordinary simple fill/stroke/width/opacity requests present their implemented nar
 tools and actual reads without filling spare slots with whole vector-style schemas.
 Explicit full-style, rules, SQL and symbol requests retain the complete typed tools;
 all rows remain discoverable through the same manifest and bounded phase routing.
-Reported resulting values require actual reads after edits, and the `finish` control
+Requested post-edit verification uses actual reads, and the `finish` control
 is a tool call rather than JSON prose. These presentation rules do not grant authority
 or replace the shared validation, policy and revision checks.
 

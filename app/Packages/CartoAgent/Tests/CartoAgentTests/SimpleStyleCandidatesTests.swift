@@ -47,6 +47,34 @@ struct SimpleStyleCandidatesTests {
         #expect(bridge.generationTools(phase: .styleLabels, request: requested).contains { $0.name == "layer_style_set" })
     }
 
+    @Test func mixedRenameStyleAndOpacityKeepEveryActionAndActualReadWithinBudget() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "Rename Countries to QA Countries, change its stroke color and width, and set opacity to 70 percent.")
+        let phase = bridge.router.initialPhase(for: request)
+        let tools = bridge.generationTools(phase: phase, request: request)
+        let names = Set(tools.map(\.name))
+        #expect(names.isSuperset(of: ["layer_name_set", "style_simple_set", "layer_opacity_set",
+                                     "style_simple_get", "layer_tree_list"]))
+        #expect(!names.contains("layer_style_set"))
+        #expect(tools.count == PhaseRouter.maximumTools && names.count == tools.count)
+
+        // Lock is selected by the existing row-word ranking, not a special hint.
+        let lock = RoutingRequest(text: "Change the stroke width, then lock the layer.")
+        let lockNames = Set(bridge.generationTools(phase: .documentData, request: lock).map(\.name))
+        #expect(lockNames.contains("layer_lock_set"))
+    }
+
+    @Test func opacityAloneNeedsNoWholeStyleOrUnrelatedStyleSetter() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "Set Countries opacity to 70 percent.")
+        let tools = bridge.generationTools(phase: bridge.router.initialPhase(for: request), request: request)
+        let names = Set(tools.map(\.name))
+        #expect(names.contains("layer_opacity_set") && names.contains("layer_tree_list"))
+        #expect(!names.contains("layer_style_set") && !names.contains("layer_style_get"))
+        #expect(!names.contains("style_simple_set"))
+        #expect(tools.count <= PhaseRouter.maximumTools)
+    }
+
     @Test func missingShorthandDoesNotHideTheAvailableFullStyleTool() throws {
         let engine = Engine()
         let manifest = try CapabilityManifest.load(from: engine)

@@ -43,6 +43,7 @@ extension PhaseRanking {
         let naturalHints = Self.literalTokens(of: request.text)
             .filter { !$0.contains(".") && !$0.contains("_") }.joined(separator: " ")
         var kept = explicit.union(hintedRows(in: naturalHints).map(\.id)).union(required)
+            .union(Self.matchingRows(rows, words: Self.words(of: naturalHints).subtracting(Self.filler)))
         kept.subtract(wholeStyle)
         return candidates.filter { kept.contains($0.id) }
     }

@@ -93,13 +93,7 @@ public struct PhaseRanking: Sendable {
         var hinted = words.sorted().flatMap { ToolPhase.hints[$0] ?? [] }
         if !words.isDisjoint(with: ToolPhase.colourWords) { hinted.append("layer.style.set") }
         add(hinted)
-        let rowWords = rows.map { Self.words(of: $0.id.replacingOccurrences(of: ".", with: " ") + " " + $0.summary) }
-        let common = max(2, rows.count / 4)
-        let informative = words.filter { word in rowWords.filter { Self.matches(word, $0) }.count <= common }
-        let scored = zip(rows, rowWords).map { row, words in
-            (row.id, informative.filter { Self.matches($0, words) }.count)
-        }.filter { $0.1 > 0 }
-        add(scored.enumerated().sorted { ($0.element.1, -$0.offset) > ($1.element.1, -$1.offset) }.map(\.element.0))
+        add(Self.matchingRows(rows, words: words))
         let implemented = Set(rows.filter(\.isImplemented).map(\.id))
         add(phase.defaults.filter { implemented.contains($0) })
         add(rows.filter(\.isImplemented).map(\.id))
@@ -129,6 +123,18 @@ public struct PhaseRanking: Sendable {
     /// Lower-case words of at least three letters.
     static func words(of text: String) -> Set<String> {
         Set(text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count >= 3 })
+    }
+
+    /// Existing informative-word ranking, also used to retain other requested
+    /// work when simple-style presentation omits unrelated default fillers.
+    static func matchingRows(_ rows: [CapabilityRow], words: Set<String>) -> [String] {
+        let rowWords = rows.map { Self.words(of: $0.id.replacingOccurrences(of: ".", with: " ") + " " + $0.summary) }
+        let common = max(2, rows.count / 4)
+        let informative = words.filter { word in rowWords.filter { Self.matches(word, $0) }.count <= common }
+        let scored = zip(rows, rowWords).map { row, words in
+            (row.id, informative.filter { Self.matches($0, words) }.count)
+        }.filter { $0.1 > 0 }
+        return scored.enumerated().sorted { ($0.element.1, -$0.offset) > ($1.element.1, -$1.offset) }.map(\.element.0)
     }
 
     /// Request words that say nothing about which tool.

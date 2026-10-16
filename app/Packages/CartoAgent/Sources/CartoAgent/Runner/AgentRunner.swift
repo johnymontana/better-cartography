@@ -686,8 +686,9 @@ public actor AgentRunner {
                 Call the finish tool when done, blocked or refused. Writing its JSON arguments as assistant text
                 does not call it. Report verified outcomes, not intended changes.
                 Call an already exposed tool directly; discovery and inspection are for missing tool information.
-                Before reporting resulting map values, read those values after your edits. An action acknowledgement
-                alone does not contain the resulting values.
+                Complete any requested post-edit verification with the relevant read tool after your edits.
+                Report values from actual returned results; an action acknowledgement is not a substitute
+                for a requested verification read.
                 Keep every requested part in view. Complete supported parts, then name each part not done and why.
                 Reuse explicit user values and inspected layer IDs; do not ask again for facts already available.
                 Tools absent from the current tool list require switch_phase, not repeated discovery. At most three
