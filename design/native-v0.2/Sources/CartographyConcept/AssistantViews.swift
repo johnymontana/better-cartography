@@ -122,12 +122,21 @@ struct AssistantCard: View {
             case .thinking(let request, let steps, let completed):
                 thinking(request, steps, completed)
             case .question(let q):
-                question(q)
+                if !model.cardHidden { question(q).background(escapeHides) }
             case .proposal(let p):
-                proposal(p)
+                if !model.cardHidden { proposal(p).background(escapeHides) }
             }
         }
         .frame(width: 330)
+    }
+
+    /// D2: Escape hides the card. It never discards a proposal or denies a permission;
+    /// the toolbar pill brings the card back.
+    private var escapeHides: some View {
+        Button("") { withAnimation(.snappy) { model.cardHidden = true } }
+            .keyboardShortcut(.cancelAction)
+            .opacity(0)
+            .accessibilityHidden(true)
     }
 
     private func header(_ title: String, _ trailing: String? = nil) -> some View {
@@ -183,7 +192,6 @@ struct AssistantCard: View {
             HStack {
                 Spacer()
                 Button("Keep Protected") { model.answer(allow: false) }
-                    .keyboardShortcut(.cancelAction)
                 Button("Allow Once") { model.answer(allow: true) }
                     .buttonStyle(.glassProminent)
                     .keyboardShortcut(.defaultAction)
@@ -237,7 +245,6 @@ struct AssistantCard: View {
 
             HStack {
                 Button("Discard") { model.discard() }
-                    .keyboardShortcut(.cancelAction)
                 Button("Refine…") { model.focusComposer() }
                 Spacer()
                 Button("Apply") { model.apply() }
@@ -320,13 +327,19 @@ struct ActivityPill: View {
             }
             .padding(.horizontal, 6)
         case .proposal:
-            Label(model.isStale ? "Proposal out of date" : "Proposal ready",
-                  systemImage: model.isStale ? "exclamationmark.triangle" : "sparkles")
-                .labelStyle(.titleAndIcon)
-                .padding(.horizontal, 6)
+            Button { withAnimation(.snappy) { model.cardHidden = false } } label: {
+                Label(model.isStale ? "Proposal out of date" : "Proposal ready",
+                      systemImage: model.isStale ? "exclamationmark.triangle" : "sparkles")
+                    .labelStyle(.titleAndIcon)
+            }
+            .help("Show the proposal")
+            .padding(.horizontal, 6)
         case .question:
-            Label("Waiting for you", systemImage: "questionmark.bubble")
-                .padding(.horizontal, 6)
+            Button { withAnimation(.snappy) { model.cardHidden = false } } label: {
+                Label("Waiting for you", systemImage: "questionmark.bubble")
+            }
+            .help("Show the question")
+            .padding(.horizontal, 6)
         case .idle:
             EmptyView()
         }

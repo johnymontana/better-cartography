@@ -60,7 +60,7 @@ for things that float over the canvas.
 | Prepare | Plan steps stream in a glass card; the toolbar shows `Preparing · n of m` with Stop (⌘.) even when the card is out of view. The map is untouched. |
 | Ask permission | Protected (locked) layers make the assistant ask a single focused question, with Allow Once or Keep Protected. |
 | Review | The proposal previews **live on the map** with a soft glow on affected artwork and sparkles on affected sidebar rows. A change table lists before → after, with a Before/After toggle (⌘'). |
-| Decide | Apply (⌘↩) commits all changes as **one undo step** labelled in Edit ▸ Undo; Discard (Esc). |
+| Decide | Apply (⌘↩) commits all changes as **one undo step** labelled in Edit ▸ Undo; Discard is an explicit button. Escape only hides the card; the proposal or question stays pending and the toolbar pill shows it again (D2). |
 | Conflict | If you edit after preparation, the proposal is marked out of date, your edit wins and Apply becomes Re-prepare. |
 | Trust | History interleaves your edits and assistant steps; the sidebar footer states the model runs on-device. |
 
@@ -142,7 +142,7 @@ Select the High Route and press the **Edit Anchors** tool (or Path ▸ Edit Anch
 
 Product invariants kept from the v0.2 baseline: local-only inference (DB-01/DB-08), persistent
 activity and Stop (DB-04), bounded proposals vs direct edits (DB-05), newer manual edits win
-(DB-07), Undo language (DB-12), Escape cancels the transient and never stops the agent (#507/#726).
+(DB-07), Undo language (DB-12), Escape hides or dismisses the transient and never stops the agent, discards a proposal or denies a permission (D2).
 
 ## Click path — catalog and vector
 

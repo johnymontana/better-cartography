@@ -56,7 +56,7 @@ struct MapCanvasView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let cardShown: Bool = { if case .idle = model.phase { return false }; return true }()
+            let cardShown: Bool = { if case .idle = model.phase { return false }; return !model.cardHidden }()
             let layout = PageLayout(size: geo.size, zoom: model.zoom, trailingInset: cardShown ? 340 : 0, pan: model.pan)
             let state = model.displayed
             let hidden = model.hidden
