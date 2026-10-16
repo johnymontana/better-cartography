@@ -29,6 +29,42 @@ fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     out
 }
 #[test]
+fn actual_cli_render_refuses_partial_terrain_png_and_preserves_existing_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("map.bcarto");
+    fixture::create(&package, &dir.path().join("dem.tif"));
+    let before = files(&package);
+    for gpu in [false, true] {
+        let out = dir.path().join(if gpu { "gpu.png" } else { "cpu.png" });
+        std::fs::write(&out, b"existing destination").unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_carto"));
+        command
+            .env("CARTO_JOB_JOURNAL_DIR", "")
+            .arg("render")
+            .arg(&package)
+            .arg("--out")
+            .arg(&out)
+            .args(["--width", "65", "--height", "67"]);
+        if gpu {
+            command.arg("--gpu");
+        }
+        let result = command.output().unwrap();
+        assert!(!result.status.success());
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(error.contains("prepared Final scene"), "{error}");
+        assert!(error.contains("carto export"), "{error}");
+        assert_eq!(std::fs::read(out).unwrap(), b"existing destination");
+        assert_eq!(files(&package), before);
+    }
+    let help = Command::new(env!("CARGO_BIN_EXE_carto"))
+        .args(["render", "--help"])
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("carto export"));
+}
+
+#[test]
 fn actual_cli_relief_export_matches_session_pixels_georeferencing_and_preserves_package() {
     let dir = tempfile::tempdir().unwrap();
     let package = dir.path().join("map.bcarto");

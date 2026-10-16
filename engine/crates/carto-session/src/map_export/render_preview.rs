@@ -484,6 +484,14 @@ mod tests {
         let (dir, session, _) = super::super::tests::setup(TerrainSourceOwnership::ManagedCopy);
         let before = session.project_json().unwrap();
         let jobs = session.jobs().list();
+        assert!(matches!(
+            session.render_png(32, 32),
+            Err(SessionError::PreparedTerrainRequired)
+        ));
+        assert!(matches!(
+            session.prepare_render_png(32, 32),
+            Err(SessionError::PreparedTerrainRequired)
+        ));
         let files: std::collections::BTreeSet<_> = std::fs::read_dir(dir.path())
             .unwrap()
             .map(|e| e.unwrap().file_name())
