@@ -82,6 +82,7 @@ for pr in $prs; do
       continue
     fi
     ci=$(jq -c .jobs <<<"$run")
+    app_needed=$(jq -r '.files[].path' <<<"$view" | python3 "$PLAN_TOOL" app-needed)
     failed=$(jq -r '.[] | select(.status == "completed" and .conclusion != "success" and .conclusion != "skipped") | "\(.name) \(.url)"' <<<"$ci")
     pending=$(jq -r '.[] | select(.status != "completed") | .name' <<<"$ci")
     passed=$(jq -r '.[] | select(.status == "completed" and .conclusion == "success") | .name' <<<"$ci")
@@ -93,6 +94,7 @@ for pr in $prs; do
     fi
     if [ -n "$pending" ]; then say "#$pr: CI running ($(echo "$pending" | paste -sd, -)); next pass"; continue; fi
     if ! grep -qx 'Guard (Linux)' <<<"$passed" || ! grep -qx 'Engine (Rust)' <<<"$passed" ||
+       { [ "$app_needed" = yes ] && ! grep -qx 'App (Xcode)' <<<"$passed"; } ||
        ! jq -e 'any(.[]; .name == "App (Xcode)" and .status == "completed" and
           (.conclusion == "success" or .conclusion == "skipped"))' <<<"$ci" >/dev/null; then
       say "#$pr: no CI result on $head yet (is the \`approved\` label what triggered it?); next pass"

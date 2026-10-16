@@ -25,14 +25,16 @@ def jobs(app="success"):
 
 
 class MergeQueueTests(unittest.TestCase):
-    def queue(self, runs, selected=None):
+    def queue(self, runs, selected=None, app_needed=False):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / ".git").mkdir()
             scripts = root / "scripts"
             scripts.mkdir()
             shutil.copy2(SCRIPT, scripts / SCRIPT.name)
-            (scripts / "local_ci_plan.py").write_text("print('yes')\n")
+            (scripts / "local_ci_plan.py").write_text(
+                "import sys\nprint('yes' if sys.argv[1] == 'ci-needed' else "
+                + repr("yes" if app_needed else "no") + ")\n")
             binary = root / "bin"
             binary.mkdir()
             git = binary / "git"
@@ -127,6 +129,13 @@ else:
     def test_path_filtered_app_skip_retains_required_guard_and_engine(self):
         calls = self.queue([run_record(1)], {**run_record(1), "jobs": jobs("skipped")})
         self.assertTrue(any(call[:2] == ["pr", "merge"] for call in calls))
+
+    def test_app_affecting_paths_require_app_success(self):
+        for conclusion in ["skipped", "success"]:
+            with self.subTest(conclusion=conclusion):
+                calls = self.queue([run_record(1)], {**run_record(1), "jobs": jobs(conclusion)}, app_needed=True)
+                merged = any(call[:2] == ["pr", "merge"] for call in calls)
+                self.assertEqual(merged, conclusion == "success")
 
 
 if __name__ == "__main__":
