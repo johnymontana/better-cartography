@@ -187,3 +187,46 @@ contract conflict was found within this evidence-only slice. Current-main full
 CI and remaining native/model/integrity qualification are pending. The one-time
 design-PR exception does not apply to implementation, and all #50 qualification
 gates remain unchanged.
+
+## Native Qwen read, Stop and restoration — cycle12
+
+Root subsequently exercised production native Chat on the separate #682 candidate
+`4452c52937f867cd02df78d627c45b5765391216`, app tree
+`b452667e3eca6a6ca783656713d4cb9d140fae64`, engine tree
+`ba371742a111d6a960d63f7573578165de8cf62d`. This is evidence for that candidate,
+not a runtime test of this documentation branch. The
+[bounded metadata archive](691-native12-cycle01-summary.json) projects the private
+source receipt whose SHA-256 is
+`001e317291d3cd7d7ac493335004821210b22f42120fd0e1ec167128fa5c777f`;
+raw prompts/events, SQLite, binaries and model weights remain private.
+
+Two ordinary layer-list tasks completed with the actual current read and both
+correct names: **2/2**, at 17.0012s and 15.3883s. Both used fresh conversations;
+the second followed the separate Stop scenario. Each has two manifest capability
+calls (schema description and `layer.tree.list`) and one substantive successful
+read at revision 38. Qwen3-4B-Instruct-2507-4bit was pinned to
+`50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b`, runtime mlx-swift-lm 3.32.3,
+through native Chat's enforced `interactivePreview` scope. Exact model-template
+input counts were respectively 2754/2902/3058/3345 and
+2754/2901/3056/3342, within the production 4096 context and 512 output reserve/cap.
+Actual output tokens were not retained and remain unavailable. The first
+completed read and answer survived Save → close → reopen with Ready status and
+one existing run, without observed replay.
+
+The separate actual native Stop button scenario passed **1/1**: a substantive
+read remained recorded, the run became canceled, and no `agent.response` was
+accepted. Its 10.4199s is total run duration, **not cancellation latency**;
+physical cancellation latency was not established. A fresh read completed
+afterward. Across these three runs revision stayed 38, full parsed project JSON
+was unchanged and there were zero effects. These observations support the
+already-cited SH-03/SH-06 and COLLAB-002/004/006 restoration and truthful Stop
+requirements. They do not establish held-effect/job/persistence races, continued
+conversation success, edits, full scope or subsecond Stop.
+
+The actual machine was M3 Max, 64 GiB on macOS 27.0.1. Offline environment metadata
+and local model paths were recorded; **native OS-level network confinement was
+not established**. Current-main full CI, qualifying corpus/three >=95% runs,
+actual 16 GB, critical integrity, cartographer/visual and VoiceOver gates remain
+unmet or pending as separately recorded. This archival follow-up only read and
+projected existing evidence and checked its diff; it performed no new model,
+GUI, build or test execution and closes no acceptance dependency.
