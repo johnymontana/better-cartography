@@ -1400,6 +1400,19 @@ fn class_source_describe(s: &mut Session, a: &mut Arguments) -> Result<Reply, Se
     Ok(Reply::value(result_json(&info)?, summary))
 }
 
+fn vector_lineage(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let lineage = s.terrain_vector_lineage(&id)?;
+    Ok(Reply::value(
+        json!({"lineage": result_json(&lineage)?}),
+        if lineage.is_some() {
+            "Complete stored terrain-vector lineage; source readiness is not verified"
+        } else {
+            "Ordinary vector layer; no terrain lineage is recorded"
+        },
+    ))
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("terrain.baseline.revert", baseline_revert),
     ("terrain.benchmark.run", benchmark_run),
@@ -1451,6 +1464,7 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("terrain.source.describe", source_describe),
     ("terrain.source.verify", source_verify),
     ("terrain.source_url.describe", source_url_describe),
+    ("terrain.vector_lineage.get", vector_lineage),
     ("terrain.tint.add", tint_add),
     ("terrain.tone.add", tone_add),
 ];

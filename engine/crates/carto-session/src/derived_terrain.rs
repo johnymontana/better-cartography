@@ -1,5 +1,8 @@
 //! Shared derived-terrain authoring: immutable input capture, worker preparation, then
 //! one short publication Command. Style/view edits remain current throughout.
+mod lineage;
+pub use lineage::MAX_TERRAIN_LINEAGE_BYTES;
+
 use std::collections::BTreeSet;
 use std::fmt;
 
