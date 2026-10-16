@@ -683,7 +683,11 @@ public actor AgentRunner {
                 Inspect relevant read-only facts before asking a question when useful.
                 Ask only about ambiguity that materially affects the result. End after ask_user.
                 Respect policy refusals and wait for explicit approvals. Never repeat a completed external effect.
-                Use finish when done, blocked or refused. Report verified outcomes, not intended changes.
+                Call the finish tool when done, blocked or refused. Writing its JSON arguments as assistant text
+                does not call it. Report verified outcomes, not intended changes.
+                Call an already exposed tool directly; discovery and inspection are for missing tool information.
+                Before reporting resulting map values, read those values after your edits. An action acknowledgement
+                alone does not contain the resulting values.
                 Keep every requested part in view. Complete supported parts, then name each part not done and why.
                 Reuse explicit user values and inspected layer IDs; do not ask again for facts already available.
                 Tools absent from the current tool list require switch_phase, not repeated discovery. At most three

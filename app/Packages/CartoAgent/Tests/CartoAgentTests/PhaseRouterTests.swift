@@ -39,7 +39,7 @@ struct PhaseRouterTests {
         let plan = bridge.router.plan(for: text)
         #expect(plan == [.documentData, .styleLabels, .output])
         let union = Set(plan.flatMap { Self.names(bridge.generationTools(phase: $0, request: RoutingRequest(text: text))) })
-        for needed in ["projection_crs_set", "layer_style_set", "export_raster_run"] {
+        for needed in ["projection_crs_set", "style_simple_set", "export_raster_run"] {
             #expect(union.contains(needed), "\(needed) in \(union.sorted())")
         }
         // The first phase alone would not have them all: routing, not luck.
@@ -53,7 +53,7 @@ struct PhaseRouterTests {
         let names = Self.names(bridge.generationTools(phase: .documentData, request: requested)).dropFirst(5)
         // Styling is the style phase's work although `layer.style.set` is a layer row.
         let style = Self.names(bridge.generationTools(phase: .styleLabels, request: RoutingRequest(text: "make rivers blue")))
-        #expect(style[5] == "layer_style_set")
+        #expect(style[5] == "style_simple_set")
         #expect(Array(names.prefix(2)) == ["layer_tree_ungroup", "view_scale_hidden_list"])
         let cited = Self.names(bridge.generationTools(phase: .terrain, request: RoutingRequest(text: "use terrain_mask_list")))
         #expect(cited[5] == "terrain_mask_list")

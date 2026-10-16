@@ -275,7 +275,7 @@ public struct AskUserTool: Tool, Sendable {
 /// Ends the run with a summary.
 public struct FinishTool: Tool, Sendable {
     public let name = ControlToolName.finish
-    public let description = "End the request. Name actual receipt-backed changes and every requested part not done, with its reason. A successful read proves no edit. Use blocked for incomplete/unavailable/failed work or inability to answer; refused when it should not be done. Never substitute a request paraphrase for an answer."
+    public let description = "Call this tool to end the request; writing its JSON arguments in assistant text does not call it. Name actual receipt-backed changes and every requested part not done, with its reason. A successful read proves no edit. Use blocked for incomplete/unavailable/failed work or inability to answer; refused when it should not be done. Never substitute a request paraphrase for an answer."
 
     @Generable
     public struct Arguments {

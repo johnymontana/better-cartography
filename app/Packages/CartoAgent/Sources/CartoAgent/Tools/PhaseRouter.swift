@@ -79,7 +79,7 @@ public struct PhaseRanking: Sendable {
     public func domainTools(for phase: ToolPhase, request: RoutingRequest,
                             limit: Int = PhaseRouter.maximumDomainTools) -> [ManifestTool] {
         guard limit > 0 else { return [] }
-        let rows = layerTargetCandidates(for: phase, request: request)
+        let rows = simpleStyleCandidates(layerTargetCandidates(for: phase, request: request), request: request)
         guard !rows.isEmpty else { return [] }
         let ids = Set(rows.map(\.id))
         let text = request.text.lowercased()
