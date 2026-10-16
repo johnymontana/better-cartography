@@ -56,7 +56,9 @@ struct FakeProviderRoutingTests {
         let framedUnavailable = outputs[1].text.split(separator: "\n")
         #expect(framedUnavailable.first == Substring("operation_key: \(OperationKey(runID: bridge.turn.runID, index: 2))"))
         let unavailable = framedUnavailable.dropFirst()
-        #expect(!unavailable.isEmpty && unavailable.allSatisfy { $0.contains("[unavailable (M3.5 #317/#318/#477), ") })
+        #expect(!unavailable.isEmpty && unavailable.allSatisfy {
+            $0.contains("[unavailable (M3.5 #317/#477), ") || $0.contains("[unavailable (M4 #318), ")
+        })
         #expect(outputs[1].text.contains("terrain_retouch_apply — "))
         #expect(outputs[2].text.contains("terrain_contours_run — "))
         #expect(result.text == "Done.")

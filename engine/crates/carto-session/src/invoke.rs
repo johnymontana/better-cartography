@@ -743,9 +743,9 @@ mod tests {
                 Outcome::Unavailable {
                     state: "unavailable".into(),
                     owner: None,
-                    milestone: Some("M3.5 #317/#318/#477".into()),
+                    milestone: Some("M3.5 #317/#477".into()),
                 },
-                r##"{"outcome":"unavailable","state":"unavailable","milestone":"M3.5 #317/#318/#477"}"##,
+                r##"{"outcome":"unavailable","state":"unavailable","milestone":"M3.5 #317/#477"}"##,
             ),
             (
                 Outcome::Cancelled { job_id: None },

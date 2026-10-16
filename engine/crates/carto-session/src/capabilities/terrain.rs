@@ -2390,7 +2390,7 @@ pub(super) const ROWS: &[Capability] = &[
         arguments: &[LAYER],
         result: ValueType::Boolean,
         availability: Availability::Unavailable {
-            milestone: "M3.5 #317/#318/#477",
+            milestone: "M3.5 #317/#477",
         },
         effect: Effect::ReversibleEdit,
         prerequisites: &[],
@@ -2409,7 +2409,7 @@ pub(super) const ROWS: &[Capability] = &[
         arguments: &[LAYER],
         result: ValueType::Boolean,
         availability: Availability::Unavailable {
-            milestone: "M3.5 #317/#318/#477",
+            milestone: "M3.5 #317/#477",
         },
         effect: Effect::ReversibleEdit,
         prerequisites: &[],
@@ -2428,7 +2428,7 @@ pub(super) const ROWS: &[Capability] = &[
         arguments: &[LAYER],
         result: ValueType::Boolean,
         availability: Availability::Unavailable {
-            milestone: "M3.5 #317/#318/#477",
+            milestone: "M4 #318",
         },
         effect: Effect::ReversibleEdit,
         prerequisites: &[],
@@ -2447,7 +2447,7 @@ pub(super) const ROWS: &[Capability] = &[
         arguments: &[LAYER],
         result: ValueType::Boolean,
         availability: Availability::Unavailable {
-            milestone: "M3.5 #317/#318/#477",
+            milestone: "M4 #318",
         },
         effect: Effect::ReversibleEdit,
         prerequisites: &[],
@@ -2466,7 +2466,7 @@ pub(super) const ROWS: &[Capability] = &[
         arguments: &[LAYER],
         result: ValueType::Object { doc: "Conflicts." },
         availability: Availability::Unavailable {
-            milestone: "M3.5 #317/#318/#477",
+            milestone: "M4 #318",
         },
         effect: Effect::Inspect,
         prerequisites: &[],
@@ -2487,7 +2487,7 @@ pub(super) const ROWS: &[Capability] = &[
             doc: "Nothing; success or an error.",
         },
         availability: Availability::Unavailable {
-            milestone: "M3.5 #317/#318/#477",
+            milestone: "M4 #318",
         },
         effect: Effect::FileOverwrite,
         prerequisites: &[],

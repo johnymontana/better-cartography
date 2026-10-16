@@ -1193,6 +1193,12 @@ Terrain v2 rows (`terrain.retouch.apply|remove`, `terrain.source.set`,
 `terrain.source_link.set`, `terrain.source_conflict.list`, `terrain.offline.run`) stay
 `unavailable` until "M3.5 #317/#318/#477" with no handler.
 
+**Amended 2026-10-16 (sequence change).** #318 moved into M4, because M4's source refresh
+#360 builds on it, while retouch #317 and agent coverage #477 stay in M3.5. The two retouch
+rows now say "M3.5 #317/#477"; `terrain.source.set`, `terrain.source_link.set`,
+`terrain.source_conflict.list` and `terrain.offline.run` say "M4 #318". All six stay
+`unavailable` with no handler.
+
 - Handlers: `capabilities/adapters/terrain.rs` (`HANDLERS`, appended last to
   `adapters::LISTS`). No Swift and no new FFI export; Swift derives the tools from the
   manifest. A read-only document (`set_terrain_edit_permission(false)`) is `denied`
