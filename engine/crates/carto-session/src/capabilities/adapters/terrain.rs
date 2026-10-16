@@ -398,6 +398,10 @@ fn import_spec(
         Some(parent) => Some(s.existing_layer(&parent)?),
         None => None,
     };
+    s.check_terrain_write_constraints(
+        parent.as_slice(),
+        crate::constraint_edits::EditIntent::Capability,
+    )?;
     Ok(Gate::Go(TerrainImportSpec {
         sources,
         ownership: if copy {
@@ -1257,6 +1261,13 @@ fn generation_layers(
     if let Some(id) = parent {
         s.check_unlocked(id)?;
     }
+    s.check_terrain_write_constraints(
+        &[Some(source), replace, parent]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>(),
+        crate::constraint_edits::EditIntent::Capability,
+    )?;
     Ok((source, replace, parent))
 }
 

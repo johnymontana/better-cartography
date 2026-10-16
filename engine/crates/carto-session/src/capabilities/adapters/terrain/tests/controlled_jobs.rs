@@ -851,3 +851,227 @@ fn controlled_terrain_local_routes_never_inherit_network_authority_from_source_d
     );
     f.assert_no_acquisition();
 }
+
+#[test]
+fn controlled_terrain_jobs_report_real_missing_and_changed_inputs_without_document_effects() {
+    for row in [
+        "terrain.layer.import",
+        "terrain.pipeline.run",
+        "terrain.source.verify",
+        "terrain.contours.run",
+        "terrain.classes.run",
+    ] {
+        for changed in [false, true] {
+            let mut f = Fixture::new(row);
+            let path = if matches!(row, "terrain.layer.import" | "terrain.pipeline.run") {
+                f._directory.path().join("dem.tif")
+            } else {
+                f.session
+                    .terrain_assets
+                    .retained_file_paths()
+                    .into_iter()
+                    .find(|path| path.extension().is_some_and(|ext| ext == "tif"))
+                    .unwrap()
+            };
+            if changed {
+                let mut bytes = std::fs::read(&path).unwrap();
+                if matches!(row, "terrain.layer.import" | "terrain.pipeline.run") {
+                    // The fresh-import/pipeline rows have no recorded hash;
+                    // make an actual malformed file rather than claim any
+                    // externally changed but valid file must be refused.
+                    bytes.truncate(7);
+                } else {
+                    *bytes.last_mut().unwrap() ^= 1;
+                }
+                std::fs::write(&path, bytes).unwrap();
+            } else {
+                std::fs::remove_file(&path).unwrap();
+            }
+            let run = f
+                .session
+                .begin_agent_run(&f.session.document_id().to_string())
+                .unwrap();
+            let before = f.session.project_json().unwrap();
+            let outcome = Entry::Invoke.call(&mut f.session, &run, f.request.clone());
+            if row == "terrain.source.verify" {
+                let value = result(outcome);
+                assert_eq!(value["ready"], false);
+                assert!(!value["diagnostics"].as_array().unwrap().is_empty());
+                assert_eq!(
+                    f.session.job_list()[0].state,
+                    JobState::Completed,
+                    "actual verification completed with a bad-input finding"
+                );
+            } else {
+                assert!(
+                    matches!(outcome, Outcome::Failed { .. }),
+                    "{row}: {}",
+                    outcome.to_json()
+                );
+                assert!(
+                    f.session
+                        .job_list()
+                        .iter()
+                        .all(|record| record.state == JobState::Failed)
+                );
+            }
+            assert_eq!(f.session.project_json().unwrap(), before);
+            assert!(f.session.take_change_events().is_empty());
+            assert_eq!(f.resolutions.load(Ordering::Acquire), 0);
+            assert!(f.server.requests().is_empty());
+            f.assert_settled();
+        }
+    }
+}
+
+fn constraint(s: &Session, layers: Vec<String>, kind: &str) -> crate::ConstraintRecord {
+    serde_json::from_value(json!({"id":"","kind":kind,"text":"Explicit native QA constraint",
+        "scope":{"document_id":s.document_id().to_string(),"layer_ids":layers,
+            "region":if kind=="restrict_region" {json!({"min_x":0,"min_y":0,"max_x":1,"max_y":1})} else {Value::Null}},
+        "provenance":{"source":"user_explicit","event_id":1},
+        "lifetime":{"kind":"until_revoked"},"active":true})).unwrap()
+}
+#[test]
+fn controlled_terrain_writes_refuse_unprovable_document_source_replacement_and_group_regions_before_acquisition()
+ {
+    for row in [
+        "terrain.layer.import",
+        "terrain.layer_url.import",
+        "terrain.contours.run",
+        "terrain.classes.run",
+    ] {
+        for scope in ["document", "source", "replacement", "destination"] {
+            let mut f = Fixture::new(row);
+            let terrain = f
+                .session
+                .list_layers()
+                .into_iter()
+                .find(|layer| layer.kind == "terrain")
+                .unwrap()
+                .id;
+            let targets = match scope {
+                "document" => vec![],
+                "source" if matches!(row, "terrain.contours.run" | "terrain.classes.run") => {
+                    vec![terrain]
+                }
+                "replacement" if matches!(row, "terrain.contours.run" | "terrain.classes.run") => {
+                    let run = f
+                        .session
+                        .begin_agent_run(&f.session.document_id().to_string())
+                        .unwrap();
+                    let value = result(Entry::Invoke.call(&mut f.session, &run, f.request.clone()));
+                    let id = value["layer"]["id"].as_str().unwrap().to_string();
+                    f.request.arguments["replace_layer_id"] = json!(id);
+                    f.request.idempotency_key = Some("constrained regeneration".into());
+                    f.probe.requests.lock().unwrap().clear();
+                    vec![id]
+                }
+                "destination" => {
+                    if !f
+                        .session
+                        .list_layers()
+                        .iter()
+                        .any(|layer| layer.name == "lakes")
+                    {
+                        lakes(&mut f.session, &terrain, f._directory.path());
+                    }
+                    let group = f
+                        .session
+                        .group_layers(&[lakes_id(&f.session)], "Constrained destination")
+                        .unwrap()
+                        .id;
+                    f.request.arguments["parent_id"] = json!(group);
+                    vec![group]
+                }
+                _ => continue,
+            };
+            let record = constraint(&f.session, targets, "restrict_region");
+            f.session.add_constraint(record).unwrap();
+            f.session.take_change_events();
+            let run = f
+                .session
+                .begin_agent_run(&f.session.document_id().to_string())
+                .unwrap();
+            f.authorize(Entry::Invoke, &run);
+            let before = f.session.project_json().unwrap();
+            let jobs = f.session.job_list();
+            let outcome = Entry::Invoke.call(&mut f.session, &run, f.request.clone());
+            assert!(
+                matches!(outcome,Outcome::Denied{ref reason_code,..} if reason_code=="policy.constraint"),
+                "{row}/{scope}: {}",
+                outcome.to_json()
+            );
+            assert_eq!(f.session.project_json().unwrap(), before);
+            assert_eq!(f.session.job_list(), jobs);
+            f.assert_no_acquisition();
+        }
+    }
+    for row in [
+        "terrain.source.verify",
+        "terrain.mask.verify",
+        "terrain.pipeline.run",
+        "terrain.benchmark.run",
+    ] {
+        let mut f = Fixture::new(row);
+        let record = constraint(&f.session, vec![], "restrict_region");
+        f.session.add_constraint(record).unwrap();
+        let run = f
+            .session
+            .begin_agent_run(&f.session.document_id().to_string())
+            .unwrap();
+        assert!(
+            Entry::Invoke
+                .call(&mut f.session, &run, f.request.clone())
+                .is_ok(),
+            "{row}: a constraint does not forbid a read-only diagnostic"
+        );
+        f.assert_settled();
+    }
+}
+#[test]
+fn controlled_terrain_regeneration_keeps_manual_labels_under_live_preservation_constraints() {
+    for row in ["terrain.contours.run", "terrain.classes.run"] {
+        let mut f = Fixture::new(row);
+        let run = f
+            .session
+            .begin_agent_run(&f.session.document_id().to_string())
+            .unwrap();
+        let first = result(Entry::Invoke.call(&mut f.session, &run, f.request.clone()));
+        let id = first["layer"]["id"].as_str().unwrap().to_string();
+        f.session
+            .set_label_override(
+                &id,
+                0,
+                crate::LabelOverride {
+                    text: Some("Manual label survives generation".into()),
+                    position: Some([2600050.0, 1199950.0]),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let labels = f.session.label_overrides(&id).unwrap();
+        let record = constraint(&f.session, vec![id.clone()], "preserve_manual_labels");
+        f.session.add_constraint(record).unwrap();
+        f.request.arguments["replace_layer_id"] = json!(id);
+        f.request.idempotency_key = Some("real regeneration preserving labels".into());
+        let generation = result(Entry::Invoke.call(&mut f.session, &run, f.request.clone()));
+        assert_eq!(generation["layer"]["id"], id);
+        assert_eq!(f.session.label_overrides(&id).unwrap(), labels);
+        assert_eq!(
+            f.session.job_list().len(),
+            2,
+            "regeneration reached a second real worker"
+        );
+        assert!(
+            f.session
+                .job_list()
+                .iter()
+                .all(|job| job.state == JobState::Completed)
+        );
+        f.session.undo().unwrap();
+        assert_eq!(f.session.label_overrides(&id).unwrap(), labels);
+        f.session.redo().unwrap();
+        assert_eq!(f.session.label_overrides(&id).unwrap(), labels);
+        f.assert_settled();
+    }
+}
