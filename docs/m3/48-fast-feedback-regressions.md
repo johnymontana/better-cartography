@@ -93,3 +93,23 @@ model, focus, accessibility and preservation evidence distinct from prototypes.
 Current-main full CI and all applicable actual-model/native/human qualification
 remain pending; the one-time design-PR exception supplies no implementation gate.
 The full corpus and three-run >=95%-each requirement are unchanged.
+
+## Continued current-read failure draft — FF07
+
+The seventh draft isolates the ordinary two-prompt read continuation observed in
+#682 cycles12–14. The actual two-layer diagnostics first returned historical
+names without a new read, then reached schema discovery but failed with a
+confirmed SDK `malformed_syntax` rejection before reading current map facts.
+Those attempts remain failures. FF07 uses the same ordinary prompts with the
+existing countries fixture and conformance-derived expected name/ID; it does not
+copy model output into an oracle or add a fixture. It requires separate actual
+reads at prompt0 and prompt1 and unchanged state, so historical prose cannot
+satisfy the second requested read.
+
+This reduced fixture is a proposed regression for the observed failure class,
+not an established reproduction on the one-layer fixture. It remains outside the
+frozen corpus and unqualified. Existing alternate-valid-read limitations and
+#730 delivery/answer assessment remain. Source authoring checks and actual v2
+scenario/model execution are pending for this new case; the historical six-file
+authoring check01 above is unchanged. The full >=100/three >=95% requirements and
+all hardware, native, integrity and human gates remain intact.

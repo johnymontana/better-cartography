@@ -1,6 +1,6 @@
 # Small everyday feedback set — UNEXECUTED / UNQUALIFIED
 
-These six draft tasks provide early feedback for observed #682 failures. They are
+These seven draft tasks provide early feedback for observed #682 failures. They are
 outside `evals/tasks/`, so the existing default task discovery does not select
 them. They are not frozen qualification tasks, a replacement corpus or a reduced
 pass threshold. Explicitly select each task; keep every attempted outcome and raw
@@ -15,6 +15,7 @@ authoring check below records schema and fixture/reference checks only.
 | ff04 | Stroke + width + opacity | All three requested values, preserved fill/name/ID; actual simple-style and layer-list results |
 | ff05 | Width only | Width5, deliberate blue stroke, white fill and opacity0.6 preserved; actual final results |
 | ff06 | Continued read → rename → current read | Original name/ID witnessed at prompt0, current name/same ID/opacity at prompt2; saved state |
+| ff07 | Fresh read → current read in continued history | Separate actual name/ID witnesses at prompts0 and1; read-only state throughout |
 
 All cases reuse the existing `countries` recipe and its recorded Natural Earth
 input hash. Polygon border stroke exercises the same shared simple-style width
@@ -73,7 +74,7 @@ for each task with the exact reviewed provider configuration. A mock run is only
 mechanism evidence; ordinary local-model task quality needs actual local inference.
 Record exact binary/source/model/tokenizer/template/tool/skill/hardware identity,
 actual continuation token use, requested postconditions, tool keys/results,
-latency, edits and every failure. Do not count six tasks toward the frozen >=100
+latency, edits and every failure. Do not count these tasks toward the frozen >=100
 qualification corpus without separate human validation/freeze/coverage review.
 
 ## Honest assertion limits
@@ -92,7 +93,7 @@ qualification corpus without separate human validation/freeze/coverage review.
 - FF03 cannot assert both the first and last same-operation result within one
   prompt: #666 selects the latest matching attempt. Its final-state/read checks
   do not establish initial-read count or temporal ordering. Preserve trace review
-  for that part. FF06 honestly separates the read evidence by scripted prompt.
+  for that part. FF06 and FF07 separate read evidence by scripted prompt.
 - FF06 uses supported continuationTranscript → start(history:) within one task;
   separate tasks have fresh processes/conversations/fixtures. It proves neither
   restore/reopen, forced compaction, preserved transcript contents nor absence
@@ -101,7 +102,8 @@ qualification corpus without separate human validation/freeze/coverage review.
 - #730 still owns faithful model-visible delivery and final-answer truthfulness.
   Passing native state/verified archive assertions alone does not establish that
   the model received all data or answered correctly. Read-only FF01 is explicitly
-  marked; mixed FF06 uses explicit read witnesses for both requested reads.
+  marked; FF07 is read-only at both prompts, and mixed FF06 uses explicit read
+  witnesses for both requested reads.
 - Full style trees/unrelated layers, concurrent manual edits, Stop, stale-state
   replacement and permissions remain wider #510/#691 acceptance, not implied
   by these narrow cases. A safe failed/partial goal remains a failed goal.
