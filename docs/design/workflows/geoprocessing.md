@@ -1,5 +1,7 @@
 # GEO — Collaborative geoprocessing
 
+> **Native reference (v0.3):** [native concept v0.2](../../../design/native-v0.2/README.md), boards 09–10. Adoption: M3.5 terrain recipes, then M5.5 #432/#443 per the [adoption plan](../reviews/698-native-adoption-plan.md).
+
 Draft v0.1 · #702 · Approval pending · Implementation status: not assessed.
 Engineering: #431/#432/#442/#443/#444/#445; parity/qualification #456/#457; proposals #330.
 

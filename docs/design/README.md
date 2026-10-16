@@ -8,6 +8,16 @@ The owner approved this workstream and its format. The detailed recommendations 
 
 Read [experience principles](experience-principles.md), [shell](application-shell.md), [design system](design-system.md), [collaboration](collaboration.md), and the [workflow template](workflows/TEMPLATE.md). Assets and prototype policy are in [design/README](../../design/README.md).
 
+## Current design basis: native concept v0.2
+
+On 2026-10-16 the owner adopted the runnable SwiftUI concept in [design/native-v0.2](../../design/native-v0.2/README.md) as the basis for the product design. It supersedes the v0.1 HTML fixtures as the visual and interaction reference for the shell, assistant surfaces, catalog, geoprocessing and vector editing. The v0.1 specifications below keep their requirement IDs as behavioural contracts.
+
+- **Boards:** ten annotated boards in [design/native-v0.2/boards](../../design/native-v0.2/boards/), each callout citing requirement IDs.
+- **Adoption:** [native adoption plan](reviews/698-native-adoption-plan.md). Documentation now; app work after Beta 0.5, in milestone order: M3.1 shell and assistant → M3.5 geoprocessing (terrain) → M4 catalog → M5 vector and page → M5.5 analysis.
+- **Baseline:** [v0.3 consolidated baseline](baseline.md), decisions DB-13 to DB-19.
+
+The concept is a design artifact with fictional data, not production code or evidence of shipped capability.
+
 ## Packages and implementation mapping
 
 | Package | Design owner | Draft | Existing implementation ownership |
@@ -53,7 +63,7 @@ Start with the [cross-workflow consistency and gap review](reviews/698-cross-wor
 | geoprocessing | [Review](https://github.com/johnymontana/better-cartography/blob/c5e3f092f1c72daaa24f1dca0170f45317bdbf07/docs/design/reviews/702-geoprocessing-review.md) | [Download HTML](https://github.com/johnymontana/better-cartography/blob/c5e3f092f1c72daaa24f1dca0170f45317bdbf07/design/geoprocessing-v0.1/prototype.html) | [#710](https://github.com/johnymontana/better-cartography/pull/710) |
 | vector | [Review](https://github.com/johnymontana/better-cartography/blob/192d3cace0a9149db01ad98629a2d405366186ce/docs/design/reviews/703-vector-editing-review.md) | [Download HTML](https://github.com/johnymontana/better-cartography/blob/192d3cace0a9149db01ad98629a2d405366186ce/design/vector-v0.1/prototype.html) | [#711](https://github.com/johnymontana/better-cartography/pull/711) |
 
-GitHub displays HTML source: download the file to run it locally. The registry uses commit-pinned links because the package PRs are independently reviewable and not yet merged. Their files are not assumed to exist on this foundation branch. The integrated journey is now available below. The next implementation handoff is the bounded native shell review and its two issues; native focus/Undo/accessibility validation remains required. Existing engineering sequence and approval gates remain unchanged.
+The v0.1 packages merged on 2026-10-15 and their files are in `design/*-v0.1/`. They are superseded visually by native concept v0.2 and kept for history; the registry keeps their commit-pinned links. The integrated journey is now available below. The next implementation handoff is the bounded native shell review and its two issues; native focus/Undo/accessibility validation remains required. Existing engineering sequence and approval gates remain unchanged.
 
 
 

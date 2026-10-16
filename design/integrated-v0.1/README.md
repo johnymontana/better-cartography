@@ -1,3 +1,5 @@
+> **Superseded visually (2026-10-16)** by [native concept v0.2](../native-v0.2/README.md). Kept for history; the specification's requirement IDs remain in force.
+
 # Integrated review v0.1
 
 [Read the review](../../docs/design/reviews/698-integrated-review.md). Open `prototype.html` locally. The file has no runtime dependencies, model or network connection.

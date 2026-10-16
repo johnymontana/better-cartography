@@ -1,3 +1,5 @@
+> **Superseded visually (2026-10-16)** by [native concept v0.2](../native-v0.2/README.md). Kept for history; the specification's requirement IDs remain in force.
+
 # Vector editing review v0.1
 
 Draft #703 package. [Read the specification](../../docs/design/reviews/703-vector-editing-review.md). Download/open `prototype.html` locally; no server, model or runtime dependencies. It edits an actual SVG fixture in memory, not the native application or a geographic dataset.

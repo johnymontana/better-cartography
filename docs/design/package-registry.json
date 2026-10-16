@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "review_date": "2026-10-15",
+  "review_date": "2026-10-16",
   "tracker_issue": 698,
   "source_baseline": "309747ffff55a3fb44821b1ade03ee5d45ea2989",
   "status": "draft_review",
@@ -27,7 +27,9 @@
         "SH-06"
       ],
       "native_validation": "outstanding",
-      "production_qualification": false
+      "production_qualification": false,
+      "visual_status": "superseded_by_native-v0.2",
+      "requirements_status": "retained_as_behavioural_contract"
     },
     {
       "key": "collaboration",
@@ -51,7 +53,9 @@
         "COLLAB-007"
       ],
       "native_validation": "outstanding",
-      "production_qualification": false
+      "production_qualification": false,
+      "visual_status": "superseded_by_native-v0.2",
+      "requirements_status": "retained_as_behavioural_contract"
     },
     {
       "key": "catalog",
@@ -75,7 +79,9 @@
         "CAT-07"
       ],
       "native_validation": "outstanding",
-      "production_qualification": false
+      "production_qualification": false,
+      "visual_status": "superseded_by_native-v0.2",
+      "requirements_status": "retained_as_behavioural_contract"
     },
     {
       "key": "geoprocessing",
@@ -98,7 +104,9 @@
         "GEO-06"
       ],
       "native_validation": "outstanding",
-      "production_qualification": false
+      "production_qualification": false,
+      "visual_status": "superseded_by_native-v0.2",
+      "requirements_status": "retained_as_behavioural_contract"
     },
     {
       "key": "vector",
@@ -121,7 +129,9 @@
         "VEC-06"
       ],
       "native_validation": "outstanding",
-      "production_qualification": false
+      "production_qualification": false,
+      "visual_status": "superseded_by_native-v0.2",
+      "requirements_status": "retained_as_behavioural_contract"
     }
   ],
   "integrated_review": {
@@ -157,5 +167,42 @@
       727
     ],
     "milestone_changes": false
+  },
+  "design_basis": {
+    "key": "native-v0.2",
+    "adopted": "2026-10-16",
+    "design_status": "adopted_basis",
+    "implementation_status": "concept_only",
+    "path": "design/native-v0.2",
+    "boards": "design/native-v0.2/boards",
+    "adoption_plan": "docs/design/reviews/698-native-adoption-plan.md",
+    "demo_states": [
+      "none",
+      "thinking",
+      "question",
+      "proposal",
+      "before",
+      "stale",
+      "history",
+      "nodes",
+      "bend",
+      "catalog",
+      "fetch",
+      "imported",
+      "processing",
+      "terrain",
+      "viewshed",
+      "facilities",
+      "derived"
+    ],
+    "requirement_families": [
+      "SH",
+      "COLLAB",
+      "CAT",
+      "GEO",
+      "VEC"
+    ],
+    "native_validation": "outstanding",
+    "production_qualification": false
   }
 }

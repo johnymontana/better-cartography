@@ -1,5 +1,7 @@
 # Native application design system
 
+> **v0.3 (2026-10-16):** components are now drawn in [native concept v0.2](../../design/native-v0.2/README.md) (boards 01–10) and are the starting point for `app/Sources/DesignSystem/` (adoption plan step 1). **DS-GLASS:** Liquid Glass only for surfaces floating over document content (composer, cards, badges, zoom); sidebar and inspector use standard materials; appearance never recolors the map. The component inventory below is the checklist each ported component must satisfy.
+
 Draft v0.1 · #699 · Approval pending.
 
 ## Visual direction
