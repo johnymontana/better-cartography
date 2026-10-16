@@ -232,7 +232,7 @@ public struct SwitchPhaseTool: Tool, Sendable {
     private let fullParameters: GenerationSchema
     private let presentation: GoalPlanPresentation
     public let description = """
-        Change windows for missing tools. Observations read then answer directly. Submit goal_plan before effects; it freezes, never grants permission.
+        Change windows for missing tools. Observations need current reads, not a plan. Submit goal_plan before effects; it freezes, never grants permission.
         """
 
     @Generable
@@ -376,7 +376,7 @@ public struct AskUserTool: Tool, Sendable {
 /// Ends the run with a summary.
 public struct FinishTool: Tool, Sendable {
     public let name = ControlToolName.finish
-    public let description = "End with actual outcomes. Observations can answer directly after reading, without finish. Planned done needs every step's witness. blocked/refused names unfinished work. A read cannot prove an edit."
+    public let description = "End with actual outcomes. After current reads, observations need no plan or witnesses. Planned done needs every step's witness. blocked/refused names unfinished work. A read cannot prove an edit."
 
     @Generable
     public struct Arguments {

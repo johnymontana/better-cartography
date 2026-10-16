@@ -331,6 +331,9 @@ enum SessionRunner {
     /// Requests that need a capability the provider lacks fail before any inference.
     static func preflight(declared: ProviderCapabilities, request: GenerationRequest) throws(ProviderError) {
         if !request.tools.isEmpty, !declared.toolCalling { throw .capabilityMismatch(required: "toolCalling") }
+        if !request.tools.isEmpty, request.options.toolCallingMode?.kind == .required, !declared.guidedGeneration {
+            throw .capabilityMismatch(required: "guidedGeneration")
+        }
         if request.schema != nil, !declared.guidedGeneration { throw .capabilityMismatch(required: "guidedGeneration") }
         if !declared.vision, let transcript = request.transcript, transcript.contains(where: \.hasAttachment) {
             throw .capabilityMismatch(required: "vision")

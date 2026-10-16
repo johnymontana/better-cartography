@@ -700,6 +700,10 @@ public actor AgentRunner {
             // DynamicProfile; its schema must not change beneath those requests.
             let presentation: GoalPlanPresentation = current.goalPlan == nil ? .needsPlan : .frozen(epoch: current.goalEpoch)
             let tools = current.bridge.nextTurnTools(phase: current.phase, request: RoutingRequest(text: current.goal), presentation: presentation)
+            // The pinned MLX executor can constrain an enabled tool's syntax.
+            // This changes generation only; the same controls and effect guards
+            // still decide whether the proposed call may run or finish the goal.
+            let requiresToolCall = acquired.identity.reference.kind == .mlx && !tools.isEmpty
             let constraints = store.activeConstraints(conversationID: conversationID).map(\.text).joined(separator: "\n")
             let priorFacts = try RetainedRunFacts.text(store: store, conversationID: conversationID)
             let active = current.bridge.controls.activeTools
@@ -710,7 +714,7 @@ public actor AgentRunner {
             let retainedFacts = Self.currentRunFacts(snapshot: monitor.snapshot)
             let instructions = GoalInstructions.text(phase: active?.phase.rawValue ?? current.phase.rawValue,
                 tools: active?.names.sorted() ?? [], plan: planText, outcomes: retainedFacts,
-                goal: current.goal, constraints: constraints, priorFacts: priorFacts)
+                goal: current.goal, constraints: constraints, priorFacts: priorFacts, requiresToolCall: requiresToolCall)
             let controls = current.bridge.controls
             let profile = GenerationProfile(willGenerate: { [weak self] request in
                 guard let self else { throw CancellationError() }
@@ -753,7 +757,8 @@ public actor AgentRunner {
             // The provider's nil default may exceed the admitted output reserve
             // (pinned MLX defaults to 4096). Author the bound here; the executor
             // wrapper forwards these actual options unchanged on every request.
-            let options = GenerationOptions(maximumResponseTokens: current.limits.reservedOutputTokens)
+            let options = GenerationOptions(maximumResponseTokens: current.limits.reservedOutputTokens,
+                                            toolCallingMode: requiresToolCall ? .required : nil)
             let request = GenerationRequest(transcript: transcript, instructions: instructions,
                                             prompt: Prompt(prompt), tools: tools, options: options, profile: profile)
             monitor.beginCompute()
@@ -1015,7 +1020,7 @@ public actor AgentRunner {
         context = current
         // Diagnostics can contain model step IDs. Fence them as data, so they
         // cannot become new instructions or grant a broader tool scope.
-        launch(prompt: "Completion was not established. For current map facts, make a read for this request (inspect the read tool if missing), then answer plainly; history is not that read. For effects, use the admitted plan and verify missing work without replaying successes; submit a plan before any effect. Ask actual missing input or finish blocked/refused with unperformed parts.\n" + Untrusted(diagnostic, origin: "completion diagnostic").text)
+        launch(prompt: "Completion was not established. For current map facts, make a read for this request (inspect the read tool if missing), then provide the answer. finish can carry the answer in summary with outcome done without a plan or witnesses. History is not that read. For effects, use the admitted plan and verify missing work without replaying successes; submit a plan before any effect. Ask actual missing input or finish blocked/refused with unperformed parts.\n" + Untrusted(diagnostic, origin: "completion diagnostic").text)
     }
 
     private static func currentRunFacts(snapshot: AgentRunMonitor.Snapshot) -> String {
