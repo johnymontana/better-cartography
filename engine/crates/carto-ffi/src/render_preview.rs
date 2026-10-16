@@ -19,6 +19,29 @@ impl Engine {
                 return self.with(|session| Ok(session.finish_database_query(completed)));
             }
             PreparedInvocation::Preview(preview) => preview,
+            PreparedInvocation::ProposalBegin(work) => {
+                let completed = match work.run() {
+                    Ok(completed) => completed,
+                    Err(error) => return Ok(error.into_outcome().into()),
+                };
+                return self.with(|s| {
+                    Ok(match s.finish_proposal_begin(completed) {
+                        Ok(record) => carto_session::Outcome::Success {
+                            revision: s.revision(),
+                            result: serde_json::to_value(record)?,
+                            summary: "Proposal staged; not applied. The native card offers Before/After, Apply and Discard.".into(),
+                        }.into(),
+                        Err(error) => error.into_outcome().into(),
+                    })
+                });
+            }
+            PreparedInvocation::ProposalPreview(work) => {
+                let completed = match work.run() {
+                    Ok(completed) => completed,
+                    Err(error) => return Ok(error.into_outcome().into()),
+                };
+                return self.with(|s| Ok(s.finish_proposal_preview_invocation(completed)));
+            }
             PreparedInvocation::Extent(invocation) => {
                 let prepared = match invocation.prepare() {
                     Ok(value) => value,

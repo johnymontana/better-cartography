@@ -72,7 +72,8 @@ public struct PhaseRanking: Sendable {
     public func candidates(for phase: ToolPhase) -> [CapabilityRow] {
         let pinned = Set(phase.defaults)
         return catalog.manifest.rows.filter { row in
-            ToolPhase.phase(forDomain: row.domain) == phase || phase.domains.contains(row.domain) || pinned.contains(row.id)
+            guard row.id != "agent.proposal.apply" else { return false }
+            return ToolPhase.phase(forDomain: row.domain) == phase || phase.domains.contains(row.domain) || pinned.contains(row.id) || (phase == .styleLabels && row.id == "agent.proposal.begin")
         }
     }
 

@@ -89,7 +89,7 @@ impl Session {
             {
                 return Err(refused);
             }
-            if row.id == "agent.changeset.begin"
+            if matches!(row.id, "agent.changeset.begin" | "agent.proposal.begin")
                 && let Some(steps) = arguments.get("steps").and_then(Value::as_array)
             {
                 for step in steps {

@@ -17,6 +17,14 @@ use super::*;
 /// needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Session.finish_proposal_begin",
+        "#501 exact-origin publication of ordinary off-lock staging; no model authority",
+    ),
+    (
+        "Session.finish_proposal_preview_invocation",
+        "#501 exact-origin completion of ordinary off-lock proposal preview; no model authority",
+    ),
+    (
         "evaluate_assertions_with_tools",
         "#666 trusted harness compares authenticated producer evidence; never a model tool or self-qualification grant",
     ),

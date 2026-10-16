@@ -1,0 +1,422 @@
+use super::*;
+use serde_json::Value;
+fn proposal_test_guard() -> std::sync::MutexGuard<'static, ()> {
+    static SERIAL: Mutex<()> = Mutex::new(());
+    SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+fn fixture() -> (Session, tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("trail.geojson");
+    std::fs::write(&path,r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Trail"},"geometry":{"type":"LineString","coordinates":[[0,0],[1,1]]}}]}"#).unwrap();
+    let mut s = Session::new("Proposal");
+    let id = s.import_vector(&path, Some("Trail")).unwrap().id;
+    s.take_change_events();
+    (s, dir, id)
+}
+fn spec(s: &Session, id: &str) -> ProposalSpec {
+    ProposalSpec {
+        operation_id: "proposal-1".into(),
+        title: "Emphasize trail".into(),
+        rationale: "A stronger stroke stays legible in print.".into(),
+        base_revision: s.revision(),
+        steps: vec![ChangeStep {
+            operation: "style.simple.set".into(),
+            arguments: json!({"layer_id":id,"stroke":"#d33a25","width":3.0}),
+        }],
+    }
+}
+fn options() -> ProposalPreviewOptions {
+    ProposalPreviewOptions {
+        width: 64,
+        height: 48,
+        extent: Some(Bbox::new(-0.2, -0.2, 1.2, 1.2)),
+    }
+}
+#[test]
+fn proposal_stage_discard_preserve_live_history() {
+    let _serial = proposal_test_guard();
+    let (mut s, _dir, id) = fixture();
+    s.rename_layer(&id, "Saved trail").unwrap();
+    s.undo().unwrap();
+    s.take_change_events();
+    let before = s.project_json().unwrap();
+    let revision = s.revision();
+    let data = s.proposal_data();
+    let undo = s.undo_label().map(str::to_owned);
+    let redo = s.redo_label().map(str::to_owned);
+    let request = spec(&s, &id);
+    let record = s.begin_proposal(request.clone()).unwrap();
+    assert_eq!(s.begin_proposal(request.clone()).unwrap(), record);
+    let preview = s
+        .preview_proposal(&request.operation_id, options())
+        .unwrap();
+    assert_ne!(preview.before_png, preview.after_png);
+    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(s.revision(), revision);
+    assert_eq!(s.proposal_data(), data);
+    assert_eq!(s.undo_label(), undo.as_deref());
+    assert_eq!(s.redo_label(), redo.as_deref());
+    assert!(s.take_change_events().is_empty());
+    assert_eq!(
+        s.cancel_proposal(&request.operation_id).unwrap().state,
+        ProposalState::Discarded
+    );
+    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(s.undo_label(), undo.as_deref());
+    assert_eq!(s.redo_label(), redo.as_deref());
+    assert!(s.take_change_events().is_empty());
+}
+#[test]
+fn proposal_apply_equals_preview_and_is_one_undo() {
+    let _serial = proposal_test_guard();
+    let (mut s, _dir, id) = fixture();
+    let before = s.project_json().unwrap();
+    let request = spec(&s, &id);
+    let revision = s.revision();
+    s.begin_proposal(request.clone()).unwrap();
+    let preview = s
+        .preview_proposal(&request.operation_id, options())
+        .unwrap();
+    assert!(matches!(
+        s.apply_proposal(&request.operation_id).unwrap(),
+        ChangeSetOutcome::Committed(_)
+    ));
+    assert_eq!(s.revision(), revision + 1);
+    assert_eq!(s.undo_label(), Some("Assistant: Emphasize trail"));
+    let control = MapExportControl::preview().unwrap();
+    let map = MapExportOptions {
+        size: crate::ExportSize::Pixels {
+            width: 64,
+            height: 48,
+            dpi: 72.,
+        },
+        extent: options().extent,
+        ..crate::RasterExportOptions::default().into()
+    };
+    let after = s
+        .finish_map_preview(
+            s.capture_map_preview(map, &control)
+                .unwrap()
+                .prepare()
+                .unwrap(),
+        )
+        .unwrap()
+        .render_preview()
+        .unwrap();
+    assert_eq!(after.png(), Some(preview.after_png.as_slice()));
+    s.apply_proposal(&request.operation_id).unwrap();
+    assert_eq!(s.revision(), revision + 1);
+    s.undo().unwrap();
+    let mut old: Value = serde_json::from_str(&before).unwrap();
+    let mut actual: Value = serde_json::from_str(&s.project_json().unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("revision");
+    actual.as_object_mut().unwrap().remove("revision");
+    assert_eq!(actual, old);
+}
+#[test]
+fn proposal_stale_unsupported_and_replaced_refuse_without_mutation() {
+    let _serial = proposal_test_guard();
+    let (mut s, _dir, id) = fixture();
+    let request = spec(&s, &id);
+    s.begin_proposal(request.clone()).unwrap();
+    s.preview_proposal(&request.operation_id, options())
+        .unwrap();
+    s.rename_layer(&id, "Manual trail").unwrap();
+    let before = s.project_json().unwrap();
+    assert!(matches!(
+        s.apply_proposal(&request.operation_id),
+        Err(ProposalError::Outcome(Outcome::StaleRevision { .. }))
+    ));
+    assert_eq!(s.project_json().unwrap(), before);
+    s.cancel_proposal(&request.operation_id).unwrap();
+    let mut invalid = spec(&s, &id);
+    invalid.operation_id = "unsupported".into();
+    invalid.steps[0].operation = "data.column.set".into();
+    assert!(s.begin_proposal(invalid).is_err());
+    assert_eq!(s.project_json().unwrap(), before);
+    let mut valid = spec(&s, &id);
+    valid.operation_id = "replacement".into();
+    s.begin_proposal(valid.clone()).unwrap();
+    let control = s.agent_document_control();
+    control.invalidate();
+    assert!(s.apply_proposal(&valid.operation_id).is_err());
+}
+#[test]
+fn proposal_scope_cannot_smuggle_nested_operations() {
+    let _serial = proposal_test_guard();
+    let (mut s, _dir, id) = fixture();
+    let control = s
+        .begin_agent_run_scoped(
+            &s.document_id().to_string(),
+            Some(vec!["agent.proposal.begin".into()]),
+            false,
+        )
+        .unwrap();
+    let request = spec(&s, &id);
+    let before = s.project_json().unwrap();
+    let result = s.invoke_agent_controlled(
+        &control,
+        crate::InvokeRequest::new(
+            "agent.proposal.begin",
+            serde_json::to_value(request).unwrap(),
+        ),
+    );
+    assert!(matches!(result, Outcome::Unavailable { .. }));
+    assert_eq!(s.project_json().unwrap(), before);
+    assert!(s.proposals.active.is_none());
+}
+
+#[test]
+fn stopped_staging_and_preview_workers_cannot_publish() {
+    let _serial = proposal_test_guard();
+    let (mut s, _dir, id) = fixture();
+    let spec = spec(&s, &id);
+    let before = s.project_json().unwrap();
+    let control = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+    let request =
+        crate::InvokeRequest::new("agent.proposal.begin", serde_json::to_value(&spec).unwrap());
+    let crate::PreparedInvocation::ProposalBegin(work) =
+        s.prepare_agent_invocation(&control, request)
+    else {
+        panic!("off-lock staging")
+    };
+    let completed = work.run().unwrap();
+    control.stop();
+    assert!(s.finish_proposal_begin(completed).is_err());
+    assert!(s.proposals.active.is_none());
+    assert_eq!(s.project_json().unwrap(), before);
+    s.begin_proposal(spec.clone()).unwrap();
+    let control = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+    let crate::PreparedInvocation::ProposalPreview(work) = s.prepare_agent_invocation(
+        &control,
+        crate::InvokeRequest::new(
+            "agent.proposal.preview",
+            json!({"operation_id":spec.operation_id,"width":32,"height":24}),
+        ),
+    ) else {
+        panic!("off-lock preview")
+    };
+    let completed = work.run().unwrap();
+    control.stop();
+    assert!(s.finish_proposal_preview(completed).is_err());
+    assert_eq!(s.project_json().unwrap(), before);
+}
+
+#[test]
+fn terrain_proposal_uses_final_ir_and_refuses_changed_linked_input() {
+    let _serial = proposal_test_guard();
+    use crate::terrain::*;
+    use gdal::{DriverManager, raster::Buffer, spatial_ref::SpatialRef};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("dem.tif");
+    let mut dataset = DriverManager::get_driver_by_name("GTiff")
+        .unwrap()
+        .create_with_band_type::<f32, _>(&path, 16, 16, 1)
+        .unwrap();
+    dataset
+        .set_spatial_ref(&SpatialRef::from_epsg(3857).unwrap())
+        .unwrap();
+    dataset
+        .set_geo_transform(&[0., 1., 0., 16., 0., -1.])
+        .unwrap();
+    dataset
+        .rasterband(1)
+        .unwrap()
+        .write((0, 0), (16, 16), &mut Buffer::new((16, 16), vec![1.; 256]))
+        .unwrap();
+    dataset.close().unwrap();
+    let mut s = Session::new("Terrain proposal");
+    s.project.crs = carto_core::Crs::Epsg { code: 3857 };
+    s.project.view.extent = Bbox::new(0., 0., 16., 16.);
+    let mut source = TerrainSourceRequest::linked(path.to_str().unwrap());
+    source.vertical_unit = Some(VerticalUnit::Metres);
+    let control = carto_terrain::TerrainReadControl::new(128 << 20).unwrap();
+    let prepared = s
+        .snapshot_terrain_import(
+            TerrainImportSpec {
+                sources: vec![source],
+                ownership: crate::TerrainSourceOwnership::Linked,
+                processing: TerrainGridRequest::SourceExtent {
+                    crs: carto_core::Crs::Epsg { code: 3857 },
+                    resolution_m: 1.,
+                },
+                preprocessing: initial_preprocessing(),
+                map_scale_denominator: 25000.,
+                pipeline: None,
+                parent: None,
+                index: None,
+            },
+            control,
+        )
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let id = s.commit_terrain_import(prepared, "Relief").unwrap().id;
+    let mut request = spec(&s, &id);
+    request.steps = vec![ChangeStep {
+        operation: "layer.opacity.set".into(),
+        arguments: json!({"layer_id":id,"opacity":0.5}),
+    }];
+    let before = s.project_json().unwrap();
+    s.begin_proposal(request.clone()).unwrap();
+    let preview = s
+        .preview_proposal(
+            &request.operation_id,
+            ProposalPreviewOptions {
+                width: 32,
+                height: 32,
+                extent: None,
+            },
+        )
+        .unwrap();
+    assert!(!preview.before_png.is_empty());
+    assert!(!preview.after_png.is_empty());
+    std::fs::write(&path, b"changed linked DEM").unwrap();
+    assert!(s.apply_proposal(&request.operation_id).is_err());
+    assert_eq!(s.project_json().unwrap(), before);
+}
+
+#[test]
+fn frozen_database_and_shadow_resources_are_independent_and_released() {
+    let _serial = proposal_test_guard();
+    let (mut s, _dir, id) = fixture();
+    let request = spec(&s, &id);
+    s.begin_proposal(request.clone()).unwrap();
+    let active = s.proposals.active.as_ref().unwrap();
+    let weak = Arc::downgrade(active);
+    let p = active.lock().unwrap();
+    assert_ne!(
+        p.before.db.as_ref().unwrap().id(),
+        s.db.as_ref().unwrap().id()
+    );
+    drop(p);
+    let _preview = s
+        .preview_proposal(&request.operation_id, options())
+        .unwrap();
+    s.cancel_proposal(&request.operation_id).unwrap();
+    assert!(weak.upgrade().is_none());
+    let mut reused = request;
+    reused.title = "Different".into();
+    assert!(s.begin_proposal(reused).is_err());
+}
+
+#[test]
+fn view_steps_are_refused_instead_of_hiding_their_effect_in_fixed_extent_comparison() {
+    let _serial = proposal_test_guard();
+    let (mut s, _dir, id) = fixture();
+    let mut request = spec(&s, &id);
+    request.steps = vec![ChangeStep {
+        operation: "view.extent.set".into(),
+        arguments: json!({"extent":Bbox::new(0.,0.,2.,2.)}),
+    }];
+    let before = s.project_json().unwrap();
+    let undo = s.undo_label().map(str::to_owned);
+    assert!(s.begin_proposal(request).is_err());
+    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(s.undo_label(), undo.as_deref());
+    assert!(s.proposals.active.is_none());
+}
+
+#[test]
+fn new_constraints_and_locks_refuse_apply_without_native_bypass() {
+    let _serial = proposal_test_guard();
+    let (mut s, _dir, id) = fixture();
+    let request = spec(&s, &id);
+    s.begin_proposal(request.clone()).unwrap();
+    s.preview_proposal(&request.operation_id, options())
+        .unwrap();
+    let constraint=serde_json::from_value(json!({"id":"","kind":"restrict_region","text":"Keep edits inside region","value":null,"scope":{"document_id":s.document_id().to_string(),"layer_ids":[id],"region":{"min_x":0,"min_y":0,"max_x":1,"max_y":1},"stale_layer_ids":[]},"provenance":{"source":"user_explicit","event_id":1,"stated_at_revision":s.revision()},"lifetime":{"kind":"document","expires_at_revision":null},"active":true})).unwrap();
+    s.add_constraint(constraint).unwrap();
+    let before = s.project_json().unwrap();
+    assert!(s.apply_proposal(&request.operation_id).is_err());
+    assert_eq!(s.project_json().unwrap(), before);
+    s.cancel_proposal(&request.operation_id).unwrap();
+    // A later lock is also an exact-base change; neither route can bypass it.
+    let (mut s, _dir, id) = fixture();
+    let request = spec(&s, &id);
+    s.begin_proposal(request.clone()).unwrap();
+    s.preview_proposal(&request.operation_id, options())
+        .unwrap();
+    s.set_layer_locked(&id, true).unwrap();
+    let before = s.project_json().unwrap();
+    assert!(s.apply_proposal(&request.operation_id).is_err());
+    assert_eq!(s.project_json().unwrap(), before);
+}
+
+#[test]
+fn terrain_preset_expansion_refuses_before_preview_but_explicit_durable_pipeline_replays() {
+    let _serial = proposal_test_guard();
+    let (_dir, mut s, id) = crate::terrain::test_support::terrain_session();
+    s.project.crs = carto_core::Crs::Epsg { code: 2056 };
+    s.project.view.extent = Bbox::new(2_600_000., 1_199_840., 2_600_160., 1_200_000.);
+    let count = s.terrain_document(&id).unwrap().pipeline.nodes.len();
+    let preset = crate::terrain::builtin_terrain_presets()
+        .unwrap()
+        .into_iter()
+        .find(|preset| preset.pipeline.nodes.len() > count)
+        .unwrap();
+    let mut request = spec(&s, &id);
+    request.steps = vec![ChangeStep {
+        operation: "terrain.builtin_preset.apply".into(),
+        arguments: json!({"layer_id":id,"name":preset.id}),
+    }];
+    let before = s.project_json().unwrap();
+    let undo = s.undo_label().map(str::to_owned);
+    let error = s.begin_proposal(request.clone()).unwrap_err();
+    assert!(error.to_string().contains("fresh node IDs"), "{error}");
+    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(s.undo_label(), undo.as_deref());
+    assert!(s.proposals.active.is_none());
+    request.operation_id = "explicit-pipeline".into();
+    request.steps = vec![ChangeStep {
+        operation: "terrain.pipeline.set".into(),
+        arguments: json!({"layer_id":id,"pipeline":preset.pipeline,"map_scale_denominator":preset.map_scale_denominator}),
+    }];
+    let record = s.begin_proposal(request.clone()).unwrap();
+    s.preview_proposal(
+        &request.operation_id,
+        ProposalPreviewOptions {
+            extent: None,
+            ..options()
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        s.apply_proposal(&request.operation_id).unwrap(),
+        ChangeSetOutcome::Committed(_)
+    ));
+    let current = serde_json::to_value(s.terrain_document(&id).unwrap()).unwrap();
+    assert_eq!(Some(current), record.steps[0].after);
+    s.undo().unwrap();
+    assert_eq!(s.terrain_document(&id).unwrap().pipeline.nodes.len(), count);
+    // Existing durable positions make a preset replay deterministic.
+    s.apply_builtin_terrain_preset(&id, &preset.id).unwrap();
+    s.set_terrain_settings(
+        &id,
+        crate::TerrainSettings {
+            map_scale_denominator: preset.map_scale_denominator * 2.,
+        },
+    )
+    .unwrap();
+    let mut stable = spec(&s, &id);
+    stable.operation_id = "stable-preset".into();
+    stable.steps = vec![ChangeStep {
+        operation: "terrain.builtin_preset.apply".into(),
+        arguments: json!({"layer_id":id,"name":preset.id}),
+    }];
+    s.begin_proposal(stable.clone()).unwrap();
+    s.preview_proposal(
+        &stable.operation_id,
+        ProposalPreviewOptions {
+            extent: None,
+            ..options()
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        s.apply_proposal(&stable.operation_id).unwrap(),
+        ChangeSetOutcome::Committed(_)
+    ));
+}

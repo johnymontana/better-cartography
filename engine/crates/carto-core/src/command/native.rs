@@ -391,6 +391,52 @@ mod tests {
     }
 
     #[test]
+    fn native_acceptance_keeps_agent_attribution_without_leaking_ordering_authority() {
+        let (mut history, control, incarnation) = fixture();
+        let mut project = Project::new("Native acceptance");
+        let group = control.begin_native_edit(incarnation).unwrap();
+        history.set_origin(HistoryOrigin::Agent);
+        let native = CommitControl::native_edit();
+        let previous = history.set_commit_control(Some(native.clone()));
+        history
+            .execute(
+                &mut project,
+                Box::new(SetCrs::new(Crs::Epsg { code: 4326 })),
+            )
+            .unwrap();
+        history.set_commit_control(previous);
+        let receipts = control.take_receipts(incarnation);
+        assert_eq!(receipts[0].origin, HistoryOrigin::Agent);
+        control.acknowledge(incarnation, receipts[0].sequence);
+        let before = project.to_json().unwrap();
+        assert!(matches!(
+            history.execute(
+                &mut project,
+                Box::new(SetCrs::new(Crs::Epsg { code: 3857 }))
+            ),
+            Err(CommandError::NativeEditActive)
+        ));
+        assert_eq!(project.to_json().unwrap(), before);
+        let previous = history.set_commit_control(Some(native.clone()));
+        native.stop();
+        assert!(matches!(
+            history.undo(&mut project),
+            Err(CommandError::Cancelled)
+        ));
+        history.set_commit_control(previous);
+        assert_eq!(project.to_json().unwrap(), before);
+        drop(group);
+        history.set_origin(HistoryOrigin::Manual);
+        history.undo(&mut project).unwrap();
+        history.redo(&mut project).unwrap();
+        let receipts = control.take_receipts(incarnation);
+        assert_eq!(
+            receipts.iter().map(|r| r.origin).collect::<Vec<_>>(),
+            [HistoryOrigin::Manual, HistoryOrigin::Manual]
+        );
+    }
+
+    #[test]
     fn concurrent_queue_acknowledgement_and_snapshot_decode_release_a_long_chain_on_small_stack() {
         let (mut history, control, incarnation) = fixture();
         let mut project = Project::new("Long suspended native history");

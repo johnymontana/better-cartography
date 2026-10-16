@@ -682,6 +682,11 @@ public actor AgentRunner {
             let priorFacts = try RetainedRunFacts.text(store: store, conversationID: conversationID)
             let instructions = """
                 Work on the user's goal locally. Use the capability tools and their actual results.
+                For broad subjective requests such as make a trail stand out for print, inspect the actual
+                layer/style, then use agent.proposal.begin with the current base revision, a concise title,
+                rationale and supported change-set steps. Do not execute those edits directly or apply the
+                proposal yourself. Finish with a truthful summary that the native preview is awaiting Apply
+                or Discard. The native host renders its comparison; do not request bulk preview images.
                 Inspect relevant read-only facts before asking a question when useful.
                 Ask only about ambiguity that materially affects the result. End after ask_user.
                 Respect policy refusals and wait for explicit approvals. Never repeat a completed external effect.

@@ -73,7 +73,7 @@ impl AgentDocumentControl {
                 "Too many active native edit admissions".into(),
             ));
         }
-        let control = Arc::new(CommitControl::default());
+        let control = Arc::new(CommitControl::native_edit());
         controls.push(Arc::downgrade(&control));
         Ok(control)
     }
@@ -869,6 +869,7 @@ impl Session {
         {
             return false;
         }
+        self.proposals = Default::default();
         self.close_terrain_authoring();
         true
     }
@@ -906,6 +907,9 @@ impl Session {
 /// Audited command/short-state paths. New action rows must explicitly acquire
 /// commit admission or an owned external-effect contract before joining this list.
 const SAFE_ACTIONS: &[&str] = &[
+    // #501: bounded shadow publication/discard; never grants model Apply.
+    "agent.proposal.begin",
+    "agent.proposal.cancel",
     "agent.changeset.begin",
     "agent.changeset.cancel",
     "agent.changeset.commit",

@@ -35,11 +35,13 @@ protocol AgentChatBackend: AnyObject, Sendable {
     var capabilityScope: AgentCapabilityScope { get }
     func history(conversationID: UUID?) async throws -> AgentChatHistory
     func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?)
+    func proposalStaged(_ completion: AgentToolCompletion)
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool
     func nativeHandler(_ completion: AgentToolCompletion) throws -> (@Sendable (NativeHostContinuation) async throws -> Outcome)?
 }
 
 extension AgentChatBackend {
+    func proposalStaged(_ completion: AgentToolCompletion) {}
     var nativePreparationInFlight: Bool { false }
     var capabilityScope: AgentCapabilityScope { .interactivePreview }
 }
@@ -326,6 +328,7 @@ final class AgentChatModel {
         case .proposed(_, let name, _): append(.init(kind: .proposed, text: name, runID: event.runID))
         case .correlated, .generationMeasured: break
         case .verified(let completion):
+            if !stopping { backend.proposalStaged(completion) }
             append(.init(kind: .verified, text: Self.outcomeText(completion), runID: event.runID, operationKey: completion.key.description))
             if !stopping, case .needsInput = completion.outcome, backend.hasNativeRequest(completion) { nativeInput = completion }
         case .job(let job):

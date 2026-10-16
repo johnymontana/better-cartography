@@ -21,6 +21,7 @@ mod meta;
 mod model;
 pub(crate) mod output;
 mod policy;
+mod proposal;
 mod render;
 #[cfg(test)]
 mod shared_tests;
@@ -42,6 +43,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     host::HANDLERS,
     agent::HANDLERS,
     changeset::HANDLERS,
+    proposal::HANDLERS,
     terrain::HANDLERS,
     style::HANDLERS,
     label::HANDLERS,

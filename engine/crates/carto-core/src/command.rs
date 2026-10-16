@@ -305,6 +305,12 @@ impl History {
     pub fn native_history_control(&self) -> NativeHistoryControl {
         self.native_history.clone()
     }
+    fn native_ordering_origin(&self) -> HistoryOrigin {
+        self.commit_control
+            .as_ref()
+            .map(|control| control.ordering_origin(self.origin))
+            .unwrap_or(self.origin)
+    }
     pub fn set_origin(&mut self, origin: HistoryOrigin) {
         self.origin = origin;
     }
@@ -356,7 +362,7 @@ impl History {
         let prepared = record.map(|record| self.prepare_record(record));
         let control = self.commit_control.clone();
         let native_control = self.native_history.clone();
-        let mut native = native_control.admit(self.origin)?;
+        let mut native = native_control.admit(self.native_ordering_origin())?;
         let mut admission = control.as_ref().map(CommitControl::admit).transpose()?;
         let published = publish();
         let transaction = self.open.take();
@@ -636,7 +642,7 @@ impl History {
             let control = self.commit_control.clone();
             let native_control = self.native_history.clone();
             let admission = (|| {
-                let native = native_control.admit(self.origin)?;
+                let native = native_control.admit(self.native_ordering_origin())?;
                 let admission = control.as_ref().map(CommitControl::admit).transpose()?;
                 Ok((native, admission))
             })();
@@ -741,7 +747,7 @@ impl History {
             Err(CommandError::Cancelled)
         } else {
             (|| {
-                let native = native_control.admit(self.origin)?;
+                let native = native_control.admit(self.native_ordering_origin())?;
                 let admission = control.as_ref().map(CommitControl::admit).transpose()?;
                 Ok((native, admission))
             })()

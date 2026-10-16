@@ -36,6 +36,31 @@ impl Database {
 }
 
 impl DatabaseReadCapture {
+    /// Copy on the captured connection into an independent database. COPY FROM
+    /// DATABASE is one DuckDB statement/snapshot. Unlike read preparation this
+    /// must not retain BEGIN across ATTACH/COPY/DETACH: DuckDB cannot detach an
+    /// attachment with outstanding transaction work. The Session caller checks
+    /// its captured logical data epoch before publishing this private copy.
+    pub fn copy_to_file(
+        self,
+        path: &std::path::Path,
+        control: &carto_terrain::TerrainReadControl,
+    ) -> Result<Database, DataError> {
+        let guard = InterruptGuard::new(
+            &self.connection,
+            Arc::clone(control.cancellation_token()),
+            "proposal-database-copy",
+        )
+        .map_err(|error| {
+            DataError::Other(format!("could not start proposal database copy: {error}"))
+        })?;
+        let mut database =
+            Database::init_with_catalog(self.connection, self.id, self.project_catalog)?;
+        database.file_owner = self.file_owner;
+        drop(guard);
+        database.copy_to_file_with_control(path, Some(control))?;
+        Database::open(path)
+    }
     pub fn id(&self) -> u64 {
         self.id
     }

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use super::CommandError;
 
 #[derive(Debug, Clone, Default)]
-pub struct CommitControl(Arc<Mutex<State>>);
+pub struct CommitControl(Arc<Mutex<State>>, bool);
 
 #[derive(Debug, Default)]
 struct State {
@@ -83,6 +83,20 @@ impl CommitPermit<'_> {
 }
 
 impl CommitControl {
+    /// Trusted native host constructor. This opaque control is never serialized
+    /// or built from model arguments. Native ordering and actor attribution are
+    /// independent: an explicitly accepted Assistant edit is still Agent history.
+    pub fn native_edit() -> Self {
+        Self(Arc::new(Mutex::new(State::default())), true)
+    }
+    pub(super) fn ordering_origin(&self, origin: super::HistoryOrigin) -> super::HistoryOrigin {
+        if self.1 {
+            super::HistoryOrigin::Manual
+        } else {
+            origin
+        }
+    }
+
     /// Native ownership check; this identity never enters model arguments.
     pub fn same_control(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)

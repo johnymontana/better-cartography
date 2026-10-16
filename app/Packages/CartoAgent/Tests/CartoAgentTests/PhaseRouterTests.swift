@@ -27,10 +27,26 @@ struct PhaseRouterTests {
                 for name in names.dropFirst(5) {
                     let row = try #require(bridge.catalog.tool(named: name)).row
                     #expect(phase.domains.contains(row.domain) || phase.defaults.contains(row.id)
-                        || (row.id == "layer.tree.list" && row.isImplemented && row.kind == "inspect"), "\(name) in \(phase)")
+                        || (row.id == "layer.tree.list" && row.isImplemented && row.kind == "inspect")
+                        || (phase == .styleLabels && row.id == "agent.proposal.begin"), "\(name) in \(phase)")
                 }
             }
         }
+    }
+
+    @Test func subjectiveProposalRequestsExposeStagingWithinTheExistingToolBudget() throws {
+        let bridge = try Self.bridge()
+        for text in ["Make this trail stand out for print", "Create a proposal for a clearer trail style"] {
+            let request = RoutingRequest(text: text)
+            let phase = bridge.router.initialPhase(for: request)
+            let tools = Self.names(bridge.generationTools(phase: phase, request: request))
+            #expect(tools.contains("agent_proposal_begin"))
+            #expect(tools.count <= PhaseRouter.maximumTools)
+            #expect(!tools.contains("agent_proposal_apply"))
+        }
+        let style = Self.names(bridge.generationTools(phase: .styleLabels,
+            request: RoutingRequest(text: "Make this trail stand out for print")))
+        #expect(style.contains("agent_proposal_begin"))
     }
 
     @Test func aMultiDomainRequestLosesNoCapability() throws {

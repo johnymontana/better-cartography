@@ -1,0 +1,60 @@
+//! Schema-checked proposal lifecycle. Apply is an explicit native/CLI action.
+use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
+use crate::{Outcome, ProposalPreviewOptions, ProposalSpec, Session, SessionError};
+fn begin(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let spec = ProposalSpec {
+        operation_id: a.str("operation_id")?,
+        title: a.str("title")?,
+        rationale: a.str("rationale")?,
+        base_revision: a.get("base_revision")?,
+        steps: a.get("steps")?,
+    };
+    Ok(Reply::Outcome(match s.begin_proposal(spec) {
+        Ok(record) => Outcome::Success {
+            revision: s.revision(),
+            result: result_json(&record)?,
+            summary: "Proposal staged; not applied. Render agent.proposal.preview; Apply requires the user's native action.".into(),
+        },
+        Err(error) => error.into_outcome(),
+    }))
+}
+fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.str("operation_id")?;
+    Ok(match s.proposal(&id) {
+        Some(record) => Reply::value(result_json(&record)?, "Proposal record"),
+        None => Reply::Outcome(Outcome::problem(
+            "/operation_id",
+            "missing_target",
+            "Unknown proposal",
+        )),
+    })
+}
+fn cancel(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.str("operation_id")?;
+    Ok(Reply::Outcome(match s.cancel_proposal(&id) {
+        Ok(record) => Outcome::Success {
+            revision: s.revision(),
+            result: result_json(&record)?,
+            summary: "Proposal discarded; document unchanged".into(),
+        },
+        Err(e) => e.into_outcome(),
+    }))
+}
+fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.str("operation_id")?;
+    let options = ProposalPreviewOptions {
+        width: a.get("width")?,
+        height: a.get("height")?,
+        extent: a.opt("extent")?,
+    };
+    Ok(match s.preview_proposal(&id, options) {
+        Ok(preview) => Reply::Transport(preview.transport(s.revision())?),
+        Err(e) => Reply::Outcome(e.into_outcome()),
+    })
+}
+pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("agent.proposal.begin", begin),
+    ("agent.proposal.get", get),
+    ("agent.proposal.cancel", cancel),
+    ("agent.proposal.preview", preview),
+];

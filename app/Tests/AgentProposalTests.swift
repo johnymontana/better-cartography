@@ -1,0 +1,150 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoAgent
+import CartoEngine
+import Testing
+
+@Suite(.serialized)
+@MainActor
+struct AgentProposalTests {
+    private func fixture() throws -> (MapDocument, String, URL) {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let source = directory.appendingPathComponent("trail.geojson")
+        try #"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[0,0],[1,1]]}}]}"#.write(to: source, atomically: true, encoding: .utf8)
+        let document = MapDocument()
+        let manager = try #require(document.undoManager)
+        manager.groupsByEvent = false; manager.beginUndoGrouping()
+        document.importFile(at: source); manager.endUndoGrouping()
+        return (document, try #require(document.engine.listLayers().first).id, directory)
+    }
+    private func stage(_ document: MapDocument, layer: String, id: String) async throws {
+        let revision = document.engine.revision()
+        let arguments: JSONValue = .object(["operation_id": .string(id), "title": .string("Emphasize trail"),
+            "rationale": .string("A stronger trail stays visible in print."), "base_revision": .number(Double(revision)),
+            "steps": .array([.object(["operation": .string("layer.opacity.set"), "arguments": .object(["layer_id": .string(layer), "opacity": .number(0.5)])])])])
+        let outcome = Outcome.decode(try document.engine.invoke(operationId: "agent.proposal.begin", argumentsJson: arguments.jsonText, expectedRevision: revision, idempotencyKey: nil))
+        #expect(outcome.tag == "success")
+        let completion = AgentToolCompletion(key: .init(runID: UUID(), index: 1), operationID: "agent.proposal.begin", arguments: arguments, expectedRevision: revision, outcome: outcome)
+        document.proposalModel.accept(completion)
+        let deadline = Date().addingTimeInterval(15)
+        while document.proposalModel.isBusy, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!document.proposalModel.isBusy)
+        #expect(document.proposalModel.message == nil)
+        #expect(document.proposalModel.beforeImage != nil && document.proposalModel.afterImage != nil)
+    }
+    @Test func previewVisibilityAndDiscardLeaveMapHistoryAndDirtyStateAlone() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let before = try document.engine.projectJson(); let revision = document.engine.revision()
+        let undo = document.undoManager?.undoActionName; let dirty = document.isDocumentEdited
+        try await stage(document, layer: layer, id: "discard-test")
+        let model = document.proposalModel
+        #expect(model.hasProposal && model.isCardVisible)
+        model.showingAfter = false; #expect(model.image === model.beforeImage)
+        model.showingAfter = true; #expect(model.image === model.afterImage)
+        model.hideCard(); #expect(!model.isCardVisible && model.hasProposal)
+        model.showCard(); #expect(model.isCardVisible)
+        #expect(try document.engine.projectJson() == before)
+        #expect(document.engine.revision() == revision)
+        #expect(document.undoManager?.undoActionName == undo)
+        #expect(document.isDocumentEdited == dirty)
+        await model.discard()
+        #expect(!model.hasProposal)
+        #expect(try document.engine.projectJson() == before)
+        #expect(document.undoManager?.undoActionName == undo)
+    }
+    @Test func explicitApplyCreatesOneNativeAssistantUndoAndStaleApplyKeepsManualEdit() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let revision = document.engine.revision()
+        try await stage(document, layer: layer, id: "apply-test")
+        await document.proposalModel.apply()
+        #expect(!document.proposalModel.hasProposal)
+        #expect(document.engine.revision() == revision + 1)
+        #expect(document.undoManager?.undoActionName == "Assistant: Emphasize trail")
+        document.undoManager?.undo()
+        #expect(document.engine.listLayers().first?.opacity == 1)
+        document.undoManager?.redo()
+        #expect(document.engine.listLayers().first?.opacity == 0.5)
+        try await stage(document, layer: layer, id: "stale-test")
+        document.undoManager?.beginUndoGrouping()
+        #expect(document.performEngineEdit("Manual name") { try $0.renameLayer(id: layer, name: "Manual trail") })
+        document.undoManager?.endUndoGrouping()
+        let before = try document.engine.projectJson()
+        await document.proposalModel.apply()
+        #expect(document.proposalModel.hasProposal)
+        #expect(document.proposalModel.message?.contains("map changed") == true)
+        #expect(try document.engine.projectJson() == before)
+    }
+    @Test func sameUUIDReplacementRetiresTheOldCardBeforeAnyNewAction() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        try await stage(document, layer: layer, id: "old-incarnation")
+        let json = try document.engine.projectJson()
+        try document.engine.loadProjectJson(json: json)
+        let replacement = try document.engine.projectJson()
+        document.proposalModel.refreshBinding()
+        #expect(!document.proposalModel.hasProposal)
+        await document.proposalModel.apply()
+        await document.proposalModel.discard()
+        #expect(try document.engine.projectJson() == replacement)
+    }
+
+    @Test func comparisonRetiresAnInflightGestureAndRestoresNormalCanvasCallbacks() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let controller = MapCanvasViewController(document: document)
+        controller.loadViewIfNeeded()
+        let canvas = try #require(controller.view as? MapCanvasView)
+        let base = document.engine.viewExtent()
+        canvas.onPan?(30, 10)
+        #expect(controller.extent != base)
+        let revision = document.engine.revision()
+        try await stage(document, layer: layer, id: "inflight-gesture")
+        #expect(controller.extent == base)
+        canvas.onPan?(40, 20)
+        canvas.onMagnify?(0.2, CGPoint(x: 100, y: 100))
+        canvas.onGestureEnd?()
+        controller.zoomIn(nil)
+        #expect(controller.extent == base)
+        #expect(document.engine.viewExtent() == base)
+        #expect(document.engine.revision() == revision)
+        await document.proposalModel.discard()
+        await Task.yield()
+        #expect(controller.extent == base)
+        canvas.onPan?(30, 10)
+        #expect(controller.extent != base)
+        document.undoManager?.beginUndoGrouping()
+        canvas.onGestureEnd?()
+        document.undoManager?.endUndoGrouping()
+        #expect(document.engine.revision() == revision + 1)
+        #expect(document.engine.viewExtent() == controller.extent)
+    }
+
+    @Test func applyFlushesTheRealPendingDraftThenRefusesItsMovedBase() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        try await stage(document, layer: layer, id: "pending-draft")
+        let revision = document.engine.revision()
+        let draft = PendingDocumentEdit()
+        var commits = 0
+        draft.set(in: document.pendingEdits, phase: .text) {
+            document.undoManager?.beginUndoGrouping()
+            defer { document.undoManager?.endUndoGrouping() }
+            #expect(document.performEngineEdit("Manual draft name") {
+                try $0.renameLayer(id: layer, name: "Draft trail")
+            })
+            commits += 1
+        }
+        await document.proposalModel.apply()
+        #expect(commits == 1)
+        #expect(document.engine.revision() == revision + 1)
+        #expect(document.engine.listLayers().first?.name == "Draft trail")
+        #expect(document.engine.listLayers().first?.opacity == 1)
+        #expect(document.proposalModel.hasProposal)
+        #expect(document.proposalModel.message?.contains("map changed") == true)
+        #expect(document.undoManager?.undoActionName == "Manual draft name")
+    }
+
+}

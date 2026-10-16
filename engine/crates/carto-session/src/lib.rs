@@ -1604,6 +1604,7 @@ pub struct Session {
     job_journal_root: Option<PathBuf>,
     /// Prepared and recent agent change-sets (#44): in memory only.
     changesets: changeset::ChangeSetLedger,
+    proposals: proposal::ProposalLedger,
     #[cfg(test)]
     terrain_inspection_test_control: Option<carto_terrain::TerrainReadControl>,
     #[cfg(test)]
@@ -1664,6 +1665,7 @@ impl Session {
             context: host_context::ContextState::default(),
             job_journal_root: None,
             changesets: changeset::ChangeSetLedger::default(),
+            proposals: proposal::ProposalLedger::default(),
             #[cfg(test)]
             terrain_inspection_test_control: None,
             #[cfg(test)]
@@ -11479,3 +11481,10 @@ mod import_job_tests {
         );
     }
 }
+
+mod proposal;
+pub use proposal::{
+    CompletedProposalBegin, CompletedProposalPreview, PROPOSAL_STEP_ROWS, ProposalBeginInvocation,
+    ProposalError, ProposalPreview, ProposalPreviewInvocation, ProposalPreviewOptions,
+    ProposalRecord, ProposalSession, ProposalSpec, ProposalState,
+};

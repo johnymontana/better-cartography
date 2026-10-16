@@ -25,7 +25,16 @@ public struct OutcomeRepresentation: PromptRepresentable, Sendable, Equatable {
         self.toolName = toolName
         self.outcome = outcome
         self.operationKey = operationKey
-        delivery = ResultDelivery(outcome: outcome)
+        // Native comparison images remain engine evidence but do not enter the
+        // language context as megabytes of base64. Report only actual metadata.
+        var presentedOutcome = outcome
+        if operationID == "agent.proposal.preview", case .success(let revision, let payload, let summary) = outcome,
+           var object = payload.objectValue {
+            object.removeValue(forKey: "before_png_base64")
+            object.removeValue(forKey: "after_png_base64")
+            presentedOutcome = .success(revision: revision, result: .object(object), summary: summary)
+        }
+        delivery = ResultDelivery(outcome: presentedOutcome)
         if let text = delivery.presentedJSON {
             result = Untrusted(text, origin: "\(operationID) result")
         } else {
