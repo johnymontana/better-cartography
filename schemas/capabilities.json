@@ -1016,7 +1016,7 @@
       "version": 1,
       "domain": "agent",
       "kind": "action",
-      "summary": "Stage a broad subjective request as one shadow proposal, never a live edit. Supported steps are existing project-only layer/style/label/Terrain v1 change-set commands; view.extent.set, data.column.add/set, data.join.apply and external-file steps are refused. Use preview, then explicit native Apply or Discard.",
+      "summary": "Stage a broad subjective request as one shadow proposal, never a live edit. Supported steps are existing project-only layer/style/label/Terrain v1 change-set commands; view.extent.set, data.column.add/set, data.join.apply and external-file steps are refused. Preset expansion that creates fresh node IDs requires terrain.pipeline.set with explicit IDs. Use preview, then explicit native Apply or Discard.",
       "arguments": [
         {
           "name": "operation_id",

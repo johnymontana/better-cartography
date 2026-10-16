@@ -13,7 +13,7 @@ fn begin(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         Ok(record) => Outcome::Success {
             revision: s.revision(),
             result: result_json(&record)?,
-            summary: "Proposal staged; not applied. Render agent.proposal.preview; Apply requires the user's native action.".into(),
+            summary: "Proposal receipt; inspect its state. A previewing proposal requires the user's native Apply or explicit Discard.".into(),
         },
         Err(error) => error.into_outcome(),
     }))
@@ -35,7 +35,7 @@ fn cancel(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         Ok(record) => Outcome::Success {
             revision: s.revision(),
             result: result_json(&record)?,
-            summary: "Proposal discarded; document unchanged".into(),
+            summary: "Proposal receipt; document unchanged by this call".into(),
         },
         Err(e) => e.into_outcome(),
     }))

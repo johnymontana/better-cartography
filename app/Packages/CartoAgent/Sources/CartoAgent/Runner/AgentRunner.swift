@@ -682,7 +682,7 @@ public actor AgentRunner {
             let priorFacts = try RetainedRunFacts.text(store: store, conversationID: conversationID)
             let instructions = """
                 Work on the user's goal locally. Use the capability tools and their actual results.
-                For broad subjective requests such as make a trail stand out for print, inspect the actual
+                For broad subjective requests such as make a trail stand out, inspect the actual
                 layer/style, then use agent.proposal.begin with the current base revision, a concise title,
                 rationale and supported change-set steps. Do not execute those edits directly or apply the
                 proposal yourself. Finish with a truthful summary that the native preview is awaiting Apply

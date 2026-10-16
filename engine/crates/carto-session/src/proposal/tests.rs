@@ -108,6 +108,19 @@ fn proposal_apply_equals_preview_and_is_one_undo() {
     assert_eq!(after.png(), Some(preview.after_png.as_slice()));
     s.apply_proposal(&request.operation_id).unwrap();
     assert_eq!(s.revision(), revision + 1);
+    let terminal = s.invoke(crate::InvokeRequest::new(
+        "agent.proposal.cancel",
+        json!({"operation_id":request.operation_id}),
+    ));
+    let Outcome::Success {
+        result, summary, ..
+    } = terminal
+    else {
+        panic!("terminal receipt")
+    };
+    assert_eq!(result["state"], "applied");
+    assert!(!summary.contains("discarded"));
+    assert_eq!(s.revision(), revision + 1);
     s.undo().unwrap();
     let mut old: Value = serde_json::from_str(&before).unwrap();
     let mut actual: Value = serde_json::from_str(&s.project_json().unwrap()).unwrap();
@@ -387,15 +400,17 @@ fn terrain_preset_expansion_refuses_before_preview_but_explicit_durable_pipeline
         s.apply_proposal(&request.operation_id).unwrap(),
         ChangeSetOutcome::Committed(_)
     ));
-    let current = serde_json::to_value(s.terrain_document(&id).unwrap()).unwrap();
-    assert_eq!(Some(current), record.steps[0].after);
+    let current = s.terrain_document(&id).unwrap();
+    let writable =
+        json!({"pipeline":current.pipeline,"map_scale_denominator":current.map_scale_denominator});
+    assert_eq!(Some(writable), record.steps[0].after);
     s.undo().unwrap();
     assert_eq!(s.terrain_document(&id).unwrap().pipeline.nodes.len(), count);
     // Existing durable positions make a preset replay deterministic.
     s.apply_builtin_terrain_preset(&id, &preset.id).unwrap();
     s.set_terrain_settings(
         &id,
-        crate::TerrainSettings {
+        crate::terrain::TerrainSettings {
             map_scale_denominator: preset.map_scale_denominator * 2.,
         },
     )

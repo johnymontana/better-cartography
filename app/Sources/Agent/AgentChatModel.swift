@@ -328,7 +328,10 @@ final class AgentChatModel {
         case .proposed(_, let name, _): append(.init(kind: .proposed, text: name, runID: event.runID))
         case .correlated, .generationMeasured: break
         case .verified(let completion):
-            if !stopping { backend.proposalStaged(completion) }
+            // A stage published before Stop remains a pending proposal. The
+            // document adapter accepts only an actual Success/Previewing receipt
+            // for its exact incarnation; Stop never implicitly discards it.
+            backend.proposalStaged(completion)
             append(.init(kind: .verified, text: Self.outcomeText(completion), runID: event.runID, operationKey: completion.key.description))
             if !stopping, case .needsInput = completion.outcome, backend.hasNativeRequest(completion) { nativeInput = completion }
         case .job(let job):

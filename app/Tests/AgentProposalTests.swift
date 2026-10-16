@@ -18,15 +18,17 @@ struct AgentProposalTests {
         document.importFile(at: source); manager.endUndoGrouping()
         return (document, try #require(document.engine.listLayers().first).id, directory)
     }
-    private func stage(_ document: MapDocument, layer: String, id: String) async throws {
+    private func stageCompletion(_ document: MapDocument, layer: String, id: String) throws -> AgentToolCompletion {
         let revision = document.engine.revision()
         let arguments: JSONValue = .object(["operation_id": .string(id), "title": .string("Emphasize trail"),
             "rationale": .string("A stronger trail stays visible in print."), "base_revision": .number(Double(revision)),
             "steps": .array([.object(["operation": .string("layer.opacity.set"), "arguments": .object(["layer_id": .string(layer), "opacity": .number(0.5)])])])])
         let outcome = Outcome.decode(try document.engine.invoke(operationId: "agent.proposal.begin", argumentsJson: arguments.jsonText, expectedRevision: revision, idempotencyKey: nil))
         #expect(outcome.tag == "success")
-        let completion = AgentToolCompletion(key: .init(runID: UUID(), index: 1), operationID: "agent.proposal.begin", arguments: arguments, expectedRevision: revision, outcome: outcome)
-        document.proposalModel.accept(completion)
+        return AgentToolCompletion(key: .init(runID: UUID(), index: 1), operationID: "agent.proposal.begin", arguments: arguments, expectedRevision: revision, outcome: outcome)
+    }
+    private func stage(_ document: MapDocument, layer: String, id: String) async throws {
+        document.proposalModel.accept(try stageCompletion(document, layer: layer, id: id))
         let deadline = Date().addingTimeInterval(15)
         while document.proposalModel.isBusy, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
         #expect(!document.proposalModel.isBusy)
@@ -145,6 +147,50 @@ struct AgentProposalTests {
         #expect(document.proposalModel.hasProposal)
         #expect(document.proposalModel.message?.contains("map changed") == true)
         #expect(document.undoManager?.undoActionName == "Manual draft name")
+    }
+
+    @Test func publishedSuccessDeliveredAfterStopRemainsDiscardableAndCancelledStageCannotOpenCard() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let before = try document.engine.projectJson()
+        let revision = document.engine.revision()
+        // Real engine staging wins publication before the chat receives Stop.
+        let completion = try stageCompletion(document, layer: layer, id: "published-before-stop")
+        let backend = ChatPresentationBackend()
+        backend.documentID = document.engine.documentId()
+        let incarnation = document.engine.documentLifecycleControl().incarnationId()
+        backend.incarnation = UUID(uuidString: incarnation)
+        backend.onProposal = { [weak document] receipt in
+            document?.proposalModel.accept(receipt, expectedIncarnation: incarnation)
+        }
+        let chat = AgentChatModel(backend: backend)
+        let run = completion.key.runID
+        chat.consume(.init(runID: run, documentID: backend.documentID, revision: revision, value: .stage(.planning)))
+        chat.stop()
+        chat.consume(.init(runID: run, documentID: backend.documentID, revision: revision, value: .verified(completion)))
+        let deadline = Date().addingTimeInterval(15)
+        while document.proposalModel.isBusy, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(chat.stopping)
+        #expect(document.proposalModel.hasProposal && document.proposalModel.isCardVisible)
+        #expect(document.proposalModel.afterImage != nil)
+        #expect(try document.engine.projectJson() == before)
+        await document.proposalModel.discard()
+        #expect(!document.proposalModel.hasProposal)
+        // Actual controlled cancellation wins before publication: no pending
+        // slot and no card can be manufactured by the delivered completion.
+        var arguments = try #require(completion.arguments.objectValue)
+        arguments["operation_id"] = .string("cancelled-before-publication")
+        let control = try document.engine.beginAgentRun(documentId: backend.documentID)
+        control.stop()
+        let outcome = Outcome.decode(try document.engine.invokeAgentControlled(control: control,
+            operationId: "agent.proposal.begin", argumentsJson: JSONValue.object(arguments).jsonText,
+            expectedRevision: revision, idempotencyKey: nil))
+        #expect(outcome.tag == "cancelled")
+        let cancelled = AgentToolCompletion(key: .init(runID: run, index: 2), operationID: "agent.proposal.begin",
+            arguments: .object(arguments), expectedRevision: revision, outcome: outcome)
+        chat.consume(.init(runID: run, documentID: backend.documentID, revision: revision, value: .verified(cancelled)))
+        #expect(!document.proposalModel.hasProposal)
+        #expect(try document.engine.projectJson() == before)
     }
 
 }
