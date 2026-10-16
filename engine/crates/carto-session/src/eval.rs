@@ -1759,12 +1759,12 @@ mod tests {
     }
 
     #[test]
-    fn unknown_pending_and_action_ids_are_actionable() {
+    fn unknown_unavailable_and_action_ids_are_actionable() {
         let (dir, sha) = root();
         let mut t = task(&sha);
         t.expected.assertions = vec![
             engine("layer.tree.lst", ""),
-            engine("agent.history.list", ""),
+            engine("terrain.source_conflict.list", ""),
             engine("layer.opacity.set", ""),
         ];
         t.preconditions = vec![engine("terrain.source_conflict.list", "")];
@@ -1784,7 +1784,7 @@ mod tests {
         let m = |i: usize| report.problems[i].message.as_str();
         assert!(m(0).contains("M3.5"), "{}", m(0));
         assert!(m(1).contains("carto capability list"), "{}", m(1));
-        assert!(m(2).contains("#324"), "{}", m(2));
+        assert!(m(2).contains("#477"), "{}", m(2));
         assert!(m(2).contains(LIST_IMPLEMENTED), "{}", m(2));
         assert!(m(3).contains("not an inspection"), "{}", m(3));
     }
@@ -2081,12 +2081,13 @@ mod tests {
             "agent.eval_fixture.run",
             "layer.tree.remove",
             "document.package.open",
+            "agent.history.export",
         ] {
             let report = check(scope);
             assert!(report.is_ok(), "{scope}: {report:?}");
         }
         for (scope, says) in [
-            ("agent.history.export", "pending-adapter"),
+            ("terrain.source_conflict.list", "unavailable"),
             ("layer.opacity.set", "runs without approval"),
             ("host.document.open", "host-only"),
             ("capability.registry.run", "name the row it dispatches"),

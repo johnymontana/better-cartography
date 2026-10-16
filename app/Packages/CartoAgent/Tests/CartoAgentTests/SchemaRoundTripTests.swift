@@ -139,11 +139,12 @@ struct SchemaRoundTripTests {
         #expect(Self.problems(inner.outcome) == ["/bogus unknown_field"])
     }
 
-    @Test func unavailableRowsSayWhoOwesThem() throws {
+    @Test func unavailableRowsAndMissingRuntimeStayExplicit() throws {
         let f = try Fixture()
-        let opening = try f.call("agent_history_export", "{}")
-        #expect(opening.outcome == .unavailable(state: "pending-adapter", owner: "#324", milestone: nil))
-        #expect(opening.text == "outcome: unavailable\noperation: agent.history.export\nstate: pending-adapter\nowner: #324\noperation_key: \(OperationKey(runID: f.turn.runID, index: 1))")
+        let history = try f.call("agent_history_list", "{}")
+        #expect(history.outcome == .needsInput(field: "history_host_runtime",
+            question: "This operation requires the bound document's private local conversation runtime"))
+        #expect(history.text.contains("field: history_host_runtime"))
         let retouch = try f.call("terrain_retouch_apply", "{}")
         guard case .unavailable(let state, _, let milestone) = retouch.outcome else {
             Issue.record("expected unavailable, got \(retouch.text)")

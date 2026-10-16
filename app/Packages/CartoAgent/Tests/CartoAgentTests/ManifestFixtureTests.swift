@@ -42,9 +42,11 @@ struct ManifestFixtureTests {
         #expect(manifest.operationID(forTool: "layer_tree_list") == "layer.tree.list")
         #expect(manifest.operationID(forTool: "set_projection") == nil)
         // Rows that are not implemented are tools too, and say so.
-        let opening = try #require(catalog.tool(named: "agent_history_export"))
-        #expect(!opening.row.isImplemented)
-        #expect(opening.description.contains("Not callable in this build: pending-adapter (#324)"))
+        let unavailable = try #require(catalog.tool(named: "terrain_source_conflict_list"))
+        #expect(!unavailable.row.isImplemented)
+        #expect(unavailable.description.contains("Not callable in this build: unavailable"))
+        let history = try #require(catalog.tool(named: "agent_history_export"))
+        #expect(history.row.isImplemented)
         let crs = try #require(catalog.tool(named: "projection_crs_set"))
         #expect(crs.row.isImplemented)
         // No control tool name is a row's.

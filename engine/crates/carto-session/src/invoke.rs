@@ -857,7 +857,7 @@ mod tests {
     }
 
     #[test]
-    fn unavailable_and_pending_rows_report_their_state() {
+    fn unavailable_and_host_only_rows_report_their_state() {
         let mut s = Session::new("States");
         let mut seen = std::collections::BTreeSet::new();
         for row in manifest() {
@@ -883,7 +883,10 @@ mod tests {
             assert_eq!(s.invoke(InvokeRequest::new(row.id, json!({}))), expected);
             seen.insert(registry::state_name(&row.availability));
         }
-        assert_eq!(seen.len(), 3, "{seen:?}");
+        assert_eq!(
+            seen,
+            std::collections::BTreeSet::from(["host-only", "unavailable"])
+        );
         assert_eq!(s.revision(), 0);
         // An unknown id, and a fake id outside the test registry.
         for id in ["layer.opacity.sett", "agent.fake_echo.get"] {
@@ -1258,14 +1261,10 @@ mod tests {
             Outcome::Cancelled { job_id: None }
         );
         // An unavailable inner row is reported as such.
-        let pending = manifest()
-            .iter()
-            .find(|r| matches!(r.availability, Availability::PendingAdapter { .. }))
-            .unwrap();
         assert_eq!(
             s.invoke(InvokeRequest::new(
                 "capability.registry.run",
-                json!({"id": pending.id, "arguments": {}})
+                json!({"id": "terrain.source_conflict.list", "arguments": {}})
             ))
             .name(),
             "unavailable"
