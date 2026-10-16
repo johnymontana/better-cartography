@@ -7,7 +7,6 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use carto_session::capabilities::registry;
-use carto_session::policy::Decision;
 use carto_session::{InvokeRequest, Outcome, Session};
 use clap::Subcommand;
 
@@ -116,9 +115,8 @@ fn invoke_approved(
     let Some(approval) = approval else {
         return s.invoke(request);
     };
-    match s.policy_check(&request) {
-        Err(outcome) => outcome,
-        Ok(Decision::NeedsApproval { approval_id, .. }) if approval_id == approval => {
+    match s.invoke(request.clone()) {
+        Outcome::NeedsApproval { approval_id, .. } if approval_id == approval => {
             if let Err(e) = s.grant_approval(&approval_id) {
                 return Outcome::Failed {
                     message: e.to_string(),
@@ -127,9 +125,9 @@ fn invoke_approved(
             request.approval_id = Some(approval_id);
             s.invoke(request)
         }
-        // Another call than the one approved, or one that needs no
-        // approval: run as without one, which stages or runs it as is.
-        Ok(_) => s.invoke(request),
+        // A different decision stays pending. An already completed call is
+        // returned as observed, never invoked for a second effect.
+        outcome => outcome,
     }
 }
 
@@ -292,4 +290,27 @@ fn describe_lines(described: &serde_json::Value) -> Vec<String> {
         ));
     }
     lines
+}
+
+#[cfg(test)]
+mod approval_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn cli_approval_wrapper_invokes_free_history_action_once() {
+        let mut session = Session::new("Single actual effect");
+        session.set_crs("EPSG:4326").unwrap();
+        session.set_crs("EPSG:8857").unwrap();
+        let before = session.revision();
+        let outcome = invoke_approved(
+            &mut session,
+            InvokeRequest::new("document.history.undo", json!({})),
+            Some("irrelevant approval".into()),
+        );
+        assert!(outcome.is_ok());
+        assert_eq!(session.revision(), before + 1);
+        assert_eq!(session.crs(), "EPSG:4326");
+        assert!(session.can_redo());
+    }
 }

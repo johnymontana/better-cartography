@@ -278,6 +278,30 @@ the project connection (`import_vector`'s `ST_Read`, saving's `COPY FROM
 DATABASE`), since it is global and one-way; those paths are behind `FileRead`,
 `FileWrite` and `Download` rows, which the policy stages.
 
+**Amended 2026-10-16 (#555): read-only policy previews and CTE scope.**
+`capability.policy.check` / `Session::policy_check` report a hypothetical decision
+without staging it. Its binding ID cannot be granted until actual invocation
+stages the exact request. Repeated inspections cannot evict a current user
+decision. The CLI's explicit `--approval` route invokes once to stage, grants only
+the matching actual decision and replays that approved request; an operation that
+already completed is returned without a second invocation.
+
+Pending inspection exposes current-revision decisions only. Mutable invocation,
+grant and change-event drain boundaries physically retire obsolete ordinary
+pending/granted approvals and scope grants, including unused failed-call grants.
+These cleanups never reset trusted-event watermarks or transfer run ownership.
+JSON replacement's ordinary-authority reset is implemented separately by #744;
+the invalidated trusted-event history remains necessary to prevent replay (#556).
+
+The linked DuckDB v1.5.6 actually reads an owned CSV through forward and self CTE
+names that the earlier guard wrongly accepted. The shared `one_select` guard now
+checks each CTE body before adding its name to the scope, in pinned declaration
+order. A recursive name is visible only in the recursive right term, never its
+anchor. Earlier siblings and valid recursive queries remain allowed. Deterministic
+tests pin the serialized order/nodes, independently execute those shapes against
+the linked library, and verify that the guard rejects external reads. No SQL runs
+on user or system files in these tests.
+
 ### Document revision contract (#496)
 
 Implemented by [#496](https://github.com/johnymontana/better-cartography/issues/496);

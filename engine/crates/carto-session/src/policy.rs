@@ -288,7 +288,7 @@ pub fn rule_for(row: &Capability) -> Rule {
 pub enum Decision {
     /// Runs as asked (or under a valid grant or scope).
     Allow,
-    /// Staged: runs only once the user grants `approval_id`.
+    /// Needs approval; only actual invocation stages the decision for a grant.
     NeedsApproval {
         approval_id: String,
         effect: Effect,
@@ -540,6 +540,17 @@ impl Approvals {
         });
     }
 
+    /// Ordinary decisions are valid only at their recorded revision. This
+    /// cleanup cannot revoke current authority or reset trusted event history.
+    pub(crate) fn prune_revision(&mut self, revision: u64) {
+        self.pending
+            .retain(|approval| approval.revision == revision);
+        self.granted
+            .retain(|approval| approval.revision == revision);
+        self.scopes.retain(|scope| scope.revision == revision);
+        self.prune_agent_owners();
+    }
+
     pub(crate) fn owned_by(&self, id: &str, control: &crate::AgentRunControl) -> bool {
         self.agent_owners
             .get(id)
@@ -616,11 +627,28 @@ fn decide(
     row: &Capability,
     request: &InvokeRequest,
     arguments: &Value,
+    stage: bool,
 ) -> Decision {
+    let revision = session.revision();
+    let was_stale = request.approval_id.as_deref().is_some_and(|id| {
+        session
+            .approvals
+            .pending
+            .iter()
+            .chain(&session.approvals.granted)
+            .any(|approval| approval.approval_id == id && approval.revision != revision)
+    });
+    if stage {
+        session.approvals.prune_revision(revision);
+    }
     let binding = ApprovalBinding::from_values(row, arguments, request.expected_revision);
     let id = binding.id();
-    let revision = session.revision();
     if let Some(given) = request.approval_id.as_deref() {
+        if was_stale {
+            return Decision::Deny {
+                reason_code: "policy.approval_stale".into(),
+            };
+        }
         if session.approvals.agent_owners.contains_key(given)
             && !session
                 .active_agent_run()
@@ -675,6 +703,17 @@ fn decide(
             row.summary
         )
     };
+    let decision = Decision::NeedsApproval {
+        approval_id: id.clone(),
+        effect: row.effect,
+        reason_code: reason_code.into(),
+        targets: binding.targets.clone(),
+        destination: destination.clone(),
+        estimated_bytes: bytes,
+    };
+    if !stage {
+        return decision;
+    }
     let pending = PendingApproval {
         approval_id: id.clone(),
         operation_id: row.id.to_string(),
@@ -702,14 +741,7 @@ fn decide(
             reason_code: "agent.cancelled".into(),
         };
     }
-    Decision::NeedsApproval {
-        approval_id: id,
-        effect: row.effect,
-        reason_code: reason_code.into(),
-        targets: binding.targets,
-        destination,
-        estimated_bytes: bytes,
-    }
+    decision
 }
 
 /// The policy gate: the one place `invoke` asks whether a validated call
@@ -726,7 +758,7 @@ pub(crate) fn gate(
         return None;
     }
     let values = Value::Object(arguments.values().clone());
-    match decide(session, row, request, &values) {
+    match decide(session, row, request, &values, true) {
         Decision::Allow => None,
         Decision::Deny { reason_code } if reason_code == "agent.cancelled" => {
             Some(Outcome::Cancelled { job_id: None })
@@ -751,8 +783,8 @@ pub(crate) fn gate(
 impl Session {
     /// What the policy would decide for `request` without running it
     /// ("preview this"; running it is [`invoke`](Self::invoke), and
-    /// discussing it calls nothing). A call needing approval is staged, as
-    /// `invoke` would stage it, so the host can show and grant it. An
+    /// discussing it calls nothing). A call needing approval is reported,
+    /// never staged; actual `invoke` supplies the decision the host can grant. An
     /// unknown, unavailable or invalid call is its `invoke` outcome.
     /// `capability.registry.run` is decided by the row it would dispatch.
     pub fn policy_check(&mut self, request: &InvokeRequest) -> Result<Decision, Outcome> {
@@ -790,12 +822,17 @@ impl Session {
             };
             return self.policy_check_in(&inner, registry);
         }
-        Ok(decide(self, row, request, &values))
+        Ok(decide(self, row, request, &values, false))
     }
 
     /// The calls waiting for the user's decision, oldest first.
     pub fn pending_approvals(&self) -> Vec<PendingApproval> {
-        self.approvals.pending.iter().cloned().collect()
+        self.approvals
+            .pending
+            .iter()
+            .filter(|approval| approval.revision == self.revision())
+            .cloned()
+            .collect()
     }
 
     /// Grant the staged call `approval_id`: the user's own act, reported by
@@ -803,6 +840,21 @@ impl Session {
     /// revision and lets that exact call run once. Refused when no such
     /// call is waiting, or the project changed since it was staged.
     pub fn grant_approval(&mut self, approval_id: &str) -> Result<PendingApproval, PolicyError> {
+        let revision = self.revision();
+        let stale = self
+            .approvals
+            .pending
+            .iter()
+            .chain(&self.approvals.granted)
+            .find(|approval| approval.approval_id == approval_id && approval.revision != revision)
+            .map(|approval| approval.revision);
+        self.approvals.prune_revision(revision);
+        if let Some(expected) = stale {
+            return Err(PolicyError::Stale {
+                expected,
+                actual: revision,
+            });
+        }
         if self.approvals.agent_owners.contains_key(approval_id)
             && !self
                 .active_agent_run()
@@ -810,7 +862,6 @@ impl Session {
         {
             return Err(PolicyError::UnknownApproval(approval_id.into()));
         }
-        let revision = self.revision();
         if let Some(granted) = self
             .approvals
             .granted

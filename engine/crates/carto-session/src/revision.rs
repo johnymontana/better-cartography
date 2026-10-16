@@ -213,6 +213,7 @@ impl Session {
     /// Native consumers preserve actual stack movement without extending any
     /// model argument/result schema. The origin is declared by the caller.
     pub fn take_native_change_events(&mut self) -> Vec<NativeChangeEvent> {
+        self.approvals.prune_revision(self.revision());
         let origin = self.change_origin;
         let events: Vec<NativeChangeEvent> = self
             .history

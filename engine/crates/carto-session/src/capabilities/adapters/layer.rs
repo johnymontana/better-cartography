@@ -148,7 +148,7 @@ mod tests {
     use crate::capabilities::registry::result_json;
     use crate::capabilities::{Effect, find};
     use crate::invoke::{InvokeRequest, Outcome};
-    use crate::policy::{Decision, ScopeGrant};
+    use crate::policy::ScopeGrant;
 
     #[test]
     fn layer_tree_list_matches_session() {
@@ -179,7 +179,7 @@ mod tests {
         let (mut direct, _dir2, other) = conformance::session_with_layer();
         let args = json!({"layer_id": layer, "locked": true});
         let request = InvokeRequest::new("layer.lock.set", args.clone());
-        let Ok(Decision::NeedsApproval { approval_id, .. }) = s.policy_check(&request) else {
+        let Outcome::NeedsApproval { approval_id, .. } = s.invoke(request.clone()) else {
             panic!("a lock change was not staged");
         };
         s.grant_approval(&approval_id).unwrap();

@@ -316,6 +316,8 @@ fn a_grant_is_used_once_and_survives_a_failure() {
     assert_eq!(reason_code, "policy.file_overwrite");
     assert_eq!(destination.as_deref(), Some(path.to_str().unwrap()));
     assert_eq!(targets, vec![path.to_string_lossy().to_string()]);
+    assert!(s.pending_approvals().is_empty(), "preview does not stage");
+    assert_eq!(staged(&mut s, &export), approval_id);
     s.grant_approval(&approval_id).unwrap();
     // It fails: the grant is kept for a retry of the same call.
     let outcome = run(&mut s, with_approval(export.clone(), &approval_id));
@@ -738,6 +740,80 @@ fn pending_approvals_are_bounded_and_stay_in_memory() {
         )
         .is_ok()
     );
+}
+
+#[test]
+fn policy_inspection_flood_cannot_evict_or_grant_a_real_pending_decision() {
+    let (mut session, _root, layer) = session_with_layer();
+    let remove = request("agent.fake_remove.remove", json!({"layer_id":layer}));
+    let id = staged(&mut session, &remove);
+    let pending = session.pending_approvals();
+    for index in 0..MAX_PENDING * 3 {
+        let outcome = call(
+            &mut session,
+            "capability.policy.check",
+            json!({
+                "id":"agent.fake_setting.set", "arguments":{"value":format!("inspect-{index}")}
+            }),
+        );
+        let Outcome::Success { result, .. } = outcome else {
+            panic!("inspection failed")
+        };
+        let hypothetical = result["approval_id"].as_str().unwrap();
+        assert!(
+            session.grant_approval(hypothetical).is_err(),
+            "preview is not authority"
+        );
+        assert_eq!(session.pending_approvals(), pending);
+    }
+    session.grant_approval(&id).unwrap();
+    assert!(run(&mut session, with_approval(remove, &id)).is_ok());
+    assert!(session.list_layers().is_empty());
+}
+
+#[test]
+fn commits_hide_stale_approvals_and_retire_them_on_drain_decision_or_grant() {
+    let mut session = Session::new("Revision-bound decisions");
+    for turn in 0..100 {
+        let granted = staged(
+            &mut session,
+            &request("agent.fake_setting.set", json!({"value":"granted"})),
+        );
+        session.grant_approval(&granted).unwrap();
+        staged(
+            &mut session,
+            &request("agent.fake_setting.set", json!({"value":"pending"})),
+        );
+        session.grant_scope(ScopeGrant {
+            operations: vec!["agent.fake_download.run".into()],
+            targets: vec![],
+            effects: vec![Effect::Download],
+            max_bytes: None,
+            revision: session.revision(),
+        });
+        session
+            .set_crs(if turn % 2 == 0 {
+                "EPSG:4326"
+            } else {
+                "EPSG:3857"
+            })
+            .unwrap();
+        assert!(session.pending_approvals().is_empty());
+        match turn % 3 {
+            0 => {
+                session.take_change_events();
+            }
+            1 => {
+                assert!(call(&mut session, "agent.fake_echo.get", json!({"text":"read"})).is_ok());
+            }
+            _ => {
+                assert!(session.grant_approval(&granted).is_err());
+            }
+        }
+        assert!(session.approvals.pending.is_empty());
+        assert!(session.approvals.granted.is_empty());
+        assert!(session.approvals.scopes.is_empty());
+    }
 }
 
 #[test]
