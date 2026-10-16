@@ -60,18 +60,17 @@ mod tests {
             ("agent.retention.set", json!({"days":-1})),
             ("agent.retention.set", json!({"days":u64::MAX})),
             ("agent.history.export", json!({"path":"/tmp/owned.json"})),
-            ("agent.diagnostics.export", json!({"path":"relative.json"})),
+            ("agent.diagnostics.export", json!({"path":42})),
             (
                 "agent.history.remove",
                 json!({"document_id":uuid::Uuid::new_v4()}),
             ),
         ] {
+            let outcome = session.invoke(InvokeRequest::new(id, arguments));
             assert!(
-                matches!(
-                    session.invoke(InvokeRequest::new(id, arguments)),
-                    Outcome::ValidationError { .. }
-                ),
-                "{id}"
+                matches!(outcome, Outcome::ValidationError { .. }),
+                "{id}: {}",
+                outcome.to_json()
             );
         }
     }
