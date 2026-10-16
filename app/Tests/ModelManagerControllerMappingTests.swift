@@ -85,6 +85,14 @@ private final class MappingModelFixture {
         for await event in stream { events.append(event) }
         return events
     }
+    func ownedInstallState() async throws -> ModelRowState? {
+        for _ in 0..<500 {
+            let state = try await controller.load().rows.first?.state
+            if case .installing = state { return state }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return try await controller.load().rows.first?.state
+    }
 }
 
 @Suite @MainActor
@@ -103,6 +111,9 @@ struct ModelManagerControllerMappingTests {
             if let text { #expect(text.role == .text) }
             if let vision { #expect(vision.role == .vision) }
         }
+        let unavailable = ModelManagerController.profileRows(catalog: catalog,
+            verified: Set(catalog.entries.map(\.id)), system: .modelNotReady)
+        #expect(unavailable.first { $0.id == ModelProfile.systemID }?.selectable == false)
     }
 
     @Test func everySystemAvailabilityAndSetupChoiceMapsWithoutInventingReadiness() {
@@ -146,6 +157,7 @@ struct ModelManagerControllerMappingTests {
             host: ["cpu": "Synthetic test", "memoryBytes": "17179869184", "os": "fixture", "app": "fixture"], appBuild: "fixture"))
         snapshot = try await fixture.controller.load()
         guard case .verified(let timings) = snapshot.rows[0].state else { Issue.record("Expected verified row"); return }
+        #expect(snapshot.profiles.first?.selectable == true && snapshot.profiles.first?.blockingEntryIDs.isEmpty == true)
         #expect(timings.coldLoadMs == 11 && timings.shaderCompileMs == 22 && timings.warmResponseMs == 33)
         #expect(timings.measuredOn?.contains("Synthetic test") == true)
         try await fixture.management.setProfile(id: "synthetic-profile")
@@ -159,13 +171,22 @@ struct ModelManagerControllerMappingTests {
     }
 
     @Test func cancelBeforeHandleArrivesIsConsumedAndNextOfflineInstallMapsRealEvents() async throws {
-        let fixture = try MappingModelFixture(); defer { fixture.clean() }
+        let gate = MappingInstallGate()
+        let fixture = try MappingModelFixture(gate: gate)
+        defer { gate.release(); fixture.clean() }
         _ = try await fixture.controller.load()
         let bundle = try fixture.bundle()
         // No suspension between starting the MainActor task and cancelling: the
         // real InstallHandle cannot have been returned to the controller yet.
         let first = try fixture.controller.importBundle(at: bundle, entryID: fixture.entry.id)
         fixture.controller.cancel(entryID: fixture.entry.id)
+        for _ in 0..<500 {
+            if gate.entered { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(gate.entered)
+        #expect(try await fixture.ownedInstallState() == .installing(bytesDone: 0, bytesTotal: fixture.entry.totalBytes, elapsedMs: nil))
+        gate.release()
         let cancelled = await fixture.events(first)
         #expect(cancelled.contains { if case .cancelled = $0 { true } else { false } })
         #expect(fixture.store.installRecord(repo: fixture.entry.repo, commit: fixture.entry.commit) == nil)
@@ -187,6 +208,21 @@ struct ModelManagerControllerMappingTests {
         #expect(!message.isEmpty)
     }
 
+    @Test func actualInstallerFailedEventPreservesCorruptFileReasonAndWithdrawsVerification() async throws {
+        let fixture = try MappingModelFixture(); defer { fixture.clean() }
+        _ = try await fixture.controller.load()
+        let bundle = try fixture.bundle()
+        let weights = DirectoryTransport.entryDirectory(in: bundle, repo: fixture.entry.repo,
+            commit: fixture.entry.commit).appendingPathComponent("model.safetensors")
+        try Data(repeating: 0x61, count: 16_384).write(to: weights)
+        let events = await fixture.events(try fixture.controller.importBundle(at: bundle, entryID: fixture.entry.id))
+        #expect(events.first == .queued, "The real InstallHandle must have been created")
+        #expect(events.contains(.verifying(file: "model.safetensors")))
+        guard case .failed(let message) = events.last else { Issue.record("Expected actual install hash failure"); return }
+        #expect(message.contains("model.safetensors") && message.contains("checksum"))
+        #expect(fixture.store.installRecord(repo: fixture.entry.repo, commit: fixture.entry.commit) == nil)
+    }
+
     @Test func activeControllerHandleMapsInstallingAndCancelSettlesWithoutPublishing() async throws {
         let gate = MappingInstallGate()
         let fixture = try MappingModelFixture(gate: gate)
@@ -198,15 +234,18 @@ struct ModelManagerControllerMappingTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(gate.entered)
-        let snapshot = try await fixture.controller.load()
-        guard case .installing(let done, let total, let elapsed) = snapshot.rows[0].state else { Issue.record("The actual owned handle must map as installing"); gate.release(); return }
-        #expect(done == 0 && total == fixture.entry.totalBytes && elapsed == nil)
+        #expect(try await fixture.ownedInstallState() == .installing(bytesDone: 0, bytesTotal: fixture.entry.totalBytes, elapsedMs: nil))
         fixture.controller.cancel(entryID: fixture.entry.id)
         gate.release()
         #expect(await fixture.events(stream).contains { if case .cancelled = $0 { true } else { false } })
         #expect(fixture.store.installRecord(repo: fixture.entry.repo, commit: fixture.entry.commit) == nil)
     }
 
+}
+
+// Removal intentionally stops actual native Chats across the app. Reuse the
+// existing serialized native suite so another test's live Chat is not interrupted.
+extension NativeAgentChatTests {
     @Test func verificationFailureUsesActualCorruptFileAndConsentRoundTripDeletesOnlyAgreedSnapshots() async throws {
         let fixture = try MappingModelFixture(); defer { fixture.clean() }
         _ = try await fixture.controller.load()
