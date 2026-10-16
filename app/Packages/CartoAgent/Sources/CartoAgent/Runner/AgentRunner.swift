@@ -76,6 +76,7 @@ public actor AgentRunner {
         let monitor: AgentRunMonitor
         let bridge: ToolBridge
         var phase: ToolPhase
+        let fallbackInspectionIDs: [String]
         var transcript: Transcript?
         var profile: ModelProfile
         var epoch = UUID()
@@ -256,8 +257,18 @@ public actor AgentRunner {
                 await endPreparation(id: id, goal: goal, monitor: monitor)
                 return id
             }
+            // A domainless, explicitly continued user request can present recent
+            // read operations again. No old arguments/results/keys or authority
+            // enter this new run; completion still needs its own current read.
+            let canUseRoutingHistory = history != nil && userAuthoredGoal && phase == nil
+                && bridge.router.explicitPhases(for: goal).isEmpty
+            let fallback = canUseRoutingHistory
+                ? InspectionRoutingFallback.operationIDs(from: lastSummary, manifest: bridge.catalog.manifest) : []
+            let previousPhase = fallback.first.flatMap { bridge.catalog.manifest.row(id: $0) }
+                .map { ToolPhase.phase(forDomain: $0.domain) }
+            let request = RoutingRequest(text: goal, previousPhase: previousPhase, fallbackInspectionIDs: fallback)
             context = Context(id: id, goal: goal, limits: limits, monitor: monitor, bridge: bridge,
-                              phase: phase ?? bridge.router.initialPhase(for: RoutingRequest(text: goal)),
+                              phase: phase ?? bridge.router.initialPhase(for: request), fallbackInspectionIDs: fallback,
                               transcript: history, profile: profile)
             activeMonitor.withLock { $0 = monitor }
             jobRelay.register(monitor)
@@ -699,7 +710,8 @@ public actor AgentRunner {
             // Snapshot once. The SDK may issue multiple actual requests with this
             // DynamicProfile; its schema must not change beneath those requests.
             let presentation: GoalPlanPresentation = current.goalPlan == nil ? .needsPlan : .frozen(epoch: current.goalEpoch)
-            let tools = current.bridge.nextTurnTools(phase: current.phase, request: RoutingRequest(text: current.goal), presentation: presentation)
+            let tools = current.bridge.nextTurnTools(phase: current.phase,
+                request: RoutingRequest(text: current.goal, fallbackInspectionIDs: current.fallbackInspectionIDs), presentation: presentation)
             let constraints = store.activeConstraints(conversationID: conversationID).map(\.text).joined(separator: "\n")
             let priorFacts = try RetainedRunFacts.text(store: store, conversationID: conversationID)
             let active = current.bridge.controls.activeTools

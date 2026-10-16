@@ -5,6 +5,17 @@ import Foundation
 /// A factual guard for an unplanned observation response, not a goal plan or a
 /// proof of answer correctness/user-intent coverage. Effects use BoundGoalPlan.
 enum ReadAnswerCompletion {
+    /// Shared factual classification only. Callers still establish the run,
+    /// epoch, current revision and absence of unsettled work separately.
+    static func successfulSubstantiveInspection(_ completion: AgentToolCompletion,
+                                               manifest: CapabilityManifest) -> CapabilityRow? {
+        guard let effective = EffectiveInvocation.resolve(operationID: completion.operationID, arguments: completion.arguments, manifest: manifest),
+              effective.row.kind == "inspect", effective.row.effect == "inspect",
+              !["capability.registry.list", "capability.registry.describe"].contains(effective.row.id),
+              case .success = completion.outcome else { return nil }
+        return effective.row
+    }
+
     static func problem(runID: UUID, epochStartIndex: Int, snapshot: AgentRunMonitor.Snapshot, manifest: CapabilityManifest,
                         revision: UInt64, hasAnswer: Bool) -> String? {
         guard hasAnswer else { return "A current read needs an actual generated answer before completion." }
@@ -23,8 +34,7 @@ enum ReadAnswerCompletion {
             return "An inspection has no successful settled result; an observation answer cannot close it."
         }
         let read = latest.contains { completion in
-            guard let effective = EffectiveInvocation.resolve(operationID: completion.operationID, arguments: completion.arguments, manifest: manifest),
-                  effective.row.effect == "inspect", !["capability.registry.list", "capability.registry.describe"].contains(effective.row.id),
+            guard successfulSubstantiveInspection(completion, manifest: manifest) != nil,
                   case .success(let inspected, _, _) = completion.outcome else { return false }
             return inspected == revision
         }

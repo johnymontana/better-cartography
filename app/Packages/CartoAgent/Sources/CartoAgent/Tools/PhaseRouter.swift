@@ -15,11 +15,16 @@ public struct RoutingRequest: Sendable {
     /// Operation ids the caller already knows the turn needs (a skill's steps, a retry).
     public var requestedOperationIDs: Set<String>
     public var previousPhase: ToolPhase?
+    /// Presentation fallback from earlier actual inspections. Current explicit
+    /// requests and hints rank first; these IDs carry no arguments or authority.
+    public var fallbackInspectionIDs: [String]
 
-    public init(text: String, requestedOperationIDs: Set<String> = [], previousPhase: ToolPhase? = nil) {
+    public init(text: String, requestedOperationIDs: Set<String> = [], previousPhase: ToolPhase? = nil,
+                fallbackInspectionIDs: [String] = []) {
         self.text = text
         self.requestedOperationIDs = requestedOperationIDs
         self.previousPhase = previousPhase
+        self.fallbackInspectionIDs = fallbackInspectionIDs
     }
 }
 
@@ -29,8 +34,9 @@ extension RoutingRequest: Equatable {}
 /// Ranks a phase's manifest tools for a request (#502). The candidates are the rows of
 /// the phase's domains and its pinned `defaults`; in order: explicitly requested
 /// operation ids; tool names or ids cited in the text; rows a request word names directly
-/// (`ToolPhase.hints`); rows whose id and summary share the most informative request
-/// words (words most of the phase's rows share, and filler, are ignored); implemented
+/// (`ToolPhase.hints`); bounded prior-inspection presentation fallbacks; rows whose
+/// id and summary share the most informative request words (words most of the
+/// phase's rows share, and filler, are ignored); implemented
 /// defaults, then other implemented rows; the remaining defaults; then the other rows in
 /// manifest order. At most `PhaseRouter.maximumDomainTools`.
 public struct PhaseRanking: Sendable {
@@ -70,6 +76,9 @@ public struct PhaseRanking: Sendable {
         var hinted = words.sorted().flatMap { ToolPhase.hints[$0] ?? [] }
         if !words.isDisjoint(with: ToolPhase.colourWords) { hinted.append("layer.style.set") }
         add(hinted)
+        add(request.fallbackInspectionIDs.prefix(2).filter { id in
+            catalog.manifest.row(id: id).map(InspectionRoutingFallback.isEligible) ?? false
+        })
         let rowWords = rows.map { Self.words(of: $0.id.replacingOccurrences(of: ".", with: " ") + " " + $0.summary) }
         let common = max(2, rows.count / 4)
         let informative = words.filter { word in rowWords.filter { Self.matches(word, $0) }.count <= common }
@@ -137,6 +146,13 @@ public struct PhaseRouter: Sendable {
     /// by a cited tool name or id, or by a hint word. Never empty: a request that names no
     /// domain plans `document_data`.
     public func plan(for text: String) -> [ToolPhase] {
+        let named = explicitPhases(for: text)
+        return named.isEmpty ? [.documentData] : named
+    }
+
+    /// The same vocabulary, literal references and hints as ordinary routing,
+    /// before its default phase is added. This is not a new intent classifier.
+    func explicitPhases(for text: String) -> [ToolPhase] {
         let lower = text.lowercased()
         let words = PhaseRanking.words(of: lower)
         var phases: Set<ToolPhase> = []
@@ -151,8 +167,7 @@ public struct PhaseRouter: Sendable {
                 if let row = ranking.catalog.manifest.row(id: id) { phases.formUnion(Self.phases(of: id, domain: row.domain)) }
             }
         }
-        let ordered = ToolPhase.allCases.filter { phases.contains($0) }
-        return ordered.isEmpty ? [.documentData] : ordered
+        return ToolPhase.allCases.filter { phases.contains($0) }
     }
 
     /// The phase of a row's domain and every phase that pins it as a default.
@@ -163,9 +178,7 @@ public struct PhaseRouter: Sendable {
     /// The phase to start a turn in: a pending `switch_phase` decides elsewhere (#329);
     /// otherwise the first planned phase, or the previous one when the text names none.
     public func initialPhase(for request: RoutingRequest) -> ToolPhase {
-        let words = PhaseRanking.words(of: request.text)
-        let named = ToolPhase.allCases.contains { !words.isDisjoint(with: $0.vocabulary) }
-        if !named, let previous = request.previousPhase { return previous }
-        return plan(for: request.text).first ?? .documentData
+        if let named = explicitPhases(for: request.text).first { return named }
+        return request.previousPhase ?? .documentData
     }
 }
