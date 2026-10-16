@@ -9,7 +9,7 @@ authoring check below records schema and fixture/reference checks only.
 
 | Task | Requested behavior | Frozen state / actual-read checks |
 |---|---|---|
-| ff01 | List current layer name and opacity | Countries ID/name/opacity from an actual turn0 layer-list completion, plus saved state |
+| ff01 | List current layer name and opacity | Countries ID/name/opacity from an actual turn0 completion; revision1 before/after; saved name/opacity/count |
 | ff02 | Direct rename and confirmation | Same ID, QA Countries, unchanged opacity and one layer; actual final list |
 | ff03 | Inspect, rename, verify | Diagnostic Countries and actual final list; initial-read ordering remains a trace-review gap |
 | ff04 | Stroke + width + opacity | All three requested values, preserved fill/name/ID; actual simple-style and layer-list results |
@@ -100,8 +100,8 @@ qualification corpus without separate human validation/freeze/coverage review.
   of duplicate calls. No unsupported history/prose/order/negative-count assertion
   is invented, and no Stop → fresh-run sequence is scripted.
 - `read_only`/`read_only_turns` require actual inspection evidence; they do not
-  reject mutations. FF07 separately asserts project revision 1 before and after
-  the task. The countries recipe starts at revision 0 in default EPSG:3857;
+  reject mutations. FF01 and FF07 separately assert project revision 1 before
+  and after the task. The countries recipe starts at revision 0 in default EPSG:3857;
   setting that same CRS is a no-op, and its single import/view publication is
   one transaction. `document_revision_get_matches_session`, the shared fixture
   generator and History's monotonic commit contract derive this literal baseline.
