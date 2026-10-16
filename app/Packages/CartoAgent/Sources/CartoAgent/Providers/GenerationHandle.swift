@@ -1,6 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import Foundation
 import FoundationModels
+import MLXLMCommon
 import Synchronization
 
 /// A running generation: its events, its result and cancellation.
@@ -155,6 +156,10 @@ extension ProviderError {
         switch error {
         case let error as ProviderError:
             self = error
+        case let error as RejectedToolCallError:
+            // This pinned SDK enum is a fixed reason vocabulary. Its separate
+            // preview/detail/name/ID fields can contain model data: omit them.
+            self = .generationFailed("tool_call_rejected.\(error.rejection.reason.rawValue)")
         case let error as LanguageModelError:
             switch error {
             case .contextSizeExceeded: self = .contextExceeded

@@ -111,7 +111,7 @@ public struct DiscoverCapabilitiesTool: Tool, Sendable {
 /// prerequisites, from `capability.registry.describe`.
 public struct InspectTool: Tool, Sendable {
     public let name = ControlToolName.inspect
-    public let description = "Describe one tool's schema, availability, effect and prerequisites; this does not read map state."
+    public let description = "Describe a tool's schema; reads registry metadata, never map facts."
 
     @Generable
     public struct Arguments {
@@ -175,9 +175,11 @@ public struct InspectTool: Tool, Sendable {
         }
         let properties = result["argument_schema"]?["properties"]?.objectValue ?? [:]
         var lines = [
+            id == "capability.registry.describe"
+                ? "SCHEMA ONLY: registry metadata read; no map facts read."
+                : "SCHEMA ONLY: described tool NOT invoked; no map facts read.",
             "tool: \(row.toolName)",
             "operation: \(row.id)",
-            "summary: \(row.summary)",
             "kind: \(row.kind)",
             "effect: \(row.effect)",
             "availability: \(row.availabilityText)",
@@ -185,7 +187,7 @@ public struct InspectTool: Tool, Sendable {
             "undoable: \(row.undoable)",
         ]
         if row.arguments.isEmpty {
-            lines.append("arguments: none")
+            lines.append("arguments: {}")
         } else {
             lines.append("arguments:")
             for argument in row.arguments {
@@ -215,7 +217,6 @@ public struct InspectTool: Tool, Sendable {
                     controls.record(PhaseSwitch(phase: phase, reason: "Present the inspected tool \(row.toolName)",
                                                 request: request, toolNames: names))
                     lines.append("Next turn presents the inspected tool; phase \(phase.rawValue); tools: " + names.joined(separator: ", "))
-                    lines.append("Continue the whole user goal from verified results. This transition has made no map change.")
                 }
             }
         }

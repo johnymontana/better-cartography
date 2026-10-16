@@ -17,6 +17,37 @@ struct CompoundGoalRecoveryTests {
             "summary": .string(answer), "outcome": .string("done")]).jsonText)])
     }
 
+    @Test func schemaInspectionClearlyRequiresTheActualReadAndOnlyInvokesRegistryDescribe() throws {
+        let invoker = ScriptedInvoker()
+        let bridge = try ToolBridge(invoker: invoker, runID: UUID())
+        let request = RoutingRequest(text: "Read the actual layer names")
+        let tools = bridge.generationTools(phase: .styleLabels, request: request)
+        let inspect = try #require(tools.compactMap { $0 as? InspectTool }.first)
+        let answer = inspect.inspect(toolName: "layer_tree_list")
+        #expect(answer.hasPrefix("SCHEMA ONLY: described tool NOT invoked; no map facts read."))
+        #expect(answer.contains("tool: layer_tree_list\n") && answer.contains("operation: layer.tree.list\n"))
+        #expect(answer.contains("kind: inspect\n") && answer.contains("effect: inspect\n"))
+        #expect(answer.contains("availability: implemented\n") && answer.contains("arguments: {}\n"))
+        #expect(answer.contains("prerequisites: open_document\n") && answer.contains("undoable: false\n"))
+        #expect(!answer.contains("summary:"), "The full capability summary remains in the actual tool definition; repeating it here obscures the schema-only distinction")
+        #expect(invoker.calls.map(\.operationID) == ["capability.registry.describe"])
+        let promised = try #require(bridge.controls.pendingPhaseSwitch)
+        #expect(promised.toolNames.contains("layer_tree_list"))
+        #expect(bridge.nextTurnTools(phase: .styleLabels, request: request).map(\.name) == promised.toolNames)
+    }
+
+    @Test func registrySelfInspectionAcknowledgesItsActualMetadataRead() throws {
+        let invoker = ScriptedInvoker()
+        let bridge = try ToolBridge(invoker: invoker, runID: UUID())
+        let tools = bridge.generationTools(phase: .control, request: RoutingRequest(text: "Describe registry schemas"))
+        let inspect = try #require(tools.compactMap { $0 as? InspectTool }.first)
+        let answer = inspect.inspect(toolName: "capability_registry_describe")
+        #expect(answer.hasPrefix("SCHEMA ONLY: registry metadata read; no map facts read."))
+        #expect(!answer.contains("NOT invoked"))
+        #expect(invoker.calls.map(\.operationID) == ["capability.registry.describe"])
+        #expect(invoker.currentRevision() == 0)
+    }
+
     @Test func preReadProseAndActualReadWithoutATerminalAnswerRemainIncomplete() async throws {
         let fixture = try await AgentRunnerTests.harness([
             FakeTurn(steps: [.text("I will inspect the actual layer list."),
