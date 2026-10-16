@@ -613,6 +613,7 @@ unsafe extern "C" fn grid_cancelled(user: *mut c_void) -> c_int {
 // Keep equal to projection_grid.c's TIFFOpenExt cumulative allocation ceiling;
 // the extra 64 KiB covers options, callback state and the bounded IFD stack.
 const GRID_INSPECTION_BYTES: u64 = 8 * 1024 * 1024 + 64 * 1024;
+const AUDITED_GRID_PROJ_VERSION: &str = "9.8.1";
 fn grid_memory_bound(path: &Path, control: &TerrainReadControl) -> Result<u64> {
     control.check_cancelled()?;
     let bytes = std::fs::metadata(path)
@@ -759,10 +760,10 @@ impl PinnedResources {
         metadata: TerrainMemoryReservation,
         failure: &mut Option<TerrainInputIdentity>,
     ) -> Result<Self> {
-        if !resolved.grids.is_empty() && resolved.proj_version != "9.8.1" {
-            return Err(invalid(
-                "bounded projection grid execution currently requires audited PROJ 9.8.1",
-            ));
+        if !resolved.grids.is_empty() && resolved.proj_version != AUDITED_GRID_PROJ_VERSION {
+            return Err(invalid(format!(
+                "bounded projection grid execution currently requires audited PROJ {AUDITED_GRID_PROJ_VERSION}",
+            )));
         }
         let directory = tempfile::Builder::new()
             .prefix("carto-terrain-proj-")
@@ -1760,6 +1761,24 @@ mod tests {
             managed_file: None,
         }];
         let too_small = TerrainReadControl::new(GRID_INSPECTION_BYTES).unwrap();
+        if resolved.proj_version != AUDITED_GRID_PROJ_VERSION {
+            let error = match PinnedResources::prepare(&context, &resolved, &too_small) {
+                Ok(_) => panic!("unaudited native projection grid execution was admitted"),
+                Err(error) => error,
+            };
+            assert!(
+                matches!(&error, TerrainReadError::InvalidSource(message)
+                    if message == &format!("bounded projection grid execution currently requires audited PROJ {AUDITED_GRID_PROJ_VERSION}")),
+                "{error}"
+            );
+            assert_eq!(too_small.used_bytes(), 0);
+            assert_eq!(control.used_bytes(), 0);
+            eprintln!(
+                "skipped native projection grid-execution qualification: installed PROJ {}; audited PROJ {AUDITED_GRID_PROJ_VERSION} is required",
+                resolved.proj_version
+            );
+            return;
+        }
         assert!(matches!(
             PinnedResources::prepare(&context, &resolved, &too_small),
             Err(TerrainReadError::BudgetExceeded { .. })

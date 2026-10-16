@@ -24,6 +24,8 @@ Inference stays on this Mac. Model installation is optional and happens separate
 Check the **Engine result** and the map after an operation; generated prose alone is not a
 completion receipt. Native file pickers and confirmation dialogs still require the user's decision.
 
+![An exact export request awaiting its user's decision in native Chat](images/beta-0.5-chat-approval.png)
+
 ## Known limitations
 
 - **Local-model requests:** full scope makes controlled operations reachable; it does not
@@ -50,6 +52,9 @@ completion receipt. Native file pickers and confirmation dialogs still require t
   prefix are separate limits; complete, faithful bounded delivery to the model remains #730.
   Foreign-process CLI cancellation is unavailable (#683). Cancellation acknowledgement and
   native worker settlement are distinct, and an already completed effect remains completed.
+  Detailed History can show an unreadable-result message for some export progress records;
+  check the final Engine result and the output file. A previously unknown effect still
+  requires inspection before continuing; reopening does not turn it into a success.
 - **Collaboration and automation:** proposal/variant UI, visual collaboration, expanded skills,
   the command bar and App Intents/Shortcuts remain post-beta (#501/#330/#508, #46/#47,
   #507/#49). Conversation retention/export/privacy hardening and policy cleanup remain

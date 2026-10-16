@@ -110,6 +110,73 @@ struct ReopenReconciliationTests {
         #expect(report.unknown == [OperationKey(runID: run, index: 1), OperationKey(runID: run, index: 2)])
     }
 
+    @Test func completedExportsSurviveReopeningAnOlderUnsavedMapWithoutReplay() throws {
+        let directory = try TemporaryDirectory()
+        let id = ConversationFixtures.documentID()
+        let exports = ["export.raster.run", "export.svg.run", "export.raster_remote.run", "export.svg_remote.run"]
+        let run: UUID
+        do {
+            let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), id, revision: 3)
+            let conversation = try store.createConversation(title: "Completed exports")
+            run = try store.beginRun(conversationID: conversation, model: ConversationFixtures.model,
+                                     goal: nil, baseRevision: 4)
+            for (index, capability) in exports.enumerated() {
+                // The real export reports the current map revision even though
+                // the output is external. Revision 4 was never saved to the map.
+                try store.setEffect(OperationKey(runID: run, index: index + 1), status: .committed,
+                                    jobID: "completed-export-\(index)", revisionBefore: 4, revisionAfter: 4,
+                                    flags: [], capabilityID: capability)
+            }
+            try store.endRun(run, state: .completed, finalRevision: 4, transcript: nil)
+        }
+        // No output files or live job source exist in this test: only previously
+        // recorded native completion is authoritative, never filesystem guesses.
+        let (store, report) = try ConversationFixtures.open(ConversationFixtures.service(directory), id, revision: 3)
+        #expect(report.isEmpty)
+        #expect(store.run(run)?.state == .completed)
+        #expect(try !store.documentHasUnresolvedEffects())
+        for index in exports.indices {
+            let effect = try #require(store.effect(OperationKey(runID: run, index: index + 1)))
+            #expect(effect.status == .committed && effect.flags.isEmpty)
+        }
+        #expect(!store.allEvents().contains { $0.kind == .toolCall })
+        let (_, again) = try ConversationFixtures.open(ConversationFixtures.service(directory), id, revision: 3)
+        #expect(again.isEmpty)
+    }
+
+    @Test func unfinishedAndUnknownExportsStillRequireInspection() throws {
+        let directory = try TemporaryDirectory()
+        let id = ConversationFixtures.documentID()
+        let run: UUID
+        do {
+            let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), id, revision: 3)
+            let conversation = try store.createConversation(title: "Unfinished exports")
+            run = try store.beginRun(conversationID: conversation, model: ConversationFixtures.model,
+                                     goal: nil, baseRevision: 4)
+            try store.setEffect(OperationKey(runID: run, index: 1), status: .prepared, jobID: nil,
+                                revisionBefore: 4, revisionAfter: nil, flags: [], capabilityID: "export.raster.run")
+            try store.setEffect(OperationKey(runID: run, index: 2), status: .prepared, jobID: "live-export",
+                                revisionBefore: 4, revisionAfter: nil, flags: [], capabilityID: "export.svg.run")
+            try store.setEffect(OperationKey(runID: run, index: 3), status: .unknown, jobID: "unknown-export",
+                                revisionBefore: 4, revisionAfter: 4, flags: [EffectFlag.requiresInspection],
+                                capabilityID: "export.raster_remote.run")
+            try store.endRun(run, state: .failed, finalRevision: 4, transcript: nil)
+        }
+        let jobs = FakeJobOutcomeSource([
+            "live-export": JobOutcome(jobID: "live-export", kind: "export", capabilityID: "export.svg.run", state: "running"),
+            // A later job record cannot silently settle an already unknown effect.
+            "unknown-export": JobOutcome(jobID: "unknown-export", kind: "export", capabilityID: "export.raster_remote.run", state: "completed"),
+        ])
+        let (store, report) = try ConversationFixtures.open(ConversationFixtures.service(directory), id, revision: 3, jobs: jobs)
+        #expect(report.abandoned == [OperationKey(runID: run, index: 1)])
+        #expect(report.unknown == [OperationKey(runID: run, index: 2)])
+        #expect(store.effect(OperationKey(runID: run, index: 1))?.status == .prepared)
+        #expect(store.effect(OperationKey(runID: run, index: 2))?.status == .unknown)
+        #expect(store.effect(OperationKey(runID: run, index: 3))?.status == .unknown)
+        #expect(try store.documentHasUnresolvedEffects())
+        #expect(!store.allEvents().contains { $0.kind == .toolCall })
+    }
+
     @Test func committedEffectsAboveTheReopenedRevisionAreNotInTheDocument() throws {
         let directory = try TemporaryDirectory()
         let id = ConversationFixtures.documentID()

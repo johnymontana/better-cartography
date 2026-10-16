@@ -77,7 +77,7 @@ struct AgentChatPanel: View {
                         Button(option) { model.answer(option) }
                     }
                     Text("Or type an answer below.").font(.caption).foregroundStyle(.secondary)
-                }.accessibilityLabel("Agent question")
+                }
             }
             if let approval = model.approval {
                 VStack(alignment: .leading) {
@@ -90,7 +90,7 @@ struct AgentChatPanel: View {
                         Button("Allow This Request") { model.allow() }
                         Button("Deny") { model.deny() }
                     }
-                }.accessibilityLabel("Approval for the exact pending request")
+                }
             }
             if let input = model.nativeInput {
                 VStack(alignment: .leading) {

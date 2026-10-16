@@ -59,6 +59,9 @@ public struct NoJobOutcomes: JobOutcomeSource {
 ///   failed or cancelled → `failed`, anything else (unknown_effect, still live, or no
 ///   record) → `unknown`, flagged `requiresInspection`: someone must look before
 ///   anything is redone;
+/// - an already `committed` export stays committed: its external write does not
+///   depend on saving the map. This records historical completion, not a claim
+///   that its output still exists, and never resolves a prepared/unknown effect;
 /// - a `committed` effect that changed the document (it has a `revisionAfter`)
 ///   stays `committed`, flagged `inDocument`, only when the store can prove it is in
 ///   the document that was reopened; otherwise it becomes `unknown`, flagged
@@ -146,6 +149,16 @@ public enum EffectReconciler {
                     }
                     try update(effect, now: now, store: store, db: db, detail: detail)
                 case .committed:
+                    // Export success carries the observed document revision,
+                    // but writes an external file rather than that document.
+                    // Only an already recorded completion bypasses save lineage;
+                    // unfinished/unknown exports retain their existing guards.
+                    switch effect.capabilityID {
+                    case "export.raster.run", "export.svg.run",
+                         "export.raster_remote.run", "export.svg_remote.run":
+                        continue
+                    default: break
+                    }
                     guard let after = effect.revisionAfter else { continue }
                     let proven = effect.sessionID.flatMap { lineage.proven[$0] }.flatMap { after <= $0 ? $0 : nil }
                     // Every reopen derives the proof again: a flag an earlier reopen
