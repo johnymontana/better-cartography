@@ -97,7 +97,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Object {
-            doc: "FixtureReceipt: package (the path written), project_sha256 (the hash a recipe records), revision (after the last step) and steps (how many ran).",
+            doc: "FixtureReceipt: fixture_id, actual document_id and imports (step_index, explicit name, actual layer_id), package (the path written), project_sha256 (the hash a recipe records), revision (after the last step) and steps (how many ran). Layer references use captured import IDs, never display-name matching.",
         },
         availability: Availability::Implemented,
         effect: Effect::FileOverwrite,

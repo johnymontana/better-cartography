@@ -48,7 +48,7 @@
 //!   generated package ([`resolve_task`]), no layer, or a feature id that no
 //!   row of the layer has;
 //! - `ambiguous_reference`: a reference names several import steps or
-//!   layers; in a recipe ([`validate_fixture_recipe`]), two import steps
+//!   import bindings; in a recipe ([`validate_fixture_recipe`]), two import steps
 //!   share a name.
 //!
 //! # Layer references (#545)
@@ -60,9 +60,10 @@
 //! arguments, an approval's `arguments_subset`, an assertion's expected
 //! value). A feature or label id paired with a reference is the imported
 //! table's `rowid`: 0-based, in the input file's row order. The runner
-//! (#331) calls [`generate_fixture`], then [`resolve_task`] on the package
-//! it wrote, and runs the resolved task; it never parses a reference
-//! itself.
+//! (#331) calls [`generate_fixture`], then [`resolve_task`] with its actual
+//! import receipt and package. References follow the imported layer's ID,
+//! even after a rename; an invoke-created layer or a matching display name
+//! cannot replace it. The runner never parses a reference itself.
 
 use std::path::{Path, PathBuf};
 
@@ -118,6 +119,12 @@ pub struct EvalProblem {
 /// What [`generate_fixture`] wrote.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FixtureReceipt {
+    /// The recipe that generated this package.
+    pub fixture_id: String,
+    /// The actual generated document, binding import IDs to one generation.
+    pub document_id: String,
+    /// The actual layer each import step created, before later invoke steps.
+    pub imports: Vec<FixtureImport>,
     /// The package directory.
     pub package: String,
     /// [`fixture_project_sha256`] of it.
@@ -126,6 +133,16 @@ pub struct FixtureReceipt {
     pub revision: u64,
     /// How many steps ran.
     pub steps: u32,
+}
+
+/// Import provenance captured from the actual shared import result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FixtureImport {
+    /// Zero-based index in the fixture recipe's steps.
+    pub step_index: u32,
+    /// The import step's explicit name; unnamed imports cannot be referenced.
+    pub name: Option<String>,
+    pub layer_id: String,
 }
 
 const LIST_IMPLEMENTED: &str = "carto capability list --state implemented";
@@ -1152,14 +1169,14 @@ pub fn validate_task_references(task: &EvalTask, recipe: &FixtureRecipe) -> Vali
     report
 }
 
-/// `task` with every layer reference replaced by the id of the layer it
-/// names in `package`, the package [`generate_fixture`] wrote from
+/// `task` with every layer reference replaced by the actual import result
+/// captured in `receipt` when [`generate_fixture`] wrote `package` from
 /// `recipe`, and every feature or label id paired with a reference checked
 /// to be a `rowid` of that layer's table. The problems are
 /// [`validate_task`]'s `layer_ref` ones, [`validate_task_references`]', and
-/// against the package `unresolved_reference` (no layer of the name, as an
-/// `invoke` step may have renamed or removed it, or no row of the rowid)
-/// and `ambiguous_reference` (several layers of the name), each at the
+/// against the package `unresolved_reference` (wrong generation, missing
+/// import binding, removed imported layer or absent rowid) and
+/// `ambiguous_reference` (several import bindings), each at the
 /// task's pointer. Pure: the package is opened as a document is (a working
 /// copy of its database, ADR 0003), nothing is committed or saved and no
 /// change event is emitted. A task without references is returned as it
@@ -1168,6 +1185,7 @@ pub fn resolve_task(
     task: &EvalTask,
     recipe: &FixtureRecipe,
     package: &Path,
+    receipt: &FixtureReceipt,
 ) -> Result<EvalTask, ValidationReport> {
     let mut report = reference_form_problems(task);
     report
@@ -1194,22 +1212,38 @@ pub fn resolve_task(
         );
         report
     })?;
+    if receipt.fixture_id != recipe.id || receipt.document_id != session.document_id().to_string() {
+        for r in &references {
+            report.push(
+                &r.path,
+                "unresolved_reference",
+                "the import receipt belongs to another fixture or document generation",
+            );
+        }
+        return Err(report);
+    }
     let layers = session.list_layers();
     let mut ids: Vec<(String, String)> = Vec::new();
     for r in &references {
-        let matching: Vec<&str> = layers
+        let matching: Vec<&FixtureImport> = receipt
+            .imports
             .iter()
-            .filter(|l| l.name == r.name)
-            .map(|l| l.id.as_str())
+            .filter(|import| {
+                import.name.as_deref() == Some(r.name.as_str())
+                    && matches!(recipe.steps.get(import.step_index as usize),
+                        Some(RecipeStep::Import { name: Some(name), .. }) if name == &r.name)
+            })
             .collect();
         match matching.as_slice() {
-            [id] => ids.push((r.name.clone(), id.to_string())),
-            [] => report.push(
+            [import] if layers.iter().any(|layer| layer.id == import.layer_id) => {
+                ids.push((r.name.clone(), import.layer_id.clone()));
+            }
+            [] | [_] => report.push(
                 &r.path,
                 "unresolved_reference",
                 format!(
-                    "the package of fixture {} has no layer named {:?} (a later step may \
-                     have renamed or removed the layer its import step made)",
+                    "fixture {} has no surviving layer from its named import {:?}; \
+                     a matching display name cannot replace that import's actual layer",
                     recipe.id, r.name
                 ),
             ),
@@ -1217,7 +1251,7 @@ pub fn resolve_task(
                 &r.path,
                 "ambiguous_reference",
                 format!(
-                    "the package of fixture {} has {} layers named {:?}",
+                    "the receipt of fixture {} has {} import bindings named {:?}",
                     recipe.id,
                     several.len(),
                     r.name
@@ -1350,6 +1384,7 @@ pub fn generate_fixture(
     if let Some(crs) = crs {
         session.set_crs(crs).map_err(|e| step_error(0, e))?;
     }
+    let mut imports = Vec::new();
     for (i, step) in recipe.steps.iter().enumerate().skip(1) {
         match step {
             RecipeStep::New { .. } => {
@@ -1358,9 +1393,14 @@ pub fn generate_fixture(
                 )));
             }
             RecipeStep::Import { path, name } => {
-                session
+                let layer = session
                     .import_file(&root.join(path), name.as_deref())
                     .map_err(|e| step_error(i, e))?;
+                imports.push(FixtureImport {
+                    step_index: u32::try_from(i).unwrap_or(u32::MAX),
+                    name: name.clone(),
+                    layer_id: layer.id,
+                });
             }
             RecipeStep::Invoke {
                 operation_id,
@@ -1423,11 +1463,15 @@ pub fn generate_fixture(
         std::fs::rename(&candidate, &absolute).map_err(write)?;
     }
     let revision = session.revision();
+    let document_id = session.document_id().to_string();
     drop(session);
     // Removes the old package; `out` is already the new one, so a failure
     // to clean up is no failure of the generation.
     drop(staging);
     Ok(FixtureReceipt {
+        fixture_id: recipe.id.clone(),
+        document_id,
+        imports,
         package: out.display().to_string(),
         project_sha256: fixture_project_sha256(out)?,
         revision,
@@ -2552,14 +2596,14 @@ mod tests {
         let r = square_recipe(dir.path());
         let out = tempfile::tempdir().unwrap();
         let package = out.path().join("square.bcarto");
-        generate_fixture(&r, dir.path(), &package).unwrap();
+        let receipt = generate_fixture(&r, dir.path(), &package).unwrap();
         let project = std::fs::read(package.join("project.json")).unwrap();
         let id = Session::open_package(&package).unwrap().list_layers()[0]
             .id
             .clone();
 
         let t = referencing_task(&sha, 0);
-        let resolved = resolve_task(&t, &r, &package).unwrap();
+        let resolved = resolve_task(&t, &r, &package, &receipt).unwrap();
         assert!(task_references(&resolved).is_empty());
         let doc = serde_json::to_value(&resolved).unwrap();
         for r in task_references(&t) {
@@ -2594,7 +2638,7 @@ mod tests {
         );
 
         // A rowid the layer has no row of.
-        let report = resolve_task(&referencing_task(&sha, 7), &r, &package).unwrap_err();
+        let report = resolve_task(&referencing_task(&sha, 7), &r, &package, &receipt).unwrap_err();
         assert_eq!(
             codes(&report),
             [(
@@ -2605,17 +2649,16 @@ mod tests {
         // Static problems come first, and the package is not read.
         let mut t = referencing_task(&sha, 0);
         t.title = SQUARE.into();
-        let report = resolve_task(&t, &r, Path::new("/nonexistent")).unwrap_err();
+        let report = resolve_task(&t, &r, Path::new("/nonexistent"), &receipt).unwrap_err();
         assert_eq!(codes(&report), [("/title", "layer_ref")]);
         // A task without references needs no package.
         let plain = task(&sha);
         assert_eq!(
-            resolve_task(&plain, &r, Path::new("/nonexistent")).unwrap(),
+            resolve_task(&plain, &r, Path::new("/nonexistent"), &receipt).unwrap(),
             plain
         );
 
-        // A package with two layers of the name (a later step imported the
-        // file again) is ambiguous at every reference.
+        // A later import with the same display name cannot change the binding.
         let mut session = Session::open_package(&package).unwrap();
         session
             .import_file(&dir.path().join("testdata/square.geojson"), Some("Square"))
@@ -2623,21 +2666,23 @@ mod tests {
         let twice = out.path().join("twice.bcarto");
         session.save_package(&twice).unwrap();
         let t = referencing_task(&sha, 0);
-        let report = resolve_task(&t, &r, &twice).unwrap_err();
-        assert_eq!(report.problems.len(), task_references(&t).len());
-        assert!(
-            report
-                .problems
-                .iter()
-                .all(|p| p.code == "ambiguous_reference"),
-            "{report:?}"
-        );
-        // A package where the layer has another name.
+        assert_eq!(resolve_task(&t, &r, &twice, &receipt).unwrap(), resolved);
+        // A layer created by the actual invoke path, with the old import name,
+        // cannot impersonate the imported ID after the original is renamed.
         let mut session = Session::open_package(&package).unwrap();
         session.rename_layer(&id, "Renamed").unwrap();
+        let grouped = session.invoke(InvokeRequest::new(
+            "layer.tree.group",
+            json!({"layer_ids":[id],"name":"Square"}),
+        ));
+        assert!(matches!(grouped, Outcome::Success { .. }), "{grouped:?}");
         let renamed = out.path().join("renamed.bcarto");
         session.save_package(&renamed).unwrap();
-        let report = resolve_task(&t, &r, &renamed).unwrap_err();
+        assert_eq!(resolve_task(&t, &r, &renamed, &receipt).unwrap(), resolved);
+        session.remove_layer(&id).unwrap();
+        let removed = out.path().join("removed.bcarto");
+        session.save_package(&removed).unwrap();
+        let report = resolve_task(&t, &r, &removed, &receipt).unwrap_err();
         assert_eq!(
             codes(&report)[0],
             (
@@ -2645,10 +2690,64 @@ mod tests {
                 "unresolved_reference"
             )
         );
+        // A fresh generation has the same normalized project hash, but its
+        // different actual document/import IDs cannot reuse an earlier receipt.
+        let fresh = out.path().join("fresh.bcarto");
+        let fresh_receipt = generate_fixture(&r, dir.path(), &fresh).unwrap();
+        assert_eq!(fresh_receipt.project_sha256, receipt.project_sha256);
+        assert_ne!(fresh_receipt.document_id, receipt.document_id);
+        let report = resolve_task(&t, &r, &fresh, &receipt).unwrap_err();
+        assert!(
+            report
+                .problems
+                .iter()
+                .all(|p| p.code == "unresolved_reference")
+        );
+        assert!(resolve_task(&t, &r, &fresh, &fresh_receipt).is_ok());
     }
 
-    /// The reference work changes neither the receipt nor the hash of the
-    /// committed `empty` recipe.
+    #[test]
+    fn imported_feature_rowids_keep_input_order_after_package_save_and_reopen() {
+        let (dir, _) = root();
+        let r = square_recipe(dir.path());
+        let names = ["Zulu first", "Alpha second", "Middle third"];
+        let features: Vec<Value> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                json!({"type":"Feature","properties":{"name":name},
+                "geometry":{"type":"Point","coordinates":[i,0]}})
+            })
+            .collect();
+        std::fs::write(
+            dir.path().join("testdata/square.geojson"),
+            json!({"type":"FeatureCollection","features":features}).to_string(),
+        )
+        .unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let package = out.path().join("ordered.bcarto");
+        let receipt = generate_fixture(&r, dir.path(), &package).unwrap();
+        assert_eq!(receipt.imports.len(), 1);
+        assert_eq!(receipt.imports[0].step_index, 1);
+        assert_eq!(receipt.imports[0].name.as_deref(), Some("Square"));
+        let session = Session::open_package(&package).unwrap();
+        let page = session
+            .query_table(&receipt.imports[0].layer_id, &TableQuery::default())
+            .unwrap();
+        assert_eq!(page.total, 3);
+        let name_column = page
+            .columns
+            .iter()
+            .position(|column| column.name == "name")
+            .unwrap();
+        for (rowid, (row, name)) in page.rows.iter().zip(names).enumerate() {
+            assert_eq!(row.feature_id, rowid as i64);
+            assert_eq!(row.cells[name_column], crate::CellValue::Text(name.into()));
+        }
+        assert_eq!(page.rows.len(), 3);
+    }
+
+    /// Provenance extends the receipt without changing the frozen package hash.
     #[test]
     fn empty_recipe_hash_and_receipt_are_pinned() {
         let (dir, _) = root();
@@ -2669,12 +2768,26 @@ mod tests {
         assert_eq!(receipt.project_sha256, empty.project_sha256);
         assert_eq!(receipt.steps, 1);
         let doc = serde_json::to_value(&receipt).unwrap();
-        let keys: Vec<&str> = doc
+        let mut keys: Vec<&str> = doc
             .as_object()
             .unwrap()
             .keys()
             .map(String::as_str)
             .collect();
-        assert_eq!(keys, ["package", "project_sha256", "revision", "steps"]);
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "document_id",
+                "fixture_id",
+                "imports",
+                "package",
+                "project_sha256",
+                "revision",
+                "steps"
+            ]
+        );
+        assert_eq!(receipt.fixture_id, "empty");
+        assert!(receipt.imports.is_empty());
     }
 }
