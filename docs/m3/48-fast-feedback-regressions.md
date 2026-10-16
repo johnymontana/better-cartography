@@ -167,3 +167,14 @@ These checks construct the fixture and resolve references; they do not execute
 the revision precondition or final preservation assertion. Revision 1 remains a
 source-derived expected baseline awaiting a conformance run. No scenario, model,
 read-attribution, final-state or task-success qualification is claimed.
+
+
+## Fresh-read preservation oracle correction
+
+FF01 now also declares baseline/final document revision1, matching the source-derived
+FF07 committed-edit guard. Name/opacity/count alone could miss an unrelated edit.
+The [new FF01 authoring receipt](48-ff01-authoring-check02.json) pins source
+`dfce4218e2402f7edb7c0d20b656a216b5fd323f` and the exact revised task hash. Validation and fixture/reference
+checking pass with no problems. These checks do not execute the revision assertions
+or prove model/scenario success. Earlier receipts remain unchanged and apply to
+their original task hashes; full conformance, v2 scoring and human freeze remain pending.
