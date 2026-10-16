@@ -37,6 +37,8 @@ mod vector_import;
 pub use vector_import::{PreparedVectorImport, VectorImportSnapshot};
 
 pub mod capabilities;
+mod constraint_edits;
+use constraint_edits::EditIntent;
 mod data_commands;
 mod database_files;
 pub use database_files::{default_table_name, import_into_database, query_database};
@@ -202,6 +204,8 @@ pub use projection::{CrsSuggestion, search_crs};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
+    #[error("{0}")]
+    Constraint(String),
     #[error(transparent)]
     Terrain(#[from] carto_terrain::TerrainReadError),
     #[error(transparent)]
@@ -1742,6 +1746,7 @@ impl Session {
                 || "Document incarnation closed before replacement publication".into(),
                 |proof| {
                     Outcome::Denied {
+                        diagnostic: None,
                         reason_code: "host.document_closed_or_replaced".into(),
                         scope: proof.operation_id().into(),
                     }
@@ -3818,7 +3823,7 @@ impl Session {
     /// raster style as the layer is. See [`set_style`](Self::set_style) and
     /// [`set_raster_style`](Self::set_raster_style).
     pub fn set_style_json(&mut self, id: &str, json: &str) -> Result<bool, SessionError> {
-        let command = self.prepare_style_json(id, json)?;
+        let command = self.prepare_style_json(id, json, EditIntent::Manual)?;
         self.execute_command(command)
     }
 
@@ -3830,16 +3835,17 @@ impl Session {
         &self,
         id: &str,
         json: &str,
+        intent: EditIntent,
     ) -> Result<Option<Box<dyn Command>>, SessionError> {
         if self.raster_style_ref(id).is_ok() {
             let style: RasterStyle = serde_json::from_str(json).map_err(StyleError::from)?;
             let prepared = self.raster_source_snapshot(id)?.prepare_style(style)?;
-            return self.prepare_raster_style_command(id, prepared);
+            return self.prepare_raster_style_command(id, prepared, intent);
         }
         self.vector_style(id)?;
         self.check_unlocked(Self::parse_id(id)?)?;
         let document = serde_json::from_str(json).map_err(StyleError::from)?;
-        self.prepare_vector_style_document(id, &document)
+        self.prepare_vector_style_document_for(id, &document, intent)
     }
 
     /// The shared full vector-style surface: find/unlock the target, then
@@ -3851,11 +3857,20 @@ impl Session {
         id: &str,
         document: &serde_json::Value,
     ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        self.prepare_vector_style_document_for(id, document, EditIntent::Capability)
+    }
+
+    fn prepare_vector_style_document_for(
+        &self,
+        id: &str,
+        document: &serde_json::Value,
+        intent: EditIntent,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         self.vector_style(id)?;
         self.check_unlocked(Self::parse_id(id)?)?;
         let style =
             style_patch::validate_style_document(document).map_err(SessionError::Validation)?;
-        self.prepare_style(id, style)
+        self.prepare_style_for(id, style, intent)
     }
 
     fn raster_style_ref(&self, id: &str) -> Result<&RasterStyle, SessionError> {
@@ -3901,7 +3916,7 @@ impl Session {
     /// is validated ([`RasterStyle::validate`]) against the raster's band
     /// count when the raster can be read. Refused when the layer is locked.
     pub fn set_raster_style(&mut self, id: &str, style: RasterStyle) -> Result<bool, SessionError> {
-        let command = self.prepare_raster_style(id, style)?;
+        let command = self.prepare_raster_style_for(id, style, EditIntent::Manual)?;
         self.execute_command(command)
     }
 
@@ -3915,8 +3930,21 @@ impl Session {
         id: &str,
         style: RasterStyle,
     ) -> Result<Option<Box<dyn Command>>, SessionError> {
-        let prepared = self.raster_source_snapshot(id)?.prepare_style(style)?;
-        self.prepare_raster_style_command(id, prepared)
+        self.prepare_raster_style_for(id, style, EditIntent::Capability)
+    }
+
+    fn prepare_raster_style_for(
+        &self,
+        id: &str,
+        style: RasterStyle,
+        intent: EditIntent,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        let source = self.raster_source_snapshot(id)?;
+        if source.style != style {
+            self.check_style_constraints(id, intent)?;
+        }
+        let prepared = source.prepare_style(style)?;
+        self.prepare_raster_style_command(id, prepared, intent)
     }
 
     /// Commit without I/O. Do not overwrite a source change, Undo or an edit
@@ -3926,7 +3954,7 @@ impl Session {
         id: &str,
         prepared: PreparedRasterStyle,
     ) -> Result<bool, SessionError> {
-        let command = self.prepare_raster_style_command(id, prepared)?;
+        let command = self.prepare_raster_style_command(id, prepared, EditIntent::Manual)?;
         self.execute_command(command)
     }
 
@@ -3936,6 +3964,7 @@ impl Session {
         &self,
         id: &str,
         prepared: PreparedRasterStyle,
+        intent: EditIntent,
     ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let current = self.raster_source_snapshot(id)?;
         if current != prepared.source {
@@ -3948,6 +3977,7 @@ impl Session {
         if current.style == prepared.style {
             return Ok(None);
         }
+        self.check_style_constraints(id, intent)?;
         Ok(Some(Box::new(SetRasterStyle::new(
             layer_id,
             prepared.style,
@@ -3967,7 +3997,7 @@ impl Session {
     /// records nothing, when the style is unchanged. Refused when the layer
     /// is locked.
     pub fn set_style(&mut self, id: &str, style: VectorStyle) -> Result<bool, SessionError> {
-        let command = self.prepare_style(id, style)?;
+        let command = self.prepare_style_for(id, style, EditIntent::Manual)?;
         self.execute_command(command)
     }
 
@@ -3977,6 +4007,15 @@ impl Session {
         id: &str,
         style: VectorStyle,
     ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        self.prepare_style_for(id, style, EditIntent::Capability)
+    }
+
+    fn prepare_style_for(
+        &self,
+        id: &str,
+        style: VectorStyle,
+        intent: EditIntent,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         // A stale layer, then a locked one, then the style's own problems.
         let current = self.vector_style(id)?;
         self.check_unlocked(Self::parse_id(id)?)?;
@@ -3984,6 +4023,7 @@ impl Session {
         if *current == style {
             return Ok(None);
         }
+        self.check_style_constraints(id, intent)?;
         Ok(Some(Box::new(SetStyle::new(Self::parse_id(id)?, style))))
     }
 
@@ -4023,7 +4063,8 @@ impl Session {
         feature_id: i64,
         label_override: LabelOverride,
     ) -> Result<bool, SessionError> {
-        let command = self.prepare_label_override(id, feature_id, label_override)?;
+        let command =
+            self.prepare_label_override_for(id, feature_id, label_override, EditIntent::Manual)?;
         self.execute_command(command)
     }
 
@@ -4035,6 +4076,16 @@ impl Session {
         feature_id: i64,
         label_override: LabelOverride,
     ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        self.prepare_label_override_for(id, feature_id, label_override, EditIntent::Capability)
+    }
+
+    fn prepare_label_override_for(
+        &self,
+        id: &str,
+        feature_id: i64,
+        label_override: LabelOverride,
+        intent: EditIntent,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let finite = label_override
             .position
             .is_none_or(|p| p.iter().all(|v| v.is_finite()))
@@ -4045,7 +4096,7 @@ impl Session {
             ));
         }
         let next = (!label_override.is_empty()).then_some(label_override);
-        self.prepare_label_override_edit(id, feature_id, next)
+        self.prepare_label_override_edit(id, feature_id, next, intent)
     }
 
     /// Remove the label override of one feature of a vector layer, as one
@@ -4056,7 +4107,7 @@ impl Session {
         id: &str,
         feature_id: i64,
     ) -> Result<bool, SessionError> {
-        let command = self.prepare_clear_label_override(id, feature_id)?;
+        let command = self.prepare_clear_label_override_for(id, feature_id, EditIntent::Manual)?;
         self.execute_command(command)
     }
 
@@ -4067,7 +4118,16 @@ impl Session {
         id: &str,
         feature_id: i64,
     ) -> Result<Option<Box<dyn Command>>, SessionError> {
-        self.prepare_label_override_edit(id, feature_id, None)
+        self.prepare_clear_label_override_for(id, feature_id, EditIntent::Capability)
+    }
+
+    fn prepare_clear_label_override_for(
+        &self,
+        id: &str,
+        feature_id: i64,
+        intent: EditIntent,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        self.prepare_label_override_edit(id, feature_id, None, intent)
     }
 
     fn prepare_label_override_edit(
@@ -4075,6 +4135,7 @@ impl Session {
         id: &str,
         feature_id: i64,
         next: Option<LabelOverride>,
+        intent: EditIntent,
     ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let current = self.overrides_of(id)?.get(&feature_id).cloned();
         let layer = Self::parse_id(id)?;
@@ -4082,6 +4143,7 @@ impl Session {
         if current == next {
             return Ok(None);
         }
+        self.check_label_constraints(id, feature_id, current.as_ref(), next.as_ref(), intent)?;
         Ok(Some(Box::new(SetLabelOverride::new(
             layer, feature_id, next,
         ))))
@@ -4090,7 +4152,7 @@ impl Session {
     /// Remove every label override of a vector layer, as one undo step.
     /// Returns `false` when it had none. Refused when the layer is locked.
     pub fn clear_label_overrides(&mut self, id: &str) -> Result<bool, SessionError> {
-        let command = self.prepare_clear_label_overrides(id)?;
+        let command = self.prepare_clear_label_overrides_for(id, EditIntent::Manual)?;
         self.execute_command(command)
     }
 
@@ -4100,11 +4162,22 @@ impl Session {
         &self,
         id: &str,
     ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        self.prepare_clear_label_overrides_for(id, EditIntent::Capability)
+    }
+
+    fn prepare_clear_label_overrides_for(
+        &self,
+        id: &str,
+        intent: EditIntent,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let empty = self.overrides_of(id)?.is_empty();
         let layer = Self::parse_id(id)?;
         self.check_unlocked(layer)?;
         if empty {
             return Ok(None);
+        }
+        for (feature, before) in self.overrides_of(id)? {
+            self.check_label_constraints(id, *feature, Some(before), None, intent)?;
         }
         Ok(Some(Box::new(ClearLabelOverrides::new(layer))))
     }
@@ -4195,7 +4268,7 @@ impl Session {
     /// geometry still applies: the caller asked for it. The `places`
     /// preset's label is fitted to the layer's columns as on import.
     pub fn apply_style_preset(&mut self, id: &str, preset_id: &str) -> Result<bool, SessionError> {
-        let command = self.prepare_style_preset(id, preset_id)?;
+        let command = self.prepare_style_preset_for(id, preset_id, EditIntent::Manual)?;
         self.execute_command(command)
     }
 
@@ -4207,6 +4280,15 @@ impl Session {
         &self,
         id: &str,
         preset_id: &str,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        self.prepare_style_preset_for(id, preset_id, EditIntent::Capability)
+    }
+
+    fn prepare_style_preset_for(
+        &self,
+        id: &str,
+        preset_id: &str,
+        intent: EditIntent,
     ) -> Result<Option<Box<dyn Command>>, SessionError> {
         self.vector_style(id)?;
         self.check_unlocked(Self::parse_id(id)?)?;
@@ -4221,7 +4303,7 @@ impl Session {
         let columns = self.vector_columns(id)?.unwrap_or_default();
         let columns: Vec<&str> = columns.iter().map(String::as_str).collect();
         let style = library::fit_preset(preset, &columns);
-        self.prepare_style(id, style)
+        self.prepare_style_for(id, style, intent)
     }
 
     /// The column names of a vector layer's table, or `None` when the
@@ -4281,7 +4363,7 @@ impl Session {
         id: &str,
         simple: &SimpleStyle,
     ) -> Result<bool, SessionError> {
-        let command = self.prepare_simple_style(id, simple)?;
+        let command = self.prepare_simple_style_for(id, simple, EditIntent::Manual)?;
         self.execute_command(command)
     }
 
@@ -4291,9 +4373,18 @@ impl Session {
         id: &str,
         simple: &SimpleStyle,
     ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        self.prepare_simple_style_for(id, simple, EditIntent::Capability)
+    }
+
+    fn prepare_simple_style_for(
+        &self,
+        id: &str,
+        simple: &SimpleStyle,
+        intent: EditIntent,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
         let mut style = self.vector_style(id)?.clone();
         style.set_simple_style(simple);
-        self.prepare_style(id, style)
+        self.prepare_style_for(id, style, intent)
     }
 
     /// The style JSON of vector layer `id` with the JSON Patch-like `ops`

@@ -163,6 +163,8 @@ pub enum Outcome {
     Denied {
         reason_code: String,
         scope: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diagnostic: Option<String>,
     },
     NeedsInput {
         field: String,
@@ -324,6 +326,7 @@ fn prerequisite_code(p: Prerequisite) -> String {
 
 fn denied(row: &Capability, p: Prerequisite) -> Outcome {
     Outcome::Denied {
+        diagnostic: None,
         reason_code: prerequisite_code(p),
         scope: row.id.into(),
     }
@@ -384,6 +387,11 @@ pub(crate) fn outcome_of_error(row: &Capability, arguments: &Value, e: SessionEr
             "missing_target",
             format!("no layer has the id {id}"),
         ),
+        SessionError::Constraint(diagnostic) => Outcome::Denied {
+            reason_code: "policy.constraint".into(),
+            scope: row.id.into(),
+            diagnostic: Some(diagnostic.chars().take(768).collect()),
+        },
         SessionError::Locked(_) => denied(row, Prerequisite::Unlocked),
         SessionError::TerrainReadOnly => denied(row, Prerequisite::TerrainWritable),
         SessionError::NoDatabase => denied(row, Prerequisite::Database),
@@ -442,6 +450,7 @@ impl Session {
     ) -> InvokeTransport {
         if document_id != self.document_id().to_string() {
             return Outcome::Denied {
+                diagnostic: None,
                 reason_code: "host.document_closed_or_replaced".into(),
                 scope: request.operation_id,
             }
@@ -455,6 +464,7 @@ impl Session {
     pub fn invoke_for_document(&mut self, document_id: &str, request: InvokeRequest) -> Outcome {
         if document_id != self.document_id().to_string() {
             return Outcome::Denied {
+                diagnostic: None,
                 reason_code: "host.document_closed_or_replaced".into(),
                 scope: request.operation_id,
             };
@@ -700,6 +710,7 @@ mod tests {
             ),
             (
                 Outcome::Denied {
+                    diagnostic: None,
                     reason_code: "prerequisite.unlocked".into(),
                     scope: "layer.opacity.set".into(),
                 },
@@ -930,6 +941,7 @@ mod tests {
         assert_eq!(
             call(&mut s, "agent.fake_database.get", json!({})),
             Outcome::Denied {
+                diagnostic: None,
                 reason_code: "prerequisite.database".into(),
                 scope: "agent.fake_database.get".into()
             }
@@ -955,6 +967,7 @@ mod tests {
             assert_eq!(
                 outcome_of_error(row, &args, e),
                 Outcome::Denied {
+                    diagnostic: None,
                     reason_code: expected.into(),
                     scope: row.id.into()
                 }

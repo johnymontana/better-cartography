@@ -389,7 +389,7 @@ final class AgentChatModel {
         case .unchanged: "No change"
         case .validationError(let problems): problems.map { "\($0.path): \($0.message)" }.joined(separator: "; ")
         case .staleRevision(let expected, let actual): "Map changed (expected revision \(expected), current \(actual)); inspect before retrying"
-        case .denied(let reason, _): denialText(reason)
+        case .denied(let reason, _, let diagnostic): diagnostic ?? denialText(reason)
         case .needsInput(_, let question): question
         case .needsApproval(_, let effect, let scope): "Approval needed: \(effect) · \(scope)"
         case .unavailable(let state, let owner, _):

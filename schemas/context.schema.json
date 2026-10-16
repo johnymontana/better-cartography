@@ -568,6 +568,13 @@
         "kind": {
           "$ref": "#/$defs/ConstraintKind"
         },
+        "region_crs": {
+          "description": "Engine-captured map CRS for regional enforcement, never caller authority.\nLegacy/restored records may lack it and then refuse regional writes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "text": {
           "description": "The user's wording.",
           "type": "string"

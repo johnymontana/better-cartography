@@ -861,6 +861,61 @@ resolution to a target scoped to `(document_id, revision)` or one `needs_input`)
 `agent.constraint.remove` (user constraints, session state whose provenance has no
 agent value); `host.selection.get` is implemented too.
 
+### Automated label/style constraints (#602, engineering contract)
+
+Capability invocation (including ordinary CLI capability calls), change-set begin,
+commit and agent selective revert enforce live `preserve_manual_labels` and
+`restrict_region` constraints through shared preparers with explicit capability
+intent. Direct native manual setters and chronological Undo remain available;
+`ChangeOrigin` and an agent-control token never supply an exemption. Commit
+re-preparation checks constraints added without a project revision change.
+
+The stable refusal is `denied` with `reason_code: policy.constraint`, operation-ID
+`scope`, and an optional bounded `diagnostic` (768 Unicode scalars) naming the
+constraint/layer, fixed cause and explicit revise/rebind/revoke remedy. Diagnostic
+text is evidence, never authority. Ordinary approval/scoped grants cannot bypass
+it. #556's trusted-user authorization remains the only existing path to revise
+constraints; no one-use override is introduced. Absent diagnostics retain the old
+wire shape and decode compatibility. Existing edit Boolean results remain;
+change-set `/labels/<feature_id>`, `/labels`, `/style` records are the diff surface.
+
+Preservation protects existing overrides; exact no-ops and absent-to-new overrides
+remain allowed under preservation alone. Regional preservation protects possible
+feature-bounds intersection or an old/proposed explicit position inside its region;
+unknown membership stays protected. A restrict-region rule refuses layer-wide
+styles and requires whole transformed feature bounds plus old/proposed explicit
+positions inside every applicable region for feature-wide label edits. Bounds are
+conservative, inclusive and have no tolerance expansion; no representative anchor,
+partial style or automatic placement footprint is invented. Unknown/local-unavailable
+geometry or failed transforms refuse without source acquisition. A strict local
+data proof requires equality with the projection-domain-clipped original and finite
+full transformed bounds through the existing SQL transform. The existing WKB reader
+verifies every original/mapped XY coordinate, bounded to 65,536 points, 4 MiB WKB
+and 32 collection levels. Any invalid/empty/null/clipped/oversized proof refuses;
+visible-render extent semantics are not broadened. Bulk clear is atomic. `view.feature.query` is unchanged/unclipped and gains no read authority.
+
+The proof admits only stored columns of a verified noninternal, nontemporary
+`main` base table in the original project catalog. Parameterized system metadata
+precedes source-named SQL; verified catalog/schema/table identifiers are explicitly
+qualified. The catalog name/OID survives clone/read capture, so search paths,
+`USE`, attached databases, views and path replacement scans cannot select a new
+source. Additional noninternal catalogs and generated/default expressions on
+geometry or an explicit row ID conservatively make proof unavailable. Target-only
+column metadata avoids binding unrelated views. Shared transform/domain SQL gains
+explicit system function selection for this proof; project macros cannot supply
+spatial predicates or transforms. Native default SQL construction is unchanged.
+
+The engine captures optional `ConstraintRecord.region_crs` from the actual project
+on region creation or explicit region/scope rebind; model-supplied CRS cannot select
+authority. Wording/active/expiry updates do not rebind. Historical missing metadata
+and current CRS mismatches refuse relevant automated writes until an explicit
+authorized rebind/revoke; restored facts never silently acquire a CRS. A group scope
+covers descendants; stale-only scoped IDs never become document-wide, and exact
+restored IDs regain protection. `is_live` remains authoritative. #554 owns context
+persistence across same-document replacement; the #672 preview guard and #691
+activation gate stay intact. This is an engineering implementation/review contract,
+with source/runtime/native/model acceptance recorded separately in #602 evidence.
+
 ## Alternatives considered
 
 - A Swift-owned registry (one `@Generable` tool per operation, as the M0 spike) —

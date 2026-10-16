@@ -25,6 +25,7 @@ impl Session {
     ) -> NativeHostPreparation {
         if document_id != self.document_id().to_string() {
             let outcome = Outcome::Denied {
+                diagnostic: None,
                 reason_code: "host.document_closed_or_replaced".into(),
                 scope: request.operation_id.clone(),
             };
@@ -48,6 +49,7 @@ impl Session {
     ) -> Outcome {
         if context.document_id != self.document_id().to_string() {
             return Outcome::Denied {
+                diagnostic: None,
                 reason_code: "host.document_closed_or_replaced".into(),
                 scope: "host.selection.set".into(),
             };
@@ -170,6 +172,7 @@ impl Session {
             )
         {
             return Outcome::Denied {
+                diagnostic: None,
                 reason_code: "native.not_host_only".into(),
                 scope: row.id.into(),
             };

@@ -37,7 +37,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Label,
         kind: Kind::Action,
-        summary: "Set one feature's label override (position in the layer CRS, rotation, hidden, text), replacing any it had.",
+        summary: "Set one feature's label override (position in the layer CRS, rotation, hidden, text), replacing any it had. Automated edits honor live preserve_manual_labels and restrict_region constraints (policy.constraint); inspect agent.constraint.list to revise the request. Native manual edits remain available. Before/after values and affected feature IDs are the change-set step /labels/<feature_id> diff surface.",
         arguments: &[
             LAYER,
             arg(
@@ -67,6 +67,8 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: true,
         owner: "#327",
         tests: &[
+            "constraint_invoke_and_changesets_refuse_external_table_sources",
+            "constraint_label_rows_share_live_preservation_and_native_manual_undo_remains_available",
             "label_override_set_and_remove_match_session",
             "natural_earth_label_override",
             "label_overrides_are_undoable_edits",
@@ -84,7 +86,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Label,
         kind: Kind::Action,
-        summary: "Put one feature's label back to automatic placement.",
+        summary: "Put one feature's label back to automatic placement. Live manual-label/region constraints refuse automated changes with policy.constraint; native manual edits remain available. Change-set /labels/<feature_id> records preserve the before/after diff.",
         arguments: &[
             LAYER,
             arg(
@@ -106,6 +108,7 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: true,
         owner: "#327",
         tests: &[
+            "constraint_label_rows_share_live_preservation_and_native_manual_undo_remains_available",
             "label_override_set_and_remove_match_session",
             "natural_earth_label_override",
             "label_overrides_are_undoable_edits",
@@ -123,7 +126,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Label,
         kind: Kind::Action,
-        summary: "Put every label of a layer back to automatic placement.",
+        summary: "Put every label of a layer back to automatic placement, atomically. Live manual-label/region constraints refuse the whole automated change with policy.constraint if any existing override is protected. Change-set /labels records preserve affected feature IDs and before/after values.",
         arguments: &[LAYER],
         result: ValueType::Boolean,
         availability: Availability::Implemented,
@@ -137,6 +140,7 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: true,
         owner: "#327",
         tests: &[
+            "constraint_label_rows_share_live_preservation_and_native_manual_undo_remains_available",
             "label_layer_overrides_remove_matches_session",
             "style_and_label_step_rows_commit_and_revert",
             "label_overrides_are_undoable_edits",
@@ -216,7 +220,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::View,
         kind: Kind::Inspect,
-        summary: "The features under a point or inside a rectangle of the map, in the map CRS (the host context's view_extent space): {layer_id, feature_id} pairs, top-most layer first, then by feature id. Without layer_ids, every visible vector layer of the project database.",
+        summary: "The features under a point or inside a rectangle of the map, in the map CRS (the host context's view_extent space): {layer_id, feature_id} pairs, top-most layer first, then by feature id. Without layer_ids, every visible vector layer of the project database. Mutation constraints do not clip this inspection or grant additional read authority.",
         arguments: &[
             opt(
                 "layer_ids",

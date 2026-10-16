@@ -361,6 +361,10 @@ pub struct ConstraintRecord {
     #[serde(default)]
     pub id: String,
     pub kind: ConstraintKind,
+    /// Engine-captured map CRS for regional enforcement, never caller authority.
+    /// Legacy/restored records may lack it and then refuse regional writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region_crs: Option<String>,
     /// The user's wording.
     pub text: String,
     #[serde(default)]
@@ -1745,6 +1749,19 @@ impl Session {
                 });
             }
         }
+        if let Some(region) = record.region()
+            && (![region.min_x, region.min_y, region.max_x, region.max_y]
+                .iter()
+                .all(|v| v.is_finite())
+                || region.min_x > region.max_x
+                || region.min_y > region.max_y)
+        {
+            return Some(RecordProblem {
+                path: "/scope/region",
+                code: "range",
+                message: "a region needs finite ordered bounds".into(),
+            });
+        }
         let value_problem = |message: &str| {
             Some(RecordProblem {
                 path: "/value",
@@ -1790,6 +1807,7 @@ impl Session {
         if let Some(p) = self.constraint_problem(&record) {
             return Err(p.into());
         }
+        record.region_crs = record.region().map(|_| self.project.crs.to_auth_string());
         if record.id.is_empty() {
             record.id = uuid::Uuid::new_v4().to_string();
         } else if self.context.constraints.iter().any(|c| c.id == record.id) {
@@ -1831,9 +1849,19 @@ impl Session {
         }
         if let Some(value) = &patch.value {
             record.value = Some(value.clone());
+            if record.kind == ConstraintKind::RestrictRegion && patch.scope.is_none() {
+                record.scope.region = serde_json::from_value(value.clone()).ok();
+            }
         }
         if let Some(scope) = &patch.scope {
             record.scope = scope.clone();
+        }
+        // Only an explicit regional payload rebinds coordinates. Text, active
+        // and expiry changes never bless historical/mismatched coordinates.
+        if patch.scope.is_some()
+            || (record.kind == ConstraintKind::RestrictRegion && patch.value.is_some())
+        {
+            record.region_crs = record.region().map(|_| self.project.crs.to_auth_string());
         }
         if let Some(lifetime) = &patch.lifetime {
             record.lifetime = lifetime.clone();

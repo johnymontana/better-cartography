@@ -46,6 +46,7 @@ const DERIVED_BUDGET: u64 = 256 * 1024 * 1024;
 
 fn denied(row: &str, prerequisite: &str) -> Reply {
     Reply::Outcome(Outcome::Denied {
+        diagnostic: None,
         reason_code: format!("prerequisite.{prerequisite}"),
         scope: row.into(),
     })

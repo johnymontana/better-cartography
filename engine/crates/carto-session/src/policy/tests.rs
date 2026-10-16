@@ -45,6 +45,7 @@ fn staged(s: &mut Session, request: &InvokeRequest) -> String {
 
 fn denied(code: &str, scope: &str) -> Outcome {
     Outcome::Denied {
+        diagnostic: None,
         reason_code: code.into(),
         scope: scope.into(),
     }

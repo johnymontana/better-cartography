@@ -153,6 +153,7 @@ fn label_placed_and_anchor_need_a_drawn_frame() {
     assert_eq!(
         invoke(&mut s, "label.anchor.get", args.clone()),
         Outcome::Denied {
+            diagnostic: None,
             reason_code: "prerequisite.metal_device".into(),
             scope: "label.anchor.get".into()
         }
@@ -305,6 +306,7 @@ fn view_feature_query_finds_features_in_tree_order() {
     assert_eq!(
         denied,
         Outcome::Denied {
+            diagnostic: None,
             reason_code: "prerequisite.vector_layer".into(),
             scope: "view.feature.query".into()
         }

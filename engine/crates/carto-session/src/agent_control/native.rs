@@ -41,6 +41,7 @@ impl AgentNativeEffectProof {
             .take();
         let Some(job) = job else {
             return Outcome::Denied {
+                diagnostic: None,
                 reason_code: "host.native_save_completion_consumed".into(),
                 scope: self.state.operation_id.clone(),
             };
@@ -201,6 +202,7 @@ impl Session {
             if let Some(existing) = effects.get(&key) {
                 if existing.request != request {
                     return Err(Outcome::Denied {
+                        diagnostic: None,
                         reason_code: "host.native_effect_key_mismatch".into(),
                         scope: prepared.request.operation_id,
                     });
@@ -209,6 +211,7 @@ impl Session {
             } else {
                 if effects.len() >= 512 {
                     return Err(Outcome::Denied {
+                        diagnostic: None,
                         reason_code: "host.native_effect_capacity".into(),
                         scope: prepared.request.operation_id,
                     });
@@ -257,6 +260,7 @@ impl Session {
     ) -> NativeSaveEffectPreparation {
         let denied = |message: &str| {
             NativeSaveEffectPreparation::Existing(Outcome::Denied {
+                diagnostic: None,
                 reason_code: message.into(),
                 scope: request.operation_id.clone(),
             })
@@ -297,6 +301,7 @@ impl Session {
                 }
             } else {
                 NativeSaveEffectPreparation::Existing(Outcome::Denied {
+                    diagnostic: None,
                     reason_code: "host.native_checkpoint_binding_mismatch".into(),
                     scope: proof.state.operation_id.clone(),
                 })
@@ -339,6 +344,7 @@ impl Session {
                     != Some(&binding)
                 {
                     return NativeSaveEffectPreparation::Existing(Outcome::Denied {
+                        diagnostic: None,
                         reason_code: "host.native_checkpoint_binding_mismatch".into(),
                         scope: operation.into(),
                     });
@@ -405,6 +411,7 @@ impl Session {
                 return Ok(());
             }
             return Err(Outcome::Denied {
+                diagnostic: None,
                 reason_code: "host.native_checkpoint_binding_mismatch".into(),
                 scope: proof.state.operation_id.clone(),
             });
@@ -439,6 +446,7 @@ impl Session {
                     != Some(&binding)
                 {
                     return Err(Outcome::Denied {
+                        diagnostic: None,
                         reason_code: "host.native_checkpoint_binding_mismatch".into(),
                         scope: proof.state.operation_id.clone(),
                     });
@@ -640,6 +648,7 @@ impl Session {
                     .filter(|path| self.package_dir() == Some(std::path::Path::new(path)))
                 else {
                     return Outcome::Denied {
+                        diagnostic: None,
                         reason_code: "host.saved_package_mismatch".into(),
                         scope: scope.into(),
                     };
@@ -649,6 +658,7 @@ impl Session {
             }
             _ => {
                 return Outcome::Denied {
+                    diagnostic: None,
                     reason_code: "host.native_document_effect_scope".into(),
                     scope: scope.into(),
                 };
@@ -668,6 +678,7 @@ impl Session {
             .is_err()
         {
             return Outcome::Denied {
+                diagnostic: None,
                 reason_code: "host.native_effect_already_applied".into(),
                 scope: scope.into(),
             };
@@ -749,6 +760,7 @@ impl Session {
             || context.revision != proof.version.revision
         {
             return Outcome::Denied {
+                diagnostic: None,
                 reason_code: "host.native_context_binding_mismatch".into(),
                 scope: "host.selection.set".into(),
             };
@@ -779,6 +791,7 @@ impl Session {
         {
             drop(publication);
             return Outcome::Denied {
+                diagnostic: None,
                 reason_code: "host.native_effect_already_applied".into(),
                 scope: "host.selection.set".into(),
             };

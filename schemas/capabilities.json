@@ -368,7 +368,7 @@
       "version": 1,
       "domain": "agent",
       "kind": "action",
-      "summary": "Record a constraint the user stated or confirmed (provenance user_explicit or user_confirmed; there is no agent source): an empty id is assigned. Session state, restored by the runtime on reopen; not undoable.",
+      "summary": "Record a constraint the user stated or confirmed (provenance user_explicit or user_confirmed; there is no agent source): an empty id is assigned. Session state, restored by the runtime on reopen; not undoable. The engine captures actual region_crs metadata, ignoring a caller-selected CRS.",
       "arguments": [
         {
           "name": "record",
@@ -502,7 +502,7 @@
       "version": 1,
       "domain": "agent",
       "kind": "action",
-      "summary": "Revise a constraint at the user's request: its text, value, scope, lifetime or whether it is active.",
+      "summary": "Revise a constraint at the user's request: its text, value, scope, lifetime or whether it is active. Only explicit region/scope changes rebind the region to the actual current map CRS; wording/expiry/active changes cannot bless historical coordinates.",
       "arguments": [
         {
           "name": "id",
@@ -5186,7 +5186,7 @@
       "version": 1,
       "domain": "label",
       "kind": "action",
-      "summary": "Put every label of a layer back to automatic placement.",
+      "summary": "Put every label of a layer back to automatic placement, atomically. Live manual-label/region constraints refuse the whole automated change with policy.constraint if any existing override is protected. Change-set /labels records preserve affected feature IDs and before/after values.",
       "arguments": [
         {
           "name": "layer_id",
@@ -5212,6 +5212,7 @@
       "undoable": true,
       "owner": "#327",
       "tests": [
+        "constraint_label_rows_share_live_preservation_and_native_manual_undo_remains_available",
         "label_layer_overrides_remove_matches_session",
         "style_and_label_step_rows_commit_and_revert",
         "label_overrides_are_undoable_edits",
@@ -5288,7 +5289,7 @@
       "version": 1,
       "domain": "label",
       "kind": "action",
-      "summary": "Put one feature's label back to automatic placement.",
+      "summary": "Put one feature's label back to automatic placement. Live manual-label/region constraints refuse automated changes with policy.constraint; native manual edits remain available. Change-set /labels/<feature_id> records preserve the before/after diff.",
       "arguments": [
         {
           "name": "layer_id",
@@ -5321,6 +5322,7 @@
       "undoable": true,
       "owner": "#327",
       "tests": [
+        "constraint_label_rows_share_live_preservation_and_native_manual_undo_remains_available",
         "label_override_set_and_remove_match_session",
         "natural_earth_label_override",
         "label_overrides_are_undoable_edits",
@@ -5346,7 +5348,7 @@
       "version": 1,
       "domain": "label",
       "kind": "action",
-      "summary": "Set one feature's label override (position in the layer CRS, rotation, hidden, text), replacing any it had.",
+      "summary": "Set one feature's label override (position in the layer CRS, rotation, hidden, text), replacing any it had. Automated edits honor live preserve_manual_labels and restrict_region constraints (policy.constraint); inspect agent.constraint.list to revise the request. Native manual edits remain available. Before/after values and affected feature IDs are the change-set step /labels/<feature_id> diff surface.",
       "arguments": [
         {
           "name": "layer_id",
@@ -5387,6 +5389,8 @@
       "undoable": true,
       "owner": "#327",
       "tests": [
+        "constraint_invoke_and_changesets_refuse_external_table_sources",
+        "constraint_label_rows_share_live_preservation_and_native_manual_undo_remains_available",
         "label_override_set_and_remove_match_session",
         "natural_earth_label_override",
         "label_overrides_are_undoable_edits",
@@ -5845,7 +5849,7 @@
       "version": 1,
       "domain": "layer",
       "kind": "action",
-      "summary": "Replace a vector layer's whole style with validated JSON or typed rules: rules, filters, symbol layers (each tagged with its \"type\"), labels, SQL properties. A raster layer's style is style.raster.set's.",
+      "summary": "Replace a vector layer's whole style with validated JSON or typed rules: rules, filters, symbol layers (each tagged with its \"type\"), labels, SQL properties. A raster layer's style is style.raster.set's. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff.",
       "arguments": [
         {
           "name": "layer_id",
@@ -5879,6 +5883,7 @@
       "undoable": true,
       "owner": "#327",
       "tests": [
+        "constraint_style_is_layer_wide_and_preservation_keeps_override_storage_separate",
         "layer_style_set_refuses_untagged_symbol_layers_at_their_pointer",
         "style_edits_refuse_stale_and_locked_layers",
         "style_json_round_trip_and_undo",
@@ -5911,7 +5916,7 @@
       "version": 1,
       "domain": "layer",
       "kind": "action",
-      "summary": "Edit part of a vector layer's style: replace, add or remove values at JSON pointers into layer.style.get's document, in order; the result is validated as layer.style.set validates a style, and every value the patch does not touch is kept.",
+      "summary": "Edit part of a vector layer's style: replace, add or remove values at JSON pointers into layer.style.get's document, in order; the result is validated as layer.style.set validates a style, and every value the patch does not touch is kept. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff.",
       "arguments": [
         {
           "name": "layer_id",
@@ -5948,6 +5953,7 @@
       "undoable": true,
       "owner": "#327",
       "tests": [
+        "constraint_style_is_layer_wide_and_preservation_keeps_override_storage_separate",
         "layer_style_set_patch_changes_only_what_it_names",
         "layer_style_set_patch_refuses_before_mutation",
         "style_edits_refuse_stale_and_locked_layers",
@@ -7259,7 +7265,7 @@
       "version": 1,
       "domain": "style",
       "kind": "action",
-      "summary": "Give a vector layer a preset's style.",
+      "summary": "Give a vector layer a preset's style. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff.",
       "arguments": [
         {
           "name": "layer_id",
@@ -7292,6 +7298,7 @@
       "undoable": true,
       "owner": "#327",
       "tests": [
+        "constraint_style_is_layer_wide_and_preservation_keeps_override_storage_separate",
         "style_preset_apply_matches_session_and_refuses_unknown_presets",
         "style_and_label_step_rows_commit_and_revert",
         "apply_style_preset_is_one_undo_step",
@@ -7447,7 +7454,7 @@
       "version": 1,
       "domain": "style",
       "kind": "action",
-      "summary": "Replace a raster layer's style, validated against its bands; source metadata is read before the commit.",
+      "summary": "Replace a raster layer's style, validated against its bands; source metadata is read before the commit. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff.",
       "arguments": [
         {
           "name": "layer_id",
@@ -7481,6 +7488,7 @@
       "undoable": true,
       "owner": "#327",
       "tests": [
+        "constraint_raster_region_refuses_before_remote_metadata_acquisition",
         "style_raster_get_and_set_match_session",
         "style_and_label_step_rows_commit_and_revert",
         "raster_styles_change_as_one_undo_step",
@@ -7560,7 +7568,7 @@
       "version": 1,
       "domain": "style",
       "kind": "action",
-      "summary": "Set the fill colour, stroke colour and stroke width of a vector layer's first rule.",
+      "summary": "Set the fill colour, stroke colour and stroke width of a vector layer's first rule. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff.",
       "arguments": [
         {
           "name": "layer_id",
@@ -7607,6 +7615,7 @@
       "undoable": true,
       "owner": "#327",
       "tests": [
+        "constraint_style_is_layer_wide_and_preservation_keeps_override_storage_separate",
         "style_simple_set_matches_session_and_undoes",
         "style_edits_refuse_stale_and_locked_layers",
         "style_and_label_step_rows_commit_and_revert",
@@ -12132,7 +12141,7 @@
       "version": 1,
       "domain": "view",
       "kind": "inspect",
-      "summary": "The features under a point or inside a rectangle of the map, in the map CRS (the host context's view_extent space): {layer_id, feature_id} pairs, top-most layer first, then by feature id. Without layer_ids, every visible vector layer of the project database.",
+      "summary": "The features under a point or inside a rectangle of the map, in the map CRS (the host context's view_extent space): {layer_id, feature_id} pairs, top-most layer first, then by feature id. Without layer_ids, every visible vector layer of the project database. Mutation constraints do not clip this inspection or grant additional read authority.",
       "arguments": [
         {
           "name": "layer_ids",
