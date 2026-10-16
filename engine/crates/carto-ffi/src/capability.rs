@@ -494,14 +494,15 @@ mod tests {
         assert_eq!(engine.list_layers()[0].opacity, 1.0);
         assert_eq!(events.0.lock().unwrap().len(), 4);
 
-        // Conversation exports remain outside this engine adapter.
-        let pending = outcome(
+        // Private conversation reads require their actual bound Swift runtime.
+        let history = outcome(
             &engine
-                .invoke("agent.history.export".into(), "{}".into(), None, None)
+                .invoke("agent.history.list".into(), "{}".into(), None, None)
                 .unwrap(),
         );
-        assert_eq!(pending["outcome"], "unavailable");
-        assert_eq!(pending["state"], "pending-adapter");
+        assert_eq!(history["outcome"], "needs_input");
+        assert_eq!(history["field"], "history_host_runtime");
+        assert_eq!(events.0.lock().unwrap().len(), 4);
 
         // Discovery.
         let manifest = outcome(&engine.capabilities_json());
