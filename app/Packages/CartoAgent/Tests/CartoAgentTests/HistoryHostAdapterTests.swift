@@ -32,7 +32,9 @@ struct HistoryHostAdapterTests {
         }
         #expect(catalog["entries"]?.arrayValue?.first?["state"]?["state"] == .string("missing"))
         #expect(history["document_id"] == .string(engine.documentId()) && history["total"] == .integer(1))
-        #expect(history["conversations"]?.arrayValue?.first?["id"] == .string(conversation.key))
+        let listedID = try #require(history["conversations"]?.arrayValue?.first?["id"]?.stringValue,
+                                    Comment(rawValue: history.jsonText))
+        #expect(UUID(uuidString: listedID) == conversation)
         #expect(engine.jobList().isEmpty && engine.revision() == 0 && !engine.canUndo())
         run.stopCommitAdmission()
         #expect(try call("model.catalog.list", key: "stopped-model").tag != "success")

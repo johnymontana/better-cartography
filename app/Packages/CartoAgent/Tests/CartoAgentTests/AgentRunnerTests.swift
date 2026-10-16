@@ -471,12 +471,15 @@ struct AgentRunnerTests {
         let layer = UUID().uuidString.lowercased()
         let approval = String(repeating: "a", count: 64)
         let args = "{\"layer_id\":\"\(layer)\",\"locked\":true}"
+        // This is an approval/key protocol fixture, not a map-mutation fixture.
+        // Keep its scripted receipt at the real Engine revision so the production
+        // stored-fact revalidation still checks the authoritative state.
         let fixture = try await Self.harness([
             FakeTurn(steps: [.toolCall(name: "layer_lock_set", argumentsJSON: args)]),
             FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
-            FakeTurn(steps: [.text("The approved change completed.")]),
+            FakeTurn(steps: [.text("The approved request was correlated.")]),
         ], outcomes: ["layer.lock.set": [.needsApproval(approvalID: approval, effect: "reversible_edit", scope: layer),
-                                         .success(revision: 1, result: .null, summary: "locked")]])
+                                         .success(revision: 0, result: .null, summary: "Scripted approval correlation")]])
         let stream = fixture.runner.subscribe()
         let id = try await fixture.runner.start(goal: "List layers and set the layer locked", profile: Self.profile)
         for await event in stream { if case .approval = event.value { break } }
@@ -487,6 +490,7 @@ struct AgentRunnerTests {
         try await fixture.runner.approve(approvalID: approval)
         let (summary, _) = try await Self.ended(resumed)
         #expect(summary.stage == .completed, Comment(rawValue: summary.message))
+        #expect(fixture.host.engine.revision() == 0 && !fixture.host.engine.canUndo())
         let calls = fixture.host.calls.filter { $0.operationID == "layer.lock.set" }
         #expect(calls.count == 2)
         #expect(calls.map(\.key) == [OperationKey(runID: id, index: 1).description, OperationKey(runID: id, index: 1).description])
@@ -495,6 +499,30 @@ struct AgentRunnerTests {
         #expect(fixture.host.granted == [approval])
         #expect(fixture.store.pendingApprovals().isEmpty)
         #expect(fixture.store.approvals(runID: id).first?.state == .granted)
+    }
+
+    @Test func approvalReplayCannotReplaceAuthoritativeRevisionWithAScriptedReceipt() async throws {
+        let layer = UUID().uuidString.lowercased()
+        let approval = String(repeating: "b", count: 64)
+        let args = "{\"layer_id\":\"\(layer)\",\"locked\":true}"
+        let fixture = try await Self.harness([
+            FakeTurn(steps: [.toolCall(name: "layer_lock_set", argumentsJSON: args)]),
+            FakeTurn(steps: [.text("Must not continue past the real stale revision.")]),
+        ], outcomes: ["layer.lock.set": [.needsApproval(approvalID: approval, effect: "reversible_edit", scope: layer),
+                                         .success(revision: 1, result: .null, summary: "Deliberately inconsistent protocol receipt")]])
+        let waiting = fixture.runner.subscribe()
+        _ = try await fixture.runner.start(goal: "List layers and set the layer locked", profile: Self.profile)
+        for await event in waiting { if case .approval = event.value { break } }
+        let resumed = fixture.runner.subscribe()
+        try await fixture.runner.approve(approvalID: approval)
+        let (summary, _) = try await Self.ended(resumed)
+        #expect(summary.stage == .failed, Comment(rawValue: summary.message))
+        #expect(summary.message.contains("stored constraint revalidation") && summary.message.contains("stale_revision"))
+        #expect(fixture.host.engine.revision() == 0 && !fixture.host.engine.canUndo())
+        #expect(fixture.provider.model.turnsPlayed == 1)
+        #expect(summary.toolCompletions.count == 1)
+        #expect(summary.toolCompletions.first?.outcome.revision == 1)
+        #expect(fixture.store.pendingApprovals().isEmpty)
     }
 
     @Test func validationRepairIsBoundedAndEveryRejectedAnswerRemainsVisible() async throws {
