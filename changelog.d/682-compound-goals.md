@@ -14,3 +14,8 @@ while keeping explicitly missing tools reachable. Real-model read success remain
 unqualified after three retained failures. Accept an actual fresh terminal SDK
 answer after reading without requiring a finish call; keep plain text distinct
 from explicit completion/engine evidence. This correction awaits execution.
+
+Fresh reads now pass on the recorded Qwen profile, while continuation and rename
+failures remain open. Clarify current-request reads, trim redundant phase output,
+and retain raw terminal SDK usage/timing as private non-tool metadata; these next
+changes await execution with unchanged budgets and effect safeguards.

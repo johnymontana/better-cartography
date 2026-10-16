@@ -325,7 +325,7 @@ public struct SwitchPhaseTool: Tool, Sendable {
                 !active.names.contains(CapabilityManifest.toolName(for: $0))
             }
             if !missing {
-                return "This phase is already active; no transition was made. Use the current tools, or answer directly after reading. To reach a missing tool, inspect its exact name. Current tools: " + active.names.sorted().joined(separator: ", ")
+                return "Already active; no transition was made. Current tools: " + active.names.sorted().joined(separator: ", ")
             }
         }
         // Ranked once: the answer and the next turn's tools come from the same request

@@ -1,6 +1,19 @@
 # #682 compound goals: execution evidence and retained qualification
 
 This branch remains an unqualified implementation draft and #682 stays open.
+[Checkpoint12](682-actual-read-checkpoint12.md) now passes3/3 fresh headless reads
+on the recorded default Qwen profile. A continued request still fails0/1 by
+reusing history without a current read; direct rename fails0/1 before any edit at
+3593 input tokens against3584 allowed. Earlier checkpoint09–11 failures remain
+0/3, unrescored. [Native12](682-native12.md) separately passes2/2 actual native
+reads and1/1 Stop scenario, including save/close/reopen without replay. It does
+not qualify full native scope, physical Stop timing or16GiB hardware.
+
+The next unexecuted source candidate clarifies that current-map questions require
+a read for this user request, shortens redundant phase output and privately
+retains actual terminal SDK usage/timing as non-tool metadata. Budgets, routing,
+permissions, effect plans and verification are unchanged.
+
 [Checkpoint11](682-actual-read-checkpoint11.md) failed its actual ordinary read,
 making the retained checkpoint09–11 total **0/3 tasks achieved**. A real successful
 layer read was followed by an actual terminal SDK response naming both layers,
@@ -9,10 +22,10 @@ but no finish tool call. Required completion recovery then exceeded context:
 The previous candidate passed99 focused tests in14 suites after two failed
 fixture expectations were corrected; both receipts remain preserved.
 
-The next source-only correction accepts a new terminal typed SDK response after
-that actual read without requiring finish. It does not parse JSON-looking prose
-as authority, reuse pre-read text, or synthesize completion/goalEvidence. It is
-uncompiled and unexecuted; no later actual success is claimed.
+That source correction accepts a new terminal typed SDK response after that
+actual read without requiring finish. It does not parse JSON-looking prose as
+authority, reuse pre-read text, or synthesize completion/goalEvidence. Its later
+fresh-read success is bounded by checkpoint12's retained continuation/edit failures.
 
 [Checkpoint10](682-actual-read-checkpoint10.md) retains two actual installed-Qwen
 ordinary-read failures across checkpoints09/10: **0/2 tasks achieved**. The latest

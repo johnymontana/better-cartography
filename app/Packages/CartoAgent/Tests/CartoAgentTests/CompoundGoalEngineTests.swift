@@ -47,6 +47,11 @@ struct CompoundGoalEngineTests {
         #expect(summary.finalRevision == baseline && engine.revision() == baseline && !summary.hasInFlightEffect)
         #expect(store.effects(runID: run).isEmpty)
         #expect(store.events(conversationID: conversation).filter { $0.kind == .agentResponse }.map(\.text) == [answer])
+        let metrics = store.events(conversationID: conversation).filter { event in
+            guard let json = event.payload?.json else { return false }
+            return (try? JSONValue.parse(json)["generation_metrics"]) != nil
+        }
+        #expect(metrics.count == 1 && metrics.allSatisfy { $0.capabilityID == nil && $0.operationKey == nil && $0.kind == .toolResult })
     }
 
     @Test(arguments: [0, 1, 2])

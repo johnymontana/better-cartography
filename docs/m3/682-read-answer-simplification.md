@@ -5,7 +5,9 @@ checkpoint11 focused retry passes99 tests in14 suites, but the actual Qwen read
 still fails: **0/3 tasks achieved** across checkpoints09–11. A real terminal SDK
 response answered after the read, then requiring a finish call spent the remaining
 context. [Checkpoint11](682-actual-read-checkpoint11.md) preserves that failure.
-The natural-response correction is source-only, uncompiled and unexecuted.
+The natural-response correction later passes the fresh-read slice in
+[checkpoint12](682-actual-read-checkpoint12.md), while continuation and rename
+remain failed. The next instruction/metadata candidate is source-only and unrun.
 The first focused run compiled
 and executed 99 tests but failed two fixture expectations in the same-UUID
 reopen case: the existing engine deliberately advances its revision on replacement.
@@ -68,6 +70,23 @@ Stop and missing-tool reachability. Mechanism fixtures remain explicitly roomy;
 actual default-profile request fit and functional success require later measured
 execution. Neither a successful read nor this guard proves answer correctness or
 that the model covered the user's intent. #682 remains open.
+
+Checkpoint12's continuation reused history without reading; the source-only
+instruction correction now distinguishes facts inspected for this request from
+earlier conversation data and directs inspection of a missing read tool. Shorter
+same-phase output retains its operation key, current tool facts and routing guard.
+It changes no host ranking, schema, permission or deterministic completion guard.
+
+Terminal generation metrics use existing private `tool.result` metadata with no
+capability or operation key. They retain nullable SDK input/output/reasoning counts,
+handle ID/status, reported SDK duration/first-visible time and separately labeled
+observed monotonic elapsed/cancellation latency. They contain no content and are
+not performed tools, effect witnesses or verified sums over internal requests.
+Failed/cancelled handles have unavailable usage; a pre-handle refusal has no metrics
+row. An expected SDK turn boundary can report a failed handle while the run later
+completes; it is not a task/model failure count. Earlier unavailable usage cannot
+be reconstructed. Actual terminal/partial transcript adoption precedes this write,
+so a diagnostic storage error cannot discard already-recorded tool history.
 
 ## Design baseline and integration
 

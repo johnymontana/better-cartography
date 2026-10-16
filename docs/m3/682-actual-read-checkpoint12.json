@@ -1,0 +1,3422 @@
+{
+  "schema_version": 1,
+  "checkpoint": "12",
+  "qualification": "Fresh read success only on recorded Qwen/default profile; continuation and direct rename remain failed. No full-agent/16GiB qualification.",
+  "results": {
+    "fresh_read": "3/3",
+    "continued_read": "0/1",
+    "direct_rename": "0/1",
+    "prior_checkpoint09_to_11": "0/3 retained, not rescored"
+  },
+  "focused": {
+    "focused-attempt01": {
+      "receipt": {
+        "source": "/private/tmp/m31-682-cycle12-focused-attempt01/receipt.json",
+        "sha256": "f8d2084616fcf2ee6c933f5c56fc504c26d9ad0ba7347dd66845b9172d5dcce6",
+        "bytes": 4861,
+        "data": {
+          "source_head": "115bc8c5313737bece76ac25c5e56cf5b0cd87ae",
+          "app_tree": "d7bf8033fc0f640c361485c512631552e00b474d",
+          "engine_tree": "ba371742a111d6a960d63f7573578165de8cf62d",
+          "paired_artifacts_before": [
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/carto",
+              "sha256": "9407e12c9560172615e98da15807278e56873ebb3d7ba37e780e1f8b926c9697",
+              "bytes": 104308072
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/libcarto_ffi.dylib",
+              "sha256": "d16adc45bb240df0992d9b1ed4ce55b9be8228a8e234b7498b5e1ebeaf8c4c8c",
+              "bytes": 101613472
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a",
+              "sha256": "70cb5b9294d003c8e62264d8d4e4bfaebad7c07edcf93fab6c0015829220dd0b",
+              "bytes": 2776538720
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+              "sha256": "85298e5a458665247b315577fd6ad03895c06e6f1c0f3eb1c1073134bdc052a3",
+              "bytes": 872753
+            }
+          ],
+          "started_at": "2026-10-15T23:52:28.472535+00:00",
+          "scope": "Focused tests plus actual offline pinned tokenizer/processor preparation; no model generation",
+          "steps": [
+            {
+              "name": "project",
+              "command": [
+                "xcodegen",
+                "generate"
+              ],
+              "exit_code": 0,
+              "seconds": 0.05314883300161455,
+              "log": "/private/tmp/m31-682-cycle12-focused-attempt01/project.log",
+              "sha256": "3e89dd2d03810fc584d92c558641609ba9d8be479db4cc3870a3e39ab5593728"
+            },
+            {
+              "name": "focused",
+              "command": [
+                "xcodebuild",
+                "-project",
+                "BetterCartography.xcodeproj",
+                "-destination",
+                "platform=macOS",
+                "-configuration",
+                "Debug",
+                "-derivedDataPath",
+                "build",
+                "-disableAutomaticPackageResolution",
+                "-onlyUsePackageVersionsFromResolvedFile",
+                "CODE_SIGN_IDENTITY=-",
+                "CODE_SIGNING_REQUIRED=YES",
+                "-scheme",
+                "BetterCartography",
+                "-only-testing:CartoAgentTests/GoalControlArgumentsTests",
+                "-only-testing:CartoAgentTests/GoalEvidenceTests",
+                "-only-testing:CartoAgentTests/GoalEffectAdmissionTests",
+                "-only-testing:CartoAgentTests/CompoundGoalRecoveryTests",
+                "-only-testing:CartoAgentTests/CompoundGoalEngineTests",
+                "-only-testing:CartoAgentTests/GenerationInputContextTests",
+                "-only-testing:CartoAgentTests/ActualModelInputAdmissionTests",
+                "-only-testing:CartoAgentTests/ConversationHandoffTests",
+                "-only-testing:CartoAgentTests/TokenizerLiteralNullTests",
+                "-only-testing:CartoAgentTests/PhaseRouterTests",
+                "-only-testing:CartoAgentTests/HeadlessMockWitnessTests",
+                "-only-testing:CartoAgentTests/HeadlessRuntimeTests",
+                "-only-testing:CartoAgentTests/MLXInputAccountingTests",
+                "-only-testing:CartoAgentTests/HeadlessTerminalSummaryTests",
+                "-only-testing:CartoAgentTests/FakeGenerationTests",
+                "test"
+              ],
+              "exit_code": 74,
+              "seconds": 1.0543986250013404,
+              "log": "/private/tmp/m31-682-cycle12-focused-attempt01/focused.log",
+              "sha256": "0d36aef59aab5bc81545366536c2239adb4d45699a73f9bcc25374dfd2429df0"
+            }
+          ],
+          "paired_artifacts_after": [
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/carto",
+              "sha256": "9407e12c9560172615e98da15807278e56873ebb3d7ba37e780e1f8b926c9697",
+              "bytes": 104308072
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/libcarto_ffi.dylib",
+              "sha256": "d16adc45bb240df0992d9b1ed4ce55b9be8228a8e234b7498b5e1ebeaf8c4c8c",
+              "bytes": 101613472
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a",
+              "sha256": "70cb5b9294d003c8e62264d8d4e4bfaebad7c07edcf93fab6c0015829220dd0b",
+              "bytes": 2776538720
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+              "sha256": "85298e5a458665247b315577fd6ad03895c06e6f1c0f3eb1c1073134bdc052a3",
+              "bytes": 872753
+            }
+          ],
+          "source_unchanged": true,
+          "finished_at": "2026-10-15T23:52:30.947641+00:00",
+          "status": "failed"
+        }
+      },
+      "logs": {
+        "project.log": {
+          "source": "/private/tmp/m31-682-cycle12-focused-attempt01/project.log",
+          "sha256": "3e89dd2d03810fc584d92c558641609ba9d8be479db4cc3870a3e39ab5593728",
+          "bytes": 233,
+          "selected_diagnostics": [
+            "⚙️  Generating plists...",
+            "⚙️  Generating project...",
+            "⚙️  Writing project...",
+            "Created project at /Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/BetterCartography.xcodeproj"
+          ],
+          "selection_truncated": false
+        },
+        "focused.log": {
+          "source": "/private/tmp/m31-682-cycle12-focused-attempt01/focused.log",
+          "sha256": "0d36aef59aab5bc81545366536c2239adb4d45699a73f9bcc25374dfd2429df0",
+          "bytes": 10419,
+          "selected_diagnostics": [
+            "2026-10-15 17:52:29.240 xcodebuild[69690:3483479] Logging connecton invalid: <OS_xpc_error: <dictionary: 0x1f4070b60> { count = 1, transaction: 0, voucher = 0x0, contents =",
+            "[-[SimServiceContext initWithDeveloperDir:connectionType:error:]:499] WARN  : Unable to discover any Simulator runtimes. Developer Directory is /Applications/Xcode.app/Contents/Developer.",
+            "[-[SimServiceContext sendRequest:reply:error:]:1982] ERROR : Unable to deliver request ({",
+            "[-[SimDiskImageManager init]:175] ERROR : Could not kickstart simdiskimaged; SimDiskImageManager services will not be available: Error Domain=NSPOSIXErrorDomain Code=53 \"Software caused connection abort\" UserInfo={NSLocalizedDescription=Error returned in reply from CoreSimulatorService: Connection invalid}",
+            "[-[SimServiceContext initWithDeveloperDir:connectionType:error:]_block_invoke:556] ERROR : Could not get list of trusted mount directories: Error Domain=com.apple.CoreSimulator.SimError Code=409 \"Cannot talk to the service used to manage runtime disk images (simdiskimaged) because its launchd job is not registered or was unloaded\" UserInfo={NSLocalizedDescription=Cannot talk to the service used to manage runtime disk images (simdiskimaged) because its launchd job is not registered or was unloaded}",
+            "[-[SimServiceContext sendRequest:reply:error:]:1982] ERROR : Unable to deliver request ({",
+            "xcodebuild: error: Could not resolve package dependencies:",
+            "  <unknown>:0: error: error opening '/Users/lyonwj/.cache/clang/ModuleCache/Swift-7JL1KBZ3A6V3.swiftmodule' for output: /Users/lyonwj/.cache/clang/ModuleCache: Operation not permitted",
+            "<unknown>:0: error: unable to load standard library for target 'arm64-apple-macos14.0'",
+            "<unknown>:0: error: cannot open file '/Users/lyonwj/Library/Caches/org.swift.swiftpm/manifests/ManifestLoading/swift-huggingface.dia' for diagnostics emission (Operation not permitted)",
+            "  <unknown>:0: error: error opening '/Users/lyonwj/.cache/clang/ModuleCache/Swift-7JL1KBZ3A6V3.swiftmodule' for output: /Users/lyonwj/.cache/clang/ModuleCache: Operation not permitted",
+            "<unknown>:0: error: unable to load standard library for target 'arm64-apple-macos14.0'",
+            "<unknown>:0: error: cannot open file '/Users/lyonwj/Library/Caches/org.swift.swiftpm/manifests/ManifestLoading/swift-transformers.dia' for diagnostics emission (Operation not permitted)",
+            "  <unknown>:0: error: error opening '/Users/lyonwj/.cache/clang/ModuleCache/Swift-7JL1KBZ3A6V3.swiftmodule' for output: /Users/lyonwj/.cache/clang/ModuleCache: Operation not permitted",
+            "<unknown>:0: error: unable to load standard library for target 'arm64-apple-macos14.0'",
+            "<unknown>:0: error: cannot open file '/Users/lyonwj/Library/Caches/org.swift.swiftpm/manifests/ManifestLoading/cartoagent.dia' for diagnostics emission (Operation not permitted)",
+            "  <unknown>:0: error: error opening '/Users/lyonwj/.cache/clang/ModuleCache/Swift-7JL1KBZ3A6V3.swiftmodule' for output: /Users/lyonwj/.cache/clang/ModuleCache: Operation not permitted",
+            "<unknown>:0: error: unable to load standard library for target 'arm64-apple-macos14.0'",
+            "<unknown>:0: error: cannot open file '/Users/lyonwj/Library/Caches/org.swift.swiftpm/manifests/ManifestLoading/mlx-swift-lm.dia' for diagnostics emission (Operation not permitted)",
+            "  <unknown>:0: error: error opening '/Users/lyonwj/.cache/clang/ModuleCache/Swift-7JL1KBZ3A6V3.swiftmodule' for output: /Users/lyonwj/.cache/clang/ModuleCache: Operation not permitted"
+          ],
+          "selection_truncated": true
+        }
+      }
+    },
+    "focused-attempt02": {
+      "receipt": {
+        "source": "/private/tmp/m31-682-cycle12-focused-attempt02/receipt.json",
+        "sha256": "bf3b5526ba4134de437d49d2801a3467fe3de5804693cbcdec9cdb0d341ccc15",
+        "bytes": 4860,
+        "data": {
+          "source_head": "115bc8c5313737bece76ac25c5e56cf5b0cd87ae",
+          "app_tree": "d7bf8033fc0f640c361485c512631552e00b474d",
+          "engine_tree": "ba371742a111d6a960d63f7573578165de8cf62d",
+          "paired_artifacts_before": [
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/carto",
+              "sha256": "9407e12c9560172615e98da15807278e56873ebb3d7ba37e780e1f8b926c9697",
+              "bytes": 104308072
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/libcarto_ffi.dylib",
+              "sha256": "d16adc45bb240df0992d9b1ed4ce55b9be8228a8e234b7498b5e1ebeaf8c4c8c",
+              "bytes": 101613472
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a",
+              "sha256": "70cb5b9294d003c8e62264d8d4e4bfaebad7c07edcf93fab6c0015829220dd0b",
+              "bytes": 2776538720
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+              "sha256": "85298e5a458665247b315577fd6ad03895c06e6f1c0f3eb1c1073134bdc052a3",
+              "bytes": 872753
+            }
+          ],
+          "started_at": "2026-10-15T23:52:56.729985+00:00",
+          "scope": "Focused tests plus actual offline pinned tokenizer/processor preparation; no model generation",
+          "steps": [
+            {
+              "name": "project",
+              "command": [
+                "xcodegen",
+                "generate"
+              ],
+              "exit_code": 0,
+              "seconds": 0.0445588750008028,
+              "log": "/private/tmp/m31-682-cycle12-focused-attempt02/project.log",
+              "sha256": "3e89dd2d03810fc584d92c558641609ba9d8be479db4cc3870a3e39ab5593728"
+            },
+            {
+              "name": "focused",
+              "command": [
+                "xcodebuild",
+                "-project",
+                "BetterCartography.xcodeproj",
+                "-destination",
+                "platform=macOS",
+                "-configuration",
+                "Debug",
+                "-derivedDataPath",
+                "build",
+                "-disableAutomaticPackageResolution",
+                "-onlyUsePackageVersionsFromResolvedFile",
+                "CODE_SIGN_IDENTITY=-",
+                "CODE_SIGNING_REQUIRED=YES",
+                "-scheme",
+                "BetterCartography",
+                "-only-testing:CartoAgentTests/GoalControlArgumentsTests",
+                "-only-testing:CartoAgentTests/GoalEvidenceTests",
+                "-only-testing:CartoAgentTests/GoalEffectAdmissionTests",
+                "-only-testing:CartoAgentTests/CompoundGoalRecoveryTests",
+                "-only-testing:CartoAgentTests/CompoundGoalEngineTests",
+                "-only-testing:CartoAgentTests/GenerationInputContextTests",
+                "-only-testing:CartoAgentTests/ActualModelInputAdmissionTests",
+                "-only-testing:CartoAgentTests/ConversationHandoffTests",
+                "-only-testing:CartoAgentTests/TokenizerLiteralNullTests",
+                "-only-testing:CartoAgentTests/PhaseRouterTests",
+                "-only-testing:CartoAgentTests/HeadlessMockWitnessTests",
+                "-only-testing:CartoAgentTests/HeadlessRuntimeTests",
+                "-only-testing:CartoAgentTests/MLXInputAccountingTests",
+                "-only-testing:CartoAgentTests/HeadlessTerminalSummaryTests",
+                "-only-testing:CartoAgentTests/FakeGenerationTests",
+                "test"
+              ],
+              "exit_code": 65,
+              "seconds": 143.82732454199868,
+              "log": "/private/tmp/m31-682-cycle12-focused-attempt02/focused.log",
+              "sha256": "46ca8ce6cfd48d494f4ccb2eadf3e7dc9528f451fbb7070ec15fc091a0e786cd"
+            }
+          ],
+          "paired_artifacts_after": [
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/carto",
+              "sha256": "9407e12c9560172615e98da15807278e56873ebb3d7ba37e780e1f8b926c9697",
+              "bytes": 104308072
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/libcarto_ffi.dylib",
+              "sha256": "d16adc45bb240df0992d9b1ed4ce55b9be8228a8e234b7498b5e1ebeaf8c4c8c",
+              "bytes": 101613472
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a",
+              "sha256": "70cb5b9294d003c8e62264d8d4e4bfaebad7c07edcf93fab6c0015829220dd0b",
+              "bytes": 2776538720
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+              "sha256": "85298e5a458665247b315577fd6ad03895c06e6f1c0f3eb1c1073134bdc052a3",
+              "bytes": 872753
+            }
+          ],
+          "source_unchanged": true,
+          "finished_at": "2026-10-15T23:55:22.050314+00:00",
+          "status": "failed"
+        }
+      },
+      "logs": {
+        "project.log": {
+          "source": "/private/tmp/m31-682-cycle12-focused-attempt02/project.log",
+          "sha256": "3e89dd2d03810fc584d92c558641609ba9d8be479db4cc3870a3e39ab5593728",
+          "bytes": 233,
+          "selected_diagnostics": [
+            "⚙️  Generating plists...",
+            "⚙️  Generating project...",
+            "⚙️  Writing project...",
+            "Created project at /Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/BetterCartography.xcodeproj"
+          ],
+          "selection_truncated": false
+        },
+        "focused.log": {
+          "source": "/private/tmp/m31-682-cycle12-focused-attempt02/focused.log",
+          "sha256": "46ca8ce6cfd48d494f4ccb2eadf3e7dc9528f451fbb7070ec15fc091a0e786cd",
+          "bytes": 903417,
+          "selected_diagnostics": [
+            "✘ Test runnerAuthorsDefaultOutputReserveOnFirstAndInternalRequests() recorded an issue at OrdinaryToolBoundaryTests.swift:102:9: Expectation failed: requests.count == 3",
+            "✘ Test runnerAuthorsDefaultOutputReserveOnFirstAndInternalRequests() failed after 0.794 seconds with 1 issue.",
+            "✘ Test run with 113 tests in 15 suites failed after 122.662 seconds with 1 issue.",
+            "** TEST FAILED **"
+          ],
+          "selection_truncated": false
+        }
+      }
+    },
+    "focused-attempt03": {
+      "receipt": {
+        "source": "/private/tmp/m31-682-cycle12-focused-attempt03/receipt.json",
+        "sha256": "1448798f2be2d1d3b837d762c9a90a4aad8fb7716bfb72d169f48d473a89a97e",
+        "bytes": 5004,
+        "data": {
+          "source_head": "4452c52937f867cd02df78d627c45b5765391216",
+          "app_tree": "b452667e3eca6a6ca783656713d4cb9d140fae64",
+          "engine_tree": "ba371742a111d6a960d63f7573578165de8cf62d",
+          "paired_artifacts_before": [
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/carto",
+              "sha256": "9407e12c9560172615e98da15807278e56873ebb3d7ba37e780e1f8b926c9697",
+              "bytes": 104308072
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/libcarto_ffi.dylib",
+              "sha256": "d16adc45bb240df0992d9b1ed4ce55b9be8228a8e234b7498b5e1ebeaf8c4c8c",
+              "bytes": 101613472
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a",
+              "sha256": "70cb5b9294d003c8e62264d8d4e4bfaebad7c07edcf93fab6c0015829220dd0b",
+              "bytes": 2776538720
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+              "sha256": "85298e5a458665247b315577fd6ad03895c06e6f1c0f3eb1c1073134bdc052a3",
+              "bytes": 872753
+            }
+          ],
+          "started_at": "2026-10-15T23:56:09.927069+00:00",
+          "scope": "Affected actual input admission suite after test-only repair; prior full113-suite attempt retained; no model generation",
+          "steps": [
+            {
+              "name": "project",
+              "command": [
+                "xcodegen",
+                "generate"
+              ],
+              "exit_code": 0,
+              "seconds": 0.04712337499950081,
+              "log": "/private/tmp/m31-682-cycle12-focused-attempt03/project.log",
+              "sha256": "3e89dd2d03810fc584d92c558641609ba9d8be479db4cc3870a3e39ab5593728"
+            },
+            {
+              "name": "focused",
+              "command": [
+                "xcodebuild",
+                "-project",
+                "BetterCartography.xcodeproj",
+                "-destination",
+                "platform=macOS",
+                "-configuration",
+                "Debug",
+                "-derivedDataPath",
+                "build",
+                "-disableAutomaticPackageResolution",
+                "-onlyUsePackageVersionsFromResolvedFile",
+                "CODE_SIGN_IDENTITY=-",
+                "CODE_SIGNING_REQUIRED=YES",
+                "-scheme",
+                "BetterCartography",
+                "-only-testing:CartoAgentTests/ActualModelInputAdmissionTests",
+                "test"
+              ],
+              "exit_code": 0,
+              "seconds": 14.646691458001442,
+              "log": "/private/tmp/m31-682-cycle12-focused-attempt03/focused.log",
+              "sha256": "ed3ba748e49dc1b92dd3ab5378042fffedb598d3636ac0f8ec5217c4c4ee7aa3"
+            },
+            {
+              "name": "runner-build",
+              "command": [
+                "xcodebuild",
+                "-project",
+                "BetterCartography.xcodeproj",
+                "-destination",
+                "platform=macOS",
+                "-configuration",
+                "Debug",
+                "-derivedDataPath",
+                "build",
+                "-disableAutomaticPackageResolution",
+                "-onlyUsePackageVersionsFromResolvedFile",
+                "CODE_SIGN_IDENTITY=-",
+                "CODE_SIGNING_REQUIRED=YES",
+                "-scheme",
+                "CartoAgentRunner",
+                "build"
+              ],
+              "exit_code": 0,
+              "seconds": 6.1733610830015095,
+              "log": "/private/tmp/m31-682-cycle12-focused-attempt03/runner-build.log",
+              "sha256": "646ec31a4d3980ef77c31f70bd247c2d5d2c8a5feffb18306e80a1e77a24c8d1"
+            }
+          ],
+          "paired_artifacts_after": [
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/carto",
+              "sha256": "9407e12c9560172615e98da15807278e56873ebb3d7ba37e780e1f8b926c9697",
+              "bytes": 104308072
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/libcarto_ffi.dylib",
+              "sha256": "d16adc45bb240df0992d9b1ed4ce55b9be8228a8e234b7498b5e1ebeaf8c4c8c",
+              "bytes": 101613472
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a",
+              "sha256": "70cb5b9294d003c8e62264d8d4e4bfaebad7c07edcf93fab6c0015829220dd0b",
+              "bytes": 2776538720
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+              "sha256": "85298e5a458665247b315577fd6ad03895c06e6f1c0f3eb1c1073134bdc052a3",
+              "bytes": 872753
+            }
+          ],
+          "source_unchanged": true,
+          "finished_at": "2026-10-15T23:56:32.248312+00:00",
+          "status": "passed",
+          "runner": {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Products/Debug/carto-agent-runner",
+            "bytes": 228913552,
+            "sha256": "162ee798dc415492b3d2636458b6b4d81f0397d3386eca19272f88e5b09f9fec"
+          }
+        }
+      },
+      "logs": {
+        "project.log": {
+          "source": "/private/tmp/m31-682-cycle12-focused-attempt03/project.log",
+          "sha256": "3e89dd2d03810fc584d92c558641609ba9d8be479db4cc3870a3e39ab5593728",
+          "bytes": 233,
+          "selected_diagnostics": [
+            "⚙️  Generating plists...",
+            "⚙️  Generating project...",
+            "⚙️  Writing project...",
+            "Created project at /Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/BetterCartography.xcodeproj"
+          ],
+          "selection_truncated": false
+        },
+        "runner-build.log": {
+          "source": "/private/tmp/m31-682-cycle12-focused-attempt03/runner-build.log",
+          "sha256": "646ec31a4d3980ef77c31f70bd247c2d5d2c8a5feffb18306e80a1e77a24c8d1",
+          "bytes": 54433,
+          "selected_diagnostics": [
+            "    cd /Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app",
+            "    builtin-RegisterExecutionPolicyException /Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Products/Debug/carto-agent-runner",
+            "",
+            "PruneExplicitPrecompiledModules /Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Intermediates.noindex/ExplicitPrecompiledModules",
+            "",
+            "PruneExplicitPrecompiledModules /Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/SDKExplicitPrecompiledModules",
+            "",
+            "PruneExplicitPrecompiledModules /Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules",
+            "",
+            "warning: missing creator for mutated node: ('/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Products/Debug/mlx-swift_Cmlx.bundle/Contents/MacOS') (in target 'mlx-swift_Cmlx' from project 'mlx-swift')",
+            "** BUILD SUCCEEDED **",
+            ""
+          ],
+          "selection_truncated": false
+        },
+        "focused.log": {
+          "source": "/private/tmp/m31-682-cycle12-focused-attempt03/focused.log",
+          "sha256": "ed3ba748e49dc1b92dd3ab5378042fffedb598d3636ac0f8ec5217c4c4ee7aa3",
+          "bytes": 57977,
+          "selected_diagnostics": [
+            "✔ Test run with 6 tests in 1 suite passed after 3.212 seconds.",
+            "** TEST SUCCEEDED **"
+          ],
+          "selection_truncated": false
+        }
+      }
+    },
+    "native-build01": {
+      "receipt": {
+        "source": "/private/tmp/m31-682-cycle12-native-build01/receipt.json",
+        "sha256": "50aaa6d7f6b9e3f03d753f57d41b42e1367efae76bd5278b08fbf690b8de81aa",
+        "bytes": 3844,
+        "data": {
+          "source_head": "4452c52937f867cd02df78d627c45b5765391216",
+          "app_tree": "b452667e3eca6a6ca783656713d4cb9d140fae64",
+          "engine_tree": "ba371742a111d6a960d63f7573578165de8cf62d",
+          "paired_artifacts_before": [
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/carto",
+              "sha256": "9407e12c9560172615e98da15807278e56873ebb3d7ba37e780e1f8b926c9697",
+              "bytes": 104308072
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/libcarto_ffi.dylib",
+              "sha256": "d16adc45bb240df0992d9b1ed4ce55b9be8228a8e234b7498b5e1ebeaf8c4c8c",
+              "bytes": 101613472
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a",
+              "sha256": "70cb5b9294d003c8e62264d8d4e4bfaebad7c07edcf93fab6c0015829220dd0b",
+              "bytes": 2776538720
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+              "sha256": "85298e5a458665247b315577fd6ad03895c06e6f1c0f3eb1c1073134bdc052a3",
+              "bytes": 872753
+            }
+          ],
+          "started_at": "2026-10-16T00:00:00.757958+00:00",
+          "scope": "Native app build from tested4452c529 for isolated computer-use check; no model generation",
+          "steps": [
+            {
+              "name": "native-build",
+              "command": [
+                "xcodebuild",
+                "-project",
+                "BetterCartography.xcodeproj",
+                "-destination",
+                "platform=macOS",
+                "-configuration",
+                "Debug",
+                "-derivedDataPath",
+                "build",
+                "-disableAutomaticPackageResolution",
+                "-onlyUsePackageVersionsFromResolvedFile",
+                "CODE_SIGN_IDENTITY=-",
+                "CODE_SIGNING_REQUIRED=YES",
+                "-scheme",
+                "BetterCartography",
+                "build"
+              ],
+              "exit_code": 0,
+              "seconds": 5.64936349999698,
+              "log": "/private/tmp/m31-682-cycle12-native-build01/native-build.log",
+              "sha256": "dcff18141403235f3e55ac7ab08e733300e3274b2e2940eeec8785605c280126"
+            }
+          ],
+          "paired_artifacts_after": [
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/carto",
+              "sha256": "9407e12c9560172615e98da15807278e56873ebb3d7ba37e780e1f8b926c9697",
+              "bytes": 104308072
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/libcarto_ffi.dylib",
+              "sha256": "d16adc45bb240df0992d9b1ed4ce55b9be8228a8e234b7498b5e1ebeaf8c4c8c",
+              "bytes": 101613472
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a",
+              "sha256": "70cb5b9294d003c8e62264d8d4e4bfaebad7c07edcf93fab6c0015829220dd0b",
+              "bytes": 2776538720
+            },
+            {
+              "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+              "sha256": "85298e5a458665247b315577fd6ad03895c06e6f1c0f3eb1c1073134bdc052a3",
+              "bytes": 872753
+            }
+          ],
+          "source_unchanged": true,
+          "finished_at": "2026-10-16T00:00:07.798770+00:00",
+          "status": "passed",
+          "runner": {
+            "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Products/Debug/carto-agent-runner",
+            "bytes": 228913552,
+            "sha256": "162ee798dc415492b3d2636458b6b4d81f0397d3386eca19272f88e5b09f9fec"
+          }
+        }
+      },
+      "logs": {
+        "native-build.log": {
+          "source": "/private/tmp/m31-682-cycle12-native-build01/native-build.log",
+          "sha256": "dcff18141403235f3e55ac7ab08e733300e3274b2e2940eeec8785605c280126",
+          "bytes": 33065,
+          "selected_diagnostics": [
+            "    cd /Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app",
+            "    builtin-lsregisterurl --record-path /Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Intermediates.noindex/XCBuildData/registered-launchservices.txt -- /System/Library/Frameworks/CoreServices.framework/Versions/Current/Frameworks/LaunchServices.framework/Versions/Current/Support/lsregister -f -R -trusted /Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Products/Debug/Better\\ Cartography.app",
+            "",
+            "PruneExplicitPrecompiledModules /Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/SDKExplicitPrecompiledModules",
+            "",
+            "PruneExplicitPrecompiledModules /Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Intermediates.noindex/ExplicitPrecompiledModules",
+            "",
+            "PruneExplicitPrecompiledModules /Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules",
+            "",
+            "warning: missing creator for mutated node: ('/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Products/Debug/mlx-swift_Cmlx.bundle/Contents/MacOS') (in target 'mlx-swift_Cmlx' from project 'mlx-swift')",
+            "** BUILD SUCCEEDED **",
+            ""
+          ],
+          "selection_truncated": false
+        }
+      }
+    }
+  },
+  "cases": {
+    "read-attempt01": {
+      "triage": {
+        "source": "/tmp/m31-682-qa/checkpoint12/read-attempt01/triage.json",
+        "sha256": "dddef7f5e3b03acfebe77c71b1d2e8449c2abcee56e63b1b91675421fd5f18f7",
+        "bytes": 8971,
+        "data": {
+          "schema_version": 1,
+          "requested": "List current layer names without changing the map",
+          "success": true,
+          "attempts": 1,
+          "successes": 1,
+          "driver_exit_code": 0,
+          "process_seconds": 16.014054584000405,
+          "runs": [
+            {
+              "id": "397d2561-42d2-4af6-8053-f9810059e08b",
+              "state": "completed",
+              "base_revision": 38,
+              "final_revision": 38,
+              "started_at": 1792108609.232717,
+              "ended_at": 1792108622.49222
+            }
+          ],
+          "tool_calls": [
+            {
+              "operation_id": "capability.registry.describe",
+              "key": "op:397d2561-42d2-4af6-8053-f9810059e08b:2",
+              "arguments": {
+                "id": "layer.tree.list"
+              }
+            },
+            {
+              "operation_id": "layer.tree.list",
+              "key": "op:397d2561-42d2-4af6-8053-f9810059e08b:3",
+              "arguments": {}
+            }
+          ],
+          "actual_results": [
+            {
+              "operation_id": "capability.registry.describe",
+              "key": "op:397d2561-42d2-4af6-8053-f9810059e08b:2",
+              "actual_outcome": {
+                "outcome": "success",
+                "result": {
+                  "argument_schema": {
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "additionalProperties": false,
+                    "description": "The layer tree, flattened depth first in drawing order: id, parent id, depth, name, kind, visibility, opacity, blend, lock and scale range.",
+                    "properties": {},
+                    "required": [],
+                    "title": "layer.tree.list",
+                    "type": "object"
+                  },
+                  "capability": {
+                    "arguments": [],
+                    "availability": {
+                      "state": "implemented"
+                    },
+                    "bindings": {
+                      "cli": [
+                        "layers"
+                      ],
+                      "ffi": [
+                        "Engine.list_layers"
+                      ],
+                      "native": [
+                        "LayerListView",
+                        "DocumentState"
+                      ],
+                      "session": [
+                        "Session.list_layers",
+                        "Session.layer"
+                      ]
+                    },
+                    "cancellable": false,
+                    "domain": "layer",
+                    "effect": "inspect",
+                    "id": "layer.tree.list",
+                    "kind": "inspect",
+                    "owner": "#43",
+                    "prerequisites": [
+                      "open_document"
+                    ],
+                    "result": {
+                      "shape": "An array of layer rows (LayerSummary).",
+                      "type": "object"
+                    },
+                    "summary": "The layer tree, flattened depth first in drawing order: id, parent id, depth, name, kind, visibility, opacity, blend, lock and scale range.",
+                    "tests": [
+                      "layer_tree_list_matches_session",
+                      "layer_tree_edits_are_listed_and_undoable",
+                      "layer_tree_edits_through_the_engine"
+                    ],
+                    "undoable": false,
+                    "version": 1
+                  }
+                },
+                "revision": 38,
+                "summary": "Operation layer.tree.list"
+              }
+            },
+            {
+              "operation_id": "layer.tree.list",
+              "key": "op:397d2561-42d2-4af6-8053-f9810059e08b:3",
+              "actual_outcome": {
+                "outcome": "success",
+                "result": [
+                  {
+                    "attribution": null,
+                    "blend": "normal",
+                    "depth": 0,
+                    "id": "0b4974bc-bcb9-4c0f-90fd-03cf596dfdff",
+                    "kind": "vector",
+                    "locked": false,
+                    "max_scale": null,
+                    "min_scale": null,
+                    "name": "Tetons Lakes",
+                    "opacity": 0.8,
+                    "parent_id": null,
+                    "visible": true
+                  },
+                  {
+                    "attribution": null,
+                    "blend": "normal",
+                    "depth": 0,
+                    "id": "b68f0da0-73b7-4e2b-af5e-dd5eada1138d",
+                    "kind": "vector",
+                    "locked": false,
+                    "max_scale": null,
+                    "min_scale": null,
+                    "name": "Waterways",
+                    "opacity": 0.6,
+                    "parent_id": null,
+                    "visible": true
+                  }
+                ],
+                "revision": 38,
+                "summary": "2 layer(s)"
+              }
+            }
+          ],
+          "responses": [
+            "The layers and their names are:\n\n1. Tetons Lakes\n2. Waterways"
+          ],
+          "input_counts": [
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 0,
+              "history_payload_retained": false,
+              "input_id": "C38BD889-ED2C-4BDC-9659-3986E5F2BC32",
+              "input_tokens": 2894,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2894,
+              "request_id": null,
+              "reserved_output": 512,
+              "stage": "proposed_before_sdk"
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 2,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "9126E1E6-8303-4248-ABD9-79BD3BEF5D75",
+              "input_tokens": 2894,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2894,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "E7A5B735-03B3-4469-80B8-BC18CD3B3A40",
+              "reserved_output": 512,
+              "sampling_option_present": false,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default"
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 5,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "E0DD01E1-8F5B-41E7-A5DE-8A13CA8F53B3",
+              "input_tokens": 3044,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2894,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "E7A5B735-03B3-4469-80B8-BC18CD3B3A40",
+              "reserved_output": 512,
+              "sampling_option_present": false,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default"
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 8,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "ECE7C1EF-4A70-4D21-8DDC-7AA5B6AA217A",
+              "input_tokens": 3201,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2894,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "E7A5B735-03B3-4469-80B8-BC18CD3B3A40",
+              "reserved_output": 512,
+              "sampling_option_present": false,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default"
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 11,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "BBE929C8-18A1-48CF-8BA8-F805E882C71C",
+              "input_tokens": 3489,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2894,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "E7A5B735-03B3-4469-80B8-BC18CD3B3A40",
+              "reserved_output": 512,
+              "sampling_option_present": false,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default"
+            }
+          ],
+          "output_tokens": null,
+          "output_tokens_status": "not retained by this production runner; unavailable, not inferred from text or response cap",
+          "terminal_summary": {
+            "completion": null,
+            "final_revision": 38,
+            "has_in_flight_effect": false,
+            "message": {
+              "credentials_redacted": false,
+              "hash_scope": "complete credential-redacted terminal message",
+              "sha256": "9b764b82279c7616d53f49f798736e8d32c2283e9441b01b652de89b520e840f",
+              "text": "The model returned an answer using current inspection results. The answer remains model-authored.",
+              "truncated": false,
+              "utf8_bytes": 97
+            },
+            "run_id": "397d2561-42d2-4af6-8053-f9810059e08b",
+            "schema_version": 1,
+            "scope": "last actual AgentRunSummary; diagnostic only",
+            "stage": "completed",
+            "summary_available": true,
+            "tool_calls": 3
+          },
+          "effects": [],
+          "source_unchanged": true,
+          "runner_sha256_unchanged": true,
+          "actual_generation_started": true,
+          "startup_or_driver_error": null,
+          "evidence_sha256": "b6ed13da0ad67affa883906936dc1559fa391349fdf4bedd2cd60a891cf00616",
+          "private_case": "/tmp/m31-682-qa/checkpoint12/read-attempt01/cases/simple-read",
+          "limits": "Actual 4096 context / 512 response reserve and cap; no threshold, scope or protocol relaxation"
+        }
+      },
+      "evidence": {
+        "source": "/tmp/m31-682-qa/checkpoint12/read-attempt01/cases/simple-read/evidence.json",
+        "sha256": "b6ed13da0ad67affa883906936dc1559fa391349fdf4bedd2cd60a891cf00616",
+        "bytes": 196836,
+        "summary": {
+          "name": "simple-read",
+          "prompt": "List the layers and report their names without changing the map.",
+          "started_utc": "2026-10-15T23:56:46.899132+00:00",
+          "finished_utc": "2026-10-15T23:57:02.744133+00:00",
+          "runner_sha256": "162ee798dc415492b3d2636458b6b4d81f0397d3386eca19272f88e5b09f9fec",
+          "source_input_project_sha256": "e58dab52d8d7d5e043996f9054a68285b81b0f5d95c0c697757a2d70ce76b96a",
+          "profile": "qwen3-4b-pair",
+          "os_version": "27.0.1",
+          "architecture": "arm64",
+          "source_commit": "4452c52937f867cd02df78d627c45b5765391216",
+          "app_source_tree": "b452667e3eca6a6ca783656713d4cb9d140fae64",
+          "engine_source_tree": "ba371742a111d6a960d63f7573578165de8cf62d",
+          "scope": "full",
+          "limits": {
+            "wall_seconds": 180,
+            "tool_calls": 20,
+            "repairs": 2
+          },
+          "trusted_preparation_note": "verified persisted baseline; no manual setup issued",
+          "baseline_evidence_limit": "Filesystem checks prove persisted input only; ready/turn_ready do not expose live engine revision. Post-run acceptance requires runs.base_revision=38 and actual first current-run engine receipts.",
+          "limits_note": "Smoke diagnostics only; full scope is an explicit trusted headless host choice, not native preview activation. No model/hardware/performance qualification.",
+          "done": {
+            "document_id": "a6142ae3-1647-4c7a-b57b-bc70e3eec016",
+            "generation_started": true,
+            "has_in_flight_effect": false,
+            "metadata": {
+              "actual_models": [
+                {
+                  "quantization": "4-bit, group 64",
+                  "reference": {
+                    "kind": "mlx",
+                    "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+                    "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+                  },
+                  "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+                  "runtime": "mlx-swift-lm 3.32.3",
+                  "weights_bytes": 2277298813
+                }
+              ],
+              "capability_scope": "Full Agent",
+              "catalog_pins": [
+                {
+                  "context_tokens": 262144,
+                  "files": [
+                    {
+                      "bytes": 969,
+                      "path": "README.md",
+                      "sha256": "7b17ce562d7ea121c86d2ffdf660eed3726ac5b52cacfa9f1de11a65969f5657"
+                    },
+                    {
+                      "bytes": 707,
+                      "path": "added_tokens.json",
+                      "sha256": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680"
+                    },
+                    {
+                      "bytes": 4040,
+                      "path": "chat_template.jinja",
+                      "sha256": "40c21f34cf67d8c760ef72f8ad3ae5afad514299d4b06e91dd9a8d705af7b541"
+                    },
+                    {
+                      "bytes": 938,
+                      "path": "config.json",
+                      "sha256": "574349e5a343236546fda55e4744a76e181f534182d7dc60ff1bad7e7a502849"
+                    },
+                    {
+                      "bytes": 238,
+                      "path": "generation_config.json",
+                      "sha256": "835fffe355c9438e7a25be099b3fccaa98350b83451f9fd2d99512e74f1ade48"
+                    },
+                    {
+                      "bytes": 2263022417,
+                      "path": "model.safetensors",
+                      "sha256": "2a73c6c248601ab904e035548abd8e6abb65ea27dcb5f342fb0a8910eb44173f"
+                    },
+                    {
+                      "bytes": 63964,
+                      "path": "model.safetensors.index.json",
+                      "sha256": "388d811b8b7c2608dd04cce1bcb04a8bf715d19b42790894e6d3427ff429a777"
+                    },
+                    {
+                      "bytes": 613,
+                      "path": "special_tokens_map.json",
+                      "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd"
+                    },
+                    {
+                      "bytes": 11422654,
+                      "path": "tokenizer.json",
+                      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+                    },
+                    {
+                      "bytes": 5440,
+                      "path": "tokenizer_config.json",
+                      "sha256": "4397cc477eb6d79715ccd2000accd6b3531928f30029665832fa1b255f24d2b9"
+                    },
+                    {
+                      "bytes": 2776833,
+                      "path": "vocab.json",
+                      "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+                    }
+                  ],
+                  "id": "qwen3-4b-instruct-2507-4bit",
+                  "licence": {
+                    "files": [
+                      "README.md"
+                    ],
+                    "spdx": "Apache-2.0"
+                  },
+                  "notes": "Text and tool calling; non-thinking Instruct-2507. #499 shipped pair; licence declared in the model card (upstream LICENSE: https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/blob/main/LICENSE).",
+                  "quantization": "4bit-g64",
+                  "reference": {
+                    "kind": "mlx",
+                    "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+                    "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+                  },
+                  "role": "text",
+                  "total_bytes": 2277298813
+                },
+                {
+                  "context_tokens": 262144,
+                  "files": [
+                    {
+                      "bytes": 572,
+                      "path": "README.md",
+                      "sha256": "d0761303276b99006238f4a2c88f153109025c796b5e929145985b05700d1042"
+                    },
+                    {
+                      "bytes": 707,
+                      "path": "added_tokens.json",
+                      "sha256": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680"
+                    },
+                    {
+                      "bytes": 5292,
+                      "path": "chat_template.jinja",
+                      "sha256": "3636d0f0bd6bef02654cdffdc447b79cb2cef8ab02cc75267345946291a489e4"
+                    },
+                    {
+                      "bytes": 5502,
+                      "path": "chat_template.json",
+                      "sha256": "6f8a6a55027e3da5160105556cda5dd69f6423f1c32645f6730d32de7773d0c4"
+                    },
+                    {
+                      "bytes": 7137,
+                      "path": "config.json",
+                      "sha256": "07406d087dfb8a8849427a4da81bc9edd1dd942e518493629b5a983169b47820"
+                    },
+                    {
+                      "bytes": 269,
+                      "path": "generation_config.json",
+                      "sha256": "8469742d1fce0de951c8909b26a2c0c0d8490837ce476efb114da9e0cefc4d44"
+                    },
+                    {
+                      "bytes": 3093767283,
+                      "path": "model.safetensors",
+                      "sha256": "90eeb02604181dbcccd0a30a1f550a4a8928ca7dcbee4aee1449239306cfdfca"
+                    },
+                    {
+                      "bytes": 64742,
+                      "path": "model.safetensors.index.json",
+                      "sha256": "58a7841d7bff2548dd91577d216274a83cf1b500bc6a534b809d6c1b1707cf2b"
+                    },
+                    {
+                      "bytes": 782,
+                      "path": "preprocessor_config.json",
+                      "sha256": "93585062a80db5e8ca038efc7726a3e6411d9db948472d81d63c6303993be8c5"
+                    },
+                    {
+                      "bytes": 613,
+                      "path": "special_tokens_map.json",
+                      "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd"
+                    },
+                    {
+                      "bytes": 11422654,
+                      "path": "tokenizer.json",
+                      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+                    },
+                    {
+                      "bytes": 5445,
+                      "path": "tokenizer_config.json",
+                      "sha256": "81ec7bb9530159b326c0bef1d0b6c33d392090524014ea3f0123a3c1eb9c2af5"
+                    },
+                    {
+                      "bytes": 817,
+                      "path": "video_preprocessor_config.json",
+                      "sha256": "59c5c9eb52182eb14c06ffb10ca9effd29adce5f238a95de23ca14a38dbd2cb1"
+                    },
+                    {
+                      "bytes": 2776833,
+                      "path": "vocab.json",
+                      "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+                    }
+                  ],
+                  "id": "qwen3-vl-4b-instruct-4bit",
+                  "licence": {
+                    "files": [
+                      "README.md"
+                    ],
+                    "spdx": "Apache-2.0"
+                  },
+                  "notes": "Vision. #499 shipped pair; licence declared in the model card (upstream LICENSE: https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct/blob/main/LICENSE). Ships a stale model.safetensors.index.json naming two shards; the snapshot has one model.safetensors (LocalModelStore.missingFiles accepts this).",
+                  "quantization": "4bit-g64",
+                  "reference": {
+                    "kind": "mlx",
+                    "repo": "mlx-community/Qwen3-VL-4B-Instruct-4bit",
+                    "revision": "2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b"
+                  },
+                  "role": "vision",
+                  "total_bytes": 3108058648
+                }
+              ],
+              "cold_warm": "fresh-process; later turns may be warm",
+              "configuration_sha256": "eb26153209823eb815c1a567f0fe3498287d200beb864c2617d098759d2b33a8",
+              "effective_scopes": [
+                {
+                  "name": "Full Agent",
+                  "retained_constraints": false,
+                  "run_id": "397D2561-42D2-4AF6-8053-F9810059E08B"
+                }
+              ],
+              "engine_version": "0.1.0",
+              "hardware": {
+                "architecture": "arm64",
+                "cpu_name": "Apple M3 Max",
+                "gpu_name": "Apple M3 Max",
+                "model": "Mac15,8",
+                "operating_system": "Version 27.0.1 (Build 26A434)",
+                "physical_memory_bytes": 68719476736,
+                "processor_count": 16
+              },
+              "limits": {
+                "repairs": 2,
+                "tool_calls": 20,
+                "wall_seconds": 180
+              },
+              "profile": {
+                "id": "qwen3-4b-pair",
+                "name": "Qwen3 4B text + Qwen3-VL 4B vision",
+                "recommended": false,
+                "text": {
+                  "kind": "mlx",
+                  "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+                  "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+                },
+                "vision": {
+                  "kind": "mlx",
+                  "repo": "mlx-community/Qwen3-VL-4B-Instruct-4bit",
+                  "revision": "2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b"
+                }
+              },
+              "provider_kind": "local",
+              "qualification": "unqualified-local-attempt",
+              "resource_policy": {
+                "declared_budget_bytes": 21474836480,
+                "engine_terrain_ledger_bytes": 536870912,
+                "id": "memory-higher",
+                "kv_cache_budget_bytes": 4294967296,
+                "resident_model_limit": 2,
+                "run_budgets": {
+                  "max_critiques": 3,
+                  "max_repairs": 2,
+                  "max_tool_calls": 20,
+                  "wall_clock": [
+                    6,
+                    9.31953555774269e+18
+                  ]
+                },
+                "targets": {
+                  "acknowledgment": [
+                    0,
+                    250000000000000000
+                  ],
+                  "minimum_warm_runs": 10,
+                  "scheduling_response": [
+                    0,
+                    1000000000000000000
+                  ],
+                  "warm_simple_edit_p95": [
+                    0,
+                    1.5e+19
+                  ]
+                },
+                "weights_budget_bytes": 12884901888
+              },
+              "runner_sha256": "162ee798dc415492b3d2636458b6b4d81f0397d3386eca19272f88e5b09f9fec",
+              "schema_version": 1,
+              "seed": null,
+              "sixteen_gb_reference_qualified": false,
+              "skill_identities": [],
+              "tool_manifest_sha256": "39cc862ef4e06b9f9ada81321f957c2439e37f37415382fbc55bacd1f96bfefc"
+            },
+            "outcome": "completed",
+            "package": "/private/tmp/m31-682-qa/checkpoint12/read-attempt01/cases/simple-read/output/final.bcarto",
+            "protocol": 1,
+            "provider_kind": "local",
+            "saved_revision": 38,
+            "task_id": "diagnostic-simple-read",
+            "tool_calls": 3,
+            "type": "done",
+            "unknown_effect": false,
+            "verified_tool_artifact": "verified-tools.jsonl",
+            "verified_tool_artifact_sha256": "977f7b9738dda3a718918b414995023d356b53617eb43fa85cb60742fd1ff0c4",
+            "verified_tool_records": 2
+          },
+          "exit_code": 0,
+          "final_project_sha256": "e58dab52d8d7d5e043996f9054a68285b81b0f5d95c0c697757a2d70ce76b96a",
+          "confinement": {
+            "pid": 70609,
+            "actual_executable": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Products/Debug/carto-agent-runner",
+            "qualified": true,
+            "scope": "Same-PID denied socket followed by actual runner exec; offline smoke only, no goal/model/hardware qualification"
+          }
+        },
+        "reported_models": [
+          {
+            "quantization": "4-bit, group 64",
+            "reference": {
+              "kind": "mlx",
+              "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+              "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+            },
+            "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+            "runtime": "mlx-swift-lm 3.32.3",
+            "weights_bytes": 2277298813
+          }
+        ],
+        "conversation_artifacts": [
+          {
+            "private_file": "a6142ae3-1647-4c7a-b57b-bc70e3eec016.sqlite",
+            "recorded_sha256": "d1c4ec54a1cc4d4c65979b65175878faea1f2ec8d0815534ee4112b7aff6e869"
+          }
+        ]
+      },
+      "metadata": {
+        "source": "/tmp/m31-682-qa/checkpoint12/read-attempt01/cases/simple-read/output/metadata.json",
+        "sha256": "8b6bcaedb834c9720e3e4918d2a4a5aeb45985d1e5fc8453f581579dbaf52cf0",
+        "bytes": 6224
+      },
+      "terminal_summary": {
+        "source": "/tmp/m31-682-qa/checkpoint12/read-attempt01/cases/simple-read/output/terminal-summary.json",
+        "sha256": "1e159c105a7713910fada9c20e0d6b3094541c7be22c619be04a7744a55597e5",
+        "bytes": 569,
+        "data": {
+          "completion": null,
+          "final_revision": 38,
+          "has_in_flight_effect": false,
+          "message": {
+            "credentials_redacted": false,
+            "hash_scope": "complete credential-redacted terminal message",
+            "sha256": "9b764b82279c7616d53f49f798736e8d32c2283e9441b01b652de89b520e840f",
+            "text": "The model returned an answer using current inspection results. The answer remains model-authored.",
+            "truncated": false,
+            "utf8_bytes": 97
+          },
+          "run_id": "397d2561-42d2-4af6-8053-f9810059e08b",
+          "schema_version": 1,
+          "scope": "last actual AgentRunSummary; diagnostic only",
+          "stage": "completed",
+          "summary_available": true,
+          "tool_calls": 3
+        }
+      },
+      "stdout": {
+        "source": "/tmp/m31-682-qa/checkpoint12/read-attempt01/cases/simple-read/stdout.jsonl",
+        "sha256": "d1c76f9602bc87627a367e9928134fc7dc1088f4a671d003b5aedd7389d1db3f",
+        "bytes": 12283
+      },
+      "stderr": {
+        "source": "/tmp/m31-682-qa/checkpoint12/read-attempt01/cases/simple-read/stderr.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "bytes": 0
+      },
+      "verified_tools": {
+        "source": "/tmp/m31-682-qa/checkpoint12/read-attempt01/cases/simple-read/output/verified-tools.jsonl",
+        "sha256": "977f7b9738dda3a718918b414995023d356b53617eb43fa85cb60742fd1ff0c4",
+        "bytes": 2046
+      }
+    },
+    "read-attempt02": {
+      "triage": {
+        "source": "/tmp/m31-682-qa/checkpoint12/read-attempt02/triage.json",
+        "sha256": "30273bca4bde89d8f95c5d22e749b2d35736be6c25060841b4148716fa1a810a",
+        "bytes": 8972,
+        "data": {
+          "schema_version": 1,
+          "requested": "List current layer names without changing the map",
+          "success": true,
+          "attempts": 1,
+          "successes": 1,
+          "driver_exit_code": 0,
+          "process_seconds": 14.583700999999564,
+          "runs": [
+            {
+              "id": "21a463e6-0931-41eb-85b4-a2f8bfd38bdd",
+              "state": "completed",
+              "base_revision": 38,
+              "final_revision": 38,
+              "started_at": 1792108632.479507,
+              "ended_at": 1792108645.919713
+            }
+          ],
+          "tool_calls": [
+            {
+              "operation_id": "capability.registry.describe",
+              "key": "op:21a463e6-0931-41eb-85b4-a2f8bfd38bdd:2",
+              "arguments": {
+                "id": "layer.tree.list"
+              }
+            },
+            {
+              "operation_id": "layer.tree.list",
+              "key": "op:21a463e6-0931-41eb-85b4-a2f8bfd38bdd:3",
+              "arguments": {}
+            }
+          ],
+          "actual_results": [
+            {
+              "operation_id": "capability.registry.describe",
+              "key": "op:21a463e6-0931-41eb-85b4-a2f8bfd38bdd:2",
+              "actual_outcome": {
+                "outcome": "success",
+                "result": {
+                  "argument_schema": {
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "additionalProperties": false,
+                    "description": "The layer tree, flattened depth first in drawing order: id, parent id, depth, name, kind, visibility, opacity, blend, lock and scale range.",
+                    "properties": {},
+                    "required": [],
+                    "title": "layer.tree.list",
+                    "type": "object"
+                  },
+                  "capability": {
+                    "arguments": [],
+                    "availability": {
+                      "state": "implemented"
+                    },
+                    "bindings": {
+                      "cli": [
+                        "layers"
+                      ],
+                      "ffi": [
+                        "Engine.list_layers"
+                      ],
+                      "native": [
+                        "LayerListView",
+                        "DocumentState"
+                      ],
+                      "session": [
+                        "Session.list_layers",
+                        "Session.layer"
+                      ]
+                    },
+                    "cancellable": false,
+                    "domain": "layer",
+                    "effect": "inspect",
+                    "id": "layer.tree.list",
+                    "kind": "inspect",
+                    "owner": "#43",
+                    "prerequisites": [
+                      "open_document"
+                    ],
+                    "result": {
+                      "shape": "An array of layer rows (LayerSummary).",
+                      "type": "object"
+                    },
+                    "summary": "The layer tree, flattened depth first in drawing order: id, parent id, depth, name, kind, visibility, opacity, blend, lock and scale range.",
+                    "tests": [
+                      "layer_tree_list_matches_session",
+                      "layer_tree_edits_are_listed_and_undoable",
+                      "layer_tree_edits_through_the_engine"
+                    ],
+                    "undoable": false,
+                    "version": 1
+                  }
+                },
+                "revision": 38,
+                "summary": "Operation layer.tree.list"
+              }
+            },
+            {
+              "operation_id": "layer.tree.list",
+              "key": "op:21a463e6-0931-41eb-85b4-a2f8bfd38bdd:3",
+              "actual_outcome": {
+                "outcome": "success",
+                "result": [
+                  {
+                    "attribution": null,
+                    "blend": "normal",
+                    "depth": 0,
+                    "id": "0b4974bc-bcb9-4c0f-90fd-03cf596dfdff",
+                    "kind": "vector",
+                    "locked": false,
+                    "max_scale": null,
+                    "min_scale": null,
+                    "name": "Tetons Lakes",
+                    "opacity": 0.8,
+                    "parent_id": null,
+                    "visible": true
+                  },
+                  {
+                    "attribution": null,
+                    "blend": "normal",
+                    "depth": 0,
+                    "id": "b68f0da0-73b7-4e2b-af5e-dd5eada1138d",
+                    "kind": "vector",
+                    "locked": false,
+                    "max_scale": null,
+                    "min_scale": null,
+                    "name": "Waterways",
+                    "opacity": 0.6,
+                    "parent_id": null,
+                    "visible": true
+                  }
+                ],
+                "revision": 38,
+                "summary": "2 layer(s)"
+              }
+            }
+          ],
+          "responses": [
+            "The layers and their names are:\n\n1. Tetons Lakes\n2. Waterways"
+          ],
+          "input_counts": [
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 0,
+              "history_payload_retained": false,
+              "input_id": "833758F9-3F79-438A-8565-EEFC43F9942A",
+              "input_tokens": 2894,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2894,
+              "request_id": null,
+              "reserved_output": 512,
+              "stage": "proposed_before_sdk"
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 2,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "AE708748-34C7-4D79-8584-388C5EF38E5E",
+              "input_tokens": 2894,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2894,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "8FE7615E-2DCA-43E0-BEBF-9BA1F1F47333",
+              "reserved_output": 512,
+              "sampling_option_present": false,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default"
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 5,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "26BAFE90-8CDB-4234-BEFE-5D249D925952",
+              "input_tokens": 3040,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2894,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "8FE7615E-2DCA-43E0-BEBF-9BA1F1F47333",
+              "reserved_output": 512,
+              "sampling_option_present": false,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default"
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 8,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "30255D47-22D6-4D71-BE9A-78571D3BA5B0",
+              "input_tokens": 3193,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2894,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "8FE7615E-2DCA-43E0-BEBF-9BA1F1F47333",
+              "reserved_output": 512,
+              "sampling_option_present": false,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default"
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 11,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "BEFE4436-8BD5-4CE3-9753-9F24D492377D",
+              "input_tokens": 3477,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2894,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "8FE7615E-2DCA-43E0-BEBF-9BA1F1F47333",
+              "reserved_output": 512,
+              "sampling_option_present": false,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default"
+            }
+          ],
+          "output_tokens": null,
+          "output_tokens_status": "not retained by this production runner; unavailable, not inferred from text or response cap",
+          "terminal_summary": {
+            "completion": null,
+            "final_revision": 38,
+            "has_in_flight_effect": false,
+            "message": {
+              "credentials_redacted": false,
+              "hash_scope": "complete credential-redacted terminal message",
+              "sha256": "9b764b82279c7616d53f49f798736e8d32c2283e9441b01b652de89b520e840f",
+              "text": "The model returned an answer using current inspection results. The answer remains model-authored.",
+              "truncated": false,
+              "utf8_bytes": 97
+            },
+            "run_id": "21a463e6-0931-41eb-85b4-a2f8bfd38bdd",
+            "schema_version": 1,
+            "scope": "last actual AgentRunSummary; diagnostic only",
+            "stage": "completed",
+            "summary_available": true,
+            "tool_calls": 3
+          },
+          "effects": [],
+          "source_unchanged": true,
+          "runner_sha256_unchanged": true,
+          "actual_generation_started": true,
+          "startup_or_driver_error": null,
+          "evidence_sha256": "c7b7955dc8ec066044a4fe6eb5aedf7595f1ff651d9aaf9f180561cdd0627275",
+          "private_case": "/tmp/m31-682-qa/checkpoint12/read-attempt02/cases/simple-read",
+          "limits": "Actual 4096 context / 512 response reserve and cap; no threshold, scope or protocol relaxation"
+        }
+      },
+      "evidence": {
+        "source": "/tmp/m31-682-qa/checkpoint12/read-attempt02/cases/simple-read/evidence.json",
+        "sha256": "c7b7955dc8ec066044a4fe6eb5aedf7595f1ff651d9aaf9f180561cdd0627275",
+        "bytes": 196833,
+        "summary": {
+          "name": "simple-read",
+          "prompt": "List the layers and report their names without changing the map.",
+          "started_utc": "2026-10-15T23:57:11.756636+00:00",
+          "finished_utc": "2026-10-15T23:57:26.171344+00:00",
+          "runner_sha256": "162ee798dc415492b3d2636458b6b4d81f0397d3386eca19272f88e5b09f9fec",
+          "source_input_project_sha256": "e58dab52d8d7d5e043996f9054a68285b81b0f5d95c0c697757a2d70ce76b96a",
+          "profile": "qwen3-4b-pair",
+          "os_version": "27.0.1",
+          "architecture": "arm64",
+          "source_commit": "4452c52937f867cd02df78d627c45b5765391216",
+          "app_source_tree": "b452667e3eca6a6ca783656713d4cb9d140fae64",
+          "engine_source_tree": "ba371742a111d6a960d63f7573578165de8cf62d",
+          "scope": "full",
+          "limits": {
+            "wall_seconds": 180,
+            "tool_calls": 20,
+            "repairs": 2
+          },
+          "trusted_preparation_note": "verified persisted baseline; no manual setup issued",
+          "baseline_evidence_limit": "Filesystem checks prove persisted input only; ready/turn_ready do not expose live engine revision. Post-run acceptance requires runs.base_revision=38 and actual first current-run engine receipts.",
+          "limits_note": "Smoke diagnostics only; full scope is an explicit trusted headless host choice, not native preview activation. No model/hardware/performance qualification.",
+          "done": {
+            "document_id": "a6142ae3-1647-4c7a-b57b-bc70e3eec016",
+            "generation_started": true,
+            "has_in_flight_effect": false,
+            "metadata": {
+              "actual_models": [
+                {
+                  "quantization": "4-bit, group 64",
+                  "reference": {
+                    "kind": "mlx",
+                    "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+                    "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+                  },
+                  "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+                  "runtime": "mlx-swift-lm 3.32.3",
+                  "weights_bytes": 2277298813
+                }
+              ],
+              "capability_scope": "Full Agent",
+              "catalog_pins": [
+                {
+                  "context_tokens": 262144,
+                  "files": [
+                    {
+                      "bytes": 969,
+                      "path": "README.md",
+                      "sha256": "7b17ce562d7ea121c86d2ffdf660eed3726ac5b52cacfa9f1de11a65969f5657"
+                    },
+                    {
+                      "bytes": 707,
+                      "path": "added_tokens.json",
+                      "sha256": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680"
+                    },
+                    {
+                      "bytes": 4040,
+                      "path": "chat_template.jinja",
+                      "sha256": "40c21f34cf67d8c760ef72f8ad3ae5afad514299d4b06e91dd9a8d705af7b541"
+                    },
+                    {
+                      "bytes": 938,
+                      "path": "config.json",
+                      "sha256": "574349e5a343236546fda55e4744a76e181f534182d7dc60ff1bad7e7a502849"
+                    },
+                    {
+                      "bytes": 238,
+                      "path": "generation_config.json",
+                      "sha256": "835fffe355c9438e7a25be099b3fccaa98350b83451f9fd2d99512e74f1ade48"
+                    },
+                    {
+                      "bytes": 2263022417,
+                      "path": "model.safetensors",
+                      "sha256": "2a73c6c248601ab904e035548abd8e6abb65ea27dcb5f342fb0a8910eb44173f"
+                    },
+                    {
+                      "bytes": 63964,
+                      "path": "model.safetensors.index.json",
+                      "sha256": "388d811b8b7c2608dd04cce1bcb04a8bf715d19b42790894e6d3427ff429a777"
+                    },
+                    {
+                      "bytes": 613,
+                      "path": "special_tokens_map.json",
+                      "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd"
+                    },
+                    {
+                      "bytes": 11422654,
+                      "path": "tokenizer.json",
+                      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+                    },
+                    {
+                      "bytes": 5440,
+                      "path": "tokenizer_config.json",
+                      "sha256": "4397cc477eb6d79715ccd2000accd6b3531928f30029665832fa1b255f24d2b9"
+                    },
+                    {
+                      "bytes": 2776833,
+                      "path": "vocab.json",
+                      "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+                    }
+                  ],
+                  "id": "qwen3-4b-instruct-2507-4bit",
+                  "licence": {
+                    "files": [
+                      "README.md"
+                    ],
+                    "spdx": "Apache-2.0"
+                  },
+                  "notes": "Text and tool calling; non-thinking Instruct-2507. #499 shipped pair; licence declared in the model card (upstream LICENSE: https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/blob/main/LICENSE).",
+                  "quantization": "4bit-g64",
+                  "reference": {
+                    "kind": "mlx",
+                    "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+                    "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+                  },
+                  "role": "text",
+                  "total_bytes": 2277298813
+                },
+                {
+                  "context_tokens": 262144,
+                  "files": [
+                    {
+                      "bytes": 572,
+                      "path": "README.md",
+                      "sha256": "d0761303276b99006238f4a2c88f153109025c796b5e929145985b05700d1042"
+                    },
+                    {
+                      "bytes": 707,
+                      "path": "added_tokens.json",
+                      "sha256": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680"
+                    },
+                    {
+                      "bytes": 5292,
+                      "path": "chat_template.jinja",
+                      "sha256": "3636d0f0bd6bef02654cdffdc447b79cb2cef8ab02cc75267345946291a489e4"
+                    },
+                    {
+                      "bytes": 5502,
+                      "path": "chat_template.json",
+                      "sha256": "6f8a6a55027e3da5160105556cda5dd69f6423f1c32645f6730d32de7773d0c4"
+                    },
+                    {
+                      "bytes": 7137,
+                      "path": "config.json",
+                      "sha256": "07406d087dfb8a8849427a4da81bc9edd1dd942e518493629b5a983169b47820"
+                    },
+                    {
+                      "bytes": 269,
+                      "path": "generation_config.json",
+                      "sha256": "8469742d1fce0de951c8909b26a2c0c0d8490837ce476efb114da9e0cefc4d44"
+                    },
+                    {
+                      "bytes": 3093767283,
+                      "path": "model.safetensors",
+                      "sha256": "90eeb02604181dbcccd0a30a1f550a4a8928ca7dcbee4aee1449239306cfdfca"
+                    },
+                    {
+                      "bytes": 64742,
+                      "path": "model.safetensors.index.json",
+                      "sha256": "58a7841d7bff2548dd91577d216274a83cf1b500bc6a534b809d6c1b1707cf2b"
+                    },
+                    {
+                      "bytes": 782,
+                      "path": "preprocessor_config.json",
+                      "sha256": "93585062a80db5e8ca038efc7726a3e6411d9db948472d81d63c6303993be8c5"
+                    },
+                    {
+                      "bytes": 613,
+                      "path": "special_tokens_map.json",
+                      "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd"
+                    },
+                    {
+                      "bytes": 11422654,
+                      "path": "tokenizer.json",
+                      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+                    },
+                    {
+                      "bytes": 5445,
+                      "path": "tokenizer_config.json",
+                      "sha256": "81ec7bb9530159b326c0bef1d0b6c33d392090524014ea3f0123a3c1eb9c2af5"
+                    },
+                    {
+                      "bytes": 817,
+                      "path": "video_preprocessor_config.json",
+                      "sha256": "59c5c9eb52182eb14c06ffb10ca9effd29adce5f238a95de23ca14a38dbd2cb1"
+                    },
+                    {
+                      "bytes": 2776833,
+                      "path": "vocab.json",
+                      "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+                    }
+                  ],
+                  "id": "qwen3-vl-4b-instruct-4bit",
+                  "licence": {
+                    "files": [
+                      "README.md"
+                    ],
+                    "spdx": "Apache-2.0"
+                  },
+                  "notes": "Vision. #499 shipped pair; licence declared in the model card (upstream LICENSE: https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct/blob/main/LICENSE). Ships a stale model.safetensors.index.json naming two shards; the snapshot has one model.safetensors (LocalModelStore.missingFiles accepts this).",
+                  "quantization": "4bit-g64",
+                  "reference": {
+                    "kind": "mlx",
+                    "repo": "mlx-community/Qwen3-VL-4B-Instruct-4bit",
+                    "revision": "2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b"
+                  },
+                  "role": "vision",
+                  "total_bytes": 3108058648
+                }
+              ],
+              "cold_warm": "fresh-process; later turns may be warm",
+              "configuration_sha256": "eb26153209823eb815c1a567f0fe3498287d200beb864c2617d098759d2b33a8",
+              "effective_scopes": [
+                {
+                  "name": "Full Agent",
+                  "retained_constraints": false,
+                  "run_id": "21A463E6-0931-41EB-85B4-A2F8BFD38BDD"
+                }
+              ],
+              "engine_version": "0.1.0",
+              "hardware": {
+                "architecture": "arm64",
+                "cpu_name": "Apple M3 Max",
+                "gpu_name": "Apple M3 Max",
+                "model": "Mac15,8",
+                "operating_system": "Version 27.0.1 (Build 26A434)",
+                "physical_memory_bytes": 68719476736,
+                "processor_count": 16
+              },
+              "limits": {
+                "repairs": 2,
+                "tool_calls": 20,
+                "wall_seconds": 180
+              },
+              "profile": {
+                "id": "qwen3-4b-pair",
+                "name": "Qwen3 4B text + Qwen3-VL 4B vision",
+                "recommended": false,
+                "text": {
+                  "kind": "mlx",
+                  "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+                  "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+                },
+                "vision": {
+                  "kind": "mlx",
+                  "repo": "mlx-community/Qwen3-VL-4B-Instruct-4bit",
+                  "revision": "2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b"
+                }
+              },
+              "provider_kind": "local",
+              "qualification": "unqualified-local-attempt",
+              "resource_policy": {
+                "declared_budget_bytes": 21474836480,
+                "engine_terrain_ledger_bytes": 536870912,
+                "id": "memory-higher",
+                "kv_cache_budget_bytes": 4294967296,
+                "resident_model_limit": 2,
+                "run_budgets": {
+                  "max_critiques": 3,
+                  "max_repairs": 2,
+                  "max_tool_calls": 20,
+                  "wall_clock": [
+                    6,
+                    9.31953555774269e+18
+                  ]
+                },
+                "targets": {
+                  "acknowledgment": [
+                    0,
+                    250000000000000000
+                  ],
+                  "minimum_warm_runs": 10,
+                  "scheduling_response": [
+                    0,
+                    1000000000000000000
+                  ],
+                  "warm_simple_edit_p95": [
+                    0,
+                    1.5e+19
+                  ]
+                },
+                "weights_budget_bytes": 12884901888
+              },
+              "runner_sha256": "162ee798dc415492b3d2636458b6b4d81f0397d3386eca19272f88e5b09f9fec",
+              "schema_version": 1,
+              "seed": null,
+              "sixteen_gb_reference_qualified": false,
+              "skill_identities": [],
+              "tool_manifest_sha256": "39cc862ef4e06b9f9ada81321f957c2439e37f37415382fbc55bacd1f96bfefc"
+            },
+            "outcome": "completed",
+            "package": "/private/tmp/m31-682-qa/checkpoint12/read-attempt02/cases/simple-read/output/final.bcarto",
+            "protocol": 1,
+            "provider_kind": "local",
+            "saved_revision": 38,
+            "task_id": "diagnostic-simple-read",
+            "tool_calls": 3,
+            "type": "done",
+            "unknown_effect": false,
+            "verified_tool_artifact": "verified-tools.jsonl",
+            "verified_tool_artifact_sha256": "491df80faae9a3c634f92c589d66b445032263046e563837fa70c7d947aca60f",
+            "verified_tool_records": 2
+          },
+          "exit_code": 0,
+          "final_project_sha256": "e58dab52d8d7d5e043996f9054a68285b81b0f5d95c0c697757a2d70ce76b96a",
+          "confinement": {
+            "pid": 70678,
+            "actual_executable": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Products/Debug/carto-agent-runner",
+            "qualified": true,
+            "scope": "Same-PID denied socket followed by actual runner exec; offline smoke only, no goal/model/hardware qualification"
+          }
+        },
+        "reported_models": [
+          {
+            "quantization": "4-bit, group 64",
+            "reference": {
+              "kind": "mlx",
+              "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+              "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+            },
+            "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+            "runtime": "mlx-swift-lm 3.32.3",
+            "weights_bytes": 2277298813
+          }
+        ],
+        "conversation_artifacts": [
+          {
+            "private_file": "a6142ae3-1647-4c7a-b57b-bc70e3eec016.sqlite",
+            "recorded_sha256": "70a362b35fa03bf1f0ccc4450a6c363d0f7edc341399ab90d83a708ca385dca8"
+          }
+        ]
+      },
+      "metadata": {
+        "source": "/tmp/m31-682-qa/checkpoint12/read-attempt02/cases/simple-read/output/metadata.json",
+        "sha256": "0d7d40f51d7daa8d05713e4faf39447309777d9cbff238d03a7652b200a5dd1e",
+        "bytes": 6224
+      },
+      "terminal_summary": {
+        "source": "/tmp/m31-682-qa/checkpoint12/read-attempt02/cases/simple-read/output/terminal-summary.json",
+        "sha256": "1fd1e4a2f46740314cbcc6cc5587b95318e9f4a13bcd83b31c50a024fb0f20cf",
+        "bytes": 569,
+        "data": {
+          "completion": null,
+          "final_revision": 38,
+          "has_in_flight_effect": false,
+          "message": {
+            "credentials_redacted": false,
+            "hash_scope": "complete credential-redacted terminal message",
+            "sha256": "9b764b82279c7616d53f49f798736e8d32c2283e9441b01b652de89b520e840f",
+            "text": "The model returned an answer using current inspection results. The answer remains model-authored.",
+            "truncated": false,
+            "utf8_bytes": 97
+          },
+          "run_id": "21a463e6-0931-41eb-85b4-a2f8bfd38bdd",
+          "schema_version": 1,
+          "scope": "last actual AgentRunSummary; diagnostic only",
+          "stage": "completed",
+          "summary_available": true,
+          "tool_calls": 3
+        }
+      },
+      "stdout": {
+        "source": "/tmp/m31-682-qa/checkpoint12/read-attempt02/cases/simple-read/stdout.jsonl",
+        "sha256": "8257f2a6f992d8201bf55aeb2afe6c1db753bb1b9cdb0ba94c3fed80912a16fc",
+        "bytes": 12283
+      },
+      "stderr": {
+        "source": "/tmp/m31-682-qa/checkpoint12/read-attempt02/cases/simple-read/stderr.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "bytes": 0
+      },
+      "verified_tools": {
+        "source": "/tmp/m31-682-qa/checkpoint12/read-attempt02/cases/simple-read/output/verified-tools.jsonl",
+        "sha256": "491df80faae9a3c634f92c589d66b445032263046e563837fa70c7d947aca60f",
+        "bytes": 2046
+      }
+    },
+    "continued-read-attempt01": {
+      "triage": {
+        "source": "/tmp/m31-682-qa/checkpoint12/continued-read-attempt01/triage.json",
+        "sha256": "ddcb3ac943808f80924740143aceb58ac848650509ee6c371b3324edb88734d2",
+        "bytes": 14011,
+        "data": {
+          "schema_version": 1,
+          "requested": [
+            "List current layer names without changing the map",
+            "List their names again using the current map"
+          ],
+          "success": false,
+          "attempts": 2,
+          "successes": 1,
+          "run_checks": [
+            {
+              "run_id": "f3bf66bb-6ba3-4b0b-a458-554a32a3114a",
+              "completed": true,
+              "same_revision": true,
+              "performed_current_read": true,
+              "response_has_names": true
+            },
+            {
+              "run_id": "e4703a34-75cb-4cb0-ad13-c056f21af5b8",
+              "completed": false,
+              "same_revision": true,
+              "performed_current_read": false,
+              "response_has_names": true
+            }
+          ],
+          "driver_exit_code": 0,
+          "process_seconds": 22.10524062499826,
+          "runs": [
+            {
+              "id": "f3bf66bb-6ba3-4b0b-a458-554a32a3114a",
+              "state": "completed",
+              "base_revision": 38,
+              "final_revision": 38,
+              "started_at": 1792108664.034336,
+              "ended_at": 1792108677.482188
+            },
+            {
+              "id": "e4703a34-75cb-4cb0-ad13-c056f21af5b8",
+              "state": "failed",
+              "base_revision": 38,
+              "final_revision": 38,
+              "started_at": 1792108677.492715,
+              "ended_at": 1792108684.965654
+            }
+          ],
+          "tool_calls": [
+            {
+              "run_id": "f3bf66bb-6ba3-4b0b-a458-554a32a3114a",
+              "operation_id": "capability.registry.describe",
+              "key": "op:f3bf66bb-6ba3-4b0b-a458-554a32a3114a:2",
+              "arguments": {
+                "id": "layer.tree.list"
+              }
+            },
+            {
+              "run_id": "f3bf66bb-6ba3-4b0b-a458-554a32a3114a",
+              "operation_id": "layer.tree.list",
+              "key": "op:f3bf66bb-6ba3-4b0b-a458-554a32a3114a:3",
+              "arguments": {}
+            }
+          ],
+          "actual_results": [
+            {
+              "run_id": "f3bf66bb-6ba3-4b0b-a458-554a32a3114a",
+              "operation_id": "capability.registry.describe",
+              "key": "op:f3bf66bb-6ba3-4b0b-a458-554a32a3114a:2",
+              "actual_outcome": {
+                "outcome": "success",
+                "result": {
+                  "argument_schema": {
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "additionalProperties": false,
+                    "description": "The layer tree, flattened depth first in drawing order: id, parent id, depth, name, kind, visibility, opacity, blend, lock and scale range.",
+                    "properties": {},
+                    "required": [],
+                    "title": "layer.tree.list",
+                    "type": "object"
+                  },
+                  "capability": {
+                    "arguments": [],
+                    "availability": {
+                      "state": "implemented"
+                    },
+                    "bindings": {
+                      "cli": [
+                        "layers"
+                      ],
+                      "ffi": [
+                        "Engine.list_layers"
+                      ],
+                      "native": [
+                        "LayerListView",
+                        "DocumentState"
+                      ],
+                      "session": [
+                        "Session.list_layers",
+                        "Session.layer"
+                      ]
+                    },
+                    "cancellable": false,
+                    "domain": "layer",
+                    "effect": "inspect",
+                    "id": "layer.tree.list",
+                    "kind": "inspect",
+                    "owner": "#43",
+                    "prerequisites": [
+                      "open_document"
+                    ],
+                    "result": {
+                      "shape": "An array of layer rows (LayerSummary).",
+                      "type": "object"
+                    },
+                    "summary": "The layer tree, flattened depth first in drawing order: id, parent id, depth, name, kind, visibility, opacity, blend, lock and scale range.",
+                    "tests": [
+                      "layer_tree_list_matches_session",
+                      "layer_tree_edits_are_listed_and_undoable",
+                      "layer_tree_edits_through_the_engine"
+                    ],
+                    "undoable": false,
+                    "version": 1
+                  }
+                },
+                "revision": 38,
+                "summary": "Operation layer.tree.list"
+              }
+            },
+            {
+              "run_id": "f3bf66bb-6ba3-4b0b-a458-554a32a3114a",
+              "operation_id": "layer.tree.list",
+              "key": "op:f3bf66bb-6ba3-4b0b-a458-554a32a3114a:3",
+              "actual_outcome": {
+                "outcome": "success",
+                "result": [
+                  {
+                    "attribution": null,
+                    "blend": "normal",
+                    "depth": 0,
+                    "id": "0b4974bc-bcb9-4c0f-90fd-03cf596dfdff",
+                    "kind": "vector",
+                    "locked": false,
+                    "max_scale": null,
+                    "min_scale": null,
+                    "name": "Tetons Lakes",
+                    "opacity": 0.8,
+                    "parent_id": null,
+                    "visible": true
+                  },
+                  {
+                    "attribution": null,
+                    "blend": "normal",
+                    "depth": 0,
+                    "id": "b68f0da0-73b7-4e2b-af5e-dd5eada1138d",
+                    "kind": "vector",
+                    "locked": false,
+                    "max_scale": null,
+                    "min_scale": null,
+                    "name": "Waterways",
+                    "opacity": 0.6,
+                    "parent_id": null,
+                    "visible": true
+                  }
+                ],
+                "revision": 38,
+                "summary": "2 layer(s)"
+              }
+            }
+          ],
+          "responses": [
+            {
+              "run_id": "f3bf66bb-6ba3-4b0b-a458-554a32a3114a",
+              "text": "The layers and their names are:\n\n1. Tetons Lakes\n2. Waterways"
+            },
+            {
+              "run_id": "e4703a34-75cb-4cb0-ad13-c056f21af5b8",
+              "text": "The layers and their names are:\n\n1. Tetons Lakes  \n2. Waterways"
+            },
+            {
+              "run_id": "e4703a34-75cb-4cb0-ad13-c056f21af5b8",
+              "text": "The layers and their names are:\n\n1. Tetons Lakes  \n2. Waterways"
+            }
+          ],
+          "input_counts": [
+            {
+              "run_id": "f3bf66bb-6ba3-4b0b-a458-554a32a3114a",
+              "input_context": {
+                "context_ceiling": 4096,
+                "fit_basis": "complete_input_count",
+                "fits": true,
+                "history_entries": 0,
+                "history_payload_retained": false,
+                "input_id": "1F81C522-B5B5-4E82-900A-8CBF9E4C7188",
+                "input_tokens": 2894,
+                "method": "modelTemplate",
+                "minimum_method": "modelTemplate",
+                "minimum_tokens": 2894,
+                "request_id": null,
+                "reserved_output": 512,
+                "stage": "proposed_before_sdk"
+              }
+            },
+            {
+              "run_id": "f3bf66bb-6ba3-4b0b-a458-554a32a3114a",
+              "input_context": {
+                "context_ceiling": 4096,
+                "fit_basis": "complete_input_count",
+                "fits": true,
+                "history_entries": 2,
+                "history_payload_retained": false,
+                "include_schema_in_prompt": null,
+                "input_id": "ECE69F38-C641-495D-A4D1-D5D3B47E786A",
+                "input_tokens": 2894,
+                "maximum_response_tokens": 512,
+                "method": "modelTemplate",
+                "minimum_method": "modelTemplate",
+                "minimum_tokens": 2894,
+                "output_schema_present": false,
+                "reasoning_option_present": false,
+                "request_id": "BD70F389-555A-40BF-ADE2-A07E7B608ACD",
+                "reserved_output": 512,
+                "sampling_option_present": false,
+                "stage": "actual_executor_request",
+                "temperature": null,
+                "tool_calling_mode": "provider_default"
+              }
+            },
+            {
+              "run_id": "f3bf66bb-6ba3-4b0b-a458-554a32a3114a",
+              "input_context": {
+                "context_ceiling": 4096,
+                "fit_basis": "complete_input_count",
+                "fits": true,
+                "history_entries": 5,
+                "history_payload_retained": false,
+                "include_schema_in_prompt": null,
+                "input_id": "EBDDADFA-9047-40A8-BABA-8EA6D7C1C1EA",
+                "input_tokens": 3041,
+                "maximum_response_tokens": 512,
+                "method": "modelTemplate",
+                "minimum_method": "modelTemplate",
+                "minimum_tokens": 2894,
+                "output_schema_present": false,
+                "reasoning_option_present": false,
+                "request_id": "BD70F389-555A-40BF-ADE2-A07E7B608ACD",
+                "reserved_output": 512,
+                "sampling_option_present": false,
+                "stage": "actual_executor_request",
+                "temperature": null,
+                "tool_calling_mode": "provider_default"
+              }
+            },
+            {
+              "run_id": "f3bf66bb-6ba3-4b0b-a458-554a32a3114a",
+              "input_context": {
+                "context_ceiling": 4096,
+                "fit_basis": "complete_input_count",
+                "fits": true,
+                "history_entries": 8,
+                "history_payload_retained": false,
+                "include_schema_in_prompt": null,
+                "input_id": "5DB3A614-2C57-4FDF-B72C-5BDD7A0E58BF",
+                "input_tokens": 3195,
+                "maximum_response_tokens": 512,
+                "method": "modelTemplate",
+                "minimum_method": "modelTemplate",
+                "minimum_tokens": 2894,
+                "output_schema_present": false,
+                "reasoning_option_present": false,
+                "request_id": "BD70F389-555A-40BF-ADE2-A07E7B608ACD",
+                "reserved_output": 512,
+                "sampling_option_present": false,
+                "stage": "actual_executor_request",
+                "temperature": null,
+                "tool_calling_mode": "provider_default"
+              }
+            },
+            {
+              "run_id": "f3bf66bb-6ba3-4b0b-a458-554a32a3114a",
+              "input_context": {
+                "context_ceiling": 4096,
+                "fit_basis": "complete_input_count",
+                "fits": true,
+                "history_entries": 11,
+                "history_payload_retained": false,
+                "include_schema_in_prompt": null,
+                "input_id": "8439389D-9C31-4379-B6DE-96BFBD4A5D63",
+                "input_tokens": 3480,
+                "maximum_response_tokens": 512,
+                "method": "modelTemplate",
+                "minimum_method": "modelTemplate",
+                "minimum_tokens": 2894,
+                "output_schema_present": false,
+                "reasoning_option_present": false,
+                "request_id": "BD70F389-555A-40BF-ADE2-A07E7B608ACD",
+                "reserved_output": 512,
+                "sampling_option_present": false,
+                "stage": "actual_executor_request",
+                "temperature": null,
+                "tool_calling_mode": "provider_default"
+              }
+            },
+            {
+              "run_id": "e4703a34-75cb-4cb0-ad13-c056f21af5b8",
+              "input_context": {
+                "context_ceiling": 4096,
+                "fit_basis": "complete_input_count",
+                "fits": true,
+                "history_entries": 11,
+                "history_payload_retained": false,
+                "input_id": "FE7C4041-8AB6-4AC2-95D2-4A550CDE7326",
+                "input_tokens": 3325,
+                "method": "modelTemplate",
+                "minimum_method": "modelTemplate",
+                "minimum_tokens": 2700,
+                "request_id": null,
+                "reserved_output": 512,
+                "stage": "proposed_before_sdk"
+              }
+            },
+            {
+              "run_id": "e4703a34-75cb-4cb0-ad13-c056f21af5b8",
+              "input_context": {
+                "context_ceiling": 4096,
+                "fit_basis": "complete_input_count",
+                "fits": true,
+                "history_entries": 13,
+                "history_payload_retained": false,
+                "include_schema_in_prompt": null,
+                "input_id": "5EFFECB7-285E-4E6A-B0B6-129EA4121CEE",
+                "input_tokens": 3325,
+                "maximum_response_tokens": 512,
+                "method": "modelTemplate",
+                "minimum_method": "modelTemplate",
+                "minimum_tokens": 2700,
+                "output_schema_present": false,
+                "reasoning_option_present": false,
+                "request_id": "137D3713-A9F4-4491-8B51-BA0020156327",
+                "reserved_output": 512,
+                "sampling_option_present": false,
+                "stage": "actual_executor_request",
+                "temperature": null,
+                "tool_calling_mode": "provider_default"
+              }
+            },
+            {
+              "run_id": "e4703a34-75cb-4cb0-ad13-c056f21af5b8",
+              "input_context": {
+                "context_ceiling": 4096,
+                "fit_basis": "complete_input_count",
+                "fits": true,
+                "history_entries": 13,
+                "history_payload_retained": false,
+                "input_id": "9BE43633-8530-4B14-B533-D44F29192B9F",
+                "input_tokens": 3449,
+                "method": "modelTemplate",
+                "minimum_method": "modelTemplate",
+                "minimum_tokens": 2788,
+                "request_id": null,
+                "reserved_output": 512,
+                "stage": "proposed_before_sdk"
+              }
+            },
+            {
+              "run_id": "e4703a34-75cb-4cb0-ad13-c056f21af5b8",
+              "input_context": {
+                "context_ceiling": 4096,
+                "fit_basis": "complete_input_count",
+                "fits": true,
+                "history_entries": 15,
+                "history_payload_retained": false,
+                "include_schema_in_prompt": null,
+                "input_id": "43510AA1-9EB5-420F-B55E-7BC50D7CE14E",
+                "input_tokens": 3449,
+                "maximum_response_tokens": 512,
+                "method": "modelTemplate",
+                "minimum_method": "modelTemplate",
+                "minimum_tokens": 2788,
+                "output_schema_present": false,
+                "reasoning_option_present": false,
+                "request_id": "AD06C982-7C71-4181-A70C-47AA14C0F854",
+                "reserved_output": 512,
+                "sampling_option_present": false,
+                "stage": "actual_executor_request",
+                "temperature": null,
+                "tool_calling_mode": "provider_default"
+              }
+            }
+          ],
+          "output_tokens": null,
+          "output_tokens_status": "not retained by this production runner; unavailable, not inferred from text or response cap",
+          "terminal_summary": {
+            "completion": null,
+            "final_revision": 38,
+            "has_in_flight_effect": false,
+            "message": {
+              "credentials_redacted": false,
+              "hash_scope": "complete credential-redacted terminal message",
+              "sha256": "b89c5a1e8478cc790754c7a82bfe2a074ae0f5847286239d5f92da41ac421b23",
+              "text": "No substantive current-revision read from this user goal is available. A schema description or earlier read is insufficient. The bounded completion recovery ended with incomplete work. Verified partial outcomes and model-authored text are retained.",
+              "truncated": false,
+              "utf8_bytes": 248
+            },
+            "run_id": "e4703a34-75cb-4cb0-ad13-c056f21af5b8",
+            "schema_version": 1,
+            "scope": "last actual AgentRunSummary; diagnostic only",
+            "stage": "failed",
+            "summary_available": true,
+            "tool_calls": 0
+          },
+          "effects": [],
+          "source_unchanged": true,
+          "runner_sha256_unchanged": true,
+          "actual_generation_started": true,
+          "startup_or_driver_error": null,
+          "evidence_sha256": "6138f4e3dd2c518f1a46a6f024e23f5fe3bc145ac3b172d5741be0b7fcafd125",
+          "private_case": "/tmp/m31-682-qa/checkpoint12/continued-read-attempt01/cases/continued-read",
+          "limits": "Actual 4096 context / 512 response reserve and cap; no threshold, scope or protocol relaxation"
+        }
+      },
+      "evidence": {
+        "source": "/tmp/m31-682-qa/checkpoint12/continued-read-attempt01/cases/continued-read/evidence.json",
+        "sha256": "6138f4e3dd2c518f1a46a6f024e23f5fe3bc145ac3b172d5741be0b7fcafd125",
+        "bytes": 327432,
+        "summary": {
+          "name": "continued-read",
+          "prompt": [
+            "List the layers and report their names without changing the map.",
+            "List their names again using the current map."
+          ],
+          "started_utc": "2026-10-15T23:57:43.308899+00:00",
+          "finished_utc": "2026-10-15T23:58:05.244539+00:00",
+          "runner_sha256": "162ee798dc415492b3d2636458b6b4d81f0397d3386eca19272f88e5b09f9fec",
+          "source_input_project_sha256": "e58dab52d8d7d5e043996f9054a68285b81b0f5d95c0c697757a2d70ce76b96a",
+          "profile": "qwen3-4b-pair",
+          "os_version": "27.0.1",
+          "architecture": "arm64",
+          "source_commit": "4452c52937f867cd02df78d627c45b5765391216",
+          "app_source_tree": "b452667e3eca6a6ca783656713d4cb9d140fae64",
+          "engine_source_tree": "ba371742a111d6a960d63f7573578165de8cf62d",
+          "scope": "full",
+          "limits": {
+            "wall_seconds": 180,
+            "tool_calls": 20,
+            "repairs": 2
+          },
+          "trusted_preparation_note": "verified persisted baseline; no manual setup issued",
+          "baseline_evidence_limit": "Filesystem checks prove persisted input only; ready/turn_ready do not expose live engine revision. Post-run acceptance requires runs.base_revision=38 and actual first current-run engine receipts.",
+          "limits_note": "Smoke diagnostics only; full scope is an explicit trusted headless host choice, not native preview activation. No model/hardware/performance qualification.",
+          "done": {
+            "document_id": "a6142ae3-1647-4c7a-b57b-bc70e3eec016",
+            "generation_started": true,
+            "has_in_flight_effect": false,
+            "metadata": {
+              "actual_models": [
+                {
+                  "quantization": "4-bit, group 64",
+                  "reference": {
+                    "kind": "mlx",
+                    "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+                    "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+                  },
+                  "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+                  "runtime": "mlx-swift-lm 3.32.3",
+                  "weights_bytes": 2277298813
+                }
+              ],
+              "capability_scope": "Full Agent",
+              "catalog_pins": [
+                {
+                  "context_tokens": 262144,
+                  "files": [
+                    {
+                      "bytes": 969,
+                      "path": "README.md",
+                      "sha256": "7b17ce562d7ea121c86d2ffdf660eed3726ac5b52cacfa9f1de11a65969f5657"
+                    },
+                    {
+                      "bytes": 707,
+                      "path": "added_tokens.json",
+                      "sha256": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680"
+                    },
+                    {
+                      "bytes": 4040,
+                      "path": "chat_template.jinja",
+                      "sha256": "40c21f34cf67d8c760ef72f8ad3ae5afad514299d4b06e91dd9a8d705af7b541"
+                    },
+                    {
+                      "bytes": 938,
+                      "path": "config.json",
+                      "sha256": "574349e5a343236546fda55e4744a76e181f534182d7dc60ff1bad7e7a502849"
+                    },
+                    {
+                      "bytes": 238,
+                      "path": "generation_config.json",
+                      "sha256": "835fffe355c9438e7a25be099b3fccaa98350b83451f9fd2d99512e74f1ade48"
+                    },
+                    {
+                      "bytes": 2263022417,
+                      "path": "model.safetensors",
+                      "sha256": "2a73c6c248601ab904e035548abd8e6abb65ea27dcb5f342fb0a8910eb44173f"
+                    },
+                    {
+                      "bytes": 63964,
+                      "path": "model.safetensors.index.json",
+                      "sha256": "388d811b8b7c2608dd04cce1bcb04a8bf715d19b42790894e6d3427ff429a777"
+                    },
+                    {
+                      "bytes": 613,
+                      "path": "special_tokens_map.json",
+                      "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd"
+                    },
+                    {
+                      "bytes": 11422654,
+                      "path": "tokenizer.json",
+                      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+                    },
+                    {
+                      "bytes": 5440,
+                      "path": "tokenizer_config.json",
+                      "sha256": "4397cc477eb6d79715ccd2000accd6b3531928f30029665832fa1b255f24d2b9"
+                    },
+                    {
+                      "bytes": 2776833,
+                      "path": "vocab.json",
+                      "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+                    }
+                  ],
+                  "id": "qwen3-4b-instruct-2507-4bit",
+                  "licence": {
+                    "files": [
+                      "README.md"
+                    ],
+                    "spdx": "Apache-2.0"
+                  },
+                  "notes": "Text and tool calling; non-thinking Instruct-2507. #499 shipped pair; licence declared in the model card (upstream LICENSE: https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/blob/main/LICENSE).",
+                  "quantization": "4bit-g64",
+                  "reference": {
+                    "kind": "mlx",
+                    "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+                    "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+                  },
+                  "role": "text",
+                  "total_bytes": 2277298813
+                },
+                {
+                  "context_tokens": 262144,
+                  "files": [
+                    {
+                      "bytes": 572,
+                      "path": "README.md",
+                      "sha256": "d0761303276b99006238f4a2c88f153109025c796b5e929145985b05700d1042"
+                    },
+                    {
+                      "bytes": 707,
+                      "path": "added_tokens.json",
+                      "sha256": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680"
+                    },
+                    {
+                      "bytes": 5292,
+                      "path": "chat_template.jinja",
+                      "sha256": "3636d0f0bd6bef02654cdffdc447b79cb2cef8ab02cc75267345946291a489e4"
+                    },
+                    {
+                      "bytes": 5502,
+                      "path": "chat_template.json",
+                      "sha256": "6f8a6a55027e3da5160105556cda5dd69f6423f1c32645f6730d32de7773d0c4"
+                    },
+                    {
+                      "bytes": 7137,
+                      "path": "config.json",
+                      "sha256": "07406d087dfb8a8849427a4da81bc9edd1dd942e518493629b5a983169b47820"
+                    },
+                    {
+                      "bytes": 269,
+                      "path": "generation_config.json",
+                      "sha256": "8469742d1fce0de951c8909b26a2c0c0d8490837ce476efb114da9e0cefc4d44"
+                    },
+                    {
+                      "bytes": 3093767283,
+                      "path": "model.safetensors",
+                      "sha256": "90eeb02604181dbcccd0a30a1f550a4a8928ca7dcbee4aee1449239306cfdfca"
+                    },
+                    {
+                      "bytes": 64742,
+                      "path": "model.safetensors.index.json",
+                      "sha256": "58a7841d7bff2548dd91577d216274a83cf1b500bc6a534b809d6c1b1707cf2b"
+                    },
+                    {
+                      "bytes": 782,
+                      "path": "preprocessor_config.json",
+                      "sha256": "93585062a80db5e8ca038efc7726a3e6411d9db948472d81d63c6303993be8c5"
+                    },
+                    {
+                      "bytes": 613,
+                      "path": "special_tokens_map.json",
+                      "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd"
+                    },
+                    {
+                      "bytes": 11422654,
+                      "path": "tokenizer.json",
+                      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+                    },
+                    {
+                      "bytes": 5445,
+                      "path": "tokenizer_config.json",
+                      "sha256": "81ec7bb9530159b326c0bef1d0b6c33d392090524014ea3f0123a3c1eb9c2af5"
+                    },
+                    {
+                      "bytes": 817,
+                      "path": "video_preprocessor_config.json",
+                      "sha256": "59c5c9eb52182eb14c06ffb10ca9effd29adce5f238a95de23ca14a38dbd2cb1"
+                    },
+                    {
+                      "bytes": 2776833,
+                      "path": "vocab.json",
+                      "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+                    }
+                  ],
+                  "id": "qwen3-vl-4b-instruct-4bit",
+                  "licence": {
+                    "files": [
+                      "README.md"
+                    ],
+                    "spdx": "Apache-2.0"
+                  },
+                  "notes": "Vision. #499 shipped pair; licence declared in the model card (upstream LICENSE: https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct/blob/main/LICENSE). Ships a stale model.safetensors.index.json naming two shards; the snapshot has one model.safetensors (LocalModelStore.missingFiles accepts this).",
+                  "quantization": "4bit-g64",
+                  "reference": {
+                    "kind": "mlx",
+                    "repo": "mlx-community/Qwen3-VL-4B-Instruct-4bit",
+                    "revision": "2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b"
+                  },
+                  "role": "vision",
+                  "total_bytes": 3108058648
+                }
+              ],
+              "cold_warm": "fresh-process; later turns may be warm",
+              "configuration_sha256": "eb26153209823eb815c1a567f0fe3498287d200beb864c2617d098759d2b33a8",
+              "effective_scopes": [
+                {
+                  "name": "Full Agent",
+                  "retained_constraints": false,
+                  "run_id": "F3BF66BB-6BA3-4B0B-A458-554A32A3114A"
+                },
+                {
+                  "name": "Full Agent",
+                  "retained_constraints": false,
+                  "run_id": "E4703A34-75CB-4CB0-AD13-C056F21AF5B8"
+                }
+              ],
+              "engine_version": "0.1.0",
+              "hardware": {
+                "architecture": "arm64",
+                "cpu_name": "Apple M3 Max",
+                "gpu_name": "Apple M3 Max",
+                "model": "Mac15,8",
+                "operating_system": "Version 27.0.1 (Build 26A434)",
+                "physical_memory_bytes": 68719476736,
+                "processor_count": 16
+              },
+              "limits": {
+                "repairs": 2,
+                "tool_calls": 20,
+                "wall_seconds": 180
+              },
+              "profile": {
+                "id": "qwen3-4b-pair",
+                "name": "Qwen3 4B text + Qwen3-VL 4B vision",
+                "recommended": false,
+                "text": {
+                  "kind": "mlx",
+                  "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+                  "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+                },
+                "vision": {
+                  "kind": "mlx",
+                  "repo": "mlx-community/Qwen3-VL-4B-Instruct-4bit",
+                  "revision": "2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b"
+                }
+              },
+              "provider_kind": "local",
+              "qualification": "unqualified-local-attempt",
+              "resource_policy": {
+                "declared_budget_bytes": 21474836480,
+                "engine_terrain_ledger_bytes": 536870912,
+                "id": "memory-higher",
+                "kv_cache_budget_bytes": 4294967296,
+                "resident_model_limit": 2,
+                "run_budgets": {
+                  "max_critiques": 3,
+                  "max_repairs": 2,
+                  "max_tool_calls": 20,
+                  "wall_clock": [
+                    6,
+                    9.31953555774269e+18
+                  ]
+                },
+                "targets": {
+                  "acknowledgment": [
+                    0,
+                    250000000000000000
+                  ],
+                  "minimum_warm_runs": 10,
+                  "scheduling_response": [
+                    0,
+                    1000000000000000000
+                  ],
+                  "warm_simple_edit_p95": [
+                    0,
+                    1.5e+19
+                  ]
+                },
+                "weights_budget_bytes": 12884901888
+              },
+              "runner_sha256": "162ee798dc415492b3d2636458b6b4d81f0397d3386eca19272f88e5b09f9fec",
+              "schema_version": 1,
+              "seed": null,
+              "sixteen_gb_reference_qualified": false,
+              "skill_identities": [],
+              "tool_manifest_sha256": "39cc862ef4e06b9f9ada81321f957c2439e37f37415382fbc55bacd1f96bfefc"
+            },
+            "outcome": "refused",
+            "package": "/private/tmp/m31-682-qa/checkpoint12/continued-read-attempt01/cases/continued-read/output/final.bcarto",
+            "protocol": 1,
+            "provider_kind": "local",
+            "saved_revision": 38,
+            "task_id": "diagnostic-continued-read",
+            "tool_calls": 3,
+            "type": "done",
+            "unknown_effect": false,
+            "verified_tool_artifact": "verified-tools.jsonl",
+            "verified_tool_artifact_sha256": "6624f7d725e588a06294bb4657bb895426673153b18a5b07e6da3e1d02869688",
+            "verified_tool_records": 2
+          },
+          "exit_code": 0,
+          "final_project_sha256": "e58dab52d8d7d5e043996f9054a68285b81b0f5d95c0c697757a2d70ce76b96a",
+          "confinement": {
+            "pid": 70695,
+            "actual_executable": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Products/Debug/carto-agent-runner",
+            "qualified": true,
+            "scope": "Same-PID denied socket followed by actual runner exec; offline smoke only, no goal/model/hardware qualification"
+          }
+        },
+        "reported_models": [
+          {
+            "quantization": "4-bit, group 64",
+            "reference": {
+              "kind": "mlx",
+              "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+              "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+            },
+            "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+            "runtime": "mlx-swift-lm 3.32.3",
+            "weights_bytes": 2277298813
+          }
+        ],
+        "conversation_artifacts": [
+          {
+            "private_file": "a6142ae3-1647-4c7a-b57b-bc70e3eec016.sqlite",
+            "recorded_sha256": "49478666714b751a2b044a2f255c18e1f0a32189a6b5faa43b64ad6855f82dc6"
+          }
+        ]
+      },
+      "metadata": {
+        "source": "/tmp/m31-682-qa/checkpoint12/continued-read-attempt01/cases/continued-read/output/metadata.json",
+        "sha256": "13974ede1634c3837defa886dad7308f87ad2ec3eaffcb1d08c76de67ae46402",
+        "bytes": 6323
+      },
+      "terminal_summary": {
+        "source": "/tmp/m31-682-qa/checkpoint12/continued-read-attempt01/cases/continued-read/output/terminal-summary.json",
+        "sha256": "59924f346f32f033eac567ac43ba7e1b585d68d6add4275d515f3bce89621210",
+        "bytes": 718,
+        "data": {
+          "completion": null,
+          "final_revision": 38,
+          "has_in_flight_effect": false,
+          "message": {
+            "credentials_redacted": false,
+            "hash_scope": "complete credential-redacted terminal message",
+            "sha256": "b89c5a1e8478cc790754c7a82bfe2a074ae0f5847286239d5f92da41ac421b23",
+            "text": "No substantive current-revision read from this user goal is available. A schema description or earlier read is insufficient. The bounded completion recovery ended with incomplete work. Verified partial outcomes and model-authored text are retained.",
+            "truncated": false,
+            "utf8_bytes": 248
+          },
+          "run_id": "e4703a34-75cb-4cb0-ad13-c056f21af5b8",
+          "schema_version": 1,
+          "scope": "last actual AgentRunSummary; diagnostic only",
+          "stage": "failed",
+          "summary_available": true,
+          "tool_calls": 0
+        }
+      },
+      "stdout": {
+        "source": "/tmp/m31-682-qa/checkpoint12/continued-read-attempt01/cases/continued-read/stdout.jsonl",
+        "sha256": "6a1570a442380d31a651ed0bbc3e5705fe218d94d6c5dd02aa46879a82d880b0",
+        "bytes": 15444
+      },
+      "stderr": {
+        "source": "/tmp/m31-682-qa/checkpoint12/continued-read-attempt01/cases/continued-read/stderr.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "bytes": 0
+      },
+      "verified_tools": {
+        "source": "/tmp/m31-682-qa/checkpoint12/continued-read-attempt01/cases/continued-read/output/verified-tools.jsonl",
+        "sha256": "6624f7d725e588a06294bb4657bb895426673153b18a5b07e6da3e1d02869688",
+        "bytes": 2046
+      }
+    },
+    "direct-rename-attempt01": {
+      "triage": {
+        "source": "/tmp/m31-682-qa/checkpoint12/direct-rename-attempt01/triage.json",
+        "sha256": "c5ae69ce52fe0eabd67202ff82a31855826ef128269d03037fa3d6b39b47acbd",
+        "bytes": 9793,
+        "data": {
+          "schema_version": 1,
+          "requested": "Rename Waterways to Diagnostic Rivers",
+          "success": false,
+          "attempts": 1,
+          "successes": 0,
+          "driver_exit_code": 0,
+          "process_seconds": 15.26814899999954,
+          "runs": [
+            {
+              "id": "8d1ae1ae-716d-4772-98db-2800764c374d",
+              "state": "failed",
+              "base_revision": 38,
+              "final_revision": 38,
+              "started_at": 1792108704.2960482,
+              "ended_at": 1792108718.435511
+            }
+          ],
+          "tool_calls": [
+            {
+              "operation_id": "capability.registry.describe",
+              "key": "op:8d1ae1ae-716d-4772-98db-2800764c374d:2",
+              "arguments": {
+                "id": "layer.tree.list"
+              }
+            },
+            {
+              "operation_id": "layer.tree.list",
+              "key": "op:8d1ae1ae-716d-4772-98db-2800764c374d:4",
+              "arguments": {}
+            }
+          ],
+          "actual_results": [
+            {
+              "operation_id": "capability.registry.describe",
+              "key": "op:8d1ae1ae-716d-4772-98db-2800764c374d:2",
+              "actual_outcome": {
+                "outcome": "success",
+                "result": {
+                  "argument_schema": {
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "additionalProperties": false,
+                    "description": "The layer tree, flattened depth first in drawing order: id, parent id, depth, name, kind, visibility, opacity, blend, lock and scale range.",
+                    "properties": {},
+                    "required": [],
+                    "title": "layer.tree.list",
+                    "type": "object"
+                  },
+                  "capability": {
+                    "arguments": [],
+                    "availability": {
+                      "state": "implemented"
+                    },
+                    "bindings": {
+                      "cli": [
+                        "layers"
+                      ],
+                      "ffi": [
+                        "Engine.list_layers"
+                      ],
+                      "native": [
+                        "LayerListView",
+                        "DocumentState"
+                      ],
+                      "session": [
+                        "Session.list_layers",
+                        "Session.layer"
+                      ]
+                    },
+                    "cancellable": false,
+                    "domain": "layer",
+                    "effect": "inspect",
+                    "id": "layer.tree.list",
+                    "kind": "inspect",
+                    "owner": "#43",
+                    "prerequisites": [
+                      "open_document"
+                    ],
+                    "result": {
+                      "shape": "An array of layer rows (LayerSummary).",
+                      "type": "object"
+                    },
+                    "summary": "The layer tree, flattened depth first in drawing order: id, parent id, depth, name, kind, visibility, opacity, blend, lock and scale range.",
+                    "tests": [
+                      "layer_tree_list_matches_session",
+                      "layer_tree_edits_are_listed_and_undoable",
+                      "layer_tree_edits_through_the_engine"
+                    ],
+                    "undoable": false,
+                    "version": 1
+                  }
+                },
+                "revision": 38,
+                "summary": "Operation layer.tree.list"
+              }
+            },
+            {
+              "operation_id": "layer.tree.list",
+              "key": "op:8d1ae1ae-716d-4772-98db-2800764c374d:4",
+              "actual_outcome": {
+                "outcome": "success",
+                "result": [
+                  {
+                    "attribution": null,
+                    "blend": "normal",
+                    "depth": 0,
+                    "id": "0b4974bc-bcb9-4c0f-90fd-03cf596dfdff",
+                    "kind": "vector",
+                    "locked": false,
+                    "max_scale": null,
+                    "min_scale": null,
+                    "name": "Tetons Lakes",
+                    "opacity": 0.8,
+                    "parent_id": null,
+                    "visible": true
+                  },
+                  {
+                    "attribution": null,
+                    "blend": "normal",
+                    "depth": 0,
+                    "id": "b68f0da0-73b7-4e2b-af5e-dd5eada1138d",
+                    "kind": "vector",
+                    "locked": false,
+                    "max_scale": null,
+                    "min_scale": null,
+                    "name": "Waterways",
+                    "opacity": 0.6,
+                    "parent_id": null,
+                    "visible": true
+                  }
+                ],
+                "revision": 38,
+                "summary": "2 layer(s)"
+              }
+            }
+          ],
+          "responses": [],
+          "input_counts": [
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 0,
+              "history_payload_retained": false,
+              "input_id": "3E93985D-F299-4CFD-903A-E698F42BCDD2",
+              "input_tokens": 2801,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2801,
+              "request_id": null,
+              "reserved_output": 512,
+              "stage": "proposed_before_sdk"
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 2,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "B50ACB55-A308-40E3-B973-6F3CC306931A",
+              "input_tokens": 2801,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2801,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "47BEB3AA-B094-45B1-8E11-1A6C778F3CAE",
+              "reserved_output": 512,
+              "sampling_option_present": false,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default"
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 5,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "1111D634-D69E-4974-8F0C-F76671187268",
+              "input_tokens": 2972,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2801,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "47BEB3AA-B094-45B1-8E11-1A6C778F3CAE",
+              "reserved_output": 512,
+              "sampling_option_present": false,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default"
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 8,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "FAA704DF-5571-423D-8354-20F264CBC717",
+              "input_tokens": 3128,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2801,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "47BEB3AA-B094-45B1-8E11-1A6C778F3CAE",
+              "reserved_output": 512,
+              "sampling_option_present": false,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default"
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": true,
+              "history_entries": 11,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "7BF60C07-6944-4C18-A077-FE31FABBDA24",
+              "input_tokens": 3306,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2801,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "47BEB3AA-B094-45B1-8E11-1A6C778F3CAE",
+              "reserved_output": 512,
+              "sampling_option_present": false,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default"
+            },
+            {
+              "context_ceiling": 4096,
+              "fit_basis": "complete_input_count",
+              "fits": false,
+              "history_entries": 14,
+              "history_payload_retained": false,
+              "include_schema_in_prompt": null,
+              "input_id": "E8F4F5C9-3D71-4D7A-826B-C8B3B1E52ADA",
+              "input_tokens": 3593,
+              "maximum_response_tokens": 512,
+              "method": "modelTemplate",
+              "minimum_method": "modelTemplate",
+              "minimum_tokens": 2801,
+              "output_schema_present": false,
+              "reasoning_option_present": false,
+              "request_id": "47BEB3AA-B094-45B1-8E11-1A6C778F3CAE",
+              "reserved_output": 512,
+              "sampling_option_present": false,
+              "stage": "actual_executor_request",
+              "temperature": null,
+              "tool_calling_mode": "provider_default"
+            }
+          ],
+          "output_tokens": null,
+          "output_tokens_status": "not retained by this production runner; unavailable, not inferred from text or response cap",
+          "terminal_summary": {
+            "completion": null,
+            "final_revision": 38,
+            "has_in_flight_effect": false,
+            "message": {
+              "credentials_redacted": false,
+              "hash_scope": "complete credential-redacted terminal message",
+              "sha256": "3eaaaa4a6f1bfe168a7d3953ebb9f31240fba598388aa77ad9cedba44fcf88f0",
+              "text": "Local input admission refused the next model request: reported input count 3593 tokens (modelTemplate), 3584 allowed; context 4096, output reserve 512. Earlier tool outcomes remain recorded; goal completion was not established.",
+              "truncated": false,
+              "utf8_bytes": 227
+            },
+            "run_id": "8d1ae1ae-716d-4772-98db-2800764c374d",
+            "schema_version": 1,
+            "scope": "last actual AgentRunSummary; diagnostic only",
+            "stage": "failed",
+            "summary_available": true,
+            "tool_calls": 4
+          },
+          "effects": [],
+          "source_unchanged": true,
+          "runner_sha256_unchanged": true,
+          "actual_generation_started": true,
+          "startup_or_driver_error": null,
+          "evidence_sha256": "dcdebb1756a357e6c27f92264a10661dc3e8e5661217abff259e6bd724ce1a35",
+          "private_case": "/tmp/m31-682-qa/checkpoint12/direct-rename-attempt01/cases/direct-rename",
+          "limits": "Actual 4096 context / 512 response reserve and cap; no threshold, scope or protocol relaxation"
+        }
+      },
+      "evidence": {
+        "source": "/tmp/m31-682-qa/checkpoint12/direct-rename-attempt01/cases/direct-rename/evidence.json",
+        "sha256": "dcdebb1756a357e6c27f92264a10661dc3e8e5661217abff259e6bd724ce1a35",
+        "bytes": 223474,
+        "summary": {
+          "name": "direct-rename",
+          "prompt": "Rename Waterways to Diagnostic Rivers.",
+          "started_utc": "2026-10-15T23:58:23.583108+00:00",
+          "finished_utc": "2026-10-15T23:58:38.682941+00:00",
+          "runner_sha256": "162ee798dc415492b3d2636458b6b4d81f0397d3386eca19272f88e5b09f9fec",
+          "source_input_project_sha256": "e58dab52d8d7d5e043996f9054a68285b81b0f5d95c0c697757a2d70ce76b96a",
+          "profile": "qwen3-4b-pair",
+          "os_version": "27.0.1",
+          "architecture": "arm64",
+          "source_commit": "4452c52937f867cd02df78d627c45b5765391216",
+          "app_source_tree": "b452667e3eca6a6ca783656713d4cb9d140fae64",
+          "engine_source_tree": "ba371742a111d6a960d63f7573578165de8cf62d",
+          "scope": "full",
+          "limits": {
+            "wall_seconds": 180,
+            "tool_calls": 20,
+            "repairs": 2
+          },
+          "trusted_preparation_note": "verified persisted baseline; no manual setup issued",
+          "baseline_evidence_limit": "Filesystem checks prove persisted input only; ready/turn_ready do not expose live engine revision. Post-run acceptance requires runs.base_revision=38 and actual first current-run engine receipts.",
+          "limits_note": "Smoke diagnostics only; full scope is an explicit trusted headless host choice, not native preview activation. No model/hardware/performance qualification.",
+          "done": {
+            "document_id": "a6142ae3-1647-4c7a-b57b-bc70e3eec016",
+            "generation_started": true,
+            "has_in_flight_effect": false,
+            "metadata": {
+              "actual_models": [
+                {
+                  "quantization": "4-bit, group 64",
+                  "reference": {
+                    "kind": "mlx",
+                    "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+                    "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+                  },
+                  "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+                  "runtime": "mlx-swift-lm 3.32.3",
+                  "weights_bytes": 2277298813
+                }
+              ],
+              "capability_scope": "Full Agent",
+              "catalog_pins": [
+                {
+                  "context_tokens": 262144,
+                  "files": [
+                    {
+                      "bytes": 969,
+                      "path": "README.md",
+                      "sha256": "7b17ce562d7ea121c86d2ffdf660eed3726ac5b52cacfa9f1de11a65969f5657"
+                    },
+                    {
+                      "bytes": 707,
+                      "path": "added_tokens.json",
+                      "sha256": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680"
+                    },
+                    {
+                      "bytes": 4040,
+                      "path": "chat_template.jinja",
+                      "sha256": "40c21f34cf67d8c760ef72f8ad3ae5afad514299d4b06e91dd9a8d705af7b541"
+                    },
+                    {
+                      "bytes": 938,
+                      "path": "config.json",
+                      "sha256": "574349e5a343236546fda55e4744a76e181f534182d7dc60ff1bad7e7a502849"
+                    },
+                    {
+                      "bytes": 238,
+                      "path": "generation_config.json",
+                      "sha256": "835fffe355c9438e7a25be099b3fccaa98350b83451f9fd2d99512e74f1ade48"
+                    },
+                    {
+                      "bytes": 2263022417,
+                      "path": "model.safetensors",
+                      "sha256": "2a73c6c248601ab904e035548abd8e6abb65ea27dcb5f342fb0a8910eb44173f"
+                    },
+                    {
+                      "bytes": 63964,
+                      "path": "model.safetensors.index.json",
+                      "sha256": "388d811b8b7c2608dd04cce1bcb04a8bf715d19b42790894e6d3427ff429a777"
+                    },
+                    {
+                      "bytes": 613,
+                      "path": "special_tokens_map.json",
+                      "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd"
+                    },
+                    {
+                      "bytes": 11422654,
+                      "path": "tokenizer.json",
+                      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+                    },
+                    {
+                      "bytes": 5440,
+                      "path": "tokenizer_config.json",
+                      "sha256": "4397cc477eb6d79715ccd2000accd6b3531928f30029665832fa1b255f24d2b9"
+                    },
+                    {
+                      "bytes": 2776833,
+                      "path": "vocab.json",
+                      "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+                    }
+                  ],
+                  "id": "qwen3-4b-instruct-2507-4bit",
+                  "licence": {
+                    "files": [
+                      "README.md"
+                    ],
+                    "spdx": "Apache-2.0"
+                  },
+                  "notes": "Text and tool calling; non-thinking Instruct-2507. #499 shipped pair; licence declared in the model card (upstream LICENSE: https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/blob/main/LICENSE).",
+                  "quantization": "4bit-g64",
+                  "reference": {
+                    "kind": "mlx",
+                    "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+                    "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+                  },
+                  "role": "text",
+                  "total_bytes": 2277298813
+                },
+                {
+                  "context_tokens": 262144,
+                  "files": [
+                    {
+                      "bytes": 572,
+                      "path": "README.md",
+                      "sha256": "d0761303276b99006238f4a2c88f153109025c796b5e929145985b05700d1042"
+                    },
+                    {
+                      "bytes": 707,
+                      "path": "added_tokens.json",
+                      "sha256": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680"
+                    },
+                    {
+                      "bytes": 5292,
+                      "path": "chat_template.jinja",
+                      "sha256": "3636d0f0bd6bef02654cdffdc447b79cb2cef8ab02cc75267345946291a489e4"
+                    },
+                    {
+                      "bytes": 5502,
+                      "path": "chat_template.json",
+                      "sha256": "6f8a6a55027e3da5160105556cda5dd69f6423f1c32645f6730d32de7773d0c4"
+                    },
+                    {
+                      "bytes": 7137,
+                      "path": "config.json",
+                      "sha256": "07406d087dfb8a8849427a4da81bc9edd1dd942e518493629b5a983169b47820"
+                    },
+                    {
+                      "bytes": 269,
+                      "path": "generation_config.json",
+                      "sha256": "8469742d1fce0de951c8909b26a2c0c0d8490837ce476efb114da9e0cefc4d44"
+                    },
+                    {
+                      "bytes": 3093767283,
+                      "path": "model.safetensors",
+                      "sha256": "90eeb02604181dbcccd0a30a1f550a4a8928ca7dcbee4aee1449239306cfdfca"
+                    },
+                    {
+                      "bytes": 64742,
+                      "path": "model.safetensors.index.json",
+                      "sha256": "58a7841d7bff2548dd91577d216274a83cf1b500bc6a534b809d6c1b1707cf2b"
+                    },
+                    {
+                      "bytes": 782,
+                      "path": "preprocessor_config.json",
+                      "sha256": "93585062a80db5e8ca038efc7726a3e6411d9db948472d81d63c6303993be8c5"
+                    },
+                    {
+                      "bytes": 613,
+                      "path": "special_tokens_map.json",
+                      "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd"
+                    },
+                    {
+                      "bytes": 11422654,
+                      "path": "tokenizer.json",
+                      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+                    },
+                    {
+                      "bytes": 5445,
+                      "path": "tokenizer_config.json",
+                      "sha256": "81ec7bb9530159b326c0bef1d0b6c33d392090524014ea3f0123a3c1eb9c2af5"
+                    },
+                    {
+                      "bytes": 817,
+                      "path": "video_preprocessor_config.json",
+                      "sha256": "59c5c9eb52182eb14c06ffb10ca9effd29adce5f238a95de23ca14a38dbd2cb1"
+                    },
+                    {
+                      "bytes": 2776833,
+                      "path": "vocab.json",
+                      "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+                    }
+                  ],
+                  "id": "qwen3-vl-4b-instruct-4bit",
+                  "licence": {
+                    "files": [
+                      "README.md"
+                    ],
+                    "spdx": "Apache-2.0"
+                  },
+                  "notes": "Vision. #499 shipped pair; licence declared in the model card (upstream LICENSE: https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct/blob/main/LICENSE). Ships a stale model.safetensors.index.json naming two shards; the snapshot has one model.safetensors (LocalModelStore.missingFiles accepts this).",
+                  "quantization": "4bit-g64",
+                  "reference": {
+                    "kind": "mlx",
+                    "repo": "mlx-community/Qwen3-VL-4B-Instruct-4bit",
+                    "revision": "2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b"
+                  },
+                  "role": "vision",
+                  "total_bytes": 3108058648
+                }
+              ],
+              "cold_warm": "fresh-process; later turns may be warm",
+              "configuration_sha256": "eb26153209823eb815c1a567f0fe3498287d200beb864c2617d098759d2b33a8",
+              "effective_scopes": [
+                {
+                  "name": "Full Agent",
+                  "retained_constraints": false,
+                  "run_id": "8D1AE1AE-716D-4772-98DB-2800764C374D"
+                }
+              ],
+              "engine_version": "0.1.0",
+              "hardware": {
+                "architecture": "arm64",
+                "cpu_name": "Apple M3 Max",
+                "gpu_name": "Apple M3 Max",
+                "model": "Mac15,8",
+                "operating_system": "Version 27.0.1 (Build 26A434)",
+                "physical_memory_bytes": 68719476736,
+                "processor_count": 16
+              },
+              "limits": {
+                "repairs": 2,
+                "tool_calls": 20,
+                "wall_seconds": 180
+              },
+              "profile": {
+                "id": "qwen3-4b-pair",
+                "name": "Qwen3 4B text + Qwen3-VL 4B vision",
+                "recommended": false,
+                "text": {
+                  "kind": "mlx",
+                  "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+                  "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+                },
+                "vision": {
+                  "kind": "mlx",
+                  "repo": "mlx-community/Qwen3-VL-4B-Instruct-4bit",
+                  "revision": "2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b"
+                }
+              },
+              "provider_kind": "local",
+              "qualification": "unqualified-local-attempt",
+              "resource_policy": {
+                "declared_budget_bytes": 21474836480,
+                "engine_terrain_ledger_bytes": 536870912,
+                "id": "memory-higher",
+                "kv_cache_budget_bytes": 4294967296,
+                "resident_model_limit": 2,
+                "run_budgets": {
+                  "max_critiques": 3,
+                  "max_repairs": 2,
+                  "max_tool_calls": 20,
+                  "wall_clock": [
+                    6,
+                    9.31953555774269e+18
+                  ]
+                },
+                "targets": {
+                  "acknowledgment": [
+                    0,
+                    250000000000000000
+                  ],
+                  "minimum_warm_runs": 10,
+                  "scheduling_response": [
+                    0,
+                    1000000000000000000
+                  ],
+                  "warm_simple_edit_p95": [
+                    0,
+                    1.5e+19
+                  ]
+                },
+                "weights_budget_bytes": 12884901888
+              },
+              "runner_sha256": "162ee798dc415492b3d2636458b6b4d81f0397d3386eca19272f88e5b09f9fec",
+              "schema_version": 1,
+              "seed": null,
+              "sixteen_gb_reference_qualified": false,
+              "skill_identities": [],
+              "tool_manifest_sha256": "39cc862ef4e06b9f9ada81321f957c2439e37f37415382fbc55bacd1f96bfefc"
+            },
+            "outcome": "refused",
+            "package": "/private/tmp/m31-682-qa/checkpoint12/direct-rename-attempt01/cases/direct-rename/output/final.bcarto",
+            "protocol": 1,
+            "provider_kind": "local",
+            "saved_revision": 38,
+            "task_id": "diagnostic-direct-rename",
+            "tool_calls": 4,
+            "type": "done",
+            "unknown_effect": false,
+            "verified_tool_artifact": "verified-tools.jsonl",
+            "verified_tool_artifact_sha256": "5be265a31f1e55b66a4df98173cc3e1b062440abce4c6fb0a42cd5750b30c85d",
+            "verified_tool_records": 2
+          },
+          "exit_code": 0,
+          "final_project_sha256": "e58dab52d8d7d5e043996f9054a68285b81b0f5d95c0c697757a2d70ce76b96a",
+          "confinement": {
+            "pid": 70770,
+            "actual_executable": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Products/Debug/carto-agent-runner",
+            "qualified": true,
+            "scope": "Same-PID denied socket followed by actual runner exec; offline smoke only, no goal/model/hardware qualification"
+          }
+        },
+        "reported_models": [
+          {
+            "quantization": "4-bit, group 64",
+            "reference": {
+              "kind": "mlx",
+              "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+              "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+            },
+            "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+            "runtime": "mlx-swift-lm 3.32.3",
+            "weights_bytes": 2277298813
+          }
+        ],
+        "conversation_artifacts": [
+          {
+            "private_file": "a6142ae3-1647-4c7a-b57b-bc70e3eec016.sqlite",
+            "recorded_sha256": "e42977b570a22da66f8251ced68d7012a19bc8b9d82ca0d5751702498398569b"
+          }
+        ]
+      },
+      "metadata": {
+        "source": "/tmp/m31-682-qa/checkpoint12/direct-rename-attempt01/cases/direct-rename/output/metadata.json",
+        "sha256": "833ec030b61cf490d2ee8105dff8078e1bbfa9bfc5e8a590f3d26a100039101d",
+        "bytes": 6224
+      },
+      "terminal_summary": {
+        "source": "/tmp/m31-682-qa/checkpoint12/direct-rename-attempt01/cases/direct-rename/output/terminal-summary.json",
+        "sha256": "05211a7aae37331b9f3944e6203ce2f40ea913938192595c665161f754d218d5",
+        "bytes": 697,
+        "data": {
+          "completion": null,
+          "final_revision": 38,
+          "has_in_flight_effect": false,
+          "message": {
+            "credentials_redacted": false,
+            "hash_scope": "complete credential-redacted terminal message",
+            "sha256": "3eaaaa4a6f1bfe168a7d3953ebb9f31240fba598388aa77ad9cedba44fcf88f0",
+            "text": "Local input admission refused the next model request: reported input count 3593 tokens (modelTemplate), 3584 allowed; context 4096, output reserve 512. Earlier tool outcomes remain recorded; goal completion was not established.",
+            "truncated": false,
+            "utf8_bytes": 227
+          },
+          "run_id": "8d1ae1ae-716d-4772-98db-2800764c374d",
+          "schema_version": 1,
+          "scope": "last actual AgentRunSummary; diagnostic only",
+          "stage": "failed",
+          "summary_available": true,
+          "tool_calls": 4
+        }
+      },
+      "stdout": {
+        "source": "/tmp/m31-682-qa/checkpoint12/direct-rename-attempt01/cases/direct-rename/stdout.jsonl",
+        "sha256": "fbd80788a816e5791e5fb0246c3968c9c75ab5d86f9e4ecd3beab75a1d33f4c9",
+        "bytes": 11780
+      },
+      "stderr": {
+        "source": "/tmp/m31-682-qa/checkpoint12/direct-rename-attempt01/cases/direct-rename/stderr.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "bytes": 0
+      },
+      "verified_tools": {
+        "source": "/tmp/m31-682-qa/checkpoint12/direct-rename-attempt01/cases/direct-rename/output/verified-tools.jsonl",
+        "sha256": "5be265a31f1e55b66a4df98173cc3e1b062440abce4c6fb0a42cd5750b30c85d",
+        "bytes": 2046
+      }
+    }
+  },
+  "limits": [
+    "Raw SQLite/packages/binaries/weights/full SDK transcripts/stdout/input-prefix chunks remain only in the unchanged private artifacts. This archive retains triage, bounded identity/diagnostic metadata and raw file hashes/bytes/private paths.",
+    "The third fresh-read success is the FIRST run of continued-read-attempt01; the SECOND run is the continued-read failure, not another fresh success.",
+    "The failed focused setup/113-test expectation and six-test affected rerun are distinct; no full113-suite pass is claimed for4452.",
+    "Historical output-token counts remain unavailable. New source-only metrics cannot retroactively supply them.",
+    "All production defaults remain4096 context/512 response reserve and cap/domain2; no generated model turn occurred while creating this archive."
+  ]
+}

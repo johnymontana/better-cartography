@@ -249,6 +249,38 @@ public struct GenerationUsage: Codable, Sendable, Equatable {
     }
 }
 
+extension GenerationEvent {
+    /// Scalar diagnostics from this handle's actual terminal event. SDK usage
+    /// is the reported terminal result, not a verified sum of internal requests.
+    /// No response, tool output, error or reasoning text enters this payload.
+    func metricsPayload(generationID: GenerationHandle.ID, elapsed: Duration) -> BoundedJSON? {
+        let status: String
+        var usage: GenerationUsage?
+        var total: Duration?
+        var firstVisible: Duration?
+        var cancellation: Duration?
+        switch self {
+        case .completed(let result):
+            status = "completed"; usage = result.usage
+            total = result.total; firstVisible = result.firstVisibleOutput
+        case .failed: status = "failed"
+        case .canceled(let latency): status = "cancelled"; cancellation = latency
+        default: return nil
+        }
+        func tokens(_ value: Int?) -> JSONValue { value.map { .integer(Int64($0)) } ?? .null }
+        func milliseconds(_ value: Duration?) -> JSONValue { value.map { .number($0.milliseconds) } ?? .null }
+        return .bounded(JSONValue.object(["generation_metrics": .object([
+            "generation_id": .string(generationID.rawValue.uuidString), "terminal_status": .string(status),
+            "status_scope": .string("generation_handle"), "usage_scope": .string("terminal_sdk_result_not_run_total"),
+            "usage_status": .string(usage == nil ? "unavailable" : "reported"),
+            "input_tokens": tokens(usage?.inputTokens), "output_tokens": tokens(usage?.outputTokens),
+            "reasoning_tokens": tokens(usage?.reasoningTokens),
+            "observed_elapsed_ms": .number(elapsed.milliseconds), "sdk_total_ms": milliseconds(total),
+            "sdk_first_visible_ms": milliseconds(firstVisible), "cancellation_latency_ms": milliseconds(cancellation),
+        ])]).jsonText, limit: 1024)
+    }
+}
+
 public struct LoadProgress: Sendable {
     public var stage: Stage
     public var fraction: Double?
