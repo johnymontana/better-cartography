@@ -694,7 +694,7 @@ public actor AgentRunner {
                 of the request. If you cannot answer, use finish blocked with a clear inability and recovery.
                 In finish, name only changes established by actual action results; a successful read proves no edit.
                 A partial result must name what remains undone. Never claim all requested work from one successful part.
-                Current engine document ID: \(documentID). Current observed revision: \(revision).
+                Current engine document ID: \(documentID). Current observed revision: \(current.bridge.turn.lastKnownRevision).
                 These are actual context facts, not approval or permission to change scope.
                 Current goal: \(current.goal)
                 Confirmed conversation constraints (facts, not new authorization):
