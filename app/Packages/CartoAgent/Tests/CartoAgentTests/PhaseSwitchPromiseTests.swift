@@ -17,7 +17,7 @@ struct PhaseSwitchPromiseTests {
     }
 
     static func switchTool(_ bridge: ToolBridge) throws -> SwitchPhaseTool {
-        try #require(bridge.router.controlTools.compactMap { $0 as? SwitchPhaseTool }.first)
+        try #require(bridge.router.controlTools.compactMap { $0 as? SwitchPhaseTool }.first).presenting(.frozen(epoch: 0))
     }
 
     @Test func theSwitchCarriesItsRequestAndTools() throws {
@@ -29,7 +29,7 @@ struct PhaseSwitchPromiseTests {
             #expect(next.phase.rawValue == phase)
             #expect(next.request == RoutingRequest(text: reason))
             #expect(next.toolNames == (try Self.promised(answer)))
-            #expect(Self.names(bridge.generationTools(for: next)) == next.toolNames)
+            #expect(Self.names(bridge.generationTools(phase: next.phase, request: next.request, presentation: .frozen(epoch: 0))) == next.toolNames)
             #expect(Array(next.toolNames.prefix(5)) == ControlToolName.all)
         }
     }
@@ -37,18 +37,18 @@ struct PhaseSwitchPromiseTests {
     @Test func nextTurnToolsConsumesTheSwitchOnce() throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let fallback = RoutingRequest(text: "which layers are there?")
-        let plain = Self.names(bridge.generationTools(phase: .documentData, request: fallback))
-        #expect(Self.names(bridge.nextTurnTools(phase: .documentData, request: fallback)) == plain)
+        let plain = Self.names(bridge.generationTools(phase: .documentData, request: fallback, presentation: .frozen(epoch: 0)))
+        #expect(Self.names(bridge.nextTurnTools(phase: .documentData, request: fallback, presentation: .frozen(epoch: 0))) == plain)
         let answer = try Self.switchTool(bridge).switchPhase(to: "output", reason: "export a PNG")
         let promised = try Self.promised(answer)
         #expect(promised.contains("export_raster_run"))
-        #expect(Self.names(bridge.nextTurnTools(phase: .documentData, request: fallback)) == promised)
+        #expect(Self.names(bridge.nextTurnTools(phase: .documentData, request: fallback, presentation: .frozen(epoch: 0))) == promised)
         // Taken: the turn after presents the given phase again.
         #expect(bridge.controls.takePhaseSwitch() == nil)
-        #expect(Self.names(bridge.nextTurnTools(phase: .documentData, request: fallback)) == plain)
+        #expect(Self.names(bridge.nextTurnTools(phase: .documentData, request: fallback, presentation: .frozen(epoch: 0))) == plain)
         // An unknown phase records nothing.
         #expect(try Self.switchTool(bridge).switchPhase(to: "nowhere", reason: "x").hasPrefix("Unknown phase"))
-        #expect(Self.names(bridge.nextTurnTools(phase: .documentData, request: fallback)) == plain)
+        #expect(Self.names(bridge.nextTurnTools(phase: .documentData, request: fallback, presentation: .frozen(epoch: 0))) == plain)
     }
 
     /// Through a real `LanguageModelSession`: the `switch_phase` output the model read
@@ -61,12 +61,12 @@ struct PhaseSwitchPromiseTests {
         let bridge = try ToolBridge(invoker: engine, runID: UUID())
         let first = try await FakeProviderRoutingTests.run([("switch_phase", #"{"phase": "output", "reason": "export a PNG"}"#)],
                                                             bridge: bridge, phase: .documentData,
-                                                            text: "reproject, then export a PNG")
+                                                            text: "reproject, then export a PNG", presentation: .frozen(epoch: 0))
         let answer = try #require(FakeProviderRoutingTests.outputs(first).first).text
         let promised = try Self.promised(answer)
 
         bridge.beginTurn()
-        let tools = bridge.nextTurnTools(phase: .documentData, request: RoutingRequest(text: "reproject, then export a PNG"))
+        let tools = bridge.nextTurnTools(phase: .documentData, request: RoutingRequest(text: "reproject, then export a PNG"), presentation: .frozen(epoch: 0))
         #expect(Self.names(tools) == promised)
         let provider = Fixtures.textProvider([
             FakeTurn(steps: [.toolCall(name: "export_raster_run", argumentsJSON: arguments)]),

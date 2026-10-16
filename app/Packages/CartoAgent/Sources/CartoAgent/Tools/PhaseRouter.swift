@@ -9,6 +9,21 @@ public enum DomainToolWindow: Int, Sendable, CaseIterable {
     case one = 1, two, three, four, five
 }
 
+/// Runner-selected callable presentation, never a permission or intent guess.
+/// Schema inspection retains the complete scoped catalog in either presentation.
+enum DomainToolEligibility: Sendable {
+    case inspections, all
+
+    func includes(_ row: CapabilityRow) -> Bool {
+        switch self {
+        case .all: true
+        // The generic gateway can wrap effects; direct inspection tools remain
+        // available without presenting an effect-capable escape from planning.
+        case .inspections: row.kind == "inspect" && row.id != "capability.registry.run"
+        }
+    }
+}
+
 /// What routing reads of a turn's request.
 public struct RoutingRequest: Sendable {
     public var text: String
@@ -56,7 +71,14 @@ public struct PhaseRanking: Sendable {
 
     public func domainTools(for phase: ToolPhase, request: RoutingRequest,
                             limit: Int = PhaseRouter.maximumDomainTools) -> [ManifestTool] {
-        let rows = candidates(for: phase)
+        domainTools(for: phase, request: request, limit: limit, eligibility: .all)
+    }
+
+    func domainTools(for phase: ToolPhase, request: RoutingRequest, limit: Int,
+                     eligibility: DomainToolEligibility) -> [ManifestTool] {
+        // Filter before ranking/limiting so hidden effects cannot consume the
+        // domain slots and crowd out reads needed to ground a complete plan.
+        let rows = candidates(for: phase).filter { eligibility.includes($0) }
         guard !rows.isEmpty else { return [] }
         let ids = Set(rows.map(\.id))
         let text = request.text.lowercased()
@@ -127,6 +149,13 @@ public struct PhaseRouter: Sendable {
     /// The control tools, then the phase's domain tools for the request.
     public func tools(for phase: ToolPhase, request: RoutingRequest) -> [any Tool] {
         controlTools + domainTools(for: phase, request: request).map { $0 as any Tool }
+    }
+
+    func tools(for phase: ToolPhase, request: RoutingRequest,
+               eligibility: DomainToolEligibility) -> [any Tool] {
+        controlTools + ranking.domainTools(for: phase, request: request,
+            limit: min(domainWindow.rawValue, Self.maximumTools - controlTools.count),
+            eligibility: eligibility).map { $0 as any Tool }
     }
 
     public func domainTools(for phase: ToolPhase, request: RoutingRequest) -> [ManifestTool] {

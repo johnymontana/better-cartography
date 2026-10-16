@@ -46,8 +46,9 @@ public struct ToolBridge: Sendable {
     }
 
     func generationTools(phase: ToolPhase, request: RoutingRequest, presentation: GoalPlanPresentation) -> [any Tool] {
-        let tools = router.tools(for: phase, request: request).map { tool -> any Tool in
+        let tools = router.tools(for: phase, request: request, eligibility: presentation.domainEligibility).map { tool -> any Tool in
             if let control = tool as? SwitchPhaseTool { return control.presenting(presentation) }
+            if let control = tool as? InspectTool { return control.presenting(presentation) }
             if let capability = tool as? ManifestTool { return capability.presenting(presentation) }
             return tool
         }
