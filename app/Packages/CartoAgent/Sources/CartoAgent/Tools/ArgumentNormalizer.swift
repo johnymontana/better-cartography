@@ -36,7 +36,9 @@ public enum ArgumentNormalizer {
         guard problems.isEmpty else { return .invalid(problems) }
         let schema = bridged.argumentSchema
         let defs = schema["$defs"]?.objectValue ?? [:]
-        let normalized = Walker(defs: defs).walk(.object(object), schema: schema, depth: 0)
+        let normalized = Walker(defs: defs, nestedJSONTextSchemas: bridged.nestedJSONTextSchemas)
+            .walk(.object(object), schema: schema, depth: 0, problems: &problems)
+        guard problems.isEmpty else { return .invalid(problems) }
         return .arguments(normalized.jsonText)
     }
 
@@ -53,6 +55,7 @@ public enum ArgumentNormalizer {
 
     struct Walker {
         let defs: [String: JSONValue]
+        let nestedJSONTextSchemas: [String: Set<JSONValue>]
 
         func resolve(_ schema: JSONValue, depth: Int) -> JSONValue {
             guard depth < 32, let ref = schema["$ref"]?.stringValue, ref.hasPrefix("#/$defs/"),
@@ -143,13 +146,23 @@ public enum ArgumentNormalizer {
             }
         }
 
-        func walk(_ value: JSONValue, schema: JSONValue, depth: Int) -> JSONValue {
+        func walk(_ value: JSONValue, schema: JSONValue, depth: Int, path: String = "",
+                  jsonTextSchemas: Set<JSONValue> = [], problems: inout [ValidationProblem]) -> JSONValue {
             guard depth < 32 else { return value }
+            if jsonTextSchemas.contains(schema), case .string(let text) = value {
+                do { return try JSONValue.parse(text) }
+                catch {
+                    problems.append(ValidationProblem(path: path, code: "invalid_json",
+                        message: "The nested value is not JSON text: \(ArgumentNormalizer.describe(error))"))
+                    return value
+                }
+            }
             let s = resolve(schema, depth: depth)
             if s["properties"] == nil, let choices = (s["oneOf"] ?? s["anyOf"])?.arrayValue {
                 // A union: the rules apply inside the branch the value belongs to (#564).
                 guard let branch = branch(of: value, among: choices, depth: depth) else { return value }
-                return walk(value, schema: branch, depth: depth + 1)
+                return walk(value, schema: branch, depth: depth + 1, path: path,
+                            jsonTextSchemas: jsonTextSchemas, problems: &problems)
             }
             switch value {
             case .object(var object):
@@ -161,7 +174,10 @@ public enum ArgumentNormalizer {
                     if child.isNull, !required.contains(key), !allowsNull(childSchema) {
                         object.removeValue(forKey: key)
                     } else {
-                        object[key] = walk(child, schema: childSchema, depth: depth + 1)
+                        object[key] = walk(child, schema: childSchema, depth: depth + 1,
+                            path: path + "/" + ArgumentNormalizer.pointerSegment(key),
+                            jsonTextSchemas: depth == 0 ? (nestedJSONTextSchemas[key] ?? []) : jsonTextSchemas,
+                            problems: &problems)
                     }
                 }
                 for key in required where object[key] == nil {
@@ -170,7 +186,10 @@ public enum ArgumentNormalizer {
                 return .object(object)
             case .array(let items):
                 guard let itemSchema = s["items"] else { return value }
-                return .array(items.map { walk($0, schema: itemSchema, depth: depth + 1) })
+                return .array(items.enumerated().map { index, item in
+                    walk(item, schema: itemSchema, depth: depth + 1, path: path + "/\(index)",
+                         jsonTextSchemas: jsonTextSchemas, problems: &problems)
+                })
             default:
                 return value
             }

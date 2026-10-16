@@ -1,1 +1,1 @@
-Keep layer-ID reads callable alongside supported edits, route explicit operations and constraints to their tool phase, retain reported generation usage across interruptions, and add verified-result feedback cases.
+Keep ID reads callable, route explicit operations and ordered actions, preserve typed constraint records around flexible JSON values, and retain actual generation usage and verified-result feedback cases.

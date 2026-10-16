@@ -45,6 +45,20 @@ public struct PhaseRanking: Sendable {
         }
     }
 
+    /// Intent words retain the user's action order. A generic "layer" or "map"
+    /// noun must not make every compound style request begin in document_data.
+    func hintedRows(in text: String) -> [CapabilityRow] {
+        var seen: Set<String> = []
+        return text.lowercased().split { !$0.isLetter && !$0.isNumber }.flatMap { word in
+            var hints = ToolPhase.hints[String(word)] ?? []
+            if ToolPhase.colourWords.contains(String(word)) { hints.append("layer.style.set") }
+            return hints.compactMap { id -> CapabilityRow? in
+                guard seen.insert(id).inserted else { return nil }
+                return catalog.manifest.row(id: id)
+            }
+        }
+    }
+
     /// Preserve identifier punctuation when looking for an explicit citation or
     /// natural constraint noun, rather than a component of an unknown identifier.
     static func literalTokens(of text: String) -> [String] {
@@ -163,8 +177,8 @@ public struct PhaseRouter: Sendable {
         ranking.domainTools(for: phase, request: request, limit: Self.maximumTools - controlTools.count)
     }
 
-    /// Explicit operation citations come first, in text order; vocabulary and
-    /// hints retain their manifest-phase order afterward. Never empty: a request
+    /// Explicit operation citations come first, then constraint intent and hinted
+    /// actions in text order. Other vocabulary phases follow. Never empty: a request
     /// that names no domain plans `document_data`.
     public func plan(for text: String) -> [ToolPhase] {
         let lower = text.lowercased()
@@ -188,6 +202,11 @@ public struct PhaseRouter: Sendable {
         }
         if Self.namesConstraint(in: lower), !ordered.contains(.control) {
             ordered.append(.control)
+        }
+        for row in ranking.hintedRows(in: lower) {
+            let preferred = ToolPhase.allCases.first { $0.defaults.contains(row.id) }
+                ?? ToolPhase.phase(forDomain: row.domain)
+            if !ordered.contains(preferred) { ordered.append(preferred) }
         }
         ordered += ToolPhase.allCases.filter { phases.contains($0) && !ordered.contains($0) }
         return ordered.isEmpty ? [.documentData] : ordered

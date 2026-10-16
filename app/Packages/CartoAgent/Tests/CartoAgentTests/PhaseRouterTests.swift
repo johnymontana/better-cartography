@@ -144,6 +144,21 @@ struct PhaseRouterTests {
         #expect(names == ["layer_tree_query", "layer_name_set"], "An already-selected paged ID read needs no extra slot")
     }
 
+    @Test func compoundStylingStartsWithTheFirstRequestedActionAndKeepsLaterPhases() throws {
+        let bridge = try Self.bridge()
+        let text = "Set Countries stroke color to '#E11D48', stroke width to 3 points, and layer opacity to 70 percent. Keep its fill unchanged. Then report all three resulting values."
+        let request = RoutingRequest(text: text)
+        #expect(bridge.router.initialPhase(for: request) == .styleLabels)
+        #expect(bridge.router.plan(for: text).prefix(2) == [.styleLabels, .documentData])
+        let names = Self.names(bridge.generationTools(phase: .styleLabels, request: request))
+        #expect(names.contains("style_simple_set") && names.contains("layer_tree_list"))
+        #expect(names.count <= PhaseRouter.maximumTools)
+        #expect(bridge.router.plan(for: "Set opacity to 70 percent, then change the stroke color.").prefix(2)
+            == [.documentData, .styleLabels])
+        #expect(bridge.router.plan(for: "Export a PNG, then reproject the layer.").prefix(2)
+            == [.output, .documentData])
+    }
+
     @Test func prerequisiteReadsCannotEscapeTheHostCatalogOrAddUnavailableTools() throws {
         let engine = Engine()
         let manifest = try CapabilityManifest.load(from: engine)

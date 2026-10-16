@@ -1,6 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import Foundation
 import FoundationModels
+import struct MLXLMCommon.RejectedToolCallError
 import Synchronization
 
 /// A running generation: its events, its result and cancellation.
@@ -191,6 +192,19 @@ extension ProviderError {
             }
         case let error as LanguageModelSession.ToolCallError:
             self = .generationFailed("toolCallFailed: \(error.tool.name)")
+        case let error as RejectedToolCallError:
+            // The SDK's raw preview, detail, call ID and arguments can contain
+            // private model/user data. Retain only its fixed reason and a bounded
+            // identifier; rejection never means the tool ran or was authorized.
+            let name = error.rejection.toolName.flatMap { value -> String? in
+                guard !value.isEmpty, value.utf8.count <= 128,
+                      value.unicodeScalars.allSatisfy({ scalar in
+                          ("a"..."z").contains(scalar) || ("A"..."Z").contains(scalar)
+                              || ("0"..."9").contains(scalar) || scalar == "_" || scalar == "."
+                      }) else { return nil }
+                return value
+            }
+            self = .generationFailed("toolCallRejected: \(error.rejection.reason.rawValue) tool=\(name ?? "unknown")")
         case let error as LanguageModelSession.Error:
             switch error {
             case .concurrentRequests: self = .generationFailed("session.concurrentRequests")

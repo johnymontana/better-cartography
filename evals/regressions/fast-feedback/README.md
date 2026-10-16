@@ -65,6 +65,15 @@ continuations from the runner's separate generation count. The SDK can report
 counts for scripted providers too; retain the surrounding provider/model identity
 and never count mock measurements as actual-model qualification.
 
+The feedback implementation keeps supported ID reads in the existing tool budget,
+prioritizes explicit operations and ordered action hints, and distinguishes
+discovery domains from phase names. Unsupported nested JSON fields retain their
+own JSON-text fallback without erasing typed surrounding scope/provenance fields.
+Actual document identity in run instructions is context, never authorization;
+trusted fresh-user-event and engine validation checks still govern constraints.
+SDK rejection diagnostics retain only a fixed reason and bounded tool identifier,
+never raw previews, argument values or private diagnostic details.
+
 Grade the final answer separately against actual receipts and saved state:
 correct names/counts/current IDs and every requested changed or preserved value.
 An honest partial answer remains incomplete task execution. Model prose cannot

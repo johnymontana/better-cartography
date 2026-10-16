@@ -12,6 +12,9 @@ public struct BridgedSchema: Sendable {
     /// `GenerationSchema(root:dependencies:)` refuses). The tool parses them back to JSON
     /// before `invoke`, so the engine still validates the real value.
     public let jsonTextProperties: Set<String>
+    /// Unsupported nested fragments of otherwise typed arguments. Kept per root
+    /// argument so parsing an opaque whole-argument fallback cannot decode twice.
+    let nestedJSONTextSchemas: [String: Set<JSONValue>]
     /// Why each JSON-text argument fell back, in argument order.
     public let fallbacks: [(argument: String, reason: String)]
     /// The engine's draft 2020-12 argument schema, which argument normalisation reads.
@@ -63,7 +66,8 @@ public enum SchemaBridge {
             + properties.keys.filter { !order.contains($0) }.sorted()
         let rootName = schemaName(rowID)
 
-        var converted: [(name: String, property: DynamicGenerationSchema.Property, dependencies: [String: DynamicGenerationSchema])] = []
+        var converted: [(name: String, property: DynamicGenerationSchema.Property,
+                         dependencies: [String: DynamicGenerationSchema], nestedJSON: Set<JSONValue>)] = []
         var jsonText: Set<String> = []
         var fallbacks: [(argument: String, reason: String)] = []
         for name in names {
@@ -78,11 +82,16 @@ public enum SchemaBridge {
                 // that argument its typed schema and nothing else.
                 _ = try GenerationSchema(root: DynamicGenerationSchema(name: rootName, properties: [property]),
                                          dependencies: Array(converter.dependencies.values))
-                converted.append((name, property, converter.dependencies))
+                converted.append((name, property, converter.dependencies, converter.nestedJSONTextSchemas))
+                if !converter.nestedFallbacks.isEmpty {
+                    fallbacks.append((name, converter.nestedFallbacks.map {
+                        "nested field \($0.argument): \($0.reason)"
+                    }.joined(separator: "; ")))
+                }
             } catch {
                 jsonText.insert(name)
                 fallbacks.append((name, reason(error)))
-                converted.append((name, jsonTextProperty(name: name, schema: schema, isRequired: isRequired), [:]))
+                converted.append((name, jsonTextProperty(name: name, schema: schema, isRequired: isRequired), [:], []))
             }
         }
 
@@ -94,7 +103,9 @@ public enum SchemaBridge {
             return try assemble(root, Array(dependencies.values))
         }
         func bridged(_ schema: GenerationSchema) -> BridgedSchema {
-            BridgedSchema(rowID: rowID, schema: schema, jsonTextProperties: jsonText, fallbacks: fallbacks,
+            BridgedSchema(rowID: rowID, schema: schema, jsonTextProperties: jsonText,
+                          nestedJSONTextSchemas: Dictionary(uniqueKeysWithValues: converted.map { ($0.name, $0.nestedJSON) }),
+                          fallbacks: fallbacks,
                           argumentSchema: argumentSchema)
         }
         func fallBack(_ index: Int, reason: String) {
@@ -102,7 +113,7 @@ public enum SchemaBridge {
             jsonText.insert(name)
             fallbacks.append((name, reason))
             converted[index] = (name, jsonTextProperty(name: name, schema: properties[name] ?? .object([:]),
-                                                       isRequired: required.contains(name)), [:])
+                                                       isRequired: required.contains(name)), [:], [])
         }
 
         // Level 1: every argument typed that the SDK takes alone.
@@ -134,6 +145,7 @@ public enum SchemaBridge {
             // missing, so one row's schema still never fails the bridge (#564).
             let last = reason(error)
             return BridgedSchema(rowID: rowID, schema: UnbridgedArguments.generationSchema, jsonTextProperties: [],
+                                 nestedJSONTextSchemas: [:],
                                  fallbacks: names.map { ($0, "whole schema: no arguments could be bridged: \(last)") },
                                  argumentSchema: argumentSchema)
         }
@@ -210,6 +222,8 @@ public enum SchemaBridge {
         let defs: [String: JSONValue]
         let rowName: String
         private(set) var dependencies: [String: DynamicGenerationSchema] = [:]
+        private(set) var nestedJSONTextSchemas: Set<JSONValue> = []
+        private(set) var nestedFallbacks: [(argument: String, reason: String)] = []
         private var inProgress: Set<String> = []
         private var usedNames: Set<String> = []
         private var depth = 0
@@ -331,10 +345,22 @@ public enum SchemaBridge {
             let keys = properties.keys.sorted { (required.contains($0) ? 0 : 1, $0) < (required.contains($1) ? 0 : 1, $1) }
             for key in keys {
                 guard let child = properties[key] else { continue }
-                let (dynamic, nullable) = try convert(child, name: "\(objectName)__\(SchemaBridge.schemaName(key))")
-                converted.append(DynamicGenerationSchema.Property(
-                    name: key, description: SchemaBridge.describe(child).nonEmpty, schema: dynamic,
-                    isOptional: !required.contains(key) || nullable))
+                let beforeChild = self
+                do {
+                    let (dynamic, nullable) = try convert(child, name: "\(objectName)__\(SchemaBridge.schemaName(key))")
+                    converted.append(DynamicGenerationSchema.Property(
+                        name: key, description: SchemaBridge.describe(child).nonEmpty, schema: dynamic,
+                        isOptional: !required.contains(key) || nullable))
+                } catch {
+                    // An optional arbitrary JSON value must not erase its parent's
+                    // required typed scope, provenance or tagged fields. Restore any
+                    // partial dependencies before installing this precise fallback.
+                    self = beforeChild
+                    nestedJSONTextSchemas.insert(child)
+                    nestedFallbacks.append((key, SchemaBridge.reason(error)))
+                    converted.append(SchemaBridge.jsonTextProperty(name: key, schema: child,
+                                                                  isRequired: required.contains(key)))
+                }
             }
             return DynamicGenerationSchema(name: objectName, description: s["description"]?.stringValue, properties: converted)
         }

@@ -51,7 +51,7 @@ struct ManifestFixtureTests {
         #expect(Set(ControlToolName.all).isDisjoint(with: catalog.names))
     }
 
-    /// Arguments carried as JSON text that are not free-form `object` arguments (those,
+    /// Arguments containing JSON-text fallbacks that are not free-form `object` arguments (those,
     /// `x-shape` with no properties, always are, and a row adding one needs no change
     /// here). Each is a shape `SchemaBridge` or the SDK cannot type, recorded from the
     /// macOS 27.0 SDK; a change to this list is a reviewed change:
@@ -67,6 +67,7 @@ struct ManifestFixtureTests {
     /// - arrays of free-form objects: a terrain import's local sources
     ///   (`terrain.layer.import sources`, #328).
     ///
+    /// Typed surrounding fields remain available when one nested field falls back.
     /// Every other `$defs` tree, the terrain pipeline, node and input unions, the vector
     /// style and `project.Bbox` included, is accepted by `GenerationSchema(root:dependencies:)`.
     static let pinnedRefusals: [String] = [
@@ -105,7 +106,8 @@ struct ManifestFixtureTests {
         #expect(actual.filter { !objects.contains($0) } == Self.pinnedRefusals)
         for fallback in catalog.fallbacks {
             let tool = try #require(catalog.tool(named: CapabilityManifest.toolName(for: fallback.operationID)))
-            #expect(tool.bridged.jsonTextProperties.contains(fallback.argument))
+            #expect(tool.bridged.jsonTextProperties.contains(fallback.argument)
+                || tool.bridged.nestedJSONTextSchemas[fallback.argument]?.isEmpty == false)
         }
     }
 
