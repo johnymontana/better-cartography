@@ -11,7 +11,7 @@ specifications keep their requirement IDs as behavioural contracts.
 
 Recommendation:
 
-1. **Adopt the design in documentation now; change no app code during Beta 0.5.** The beta
+1. **Adopt the design in documentation now** *(2026-10-16: Beta 0.5 no longer gates M3.1, so app work can start in M3.1)*. The beta
    ships 2026-10-29 with a fixed tester journey (`docs/beta-0.5.md`). Reworking the window shell
    two weeks before a tester build would put that journey at risk, and none of this work is in the
    Beta 0.5 milestone. Documentation-only pull requests merge without CI under the beta rules.
@@ -22,10 +22,12 @@ Recommendation:
    | Milestone (approved order) | Design area it delivers |
    |---|---|
    | M3.1 Full Agent | Shell, inspector, activity, composer, proposals: the assistant surfaces |
-   | M3.5 Terrain v2 | Geoprocessing workspace, introduced with terrain recipes |
    | M4 Data acquisition | Catalog workspace and acquisition jobs |
    | M5 Illustration and layout | Vector editing, page and pasteboard |
+   | M3.5 Terrain v2 | Geoprocessing workspace, introduced with terrain recipes |
    | M5.5 Production workflows | Analysis recipes and derived layers |
+
+   *Sequence revised 2026-10-16: M3.5 now follows M5, so the Geoprocessing workspace arrives after the catalog and vector editing. Beta 0.5 no longer gates anything; app work starts in M3.1 now.*
 
 3. **Start with one foundation slice**, a shared component library, because every later slice
    depends on it and it changes no behaviour.
@@ -71,7 +73,7 @@ this plan.
 
 ## Ordered plan
 
-Each step is one issue, one branch and one pull request, verified in the running app. Owner
+Step numbers are stable identifiers cited in issues; rows are listed in execution order. Each step is one issue, one branch and one pull request, verified in the running app. Owner
 issues already exist except where marked *new*; proposed text for new issues is in the appendix.
 Per the Beta 0.5 rules, this plan does not file issues: the owner files them.
 
@@ -79,16 +81,16 @@ Per the Beta 0.5 rules, this plan does not file issues: the owner files them.
 |---|---|---|---|---|
 | 0 | Now | Documentation: concept, boards, baseline v0.3, registry, this plan | #698 (this PR) | — |
 | 0a | Now | Decisions D1–D6 accepted 2026-10-16; amend #726, #727, #507 and #508 bodies to cite the boards and decisions | Owner | 0 |
-| 1 | After beta | Design-system components in `app/Sources/DesignSystem/` with previews and snapshot tests; no visible change | *new*, under #699 | 0a |
+| 1 | M3.1 | Design-system components in `app/Sources/DesignSystem/` with previews and snapshot tests; no visible change | #759 | 0a |
 | 2 | M3.1 | Shell v1: trailing inspector, layers-only sidebar, toolbar restyle, Chat transcript in an inspector Assistant tab | #726 (amended) | 1 |
 | 3 | M3.1 | Toolbar activity pill and Stop | #727 | 2 |
 | 4 | M3.1 | ⌘K composer over the canvas with selection chip; keyboard map; VoiceOver; Escape rule | #507 (amended) | 2 |
 | 5 | M3.1 | Engine preview of unapplied changes | #501 | — |
 | 6 | M3.1 | Proposal card, live preview, Before/After, stale state, protected-layer question | #330, #508 | 3, 4, 5 |
-| 7 | M3.5 | Geoprocessing workspace with terrain recipes (import, relief, contours, classes) replacing the terrain sheets | *new*, under #702 / M3.5 | 2 |
 | 8 | M4 | Catalog workspace, acquisition plan in the inspector, network job in the activity pill, provenance | #52, #51, #340, #339 | 2, 3 |
 | 9 | M5 | Anchor tool, path bar, numeric anchor inspector, source overlay, snapping | #63, #367, #62 | 2 |
 | 10 | M5 | Page and map frame on a pasteboard | #61 | 2 |
+| 7 | M3.5 (after M5) | Geoprocessing workspace with terrain recipes (import, relief, contours, classes) replacing the terrain sheets | #760 | 2 |
 | 11 | M5.5 | Analysis recipes, results with charts, derived layers with lineage | #432, #431, #443, #456 | 7 |
 
 Cross-cutting, at every step: compact window (D3), VoiceOver and keyboard (#507, then #402),

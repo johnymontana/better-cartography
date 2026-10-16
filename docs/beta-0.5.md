@@ -1,5 +1,14 @@
 # Beta 0.5 — controlled tester build
 
+> **Amended 2026-10-16 (owner):** Beta 0.5 is a **feedback milestone**, not an execution gate.
+> It groups tester feedback and the release epic #733; it does not block M3.1 or any later
+> milestone. Findings arrive on #731; the owner moves fix-now items into the active milestone
+> and leaves the rest here as the record. The process rules below are now the standing rules
+> for every milestone; [AGENTS.md](../AGENTS.md#process-rules-standing-since-2026-10-16) is
+> canonical. Rule 1's pick order is replaced: pick from the earliest open milestone in
+> **M3.1 → M4 → M5 → M3.5 → M5.5 → M6 → M7**, with #318 moved into M4. The rest of this
+> document is the original definition, kept as history.
+
 Owner decision, 2026-10-15. Target: **2026-10-29**.
 GitHub: [milestone Beta 0.5](https://github.com/johnymontana/better-cartography/milestone/15),
 acceptance epic #733, triage issue #731, merge queue #732.
@@ -91,13 +100,14 @@ Explicitly not Beta 0.5, not blocking it, and not waived for later milestones:
 Acceptance is the owner's. Hardware or human qualification that cannot be done is recorded as
 not done. It does not block the build.
 
-## Process rules while Beta 0.5 is open
+## Process rules (standing since 2026-10-16; canonical in AGENTS.md)
 
-These override AGENTS.md and the M3 loop prompts where they conflict.
+Originally these overrode AGENTS.md while the beta was open; AGENTS.md now carries them for every milestone.
 
-1. **Pick order.** Only the Beta 0.5 milestone is active. The sequence M3.1 → M3.5 → M4 → M5 →
-   M5.5 → M6 → M7 resumes when the beta ships. `agent-ready` in Beta 0.5 means pick it;
-   `needs-human` in Beta 0.5 marks an owner step inside the issue, not an exclusion.
+1. **Pick order** *(replaced 2026-10-16)*. Pick from the earliest open milestone in
+   M3.1 → M4 → M5 → M3.5 → M5.5 → M6 → M7. Beta 0.5 groups feedback and is not picked from
+   unless the owner moves an issue into the active milestone. `needs-human` marks an owner
+   step inside an issue, not an exclusion.
 2. **No new issues from the loop.** Implementers and reviewers do not file issues. A finding
    outside the pull request is fixed in it when that takes under half an hour; otherwise it is
    one comment on #731: area, one sentence, pull request number, file and line. The

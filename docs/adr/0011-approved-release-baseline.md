@@ -147,3 +147,12 @@ nor their model/resource requirements and authorizes no production-code restart.
   M6 [#78](https://github.com/johnymontana/better-cartography/issues/78)/[#393](https://github.com/johnymontana/better-cartography/issues/393)/[#395](https://github.com/johnymontana/better-cartography/issues/395)/[#405](https://github.com/johnymontana/better-cartography/issues/405); M7 [#82](https://github.com/johnymontana/better-cartography/issues/82)/[#407](https://github.com/johnymontana/better-cartography/issues/407)/[#408](https://github.com/johnymontana/better-cartography/issues/408); Post-1.0 [#420](https://github.com/johnymontana/better-cartography/issues/420).
 - [PLAN.md](../../PLAN.md), [AGENTS.md](../../AGENTS.md), and accepted terrain
   [ADR 0010](0010-derived-terrain-vectors.md).
+
+## Amendment — 2026-10-16 (owner): sequence after M3.1
+
+The required order becomes **M3.1 → M4 → M5 → M3.5 Terrain v2 → M5.5 → M6 → M7**. Terrain
+v2 (milestone 12: #317, #477, #478, #479) moves after M5. #318 moves into M4 because M4's
+source refresh #360 and acceptance #58 build on its refresh and relink interface. Terrain
+v2 remains a required pre-1.0 obligation; no requirement is waived. Beta 0.5 is a feedback
+milestone and gates no milestone. The earlier amendment text above remains history.
+

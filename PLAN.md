@@ -594,12 +594,13 @@ or a new due date. The former overlapping weeks 1–56/2–3-engineer model is r
 Estimate actual work, founder review/support, rework and agent spend after inventory.
 
 Feature sequence: **M0 → M1 → M2 v1 → M3 Interactive Agent Preview → M3.1 Full Agent
-→ M3.5 Terrain v2 → M4 → M5 → M5.5 → M6 → M7** (owner-approved October 14).
-“Earliest open milestone” follows this order, not numeric GitHub milestone IDs.
-After accepted #40, M3 uses the delivered #321/#41 foundations under preview acceptance
-#670 without waiting for milestone 12 or optional milestone 10. Complete the retained
-full-agent #50 in M3.1, then #479 before M4. Explicit issue dependencies
-and current review/merge policy remain in force.
+→ M4 → M5 → M3.5 Terrain v2 → M5.5 → M6 → M7** (owner-revised October 16; the October 14
+order placed M3.5 before M4). “Earliest open milestone” follows this order, not numeric
+GitHub milestone IDs. M2 v1 and the M3 preview are done. Complete the retained full-agent
+#50 in M3.1, then M4 and M5. Terrain v2 (milestone 12, #479) follows M5, except #318
+(source refresh, relink and offline preparation), which is in M4 because M4's source
+refresh #360 builds on it. Beta 0.5 groups tester feedback and gates no milestone.
+Explicit issue dependencies and current review/merge policy remain in force.
 The October 14 split moves unfinished full-agent issues to milestone14 and preserves
 their original requirements and evidence. See `docs/m3/671-interactive-preview-scope.md`
 for the audited mapping; no incomplete acceptance or missing hardware becomes a pass.
