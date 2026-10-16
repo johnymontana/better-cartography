@@ -1784,7 +1784,7 @@
       ],
       "result": {
         "type": "object",
-        "shape": "The table written: {table, rows, geometry_column}."
+        "shape": "The table written: {table, rows, geometry_column, import_diagnostics, rollback_scope}. Diagnostics report observed retained invalid/null/empty geometry and missing source CRS; standalone import chooses no projection, so applied_crs is null. Dropped-source count is unknown."
       },
       "availability": {
         "state": "implemented"
@@ -1799,6 +1799,7 @@
       "owner": "#505",
       "tests": [
         "data_database_import_and_query_match_carto_import_and_sql",
+        "standalone_missing_crs_is_unknown_and_geojson_format_default_is_not_a_fallback",
         "path_arguments_refuse_remote_locations"
       ],
       "bindings": {
@@ -1816,10 +1817,10 @@
     },
     {
       "id": "data.database.query",
-      "version": 1,
+      "version": 2,
       "domain": "data",
       "kind": "inspect",
-      "summary": "CLI tooling: run one guarded SELECT against a standalone DuckDB database and return JSON rows.",
+      "summary": "Run one guarded SELECT against a standalone DuckDB database and return a bounded whole-row prefix with explicit truncation metadata. At most 1000 rows, 256 KiB encoded rows, 32 KiB/row, 8 KiB/scalar or key, 16K cells, 64 columns and depth 16; narrow the query or paginate explicitly for more. A truncated reply is not the complete result.",
       "arguments": [
         {
           "name": "database",
@@ -1838,7 +1839,7 @@
       ],
       "result": {
         "type": "object",
-        "shape": "One JSON object per row."
+        "shape": "{rows:[objects], returned_rows, truncated, truncation_reason, limits, result_bytes}. result_bytes is the UTF-8 JSON size of the retained rows array including brackets/commas, excluding the envelope/metadata. No total row count is claimed. Numbers whose exact decimal value cannot round-trip through the JSON value transport omit the whole row with numeric_precision, including lost DECIMAL digits, unsigned integer tokens above 9223372036854775807, native negative zero and exponent overflow/underflow; cast them to VARCHAR for exact text. Equivalent exponent/trailing-zero encodings are preserved. The SQL table allow-list is limited to 4096 bounded names; a metadata failure is not truncation. Whole rows are omitted at the first bound, never clipped cells; operational/encoding failures are failures."
       },
       "availability": {
         "state": "implemented"
@@ -1852,6 +1853,9 @@
       "owner": "#505",
       "tests": [
         "data_database_import_and_query_match_carto_import_and_sql",
+        "external_query_invoke_returns_the_bounded_v2_envelope_without_a_project_edit",
+        "external_query_invoke_omits_numbers_the_swift_carrier_would_change",
+        "standalone_queries_distinguish_input_refusals_from_runtime_failures",
         "path_arguments_refuse_remote_locations"
       ],
       "bindings": {
@@ -1937,7 +1941,7 @@
       ],
       "result": {
         "type": "object",
-        "shape": "The new layer's row of layer.tree.list: id, parent_id, name, kind, visibility, opacity, blend, lock and scale range."
+        "shape": "The unchanged flat LayerSummary fields plus import_diagnostics: warnings, source/applied CRS with explicit omitted flags, and observed retained invalid/null/empty geometry counts. null means not recorded, not a clean-input claim. Dropped-source counts remain unknown. Keyed retry returns the original recorded diagnostics without rereading the source."
       },
       "availability": {
         "state": "implemented"
@@ -1954,11 +1958,13 @@
         "import_file_routes_a_raster",
         "import_file_routes_by_file_kind",
         "data_file_import_matches_session_and_retries_by_key",
+        "missing_crs_warning_names_the_actually_applied_fallback_and_survives_keyed_replay",
         "import_jobs_return_the_recorded_job_for_a_retried_key",
         "path_arguments_refuse_remote_locations"
       ],
       "bindings": {
         "session": [
+          "Session.import_file_diagnosed_job",
           "Session.import_file",
           "is_raster_file",
           "Session.import_file_job"
@@ -2369,7 +2375,7 @@
       ],
       "result": {
         "type": "object",
-        "shape": "The new layer's row of layer.tree.list: id, parent_id, name, kind, visibility, opacity, blend, lock and scale range."
+        "shape": "The unchanged flat LayerSummary fields plus import_diagnostics: warnings, source/applied CRS with explicit omitted flags, and observed retained invalid/null/empty geometry counts. null means not recorded, not a clean-input claim. Dropped-source counts remain unknown. Keyed retry returns the original recorded diagnostics without rereading the source."
       },
       "availability": {
         "state": "implemented"
@@ -2386,12 +2392,15 @@
         "natural_earth_imports_get_presets",
         "mixed_geometry_imports_draw_every_kind",
         "data_vector_import_matches_session_and_retries_by_key",
+        "missing_crs_warning_names_the_actually_applied_fallback_and_survives_keyed_replay",
+        "geometry_diagnostics_report_retained_invalid_null_and_empty_observations",
         "natural_earth_layers_describe_and_page_through_invoke_as_directly",
         "import_jobs_return_the_recorded_job_for_a_retried_key",
         "path_arguments_refuse_remote_locations"
       ],
       "bindings": {
         "session": [
+          "Session.import_vector_diagnosed_job",
           "Session.import_vector",
           "Session.import_vector_job"
         ],

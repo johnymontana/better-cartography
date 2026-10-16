@@ -11,7 +11,9 @@ mod domain;
 pub mod generalization;
 pub mod join;
 pub use join::JoinSummary;
+mod import_diagnostics;
 mod interrupt_guard;
+pub use import_diagnostics::{ImportDiagnostics, ImportWarning, ImportedGeometryFacts};
 pub mod pmtiles;
 pub mod raster;
 mod raster_pmtiles;
@@ -27,6 +29,7 @@ pub mod window;
 pub mod xyz;
 
 pub use crs_catalog::{CrsEntry, CrsKind};
+pub use db::{BoundedQueryResult, DATABASE_QUERY_LIMITS, QueryResultLimits, QueryTruncation};
 pub use db::{
     ColumnInfo, Database, DatabaseReadCapture, DatabaseReadSnapshot, GEN_GEOM, ImportSummary,
     QueryJsonError, STORAGE_VERSION, TableInfo, check_type_name, geographic_degrees_per_unit,

@@ -1,0 +1,790 @@
+{
+  "evidence_version": 1,
+  "issue": 605,
+  "recorded_date": "2026-10-15",
+  "kind": "corrected-source Rust development checks; not full CI or Swift/native-app qualification",
+  "status": "passed executed Rust development checks",
+  "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+  "executed_source": "0975b43b6b4e810e2d2031006d843e1ee4141770",
+  "canonical_schema_head": "15bdeb1ff3d18148361691718af3e8d58850481e",
+  "tested_merge": "e32d3cde7694fc24679545e313859d748dc33de8",
+  "tested_tree": "b01dc4324164693ab342a907a0501c7da70bebd5",
+  "original_receipt_path": "/tmp/m31-dev605-20261015-attempt04/receipt.json",
+  "original_receipt_sha256": "e7e654b342657e5a79440d94a70b1dc63ee7f970599a05e0d4e5cc9126dfe0b2",
+  "receipt": {
+    "issue": 605,
+    "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+    "head": "0975b43b6b4e810e2d2031006d843e1ee4141770",
+    "merge": "6fa25fe494bcb33e178821cc47b6f96fcda08e9f",
+    "initial_tree": "000c9afc93691b37988c9b5450a23aadbe06c1b5",
+    "kind": "development focused; not full CI",
+    "status": "passed",
+    "steps": [
+      {
+        "name": "format",
+        "command": [
+          "cargo",
+          "fmt",
+          "--all",
+          "--check"
+        ],
+        "exit_code": 0,
+        "seconds": 1.4112639580016548,
+        "log": "/tmp/m31-dev605-20261015-attempt04/format.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "name": "clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--workspace",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "seconds": 17.665429332999338,
+        "log": "/tmp/m31-dev605-20261015-attempt04/clippy.log",
+        "sha256": "c6933f257426e12447e536c54984aec41362d6352a7539f2b21a8460be3db59c"
+      },
+      {
+        "name": "core-generate",
+        "command": [
+          "cargo",
+          "run",
+          "-p",
+          "carto-core",
+          "--example",
+          "schemas"
+        ],
+        "exit_code": 0,
+        "seconds": 0.5880186249996768,
+        "log": "/tmp/m31-dev605-20261015-attempt04/core-generate.log",
+        "sha256": "52f080cfa8ca61114d30056e8b4bfe134d430a11226833f044d6747df0629815"
+      },
+      {
+        "name": "capability-generate",
+        "command": [
+          "cargo",
+          "run",
+          "-p",
+          "carto-session",
+          "--example",
+          "capabilities"
+        ],
+        "exit_code": 0,
+        "seconds": 17.241520457999286,
+        "log": "/tmp/m31-dev605-20261015-attempt04/capability-generate.log",
+        "sha256": "67ae607e59cf345386cade5b6eff76e755804d683c2936e62744e2030068db20"
+      },
+      {
+        "name": "core-schemas",
+        "command": [
+          "cargo",
+          "run",
+          "-p",
+          "carto-core",
+          "--example",
+          "schemas",
+          "--",
+          "--check"
+        ],
+        "exit_code": 0,
+        "seconds": 0.30971587499880116,
+        "log": "/tmp/m31-dev605-20261015-attempt04/core-schemas.log",
+        "sha256": "36cf0bd5441df7da02d4780fd9c1efac174104a37c01eefa3b3660af7e656c56"
+      },
+      {
+        "name": "capability-schemas",
+        "command": [
+          "cargo",
+          "run",
+          "-p",
+          "carto-session",
+          "--example",
+          "capabilities",
+          "--",
+          "--check"
+        ],
+        "exit_code": 0,
+        "seconds": 0.6421569579979405,
+        "log": "/tmp/m31-dev605-20261015-attempt04/capability-schemas.log",
+        "sha256": "0b85802b56630de8eac739ae0ed9f5aa05324a1f2d0fb1b41a214688bb1c5727"
+      },
+      {
+        "name": "native-bounded-query",
+        "command": [
+          "cargo",
+          "test",
+          "--workspace",
+          "db::bounded_query::tests::",
+          "--",
+          "--nocapture"
+        ],
+        "exit_code": 0,
+        "seconds": 118.05738720800218,
+        "log": "/tmp/m31-dev605-20261015-attempt04/native-bounded-query.log",
+        "sha256": "cdd756ea158245903a06fdb38fa12644654ed2535af4441b81615a5c561e9490"
+      },
+      {
+        "name": "data-adapters",
+        "command": [
+          "cargo",
+          "test",
+          "--workspace",
+          "capabilities::adapters::data::",
+          "--",
+          "--nocapture"
+        ],
+        "exit_code": 0,
+        "seconds": 8.09425770800226,
+        "log": "/tmp/m31-dev605-20261015-attempt04/data-adapters.log",
+        "sha256": "102d86b2408266c88784d2a6eface33c348a5c7f220e9f3c33d79260173317b3"
+      },
+      {
+        "name": "actual-cli",
+        "command": [
+          "cargo",
+          "test",
+          "--workspace",
+          "--test",
+          "query_import_diagnostics",
+          "--",
+          "--nocapture"
+        ],
+        "exit_code": 0,
+        "seconds": 3.0355004579978413,
+        "log": "/tmp/m31-dev605-20261015-attempt04/actual-cli.log",
+        "sha256": "90742c0a0cb3bb44ed841b78cebbed7142b64925c6a255b30322b48928d9755e"
+      },
+      {
+        "name": "workspace-tests",
+        "command": [
+          "cargo",
+          "test",
+          "--workspace"
+        ],
+        "exit_code": 0,
+        "seconds": 190.0674103750025,
+        "log": "/tmp/m31-dev605-20261015-attempt04/workspace-tests.log",
+        "sha256": "e33614f92593ad0f2d51660bcef103e93538263ef75aa629e6cc7139ff1a9114"
+      }
+    ],
+    "required_gpu": true,
+    "required_terrain_fixtures": true,
+    "config": {
+      "issue": 605,
+      "worktree": "codex-605-query-import-diagnostics",
+      "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+      "head": "0975b43b6b4e810e2d2031006d843e1ee4141770",
+      "output": "/tmp/m31-dev605-20261015-attempt04",
+      "generate_schemas": true,
+      "schema_commit_subject": "Generate faithful query numeric carrier capability documentation",
+      "independent_review": "Root reviewed numeric guard, raw/native/Session cases and actual Engine/ManifestTool Swift draft. Whole-row prefix and native error/bound precedence retained; fixture captures existing completed import JobRecords rather than assuming empty registry. No P1/P2; runtime pending.",
+      "pre_schema_steps": [
+        [
+          "format",
+          [
+            "cargo",
+            "fmt",
+            "--all",
+            "--check"
+          ]
+        ],
+        [
+          "clippy",
+          [
+            "cargo",
+            "clippy",
+            "--workspace",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings"
+          ]
+        ]
+      ],
+      "post_schema_steps": [
+        [
+          "core-schemas",
+          [
+            "cargo",
+            "run",
+            "-p",
+            "carto-core",
+            "--example",
+            "schemas",
+            "--",
+            "--check"
+          ]
+        ],
+        [
+          "capability-schemas",
+          [
+            "cargo",
+            "run",
+            "-p",
+            "carto-session",
+            "--example",
+            "capabilities",
+            "--",
+            "--check"
+          ]
+        ],
+        [
+          "native-bounded-query",
+          [
+            "cargo",
+            "test",
+            "--workspace",
+            "db::bounded_query::tests::",
+            "--",
+            "--nocapture"
+          ]
+        ],
+        [
+          "data-adapters",
+          [
+            "cargo",
+            "test",
+            "--workspace",
+            "capabilities::adapters::data::",
+            "--",
+            "--nocapture"
+          ]
+        ],
+        [
+          "actual-cli",
+          [
+            "cargo",
+            "test",
+            "--workspace",
+            "--test",
+            "query_import_diagnostics",
+            "--",
+            "--nocapture"
+          ]
+        ],
+        [
+          "workspace-tests",
+          [
+            "cargo",
+            "test",
+            "--workspace"
+          ]
+        ]
+      ],
+      "limits": [
+        "Fresh matching Engine/Swift boundary execution and full exact-main local CI remain separate gates.",
+        "Historical cbd20907 full workspace and combined foundation receipts do not qualify this corrected source."
+      ],
+      "prior_individual_full": {
+        "path": "/tmp/m31-dev605-fullworkspace-20261015-attempt01/receipt.json",
+        "sha256": "50d0cd6beca87af5b677d3901e3406b302c53bce094f5343c808861a7991da8c"
+      },
+      "prior_combined": {
+        "path": "/tmp/m31-prepr-foundations02-20261015/receipt.json",
+        "sha256": "d8f0ce140c96bd5d50c936b5b87802807d1d078b12fa1f5b1dd26e20253470f5"
+      }
+    },
+    "config_sha256": "e01094058ba218b368137201788f34d5250f8fd9c64537dbfd80ba4b509ccaca",
+    "script_sha256": "32836179ad423edea913ef3339b29134cf1b5d7721e5ceda3fa49e0e01ee5597",
+    "generated_schemas": [
+      {
+        "path": "schemas/capabilities.json",
+        "sha256": "1a644389f51efb077ba9179e205817cf6914b2de199cdd2dac658278b462b0e5"
+      }
+    ],
+    "schema_head": "15bdeb1ff3d18148361691718af3e8d58850481e",
+    "tested_merge": "e32d3cde7694fc24679545e313859d748dc33de8",
+    "tested_tree": "b01dc4324164693ab342a907a0501c7da70bebd5"
+  },
+  "log_observations": [
+    {
+      "step": "format",
+      "log_sha256_verified": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "step": "clippy",
+      "log_sha256_verified": "c6933f257426e12447e536c54984aec41362d6352a7539f2b21a8460be3db59c"
+    },
+    {
+      "step": "core-generate",
+      "log_sha256_verified": "52f080cfa8ca61114d30056e8b4bfe134d430a11226833f044d6747df0629815"
+    },
+    {
+      "step": "capability-generate",
+      "log_sha256_verified": "67ae607e59cf345386cade5b6eff76e755804d683c2936e62744e2030068db20"
+    },
+    {
+      "step": "core-schemas",
+      "log_sha256_verified": "36cf0bd5441df7da02d4780fd9c1efac174104a37c01eefa3b3660af7e656c56"
+    },
+    {
+      "step": "capability-schemas",
+      "log_sha256_verified": "0b85802b56630de8eac739ae0ed9f5aa05324a1f2d0fb1b41a214688bb1c5727"
+    },
+    {
+      "step": "native-bounded-query",
+      "log_sha256_verified": "cdd756ea158245903a06fdb38fa12644654ed2535af4441b81615a5c561e9490",
+      "reported_passed": 11,
+      "reported_failed": 0,
+      "reported_ignored": 0,
+      "actual_named_outcome_counts": {
+        "ok": 11,
+        "FAILED": 0,
+        "ignored": 0
+      },
+      "reported_nonempty_harness_results": [
+        "test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 206 filtered out; finished in 0.19s"
+      ],
+      "explicit_skip_messages": [],
+      "actual_named_test_outcomes": [
+        {
+          "name": "db::bounded_query::tests::malformed_or_duplicate_native_json_is_failure_not_successful_omission",
+          "status": "ok"
+        },
+        {
+          "name": "db::bounded_query::tests::borrowed_numeric_carrier_boundaries_refuse_whole_rows_at_any_depth",
+          "status": "ok"
+        },
+        {
+          "name": "db::bounded_query::tests::numeric_admission_preserves_normal_values_and_equivalent_decimal_encodings",
+          "status": "ok"
+        },
+        {
+          "name": "db::bounded_query::tests::actual_streaming_query_returns_a_whole_row_prefix_and_exact_cap_is_complete",
+          "status": "ok"
+        },
+        {
+          "name": "db::bounded_query::tests::query_failures_are_not_truncation_and_large_integers_are_never_rounded",
+          "status": "ok"
+        },
+        {
+          "name": "db::bounded_query::tests::actual_decimal_bignum_and_exponent_carriers_omit_unrepresentable_whole_rows",
+          "status": "ok"
+        },
+        {
+          "name": "db::bounded_query::tests::nested_cells_columns_and_depth_have_independent_bounds",
+          "status": "ok"
+        },
+        {
+          "name": "db::bounded_query::tests::bounded_queries_preserve_trusted_input_runtime_and_metadata_error_classes",
+          "status": "ok"
+        },
+        {
+          "name": "db::bounded_query::tests::actual_native_integer_and_zero_carriers_respect_the_swift_numeric_boundary",
+          "status": "ok"
+        },
+        {
+          "name": "db::bounded_query::tests::query_bytes_count_actual_utf8_and_escape_expansion_without_partial_cells",
+          "status": "ok"
+        },
+        {
+          "name": "db::bounded_query::tests::native_transfer_guard_bounds_huge_text_binary_and_nested_rows",
+          "status": "ok"
+        }
+      ],
+      "actual_native_carrier_probes": [
+        "native numeric boundary query=\"SELECT 9223372036854775807::UBIGINT AS n\" carrier={\"n\":9223372036854775807}",
+        "native numeric boundary query=\"SELECT {'values':[{'n':9223372036854775807::UBIGINT}]} AS nested\" carrier={\"nested\":{\"values\":[{\"n\":9223372036854775807}]}}",
+        "native numeric boundary query=\"SELECT 9223372036854775808::UBIGINT AS n\" carrier={\"n\":9223372036854775808}",
+        "native numeric boundary query=\"SELECT {'values':[{'n':9223372036854775808::UBIGINT}]} AS nested\" carrier={\"nested\":{\"values\":[{\"n\":9223372036854775808}]}}",
+        "native numeric boundary query=\"SELECT 18446744073709551615::UBIGINT AS n\" carrier={\"n\":18446744073709551615}",
+        "native numeric boundary query=\"SELECT {'values':[{'n':18446744073709551615::UBIGINT}]} AS nested\" carrier={\"nested\":{\"values\":[{\"n\":18446744073709551615}]}}",
+        "native numeric boundary query=\"SELECT CAST('-0.0' AS DOUBLE) AS n\" carrier={\"n\":-0.0}",
+        "native numeric boundary query=\"SELECT {'values':[{'n':CAST('-0.0' AS DOUBLE)}]} AS nested\" carrier={\"nested\":{\"values\":[{\"n\":-0.0}]}}",
+        "native numeric boundary query=\"SELECT CAST('0.0' AS DOUBLE) AS n\" carrier={\"n\":0.0}",
+        "native numeric boundary query=\"SELECT {'values':[{'n':CAST('0.0' AS DOUBLE)}]} AS nested\" carrier={\"nested\":{\"values\":[{\"n\":0.0}]}}",
+        "native numeric prefix query=\"SELECT i, CASE WHEN i = 0 THEN 1.5::DOUBLE WHEN i = 1 THEN CAST('-0.0' AS DOUBLE) ELSE CAST('0.0' AS DOUBLE) END AS n FROM range(3) q(i) ORDER BY i\" carrier={\"i\":1,\"n\":-0.0}"
+      ]
+    },
+    {
+      "step": "data-adapters",
+      "log_sha256_verified": "102d86b2408266c88784d2a6eface33c348a5c7f220e9f3c33d79260173317b3",
+      "reported_passed": 26,
+      "reported_failed": 0,
+      "reported_ignored": 0,
+      "actual_named_outcome_counts": {
+        "ok": 26,
+        "FAILED": 0,
+        "ignored": 0
+      },
+      "reported_nonempty_harness_results": [
+        "test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 756 filtered out; finished in 1.12s"
+      ],
+      "explicit_skip_messages": [],
+      "actual_named_test_outcomes": [
+        {
+          "name": "capabilities::adapters::data::tests::asset_rows_match_session",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::tests::data_file_describe_matches_session",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::tests::data_raster_import_matches_session_and_retries_by_key",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::diagnostic_tests::external_query_invoke_returns_the_bounded_v2_envelope_without_a_project_edit",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::diagnostic_tests::standalone_missing_crs_is_unknown_and_geojson_format_default_is_not_a_fallback",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::tests::data_column_check_matches_session",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::tests::data_layer_describe_matches_session",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::tests::data_join_file_describe_matches_session",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::diagnostic_tests::geometry_diagnostics_report_retained_invalid_null_and_empty_observations",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::diagnostic_tests::missing_crs_warning_names_the_actually_applied_fallback_and_survives_keyed_replay",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::diagnostic_tests::external_query_invoke_omits_numbers_the_swift_carrier_would_change",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::tests::sql_escapes_are_refused_by_the_shared_guard",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::tests::path_arguments_refuse_remote_locations",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::tests::data_edits_refuse_locked_layers",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::tests::data_column_add_matches_session_and_undoes",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::tests::data_raster_layer_describe_matches_session",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::tests::data_column_set_matches_session_and_undoes",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::tests::table_page_query_matches_session_and_bounds_pages",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::tests::data_column_remove_is_staged_and_matches_session",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::tests::table_filter_check_matches_session",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::tests::data_raster_url_import_is_a_staged_download_read_over_loopback",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::tests::data_file_import_matches_session_and_retries_by_key",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::tests::natural_earth_layers_describe_and_page_through_invoke_as_directly",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::tests::data_database_import_and_query_match_carto_import_and_sql",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::tests::data_join_apply_matches_session_and_undoes",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::tests::data_vector_import_matches_session_and_retries_by_key",
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "step": "actual-cli",
+      "log_sha256_verified": "90742c0a0cb3bb44ed841b78cebbed7142b64925c6a255b30322b48928d9755e",
+      "reported_passed": 3,
+      "reported_failed": 0,
+      "reported_ignored": 0,
+      "actual_named_outcome_counts": {
+        "ok": 3,
+        "FAILED": 0,
+        "ignored": 0
+      },
+      "reported_nonempty_harness_results": [
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.64s"
+      ],
+      "explicit_skip_messages": [],
+      "actual_named_test_outcomes": [
+        {
+          "name": "sql_prints_only_retained_json_rows_and_an_explicit_truncation_warning",
+          "status": "ok"
+        },
+        {
+          "name": "actual_unreferenced_shapefile_warns_through_add_and_standalone_import",
+          "status": "ok"
+        },
+        {
+          "name": "sql_numeric_precision_truncation_never_prints_rounded_decimal_or_overflow_data",
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "step": "workspace-tests",
+      "log_sha256_verified": "e33614f92593ad0f2d51660bcef103e93538263ef75aa629e6cc7139ff1a9114",
+      "reported_passed": 1979,
+      "reported_failed": 0,
+      "reported_ignored": 8,
+      "actual_named_outcome_counts": {
+        "ok": 1979,
+        "FAILED": 0,
+        "ignored": 8
+      },
+      "reported_nonempty_harness_results": [
+        "test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.48s",
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.80s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.96s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.85s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.80s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.40s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.39s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.91s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 165 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s",
+        "test result: ok. 214 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 3.89s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.59s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s",
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.10s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s",
+        "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.87s",
+        "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.23s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.69s",
+        "test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.58s",
+        "test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s",
+        "test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.15s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.51s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.82s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.62s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.81s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.94s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 117 filtered out; finished in 1.05s",
+        "test result: ok. 118 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.25s",
+        "test result: ok. 50 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s",
+        "test result: ok. 213 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.43s",
+        "test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.91s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s",
+        "test result: ok. 779 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 48.45s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.54s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.31s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 77 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s",
+        "test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s",
+        "test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.96s",
+        "test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s",
+        "test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.13s",
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.22s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.87s",
+        "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.86s",
+        "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.85s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.80s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.72s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.81s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.30s",
+        "test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s",
+        "test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+      ],
+      "explicit_skip_messages": [],
+      "reporting_note": "1979 actual named passing executions match the summed harness reports; this includes one process-isolated native_hook_child execution reported by a nested harness. Six existing test ignores and two existing doctest ignores remain. Zero-test and filtered-out harness entries are not passing test executions.",
+      "ignored_actual_named_outcomes": [
+        {
+          "name": "pmtiles::tests::pmtiles_remote_reads_a_public_archive_by_range",
+          "status": "ignored",
+          "reason": "requires public Protomaps archive network access"
+        },
+        {
+          "name": "raster::tests::remote_cog_reads_an_overview_window",
+          "status": "ignored",
+          "reason": "requires public Sentinel COG network access"
+        },
+        {
+          "name": "tiles::tests::openfreemap_water_network_smoke",
+          "status": "ignored",
+          "reason": "uses the public OpenFreeMap service; set CARTO_MVT_URL to override its current template"
+        },
+        {
+          "name": "tests::huge_16_bit_tiff_is_bounded",
+          "status": "ignored"
+        },
+        {
+          "name": "tests::huge_export_is_bounded",
+          "status": "ignored"
+        },
+        {
+          "name": "tests::huge_jpeg_is_bounded",
+          "status": "ignored"
+        },
+        {
+          "name": "crates/carto-testkit/src/lib.rs - (line 12)",
+          "status": "ignored"
+        },
+        {
+          "name": "crates/carto-testkit/src/lib.rs - (line 54)",
+          "status": "ignored"
+        }
+      ],
+      "critical_actual_named_outcomes": [
+        {
+          "name": "db::bounded_query::tests::borrowed_numeric_carrier_boundaries_refuse_whole_rows_at_any_depth",
+          "status": "ok"
+        },
+        {
+          "name": "db::bounded_query::tests::malformed_or_duplicate_native_json_is_failure_not_successful_omission",
+          "status": "ok"
+        },
+        {
+          "name": "db::bounded_query::tests::actual_decimal_bignum_and_exponent_carriers_omit_unrepresentable_whole_rows",
+          "status": "ok"
+        },
+        {
+          "name": "db::bounded_query::tests::nested_cells_columns_and_depth_have_independent_bounds",
+          "status": "ok"
+        },
+        {
+          "name": "db::bounded_query::tests::query_bytes_count_actual_utf8_and_escape_expansion_without_partial_cells",
+          "status": "ok"
+        },
+        {
+          "name": "db::bounded_query::tests::numeric_admission_preserves_normal_values_and_equivalent_decimal_encodings",
+          "status": "ok"
+        },
+        {
+          "name": "db::bounded_query::tests::actual_streaming_query_returns_a_whole_row_prefix_and_exact_cap_is_complete",
+          "status": "ok"
+        },
+        {
+          "name": "db::bounded_query::tests::native_transfer_guard_bounds_huge_text_binary_and_nested_rows",
+          "status": "ok"
+        },
+        {
+          "name": "db::bounded_query::tests::actual_native_integer_and_zero_carriers_respect_the_swift_numeric_boundary",
+          "status": "ok"
+        },
+        {
+          "name": "db::bounded_query::tests::bounded_queries_preserve_trusted_input_runtime_and_metadata_error_classes",
+          "status": "ok"
+        },
+        {
+          "name": "db::bounded_query::tests::query_failures_are_not_truncation_and_large_integers_are_never_rounded",
+          "status": "ok"
+        },
+        {
+          "name": "db::import_diagnostics::tests::stored_empty_geometry_diagnostics_match_actual_predicates_after_native_import",
+          "status": "ok"
+        },
+        {
+          "name": "native_resources::tests::native_hook_child",
+          "status": "ok"
+        },
+        {
+          "name": "native_resources::tests::native_hook_child",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::diagnostic_tests::geometry_diagnostics_report_retained_invalid_null_and_empty_observations",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::diagnostic_tests::external_query_invoke_returns_the_bounded_v2_envelope_without_a_project_edit",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::diagnostic_tests::standalone_missing_crs_is_unknown_and_geojson_format_default_is_not_a_fallback",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::diagnostic_tests::missing_crs_warning_names_the_actually_applied_fallback_and_survives_keyed_replay",
+          "status": "ok"
+        },
+        {
+          "name": "capabilities::adapters::data::diagnostic_tests::external_query_invoke_omits_numbers_the_swift_carrier_would_change",
+          "status": "ok"
+        },
+        {
+          "name": "database_files::tests::a_query_makes_no_file_and_the_table_is_the_stem",
+          "status": "ok"
+        },
+        {
+          "name": "database_files::tests::query_database_process_probe",
+          "status": "ok"
+        },
+        {
+          "name": "database_files::tests::non_database_open_errors_keep_the_database_path_and_do_not_change_it",
+          "status": "ok"
+        },
+        {
+          "name": "database_files::tests::standalone_queries_distinguish_input_refusals_from_runtime_failures",
+          "status": "ok"
+        },
+        {
+          "name": "database_files::tests::read_only_queries_share_reader_locks_and_preserve_the_file",
+          "status": "ok"
+        }
+      ]
+    }
+  ],
+  "retained_previous_evidence": {
+    "path": "docs/m3/605-development-check01.json",
+    "sha256": "02fa99a51ddcb46b850eab70c66b143335797b5a28c2c629566fff1d5107dcf5",
+    "interpretation": "The earlier source and its 1976-pass workspace run remain historical evidence. Its old ordinary-number test admitted u64::MAX and native -0.0 using only the Rust carrier; that passing expectation did not establish faithful Swift/model transport and is corrected in the new executed source."
+  },
+  "executed_numeric_evidence": [
+    "Actual native to_json carriers preserve Int64.max, Int64.max+1 and u64::MAX exactly as unsigned integer tokens, and preserve the signs of native -0.0/+0.0, both directly and in nested struct/list columns.",
+    "The borrowed admission tests retain Int64.max and positive zero; integer tokens above Int64.max and negative zero stop the whole-row prefix with numeric_precision. Earlier admitted rows and exact result_bytes remain; no clipped or rounded cell is returned.",
+    "The native ordered unsigned and negative-zero cases retain the earlier admitted row and omit the offending and later rows. The negative-zero prefix probe observes the actual offending native carrier before bounded admission.",
+    "The raw/native suites preserve scalar/row bound precedence, continued malformed/duplicate-key failures, DECIMAL/BIGNUM/exponent admission and the already recorded upstream positive-underflow normalization. Native CAST AS VARCHAR preserves u64::MAX text.",
+    "The new Session invoke test preserves actual project JSON, revision, job registry and change events while returning the successful bounded v2 envelope with truthful truncation metadata. Existing process-isolated read-only database sharing/file-byte and trusted open/input/runtime-error tests pass again in the workspace run."
+  ],
+  "qualification_limits": [
+    "BoundedQueryNumericCarrierTests remains UNRUN. Its actual Engine-exported standalone database, ManifestTool/Swift fenced result, completed native import JobRecord baseline and file/project/Undo assertions require fresh matching bindings and an actual Swift test execution.",
+    "These Rust results do not prove actual Swift/model presentation, full exact-current-main local CI, benchmark budgets/comparison, paired app build or running-app acceptance, local-model quality, actual 16 GB hardware or human acceptance.",
+    "Independent external SQL Stop and off-lock execution remain unmet under https://github.com/johnymontana/better-cartography/issues/728, linked to #505/#510/#691/#50 and blocked on #605 integration. Reply transfer/retention limits are not an execution-memory qualification or a query cancellation mechanism. No SQL Stop/off-lock completion is claimed here.",
+    "The previous individual and combined development receipts retain their original source identities and earlier numeric-contract limitation. They are not relabeled as executions of this corrected source."
+  ]
+}

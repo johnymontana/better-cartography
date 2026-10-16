@@ -81,17 +81,20 @@ impl crate::Session {
     ) -> Result<crate::Started<ImportSummary>, SessionError> {
         self.run_inline_staged(crate::JobSpec::import("data.database.import",request),
             |_|prepare_database_import(path,database,table),
-            |imported|serde_json::json!({"table":imported.table,"rows":imported.rows,"geometry_column":imported.geometry_column,"rollback_scope":"document-only"}),
+            |imported|serde_json::json!({"table":imported.table,"rows":imported.rows,"geometry_column":imported.geometry_column,"import_diagnostics":imported.diagnostics,"rollback_scope":"document-only"}),
             |_,_|{})
     }
 }
 
-/// One guarded `SELECT` ([`Database::query_json`]) against the database
-/// file `database`, one JSON object per row, opened read-only. A database file
+/// One guarded, bounded `SELECT` ([`Database::query_json_bounded_classified`])
+/// against the database file `database`, opened read-only. A database file
 /// that does not exist is refused, never made: a query creates no file.
 /// Opening/initialization errors retain their path and cause; only SQL input
 /// refusals become validation errors at `/query`.
-pub fn query_database(database: &Path, query: &str) -> Result<Vec<String>, SessionError> {
+pub fn query_database(
+    database: &Path,
+    query: &str,
+) -> Result<carto_data::BoundedQueryResult, SessionError> {
     if !database.is_file() {
         return Err(SessionError::Other(format!(
             "no database file at {}",
@@ -102,7 +105,7 @@ pub fn query_database(database: &Path, query: &str) -> Result<Vec<String>, Sessi
         path: database.to_path_buf(),
         error,
     })?;
-    db.query_json_classified(query)
+    db.query_json_bounded_classified(query)
         .map_err(|error| match error {
             QueryJsonError::Input(error) => {
                 SessionError::Validation(vec![crate::invoke::ValidationProblem {
@@ -125,7 +128,7 @@ pub fn query_database(database: &Path, query: &str) -> Result<Vec<String>, Sessi
 mod tests {
     use super::*;
     use crate::invoke::{InvokeRequest, Outcome};
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     fn sample_database(path: &Path) {
         let db = Database::open(path).unwrap();
@@ -182,14 +185,12 @@ mod tests {
         {
             "read" => {
                 let rows = query_database(path, query).unwrap();
-                assert_eq!(
-                    serde_json::from_str::<Value>(&rows[0]).unwrap(),
-                    json!({"value":7})
-                );
+                assert_eq!(rows.rows[0], json!({"value":7}));
                 let Outcome::Success { result, .. } = invoke_query(path, query) else {
                     panic!("a second process could not inspect a shared read-only database");
                 };
-                assert_eq!(result, json!([{"value":7}]));
+                assert_eq!(result["rows"], json!([{"value":7}]));
+                assert_eq!(result["truncated"], false);
             }
             "writer-locked" => {
                 let error = query_database(path, query).unwrap_err();
@@ -245,6 +246,7 @@ mod tests {
         assert_eq!(
             query_database(&path, "SELECT value FROM sample")
                 .unwrap()
+                .rows
                 .len(),
             1
         );
@@ -346,6 +348,7 @@ mod tests {
         assert_eq!(
             query_database(&path, "SELECT value FROM sample")
                 .unwrap()
+                .rows
                 .len(),
             1
         );

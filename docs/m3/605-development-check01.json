@@ -1,0 +1,697 @@
+{
+  "issue": 605,
+  "source": "5536362b86c18e17fab755bbb239a14f5fe045e0",
+  "kind": "Development checks and full GPU-required Rust workspace; not exact-current-main full CI or app/model/hardware qualification",
+  "attempts": [
+    {
+      "receipt_path": "/tmp/m31-dev605-20261015-attempt01/receipt.json",
+      "sha256": "bb1ca73ae16a1cad1c3a345dff3a09a2b8957976ab66276d00dd6633341694f6",
+      "receipt": {
+        "issue": 605,
+        "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+        "head": "3673910290c4b4187238aaa27c88eee8abdda723",
+        "merge": "8aeedf98850de61829889ca35729fa42a13f863c",
+        "initial_tree": "9e11bdbcc693847553740cc39520ef09c0fa16be",
+        "kind": "development focused; not full CI",
+        "status": "failed",
+        "steps": [
+          {
+            "name": "format",
+            "command": [
+              "cargo",
+              "fmt",
+              "--all",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 1.3976686249989143,
+            "log": "/tmp/m31-dev605-20261015-attempt01/format.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "clippy",
+            "command": [
+              "cargo",
+              "clippy",
+              "--workspace",
+              "--all-targets",
+              "--",
+              "-D",
+              "warnings"
+            ],
+            "exit_code": 0,
+            "seconds": 31.835579291000613,
+            "log": "/tmp/m31-dev605-20261015-attempt01/clippy.log",
+            "sha256": "e37749353691c3d98dfe3815f5ae2a709521beec19481999a5809c13eb64e76f"
+          },
+          {
+            "name": "core-generate",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-core",
+              "--example",
+              "schemas"
+            ],
+            "exit_code": 0,
+            "seconds": 0.4117654590008897,
+            "log": "/tmp/m31-dev605-20261015-attempt01/core-generate.log",
+            "sha256": "62a5aa3b8e8061bb62e3be1bd404d849428e8aa9102c852b00c538a18674c1e1"
+          },
+          {
+            "name": "capability-generate",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-session",
+              "--example",
+              "capabilities"
+            ],
+            "exit_code": 0,
+            "seconds": 20.264925499999663,
+            "log": "/tmp/m31-dev605-20261015-attempt01/capability-generate.log",
+            "sha256": "4060f054c98ac508d7c3abb23535e039353fa3f68706f576c795c09a2592b8ef"
+          },
+          {
+            "name": "core-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-core",
+              "--example",
+              "schemas",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 0.23210191700127325,
+            "log": "/tmp/m31-dev605-20261015-attempt01/core-schemas.log",
+            "sha256": "a724cb060cd269ff02673441d5bd94d9e73cfabc1cd700ace01b25b4f1ec7c04"
+          },
+          {
+            "name": "capability-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-session",
+              "--example",
+              "capabilities",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 0.6166876669994963,
+            "log": "/tmp/m31-dev605-20261015-attempt01/capability-schemas.log",
+            "sha256": "0b85802b56630de8eac739ae0ed9f5aa05324a1f2d0fb1b41a214688bb1c5727"
+          },
+          {
+            "name": "bounded-native-query",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace",
+              "db::bounded_query::",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": 0,
+            "seconds": 113.05421291699895,
+            "log": "/tmp/m31-dev605-20261015-attempt01/bounded-native-query.log",
+            "sha256": "ffded3c06e180f8e619858c12e71d51ac858e7b3bbe6513ae38ea73a28c88282"
+          },
+          {
+            "name": "data-adapters",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace",
+              "capabilities::adapters::data::",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": 101,
+            "seconds": 7.327003165999486,
+            "log": "/tmp/m31-dev605-20261015-attempt01/data-adapters.log",
+            "sha256": "93255b72a6b6575ac14be6d9055c1b6e56b35276afcf0d81ecc218fac3a858f2"
+          }
+        ],
+        "required_gpu": true,
+        "required_terrain_fixtures": true,
+        "prior_setup_attempt": {
+          "exit_code": 1,
+          "phase": "git checkout before compilation/tests",
+          "cause": "Sandbox refused creation of .git/worktrees/localci/index.lock; direct confirmation exit128. No test/build was started. Retried with authorized Git/build escalation."
+        },
+        "schema_head": "edd67ff219c894b70730aa23e00ce155bf3bd2d0",
+        "generated_schemas": [
+          {
+            "path": "schemas/capabilities.json",
+            "sha256": "d8fde406067ff04c31eeda8a5a9dddf6cdda36b7bf5402fbdd16cf4fddff3984"
+          }
+        ],
+        "tested_merge": "920a0f8fa4d319df8c2b9ad867915bceb869c98a",
+        "tested_tree": "880701852714a68d2fd056143a5258e5e57704f9"
+      }
+    },
+    {
+      "receipt_path": "/tmp/m31-dev605-20261015-attempt02/receipt.json",
+      "sha256": "68eea6610ac206d1b1ebf979ef63e97a4febfb9b86eecbe2b745d9703b357e33",
+      "receipt": {
+        "issue": 605,
+        "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+        "head": "119630b38e2963dc0f3804fce049fd2cc36fd3c5",
+        "merge": "43c407eb32a831bf6e2a90f76075e609d92dc13f",
+        "initial_tree": "dbcbf95aea258a960053874b846034e9330c7c44",
+        "kind": "development focused; not full CI",
+        "status": "failed",
+        "steps": [
+          {
+            "name": "format",
+            "command": [
+              "cargo",
+              "fmt",
+              "--all",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 1.4124790419991768,
+            "log": "/tmp/m31-dev605-20261015-attempt02/format.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "clippy",
+            "command": [
+              "cargo",
+              "clippy",
+              "--workspace",
+              "--all-targets",
+              "--",
+              "-D",
+              "warnings"
+            ],
+            "exit_code": 0,
+            "seconds": 9.276506041001994,
+            "log": "/tmp/m31-dev605-20261015-attempt02/clippy.log",
+            "sha256": "fe614d385adf928afad96f82b4c9cac8864cd565dbbc6a8f7e6c172e6f451b60"
+          },
+          {
+            "name": "core-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-core",
+              "--example",
+              "schemas",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 0.6119571249982982,
+            "log": "/tmp/m31-dev605-20261015-attempt02/core-schemas.log",
+            "sha256": "021a2a21437bf57b22503ab9ec98f9ca0d9892000db912f751941b3e17a6d799"
+          },
+          {
+            "name": "capability-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-session",
+              "--example",
+              "capabilities",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 5.909145999998145,
+            "log": "/tmp/m31-dev605-20261015-attempt02/capability-schemas.log",
+            "sha256": "7c28fdeb72e87b5c9df40a84c6150adee3b1e0ec784edc6fc8d89d9afa0272c4"
+          },
+          {
+            "name": "bounded-native-query",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace",
+              "db::bounded_query::",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": 0,
+            "seconds": 72.47377945799963,
+            "log": "/tmp/m31-dev605-20261015-attempt02/bounded-native-query.log",
+            "sha256": "6737e314f83977c62987fe73eaf894d72033d50542ba54dded3d0016bfdc7f26"
+          },
+          {
+            "name": "data-adapters",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace",
+              "capabilities::adapters::data::",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": 101,
+            "seconds": 7.440255833997071,
+            "log": "/tmp/m31-dev605-20261015-attempt02/data-adapters.log",
+            "sha256": "a106916fbac167cfa7c5f346d311bfab811c1be2336d857a9bdc89388ae88990"
+          }
+        ],
+        "required_gpu": true,
+        "required_terrain_fixtures": true,
+        "config": {
+          "issue": 605,
+          "worktree": "codex-605-query-import-diagnostics",
+          "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+          "head": "119630b38e2963dc0f3804fce049fd2cc36fd3c5",
+          "output": "/tmp/m31-dev605-20261015-attempt02",
+          "generate_schemas": false,
+          "prior_attempt": "/tmp/m31-dev605-20261015-attempt01/receipt.json",
+          "independent_fixture_review": "Root reviewed edd67ff2..119630b3: no production changes. The trusted parser refusal is still ValidationError; direct Input-class coverage added. Geometry expectations now assert each actual retained feature, overlapping empty/invalid categories and a valid negative control before aggregate warnings. No P1/P2 found; runtime row-level expectations remain the gate.",
+          "pre_schema_steps": [
+            [
+              "format",
+              [
+                "cargo",
+                "fmt",
+                "--all",
+                "--check"
+              ]
+            ],
+            [
+              "clippy",
+              [
+                "cargo",
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings"
+              ]
+            ]
+          ],
+          "post_schema_steps": [
+            [
+              "core-schemas",
+              [
+                "cargo",
+                "run",
+                "-p",
+                "carto-core",
+                "--example",
+                "schemas",
+                "--",
+                "--check"
+              ]
+            ],
+            [
+              "capability-schemas",
+              [
+                "cargo",
+                "run",
+                "-p",
+                "carto-session",
+                "--example",
+                "capabilities",
+                "--",
+                "--check"
+              ]
+            ],
+            [
+              "bounded-native-query",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "db::bounded_query::",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "data-adapters",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "capabilities::adapters::data::",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "actual-cli-query-import",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "--test",
+                "query_import_diagnostics",
+                "--",
+                "--nocapture"
+              ]
+            ]
+          ]
+        },
+        "config_sha256": "0084d8cbc3959765d9e90134cad20431b7a3019d4f55e8e5f013071683a18135",
+        "script_sha256": "32836179ad423edea913ef3339b29134cf1b5d7721e5ceda3fa49e0e01ee5597",
+        "schema_head": "119630b38e2963dc0f3804fce049fd2cc36fd3c5",
+        "tested_merge": "43c407eb32a831bf6e2a90f76075e609d92dc13f",
+        "tested_tree": "dbcbf95aea258a960053874b846034e9330c7c44"
+      }
+    },
+    {
+      "receipt_path": "/tmp/m31-dev605-20261015-attempt03/receipt.json",
+      "sha256": "0b4bcdab8a9c4a527118c451743da66ab392faf882208bf42fc632362635b72f",
+      "receipt": {
+        "issue": 605,
+        "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+        "head": "5536362b86c18e17fab755bbb239a14f5fe045e0",
+        "merge": "009676527d8dce3211630d8ca3ea8e250913172f",
+        "initial_tree": "68c608cb75c915a38fc06d8067297f00b3521795",
+        "kind": "development focused; not full CI",
+        "status": "passed",
+        "steps": [
+          {
+            "name": "format",
+            "command": [
+              "cargo",
+              "fmt",
+              "--all",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 1.402602542002569,
+            "log": "/tmp/m31-dev605-20261015-attempt03/format.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "clippy",
+            "command": [
+              "cargo",
+              "clippy",
+              "--workspace",
+              "--all-targets",
+              "--",
+              "-D",
+              "warnings"
+            ],
+            "exit_code": 0,
+            "seconds": 9.570584208999207,
+            "log": "/tmp/m31-dev605-20261015-attempt03/clippy.log",
+            "sha256": "22b6fe5a057161d6fb8f73850704e54bcd40f4b5cfd2e7cb151fdc6292c47b42"
+          },
+          {
+            "name": "core-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-core",
+              "--example",
+              "schemas",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 0.5509619590011425,
+            "log": "/tmp/m31-dev605-20261015-attempt03/core-schemas.log",
+            "sha256": "c3c7a516cfa732be36313ed969272400d85cce9e0480054d7d63600fedb09051"
+          },
+          {
+            "name": "capability-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-session",
+              "--example",
+              "capabilities",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 4.994773541999166,
+            "log": "/tmp/m31-dev605-20261015-attempt03/capability-schemas.log",
+            "sha256": "98c13dbc7c208c4e703df7c970751dd73cf9719b2c8c05e1d814677430ccfc50"
+          },
+          {
+            "name": "bounded-native-query",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace",
+              "db::bounded_query::",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": 0,
+            "seconds": 79.42176583299806,
+            "log": "/tmp/m31-dev605-20261015-attempt03/bounded-native-query.log",
+            "sha256": "4f10849bfe2cb0b816ed99a8f6510c35b17ccd89c6c9e9a243c9626ee04e59a0"
+          },
+          {
+            "name": "stored-empty-diagnostics",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace",
+              "db::import_diagnostics::",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": 0,
+            "seconds": 6.971474207999563,
+            "log": "/tmp/m31-dev605-20261015-attempt03/stored-empty-diagnostics.log",
+            "sha256": "6f77700726c8e54a5f8a48e275dd3381620178c3901ca2a5f08fa1c60a80ce7d"
+          },
+          {
+            "name": "data-adapters",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace",
+              "capabilities::adapters::data::",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": 0,
+            "seconds": 8.037504374999116,
+            "log": "/tmp/m31-dev605-20261015-attempt03/data-adapters.log",
+            "sha256": "e387a56fa7a9780e2cda122e8e660d156d70467a2da974a95ce9c2e22d288e8a"
+          },
+          {
+            "name": "actual-cli-query-import",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace",
+              "--test",
+              "query_import_diagnostics",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": 0,
+            "seconds": 3.217699000000721,
+            "log": "/tmp/m31-dev605-20261015-attempt03/actual-cli-query-import.log",
+            "sha256": "bfbbdbd6204f10920dcae594b8c923eae8661fd19cea408b72a63f00472bdb06"
+          }
+        ],
+        "required_gpu": true,
+        "required_terrain_fixtures": true,
+        "config": {
+          "issue": 605,
+          "worktree": "codex-605-query-import-diagnostics",
+          "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+          "head": "5536362b86c18e17fab755bbb239a14f5fe045e0",
+          "output": "/tmp/m31-dev605-20261015-attempt03",
+          "generate_schemas": false,
+          "prior_attempt": "/tmp/m31-dev605-20261015-attempt01/receipt.json",
+          "independent_fixture_review": "Root reviewed edd67ff2..119630b3: no production changes. The trusted parser refusal is still ValidationError; direct Input-class coverage added. Geometry expectations now assert each actual retained feature, overlapping empty/invalid categories and a valid negative control before aggregate warnings. No P1/P2 found; runtime row-level expectations remain the gate.",
+          "pre_schema_steps": [
+            [
+              "format",
+              [
+                "cargo",
+                "fmt",
+                "--all",
+                "--check"
+              ]
+            ],
+            [
+              "clippy",
+              [
+                "cargo",
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings"
+              ]
+            ]
+          ],
+          "post_schema_steps": [
+            [
+              "core-schemas",
+              [
+                "cargo",
+                "run",
+                "-p",
+                "carto-core",
+                "--example",
+                "schemas",
+                "--",
+                "--check"
+              ]
+            ],
+            [
+              "capability-schemas",
+              [
+                "cargo",
+                "run",
+                "-p",
+                "carto-session",
+                "--example",
+                "capabilities",
+                "--",
+                "--check"
+              ]
+            ],
+            [
+              "bounded-native-query",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "db::bounded_query::",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "stored-empty-diagnostics",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "db::import_diagnostics::",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "data-adapters",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "capabilities::adapters::data::",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "actual-cli-query-import",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "--test",
+                "query_import_diagnostics",
+                "--",
+                "--nocapture"
+              ]
+            ]
+          ],
+          "prior_second_attempt": {
+            "receipt": "/tmp/m31-dev605-20261015-attempt02/receipt.json",
+            "sha256": "68eea6610ac206d1b1ebf979ef63e97a4febfb9b86eecbe2b745d9703b357e33",
+            "result": "24/25 adapter checks passed; observed empty input normalized to NULL, contradicting fixture assumption. Actual native bounded query checks all passed."
+          },
+          "independent_extraction_review": "Root reviewed119630b3..5536362b: private helper moves exact existing aggregate/CRS/warning block, sole production import caller; actual GeoJSON flags and stored-empty SQL positive control preserve factual distinctions. No P1/P2 source finding."
+        },
+        "config_sha256": "f56187f355328f24514f7556627b25c6b5e8aefc5808939a4479fd8b527daf4f",
+        "script_sha256": "32836179ad423edea913ef3339b29134cf1b5d7721e5ceda3fa49e0e01ee5597",
+        "schema_head": "5536362b86c18e17fab755bbb239a14f5fe045e0",
+        "tested_merge": "009676527d8dce3211630d8ca3ea8e250913172f",
+        "tested_tree": "68c608cb75c915a38fc06d8067297f00b3521795"
+      }
+    },
+    {
+      "receipt_path": "/tmp/m31-dev605-fullworkspace-20261015-attempt01/receipt.json",
+      "sha256": "50d0cd6beca87af5b677d3901e3406b302c53bce094f5343c808861a7991da8c",
+      "receipt": {
+        "issue": 605,
+        "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+        "head": "5536362b86c18e17fab755bbb239a14f5fe045e0",
+        "merge": "8b911a484aea53c88683d2a168a179cd99c96315",
+        "initial_tree": "68c608cb75c915a38fc06d8067297f00b3521795",
+        "kind": "development focused; not full CI",
+        "status": "passed",
+        "steps": [
+          {
+            "name": "full-workspace",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace"
+            ],
+            "exit_code": 0,
+            "seconds": 230.0078161249985,
+            "log": "/tmp/m31-dev605-fullworkspace-20261015-attempt01/full-workspace.log",
+            "sha256": "9fe174be26a91d7c4990831ee5edd36411c7a36a9cb77dd1ae6ee8fc66f000b1"
+          }
+        ],
+        "required_gpu": true,
+        "required_terrain_fixtures": true,
+        "config": {
+          "issue": 605,
+          "worktree": "codex-605-query-import-diagnostics",
+          "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+          "head": "5536362b86c18e17fab755bbb239a14f5fe045e0",
+          "output": "/tmp/m31-dev605-fullworkspace-20261015-attempt01",
+          "generate_schemas": false,
+          "prior_focused_receipt": {
+            "path": "/tmp/m31-dev605-20261015-attempt03/receipt.json",
+            "sha256": "0b4bcdab8a9c4a527118c451743da66ab392faf882208bf42fc632362635b72f"
+          },
+          "pre_schema_steps": [],
+          "post_schema_steps": [
+            [
+              "full-workspace",
+              [
+                "cargo",
+                "test",
+                "--workspace"
+              ]
+            ]
+          ]
+        },
+        "config_sha256": "d9be62e76d1f48770dbf9e9e14352a7c05cb29325694c98896148b3b1fdf97bd",
+        "script_sha256": "32836179ad423edea913ef3339b29134cf1b5d7721e5ceda3fa49e0e01ee5597",
+        "schema_head": "5536362b86c18e17fab755bbb239a14f5fe045e0",
+        "tested_merge": "8b911a484aea53c88683d2a168a179cd99c96315",
+        "tested_tree": "68c608cb75c915a38fc06d8067297f00b3521795"
+      }
+    }
+  ],
+  "full_workspace": {
+    "passed": 1976,
+    "existing_test_ignores": 6,
+    "existing_doctest_ignores": 2,
+    "new_focus": "9 bounded-query,1 stored-empty,25 data-adapter,3 actual CLI tests all pass"
+  },
+  "remaining": [
+    "Exact-current-main full CI with benchmark/app/CLI/paired-binding gates",
+    "Any needed integrated native handoff; no native UI change is introduced here",
+    "#691 full native activation and #509 actual 16 GB remain unmet"
+  ]
+}

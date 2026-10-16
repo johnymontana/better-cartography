@@ -164,7 +164,9 @@ enum Command {
         #[arg(long)]
         table: Option<String>,
     },
-    /// Run SQL against a DuckDB database and print JSON lines.
+    /// Run one guarded SELECT and print bounded JSON lines (1000 rows/256 KiB).
+    /// Truncation is reported as structured metadata on stderr; use narrower
+    /// SELECT projections/filters or explicit SQL pagination to retrieve more.
     Sql {
         #[arg(long)]
         db: PathBuf,
@@ -1401,6 +1403,7 @@ fn main() -> Result<()> {
             attribution,
         } => {
             let mut s = open_cli_session(&package)?;
+            let mut import_warnings = Vec::new();
             let layer = if let Some(path_or_url) = pmtiles {
                 s.add_pmtiles(
                     &path_or_url,
@@ -1437,13 +1440,24 @@ fn main() -> Result<()> {
                 })
                 .context("adding tile layer")?
             } else {
-                s.import_file(
-                    &file.context("a file, --xyz, --mvt or --pmtiles is required")?,
-                    name.as_deref(),
-                )
-                .context("importing")?
+                let imported = s
+                    .import_file_diagnosed_job(
+                        &file.context("a file, --xyz, --mvt or --pmtiles is required")?,
+                        name.as_deref(),
+                        carto_session::JobRequest::default(),
+                    )
+                    .context("importing")?
+                    .into_new()
+                    .context("importing")?;
+                if let Some(diagnostics) = imported.import_diagnostics {
+                    import_warnings = diagnostics.warnings;
+                }
+                imported.layer
             };
             save_cli_session(&mut s, &package, events)?;
+            for warning in import_warnings {
+                eprintln!("warning: {}", serde_json::to_string(&warning)?);
+            }
             println!(
                 "added layer “{}” ({}) id={}",
                 layer.name, layer.kind, layer.id
@@ -1631,10 +1645,20 @@ fn main() -> Result<()> {
                 s.geometry_column.as_deref().unwrap_or("none"),
                 s.geometry_type.as_deref().unwrap_or("none")
             );
+            for warning in s.diagnostics.warnings {
+                eprintln!("warning: {}", serde_json::to_string(&warning)?);
+            }
         }
         Command::Sql { db, query } => {
-            for line in carto_session::query_database(&db, &query).context("running query")? {
-                println!("{line}");
+            let result = carto_session::query_database(&db, &query).context("running query")?;
+            for row in &result.rows {
+                println!("{}", serde_json::to_string(row)?);
+            }
+            if result.truncated {
+                eprintln!(
+                    "warning: {}",
+                    serde_json::json!({"code":"query_truncated", "returned_rows":result.returned_rows,"truncation_reason":result.truncation_reason,"result_bytes":result.result_bytes,"limits":result.limits})
+                );
             }
         }
         Command::Join {

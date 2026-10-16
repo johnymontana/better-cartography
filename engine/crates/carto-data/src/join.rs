@@ -103,6 +103,8 @@ impl Database {
             crs: None,
             extent: None,
             geometry_type: None,
+            resolved_source_crs: None,
+            diagnostics: Default::default(),
         })
     }
 

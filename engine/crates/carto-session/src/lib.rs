@@ -34,7 +34,7 @@ use carto_render::{
 use serde::{Deserialize, Serialize};
 
 mod vector_import;
-pub use vector_import::{PreparedVectorImport, VectorImportSnapshot};
+pub use vector_import::{LayerImportSummary, PreparedVectorImport, VectorImportSnapshot};
 
 pub mod capabilities;
 mod constraint_edits;
@@ -2376,19 +2376,29 @@ impl Session {
         name: Option<&str>,
         request: JobRequest,
     ) -> Result<Started<LayerSummary>, SessionError> {
-        let label = import_label(path, name);
-        self.run_inline_import(
-            "data.file.import",
-            label,
-            request,
-            |s| {
+        Ok(self
+            .import_file_diagnosed_job(path, name, request)?
+            .map(|imported| imported.layer))
+    }
+
+    /// The ordinary file import plus import-time vector observations. Raster
+    /// imports explicitly return no vector diagnostics; existing APIs keep their
+    /// LayerSummary return type while sharing this job/publication path.
+    pub fn import_file_diagnosed_job(
+        &mut self,
+        path: &Path,
+        name: Option<&str>,
+        request: JobRequest,
+    ) -> Result<Started<LayerImportSummary>, SessionError> {
+        self.run_inline_import_result(
+            "data.file.import", import_label(path, name), request,
+            |session| {
                 if is_raster_file(path) {
-                    s.add_prepared_raster(prepare_raster_import(path)?, name)
-                } else {
-                    s.add_vector(path, name)
-                }
+                    let layer = session.add_prepared_raster(prepare_raster_import(path)?, name)?;
+                    Ok(LayerImportSummary { layer, import_diagnostics: None })
+                } else { session.add_vector_diagnosed(path, name) }
             },
-            |layer| layer.id.clone(),
+            |imported| serde_json::json!({"layer_id": imported.layer.id, "import_diagnostics": imported.import_diagnostics}),
         )
     }
 
@@ -2417,13 +2427,23 @@ impl Session {
         name: Option<&str>,
         request: JobRequest,
     ) -> Result<Started<LayerSummary>, SessionError> {
-        let label = import_label(path, name);
-        self.run_inline_import(
-            "data.vector.import",
-            label,
-            request,
-            |s| s.add_vector(path, name),
-            |layer| layer.id.clone(),
+        Ok(self
+            .import_vector_diagnosed_job(path, name, request)?
+            .map(|imported| imported.layer))
+    }
+
+    /// The same vector import/job with bounded structured preparation diagnostics.
+    /// A keyed replay returns the originally recorded diagnostic facts.
+    pub fn import_vector_diagnosed_job(
+        &mut self,
+        path: &Path,
+        name: Option<&str>,
+        request: JobRequest,
+    ) -> Result<Started<LayerImportSummary>, SessionError> {
+        self.run_inline_import_result(
+            "data.vector.import", import_label(path, name), request,
+            |session| session.add_vector_diagnosed(path, name),
+            |imported| serde_json::json!({"layer_id": imported.layer.id, "import_diagnostics": imported.import_diagnostics}),
         )
     }
 
@@ -2441,6 +2461,23 @@ impl Session {
         run: impl FnOnce(&mut Session) -> Result<T, SessionError>,
         layer_id: fn(&T) -> String,
     ) -> Result<Started<T>, SessionError> {
+        self.run_inline_import_result(
+            operation,
+            label,
+            request,
+            run,
+            |done| serde_json::json!({ "layer_id": layer_id(done) }),
+        )
+    }
+
+    pub(crate) fn run_inline_import_result<T>(
+        &mut self,
+        operation: &'static str,
+        label: String,
+        request: JobRequest,
+        run: impl FnOnce(&mut Session) -> Result<T, SessionError>,
+        result_value: impl FnOnce(&T) -> serde_json::Value,
+    ) -> Result<Started<T>, SessionError> {
         let spec = JobSpec::import(operation, request)
             .labelled(label)
             .run_inline();
@@ -2451,20 +2488,8 @@ impl Session {
         handle.start()?;
         handle.progress("commit", 0, None);
         let result = run(self);
-        let value = result
-            .as_ref()
-            .ok()
-            .map(|done| serde_json::json!({ "layer_id": layer_id(done) }));
+        let value = result.as_ref().ok().map(result_value);
         handle.finish(result, Vec::new(), value).map(Started::New)
-    }
-
-    fn add_vector(
-        &mut self,
-        path: &Path,
-        name: Option<&str>,
-    ) -> Result<LayerSummary, SessionError> {
-        let prepared = self.snapshot_vector_import(path, name)?.prepare()?;
-        self.commit_vector_import(prepared)
     }
 
     /// Add a raster layer for the GDAL raster at `path` (a local file, or an
@@ -11267,10 +11292,8 @@ mod import_job_tests {
         assert_eq!(record.operation_id.as_deref(), Some("data.vector.import"));
         assert_eq!(record.label, "Import points.geojson");
         assert_eq!(record.state, JobState::Completed);
-        assert_eq!(
-            record.result,
-            Some(serde_json::json!({"layer_id": layer.id}))
-        );
+        assert_eq!(record.result.as_ref().unwrap()["layer_id"], layer.id);
+        assert!(record.result.as_ref().unwrap()["import_diagnostics"].is_object());
         assert_eq!(
             record.progress.as_ref().map(|p| p.stage.as_str()),
             Some("commit")

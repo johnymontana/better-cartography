@@ -16,7 +16,12 @@ use crate::style_query::{
 };
 use crate::{DataError, check_user_identifier, quote_ident, quote_literal};
 
+mod bounded_query;
 mod export_rows;
+mod import_diagnostics;
+pub use bounded_query::{
+    BoundedQueryResult, DATABASE_QUERY_LIMITS, QueryResultLimits, QueryTruncation,
+};
 mod read_snapshot;
 pub use read_snapshot::{DatabaseReadCapture, DatabaseReadSnapshot};
 
@@ -218,6 +223,10 @@ pub struct ImportSummary {
     pub extent: Option<Bbox>,
     /// First feature's geometry type, e.g. `POLYGON`, `MULTIPOLYGON`.
     pub geometry_type: Option<String>,
+    /// Source CRS resolved from the geometry type or source driver, before any
+    /// document fallback. Kept separate from bounded diagnostic presentation.
+    pub resolved_source_crs: Option<String>,
+    pub diagnostics: crate::ImportDiagnostics,
 }
 
 impl Database {
@@ -545,6 +554,15 @@ impl Database {
             }
             None => (None, None),
         };
+        let resolved_source_crs = crs
+            .clone()
+            .or_else(|| crate::vector_crs(path).map(|crs| crs.to_auth_string()));
+        let diagnostics = self.imported_table_diagnostics(
+            table,
+            geometry_column.as_deref(),
+            rows,
+            resolved_source_crs.as_deref(),
+        )?;
         Ok(ImportSummary {
             table: table.to_string(),
             rows,
@@ -552,6 +570,8 @@ impl Database {
             crs,
             extent,
             geometry_type,
+            resolved_source_crs,
+            diagnostics,
         })
     }
 
