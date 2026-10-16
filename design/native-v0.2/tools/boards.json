@@ -45,7 +45,7 @@
         "x": 1122,
         "y": 150,
         "label": "Proposal card",
-        "text": "Title, rationale, before → after table, Before/After compare (⌘'), Apply as one Undo step (⌘↩), Discard (Esc). #330, #508"
+        "text": "Title, rationale, before → after table, Before/After compare (⌘'), Apply as one Undo step (⌘↩), Discard. Esc only hides the card; the proposal stays pending (D2). #330, #508"
       },
       {
         "x": 700,

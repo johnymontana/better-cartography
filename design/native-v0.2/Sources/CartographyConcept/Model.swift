@@ -235,6 +235,8 @@ final class ConceptModel {
     var composerFocusRequest = 0
     var phase: AssistantPhase = .idle
     var showAfter = true
+    /// Escape hides the question or proposal card; the request stays pending (decision D2).
+    var cardHidden = false
     var toast: String?
     var showInspector = true
     var inspectorTab = 0
@@ -543,7 +545,7 @@ final class ConceptModel {
     private func run(_ request: String, allowLabels: Bool) {
         work?.cancel()
         let plan = Planner.plan(request, selection: selection, base: state, locked: locked, allowLabels: allowLabels)
-        withAnimation(.snappy) { phase = .thinking(request: request, steps: plan.steps, completed: 0) }
+        withAnimation(.snappy) { phase = .thinking(request: request, steps: plan.steps, completed: 0); cardHidden = false }
         work = Task {
             for k in 1...plan.steps.count {
                 try? await Task.sleep(for: .milliseconds(Int.random(in: 550...900)))
