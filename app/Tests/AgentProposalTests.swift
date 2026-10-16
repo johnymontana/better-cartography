@@ -91,6 +91,30 @@ struct AgentProposalTests {
         await document.proposalModel.apply()
         await document.proposalModel.discard()
         #expect(try document.engine.projectJson() == replacement)
+        try await stage(document, layer: layer, id: "fresh-after-replacement")
+        #expect(document.proposalModel.hasProposal)
+        await document.proposalModel.discard()
+    }
+
+    @Test func saveAsIdentityRetiresTheOldSlotAndAcceptsANewProposal() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        try await stage(document, layer: layer, id: "before-save-as")
+        let oldLifecycle = document.engine.documentLifecycleControl()
+        let oldProof = try oldLifecycle.beginNativeEdit()
+        let contents = try document.engine.preparePackageWrite().withNewDocumentIdentity()
+        try DocumentPackageIO.write(contents: contents, to: directory.appendingPathComponent("copy.bcarto"), original: nil)
+        #expect(document.engine.adoptDocumentIdentity(contents: contents))
+        document.consumeNativeHistory()
+        document.proposalModel.refreshBinding()
+        #expect(oldLifecycle.isClosed())
+        #expect(!document.proposalModel.hasProposal)
+        let before = try document.engine.projectJson()
+        #expect(throws: (any Error).self) { try document.engine.applyProposal(admission: oldProof, operationId: "before-save-as") }
+        #expect(try document.engine.projectJson() == before)
+        try await stage(document, layer: layer, id: "after-save-as")
+        #expect(document.proposalModel.hasProposal)
+        await document.proposalModel.discard()
     }
 
     @Test func comparisonRetiresAnInflightGestureAndRestoresNormalCanvasCallbacks() async throws {

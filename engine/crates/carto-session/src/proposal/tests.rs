@@ -435,3 +435,65 @@ fn terrain_preset_expansion_refuses_before_preview_but_explicit_durable_pipeline
         ChangeSetOutcome::Committed(_)
     ));
 }
+
+#[test]
+fn document_identity_boundaries_retire_proposals_and_allow_a_fresh_stage() {
+    let _serial = proposal_test_guard();
+    for boundary in ["json", "continue", "save-as", "fork"] {
+        let (mut s, _dir, id) = fixture();
+        let old_document = s.agent_document_control();
+        let old_run = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+        let old_native = old_document.native_commit_control().unwrap();
+        s.begin_proposal(spec(&s, &id)).unwrap();
+        let weak = Arc::downgrade(s.proposals.active.as_ref().unwrap());
+        let original_id = s.document_id();
+        match boundary {
+            "json" => s.load_project_json(&s.project_json().unwrap()).unwrap(),
+            "continue" => s.continue_revision(original_id, s.revision()),
+            "save-as" => {
+                let contents = s
+                    .complete_package_write(s.snapshot_package_write().unwrap().prepare().unwrap())
+                    .unwrap();
+                let copy = contents.with_new_document_identity().unwrap();
+                assert!(s.adopt_document_identity(&copy));
+            }
+            "fork" => {
+                s.fork_document_identity();
+            }
+            _ => unreachable!(),
+        }
+        assert!(weak.upgrade().is_none(), "{boundary}: old shadows released");
+        assert!(old_document.is_closed());
+        assert!(old_document.native_commit_control().is_err());
+        assert!(old_native.is_stopped());
+        assert!(!old_document.same_document(&s.agent_document_control()));
+        assert_eq!(
+            s.document_id() == original_id,
+            matches!(boundary, "json" | "continue")
+        );
+        let before = s.project_json().unwrap();
+        // Reusing the old operation ID on the new incarnation is safe: both
+        // the active slot and terminal/idempotency ledger are document-bound.
+        let fresh = spec(&s, &id);
+        assert_eq!(
+            s.begin_proposal(fresh.clone()).unwrap().state,
+            ProposalState::Previewing
+        );
+        let refused = s.invoke_agent_controlled(
+            &old_run,
+            crate::InvokeRequest::new(
+                "agent.proposal.cancel",
+                json!({"operation_id":fresh.operation_id}),
+            ),
+        );
+        assert!(
+            matches!(refused, Outcome::Denied { ref reason_code, .. } if reason_code == "host.document_closed_or_replaced")
+        );
+        assert_eq!(
+            s.proposal(&fresh.operation_id).unwrap().state,
+            ProposalState::Previewing
+        );
+        assert_eq!(s.project_json().unwrap(), before);
+        s.cancel_proposal(&fresh.operation_id).unwrap();
+    }
+}

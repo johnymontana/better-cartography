@@ -19,24 +19,18 @@ struct AgentProposalOverlay: View {
                     Button("Previewing — not applied") { model.showCard() }
                         .buttonStyle(.bordered).accessibilityHint("Show the proposal card")
                     if model.isCardVisible, let record = model.record {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack { Text(record.title).font(.headline).lineLimit(2); Spacer(); Button("Hide", systemImage: "xmark") { model.hideCard() }.labelStyle(.iconOnly) }
+                        CartoFloatingCard(title: record.title) {
                             Text(record.rationale).font(.callout).lineLimit(4).help(record.rationale)
-                            Picker("Compare", selection: $model.showingAfter) {
-                                Text("Before").tag(false); Text("After").tag(true)
-                            }.pickerStyle(.segmented).disabled(model.isBusy)
+                            HStack {
+                                CartoBeforeAfterControl(selection: Binding(
+                                    get: { model.showingAfter ? .after : .before },
+                                    set: { model.showingAfter = $0 == .after }), isEnabled: !model.isBusy)
+                                Button("Hide", systemImage: "xmark") { model.hideCard() }.labelStyle(.iconOnly)
+                            }
                             ScrollView {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    ForEach(record.displayChanges) { change in
-                                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                            Text(change.label).font(.caption)
-                                            Spacer(minLength: 4)
-                                            Text(change.before).foregroundStyle(.secondary)
-                                            Image(systemName: "arrow.right").font(.caption2).foregroundStyle(.tertiary)
-                                            Text(change.after).fontWeight(.semibold)
-                                        }.font(.caption).textSelection(.enabled)
-                                    }
-                                }
+                                CartoProposalChangeTable(changes: record.displayChanges.map {
+                                    CartoProposalChange(id: $0.id, label: $0.label, before: $0.before, after: $0.after)
+                                })
                             }.frame(maxHeight: 160)
                             if model.isBusy { ProgressView("Preparing comparison…").controlSize(.small) }
                             if let message = model.message { Text(message).font(.callout).lineLimit(3).foregroundStyle(.secondary).accessibilityLabel(message) }
@@ -47,7 +41,7 @@ struct AgentProposalOverlay: View {
                                     .keyboardShortcut(.return, modifiers: .command)
                                     .disabled(model.isBusy || model.afterImage == nil)
                             }
-                        }.padding(14).frame(maxWidth: 420).glassEffect(.regular, in: .rect(cornerRadius: 22))
+                        }
                             .onExitCommand { model.hideCard() }
                     }
                 }.padding(12)

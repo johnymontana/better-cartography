@@ -2003,6 +2003,7 @@ impl Session {
             std::mem::replace(&mut self.agent_epoch, next_epoch),
             std::mem::replace(&mut self.context, context),
             std::mem::replace(&mut self.approvals, approvals),
+            std::mem::take(&mut self.proposals),
             changesets.map(|ledger| std::mem::replace(&mut self.changesets, ledger)),
         );
         epoch.mark_invalidated();

@@ -681,11 +681,20 @@ impl Session {
     }
 
     pub(crate) fn invalidate_agent_runs(&mut self) {
-        self.agent_epoch.invalidate();
-        self.agent_epoch = Arc::new(AgentEpoch::default());
+        let epoch = self.agent_epoch.clone();
+        let next_epoch = Arc::new(AgentEpoch::default());
+        let publication = epoch.publication();
+        let displaced_epoch = std::mem::replace(&mut self.agent_epoch, next_epoch);
+        let displaced_proposals = std::mem::take(&mut self.proposals);
+        epoch.mark_invalidated();
         self.history
             .native_history_control()
             .set_incarnation(self.agent_epoch.incarnation);
+        drop(publication);
+        epoch.finish_invalidation();
+        // Shadow databases, render grants and terrain owners can be expensive
+        // to release. Only their owner move belongs inside publication.
+        drop((displaced_epoch, displaced_proposals));
     }
 
     /// The actual dispatcher, with scoped History and commandless-state guards.
