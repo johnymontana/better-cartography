@@ -823,7 +823,7 @@ fn skill_and_eval_tool_references_resolve() {
 fn pending_rows_are_reported_by_owner() {
     const ADAPTER_OWNERS: &[&str] = &[
         "#41", "#42", "#43", "#323", "#324", "#326", "#327", "#328", "#496", "#497", "#502",
-        "#505", "#506",
+        "#505", "#506", "#629",
     ];
     let counts = counts_by_state();
     assert_eq!(

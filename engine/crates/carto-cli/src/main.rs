@@ -281,9 +281,9 @@ enum Command {
     /// Every process's jobs are read from the job journal (#538,
     /// `$CARTO_JOB_JOURNAL_DIR`, default `~/Library/Application
     /// Support/Better Cartography/Jobs`); a job of a process that is gone
-    /// before it reported an end lists `unknown_effect`. Cancel reaches only
-    /// jobs of the process that runs them: cancelling another process's job
-    /// (the app's) is refused, naming its pid.
+    /// before it reported an end lists `unknown_effect`. The explicit CLI
+    /// cancel command reaches an exact live owner through an authenticated
+    /// local socket; acknowledgement and physical teardown are separate.
     Job {
         #[command(subcommand)]
         action: jobs::JobAction,

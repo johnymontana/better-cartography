@@ -1,0 +1,430 @@
+{
+  "issue": 683,
+  "kind": "development checks only; not exact-main full CI, native acceptance, model or hardware qualification",
+  "current_source_head": "10b6266a41253ffe7aafb4cd47257364bb16a560",
+  "attempts": [
+    {
+      "path": "/tmp/m31-dev683-20261015-attempt01/receipt.json",
+      "sha256": "82ddbf7f8adf55137807d21472b0ecb936b5bd2f0edb11171d940aefdab2509f",
+      "receipt": {
+        "issue": 683,
+        "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+        "head": "7ac790bfc0da4873b81bbb444805e4cec2be7521",
+        "merge": "4d1f69aefe70d78b0d9009680ee043b84977bde1",
+        "initial_tree": "692152d0bd61ce37777c505e0a3e33dfed17b02b",
+        "kind": "development focused; not full CI",
+        "status": "failed",
+        "steps": [
+          {
+            "name": "format",
+            "command": [
+              "cargo",
+              "fmt",
+              "--all",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 1.4523742090023006,
+            "log": "/tmp/m31-dev683-20261015-attempt01/format.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "clippy",
+            "command": [
+              "cargo",
+              "clippy",
+              "--workspace",
+              "--all-targets",
+              "--",
+              "-D",
+              "warnings"
+            ],
+            "exit_code": 101,
+            "seconds": 13.070216041000094,
+            "log": "/tmp/m31-dev683-20261015-attempt01/clippy.log",
+            "sha256": "cabb35d9bf0a71fb1dd3a22fa8c14ba847474d606b0fe54a4854f6019e663702"
+          }
+        ],
+        "required_gpu": true,
+        "required_terrain_fixtures": true,
+        "config": {
+          "issue": 683,
+          "worktree": "codex-683-owner-bound-cancel",
+          "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+          "head": "7ac790bfc0da4873b81bbb444805e4cec2be7521",
+          "output": "/tmp/m31-dev683-20261015-attempt01",
+          "generate_schemas": true,
+          "schema_commit_subject": "Generate canonical owner cancellation schemas",
+          "pre_schema_steps": [
+            [
+              "format",
+              [
+                "cargo",
+                "fmt",
+                "--all",
+                "--check"
+              ]
+            ],
+            [
+              "clippy",
+              [
+                "cargo",
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings"
+              ]
+            ]
+          ],
+          "post_schema_steps": [
+            [
+              "core-schemas",
+              [
+                "cargo",
+                "run",
+                "-p",
+                "carto-core",
+                "--example",
+                "schemas",
+                "--",
+                "--check"
+              ]
+            ],
+            [
+              "capability-schemas",
+              [
+                "cargo",
+                "run",
+                "-p",
+                "carto-session",
+                "--example",
+                "capabilities",
+                "--",
+                "--check"
+              ]
+            ],
+            [
+              "owner-control-and-process",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "job_cancel::",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "actual-cli-owner-process",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "--test",
+                "job_cancel_owner",
+                "--",
+                "--nocapture"
+              ]
+            ]
+          ]
+        },
+        "config_sha256": "8907b2017d4c24e4562884527ec718e15d3633068c40a20f418951752f36ce59",
+        "script_sha256": "32836179ad423edea913ef3339b29134cf1b5d7721e5ceda3fa49e0e01ee5597"
+      }
+    },
+    {
+      "path": "/tmp/m31-dev683-20261015-attempt02/receipt.json",
+      "sha256": "fdcf1ed47c95ffbe070dd73fa177a65affee7769e988bb0d8d6efce925a764c3",
+      "receipt": {
+        "issue": 683,
+        "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+        "head": "ecfe13f771a39f8ebff664270cbf44618de1bfdb",
+        "merge": "07107aff6cb6d7146102236186c115bc26e19eea",
+        "initial_tree": "c32ca789fb268bf942076dcceac6b0c5c4c01a17",
+        "kind": "development focused; not full CI",
+        "status": "passed",
+        "steps": [
+          {
+            "name": "format",
+            "command": [
+              "cargo",
+              "fmt",
+              "--all",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 1.4288945000007516,
+            "log": "/tmp/m31-dev683-20261015-attempt02/format.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "clippy",
+            "command": [
+              "cargo",
+              "clippy",
+              "--workspace",
+              "--all-targets",
+              "--",
+              "-D",
+              "warnings"
+            ],
+            "exit_code": 0,
+            "seconds": 9.128504583000904,
+            "log": "/tmp/m31-dev683-20261015-attempt02/clippy.log",
+            "sha256": "dcaee4df47f4d80fd70af9718d5683f59d804be7b746e6ceb7449c7c21da6ede"
+          },
+          {
+            "name": "core-generate",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-core",
+              "--example",
+              "schemas"
+            ],
+            "exit_code": 0,
+            "seconds": 0.5434065409972391,
+            "log": "/tmp/m31-dev683-20261015-attempt02/core-generate.log",
+            "sha256": "62a5aa3b8e8061bb62e3be1bd404d849428e8aa9102c852b00c538a18674c1e1"
+          },
+          {
+            "name": "capability-generate",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-session",
+              "--example",
+              "capabilities"
+            ],
+            "exit_code": 0,
+            "seconds": 14.444961291002983,
+            "log": "/tmp/m31-dev683-20261015-attempt02/capability-generate.log",
+            "sha256": "79bb285cca9638ce20379d3ec04cec8094712add4484f82718873fb911d2df39"
+          },
+          {
+            "name": "core-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-core",
+              "--example",
+              "schemas",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 0.2370849580001959,
+            "log": "/tmp/m31-dev683-20261015-attempt02/core-schemas.log",
+            "sha256": "a724cb060cd269ff02673441d5bd94d9e73cfabc1cd700ace01b25b4f1ec7c04"
+          },
+          {
+            "name": "capability-schemas",
+            "command": [
+              "cargo",
+              "run",
+              "-p",
+              "carto-session",
+              "--example",
+              "capabilities",
+              "--",
+              "--check"
+            ],
+            "exit_code": 0,
+            "seconds": 0.6648777089976647,
+            "log": "/tmp/m31-dev683-20261015-attempt02/capability-schemas.log",
+            "sha256": "fec98633a1b39d572de99cf0a5158b2bdc4ea497091b1fbfe47ab5817f02df6e"
+          },
+          {
+            "name": "owner-control-and-process",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace",
+              "job_cancel::",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": 0,
+            "seconds": 78.54916466699797,
+            "log": "/tmp/m31-dev683-20261015-attempt02/owner-control-and-process.log",
+            "sha256": "3b4c81805cd2013a0626e1e82645ab38a7efe2f1b07eb7328f58277ab2a5c2af"
+          },
+          {
+            "name": "actual-cli-owner-process",
+            "command": [
+              "cargo",
+              "test",
+              "--workspace",
+              "--test",
+              "job_cancel_owner",
+              "--",
+              "--nocapture"
+            ],
+            "exit_code": 0,
+            "seconds": 3.9145197920006467,
+            "log": "/tmp/m31-dev683-20261015-attempt02/actual-cli-owner-process.log",
+            "sha256": "4052a7cbfc094d6d77eb68004f71a1abaa501362de4265010b203858a64e44ee"
+          }
+        ],
+        "required_gpu": true,
+        "required_terrain_fixtures": true,
+        "config": {
+          "issue": 683,
+          "worktree": "codex-683-owner-bound-cancel",
+          "base": "b8010812e2c3680884c518378902b9b0b9d91082",
+          "head": "ecfe13f771a39f8ebff664270cbf44618de1bfdb",
+          "output": "/tmp/m31-dev683-20261015-attempt02",
+          "generate_schemas": true,
+          "schema_commit_subject": "Generate canonical owner cancellation schemas",
+          "pre_schema_steps": [
+            [
+              "format",
+              [
+                "cargo",
+                "fmt",
+                "--all",
+                "--check"
+              ]
+            ],
+            [
+              "clippy",
+              [
+                "cargo",
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings"
+              ]
+            ]
+          ],
+          "post_schema_steps": [
+            [
+              "core-schemas",
+              [
+                "cargo",
+                "run",
+                "-p",
+                "carto-core",
+                "--example",
+                "schemas",
+                "--",
+                "--check"
+              ]
+            ],
+            [
+              "capability-schemas",
+              [
+                "cargo",
+                "run",
+                "-p",
+                "carto-session",
+                "--example",
+                "capabilities",
+                "--",
+                "--check"
+              ]
+            ],
+            [
+              "owner-control-and-process",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "job_cancel::",
+                "--",
+                "--nocapture"
+              ]
+            ],
+            [
+              "actual-cli-owner-process",
+              [
+                "cargo",
+                "test",
+                "--workspace",
+                "--test",
+                "job_cancel_owner",
+                "--",
+                "--nocapture"
+              ]
+            ]
+          ],
+          "prior_attempt": {
+            "receipt": "/tmp/m31-dev683-20261015-attempt01/receipt.json",
+            "sha256": "82ddbf7f8adf55137807d21472b0ecb936b5bd2f0edb11171d940aefdab2509f",
+            "result": "strict Clippy failed before tests on collapsible_if and needless_borrow; two fixture-only corrections committed"
+          }
+        },
+        "config_sha256": "e358086f95e65ddb32f1ded667010160d241b7dec97afcb06cc9cbcdcf57c216",
+        "script_sha256": "32836179ad423edea913ef3339b29134cf1b5d7721e5ceda3fa49e0e01ee5597",
+        "generated_schemas": [
+          {
+            "path": "schemas/capabilities.json",
+            "sha256": "9c85bba0f592db457d1ce6a6119229df582ee2135927d88e7035ac914751559e"
+          },
+          {
+            "path": "schemas/jobs.schema.json",
+            "sha256": "c2b7b8906368d47c02ca331aec0529f9115eb95c1f767beb7bcdcc0588bdfd8a"
+          }
+        ],
+        "schema_head": "10b6266a41253ffe7aafb4cd47257364bb16a560",
+        "tested_merge": "fde1f712e25f3584bbfb904dbf6f896e8fb41da1",
+        "tested_tree": "c49208af0cec175688c5185a0d2af2aba9819af0"
+      }
+    }
+  ],
+  "passed_test_detail": [
+    {
+      "step": "owner-control-and-process",
+      "result_lines": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 792 filtered out; finished in 0.14s",
+        "test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 777 filtered out; finished in 0.67s"
+      ],
+      "declared_test_outcomes": [
+        "test job_cancel::tests::process::endpoint_limit_fixture_process ... ok",
+        "test job_cancel::tests::process::colliding_owner_fixture_process ... ok",
+        "test job_cancel::tests::local_socket_credentials_cloexec_and_sigpipe_are_configured_from_kernel ... ok",
+        "test job_cancel::tests::symlink_and_rebound_directory_are_not_followed_or_recursively_removed ... ok",
+        "test job_cancel::tests::old_owner_registry_incarnation_registration_and_entry_nonces_are_refused ... ok",
+        "test job_cancel::tests::close_and_drop_keep_original_endpoint_until_actual_issued_callback_settles ... ok",
+        "test job_cancel::tests::same_uuid_json_reload_rotates_journal_epoch_but_preserves_original_running_job ... ok",
+        "test job_cancel::tests::malformed_oversized_protocol_and_unknown_authority_fields_do_not_cancel ... ok",
+        "test job_cancel::tests::save_as_reuses_one_endpoint_but_keeps_original_owner_nonce_and_document ... ok",
+        "test job_cancel::tests::throwing_hook_is_not_retried_and_later_independent_request_still_works ... ok",
+        "test job_cancel::tests::journal_address_cannot_redirect_the_current_document_to_another_document ... ok",
+        "test job_cancel::tests::throwing_observer_cannot_skip_hook_or_kill_the_listener ... ok",
+        "test job_cancel::tests::explicit_host_cancel_keeps_model_refusal_and_physical_receipt_distinct ... ok",
+        "test job_cancel::tests::process::endpoint_limit_fixture_process ... ok",
+        "test job_cancel::tests::process::endpoint_limit_refuses_transport_without_failing_ordinary_export ... ok",
+        "test job_cancel::tests::process::actual_process_same_uuid_json_reload_preserves_old_worker_and_rotates_new_job_identity ... ok",
+        "test job_cancel::tests::process::actual_process_collision_and_same_uuid_replacement_refuse_old_targets ... ok"
+      ]
+    },
+    {
+      "step": "actual-cli-owner-process",
+      "result_lines": [
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.51s"
+      ],
+      "declared_test_outcomes": [
+        "test owner_fixture_process ... ok",
+        "test closed_owner_reports_unknown_with_real_physical_pending_until_callback_finishes ... ok",
+        "test save_as_keeps_old_export_addressed_only_through_original_document ... ok",
+        "test owner_exit_leaves_unknown_and_never_retries_or_publishes_late_output ... ok",
+        "test committed_export_reports_finished_and_retry_publishes_nothing_again ... ok",
+        "test second_cli_cancels_real_export_before_publication_and_duplicate_retry_does_not_run ... ok"
+      ]
+    }
+  ],
+  "remaining": [
+    "Independent full integration and exact-current-main local CI",
+    "Paired app/native checks for affected behavior",
+    "Actual different-UID and confined Unix-socket checks remain unperformed",
+    "Full M3.1 native activation #691 remains gated; #509 actual 16 GB remains unmet"
+  ]
+}

@@ -146,6 +146,7 @@ fn header_line(document_id: DocumentId, pid: u32, started_unix: u64) -> String {
         document_id,
         pid,
         started_unix,
+        cancel: None,
     })
     .unwrap()
 }

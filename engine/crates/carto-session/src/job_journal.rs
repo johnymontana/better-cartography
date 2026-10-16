@@ -30,8 +30,9 @@
 //! read `unknown_effect`, #497's crash contract. The header's pid and start
 //! time only name the process in that diagnostic.
 //!
-//! Limits, stated rather than hidden: cancel reaches only the jobs of the
-//! calling process (another process's live job is refused, naming its pid);
+//! Ordinary registry/FFI/model cancellation remains process-local. The explicit
+//! CLI host command may use an optional authenticated exact-owner endpoint
+//! (#683); journal metadata alone supplies no authority. Remaining limits:
 //! two processes racing the same new idempotency key both run (there is no
 //! cross-process lock); `flock` on a network home directory may misreport
 //! liveness; a job running at a Save As stays under the old document id: it
@@ -56,6 +57,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::SessionError;
+use crate::job_cancel::{
+    Endpoint, JobCancelAddress, JobCancelTarget, JobCancellationReceipt, JobPhysicalCompletion,
+};
 use crate::jobs::{
     JobEvent, JobId, JobInspection, JobKind, JobObserver, JobRecord, JobState, TERMINAL_RECORDS,
     TerminalClass,
@@ -84,6 +88,10 @@ pub struct JournalHeader {
     pub pid: u32,
     /// When the writer started journaling, in seconds since the Unix epoch.
     pub started_unix: u64,
+    /// Optional protocol-v1 local owner address (#683). Addressing facts only;
+    /// old readers/journals remain valid and no agent authority is conveyed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancel: Option<JobCancelAddress>,
 }
 
 /// Where this Mac keeps job journals: `$CARTO_JOB_JOURNAL_DIR` when it is set
@@ -127,6 +135,15 @@ pub struct JobJournal {
     writer: Mutex<Writer>,
     /// Other files' parsed records, for [`others`](Self::others).
     cache: Mutex<ReadCache>,
+    owner_nonce: uuid::Uuid,
+    cancel_owner: Mutex<Option<CancelOwner>>,
+    cancel_endpoint: Mutex<Option<Arc<Endpoint>>>,
+}
+
+struct CancelOwner {
+    registry: std::sync::Weak<crate::jobs::Shared>,
+    registry_id: String,
+    lifecycle: crate::AgentDocumentControl,
 }
 
 impl std::fmt::Debug for JobJournal {
@@ -162,12 +179,161 @@ impl JobJournal {
             started: SystemTime::now(),
             writer: Mutex::new(Writer::default()),
             cache: Mutex::new(ReadCache::default()),
+            owner_nonce: uuid::Uuid::new_v4(),
+            cancel_owner: Mutex::new(None),
+            cancel_endpoint: Mutex::new(None),
         })
     }
 
-    /// Whether this is the journal of `document_id` under `root`.
-    pub(crate) fn is_at(&self, root: &Path, document_id: DocumentId) -> bool {
-        self.document_id == document_id && self.root == root
+    pub(crate) fn bind_cancel_owner(
+        &self,
+        registry: std::sync::Weak<crate::jobs::Shared>,
+        registry_id: String,
+        lifecycle: crate::AgentDocumentControl,
+    ) {
+        if lifecycle.document_id() != self.document_id {
+            return;
+        }
+        let mut owner = self
+            .cancel_owner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // This journal incarnation can never be rebound to a replacement.
+        if owner.is_none() {
+            *owner = Some(CancelOwner {
+                registry,
+                registry_id,
+                lifecycle,
+            });
+        }
+    }
+
+    pub(crate) fn cancel_target(
+        &self,
+        job_id: &JobId,
+        registration_id: Option<uuid::Uuid>,
+    ) -> Option<JobCancelTarget> {
+        let owner = self
+            .cancel_owner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let owner = owner.as_ref()?;
+        Some(JobCancelTarget {
+            document_id: self.document_id,
+            incarnation_id: owner.lifecycle.incarnation_id(),
+            registry_id: owner.registry_id.clone(),
+            owner_nonce: self.owner_nonce,
+            registration_id,
+            entry_nonce: uuid::Uuid::new_v4(),
+            job_id: job_id.clone(),
+        })
+    }
+
+    fn cancel_address(&self) -> Option<JobCancelAddress> {
+        let owner = self
+            .cancel_owner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let owner = owner.as_ref()?;
+        let mut endpoint = self
+            .cancel_endpoint
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if endpoint.is_none() {
+            let registry = owner.registry.upgrade()?;
+            match registry.cancel_endpoint() {
+                Ok(value) => *endpoint = Some(value),
+                Err(error) => {
+                    tracing::warn!(%error, "cross-process cancellation unavailable; job journaling remains enabled");
+                    return None;
+                }
+            }
+        }
+        Some(JobCancelAddress {
+            protocol: crate::job_cancel::PROTOCOL,
+            endpoint: endpoint.as_ref()?.path().to_path_buf(),
+            document_id: self.document_id,
+            incarnation_id: owner.lifecycle.incarnation_id(),
+            registry_id: owner.registry_id.clone(),
+            owner_nonce: self.owner_nonce,
+        })
+    }
+
+    /// Explicit CLI-host routing only. Ordinary registry/FFI/model cancellation
+    /// still refuses foreign jobs. A UUID collision is ambiguous, never a reason
+    /// to select another registry or a newer owner after transport failure.
+    pub(crate) fn cancel_from_local_host(
+        &self,
+        id: &str,
+    ) -> Result<JobCancellationReceipt, SessionError> {
+        let id = JobId::from_raw(id);
+        let mut matches = self.others().into_iter().flat_map(|file| {
+            let header = file.header;
+            file.live
+                .into_iter()
+                .chain(file.terminal)
+                .filter(|record| record.id == id)
+                .map(move |record| (record, header.clone()))
+                .collect::<Vec<_>>()
+        });
+        let (record, header) = matches
+            .next()
+            .ok_or_else(|| SessionError::JobNotFound(id.to_string()))?;
+        if matches.next().is_some() {
+            return Err(SessionError::Other("job id has multiple journal owners; cancellation refused; inspect the exact registry".into()));
+        }
+        if let Some(address) = header.cancel {
+            if address.document_id != self.document_id {
+                return Err(SessionError::Other(
+                    "journal cancellation address names another document; cancellation refused"
+                        .into(),
+                ));
+            }
+            match crate::job_cancel::cancel_remote(address, id.clone()) {
+                Ok(receipt) => return Ok(receipt),
+                Err(error)
+                    if !record.state.is_terminal() || record.state == JobState::UnknownEffect =>
+                {
+                    return Err(error);
+                }
+                Err(_) => {} // Known logical terminal record; physical state remains unknown.
+            }
+        }
+        if record.state == JobState::UnknownEffect {
+            return Err(SessionError::Other("job outcome and cancellation acknowledgement are unknown; inspect the original job before any retry".into()));
+        }
+        if !record.state.is_terminal() {
+            return Err(SessionError::Other(format!(
+                "job {id} owner (pid {}) has no authenticated cancellation endpoint; cancellation was not acknowledged",
+                header.pid
+            )));
+        }
+        Ok(JobCancellationReceipt {
+            job_id: id,
+            target: None,
+            acknowledged: false,
+            state: record.state,
+            physical_completion: JobPhysicalCompletion::Unknown,
+        })
+    }
+
+    /// Whether this journal still belongs to this exact session incarnation.
+    /// Same-UUID JSON reload/revert rotates the epoch without replacing the
+    /// registry, so root/document equality alone cannot reuse its owner nonce.
+    pub(crate) fn is_at(
+        &self,
+        root: &Path,
+        document_id: DocumentId,
+        lifecycle: &crate::AgentDocumentControl,
+    ) -> bool {
+        self.document_id == document_id
+            && self.root == root
+            && self
+                .cancel_owner
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .is_some_and(|owner| owner.lifecycle.same_document(lifecycle))
     }
 
     /// The records of every other journal file of this document (other
@@ -425,6 +591,7 @@ impl JobJournal {
                 document_id: self.document_id,
                 pid: self.pid,
                 started_unix: since.as_secs(),
+                cancel: self.cancel_address(),
             },
         )?;
         Ok((file, tmp))

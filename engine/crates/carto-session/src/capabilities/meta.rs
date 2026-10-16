@@ -205,6 +205,42 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
+        id: "job.owner.cancel",
+        version: 1,
+        domain: Domain::Job,
+        kind: Kind::Action,
+        summary: "Owner-directed cross-process cancellation is implemented only for the explicit local CLI host command. Typed native host authorization and owner-fact capture remain pending #629; controlled invocation is unavailable. The actual host client obtains immutable document/incarnation/registry/registration facts from an authenticated owner; model arguments never confer that authority. Acknowledgement, logical outcome and physical completion remain distinct. Full activation/inventory remain #691/#326.",
+        arguments: &[arg(
+            "job_id",
+            ValueType::String,
+            Unit::None,
+            "The existing job UUID of the current document. The actual host must resolve one exact authenticated owner; ambiguity refuses. No model-supplied owner nonce, registration token or authority flag is accepted.",
+        )],
+        result: ValueType::Json {
+            schema: "jobs.schema.json#/$defs/JobCancellationReceipt",
+        },
+        availability: pending("#629"),
+        effect: Effect::SettingsChange,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::UserConsent],
+        cancellable: false,
+        undoable: false,
+        owner: "#629",
+        tests: &[
+            "explicit_host_cancel_keeps_model_refusal_and_physical_receipt_distinct",
+            "actual_process_collision_and_same_uuid_replacement_refuse_old_targets",
+            "actual_process_same_uuid_json_reload_preserves_old_worker_and_rotates_new_job_identity",
+            "throwing_observer_cannot_skip_hook_or_kill_the_listener",
+            "throwing_hook_is_not_retried_and_later_independent_request_still_works",
+            "second_cli_cancels_real_export_before_publication_and_duplicate_retry_does_not_run",
+        ],
+        bindings: Bindings {
+            session: &["cancel_job_from_local_host"],
+            ffi: &[],
+            cli: &["job cancel"],
+            native: &[],
+        },
+    },
+    Capability {
         id: "job.registry.list",
         version: 2,
         domain: Domain::Job,
@@ -255,7 +291,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 2,
         domain: Domain::Job,
         kind: Kind::Action,
-        summary: "Request cancellation in the exact originating document and registry; true acknowledges a request, not physical teardown. Queued jobs cancel, running jobs become cancelling and terrain renders route through their controller. A live foreign-process job is truthfully refused (#683); an already terminal job returns false. Cancellation never rewinds a published file effect.",
+        summary: "Request cancellation in the exact originating document and registry; true acknowledges a request, not physical teardown. Queued jobs cancel, running jobs become cancelling and terrain renders route through their controller. Controlled invocation and FFI refuse a live foreign owner; only the explicit local CLI host command routes to an authenticated exact owner (#683). Journal facts and tool arguments grant no such authority. An already terminal job returns false; terminal state does not prove physical teardown. Cancellation never rewinds a published file effect.",
         arguments: &[
             arg(
                 "document_id",
