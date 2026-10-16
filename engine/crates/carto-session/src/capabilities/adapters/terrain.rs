@@ -395,7 +395,11 @@ fn import_spec(
     let resolution_m = a.f64("resolution")?;
     let map_scale_denominator = a.f64("map_scale_denominator")?;
     let parent = match a.opt_layer_id("parent_id")? {
-        Some(parent) => Some(s.existing_layer(&parent)?),
+        Some(parent) => {
+            let parent = s.existing_layer(&parent)?;
+            s.check_unlocked(parent)?;
+            Some(parent)
+        }
         None => None,
     };
     s.check_terrain_write_constraints(

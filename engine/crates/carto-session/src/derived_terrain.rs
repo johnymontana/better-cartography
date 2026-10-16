@@ -444,12 +444,12 @@ impl Session {
                 JobTicket::New(handle) => handle,
                 JobTicket::Existing(record) => return Ok(Started::Existing(record)),
             };
-        match self.snapshot_derived(spec, control) {
+        match self.snapshot_derived(spec, control.clone()) {
             Ok(mut snapshot) => {
                 snapshot.record = Some(handle);
                 Ok(Started::New(snapshot))
             }
-            Err(error) => handle.finish(Err(error), Vec::new(), None),
+            Err(error) => handle.finish(Err(cancellation_or(&control, error)), Vec::new(), None),
         }
     }
     fn snapshot_derived(

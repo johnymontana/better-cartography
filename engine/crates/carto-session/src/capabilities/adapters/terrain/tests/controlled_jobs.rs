@@ -165,7 +165,10 @@ impl Fixture {
             Ok(url.clone())
         }));
         let probe = Arc::new(Probe::default());
-        let budget = TerrainMemoryBudget::new(64 << 20, 256 << 20).unwrap();
+        // Native vector-mask preparation reserves a 64 MiB geometry window
+        // plus descriptor/projection overhead; the positive fixture must fit
+        // that real contract. The exact 64 MiB refusal is tested separately.
+        let budget = TerrainMemoryBudget::new(128 << 20, 256 << 20).unwrap();
         budget.install_resources(probe.clone()).unwrap();
         let control = budget.control();
         session.terrain_job_test_control = Some(control.clone());
@@ -260,6 +263,7 @@ impl Fixture {
 fn controlled_terrain_jobs_complete_real_native_work_and_replay_one_physical_effect() {
     for entry in [Entry::Invoke, Entry::Prepare] {
         for row in ROWS {
+            eprintln!("controlled positive {entry:?} {row}");
             let mut f = Fixture::new(row);
             let run = f
                 .session
@@ -471,7 +475,7 @@ fn controlled_terrain_jobs_stop_independently_of_held_queued_observers_and_nativ
             registry.set_observer(None);
             assert!(
                 matches!(outcome, Outcome::Cancelled { .. }),
-                "{row}: {}",
+                "{row} hold_native={hold_native}: {}",
                 outcome.to_json()
             );
             assert_eq!(f.session.project_json().unwrap(), before);
@@ -572,9 +576,17 @@ fn controlled_terrain_jobs_keep_factual_completion_when_stop_follows_terminal_pu
         let request = f.request.clone();
         let outcome = std::thread::scope(|scope| {
             let task = scope.spawn(|| Entry::Invoke.call(&mut f.session, &run, request));
-            let id = reached
-                .recv_timeout(CEILING)
-                .expect("actual completed terminal event");
+            let id = match reached.recv_timeout(CEILING) {
+                Ok(id) => id,
+                Err(error) => {
+                    let _ = released.send(());
+                    let outcome = task.join().unwrap();
+                    panic!(
+                        "{row}: actual completed terminal event {error}; outcome={}",
+                        outcome.to_json()
+                    );
+                }
+            };
             assert!(
                 registry
                     .retirement_snapshot()
@@ -723,6 +735,14 @@ fn controlled_terrain_jobs_reject_stopped_stale_closed_foreign_and_preview_befor
             }
             if refusal == "stale" {
                 request.expected_revision = Some(f.session.revision() - 1);
+                if row == "terrain.layer_url.import" {
+                    // Policy is evaluated before revision preconditions; obtain
+                    // real consent for this exact stale request, then prove it
+                    // still cannot acquire a source or register a job.
+                    f.request = request;
+                    f.authorize(Entry::Invoke, &run);
+                    request = f.request.clone();
+                }
             }
             if refusal == "close" {
                 f.session.agent_document_control().invalidate();
@@ -800,10 +820,41 @@ fn controlled_terrain_writes_check_locks_and_readonly_before_source_acquisition(
                 )
             );
             assert_eq!(f.session.project_json().unwrap(), before);
-            assert!(f.job_records().is_empty());
+            assert!(
+                f.job_records().is_empty(),
+                "{row} read_only={read_only}: {:?}",
+                f.job_records()
+            );
             f.assert_no_acquisition();
         }
     }
+}
+
+#[test]
+fn controlled_terrain_mask_reports_actual_bounded_memory_refusal_without_effects() {
+    let mut f = Fixture::new("terrain.mask.verify");
+    let budget = TerrainMemoryBudget::new(64 << 20, 256 << 20).unwrap();
+    budget.install_resources(f.probe.clone()).unwrap();
+    f.control = budget.control();
+    f.session.terrain_job_test_control = Some(f.control.clone());
+    f.session.terrain_source_validation_control = Some(f.control.clone());
+    f.budget = budget;
+    let run = f
+        .session
+        .begin_agent_run(&f.session.document_id().to_string())
+        .unwrap();
+    let before = f.session.project_json().unwrap();
+    let outcome = Entry::Invoke.call(&mut f.session, &run, f.request.clone());
+    assert!(
+        matches!(&outcome, Outcome::Failed { message } if message.contains("terrain memory budget exceeded")),
+        "{}",
+        outcome.to_json()
+    );
+    assert_eq!(f.job_records().len(), 1);
+    assert_eq!(f.job_records()[0].state, JobState::Failed);
+    assert_eq!(f.session.project_json().unwrap(), before);
+    assert!(f.session.take_change_events().is_empty());
+    f.assert_settled();
 }
 
 struct RefuseJob;
@@ -840,23 +891,14 @@ fn controlled_terrain_jobs_preserve_actual_host_job_and_native_resource_refusals
             }
             let before = f.session.project_json().unwrap();
             let outcome = Entry::Invoke.call(&mut f.session, &run, f.request.clone());
-            if !job_refusal && row == "terrain.source.verify" {
-                let value = result(outcome);
-                assert_eq!(value["ready"], false);
-                assert!(
-                    value["diagnostics"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .any(|v| v.as_str().unwrap().contains("resources unavailable"))
-                );
-            } else {
-                assert!(
-                    matches!(outcome, Outcome::Failed { .. } | Outcome::Denied { .. }),
-                    "{row}: {}",
-                    outcome.to_json()
-                );
-            }
+            assert!(
+                matches!(&outcome, Outcome::Failed { message } if message.contains(
+                    if job_refusal { "actual host heavy-job admission denied" }
+                    else { "actual host grant refused for controlled terrain test" }
+                )) || (job_refusal && matches!(&outcome, Outcome::Denied { .. })),
+                "{row} job_refusal={job_refusal}: {}",
+                outcome.to_json()
+            );
             assert_eq!(f.session.project_json().unwrap(), before);
             assert!(f.session.take_change_events().is_empty());
             if job_refusal {
@@ -1137,11 +1179,11 @@ fn controlled_terrain_writes_refuse_unprovable_document_source_replacement_and_g
             .session
             .begin_agent_run(&f.session.document_id().to_string())
             .unwrap();
+        let outcome = Entry::Invoke.call(&mut f.session, &run, f.request.clone());
         assert!(
-            Entry::Invoke
-                .call(&mut f.session, &run, f.request.clone())
-                .is_ok(),
-            "{row}: a constraint does not forbid a read-only diagnostic"
+            outcome.is_ok(),
+            "{row}: a constraint does not forbid a read-only diagnostic: {}",
+            outcome.to_json()
         );
         f.assert_settled();
     }

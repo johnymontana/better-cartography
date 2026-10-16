@@ -800,6 +800,11 @@ impl Session {
                 snapshot.job = Some(handle);
                 Ok(Started::New(snapshot))
             }
+            // This phase has not prepared files or applied any Command yet.
+            // Return the typed cancellation already recorded by JobHandle.
+            Err(SessionError::Terrain(TerrainReadError::Cancelled)) => {
+                handle.finish(Err(SessionError::Cancelled), Vec::new(), None)
+            }
             Err(error) => handle.finish(Err(error), Vec::new(), None),
         }
     }
