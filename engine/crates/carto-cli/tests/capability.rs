@@ -253,11 +253,9 @@ fn invoke_failures_are_still_one_outcome_line() {
     );
 }
 
-/// `--idempotency-key` reaches the request (#535) and leaves the outcome of
-/// a row that starts no job unchanged, directly and through
-/// `capability.registry.run`. A repeated key returning the same job is shown
-/// in carto-session with its test-only fake job row; through the CLI it waits
-/// for #497's first implemented `kind: job` row.
+/// The real binary accepts --idempotency-key, including through registry.run.
+/// Inspection outcomes ignore the key; capability::request_tests independently
+/// checks its exact value on the request the CLI constructs.
 #[test]
 fn invoke_accepts_an_idempotency_key() {
     let dir = tempfile::tempdir().unwrap();

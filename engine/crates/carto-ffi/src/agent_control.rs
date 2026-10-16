@@ -329,13 +329,15 @@ impl Engine {
         expected_revision: Option<u64>,
         idempotency_key: Option<String>,
     ) -> Result<String, EngineError> {
-        let request =
-            match InvokeRequest::from_json(&operation_id, &arguments_json, expected_revision)
-                .map(|request| request.with_idempotency_key(idempotency_key))
-            {
-                Ok(request) => request,
-                Err(outcome) => return Ok(outcome.to_json()),
-            };
+        let request = match crate::capability::request(
+            &operation_id,
+            &arguments_json,
+            expected_revision,
+            idempotency_key,
+        ) {
+            Ok(request) => request,
+            Err(outcome) => return Ok(outcome.to_json()),
+        };
         Ok(self
             .invoke_agent_controlled_call(&control, request)?
             .to_json())
