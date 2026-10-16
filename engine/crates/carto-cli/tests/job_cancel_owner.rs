@@ -25,6 +25,14 @@ fn owner_fixture_process() {
     let Some(root) = std::env::var_os(ENV).map(PathBuf::from) else {
         return;
     };
+    // The actual running-app handoff needs time for model generation and two
+    // explicit user decisions. CI keeps its ordinary 60-second hang deadline.
+    // This changes only the test publisher's first-strip barrier, never the
+    // production cancellation or publication path.
+    let hold = std::env::var("CARTO_TEST_OWNER_HOLD_SECONDS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .map_or(WAIT, |seconds| Duration::from_secs(seconds.clamp(1, 300)));
     let package = root.join("Original.bcarto");
     let output = root.join("output.png");
     let source = root.join("square.geojson");
@@ -69,7 +77,7 @@ fn owner_fixture_process() {
                 if progress.done_rows == 1 {
                     at_strip.send(()).unwrap();
                     released
-                        .recv_timeout(WAIT)
+                        .recv_timeout(hold)
                         .expect("owner callback released");
                 }
                 true
@@ -90,7 +98,7 @@ fn owner_fixture_process() {
     let mut release = Some(release);
     emit(
         json!({"event":"ready","pid":std::process::id(),"id":id,"document_id":document,
-        "package":package,"output":output,"physical":jobs.retirement_snapshot().physical_live_job_ids}),
+        "package":package,"output":output,"hold_seconds":hold.as_secs(),"physical":jobs.retirement_snapshot().physical_live_job_ids}),
     );
     for line in std::io::stdin().lock().lines() {
         match line.unwrap().as_str() {
