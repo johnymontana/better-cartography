@@ -58,6 +58,7 @@ targets:
     type: application
     platform: macOS
     sources:
+      # Includes the presentation-only DesignSystem/ foundation and its previews.
       - path: Sources
       - path: build/SampleResources/Samples
         type: folder
