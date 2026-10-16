@@ -4,7 +4,7 @@ import AppKit
 /// The engine model owns dirty state. AppKit still owns Undo safety, save
 /// serialization and background writing, but its delayed Undo notifications
 /// must neither hide an accepted command nor dirty a successfully saved model.
-class DraftAwareDocument: NSDocument {
+class DraftAwareDocument: BCSnapshotAwareDocument {
     @MainActor lazy var pendingEdits = PendingDocumentEdits(pendingState: pendingState)
     @MainActor lazy var terrainEdits = PendingTerrainEdits(pendingState: pendingState)
     private var flushingPendingEdits = false

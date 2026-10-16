@@ -1,6 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
 import CartoEngine
+import Darwin
 import Foundation
 import Synchronization
 
@@ -14,6 +15,25 @@ enum DocumentPackageIO {
 
     static func write(contents: PreparedPackageContents, to url: URL, original: URL?) throws {
         try contents.writeContents(destination: url.path, original: original?.path)
+    }
+}
+
+/// writeSafely and its synchronous candidate-writer callback run on the same
+/// native writer thread. Keep their immutable snapshot paired even when a
+/// different Save/Save As is writing concurrently on another thread.
+final class DocumentPreparedWrites: Sendable {
+    private let contents = Mutex<[UInt32: PreparedPackageContents]>([:])
+
+    func current() -> PreparedPackageContents? {
+        let thread = pthread_mach_thread_np(pthread_self())
+        return contents.withLock { $0[thread] }
+    }
+
+    func withContents<T>(_ value: PreparedPackageContents, write: () throws -> T) rethrows -> T {
+        let thread = pthread_mach_thread_np(pthread_self())
+        let previous = contents.withLock { $0.updateValue(value, forKey: thread) }
+        defer { contents.withLock { $0[thread] = previous } }
+        return try write()
     }
 }
 

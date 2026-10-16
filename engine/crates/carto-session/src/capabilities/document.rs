@@ -84,12 +84,15 @@ pub(super) const ROWS: &[Capability] = &[
             ],
             ffi: &[
                 "Engine.open_package",
+                "Engine.prepare_package_open",
+                "Engine.adopt_package_open",
+                "PreparedPackageOpen.document_id",
                 "Engine.load_project_json",
                 "Engine.attach_database",
                 "Engine.set_assets",
             ],
             cli: &[],
-            native: &["DocumentPackageIO"],
+            native: &["DocumentPackageIO", "DocumentFileIdentityRegistry"],
         },
     },
     Capability {

@@ -2713,13 +2713,17 @@
         ],
         "ffi": [
           "Engine.open_package",
+          "Engine.prepare_package_open",
+          "Engine.adopt_package_open",
+          "PreparedPackageOpen.document_id",
           "Engine.load_project_json",
           "Engine.attach_database",
           "Engine.set_assets"
         ],
         "cli": [],
         "native": [
-          "DocumentPackageIO"
+          "DocumentPackageIO",
+          "DocumentFileIdentityRegistry"
         ]
       }
     },
@@ -4350,7 +4354,8 @@
           "PreparedPackageContents.document_id",
           "PreparedPackageContents.parent_document_id",
           "Engine.adopt_document_identity",
-          "Engine.fork_document_identity"
+          "Engine.fork_document_identity",
+          "PreparedPackageOpen.fork_identity_and_publish"
         ],
         "cli": [],
         "native": [
