@@ -1,0 +1,2617 @@
+{
+  "schema_version": 1,
+  "scope": "Cycle 21 actual local-model diagnostics: three repeated Qwen fresh/continued read pairs and one Apple System pair succeed. One Qwen rename still fails. A separate continued Stop has one successful ordinary prerequisite plus one intentionally cancelled turn. All attempts retained; no corpus/native/hardware qualification.",
+  "tested_source": "e2600d801edae0c131c8400ee682b6fd0a1b1fc9",
+  "focused_build_receipts": {
+    "preserved_failed_attempt01": {
+      "source_head": "607787aa747d95931c88d24592b782ed045a3936",
+      "app_tree": "8702dce7aa44b2e8ac4eb6f6985fa264a5accd30",
+      "engine_tree": "ba371742a111d6a960d63f7573578165de8cf62d",
+      "started_at": "2026-10-16T02:11:12.892970+00:00",
+      "finished_at": "2026-10-16T02:13:08.966275+00:00",
+      "status": "failed",
+      "source_unchanged": true,
+      "private_receipt_sha256": "08edbc64e3c347dba2a25ee7fa1a0a42ca9c72c0ac28c21d811cc8866e56c694",
+      "test_count": 66,
+      "suite_count": 8,
+      "test_execution_seconds": 81.855,
+      "issue_count": 1,
+      "failed_test": "ContinuedReadRoutingTests.aCurrentExplicitRequestTakesPrecedenceOverTheEarlierLayerRead(goal:) for Read style_simple_get.",
+      "failure_scope": "Fixture assumed the current explicit style hint selected style_simple_get. Existing fresh routing selects layer_style_set in document_data; corrected fixture compares actual fresh and continued SDK definitions and retains that existing gap, without claiming a successful style read.",
+      "passed_suites_not_claimed_as_rerun": [
+        "CompoundGoalEngineTests",
+        "CompoundGoalRecoveryTests",
+        "GoalEffectAdmissionTests",
+        "GuidedToolModeTests",
+        "ActualModelInputAdmissionTests",
+        "PhaseRouterTests",
+        "PhaseSwitchPromiseTests"
+      ],
+      "steps": [
+        {
+          "name": "project",
+          "exit_code": 0,
+          "seconds": 0.06398574999911943,
+          "sha256": "3e89dd2d03810fc584d92c558641609ba9d8be479db4cc3870a3e39ab5593728"
+        },
+        {
+          "name": "focused",
+          "exit_code": 65,
+          "seconds": 114.70088841699908,
+          "sha256": "f2aebd10972b5b1bbac5e2007bccd676a158c0281a84cb77824deef1ca5a1879"
+        }
+      ]
+    },
+    "corrected_focused_attempt02": {
+      "source_head": "e2600d801edae0c131c8400ee682b6fd0a1b1fc9",
+      "app_tree": "08a872c81d00f307df6bfd0c6b4f1f2966217aa5",
+      "engine_tree": "ba371742a111d6a960d63f7573578165de8cf62d",
+      "started_at": "2026-10-16T02:16:07.714383+00:00",
+      "finished_at": "2026-10-16T02:16:57.570527+00:00",
+      "status": "passed",
+      "source_unchanged": true,
+      "private_receipt_sha256": "de1971cd928a154df213f61e7bf2df31c3a44a392fe5b604ccaea7e4bef48bc2",
+      "test_count": 17,
+      "suite_count": 2,
+      "test_execution_seconds": 30.932,
+      "suites": [
+        "ContinuedReadRoutingTests",
+        "PhaseRouterTests"
+      ],
+      "steps": [
+        {
+          "name": "project",
+          "exit_code": 0,
+          "seconds": 0.04878745899623027,
+          "sha256": "3e89dd2d03810fc584d92c558641609ba9d8be479db4cc3870a3e39ab5593728"
+        },
+        {
+          "name": "focused",
+          "exit_code": 0,
+          "seconds": 41.786078249999264,
+          "sha256": "5cb091562523034d51aeeb611903ad325613d5c161a89b5067143d11a44e33f9"
+        },
+        {
+          "name": "runner-build",
+          "exit_code": 0,
+          "seconds": 6.64258179099852,
+          "sha256": "cd6b2c22dfe3ddc60b9f700efc866552dc86e344ee5e4ee6d586d30f857c0acc"
+        }
+      ],
+      "runner": {
+        "bytes": 228995840,
+        "sha256": "914c736a51d38d42d9d79336687d2095b6150b2ad9bf49064dd6b22d2cf74959"
+      },
+      "paired_artifacts": [
+        {
+          "label": "engine/target/release/carto",
+          "sha256": "9407e12c9560172615e98da15807278e56873ebb3d7ba37e780e1f8b926c9697",
+          "bytes": 104308072
+        },
+        {
+          "label": "engine/target/release/libcarto_ffi.dylib",
+          "sha256": "d16adc45bb240df0992d9b1ed4ce55b9be8228a8e234b7498b5e1ebeaf8c4c8c",
+          "bytes": 101613472
+        },
+        {
+          "label": "app/Packages/CartoEngine/CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a",
+          "sha256": "70cb5b9294d003c8e62264d8d4e4bfaebad7c07edcf93fab6c0015829220dd0b",
+          "bytes": 2776538720
+        },
+        {
+          "label": "app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+          "sha256": "85298e5a458665247b315577fd6ad03895c06e6f1c0f3eb1c1073134bdc052a3",
+          "bytes": 872753
+        }
+      ]
+    },
+    "production_subtrees_unchanged_between_test_attempts": {
+      "app/Packages/CartoAgent/Sources": {
+        "attempt01": "dead515c532fe99f37b2df17eca9ce2ea1910032",
+        "attempt02": "dead515c532fe99f37b2df17eca9ce2ea1910032"
+      },
+      "app/Sources": {
+        "attempt01": "6b938d8a34f457240c132caf07576a55ff73de61",
+        "attempt02": "6b938d8a34f457240c132caf07576a55ff73de61"
+      },
+      "engine": {
+        "attempt01": "ba371742a111d6a960d63f7573578165de8cf62d",
+        "attempt02": "ba371742a111d6a960d63f7573578165de8cf62d"
+      }
+    },
+    "scope": "Failed66-test attempt remains failed. Corrected17-test/two-suite run passes; other seven suite passes are historical at607 and are not rescored or claimed rerun at e260."
+  },
+  "hardware": "Apple M3 Max, 64 GiB; not actual 16 GB qualification",
+  "production_limits": {
+    "context_tokens": 4096,
+    "reserved_output_tokens": 512,
+    "maximum_response_tokens": 512,
+    "host_wall_seconds": 180,
+    "host_tool_calls": 20,
+    "host_repairs": 2
+  },
+  "generation_mode": "provider_default tool generation, nil sampling mode/temperature in actual requests. No greedy decoding, SDK patch, parser repair or budget increase activated.",
+  "baseline": {
+    "document_id": "a6142ae3-1647-4c7a-b57b-bc70e3eec016",
+    "revision": 38,
+    "project_sha256": "e58dab52d8d7d5e043996f9054a68285b81b0f5d95c0c697757a2d70ce76b96a",
+    "comparison_scope": "Directly parsed all six saved full project.json files and compared each to frozen baseline JSON; not merely extracted layer state, and not all-package bytes or filesystem equality."
+  },
+  "cases": [
+    {
+      "requested": [
+        "List current layer names without changing the map",
+        "List their names again using the current map"
+      ],
+      "success": true,
+      "attempts": 2,
+      "successes": 2,
+      "run_checks": [
+        {
+          "run_id": "12c62522-46da-4da9-a652-a386d8f84c1a",
+          "completed": true,
+          "same_revision": true,
+          "performed_current_read": true,
+          "response_has_names": true
+        },
+        {
+          "run_id": "833b8208-7da8-4374-a263-2b3b4adb139a",
+          "completed": true,
+          "same_revision": true,
+          "performed_current_read": true,
+          "response_has_names": true
+        }
+      ],
+      "driver_exit_code": 0,
+      "process_seconds": 14.738801125000464,
+      "runs": [
+        {
+          "id": "12c62522-46da-4da9-a652-a386d8f84c1a",
+          "state": "completed",
+          "base_revision": 38,
+          "final_revision": 38,
+          "started_at": 1792117029.81623,
+          "ended_at": 1792117036.223244,
+          "run_seconds": 6.407013893127441
+        },
+        {
+          "id": "833b8208-7da8-4374-a263-2b3b4adb139a",
+          "state": "completed",
+          "base_revision": 38,
+          "final_revision": 38,
+          "started_at": 1792117036.233021,
+          "ended_at": 1792117041.797415,
+          "run_seconds": 5.564393997192383
+        }
+      ],
+      "tool_calls": [
+        {
+          "run_id": "12c62522-46da-4da9-a652-a386d8f84c1a",
+          "operation_id": "layer.tree.list",
+          "key": "op:12c62522-46da-4da9-a652-a386d8f84c1a:1",
+          "arguments": {}
+        },
+        {
+          "run_id": "833b8208-7da8-4374-a263-2b3b4adb139a",
+          "operation_id": "layer.tree.list",
+          "key": "op:833b8208-7da8-4374-a263-2b3b4adb139a:1",
+          "arguments": {}
+        }
+      ],
+      "responses": [
+        {
+          "run_id": "12c62522-46da-4da9-a652-a386d8f84c1a",
+          "text": "The layers and their names are:\n\n1. Tetons Lakes  \n2. Waterways"
+        },
+        {
+          "run_id": "833b8208-7da8-4374-a263-2b3b4adb139a",
+          "text": "The layers and their names are:\n\n1. Tetons Lakes  \n2. Waterways"
+        }
+      ],
+      "input_counts": [
+        {
+          "run_id": "12c62522-46da-4da9-a652-a386d8f84c1a",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 0,
+            "history_payload_retained": false,
+            "input_id": "0B842E85-C439-47B4-BD1B-A7A888A61933",
+            "input_tokens": 2571,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2571,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk",
+            "available_input_headroom_tokens": 1013
+          }
+        },
+        {
+          "run_id": "12c62522-46da-4da9-a652-a386d8f84c1a",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 2,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "E3527767-3181-4DDB-A6CC-C1D629E30CFD",
+            "input_tokens": 2571,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2571,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "BAD4D830-FDEF-4D47-B17A-40686CDA0EE7",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default",
+            "available_input_headroom_tokens": 1013
+          }
+        },
+        {
+          "run_id": "12c62522-46da-4da9-a652-a386d8f84c1a",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 5,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "922F69B4-42FD-49DE-9E57-1123538D1E6B",
+            "input_tokens": 2857,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2571,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "BAD4D830-FDEF-4D47-B17A-40686CDA0EE7",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default",
+            "available_input_headroom_tokens": 727
+          }
+        },
+        {
+          "run_id": "833b8208-7da8-4374-a263-2b3b4adb139a",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 5,
+            "history_payload_retained": false,
+            "input_id": "8EAF00D4-251A-4C0E-B0B8-2723B622D4EC",
+            "input_tokens": 2750,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2425,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk",
+            "available_input_headroom_tokens": 834
+          }
+        },
+        {
+          "run_id": "833b8208-7da8-4374-a263-2b3b4adb139a",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 7,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "358BDBFE-63D8-4445-820A-70C16813E1D5",
+            "input_tokens": 2750,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2425,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "BFAB4385-FDDC-44C5-81CB-270E53EEDE88",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default",
+            "available_input_headroom_tokens": 834
+          }
+        },
+        {
+          "run_id": "833b8208-7da8-4374-a263-2b3b4adb139a",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 10,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "0A098C10-96F5-4199-A2AD-4E5671574A46",
+            "input_tokens": 3036,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2425,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "BFAB4385-FDDC-44C5-81CB-270E53EEDE88",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default",
+            "available_input_headroom_tokens": 548
+          }
+        }
+      ],
+      "sdk_generation_metrics": [
+        {
+          "run_id": "12c62522-46da-4da9-a652-a386d8f84c1a",
+          "metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "7C3101B5-1BA8-4F34-A40D-C5B47B5CE336",
+            "input_tokens": 2857,
+            "observed_elapsed_ms": 4766.827625,
+            "output_tokens": 17,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": 4764.438625,
+            "sdk_total_ms": 4764.514959,
+            "status_scope": "generation_handle",
+            "terminal_status": "completed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "reported"
+          }
+        },
+        {
+          "run_id": "833b8208-7da8-4374-a263-2b3b4adb139a",
+          "metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "A990960F-18F5-46E0-A941-D0E2BE2B3808",
+            "input_tokens": 3036,
+            "observed_elapsed_ms": 5090.875708,
+            "output_tokens": 17,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": 5088.92875,
+            "sdk_total_ms": 5088.959417,
+            "status_scope": "generation_handle",
+            "terminal_status": "completed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "reported"
+          }
+        }
+      ],
+      "output_tokens": null,
+      "output_tokens_status": "see raw per-handle terminal SDK metrics; run-total output aggregation not established; unavailable entries remain explicit",
+      "effects": [],
+      "source_unchanged": true,
+      "runner_sha256_unchanged": true,
+      "actual_generation_started": true,
+      "startup_or_driver_error": null,
+      "limits": "Actual 4096 context / 512 response reserve and cap; no threshold, scope or protocol relaxation",
+      "name": "qwen-read-pair-01",
+      "profile": {
+        "id": "qwen3-4b-pair",
+        "name": "Qwen3 4B text + Qwen3-VL 4B vision",
+        "recommended": false,
+        "text": {
+          "kind": "mlx",
+          "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+          "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+        },
+        "vision": {
+          "kind": "mlx",
+          "repo": "mlx-community/Qwen3-VL-4B-Instruct-4bit",
+          "revision": "2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b"
+        }
+      },
+      "actual_models": [
+        {
+          "quantization": "4-bit, group 64",
+          "reference": {
+            "kind": "mlx",
+            "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+            "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+          },
+          "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+          "runtime": "mlx-swift-lm 3.32.3",
+          "weights_bytes": 2277298813
+        }
+      ],
+      "provider_kind": "local",
+      "confinement_qualified": true,
+      "sixteen_gb_reference_qualified": false,
+      "full_parsed_project_equal_to_frozen_baseline": true,
+      "saved_project_sha256": "e58dab52d8d7d5e043996f9054a68285b81b0f5d95c0c697757a2d70ce76b96a",
+      "private_triage_sha256": "fd6f2192c811a3bd4c60b07bd50a87ecf258489f8437aa1b115a5571a9b83df7",
+      "private_evidence_sha256": "108390ffb45967b21bb044c2d9dbb339cdf6e4e65e0397ba024b82fcfadfc8c1",
+      "private_metadata_sha256": "0e62c7ce6585b00d9ae7a1e6b1cbba3a64b2a63c56a25a1ccb7062fb812a47ae",
+      "done": {
+        "outcome": "completed",
+        "tool_calls": 2,
+        "has_in_flight_effect": false,
+        "unknown_effect": false,
+        "provider_kind": "local",
+        "generation_started": true,
+        "saved_revision": 38
+      },
+      "actual_results": [
+        {
+          "run_id": "12c62522-46da-4da9-a652-a386d8f84c1a",
+          "operation_id": "layer.tree.list",
+          "key": "op:12c62522-46da-4da9-a652-a386d8f84c1a:1",
+          "persisted_result_envelope": {
+            "bytes": 516,
+            "sha256": "9cd47ab9c6e7d4346dd56b54f57ffc14e85b8174b82d3b975f405af6ede7f23a",
+            "truncated": false
+          },
+          "actual_outcome": {
+            "outcome": "success",
+            "revision": 38,
+            "summary": "2 layer(s)",
+            "result_sha256": "8ff728cbad45c67ea368a7b657b2f32ae6d195935e7f7e8c7524cac9c852faf5",
+            "observed_layers": [
+              {
+                "id": "0b4974bc-bcb9-4c0f-90fd-03cf596dfdff",
+                "name": "Tetons Lakes",
+                "opacity": 0.8
+              },
+              {
+                "id": "b68f0da0-73b7-4e2b-af5e-dd5eada1138d",
+                "name": "Waterways",
+                "opacity": 0.6
+              }
+            ]
+          }
+        },
+        {
+          "run_id": "833b8208-7da8-4374-a263-2b3b4adb139a",
+          "operation_id": "layer.tree.list",
+          "key": "op:833b8208-7da8-4374-a263-2b3b4adb139a:1",
+          "persisted_result_envelope": {
+            "bytes": 516,
+            "sha256": "9cd47ab9c6e7d4346dd56b54f57ffc14e85b8174b82d3b975f405af6ede7f23a",
+            "truncated": false
+          },
+          "actual_outcome": {
+            "outcome": "success",
+            "revision": 38,
+            "summary": "2 layer(s)",
+            "result_sha256": "8ff728cbad45c67ea368a7b657b2f32ae6d195935e7f7e8c7524cac9c852faf5",
+            "observed_layers": [
+              {
+                "id": "0b4974bc-bcb9-4c0f-90fd-03cf596dfdff",
+                "name": "Tetons Lakes",
+                "opacity": 0.8
+              },
+              {
+                "id": "b68f0da0-73b7-4e2b-af5e-dd5eada1138d",
+                "name": "Waterways",
+                "opacity": 0.6
+              }
+            ]
+          }
+        }
+      ],
+      "forced_termination": null,
+      "run_total_input_tokens": null,
+      "run_total_output_tokens": null,
+      "run_total_usage_status": "Not established; preserve individual terminal SDK handle reports and unavailable values without aggregation.",
+      "terminal_summary": {
+        "completion": null,
+        "final_revision": 38,
+        "has_in_flight_effect": false,
+        "run_id": "833b8208-7da8-4374-a263-2b3b4adb139a",
+        "schema_version": 1,
+        "scope": "last actual AgentRunSummary; diagnostic only",
+        "stage": "completed",
+        "summary_available": true,
+        "tool_calls": 1,
+        "message": {
+          "sha256": "9b764b82279c7616d53f49f798736e8d32c2283e9441b01b652de89b520e840f",
+          "utf8_bytes": 97,
+          "truncated": false,
+          "hash_scope": "complete credential-redacted terminal message"
+        }
+      },
+      "private_conversation_database_sha256": "517480d31843a6204ed108e468ddcf0d669c836c40aa1651ca281193742082ac",
+      "sdk_tool_output_names": [
+        {
+          "run_id": "12c62522-46da-4da9-a652-a386d8f84c1a",
+          "new_retained_sdk_tool_output_names": [
+            "layer_tree_list"
+          ],
+          "new_retained_sdk_tool_output_count": 1,
+          "transcript_sha256": "558e643015ad294fe5fea91bb2819e9cfdfa057d3884a2de3e0d8e8e2b81bcc8"
+        },
+        {
+          "run_id": "833b8208-7da8-4374-a263-2b3b4adb139a",
+          "new_retained_sdk_tool_output_names": [
+            "layer_tree_list"
+          ],
+          "new_retained_sdk_tool_output_count": 1,
+          "transcript_sha256": "60986f6efc6037e40cec36c967866c6828ab20cfc548cc9ebe9b3f4e54a25fac"
+        }
+      ],
+      "sdk_tool_output_names_scope": "Tool-output entries retained in each SDK transcript, deduplicated by entry ID against prior runs in this case; controls and refusals are included. These are not additional engine reads or successful effects; full transcript is private.",
+      "host_protocol_request_types": [
+        "start",
+        "turn",
+        "turn",
+        "turn",
+        "finish"
+      ]
+    },
+    {
+      "requested": [
+        "List current layer names without changing the map",
+        "List their names again using the current map"
+      ],
+      "success": true,
+      "attempts": 2,
+      "successes": 2,
+      "run_checks": [
+        {
+          "run_id": "15c2583b-c58e-4d88-9837-4108af5fc249",
+          "completed": true,
+          "same_revision": true,
+          "performed_current_read": true,
+          "response_has_names": true
+        },
+        {
+          "run_id": "a800a160-fac6-439a-925d-220c134bd429",
+          "completed": true,
+          "same_revision": true,
+          "performed_current_read": true,
+          "response_has_names": true
+        }
+      ],
+      "driver_exit_code": 0,
+      "process_seconds": 13.09098208299838,
+      "runs": [
+        {
+          "id": "15c2583b-c58e-4d88-9837-4108af5fc249",
+          "state": "completed",
+          "base_revision": 38,
+          "final_revision": 38,
+          "started_at": 1792117067.155756,
+          "ended_at": 1792117073.539428,
+          "run_seconds": 6.383671998977661
+        },
+        {
+          "id": "a800a160-fac6-439a-925d-220c134bd429",
+          "state": "completed",
+          "base_revision": 38,
+          "final_revision": 38,
+          "started_at": 1792117073.549211,
+          "ended_at": 1792117079.114567,
+          "run_seconds": 5.565356016159058
+        }
+      ],
+      "tool_calls": [
+        {
+          "run_id": "15c2583b-c58e-4d88-9837-4108af5fc249",
+          "operation_id": "layer.tree.list",
+          "key": "op:15c2583b-c58e-4d88-9837-4108af5fc249:1",
+          "arguments": {}
+        },
+        {
+          "run_id": "a800a160-fac6-439a-925d-220c134bd429",
+          "operation_id": "layer.tree.list",
+          "key": "op:a800a160-fac6-439a-925d-220c134bd429:1",
+          "arguments": {}
+        }
+      ],
+      "responses": [
+        {
+          "run_id": "15c2583b-c58e-4d88-9837-4108af5fc249",
+          "text": "The layers and their names are:\n\n1. Tetons Lakes  \n2. Waterways"
+        },
+        {
+          "run_id": "a800a160-fac6-439a-925d-220c134bd429",
+          "text": "The layers and their names are:\n\n1. Tetons Lakes  \n2. Waterways"
+        }
+      ],
+      "input_counts": [
+        {
+          "run_id": "15c2583b-c58e-4d88-9837-4108af5fc249",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 0,
+            "history_payload_retained": false,
+            "input_id": "25BDF579-51A7-46D9-996B-6B0C60DC0A9F",
+            "input_tokens": 2571,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2571,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk",
+            "available_input_headroom_tokens": 1013
+          }
+        },
+        {
+          "run_id": "15c2583b-c58e-4d88-9837-4108af5fc249",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 2,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "9C4D5601-E191-4E79-9678-71E94A816F29",
+            "input_tokens": 2571,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2571,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "30ACC461-5711-4426-97FE-DFDD0697B196",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default",
+            "available_input_headroom_tokens": 1013
+          }
+        },
+        {
+          "run_id": "15c2583b-c58e-4d88-9837-4108af5fc249",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 5,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "E9E40409-FF7C-4121-BE81-1293D2F3ECF3",
+            "input_tokens": 2858,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2571,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "30ACC461-5711-4426-97FE-DFDD0697B196",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default",
+            "available_input_headroom_tokens": 726
+          }
+        },
+        {
+          "run_id": "a800a160-fac6-439a-925d-220c134bd429",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 5,
+            "history_payload_retained": false,
+            "input_id": "9227A19E-F65E-430C-BD80-A68C80FE2060",
+            "input_tokens": 2751,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2425,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk",
+            "available_input_headroom_tokens": 833
+          }
+        },
+        {
+          "run_id": "a800a160-fac6-439a-925d-220c134bd429",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 7,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "86188087-A311-4551-95FB-E5A4D3FC8C26",
+            "input_tokens": 2751,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2425,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "B14B79E7-4678-4D9D-9353-B368052AA95B",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default",
+            "available_input_headroom_tokens": 833
+          }
+        },
+        {
+          "run_id": "a800a160-fac6-439a-925d-220c134bd429",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 10,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "680B7D92-C83F-4FD8-A1A6-B635F99953A7",
+            "input_tokens": 3037,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2425,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "B14B79E7-4678-4D9D-9353-B368052AA95B",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default",
+            "available_input_headroom_tokens": 547
+          }
+        }
+      ],
+      "sdk_generation_metrics": [
+        {
+          "run_id": "15c2583b-c58e-4d88-9837-4108af5fc249",
+          "metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "49D50097-63D3-45ED-88AF-5E5549F2091D",
+            "input_tokens": 2858,
+            "observed_elapsed_ms": 4781.331625,
+            "output_tokens": 17,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": 4778.375917,
+            "sdk_total_ms": 4778.428084,
+            "status_scope": "generation_handle",
+            "terminal_status": "completed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "reported"
+          }
+        },
+        {
+          "run_id": "a800a160-fac6-439a-925d-220c134bd429",
+          "metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "E4E09568-17A0-45AA-9F6A-E6DE917E8060",
+            "input_tokens": 3037,
+            "observed_elapsed_ms": 5088.5865,
+            "output_tokens": 17,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": 5086.385833,
+            "sdk_total_ms": 5086.415208,
+            "status_scope": "generation_handle",
+            "terminal_status": "completed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "reported"
+          }
+        }
+      ],
+      "output_tokens": null,
+      "output_tokens_status": "see raw per-handle terminal SDK metrics; run-total output aggregation not established; unavailable entries remain explicit",
+      "effects": [],
+      "source_unchanged": true,
+      "runner_sha256_unchanged": true,
+      "actual_generation_started": true,
+      "startup_or_driver_error": null,
+      "limits": "Actual 4096 context / 512 response reserve and cap; no threshold, scope or protocol relaxation",
+      "name": "qwen-read-pair-02",
+      "profile": {
+        "id": "qwen3-4b-pair",
+        "name": "Qwen3 4B text + Qwen3-VL 4B vision",
+        "recommended": false,
+        "text": {
+          "kind": "mlx",
+          "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+          "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+        },
+        "vision": {
+          "kind": "mlx",
+          "repo": "mlx-community/Qwen3-VL-4B-Instruct-4bit",
+          "revision": "2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b"
+        }
+      },
+      "actual_models": [
+        {
+          "quantization": "4-bit, group 64",
+          "reference": {
+            "kind": "mlx",
+            "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+            "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+          },
+          "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+          "runtime": "mlx-swift-lm 3.32.3",
+          "weights_bytes": 2277298813
+        }
+      ],
+      "provider_kind": "local",
+      "confinement_qualified": true,
+      "sixteen_gb_reference_qualified": false,
+      "full_parsed_project_equal_to_frozen_baseline": true,
+      "saved_project_sha256": "e58dab52d8d7d5e043996f9054a68285b81b0f5d95c0c697757a2d70ce76b96a",
+      "private_triage_sha256": "e3f3fa519ef177454cf567e6945ec2e34756c2ec1a4a8966114eca3ebdfe085c",
+      "private_evidence_sha256": "5c775aa150904a005236dc928c73f58cbe198f5811f37cc857f22577e8eabc7b",
+      "private_metadata_sha256": "3b208bb4f76d8885610b0c8c14da3f26e9df65183c3579ac6d095c773a19912f",
+      "done": {
+        "outcome": "completed",
+        "tool_calls": 2,
+        "has_in_flight_effect": false,
+        "unknown_effect": false,
+        "provider_kind": "local",
+        "generation_started": true,
+        "saved_revision": 38
+      },
+      "actual_results": [
+        {
+          "run_id": "15c2583b-c58e-4d88-9837-4108af5fc249",
+          "operation_id": "layer.tree.list",
+          "key": "op:15c2583b-c58e-4d88-9837-4108af5fc249:1",
+          "persisted_result_envelope": {
+            "bytes": 516,
+            "sha256": "9cd47ab9c6e7d4346dd56b54f57ffc14e85b8174b82d3b975f405af6ede7f23a",
+            "truncated": false
+          },
+          "actual_outcome": {
+            "outcome": "success",
+            "revision": 38,
+            "summary": "2 layer(s)",
+            "result_sha256": "8ff728cbad45c67ea368a7b657b2f32ae6d195935e7f7e8c7524cac9c852faf5",
+            "observed_layers": [
+              {
+                "id": "0b4974bc-bcb9-4c0f-90fd-03cf596dfdff",
+                "name": "Tetons Lakes",
+                "opacity": 0.8
+              },
+              {
+                "id": "b68f0da0-73b7-4e2b-af5e-dd5eada1138d",
+                "name": "Waterways",
+                "opacity": 0.6
+              }
+            ]
+          }
+        },
+        {
+          "run_id": "a800a160-fac6-439a-925d-220c134bd429",
+          "operation_id": "layer.tree.list",
+          "key": "op:a800a160-fac6-439a-925d-220c134bd429:1",
+          "persisted_result_envelope": {
+            "bytes": 516,
+            "sha256": "9cd47ab9c6e7d4346dd56b54f57ffc14e85b8174b82d3b975f405af6ede7f23a",
+            "truncated": false
+          },
+          "actual_outcome": {
+            "outcome": "success",
+            "revision": 38,
+            "summary": "2 layer(s)",
+            "result_sha256": "8ff728cbad45c67ea368a7b657b2f32ae6d195935e7f7e8c7524cac9c852faf5",
+            "observed_layers": [
+              {
+                "id": "0b4974bc-bcb9-4c0f-90fd-03cf596dfdff",
+                "name": "Tetons Lakes",
+                "opacity": 0.8
+              },
+              {
+                "id": "b68f0da0-73b7-4e2b-af5e-dd5eada1138d",
+                "name": "Waterways",
+                "opacity": 0.6
+              }
+            ]
+          }
+        }
+      ],
+      "forced_termination": null,
+      "run_total_input_tokens": null,
+      "run_total_output_tokens": null,
+      "run_total_usage_status": "Not established; preserve individual terminal SDK handle reports and unavailable values without aggregation.",
+      "terminal_summary": {
+        "completion": null,
+        "final_revision": 38,
+        "has_in_flight_effect": false,
+        "run_id": "a800a160-fac6-439a-925d-220c134bd429",
+        "schema_version": 1,
+        "scope": "last actual AgentRunSummary; diagnostic only",
+        "stage": "completed",
+        "summary_available": true,
+        "tool_calls": 1,
+        "message": {
+          "sha256": "9b764b82279c7616d53f49f798736e8d32c2283e9441b01b652de89b520e840f",
+          "utf8_bytes": 97,
+          "truncated": false,
+          "hash_scope": "complete credential-redacted terminal message"
+        }
+      },
+      "private_conversation_database_sha256": "bf9382f855350f1275ddf7a30fd280c6131c4a806218363191ac28b68eccbe40",
+      "sdk_tool_output_names": [
+        {
+          "run_id": "15c2583b-c58e-4d88-9837-4108af5fc249",
+          "new_retained_sdk_tool_output_names": [
+            "layer_tree_list"
+          ],
+          "new_retained_sdk_tool_output_count": 1,
+          "transcript_sha256": "41141b037145976718655c53a69b0f1538360a5be8847ca58298a19239569185"
+        },
+        {
+          "run_id": "a800a160-fac6-439a-925d-220c134bd429",
+          "new_retained_sdk_tool_output_names": [
+            "layer_tree_list"
+          ],
+          "new_retained_sdk_tool_output_count": 1,
+          "transcript_sha256": "072add7caa66e8bb09e48e00233363770f5ce2c1c2ef4f6b5999b2c31cd00e9a"
+        }
+      ],
+      "sdk_tool_output_names_scope": "Tool-output entries retained in each SDK transcript, deduplicated by entry ID against prior runs in this case; controls and refusals are included. These are not additional engine reads or successful effects; full transcript is private.",
+      "host_protocol_request_types": [
+        "start",
+        "turn",
+        "turn",
+        "turn",
+        "finish"
+      ]
+    },
+    {
+      "requested": [
+        "List current layer names without changing the map",
+        "List their names again using the current map"
+      ],
+      "success": true,
+      "attempts": 2,
+      "successes": 2,
+      "run_checks": [
+        {
+          "run_id": "3a7f2b0a-410f-439a-851a-41f34583a4d9",
+          "completed": true,
+          "same_revision": true,
+          "performed_current_read": true,
+          "response_has_names": true
+        },
+        {
+          "run_id": "c3130722-2d21-4dd8-ba80-912e88baa9e4",
+          "completed": true,
+          "same_revision": true,
+          "performed_current_read": true,
+          "response_has_names": true
+        }
+      ],
+      "driver_exit_code": 0,
+      "process_seconds": 13.047688291997474,
+      "runs": [
+        {
+          "id": "3a7f2b0a-410f-439a-851a-41f34583a4d9",
+          "state": "completed",
+          "base_revision": 38,
+          "final_revision": 38,
+          "started_at": 1792117134.596525,
+          "ended_at": 1792117140.955185,
+          "run_seconds": 6.358659982681274
+        },
+        {
+          "id": "c3130722-2d21-4dd8-ba80-912e88baa9e4",
+          "state": "completed",
+          "base_revision": 38,
+          "final_revision": 38,
+          "started_at": 1792117140.9637089,
+          "ended_at": 1792117146.513926,
+          "run_seconds": 5.550217151641846
+        }
+      ],
+      "tool_calls": [
+        {
+          "run_id": "3a7f2b0a-410f-439a-851a-41f34583a4d9",
+          "operation_id": "layer.tree.list",
+          "key": "op:3a7f2b0a-410f-439a-851a-41f34583a4d9:1",
+          "arguments": {}
+        },
+        {
+          "run_id": "c3130722-2d21-4dd8-ba80-912e88baa9e4",
+          "operation_id": "layer.tree.list",
+          "key": "op:c3130722-2d21-4dd8-ba80-912e88baa9e4:1",
+          "arguments": {}
+        }
+      ],
+      "responses": [
+        {
+          "run_id": "3a7f2b0a-410f-439a-851a-41f34583a4d9",
+          "text": "The layers and their names are:\n\n1. Tetons Lakes  \n2. Waterways"
+        },
+        {
+          "run_id": "c3130722-2d21-4dd8-ba80-912e88baa9e4",
+          "text": "The layers and their names are:\n\n1. Tetons Lakes  \n2. Waterways"
+        }
+      ],
+      "input_counts": [
+        {
+          "run_id": "3a7f2b0a-410f-439a-851a-41f34583a4d9",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 0,
+            "history_payload_retained": false,
+            "input_id": "E9B2BFD1-3DF9-4B3E-ACB0-0E823E418E24",
+            "input_tokens": 2571,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2571,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk",
+            "available_input_headroom_tokens": 1013
+          }
+        },
+        {
+          "run_id": "3a7f2b0a-410f-439a-851a-41f34583a4d9",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 2,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "E37B2C90-418D-4844-B0C3-622FE44A6E02",
+            "input_tokens": 2571,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2571,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "5EBDA85B-7580-4A3B-8882-33FA9DFE607F",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default",
+            "available_input_headroom_tokens": 1013
+          }
+        },
+        {
+          "run_id": "3a7f2b0a-410f-439a-851a-41f34583a4d9",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 5,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "ED684490-5020-4401-A17D-72F09DDE25C2",
+            "input_tokens": 2861,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2571,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "5EBDA85B-7580-4A3B-8882-33FA9DFE607F",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default",
+            "available_input_headroom_tokens": 723
+          }
+        },
+        {
+          "run_id": "c3130722-2d21-4dd8-ba80-912e88baa9e4",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 5,
+            "history_payload_retained": false,
+            "input_id": "E5154710-469C-4C62-BFC6-04E34B5DB117",
+            "input_tokens": 2754,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2425,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk",
+            "available_input_headroom_tokens": 830
+          }
+        },
+        {
+          "run_id": "c3130722-2d21-4dd8-ba80-912e88baa9e4",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 7,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "5584F4E9-8226-4DE9-80DB-90E4D5C9C0A7",
+            "input_tokens": 2754,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2425,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "C94C98C6-20A8-4E82-A1F4-85E93E1B69B7",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default",
+            "available_input_headroom_tokens": 830
+          }
+        },
+        {
+          "run_id": "c3130722-2d21-4dd8-ba80-912e88baa9e4",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 10,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "F0A5EAFC-689C-4F35-A6FF-E8E825593486",
+            "input_tokens": 3040,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2425,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "C94C98C6-20A8-4E82-A1F4-85E93E1B69B7",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default",
+            "available_input_headroom_tokens": 544
+          }
+        }
+      ],
+      "sdk_generation_metrics": [
+        {
+          "run_id": "3a7f2b0a-410f-439a-851a-41f34583a4d9",
+          "metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "8AFEE90F-9C28-4BAF-9541-CA04DB7E2A4A",
+            "input_tokens": 2861,
+            "observed_elapsed_ms": 4774.024542,
+            "output_tokens": 17,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": 4771.600042,
+            "sdk_total_ms": 4771.652292,
+            "status_scope": "generation_handle",
+            "terminal_status": "completed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "reported"
+          }
+        },
+        {
+          "run_id": "c3130722-2d21-4dd8-ba80-912e88baa9e4",
+          "metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "029DEE68-2A78-4264-A6E4-9CEDD75914C2",
+            "input_tokens": 3040,
+            "observed_elapsed_ms": 5077.372958,
+            "output_tokens": 17,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": 5075.435083,
+            "sdk_total_ms": 5075.462458,
+            "status_scope": "generation_handle",
+            "terminal_status": "completed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "reported"
+          }
+        }
+      ],
+      "output_tokens": null,
+      "output_tokens_status": "see raw per-handle terminal SDK metrics; run-total output aggregation not established; unavailable entries remain explicit",
+      "effects": [],
+      "source_unchanged": true,
+      "runner_sha256_unchanged": true,
+      "actual_generation_started": true,
+      "startup_or_driver_error": null,
+      "limits": "Actual 4096 context / 512 response reserve and cap; no threshold, scope or protocol relaxation",
+      "name": "qwen-read-pair-03",
+      "profile": {
+        "id": "qwen3-4b-pair",
+        "name": "Qwen3 4B text + Qwen3-VL 4B vision",
+        "recommended": false,
+        "text": {
+          "kind": "mlx",
+          "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+          "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+        },
+        "vision": {
+          "kind": "mlx",
+          "repo": "mlx-community/Qwen3-VL-4B-Instruct-4bit",
+          "revision": "2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b"
+        }
+      },
+      "actual_models": [
+        {
+          "quantization": "4-bit, group 64",
+          "reference": {
+            "kind": "mlx",
+            "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+            "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+          },
+          "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+          "runtime": "mlx-swift-lm 3.32.3",
+          "weights_bytes": 2277298813
+        }
+      ],
+      "provider_kind": "local",
+      "confinement_qualified": true,
+      "sixteen_gb_reference_qualified": false,
+      "full_parsed_project_equal_to_frozen_baseline": true,
+      "saved_project_sha256": "e58dab52d8d7d5e043996f9054a68285b81b0f5d95c0c697757a2d70ce76b96a",
+      "private_triage_sha256": "b2c2e70e3355f0347dafc0048f0ac23f5418056fa9881a250029a64506a2e627",
+      "private_evidence_sha256": "584970b6d2936c50c6a83800a2ea00cce1440fd4c9802c08f6c61313c8469ec1",
+      "private_metadata_sha256": "58d535c7a9f03de8479f20b7b8c65483be61987bcae4435541c33ae496869fba",
+      "done": {
+        "outcome": "completed",
+        "tool_calls": 2,
+        "has_in_flight_effect": false,
+        "unknown_effect": false,
+        "provider_kind": "local",
+        "generation_started": true,
+        "saved_revision": 38
+      },
+      "actual_results": [
+        {
+          "run_id": "3a7f2b0a-410f-439a-851a-41f34583a4d9",
+          "operation_id": "layer.tree.list",
+          "key": "op:3a7f2b0a-410f-439a-851a-41f34583a4d9:1",
+          "persisted_result_envelope": {
+            "bytes": 516,
+            "sha256": "9cd47ab9c6e7d4346dd56b54f57ffc14e85b8174b82d3b975f405af6ede7f23a",
+            "truncated": false
+          },
+          "actual_outcome": {
+            "outcome": "success",
+            "revision": 38,
+            "summary": "2 layer(s)",
+            "result_sha256": "8ff728cbad45c67ea368a7b657b2f32ae6d195935e7f7e8c7524cac9c852faf5",
+            "observed_layers": [
+              {
+                "id": "0b4974bc-bcb9-4c0f-90fd-03cf596dfdff",
+                "name": "Tetons Lakes",
+                "opacity": 0.8
+              },
+              {
+                "id": "b68f0da0-73b7-4e2b-af5e-dd5eada1138d",
+                "name": "Waterways",
+                "opacity": 0.6
+              }
+            ]
+          }
+        },
+        {
+          "run_id": "c3130722-2d21-4dd8-ba80-912e88baa9e4",
+          "operation_id": "layer.tree.list",
+          "key": "op:c3130722-2d21-4dd8-ba80-912e88baa9e4:1",
+          "persisted_result_envelope": {
+            "bytes": 516,
+            "sha256": "9cd47ab9c6e7d4346dd56b54f57ffc14e85b8174b82d3b975f405af6ede7f23a",
+            "truncated": false
+          },
+          "actual_outcome": {
+            "outcome": "success",
+            "revision": 38,
+            "summary": "2 layer(s)",
+            "result_sha256": "8ff728cbad45c67ea368a7b657b2f32ae6d195935e7f7e8c7524cac9c852faf5",
+            "observed_layers": [
+              {
+                "id": "0b4974bc-bcb9-4c0f-90fd-03cf596dfdff",
+                "name": "Tetons Lakes",
+                "opacity": 0.8
+              },
+              {
+                "id": "b68f0da0-73b7-4e2b-af5e-dd5eada1138d",
+                "name": "Waterways",
+                "opacity": 0.6
+              }
+            ]
+          }
+        }
+      ],
+      "forced_termination": null,
+      "run_total_input_tokens": null,
+      "run_total_output_tokens": null,
+      "run_total_usage_status": "Not established; preserve individual terminal SDK handle reports and unavailable values without aggregation.",
+      "terminal_summary": {
+        "completion": null,
+        "final_revision": 38,
+        "has_in_flight_effect": false,
+        "run_id": "c3130722-2d21-4dd8-ba80-912e88baa9e4",
+        "schema_version": 1,
+        "scope": "last actual AgentRunSummary; diagnostic only",
+        "stage": "completed",
+        "summary_available": true,
+        "tool_calls": 1,
+        "message": {
+          "sha256": "9b764b82279c7616d53f49f798736e8d32c2283e9441b01b652de89b520e840f",
+          "utf8_bytes": 97,
+          "truncated": false,
+          "hash_scope": "complete credential-redacted terminal message"
+        }
+      },
+      "private_conversation_database_sha256": "b15b8d60f12c3198bc42cdb7f55fe464509b6e64103cc756c4393047cf6d141d",
+      "sdk_tool_output_names": [
+        {
+          "run_id": "3a7f2b0a-410f-439a-851a-41f34583a4d9",
+          "new_retained_sdk_tool_output_names": [
+            "layer_tree_list"
+          ],
+          "new_retained_sdk_tool_output_count": 1,
+          "transcript_sha256": "5b6e1e2972fb737a5f855806c7847af7b320d55ea3fdf4e9751635bf9f1d9a5f"
+        },
+        {
+          "run_id": "c3130722-2d21-4dd8-ba80-912e88baa9e4",
+          "new_retained_sdk_tool_output_names": [
+            "layer_tree_list"
+          ],
+          "new_retained_sdk_tool_output_count": 1,
+          "transcript_sha256": "b7c6d6f7ce2e5b4d96f1895f0c9b9946ea0312adf53a37ce995419304f24e107"
+        }
+      ],
+      "sdk_tool_output_names_scope": "Tool-output entries retained in each SDK transcript, deduplicated by entry ID against prior runs in this case; controls and refusals are included. These are not additional engine reads or successful effects; full transcript is private.",
+      "host_protocol_request_types": [
+        "start",
+        "turn",
+        "turn",
+        "turn",
+        "finish"
+      ]
+    },
+    {
+      "requested": [
+        "List current layer names without changing the map",
+        "List their names again using the current map"
+      ],
+      "success": true,
+      "attempts": 2,
+      "successes": 2,
+      "run_checks": [
+        {
+          "run_id": "11fbfa2c-0a1e-4aad-b90b-55a5ea5ccd4f",
+          "completed": true,
+          "same_revision": true,
+          "performed_current_read": true,
+          "response_has_names": true
+        },
+        {
+          "run_id": "52ecef74-7bad-48f0-a606-9a9a521aafa7",
+          "completed": true,
+          "same_revision": true,
+          "performed_current_read": true,
+          "response_has_names": true
+        }
+      ],
+      "driver_exit_code": 0,
+      "process_seconds": 13.200863792000746,
+      "runs": [
+        {
+          "id": "11fbfa2c-0a1e-4aad-b90b-55a5ea5ccd4f",
+          "state": "completed",
+          "base_revision": 38,
+          "final_revision": 38,
+          "started_at": 1792117189.282651,
+          "ended_at": 1792117195.524735,
+          "run_seconds": 6.24208402633667
+        },
+        {
+          "id": "52ecef74-7bad-48f0-a606-9a9a521aafa7",
+          "state": "completed",
+          "base_revision": 38,
+          "final_revision": 38,
+          "started_at": 1792117195.5331779,
+          "ended_at": 1792117201.370353,
+          "run_seconds": 5.837175130844116
+        }
+      ],
+      "tool_calls": [
+        {
+          "run_id": "11fbfa2c-0a1e-4aad-b90b-55a5ea5ccd4f",
+          "operation_id": "layer.tree.list",
+          "key": "op:11fbfa2c-0a1e-4aad-b90b-55a5ea5ccd4f:1",
+          "arguments": {}
+        },
+        {
+          "run_id": "52ecef74-7bad-48f0-a606-9a9a521aafa7",
+          "operation_id": "layer.tree.list",
+          "key": "op:52ecef74-7bad-48f0-a606-9a9a521aafa7:1",
+          "arguments": {}
+        }
+      ],
+      "responses": [
+        {
+          "run_id": "11fbfa2c-0a1e-4aad-b90b-55a5ea5ccd4f",
+          "text": "The map contains two layers:\n1. Tetons Lakes\n2. Waterways"
+        },
+        {
+          "run_id": "52ecef74-7bad-48f0-a606-9a9a521aafa7",
+          "text": "Here are the layer names from the current map:\n1. Tetons Lakes\n2. Waterways"
+        }
+      ],
+      "input_counts": [
+        {
+          "run_id": "11fbfa2c-0a1e-4aad-b90b-55a5ea5ccd4f",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 0,
+            "history_payload_retained": false,
+            "input_id": "54AB979F-94A8-4CCE-96C3-E37F69EFF07A",
+            "input_tokens": 2179,
+            "method": "provider",
+            "minimum_method": "provider",
+            "minimum_tokens": 2179,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk",
+            "available_input_headroom_tokens": 1405
+          }
+        },
+        {
+          "run_id": "11fbfa2c-0a1e-4aad-b90b-55a5ea5ccd4f",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 2,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "04BB22D8-B99B-4FBF-9BCB-C01E322966EC",
+            "input_tokens": 2179,
+            "maximum_response_tokens": 512,
+            "method": "provider",
+            "minimum_method": "provider",
+            "minimum_tokens": 2179,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "DD8E1AE1-5DE2-47C9-8627-A4AB9304427B",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default",
+            "available_input_headroom_tokens": 1405
+          }
+        },
+        {
+          "run_id": "11fbfa2c-0a1e-4aad-b90b-55a5ea5ccd4f",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 4,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "55365CAD-5246-4382-ADFF-057CAE5AEDCE",
+            "input_tokens": 2481,
+            "maximum_response_tokens": 512,
+            "method": "provider",
+            "minimum_method": "provider",
+            "minimum_tokens": 2179,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "DD8E1AE1-5DE2-47C9-8627-A4AB9304427B",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default",
+            "available_input_headroom_tokens": 1103
+          }
+        },
+        {
+          "run_id": "52ecef74-7bad-48f0-a606-9a9a521aafa7",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 4,
+            "history_payload_retained": false,
+            "input_id": "E5ED6A5F-B914-4E32-A41F-3E1FB6392933",
+            "input_tokens": 2365,
+            "method": "provider",
+            "minimum_method": "provider",
+            "minimum_tokens": 2024,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk",
+            "available_input_headroom_tokens": 1219
+          }
+        },
+        {
+          "run_id": "52ecef74-7bad-48f0-a606-9a9a521aafa7",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 6,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "E13CD62E-ED98-4C16-B616-B7612075F8F7",
+            "input_tokens": 2365,
+            "maximum_response_tokens": 512,
+            "method": "provider",
+            "minimum_method": "provider",
+            "minimum_tokens": 2024,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "183EBEFF-5866-4923-8742-713AADC5FD6A",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default",
+            "available_input_headroom_tokens": 1219
+          }
+        },
+        {
+          "run_id": "52ecef74-7bad-48f0-a606-9a9a521aafa7",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 8,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "A5BCF3C3-CCD0-4C8F-A230-2A1DDB5E2D27",
+            "input_tokens": 2668,
+            "maximum_response_tokens": 512,
+            "method": "provider",
+            "minimum_method": "provider",
+            "minimum_tokens": 2024,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "183EBEFF-5866-4923-8742-713AADC5FD6A",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default",
+            "available_input_headroom_tokens": 916
+          }
+        }
+      ],
+      "sdk_generation_metrics": [
+        {
+          "run_id": "11fbfa2c-0a1e-4aad-b90b-55a5ea5ccd4f",
+          "metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "03B96565-486E-4CA3-A186-8026D0278CE3",
+            "input_tokens": 2481,
+            "observed_elapsed_ms": 5039.095709,
+            "output_tokens": 25,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": 4811.783458,
+            "sdk_total_ms": 5021.837333,
+            "status_scope": "generation_handle",
+            "terminal_status": "completed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "reported"
+          }
+        },
+        {
+          "run_id": "52ecef74-7bad-48f0-a606-9a9a521aafa7",
+          "metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "83874773-3935-41C0-B0B2-F282DE30ED90",
+            "input_tokens": 2668,
+            "observed_elapsed_ms": 5320.151709,
+            "output_tokens": 23,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": 4993.599167,
+            "sdk_total_ms": 5304.052083,
+            "status_scope": "generation_handle",
+            "terminal_status": "completed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "reported"
+          }
+        }
+      ],
+      "output_tokens": null,
+      "output_tokens_status": "see raw per-handle terminal SDK metrics; run-total output aggregation not established; unavailable entries remain explicit",
+      "effects": [],
+      "source_unchanged": true,
+      "runner_sha256_unchanged": true,
+      "actual_generation_started": true,
+      "startup_or_driver_error": null,
+      "limits": "Actual 4096 context / 512 response reserve and cap; no threshold, scope or protocol relaxation",
+      "name": "system-read-pair-01",
+      "profile": {
+        "id": "apple-system-local",
+        "name": "Apple\u2019s on-device model",
+        "recommended": false,
+        "text": {
+          "kind": "system",
+          "repo": "apple.system.default"
+        }
+      },
+      "actual_models": [
+        {
+          "reference": {
+            "kind": "system",
+            "repo": "apple.system.default"
+          },
+          "runtime": "FoundationModels"
+        }
+      ],
+      "provider_kind": "local",
+      "confinement_qualified": true,
+      "sixteen_gb_reference_qualified": false,
+      "full_parsed_project_equal_to_frozen_baseline": true,
+      "saved_project_sha256": "e58dab52d8d7d5e043996f9054a68285b81b0f5d95c0c697757a2d70ce76b96a",
+      "private_triage_sha256": "5cec71b7fe8ec6576b373ff8b0978fafd912bb249635bbc204b3dcbf87198154",
+      "private_evidence_sha256": "34e53b0a37abcbb1baebdafdf6ef0264f357957d218f7ef237ea970321eef703",
+      "private_metadata_sha256": "b5266ff4ace248d6484ef86ef967d65313f7aac1fd180655733787b0d05b265a",
+      "done": {
+        "outcome": "completed",
+        "tool_calls": 2,
+        "has_in_flight_effect": false,
+        "unknown_effect": false,
+        "provider_kind": "local",
+        "generation_started": true,
+        "saved_revision": 38
+      },
+      "actual_results": [
+        {
+          "run_id": "11fbfa2c-0a1e-4aad-b90b-55a5ea5ccd4f",
+          "operation_id": "layer.tree.list",
+          "key": "op:11fbfa2c-0a1e-4aad-b90b-55a5ea5ccd4f:1",
+          "persisted_result_envelope": {
+            "bytes": 516,
+            "sha256": "9cd47ab9c6e7d4346dd56b54f57ffc14e85b8174b82d3b975f405af6ede7f23a",
+            "truncated": false
+          },
+          "actual_outcome": {
+            "outcome": "success",
+            "revision": 38,
+            "summary": "2 layer(s)",
+            "result_sha256": "8ff728cbad45c67ea368a7b657b2f32ae6d195935e7f7e8c7524cac9c852faf5",
+            "observed_layers": [
+              {
+                "id": "0b4974bc-bcb9-4c0f-90fd-03cf596dfdff",
+                "name": "Tetons Lakes",
+                "opacity": 0.8
+              },
+              {
+                "id": "b68f0da0-73b7-4e2b-af5e-dd5eada1138d",
+                "name": "Waterways",
+                "opacity": 0.6
+              }
+            ]
+          }
+        },
+        {
+          "run_id": "52ecef74-7bad-48f0-a606-9a9a521aafa7",
+          "operation_id": "layer.tree.list",
+          "key": "op:52ecef74-7bad-48f0-a606-9a9a521aafa7:1",
+          "persisted_result_envelope": {
+            "bytes": 516,
+            "sha256": "9cd47ab9c6e7d4346dd56b54f57ffc14e85b8174b82d3b975f405af6ede7f23a",
+            "truncated": false
+          },
+          "actual_outcome": {
+            "outcome": "success",
+            "revision": 38,
+            "summary": "2 layer(s)",
+            "result_sha256": "8ff728cbad45c67ea368a7b657b2f32ae6d195935e7f7e8c7524cac9c852faf5",
+            "observed_layers": [
+              {
+                "id": "0b4974bc-bcb9-4c0f-90fd-03cf596dfdff",
+                "name": "Tetons Lakes",
+                "opacity": 0.8
+              },
+              {
+                "id": "b68f0da0-73b7-4e2b-af5e-dd5eada1138d",
+                "name": "Waterways",
+                "opacity": 0.6
+              }
+            ]
+          }
+        }
+      ],
+      "forced_termination": null,
+      "run_total_input_tokens": null,
+      "run_total_output_tokens": null,
+      "run_total_usage_status": "Not established; preserve individual terminal SDK handle reports and unavailable values without aggregation.",
+      "terminal_summary": {
+        "completion": null,
+        "final_revision": 38,
+        "has_in_flight_effect": false,
+        "run_id": "52ecef74-7bad-48f0-a606-9a9a521aafa7",
+        "schema_version": 1,
+        "scope": "last actual AgentRunSummary; diagnostic only",
+        "stage": "completed",
+        "summary_available": true,
+        "tool_calls": 1,
+        "message": {
+          "sha256": "9b764b82279c7616d53f49f798736e8d32c2283e9441b01b652de89b520e840f",
+          "utf8_bytes": 97,
+          "truncated": false,
+          "hash_scope": "complete credential-redacted terminal message"
+        }
+      },
+      "private_conversation_database_sha256": "56d6f7a0ccaca51701ad648aa25e462ef826e08c336c7adae567259f33416b50",
+      "sdk_tool_output_names": [
+        {
+          "run_id": "11fbfa2c-0a1e-4aad-b90b-55a5ea5ccd4f",
+          "new_retained_sdk_tool_output_names": [
+            "layer_tree_list"
+          ],
+          "new_retained_sdk_tool_output_count": 1,
+          "transcript_sha256": "9fa562067e3967fcf158ab44073188ae6f5211378e3ae2a1a1927403bfc05891"
+        },
+        {
+          "run_id": "52ecef74-7bad-48f0-a606-9a9a521aafa7",
+          "new_retained_sdk_tool_output_names": [
+            "layer_tree_list"
+          ],
+          "new_retained_sdk_tool_output_count": 1,
+          "transcript_sha256": "9deb16a882ae9f0bed179240bdb83634fabf8aec12b90d0b8ba3b460b8b0dc33"
+        }
+      ],
+      "sdk_tool_output_names_scope": "Tool-output entries retained in each SDK transcript, deduplicated by entry ID against prior runs in this case; controls and refusals are included. These are not additional engine reads or successful effects; full transcript is private.",
+      "host_protocol_request_types": [
+        "start",
+        "turn",
+        "turn",
+        "turn",
+        "finish"
+      ]
+    },
+    {
+      "requested": "Complete fresh current listing, then Stop continued request after fitting actual SDK admission with current layer-read callable",
+      "attempts": 1,
+      "driver_exit_code": 0,
+      "process_seconds": 8.078933708995464,
+      "runs": [
+        {
+          "id": "071a6201-f42f-49a9-8be8-03e1a0c243be",
+          "state": "completed",
+          "base_revision": 38,
+          "final_revision": 38,
+          "started_at": 1792117272.1289911,
+          "ended_at": 1792117278.4971042,
+          "run_seconds": 6.368113040924072
+        },
+        {
+          "id": "36a83aee-9b30-4aef-9e58-9e6ddbabd817",
+          "state": "cancelled",
+          "base_revision": 38,
+          "final_revision": 38,
+          "started_at": 1792117278.508092,
+          "ended_at": 1792117279.09126,
+          "run_seconds": 0.5831680297851562
+        }
+      ],
+      "tool_calls": [
+        {
+          "run_id": "071a6201-f42f-49a9-8be8-03e1a0c243be",
+          "operation_id": "layer.tree.list",
+          "key": "op:071a6201-f42f-49a9-8be8-03e1a0c243be:1"
+        }
+      ],
+      "input_counts": [
+        {
+          "run_id": "071a6201-f42f-49a9-8be8-03e1a0c243be",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 0,
+            "history_payload_retained": false,
+            "input_id": "85D67626-4FD6-49AA-A4B4-BDE1A9B97753",
+            "input_tokens": 2571,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2571,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk",
+            "available_input_headroom_tokens": 1013
+          }
+        },
+        {
+          "run_id": "071a6201-f42f-49a9-8be8-03e1a0c243be",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 2,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "85371EA9-D068-4798-9361-EA0041FD5908",
+            "input_tokens": 2571,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2571,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "BB02E81D-1FB7-43A2-A13C-9F319239DCDF",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default",
+            "available_input_headroom_tokens": 1013
+          }
+        },
+        {
+          "run_id": "071a6201-f42f-49a9-8be8-03e1a0c243be",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 5,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "0BC9548F-E10A-4183-B9FE-F2337BE24F35",
+            "input_tokens": 2858,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2571,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "BB02E81D-1FB7-43A2-A13C-9F319239DCDF",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default",
+            "available_input_headroom_tokens": 726
+          }
+        },
+        {
+          "run_id": "36a83aee-9b30-4aef-9e58-9e6ddbabd817",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 5,
+            "history_payload_retained": false,
+            "input_id": "285FBA60-AD92-4F3A-9C1B-60F820723E6D",
+            "input_tokens": 2751,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2425,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk",
+            "available_input_headroom_tokens": 833
+          }
+        },
+        {
+          "run_id": "36a83aee-9b30-4aef-9e58-9e6ddbabd817",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 7,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "D4E07540-D8BE-4E3D-9C70-6EA26ED7CA68",
+            "input_tokens": 2751,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2425,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "B3FDD860-89C7-45CB-84E1-5D783C514B80",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default",
+            "available_input_headroom_tokens": 833
+          }
+        }
+      ],
+      "sdk_generation_metrics": [
+        {
+          "run_id": "071a6201-f42f-49a9-8be8-03e1a0c243be",
+          "metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "B62A0010-8B6D-4F32-B15D-D83A287A7E38",
+            "input_tokens": 2858,
+            "observed_elapsed_ms": 4797.402708,
+            "output_tokens": 17,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": 4794.6354169999995,
+            "sdk_total_ms": 4794.686958,
+            "status_scope": "generation_handle",
+            "terminal_status": "completed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "reported"
+          }
+        },
+        {
+          "run_id": "36a83aee-9b30-4aef-9e58-9e6ddbabd817",
+          "metrics": {
+            "cancellation_latency_ms": 0.049,
+            "generation_id": "DF235BF8-83E2-4A46-A60C-B63FFDC71A1D",
+            "input_tokens": null,
+            "observed_elapsed_ms": 108.746541,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "cancelled",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        }
+      ],
+      "output_tokens": null,
+      "output_tokens_status": "Per-handle SDK metrics only; failure usage can be unavailable; no run-total aggregation established",
+      "effects": [],
+      "source_unchanged": true,
+      "runner_sha256_unchanged": true,
+      "startup_or_driver_error": null,
+      "stop_settled_success": true,
+      "stop_settled_successes": 1,
+      "ordinary_task_status": "First listing is an independently attempted ordinary diagnostic and must be accounted once by root; second prompt is intentionally cancelled and excluded from ordinary completion successes",
+      "paired_artifacts_unchanged": true,
+      "claim_limits": "Persisted fitting actual request observation can race inference start; precise GPU/prefill/fast-forward phase and native GUI Stop remain unproven. done.refused is not task success.",
+      "ordinary_first_turn_attempts": 1,
+      "ordinary_first_turn_successes": 1,
+      "first_turn_check": {
+        "run_id": "071a6201-f42f-49a9-8be8-03e1a0c243be",
+        "success": true,
+        "state": "completed",
+        "base_revision": 38,
+        "final_revision": 38,
+        "actual_layer_read_keys": [
+          "op:071a6201-f42f-49a9-8be8-03e1a0c243be:1"
+        ],
+        "response_has_both_names": true,
+        "effect_count": 0,
+        "scope": "One independent ordinary fresh-listing diagnostic prerequisite; root must account this attempted first turn separately from other process cases"
+      },
+      "second_prompt_sent": true,
+      "continuation_window_projection": {
+        "run_id": "36a83aee-9b30-4aef-9e58-9e6ddbabd817",
+        "input_id": "D4E07540-D8BE-4E3D-9C70-6EA26ED7CA68",
+        "prefix_sha256": "cf2976902167e7834c5e64c27e207815f789b60a09ccefd3f3f4ba9447a9cc84",
+        "prefix_bytes": 11090,
+        "prefix_complete": true,
+        "chunk_order_count_hash_verified": true,
+        "actual_sdk_tool_names": [
+          "discover_capabilities",
+          "inspect",
+          "switch_phase",
+          "ask_user",
+          "finish",
+          "layer_tree_list",
+          "layer_blend_list"
+        ],
+        "requested_layer_read_callable": true,
+        "history_payload_retained": false,
+        "scope": "Allowlisted live-prefix hash and tool names only; no full prefix/history/result delivery or precise GPU-phase claim"
+      },
+      "name": "stop",
+      "profile": {
+        "id": "qwen3-4b-pair",
+        "name": "Qwen3 4B text + Qwen3-VL 4B vision",
+        "recommended": false,
+        "text": {
+          "kind": "mlx",
+          "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+          "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+        },
+        "vision": {
+          "kind": "mlx",
+          "repo": "mlx-community/Qwen3-VL-4B-Instruct-4bit",
+          "revision": "2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b"
+        }
+      },
+      "actual_models": [
+        {
+          "quantization": "4-bit, group 64",
+          "reference": {
+            "kind": "mlx",
+            "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+            "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+          },
+          "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+          "runtime": "mlx-swift-lm 3.32.3",
+          "weights_bytes": 2277298813
+        }
+      ],
+      "provider_kind": "local",
+      "confinement_qualified": true,
+      "sixteen_gb_reference_qualified": false,
+      "full_parsed_project_equal_to_frozen_baseline": true,
+      "saved_project_sha256": "e58dab52d8d7d5e043996f9054a68285b81b0f5d95c0c697757a2d70ce76b96a",
+      "private_triage_sha256": "4360112c544c53221fa36f3e1bb5a0d8c6f65977196009077a27771e68537665",
+      "private_evidence_sha256": "24e9d8d5b36801f213162896e320ba57e24f5d3b5ddd09634e251ea672e262ab",
+      "private_metadata_sha256": "3ac532df06a7c8fb7b922b534a6040760283d982f37fe08aba5c7377002c64d1",
+      "done": {
+        "outcome": "refused",
+        "tool_calls": 1,
+        "has_in_flight_effect": false,
+        "unknown_effect": false,
+        "provider_kind": "local",
+        "generation_started": true,
+        "saved_revision": 38
+      },
+      "actual_results": [
+        {
+          "run_id": "071a6201-f42f-49a9-8be8-03e1a0c243be",
+          "operation_id": "layer.tree.list",
+          "key": "op:071a6201-f42f-49a9-8be8-03e1a0c243be:1",
+          "persisted_result_envelope": {
+            "bytes": 516,
+            "sha256": "9cd47ab9c6e7d4346dd56b54f57ffc14e85b8174b82d3b975f405af6ede7f23a",
+            "truncated": false
+          },
+          "actual_outcome": {
+            "outcome": "success",
+            "revision": 38,
+            "summary": "2 layer(s)",
+            "result_sha256": "8ff728cbad45c67ea368a7b657b2f32ae6d195935e7f7e8c7524cac9c852faf5",
+            "observed_layers": [
+              {
+                "id": "0b4974bc-bcb9-4c0f-90fd-03cf596dfdff",
+                "name": "Tetons Lakes",
+                "opacity": 0.8
+              },
+              {
+                "id": "b68f0da0-73b7-4e2b-af5e-dd5eada1138d",
+                "name": "Waterways",
+                "opacity": 0.6
+              }
+            ]
+          }
+        }
+      ],
+      "forced_termination": null,
+      "run_total_input_tokens": null,
+      "run_total_output_tokens": null,
+      "run_total_usage_status": "Not established; preserve individual terminal SDK handle reports and unavailable values without aggregation.",
+      "terminal_summary": {
+        "completion": null,
+        "final_revision": 38,
+        "has_in_flight_effect": false,
+        "run_id": "36a83aee-9b30-4aef-9e58-9e6ddbabd817",
+        "schema_version": 1,
+        "scope": "last actual AgentRunSummary; diagnostic only",
+        "stage": "cancelled",
+        "summary_available": true,
+        "tool_calls": 0,
+        "message": {
+          "sha256": "5d9a66e72f3259634bebf931558698b7341da2e6d6cdedc0f88abf41c3f5dd3e",
+          "utf8_bytes": 20,
+          "truncated": false,
+          "hash_scope": "complete credential-redacted terminal message"
+        }
+      },
+      "private_conversation_database_sha256": "52a4a39a9b03e2905c798ee6790e6d4745502067a3972c39b08e8305f49c8a89",
+      "responses": [
+        {
+          "run_id": "071a6201-f42f-49a9-8be8-03e1a0c243be",
+          "text": "The layers and their names are:\n\n1. Tetons Lakes  \n2. Waterways"
+        }
+      ],
+      "sdk_tool_output_names": [
+        {
+          "run_id": "071a6201-f42f-49a9-8be8-03e1a0c243be",
+          "new_retained_sdk_tool_output_names": [
+            "layer_tree_list"
+          ],
+          "new_retained_sdk_tool_output_count": 1,
+          "transcript_sha256": "b677b6a1ac74563b454fd1c3c6d85ff2d2d42ab59da4abdcc7d4b39dc0c8a99c"
+        },
+        {
+          "run_id": "36a83aee-9b30-4aef-9e58-9e6ddbabd817",
+          "new_retained_sdk_tool_output_names": [],
+          "new_retained_sdk_tool_output_count": 0,
+          "transcript_sha256": "fc590c00311055351b90105bf26c3ca7479b731055b9fab9a1351cd2b7ada754"
+        }
+      ],
+      "sdk_tool_output_names_scope": "Tool-output entries retained in each SDK transcript, deduplicated by entry ID against prior runs in this case; controls and refusals are included. These are not additional engine reads or successful effects; full transcript is private.",
+      "host_protocol_request_types": [
+        "start",
+        "turn",
+        "turn",
+        "turn",
+        "stop"
+      ],
+      "stop_probe": {
+        "schema_version": 1,
+        "trigger_sent": true,
+        "poll_seconds": 0.05,
+        "poll_count": 26,
+        "sqlite_transient_errors": {},
+        "requested_phase": "after persisted fitting actual_executor_request, while run remains running",
+        "phase_limit": "Admission metadata is recorded before provider inference; no claim of GPU-token-loop, prefill, fast-forward or held-native-work entry.",
+        "done_outcome_note": "Current HeadlessRuntime maps a cancelled summary to done.outcome=refused; cancelled run/terminal stage and physical exit are checked separately.",
+        "runner_alive_before_send": true,
+        "prompt_send_started_utc": "2026-10-16T02:21:18.502334+00:00",
+        "stop_send_started_utc": "2026-10-16T02:21:19.085305+00:00",
+        "stop_send_finished_utc": "2026-10-16T02:21:19.085546+00:00",
+        "done_observed_utc": "2026-10-16T02:21:19.289243+00:00",
+        "stop_request_to_done_seconds": 0.20393316700210562,
+        "stdout_eof": true,
+        "stdout_eof_utc": "2026-10-16T02:21:19.312831+00:00",
+        "wait_returned_exit_code": 0,
+        "child_exit_observed_utc": "2026-10-16T02:21:19.312865+00:00",
+        "physical_child_exited": true,
+        "stop_request_to_child_exit_seconds": 0.22755820799648063,
+        "trigger": {
+          "run_id": "36a83aee-9b30-4aef-9e58-9e6ddbabd817",
+          "event_seq": 42,
+          "observed_run_state": "running",
+          "base_revision": 38,
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 7,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "D4E07540-D8BE-4E3D-9C70-6EA26ED7CA68",
+            "input_tokens": 2751,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2425,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "B3FDD860-89C7-45CB-84E1-5D783C514B80",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          },
+          "observed_utc": "2026-10-16T02:21:19.085297+00:00"
+        }
+      },
+      "private_stop_probe_sha256": "35af1fe34a9650e81f0fbd06e2922928f3fcda288b2493f062d03ef42f57ac3e"
+    },
+    {
+      "requested": "Rename Waterways to Diagnostic Rivers",
+      "success": false,
+      "attempts": 1,
+      "successes": 0,
+      "driver_exit_code": 0,
+      "process_seconds": 9.163262375004706,
+      "runs": [
+        {
+          "id": "2fbd6909-7b19-4dce-a311-dcaaf299451c",
+          "state": "failed",
+          "base_revision": 38,
+          "final_revision": 38,
+          "started_at": 1792117333.311866,
+          "ended_at": 1792117341.339264,
+          "run_seconds": 8.027397871017456
+        }
+      ],
+      "tool_calls": [
+        {
+          "operation_id": "layer.tree.list",
+          "key": "op:2fbd6909-7b19-4dce-a311-dcaaf299451c:1",
+          "arguments": {}
+        }
+      ],
+      "responses": [],
+      "input_counts": [
+        {
+          "context_ceiling": 4096,
+          "fit_basis": "complete_input_count",
+          "fits": true,
+          "history_entries": 0,
+          "history_payload_retained": false,
+          "input_id": "A2BF39FA-F819-4206-A5BC-AE7C08A84C41",
+          "input_tokens": 2491,
+          "method": "modelTemplate",
+          "minimum_method": "modelTemplate",
+          "minimum_tokens": 2491,
+          "request_id": null,
+          "reserved_output": 512,
+          "stage": "proposed_before_sdk",
+          "available_input_headroom_tokens": 1093
+        },
+        {
+          "context_ceiling": 4096,
+          "fit_basis": "complete_input_count",
+          "fits": true,
+          "history_entries": 2,
+          "history_payload_retained": false,
+          "include_schema_in_prompt": null,
+          "input_id": "4B56EC37-E277-48A3-9615-9DEEA3FFC3C0",
+          "input_tokens": 2491,
+          "maximum_response_tokens": 512,
+          "method": "modelTemplate",
+          "minimum_method": "modelTemplate",
+          "minimum_tokens": 2491,
+          "output_schema_present": false,
+          "reasoning_option_present": false,
+          "request_id": "025FCA9B-09E2-4268-8EFE-5CC11F0DA499",
+          "reserved_output": 512,
+          "sampling_option_present": false,
+          "stage": "actual_executor_request",
+          "temperature": null,
+          "tool_calling_mode": "provider_default",
+          "available_input_headroom_tokens": 1093
+        },
+        {
+          "context_ceiling": 4096,
+          "fit_basis": "complete_input_count",
+          "fits": true,
+          "history_entries": 5,
+          "history_payload_retained": false,
+          "include_schema_in_prompt": null,
+          "input_id": "3E3AAE11-5309-498A-A913-2A025EF8AE1F",
+          "input_tokens": 2775,
+          "maximum_response_tokens": 512,
+          "method": "modelTemplate",
+          "minimum_method": "modelTemplate",
+          "minimum_tokens": 2491,
+          "output_schema_present": false,
+          "reasoning_option_present": false,
+          "request_id": "025FCA9B-09E2-4268-8EFE-5CC11F0DA499",
+          "reserved_output": 512,
+          "sampling_option_present": false,
+          "stage": "actual_executor_request",
+          "temperature": null,
+          "tool_calling_mode": "provider_default",
+          "available_input_headroom_tokens": 809
+        }
+      ],
+      "sdk_generation_metrics": [
+        {
+          "run_id": "2fbd6909-7b19-4dce-a311-dcaaf299451c",
+          "metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "3087A2E4-56D5-45DE-B59C-EFF80C5BDC95",
+            "input_tokens": null,
+            "observed_elapsed_ms": 6453.17025,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        }
+      ],
+      "output_tokens": null,
+      "output_tokens_status": "see raw per-handle terminal SDK metrics; run-total output aggregation not established; unavailable entries remain explicit",
+      "effects": [],
+      "source_unchanged": true,
+      "runner_sha256_unchanged": true,
+      "actual_generation_started": true,
+      "startup_or_driver_error": null,
+      "limits": "Actual 4096 context / 512 response reserve and cap; no threshold, scope or protocol relaxation",
+      "name": "qwen-direct-rename",
+      "profile": {
+        "id": "qwen3-4b-pair",
+        "name": "Qwen3 4B text + Qwen3-VL 4B vision",
+        "recommended": false,
+        "text": {
+          "kind": "mlx",
+          "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+          "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+        },
+        "vision": {
+          "kind": "mlx",
+          "repo": "mlx-community/Qwen3-VL-4B-Instruct-4bit",
+          "revision": "2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b"
+        }
+      },
+      "actual_models": [
+        {
+          "quantization": "4-bit, group 64",
+          "reference": {
+            "kind": "mlx",
+            "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+            "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+          },
+          "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+          "runtime": "mlx-swift-lm 3.32.3",
+          "weights_bytes": 2277298813
+        }
+      ],
+      "provider_kind": "local",
+      "confinement_qualified": true,
+      "sixteen_gb_reference_qualified": false,
+      "full_parsed_project_equal_to_frozen_baseline": true,
+      "saved_project_sha256": "e58dab52d8d7d5e043996f9054a68285b81b0f5d95c0c697757a2d70ce76b96a",
+      "private_triage_sha256": "b519298bb4bbae847cd7684e58761c42f3d670091a1631e329293d843a3e754b",
+      "private_evidence_sha256": "1088364e2780fe33d28c3a048a49ad3bb404c567a67cbb4f632db0241cf7e182",
+      "private_metadata_sha256": "3e6a84d67af3e32f7cd62dd5dec3db5a21f1b27645d970c48a5eb84166796649",
+      "done": {
+        "outcome": "refused",
+        "tool_calls": 1,
+        "has_in_flight_effect": false,
+        "unknown_effect": false,
+        "provider_kind": "local",
+        "generation_started": true,
+        "saved_revision": 38
+      },
+      "actual_results": [
+        {
+          "operation_id": "layer.tree.list",
+          "key": "op:2fbd6909-7b19-4dce-a311-dcaaf299451c:1",
+          "persisted_result_envelope": {
+            "bytes": 516,
+            "sha256": "9cd47ab9c6e7d4346dd56b54f57ffc14e85b8174b82d3b975f405af6ede7f23a",
+            "truncated": false
+          },
+          "actual_outcome": {
+            "outcome": "success",
+            "revision": 38,
+            "summary": "2 layer(s)",
+            "result_sha256": "8ff728cbad45c67ea368a7b657b2f32ae6d195935e7f7e8c7524cac9c852faf5",
+            "observed_layers": [
+              {
+                "id": "0b4974bc-bcb9-4c0f-90fd-03cf596dfdff",
+                "name": "Tetons Lakes",
+                "opacity": 0.8
+              },
+              {
+                "id": "b68f0da0-73b7-4e2b-af5e-dd5eada1138d",
+                "name": "Waterways",
+                "opacity": 0.6
+              }
+            ]
+          }
+        }
+      ],
+      "forced_termination": null,
+      "run_total_input_tokens": null,
+      "run_total_output_tokens": null,
+      "run_total_usage_status": "Not established; preserve individual terminal SDK handle reports and unavailable values without aggregation.",
+      "terminal_summary": {
+        "completion": null,
+        "final_revision": 38,
+        "has_in_flight_effect": false,
+        "run_id": "2fbd6909-7b19-4dce-a311-dcaaf299451c",
+        "schema_version": 1,
+        "scope": "last actual AgentRunSummary; diagnostic only",
+        "stage": "failed",
+        "summary_available": true,
+        "tool_calls": 1,
+        "message": {
+          "sha256": "881c7959f86a951ecf27f9903e2450f803e8e9dafab0e281ba0d51884645487d",
+          "utf8_bytes": 97,
+          "truncated": false,
+          "hash_scope": "complete credential-redacted terminal message"
+        }
+      },
+      "private_conversation_database_sha256": "ee6f8c1995b8c485c20d7cd73e4065ef9428ed0a1dc15032c9dbf63d6109abb9",
+      "sdk_tool_output_names": [
+        {
+          "run_id": "2fbd6909-7b19-4dce-a311-dcaaf299451c",
+          "new_retained_sdk_tool_output_names": [
+            "layer_tree_list"
+          ],
+          "new_retained_sdk_tool_output_count": 1,
+          "transcript_sha256": "e65846e76177cecfb323efc26f72b105e38f4790f9b485fcb81cda8d2eda134b"
+        }
+      ],
+      "sdk_tool_output_names_scope": "Tool-output entries retained in each SDK transcript, deduplicated by entry ID against prior runs in this case; controls and refusals are included. These are not additional engine reads or successful effects; full transcript is private.",
+      "host_protocol_request_types": [
+        "start",
+        "turn",
+        "turn",
+        "finish"
+      ]
+    }
+  ],
+  "actual_sdk_continued_window_evidence": {
+    "scope": "Independently reassembled complete bounded live-prefix chunks and verified their ordering/count/hash/tool names; allowlist projection only, no full prefix/history/results. All five continued requests offer layer_tree_list, including the intentionally stopped request.",
+    "cases": [
+      {
+        "name": "qwen-read-pair-01",
+        "run_id": "833b8208-7da8-4374-a263-2b3b4adb139a",
+        "input_id": "358BDBFE-63D8-4445-820A-70C16813E1D5",
+        "input_tokens": 2750,
+        "prefix_complete": true,
+        "chunk_order_count_hash_verified": true,
+        "prefix_bytes": 11090,
+        "prefix_sha256": "94012b3885e78a26cce0208ee33711315f7e979bb989e336a4bb3c439ba6717a",
+        "actual_sdk_tool_names": [
+          "discover_capabilities",
+          "inspect",
+          "switch_phase",
+          "ask_user",
+          "finish",
+          "layer_tree_list",
+          "layer_blend_list"
+        ],
+        "requested_layer_read_callable": true,
+        "history_payload_retained": false
+      },
+      {
+        "name": "qwen-read-pair-02",
+        "run_id": "a800a160-fac6-439a-925d-220c134bd429",
+        "input_id": "86188087-A311-4551-95FB-E5A4D3FC8C26",
+        "input_tokens": 2751,
+        "prefix_complete": true,
+        "chunk_order_count_hash_verified": true,
+        "prefix_bytes": 11090,
+        "prefix_sha256": "8017476d8774cc2ea46c30f43dd2d8e702f897762b521427bf8593e478932ce8",
+        "actual_sdk_tool_names": [
+          "discover_capabilities",
+          "inspect",
+          "switch_phase",
+          "ask_user",
+          "finish",
+          "layer_tree_list",
+          "layer_blend_list"
+        ],
+        "requested_layer_read_callable": true,
+        "history_payload_retained": false
+      },
+      {
+        "name": "qwen-read-pair-03",
+        "run_id": "c3130722-2d21-4dd8-ba80-912e88baa9e4",
+        "input_id": "5584F4E9-8226-4DE9-80DB-90E4D5C9C0A7",
+        "input_tokens": 2754,
+        "prefix_complete": true,
+        "chunk_order_count_hash_verified": true,
+        "prefix_bytes": 11090,
+        "prefix_sha256": "33fe55b4be5611defc39202f9462736b065cce01fe8324d9cfe3f43191191131",
+        "actual_sdk_tool_names": [
+          "discover_capabilities",
+          "inspect",
+          "switch_phase",
+          "ask_user",
+          "finish",
+          "layer_tree_list",
+          "layer_blend_list"
+        ],
+        "requested_layer_read_callable": true,
+        "history_payload_retained": false
+      },
+      {
+        "name": "system-read-pair-01",
+        "run_id": "52ecef74-7bad-48f0-a606-9a9a521aafa7",
+        "input_id": "E13CD62E-ED98-4C16-B616-B7612075F8F7",
+        "input_tokens": 2365,
+        "prefix_complete": true,
+        "chunk_order_count_hash_verified": true,
+        "prefix_bytes": 11090,
+        "prefix_sha256": "0a3f9cd53309f0ae2b6d07b31f85f844e219d1bfd7d9f305bf93f1691d2191fc",
+        "actual_sdk_tool_names": [
+          "discover_capabilities",
+          "inspect",
+          "switch_phase",
+          "ask_user",
+          "finish",
+          "layer_tree_list",
+          "layer_blend_list"
+        ],
+        "requested_layer_read_callable": true,
+        "history_payload_retained": false
+      },
+      {
+        "name": "stop",
+        "run_id": "36a83aee-9b30-4aef-9e58-9e6ddbabd817",
+        "input_id": "D4E07540-D8BE-4E3D-9C70-6EA26ED7CA68",
+        "input_tokens": 2751,
+        "prefix_complete": true,
+        "chunk_order_count_hash_verified": true,
+        "prefix_bytes": 11090,
+        "prefix_sha256": "cf2976902167e7834c5e64c27e207815f789b60a09ccefd3f3f4ba9447a9cc84",
+        "actual_sdk_tool_names": [
+          "discover_capabilities",
+          "inspect",
+          "switch_phase",
+          "ask_user",
+          "finish",
+          "layer_tree_list",
+          "layer_blend_list"
+        ],
+        "requested_layer_read_callable": true,
+        "history_payload_retained": false
+      }
+    ]
+  },
+  "accounting": {
+    "cycle_21_qwen": {
+      "ordinary_attempts": 8,
+      "ordinary_successes": 7,
+      "independent_complete_read_pairs": {
+        "attempts": 3,
+        "successes": 3,
+        "ordinary_turns": 6,
+        "successful_turns": 6
+      },
+      "additional_stop_prerequisite_listing": {
+        "attempts": 1,
+        "successes": 1,
+        "counted_once_in_ordinary_total": true
+      },
+      "renames": {
+        "attempts": 1,
+        "successes": 0
+      },
+      "continued_stop": {
+        "attempts": 1,
+        "settled_successes": 1,
+        "intentionally_cancelled_turn_excluded_from_ordinary_completion_counts": true
+      }
+    },
+    "cycle_21_apple_system_local": {
+      "complete_read_pairs": {
+        "attempts": 1,
+        "successes": 1
+      },
+      "ordinary_turn_attempts": 2,
+      "ordinary_turn_successes": 2,
+      "repeatability_claim": false,
+      "included_in_qwen_cumulative_counts": false
+    },
+    "qwen_cycles_12_through_21": {
+      "fresh_reads": {
+        "attempts": 15,
+        "successes": 13
+      },
+      "all_followups": {
+        "attempts": 12,
+        "successes": 4
+      },
+      "renames": {
+        "attempts": 11,
+        "successes": 0
+      },
+      "followups_after_successful_initial_read": {
+        "attempts": 10,
+        "successes": 3
+      },
+      "note": "Four successful fresh Qwen listings in this cycle include the independent Stop prerequisite; only the three fully attempted read continuations enter ordinary follow-up totals. The intentionally stopped continuation does not."
+    },
+    "apple_system_cycles_19_through_20_renames": {
+      "attempts": 2,
+      "successes": 0,
+      "included_in_qwen_cumulative_counts": false
+    },
+    "earlier_09_through_11_qwen_fresh_reads": {
+      "attempts": 3,
+      "successes": 0,
+      "rescored": false
+    },
+    "separate_debugger_rename": {
+      "attempts": 1,
+      "successes": 0,
+      "included_in_ordinary_counts": false
+    }
+  },
+  "conclusions": {
+    "newly_working_headless_behavior": "Repeated Qwen fresh-read/current-read continuations now perform actual layer.tree.list in each run and report both names, three independent process pairs3/3. One System pair also passes, without a repetition claim.",
+    "bounded_dependency_resolved": "The observed same-document/current-revision layer-read continuation eligibility failure is corrected in these controlled cases; actual request windows now offer the layer read and actual receipts prove it occurred. This is not general routing or milestone acceptance.",
+    "new_acceptance_gate_retired": null,
+    "remaining_failures": [
+      "Qwen direct rename still fails after actual read with malformed model tool syntax; no rename commits.",
+      "The corrected explicit-style fixture retains an existing fresh-routing gap; style read/edit quality is unproven.",
+      "No compound styling, unrelated manual-property edit preservation, current native integration or full corpus qualification is established by these headless runs."
+    ],
+    "stop_scope": "One successful first listing followed by a matching intentionally cancelled continued request with layer_tree_list callable. Stop after request-admission observation; cancelled summary/run, no effects/in-flight/unknown, EOF and physical child exit. No precise GPU/prefill/fast-forward/held-native phase or native GUI Stop claim.",
+    "native_status": "Pending at this headless archive checkpoint; no new native acceptance claimed.",
+    "next_bounded_target": "Verify the current repeated-read improvement in frozen Native21. After native validation, consider a separately measured allowed-mode greedy sampling experiment for mutation syntax; audited but not activated here. No new plan protocol or SDK patch.",
+    "retained_gates": "Normal review/current-main full CI, native integration and actual16GB qualification remain. Full corpus remains at least100tasks, three actual runs and at least95% on each."
+  },
+  "archive_policy": "Explicit allowlist of bounded request/result metadata, fixture facts, hashes, tool names and scalar measurements. No full prefix, full transcript, raw rejected model buffer, weights, private local paths or copied filesystem contents."
+}
