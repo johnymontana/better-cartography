@@ -10,6 +10,36 @@ import Testing
 @Suite(ConversationFixtureLifetime())
 struct HistoryHostAdapterTests {
     @Test(arguments: [false, true])
+    func composedModelAndHistoryAdaptersPreserveBothBoundDomains(headless: Bool) throws {
+        let directory = try TemporaryDirectory(), engine = Engine()
+        let service = ConversationFixtures.service(directory)
+        let (store, _) = try ConversationFixtures.open(service, engine.documentId())
+        let conversation = try store.createConversation(title: "Only this map's history")
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+        let model = try ModelHostAdapter.live(rootDirectory: directory.url.appendingPathComponent("Models"), coordinator: coordinator)
+        let host: any AgentRunHost = headless
+            ? HeadlessDocumentHost(engine: engine, modelAdapter: model, historyService: service)
+            : try NativeHostRouter(engine: engine, modelAdapter: model, historyService: service)
+        let run = try host.beginRun(documentID: engine.documentId(), capabilityScope: .full)
+        func call(_ operation: String, key: String) throws -> Outcome {
+            let arguments = JSONValue.object(["id": .string(operation), "arguments": .object([:])])
+            return Outcome.decode(try run.invoke(operationID: "capability.registry.run", argumentsJSON: arguments.jsonText,
+                expectedRevision: 0, idempotencyKey: key))
+        }
+        guard case .success(_, let catalog, _) = try call("model.catalog.list", key: "composed-model"),
+              case .success(_, let history, _) = try call("agent.history.list", key: "composed-history") else {
+            Issue.record("Composed native/headless host must retain both typed runtime families"); return
+        }
+        #expect(catalog["entries"]?.arrayValue?.first?["state"]?["state"] == .string("missing"))
+        #expect(history["document_id"] == .string(engine.documentId()) && history["total"] == .integer(1))
+        #expect(history["conversations"]?.arrayValue?.first?["id"] == .string(conversation.key))
+        #expect(engine.jobList().isEmpty && engine.revision() == 0 && !engine.canUndo())
+        run.stopCommitAdmission()
+        #expect(try call("model.catalog.list", key: "stopped-model").tag != "success")
+        #expect(try call("agent.history.list", key: "stopped-history").tag != "success")
+    }
+
+    @Test(arguments: [false, true])
     func unreadableDirectoryIsATypedRefusalInsteadOfAnEmptyNativeOrHeadlessList(headless: Bool) throws {
         let directory = try TemporaryDirectory(), engine = Engine()
         let service = ConversationFixtures.service(directory)

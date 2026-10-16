@@ -176,7 +176,6 @@ impl Session {
                     | "model.profile.get"
                     | "model.profile.set"
                     | "model.weights.verify"
-
                     | "agent.history.list"
                     | "agent.history.export"
                     | "agent.history.remove"
