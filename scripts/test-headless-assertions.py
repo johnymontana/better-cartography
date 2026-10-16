@@ -106,14 +106,16 @@ class ProcessCases(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o700)
         for path in (output / "result.json", output / "assertions.json", output / "verified-tools.jsonl"):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-        self.assertTrue(all(record["schema_version"] == 2 for record in records))
+        self.assertTrue(all(record["schema_version"] in (2, 3) for record in records))
         type(self).incomplete = False
         return result.returncode, receipt, checks, records, output
 
 
 class AssertionProcessTests(ProcessCases):
     def test_actual_requested_inspection_passes_with_frozen_engine_values(self):
-        code, result, checks, records, _ = self.run_case(read_layers())
+        required = assertion()
+        required["require_delivery"] = True
+        code, result, checks, records, _ = self.run_case(read_layers(), [required])
         self.assertEqual(code, 0)
         self.assertTrue(result["passed"] and checks[0]["passed"])
         self.assertEqual(result["qualification"], "mock-only")
@@ -122,6 +124,39 @@ class AssertionProcessTests(ProcessCases):
         self.assertEqual(actual[0]["arguments"], {"limit": 1})
         self.assertEqual(actual[0]["turn_index"], 0)
         self.assertEqual(checks[0]["operation_key"], actual[0]["operation_key"])
+        self.assertEqual(actual[0]["result_delivery"]["status"], "complete")
+        self.assertIs(actual[0]["result_delivery"]["observed_by_model"], True)
+        self.assertEqual(json.loads(actual[0]["result_delivery"]["presented_json"]), actual[0]["outcome"]["result"])
+
+    def test_actual_oversized_query_keeps_raw_success_but_refuses_delivery(self):
+        # Build a private standalone database through the real CLI; no Python
+        # DuckDB binding or fabricated engine completion supplies the outcome.
+        fixture = Path(tempfile.mkdtemp(prefix="database-", dir=self.directory))
+        package = fixture / "owned.bcarto"
+        source = fixture / "point.geojson"
+        source.write_text(json.dumps({"type":"FeatureCollection", "features":[{
+            "type":"Feature", "geometry":{"type":"Point", "coordinates":[0,0]}, "properties":{"value":42}}]}))
+        for arguments in (["new", str(package)], ["add", str(package), str(source)]):
+            subprocess.run([str(OPTIONS.carto), *arguments], check=True, capture_output=True, timeout=30)
+        database = fixture / "external.duckdb"
+        shutil.copyfile(package / "data.duckdb", database)
+        sql = "SELECT i, repeat('x', 100) AS payload FROM range(100) q(i) ORDER BY i"
+        arguments = {"database":str(database), "query":sql}
+        expected = {"assert":"verified_tool", "operation_id":"data.database.query", "turn_index":0,
+                    "arguments_subset":arguments, "pointer":"/returned_rows", "expect":{"equals":{"value":100}}}
+        required = dict(expected, require_delivery=True)
+        script = [phase(reason="data_database_query"), tool("data_database_query", arguments), finish("All rows delivered.")]
+        turns = [{"turn":"prompt", "text":"Run data_database_query on the supplied database and return every requested row."}]
+        code, result, checks, records, _ = self.run_case(script, [expected, required], turns=turns, outcome="refused")
+        self.assertEqual(code, 1)
+        self.assertFalse(result["passed"])
+        self.assertTrue(checks[0]["passed"], "actual performed-read evidence remains factual")
+        self.assertEqual(checks[1]["code"], "tool_delivery_incomplete")
+        actual = next(record for record in records if record["operation_id"] == "data.database.query")
+        self.assertEqual(actual["outcome"]["result"]["returned_rows"], 100)
+        self.assertIs(actual["outcome"]["result"]["truncated"], False)
+        self.assertEqual(actual["result_delivery"]["status"], "refused")
+        self.assertIs(actual["result_delivery"]["observed_by_model"], True)
 
     def test_correct_fixture_and_model_claim_without_requested_tool_fail(self):
         code, result, checks, records, _ = self.run_case(answer_only())

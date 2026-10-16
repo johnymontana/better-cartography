@@ -188,6 +188,11 @@ pub enum Assertion {
         arguments_subset: Value,
         /// RFC 6901 pointer into the actual successful result, not the outcome.
         pointer: String,
+        /// Also require the complete bounded value to have been observed in the
+        /// actual model transcript. Raw performed-read evidence stays available
+        /// when false; neither setting establishes answer correctness.
+        #[serde(default)]
+        require_delivery: bool,
         expect: Expectation,
     },
     /// Engine state: run the inspection `operation_id` with `arguments` on

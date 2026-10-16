@@ -84,7 +84,10 @@ struct OutcomeDecodingTests {
         let representation = OutcomeRepresentation(operationID: "layer.tree.list", toolName: "layer_tree_list",
                                                    outcome: .success(revision: 1, result: big, summary: ""))
         let text = representation.text
-        #expect(text.contains("… truncated, \(big.jsonText.utf8.count) bytes"))
+        #expect(text.contains("result_delivery: refused"))
+        #expect(text.contains("presentation_limit"))
+        #expect(representation.delivery.nativeBytes == big.jsonText.utf8.count)
+        #expect(representation.outcome == .success(revision: 1, result: big, summary: ""))
         #expect(text.utf8.count < OutcomeRepresentation.resultLimit + 512)
         // Exactly one closing tag: the fence's own.
         #expect(text.components(separatedBy: "</untrusted>").count == 2)

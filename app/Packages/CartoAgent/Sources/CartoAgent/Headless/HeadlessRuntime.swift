@@ -255,7 +255,11 @@ public actor HeadlessRuntime {
                 for completion in summary.toolCompletions {
                     guard completion.key.runID == event.runID,
                           let index = toolTurns[completion.key.description] else { throw HeadlessRuntimeError.artifactWriteFailed }
-                    try toolArchive?.append(completion, turnIndex: index)
+                    let delivery = summary.resultDeliveries[completion.key].flatMap {
+                        $0 == ResultDelivery(outcome: completion.outcome) ? $0 : nil
+                    }
+                    try toolArchive?.append(completion, turnIndex: index, delivery: delivery,
+                        observedByModel: summary.presentationObservedKeys.contains(completion.key))
                 }
                 for job in summary.jobs {
                     // An actual JobStarted ID binds the registry result. Inline

@@ -23,7 +23,8 @@ final class HeadlessToolArchive {
     }
     deinit { try? file?.close() }
 
-    func append(_ completion: AgentToolCompletion, turnIndex: Int, job: JobRecord? = nil) throws {
+    func append(_ completion: AgentToolCompletion, turnIndex: Int, job: JobRecord? = nil,
+                delivery: ResultDelivery? = nil, observedByModel: Bool = false) throws {
         guard UInt32(exactly: turnIndex) != nil else { throw HeadlessRuntimeError.artifactWriteFailed }
         let outcome = try JSONValue.parse(completion.outcome.jsonText)
         var fields: [String: JSONValue] = [
@@ -33,6 +34,18 @@ final class HeadlessToolArchive {
             "expected_revision": completion.expectedRevision.map { .integer(Int64(clamping: $0)) } ?? .null,
             "outcome": outcome,
         ]
+        if let delivery {
+            // A pending approval and its later resolution share a key. Attach
+            // presentation only to the matching native outcome, never the
+            // earlier pending receipt or a registry-only job supplement.
+            guard job == nil, delivery == ResultDelivery(outcome: completion.outcome) else {
+                throw HeadlessRuntimeError.artifactWriteFailed
+            }
+            fields["schema_version"] = .integer(3)
+            var receipt = delivery.jsonValue.objectValue ?? [:]
+            receipt["observed_by_model"] = .bool(observedByModel)
+            fields["result_delivery"] = .object(receipt)
+        }
         if let job {
             let actualID: String
             switch completion.outcome {

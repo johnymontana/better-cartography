@@ -32,6 +32,73 @@ pub struct VerifiedToolRecord {
     pub turn_index: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job: Option<VerifiedToolJob>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_delivery: Option<VerifiedResultDelivery>,
+}
+
+/// A separate receipt of the exact bounded model presentation. Its presence
+/// never changes the original native outcome or proves answer correctness.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerifiedResultDelivery {
+    pub status: DeliveryStatus,
+    pub native_result_bytes: usize,
+    pub limit_bytes: usize,
+    pub presented_bytes: usize,
+    pub presented_sha256: Option<String>,
+    pub presented_json: Option<String>,
+    pub observed_by_model: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryStatus {
+    Complete,
+    Refused,
+    NotApplicable,
+}
+
+impl VerifiedResultDelivery {
+    fn validate(&self, outcome: &Outcome) -> Result<(), String> {
+        if self.limit_bytes != 8192 {
+            return Err("verified delivery changes the presentation limit".into());
+        }
+        let Some(text) = &self.presented_json else {
+            if self.status == DeliveryStatus::NotApplicable
+                && self.presented_bytes == 0
+                && self.presented_sha256.is_none()
+                && self.native_result_bytes == 0
+                && !matches!(outcome, Outcome::Success { result, .. } if !result.is_null())
+            {
+                return Ok(());
+            }
+            return Err("verified delivery has no presented value".into());
+        };
+        if text.len() != self.presented_bytes
+            || text.len() > self.limit_bytes
+            || self.presented_sha256.as_deref()
+                != Some(format!("{:x}", Sha256::digest(text.as_bytes())).as_str())
+        {
+            return Err("verified delivery bytes or digest disagree".into());
+        }
+        let value: serde_json::Value =
+            serde_json::from_str(text).map_err(|_| "verified delivery is not whole JSON")?;
+        let Outcome::Success { result, .. } = outcome else {
+            return Err("verified delivery is attached to no successful native value".into());
+        };
+        match self.status {
+            DeliveryStatus::Complete if !result.is_null() && value == *result => Ok(()),
+            DeliveryStatus::Refused
+                if self.native_result_bytes > 0
+                    && value.get("delivery").and_then(|v| v.as_str()) == Some("refused")
+                    && value.get("reason").and_then(|v| v.as_str())
+                        == Some("presentation_limit") =>
+            {
+                Ok(())
+            }
+            _ => Err("verified delivery differs from the native value or refusal".into()),
+        }
+    }
 }
 
 /// A registry snapshot attached to its actual `job_started` call. The native
@@ -76,11 +143,22 @@ impl VerifiedTools {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn latest_result(
         &self,
         operation: &str,
         subset: &serde_json::Value,
         turn: Option<u32>,
+    ) -> Result<(&serde_json::Value, &str), &'static str> {
+        self.latest_result_with_delivery(operation, subset, turn, false)
+    }
+
+    pub(crate) fn latest_result_with_delivery(
+        &self,
+        operation: &str,
+        subset: &serde_json::Value,
+        turn: Option<u32>,
+        require_delivery: bool,
     ) -> Result<(&serde_json::Value, &str), &'static str> {
         if !subset.is_null() && !subset.is_object() {
             return Err("tool_arguments");
@@ -152,6 +230,13 @@ impl VerifiedTools {
             if resolution.state != JobState::Completed {
                 return Err("tool_unsuccessful");
             }
+        }
+        if require_delivery
+            && !latest.result_delivery.as_ref().is_some_and(|delivery| {
+                delivery.status == DeliveryStatus::Complete && delivery.observed_by_model
+            })
+        {
+            return Err("tool_delivery_incomplete");
         }
         match &latest.outcome {
             Outcome::Success { result, .. } => Ok((result, &selected.operation_key)),
@@ -232,6 +317,15 @@ pub fn read_verified_tools(
         {
             return Err("version 1 verified-tool records cannot carry version 2 fields".into());
         }
+        if (record.schema_version < 3 && shape.get("result_delivery").is_some())
+            || (record.schema_version == 3 && record.result_delivery.is_none())
+            || (record.result_delivery.is_some() && record.job.is_some())
+        {
+            return Err("verified delivery has invalid schema provenance".into());
+        }
+        if let Some(delivery) = &record.result_delivery {
+            delivery.validate(&record.outcome)?;
+        }
         let outcome = shape
             .get("outcome")
             .and_then(serde_json::Value::as_object)
@@ -254,9 +348,9 @@ pub fn read_verified_tools(
             return Err("verified outcome contains fields outside its schema".into());
         }
         let parts: Vec<_> = record.operation_key.split(':').collect();
-        if !matches!(record.schema_version, 1 | 2)
+        if !matches!(record.schema_version, 1..=3)
             || (record.schema_version == 1 && (record.turn_index.is_some() || record.job.is_some()))
-            || (record.schema_version == 2 && record.turn_index.is_none())
+            || (record.schema_version >= 2 && record.turn_index.is_none())
             || parts.len() != 3
             || parts[0] != "op"
             || uuid::Uuid::parse_str(parts[1]).is_err()
@@ -280,7 +374,7 @@ pub fn read_verified_tools(
                 || original.arguments != record.arguments
                 || original.expected_revision != record.expected_revision
                 || original.turn_index != record.turn_index
-                || original.schema_version != record.schema_version)
+                || (original.schema_version == 1) != (record.schema_version == 1))
         {
             return Err("verified-tool key changes its original call provenance".into());
         }
@@ -489,6 +583,75 @@ mod tests {
     }
 
     #[test]
+    fn performed_read_and_complete_model_receipt_are_separate_assertions() {
+        let raw = record(&key(1), success(42));
+        let tools = read(std::slice::from_ref(&raw)).unwrap();
+        assert!(
+            tools
+                .latest_result("data.database.query", &json!({}), None)
+                .is_ok()
+        );
+        assert_eq!(
+            tools.latest_result_with_delivery("data.database.query", &json!({}), None, true),
+            Err("tool_delivery_incomplete")
+        );
+        let presented = json!({"rows":[[42]]}).to_string();
+        let mut delivered = raw.clone();
+        delivered["schema_version"] = json!(3);
+        delivered["result_delivery"] = json!({
+            "status":"complete", "native_result_bytes":presented.len(), "limit_bytes":8192,
+            "presented_bytes":presented.len(), "presented_json":presented,
+            "presented_sha256":format!("{:x}",Sha256::digest(presented.as_bytes())),
+            "observed_by_model":true
+        });
+        assert!(
+            read(&[raw.clone(), delivered.clone()])
+                .unwrap()
+                .latest_result_with_delivery("data.database.query", &json!({}), None, true)
+                .is_ok()
+        );
+        let mut unseen = delivered.clone();
+        unseen["result_delivery"]["observed_by_model"] = json!(false);
+        let tools = read(&[unseen]).unwrap();
+        assert!(
+            tools
+                .latest_result("data.database.query", &json!({}), None)
+                .is_ok()
+        );
+        assert_eq!(
+            tools.latest_result_with_delivery("data.database.query", &json!({}), None, true),
+            Err("tool_delivery_incomplete")
+        );
+        // Rehashing an edited or clipped presentation cannot turn it into the
+        // exact native value, even with a valid outer artifact receipt.
+        for text in ["{\"rows\":[[7]]}", "{\"rows\":[[42]", &"x".repeat(8193)] {
+            let mut changed = delivered.clone();
+            changed["result_delivery"]["presented_json"] = json!(text);
+            changed["result_delivery"]["presented_bytes"] = json!(text.len());
+            changed["result_delivery"]["presented_sha256"] =
+                json!(format!("{:x}", Sha256::digest(text.as_bytes())));
+            assert!(read(&[changed]).is_err());
+        }
+        let refusal = json!({"delivery":"refused","reason":"presentation_limit"}).to_string();
+        let mut refused = delivered;
+        refused["result_delivery"]["status"] = json!("refused");
+        refused["result_delivery"]["presented_json"] = json!(refusal);
+        refused["result_delivery"]["presented_bytes"] = json!(refusal.len());
+        refused["result_delivery"]["presented_sha256"] =
+            json!(format!("{:x}", Sha256::digest(refusal.as_bytes())));
+        let tools = read(&[refused]).unwrap();
+        assert!(
+            tools
+                .latest_result("data.database.query", &json!({}), None)
+                .is_ok()
+        );
+        assert_eq!(
+            tools.latest_result_with_delivery("data.database.query", &json!({}), None, true),
+            Err("tool_delivery_incomplete")
+        );
+    }
+
+    #[test]
     fn versions_and_prompt_provenance_are_explicit() {
         let actual = record(&key(1), success(42));
         let mut legacy = actual.clone();
@@ -505,7 +668,7 @@ mod tests {
             Err("tool_missing")
         );
         let mut invalid = actual.clone();
-        invalid["schema_version"] = json!(3);
+        invalid["schema_version"] = json!(4);
         assert!(read(&[invalid]).is_err());
         let mut invalid = actual.clone();
         invalid.as_object_mut().unwrap().remove("turn_index");

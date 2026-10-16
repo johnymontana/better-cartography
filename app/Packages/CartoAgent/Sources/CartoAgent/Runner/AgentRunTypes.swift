@@ -60,6 +60,12 @@ public struct AgentRunSummary: Sendable {
     public let stage: AgentRunStage
     /// Only answers actually received from the engine. A model claim never adds one.
     public let toolCompletions: [AgentToolCompletion]
+    /// Exact representations observed in SDK tool output or continuation prompts.
+    /// These are separate from native completions and from answer correctness.
+    public let presentationObservedKeys: Set<OperationKey>
+    /// Only representations actually prepared by the shared structured bridge;
+    /// a raw completion alone never creates a delivery witness.
+    public let resultDeliveries: [OperationKey: ResultDelivery]
     /// Distinct SDK tool-call attempts admitted against the run's tool budget.
     /// Approval/native replays can yield multiple completions for one attempt.
     public let toolCalls: Int
@@ -77,10 +83,13 @@ public struct AgentRunSummary: Sendable {
 
     public init(goal: String, stage: AgentRunStage, toolCompletions: [AgentToolCompletion],
                 message: String, finalRevision: UInt64, hasInFlightEffect: Bool = false, jobs: [JobRecord] = [],
-                toolCalls: Int = 0, completion: CompletionKind? = nil, finishSummary: String? = nil) {
+                toolCalls: Int = 0, completion: CompletionKind? = nil, finishSummary: String? = nil,
+                presentationObservedKeys: Set<OperationKey> = [], resultDeliveries: [OperationKey: ResultDelivery] = [:]) {
         self.goal = goal
         self.stage = stage
         self.toolCompletions = toolCompletions
+        self.presentationObservedKeys = presentationObservedKeys
+        self.resultDeliveries = resultDeliveries
         self.toolCalls = toolCalls
         self.completion = completion
         self.finishSummary = finishSummary

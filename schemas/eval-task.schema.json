@@ -121,6 +121,11 @@
               "description": "RFC 6901 pointer into the actual successful result, not the outcome.",
               "type": "string"
             },
+            "require_delivery": {
+              "description": "Also require the complete bounded value to have been observed in the\nactual model transcript. Raw performed-read evidence stays available\nwhen false; neither setting establishes answer correctness.",
+              "type": "boolean",
+              "default": false
+            },
             "expect": {
               "$ref": "#/$defs/Expectation"
             },

@@ -59,9 +59,9 @@ fn evaluate_all(
         .map(|(index, assertion)| {
             let mut operation_key = None;
             let answer = match assertion {
-                Assertion::VerifiedTool { operation_id, turn_index, arguments_subset, pointer, expect } => {
+                Assertion::VerifiedTool { operation_id, turn_index, arguments_subset, require_delivery, pointer, expect } => {
                     tools.ok_or_else(|| failure("tool_evidence_missing", "no authenticated tool evidence was supplied"))
-                        .and_then(|tools| tools.latest_result(operation_id, arguments_subset, *turn_index)
+                        .and_then(|tools| tools.latest_result_with_delivery(operation_id, arguments_subset, *turn_index, *require_delivery)
                             .map_err(|code| failure(code, "the latest matching actual tool call has no consistent successful result")))
                         .and_then(|(result, key)| {
                             operation_key = Some(key.to_owned());
@@ -364,6 +364,7 @@ mod tests {
             operation_id: "data.database.query".into(),
             turn_index: Some(0),
             arguments_subset: json!({"sql":"SELECT 42"}),
+            require_delivery: false,
             pointer: pointer.into(),
             expect,
         };

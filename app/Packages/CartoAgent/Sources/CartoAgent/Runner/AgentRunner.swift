@@ -440,7 +440,7 @@ public actor AgentRunner {
         context = current
         switch outcome {
         case .success, .unchanged:
-            launch(prompt: Self.nativeResultPrompt(pending, outcome: outcome))
+            launch(prompt: monitor.prepareContinuation(pending, outcome: outcome))
         default: await classifyAfterTurn()
         }
     }
@@ -490,15 +490,9 @@ public actor AgentRunner {
         }
         switch outcome {
         case .success, .unchanged:
-            launch(prompt: Self.nativeResultPrompt(pending, outcome: outcome))
+            launch(prompt: monitor.prepareContinuation(pending, outcome: outcome))
         default: await classifyAfterTurn()
         }
-    }
-
-    private static func nativeResultPrompt(_ pending: AgentToolCompletion, outcome: Outcome) -> String {
-        let result = OutcomeRepresentation(operationID: pending.operationID,
-            toolName: CapabilityManifest.toolName(for: pending.operationID), outcome: outcome, operationKey: pending.key.description)
-        return "Verified native host result; preserve its operation key and continue without replaying the effect.\n" + result.text
     }
 
     /// Only a client delivering the user's decision calls this. Exact staged arguments,
@@ -543,7 +537,7 @@ public actor AgentRunner {
         }
         current.bridge.turn.observe(outcome)
         if case .success = outcome {
-            launch(prompt: "The approved call \(pending.key.description) completed. Continue from its verified outcome; do not execute it again.")
+            launch(prompt: monitor.prepareContinuation(pending, outcome: outcome))
         } else if case .unchanged = outcome {
             launch(prompt: "The approved call was unchanged. Continue without repeating it.")
         } else {
@@ -754,6 +748,7 @@ public actor AgentRunner {
                     visibleResponse = text
                     send(.modelText(text), runID: runID)
                 case .completed(let result):
+                    monitor.observeContinuationPrompts(in: result.transcript)
                     context?.transcript = result.transcript
                     if !monitor.snapshot.stopped, !result.text.isEmpty, result.text != visibleResponse {
                         visibleResponse = result.text
@@ -770,6 +765,9 @@ public actor AgentRunner {
                 }
             }
             _ = try? await generation.result()
+            if let transcript = generation.partialTranscript {
+                monitor.observeContinuationPrompts(in: transcript)
+            }
             // A finish/ask_user boundary can end the SDK stream with .failed even
             // after visible prose. Keep accepted prose once for reopen, including
             // partial/recovery text before Stop; never adopt later provider output.
@@ -849,7 +847,12 @@ public actor AgentRunner {
             return
         }
         let failedJob = snapshot.jobs.contains { $0.state.isTerminal && $0.state != .completed }
-        if bad || !snapshot.unresolvedValidation.isEmpty || !snapshot.unresolvedFailures.isEmpty || snapshot.reason != nil || failedJob {
+        let refusedDelivery = snapshot.resultDeliveries.values.contains { $0.status == .refused }
+        if refusedDelivery {
+            await finish(stage: .failed, message: "Native execution succeeded, but its result exceeded the model presentation limit and was withheld. For reads, request fewer rows, columns or objects; do not repeat a completed action. Raw execution receipts are retained; complete delivery and answer correctness are not established.")
+        } else if snapshot.hasUnobservedResult {
+            await finish(stage: .failed, message: "The native result was prepared, but its complete representation was not observed in the model tool output. Execution receipts are retained; complete delivery and answer correctness are not established.")
+        } else if bad || !snapshot.unresolvedValidation.isEmpty || !snapshot.unresolvedFailures.isEmpty || snapshot.reason != nil || failedJob {
             await finish(stage: .failed, message: snapshot.reason ?? "The request ended with unsuccessful tool or job results. Verified partial outcomes are retained.")
         } else if completion?.outcome == .blocked || completion?.outcome == .refused {
             await finish(stage: .failed, message: completionSummary.isEmpty
@@ -906,7 +909,9 @@ public actor AgentRunner {
         let summary = AgentRunSummary(goal: current.goal, stage: terminalStage, toolCompletions: finalSnapshot.completions,
                                       message: terminalMessage, finalRevision: revision, hasInFlightEffect: !finalSnapshot.inFlight.isEmpty,
                                       jobs: finalSnapshot.jobs, toolCalls: finalSnapshot.calls,
-                                      completion: completion?.outcome, finishSummary: finishSummary)
+                                      completion: completion?.outcome, finishSummary: finishSummary,
+                                      presentationObservedKeys: finalSnapshot.presentationObservedKeys,
+                                      resultDeliveries: finalSnapshot.resultDeliveries)
         jobRelay.retireIfQuiescent(current.monitor)
         self.lifecycleStage = terminalStage
         lastSummary = summary
