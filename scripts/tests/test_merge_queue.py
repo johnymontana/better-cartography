@@ -1,0 +1,142 @@
+"""Exercise the real merge queue with controlled GitHub responses, never a merge."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "merge-queue.sh"
+HEAD = "a" * 40
+
+
+def run_record(number, conclusion="success", status="completed", head=HEAD):
+    return {"databaseId": number, "headSha": head, "status": status,
+            "conclusion": conclusion, "url": f"https://example.invalid/runs/{number}"}
+
+
+def jobs(app="success"):
+    return [{"name": name, "status": "completed", "conclusion": conclusion,
+             "url": f"https://example.invalid/jobs/{index}"}
+            for index, (name, conclusion) in enumerate([
+                ("Guard (Linux)", "success"), ("Engine (Rust)", "success"), ("App (Xcode)", app)])]
+
+
+class MergeQueueTests(unittest.TestCase):
+    def queue(self, runs, selected=None, app_needed=False):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / ".git").mkdir()
+            scripts = root / "scripts"
+            scripts.mkdir()
+            shutil.copy2(SCRIPT, scripts / SCRIPT.name)
+            (scripts / "local_ci_plan.py").write_text(
+                "import sys\nprint('yes' if sys.argv[1] == 'ci-needed' else "
+                + repr("yes" if app_needed else "no") + ")\n")
+            binary = root / "bin"
+            binary.mkdir()
+            git = binary / "git"
+            git.write_text("#!/usr/bin/env python3\nimport os\nprint(os.environ['QUEUE_TEST_ROOT'] + '/.git')\n")
+            git.chmod(0o755)
+            fixture = {"runs": runs, "selected": selected}
+            (root / "fixture.json").write_text(json.dumps(fixture))
+            gh = binary / "gh"
+            gh.write_text('''#!/usr/bin/env python3
+import json, os, pathlib, sys
+root = pathlib.Path(os.environ["QUEUE_TEST_ROOT"])
+args = sys.argv[1:]
+with (root / "calls.jsonl").open("a") as stream:
+    stream.write(json.dumps(args) + "\\n")
+fixture = json.loads((root / "fixture.json").read_text())
+if args[:2] == ["pr", "list"]:
+    print(756)
+elif args[:2] == ["pr", "view"]:
+    print(json.dumps({"number":756,"isDraft":False,"mergeable":"MERGEABLE",
+        "headRefOid":"a"*40,"labels":[{"name":"approved"}],"files":[{"path":"engine/src/lib.rs"}]}))
+elif args[:2] == ["run", "list"]:
+    if "--branch" in args:
+        print("")
+    else:
+        assert args[args.index("--commit")+1] == "a"*40
+        assert args[args.index("--workflow")+1] == "ci.yml"
+        assert args[args.index("--event")+1] == "pull_request"
+        print(json.dumps(fixture["runs"]))
+elif args[:2] == ["run", "view"]:
+    assert int(args[2]) == fixture["selected"]["databaseId"]
+    print(json.dumps(fixture["selected"]))
+elif args[:2] in (["pr", "merge"], ["pr", "edit"], ["pr", "comment"]):
+    pass
+else:
+    raise AssertionError(args)
+''')
+            gh.chmod(0o755)
+            result = subprocess.run(["bash", str(scripts / SCRIPT.name)], text=True,
+                capture_output=True, env={**os.environ, "QUEUE_TEST_ROOT": str(root),
+                "PATH": str(binary) + os.pathsep + os.environ["PATH"]})
+            calls = [json.loads(line) for line in (root / "calls.jsonl").read_text().splitlines()]
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return calls
+
+    def assert_not_merged(self, calls):
+        self.assertFalse(any(call[:2] == ["pr", "merge"] for call in calls), calls)
+
+    def test_later_all_skipped_run_cannot_hide_coherent_green_run(self):
+        good = {**run_record(1), "jobs": jobs()}
+        calls = self.queue([run_record(2, "skipped"), run_record(1)], good)
+        merge = next(call for call in calls if call[:2] == ["pr", "merge"])
+        self.assertEqual(merge[merge.index("--match-head-commit") + 1], HEAD)
+
+    def test_newer_real_pending_run_never_falls_back_to_old_success(self):
+        pending = {**run_record(2, "", "in_progress"), "jobs": []}
+        self.assert_not_merged(self.queue([run_record(2, "", "in_progress"), run_record(1)], pending))
+
+    def test_newer_real_failure_blocks_old_success_and_marks_failed(self):
+        failure = {**run_record(2, "failure"), "jobs": jobs("failure")}
+        calls = self.queue([run_record(2, "failure"), run_record(1)], failure)
+        self.assert_not_merged(calls)
+        self.assertTrue(any(call[:2] == ["pr", "edit"] and "ci-failed" in call for call in calls))
+
+    def test_successful_run_still_requires_all_expected_jobs(self):
+        for missing in ["Guard (Linux)", "Engine (Rust)", "App (Xcode)"]:
+            with self.subTest(missing=missing):
+                selected = {**run_record(1), "jobs": [job for job in jobs() if job["name"] != missing]}
+                self.assert_not_merged(self.queue([run_record(1)], selected))
+
+    def test_only_skipped_or_other_head_results_do_not_authorize_merge(self):
+        self.assert_not_merged(self.queue([run_record(2, "skipped"), run_record(1, head="b" * 40)]))
+
+    def test_rerun_or_head_change_between_list_and_view_prevents_merge(self):
+        for selected in [{**run_record(1, "", "in_progress"), "jobs": []},
+                         {**run_record(1, head="b" * 40), "jobs": jobs()}]:
+            with self.subTest(selected=selected):
+                self.assert_not_merged(self.queue([run_record(1)], selected))
+
+    def test_app_failure_blocks_even_an_inconsistent_successful_summary(self):
+        self.assert_not_merged(self.queue([run_record(1)], {**run_record(1), "jobs": jobs("failure")}))
+
+    def test_app_pending_or_invalid_result_never_authorizes_merge(self):
+        for status, conclusion in [("queued", ""), ("in_progress", "success"),
+                                   ("completed", ""), ("completed", None),
+                                   ("completed", "neutral"), ("completed", "cancelled")]:
+            with self.subTest(status=status, conclusion=conclusion):
+                selected_jobs = jobs()
+                selected_jobs[-1].update(status=status, conclusion=conclusion)
+                self.assert_not_merged(self.queue([run_record(1)],
+                    {**run_record(1), "jobs": selected_jobs}))
+
+    def test_path_filtered_app_skip_retains_required_guard_and_engine(self):
+        calls = self.queue([run_record(1)], {**run_record(1), "jobs": jobs("skipped")})
+        self.assertTrue(any(call[:2] == ["pr", "merge"] for call in calls))
+
+    def test_app_affecting_paths_require_app_success(self):
+        for conclusion in ["skipped", "success"]:
+            with self.subTest(conclusion=conclusion):
+                calls = self.queue([run_record(1)], {**run_record(1), "jobs": jobs(conclusion)}, app_needed=True)
+                merged = any(call[:2] == ["pr", "merge"] for call in calls)
+                self.assertEqual(merged, conclusion == "success")
+
+
+if __name__ == "__main__":
+    unittest.main()

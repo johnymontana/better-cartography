@@ -7,7 +7,7 @@ const PNG: Capability = Capability {
     version: 1,
     domain: Domain::Render,
     kind: Kind::Inspect,
-    summary: "Render the current view, or an extent, to PNG without changing the document; optionally through the GPU path.",
+    summary: "Render the current view, or an extent, to PNG with prepared Final terrain without changing the document; optionally through the GPU path. Legacy Session.render_png, Engine.render_png and carto render refuse visible terrain; carto export and this capability prepare it.",
     arguments: &[
         arg(
             "width",

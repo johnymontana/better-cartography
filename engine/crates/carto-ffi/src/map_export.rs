@@ -543,6 +543,9 @@ mod tests {
         engine
             .open_package(package.to_string_lossy().into_owned())
             .unwrap();
+        let refused = engine.render_png(65, 67).unwrap_err().to_string();
+        assert!(refused.contains("prepared Final scene"), "{refused}");
+        assert!(refused.contains("Engine.render_map_png"), "{refused}");
         let control = MapExportControl::new().unwrap();
         let job = engine
             .prepare_map_raster_export(

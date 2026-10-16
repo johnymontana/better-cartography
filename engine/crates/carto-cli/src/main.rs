@@ -133,7 +133,8 @@ enum Command {
     /// (`carto crs <package> [crs]`); or search the CRS catalog, suggest
     /// projections for a package's data, or preview one.
     Crs(CrsArgs),
-    /// Render a package's current view to PNG.
+    /// Render a package's current view to PNG. Visible terrain requires
+    /// `carto export`, which prepares the complete Final relief scene.
     Render {
         package: PathBuf,
         #[arg(long, short)]
@@ -144,7 +145,7 @@ enum Command {
         height: u32,
         /// Draw with the GPU (Skia's Metal backend, the app canvas's path)
         /// into an offscreen texture and read it back, instead of the CPU
-        /// raster. Needs a Metal device.
+        /// raster. Needs a Metal device. Visible terrain requires `carto export`.
         #[arg(long)]
         gpu: bool,
         /// Render this extent instead of the package's view, in map CRS

@@ -233,6 +233,12 @@ pub enum SessionError {
     Json(#[from] serde_json::Error),
     #[error("the project has no database yet")]
     NoDatabase,
+    /// Legacy raster jobs have no prepared Final terrain source. Never return
+    /// a successful partial map; shared map previews/exports prepare that IR.
+    #[error(
+        "visible terrain requires a prepared Final scene; use carto export, render.png.render or Engine.render_map_png"
+    )]
+    PreparedTerrainRequired,
     #[error("layer not found: {0}")]
     LayerNotFound(String),
     #[error("{0}")]
@@ -3030,7 +3036,8 @@ impl Session {
     ///
     /// This is a 72-dpi PNG export on white
     /// ([`prepare_raster_export`](Self::prepare_raster_export)) kept in
-    /// memory: the bytes `export_raster` writes for the same size.
+    /// memory: the bytes `export_raster` writes for the same size. Visible
+    /// terrain is refused; use the shared map preview/export path to prepare it.
     pub fn render_png(&self, width: u32, height: u32) -> Result<Vec<u8>, SessionError> {
         self.prepare_render_png(width, height)?.png_bytes()
     }
@@ -3070,6 +3077,8 @@ impl Session {
         &self,
         options: &RasterExportOptions,
     ) -> Result<RasterExportJob, SessionError> {
+        let geometry = raster_export_geometry(&self.project, options)?;
+        require_legacy_terrain_free(&self.project, &geometry.viewport)?;
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
         let mut job = raster_job(db, &self.project, options, self.export_scene_options())?;
         job.agent = self.agent_export_binding();
@@ -3152,6 +3161,7 @@ fn raster_job_with_admission(
         extent,
         viewport: vp,
     } = raster_export_geometry(project, options)?;
+    require_legacy_terrain_free(project, &vp)?;
     let mut options = *options;
     // A JPEG has no tags to hold its georeferencing.
     options.world_file |= matches!(options.format, RasterFormat::Jpeg { .. });
@@ -3185,6 +3195,29 @@ fn raster_job_with_admission(
         prj,
         tile: DEFAULT_TILE,
     })
+}
+
+/// Legacy jobs cannot supply a prepared terrain fragment. Match the scene's
+/// visibility and scale rules, including the complete group ancestry, before
+/// opening sources or allocating output. The shared map output path supplies
+/// actual Final fragments and does not use these legacy jobs.
+fn require_legacy_terrain_free(project: &Project, viewport: &Viewport) -> Result<(), SessionError> {
+    fn visible(layers: &[Layer], scale: f64) -> bool {
+        layers.iter().any(|layer| {
+            if !layer.visible || !layer.shows_at_scale(scale) {
+                return false;
+            }
+            match &layer.kind {
+                LayerKind::Terrain { .. } => true,
+                LayerKind::Group { children } => visible(children, scale),
+                _ => false,
+            }
+        })
+    }
+    if visible(&project.layers, map_scale_denominator(project, viewport)) {
+        return Err(SessionError::PreparedTerrainRequired);
+    }
+    Ok(())
 }
 
 impl Session {
@@ -4659,13 +4692,18 @@ impl Session {
     /// current view as the canvas does (a settled frame at one pixel per
     /// point, waiting for its scene) into an offscreen texture of the system
     /// GPU and reads it back. For exercising the GPU path headlessly (`carto
-    /// render --gpu`); fails on machines without a Metal device.
+    /// render --gpu`); fails on machines without a Metal device. Visible terrain
+    /// requires the shared prepared map preview/export path instead.
     #[cfg(feature = "offscreen")]
     pub fn render_png_gpu(&mut self, width: u32, height: u32) -> Result<Vec<u8>, SessionError> {
         use carto_render::metal::offscreen::Offscreen;
         if width == 0 || height == 0 {
             return Err(RenderError::Surface(width, height).into());
         }
+        require_legacy_terrain_free(
+            &self.project,
+            &Viewport::fit(self.project.view.extent, width, height),
+        )?;
         let gpu = Offscreen::system_default()
             .ok_or_else(|| RenderError::Gpu("no Metal device".into()))?;
         let texture = gpu.texture(width, height);
@@ -4884,6 +4922,51 @@ mod tests {
     const SQUARE: &str = r#"{"type": "FeatureCollection", "features": [{"type": "Feature",
         "properties": {}, "geometry": {"type": "Polygon",
         "coordinates": [[[-10, -10], [10, -10], [10, 10], [-10, 10], [-10, -10]]]}}]}"#;
+
+    #[test]
+    fn legacy_png_refuses_visible_terrain_before_source_or_gpu_acquisition() {
+        let mut session = Session::new("Legacy render");
+        let document = carto_core::terrain::TerrainDocument::from_legacy(
+            carto_core::RasterSource::File {
+                path: "missing-source-must-not-be-opened.tif".into(),
+            },
+            carto_core::terrain::LegacyTerrainPipeline::classic(),
+        );
+        session.project.layers.push(Layer::group(
+            "Terrain group",
+            vec![Layer::new("Relief", LayerKind::Terrain { document })],
+        ));
+        let before = session.project_json().unwrap();
+        assert!(matches!(
+            session.render_png(32, 32),
+            Err(SessionError::PreparedTerrainRequired)
+        ));
+        #[cfg(feature = "offscreen")]
+        assert!(matches!(
+            session.render_png_gpu(32, 32),
+            Err(SessionError::PreparedTerrainRequired)
+        ));
+        assert_eq!(session.project_json().unwrap(), before);
+        assert!(session.job_list().is_empty());
+        assert!(!session.can_undo());
+        // Invisible ancestry and scale ranges match the renderer's rules.
+        // An empty real database permits the legacy white-background render.
+        session.db = Some(Database::open_in_memory().unwrap());
+        session.project.layers[0].visible = false;
+        assert!(!session.render_png(32, 32).unwrap().is_empty());
+        session.project.layers[0].visible = true;
+        let scale = map_scale_denominator(
+            &session.project,
+            &Viewport::fit(session.project.view.extent, 32, 32),
+        );
+        session.project.layers[0].min_scale = Some(scale * 2.0);
+        assert!(!session.render_png(32, 32).unwrap().is_empty());
+        session.project.layers[0].min_scale = None;
+        assert!(matches!(
+            session.render_png(32, 32),
+            Err(SessionError::PreparedTerrainRequired)
+        ));
+    }
 
     fn pixel(buf: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
         let i = ((y * width + x) * 4) as usize;
