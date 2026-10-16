@@ -709,7 +709,7 @@ impl Session {
                 publication.retain();
                 database
                     .take()
-                    .map(|database| std::mem::replace(current_database, Some(database)))
+                    .map(|database| current_database.replace(database))
             },
         );
         if result.is_err()

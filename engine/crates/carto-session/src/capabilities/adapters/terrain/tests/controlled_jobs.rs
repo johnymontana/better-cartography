@@ -107,6 +107,7 @@ struct Fixture {
     probe: Arc<Probe>,
     budget: TerrainMemoryBudget,
     control: TerrainReadControl,
+    baseline_jobs: Vec<JobRecord>,
 }
 impl Fixture {
     fn new(row: &str) -> Self {
@@ -169,6 +170,7 @@ impl Fixture {
         let control = budget.control();
         session.terrain_job_test_control = Some(control.clone());
         session.terrain_source_validation_control = Some(control.clone());
+        let baseline_jobs = session.job_list();
         Self {
             _directory: directory,
             session,
@@ -179,12 +181,29 @@ impl Fixture {
             probe,
             budget,
             control,
+            baseline_jobs,
         }
+    }
+    fn job_records(&self) -> Vec<JobRecord> {
+        self.session
+            .job_list()
+            .into_iter()
+            .filter(|record| {
+                !self
+                    .baseline_jobs
+                    .iter()
+                    .any(|before| before.id == record.id)
+            })
+            .collect()
     }
     fn authorize(&mut self, entry: Entry, run: &crate::AgentRunControl) {
         if self.request.operation_id != "terrain.layer_url.import" {
             return;
         }
+        let resolutions = self.resolutions.load(Ordering::Acquire);
+        let http = self.server.requests().len();
+        let acquisitions = self.probe.requests.lock().unwrap().len();
+        let jobs = self.session.job_list();
         let outcome = entry.call(&mut self.session, run, self.request.clone());
         let Outcome::NeedsApproval {
             approval_id, scope, ..
@@ -193,7 +212,11 @@ impl Fixture {
             panic!("actual Network approval required: {}", outcome.to_json());
         };
         assert_eq!(scope, "terrain.layer_url.import");
-        self.assert_no_acquisition();
+        assert_eq!(self.resolutions.load(Ordering::Acquire), resolutions);
+        assert_eq!(self.server.requests().len(), http);
+        assert_eq!(self.probe.requests.lock().unwrap().len(), acquisitions);
+        assert_eq!(self.session.job_list(), jobs);
+        self.assert_settled();
         self.session
             .grant_agent_approval(run, &approval_id)
             .unwrap();
@@ -206,6 +229,20 @@ impl Fixture {
         self.assert_settled();
     }
     fn assert_settled(&self) {
+        let baseline: Vec<_> = self
+            .session
+            .job_list()
+            .into_iter()
+            .filter(|record| {
+                self.baseline_jobs
+                    .iter()
+                    .any(|before| before.id == record.id)
+            })
+            .collect();
+        assert_eq!(
+            baseline, self.baseline_jobs,
+            "fixture's actual native import job changed"
+        );
         assert_eq!(self.probe.used.load(Ordering::Acquire), 0);
         assert_eq!(self.probe.live.load(Ordering::Acquire), 0);
         assert_eq!(self.budget.used_bytes(), 0);
@@ -233,7 +270,7 @@ fn controlled_terrain_jobs_complete_real_native_work_and_replay_one_physical_eff
             let revision = f.session.revision();
             let layers = f.session.list_layers().len();
             let value = result(entry.call(&mut f.session, &run, f.request.clone()));
-            let records = f.session.job_list();
+            let records = f.job_records();
             assert_eq!(records.len(), 1, "{entry:?} {row}");
             assert_eq!(records[0].operation_id.as_deref(), Some(row));
             assert_eq!(records[0].state, JobState::Completed, "{row}: {records:?}");
@@ -278,11 +315,29 @@ fn controlled_terrain_jobs_complete_real_native_work_and_replay_one_physical_eff
             let snapshot = f.session.project_json().unwrap();
             let acquired = f.probe.requests.lock().unwrap().len();
             let http = f.server.requests().len();
+            if row == "terrain.layer_url.import" {
+                // Session policy approvals authorize one invocation. A consumed
+                // approval never becomes permission for a retry; transport-level
+                // cached operation receipts are a separate host contract.
+                let consumed = entry.call(&mut f.session, &run, f.request.clone());
+                assert!(
+                    matches!(consumed, Outcome::Denied { ref reason_code, .. }
+                    if reason_code == "policy.approval_unknown"),
+                    "{}",
+                    consumed.to_json()
+                );
+                assert_eq!(f.session.project_json().unwrap(), snapshot);
+                assert_eq!(f.probe.requests.lock().unwrap().len(), acquired);
+                assert_eq!(f.server.requests().len(), http);
+                assert_eq!(f.job_records(), records);
+                f.request.approval_id = None;
+                f.authorize(entry, &run);
+            }
             let replay = result(entry.call(&mut f.session, &run, f.request.clone()));
             assert_eq!(replay["id"], records[0].id.as_str());
             assert_eq!(replay["state"], "completed");
             assert_eq!(f.session.project_json().unwrap(), snapshot);
-            assert_eq!(f.session.job_list().len(), 1);
+            assert_eq!(f.job_records().len(), 1);
             assert_eq!(
                 f.probe.requests.lock().unwrap().len(),
                 acquired,
@@ -348,8 +403,8 @@ fn controlled_terrain_jobs_stop_independently_of_held_queued_observers_and_nativ
                 .unwrap();
             f.authorize(Entry::Invoke, &run);
             let before = f.session.project_json().unwrap();
-            let undo = f.session.undo_label();
-            let redo = f.session.redo_label();
+            let undo = f.session.history.undo_step_id();
+            let redo = f.session.history.redo_step_id();
             let registry = f.session.jobs();
             let (observed, observer_reached) = mpsc::channel();
             let (native, native_reached) = mpsc::channel();
@@ -420,11 +475,77 @@ fn controlled_terrain_jobs_stop_independently_of_held_queued_observers_and_nativ
                 outcome.to_json()
             );
             assert_eq!(f.session.project_json().unwrap(), before);
-            assert_eq!(f.session.undo_label(), undo);
-            assert_eq!(f.session.redo_label(), redo);
-            let records = f.session.job_list();
+            assert_eq!(f.session.history.undo_step_id(), undo);
+            assert_eq!(f.session.history.redo_step_id(), redo);
+            let records = f.job_records();
             assert_eq!(records.len(), 1);
             assert_eq!(records[0].state, JobState::Cancelled, "{row}: {records:?}");
+            assert!(f.session.take_change_events().is_empty());
+            f.assert_settled();
+        }
+    }
+}
+
+#[test]
+fn controlled_terrain_preflight_stop_and_close_retain_real_grants_without_registering_a_job() {
+    for row in [
+        "terrain.classes.run",
+        "terrain.contours.run",
+        "terrain.mask.verify",
+        "terrain.source.verify",
+    ] {
+        for close in [false, true] {
+            let mut f = Fixture::new(row);
+            let run = f
+                .session
+                .begin_agent_run(&f.session.document_id().to_string())
+                .unwrap();
+            let document = f.session.agent_document_control();
+            let before = f.session.project_json().unwrap();
+            let registry = f.session.jobs();
+            let baseline_jobs = f.baseline_jobs.clone();
+            let request = f.request.clone();
+            let control = f.control.clone();
+            let probe = f.probe.clone();
+            let (reached, native) = mpsc::channel();
+            let (released, release) = mpsc::channel();
+            *f.probe.hold.lock().unwrap() = Some((reached, release));
+            f.probe.armed.store(true, Ordering::Release);
+            let outcome = std::thread::scope(|scope| {
+                let task = scope.spawn(|| Entry::Invoke.call(&mut f.session, &run, request));
+                native
+                    .recv_timeout(CEILING)
+                    .expect("actual descriptor preflight resource");
+                assert_eq!(
+                    registry.list(),
+                    baseline_jobs,
+                    "{row}: registration preceded preflight"
+                );
+                assert!(probe.live.load(Ordering::Acquire) > 0);
+                if close {
+                    document.invalidate();
+                } else {
+                    assert!(run.stop());
+                }
+                assert!(
+                    control.check_cancelled().is_err(),
+                    "{row}: token waited for native callback"
+                );
+                assert!(
+                    probe.live.load(Ordering::Acquire) > 0,
+                    "{row}: physical grant released early"
+                );
+                assert_eq!(registry.list(), baseline_jobs);
+                released.send(()).unwrap();
+                task.join().unwrap()
+            });
+            assert!(
+                matches!(outcome, Outcome::Cancelled { job_id: None }),
+                "{row}: {}",
+                outcome.to_json()
+            );
+            assert_eq!(f.session.project_json().unwrap(), before);
+            assert!(f.job_records().is_empty());
             assert!(f.session.take_change_events().is_empty());
             f.assert_settled();
         }
@@ -471,7 +592,7 @@ fn controlled_terrain_jobs_keep_factual_completion_when_stop_follows_terminal_pu
             "{row}: {}",
             outcome.to_json()
         );
-        assert_eq!(f.session.job_list()[0].state, JobState::Completed);
+        assert_eq!(f.job_records()[0].state, JobState::Completed);
         f.assert_settled();
     }
 }
@@ -567,7 +688,7 @@ fn controlled_terrain_import_and_vector_jobs_stop_after_application_without_reta
             tables,
             "{row}: committed-but-unaccepted SQL generation leaked"
         );
-        assert_eq!(f.session.job_list()[0].state, JobState::Cancelled);
+        assert_eq!(f.job_records()[0].state, JobState::Cancelled);
         assert!(f.session.take_change_events().is_empty());
         f.assert_settled();
     }
@@ -621,7 +742,7 @@ fn controlled_terrain_jobs_reject_stopped_stale_closed_foreign_and_preview_befor
                 outcome.to_json()
             );
             assert_eq!(f.session.project_json().unwrap(), before);
-            assert!(f.session.job_list().is_empty());
+            assert!(f.job_records().is_empty());
             f.assert_no_acquisition();
         }
     }
@@ -679,7 +800,7 @@ fn controlled_terrain_writes_check_locks_and_readonly_before_source_acquisition(
                 )
             );
             assert_eq!(f.session.project_json().unwrap(), before);
-            assert!(f.session.job_list().is_empty());
+            assert!(f.job_records().is_empty());
             f.assert_no_acquisition();
         }
     }
@@ -739,7 +860,7 @@ fn controlled_terrain_jobs_preserve_actual_host_job_and_native_resource_refusals
             assert_eq!(f.session.project_json().unwrap(), before);
             assert!(f.session.take_change_events().is_empty());
             if job_refusal {
-                assert!(f.session.job_list().is_empty());
+                assert!(f.job_records().is_empty());
                 assert!(
                     f.server.requests().is_empty(),
                     "admission denied before remote opening"
@@ -750,8 +871,7 @@ fn controlled_terrain_jobs_preserve_actual_host_job_and_native_resource_refusals
                     "{row}: never reached actual native resource admission"
                 );
                 assert!(
-                    f.session
-                        .job_list()
+                    f.job_records()
                         .iter()
                         .all(|record| record.state.is_terminal())
                 );
@@ -796,7 +916,7 @@ fn controlled_terrain_local_routes_never_inherit_network_authority_from_source_d
             denied(row, "network")
         );
         assert_eq!(f.session.project_json().unwrap(), before);
-        assert!(f.session.job_list().is_empty());
+        assert!(f.job_records().is_empty());
         f.assert_no_acquisition();
     }
     for row in ["terrain.layer.import", "terrain.pipeline.run"] {
@@ -831,8 +951,7 @@ fn controlled_terrain_local_routes_never_inherit_network_authority_from_source_d
         assert_eq!(f.resolutions.load(Ordering::Acquire), 0);
         assert!(f.server.requests().is_empty());
         assert!(
-            f.session
-                .job_list()
+            f.job_records()
                 .iter()
                 .all(|record| record.state == JobState::Failed)
         );
@@ -898,7 +1017,7 @@ fn controlled_terrain_jobs_report_real_missing_and_changed_inputs_without_docume
                 assert_eq!(value["ready"], false);
                 assert!(!value["diagnostics"].as_array().unwrap().is_empty());
                 assert_eq!(
-                    f.session.job_list()[0].state,
+                    f.job_records()[0].state,
                     JobState::Completed,
                     "actual verification completed with a bad-input finding"
                 );
@@ -909,8 +1028,7 @@ fn controlled_terrain_jobs_report_real_missing_and_changed_inputs_without_docume
                     outcome.to_json()
                 );
                 assert!(
-                    f.session
-                        .job_list()
+                    f.job_records()
                         .iter()
                         .all(|record| record.state == JobState::Failed)
                 );
@@ -994,7 +1112,7 @@ fn controlled_terrain_writes_refuse_unprovable_document_source_replacement_and_g
                 .unwrap();
             f.authorize(Entry::Invoke, &run);
             let before = f.session.project_json().unwrap();
-            let jobs = f.session.job_list();
+            let jobs = f.job_records();
             let outcome = Entry::Invoke.call(&mut f.session, &run, f.request.clone());
             assert!(
                 matches!(outcome,Outcome::Denied{ref reason_code,..} if reason_code=="policy.constraint"),
@@ -1002,7 +1120,7 @@ fn controlled_terrain_writes_refuse_unprovable_document_source_replacement_and_g
                 outcome.to_json()
             );
             assert_eq!(f.session.project_json().unwrap(), before);
-            assert_eq!(f.session.job_list(), jobs);
+            assert_eq!(f.job_records(), jobs);
             f.assert_no_acquisition();
         }
     }
@@ -1058,13 +1176,12 @@ fn controlled_terrain_regeneration_keeps_manual_labels_under_live_preservation_c
         assert_eq!(generation["layer"]["id"], id);
         assert_eq!(f.session.label_overrides(&id).unwrap(), labels);
         assert_eq!(
-            f.session.job_list().len(),
+            f.job_records().len(),
             2,
             "regeneration reached a second real worker"
         );
         assert!(
-            f.session
-                .job_list()
+            f.job_records()
                 .iter()
                 .all(|job| job.state == JobState::Completed)
         );

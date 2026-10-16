@@ -981,6 +981,17 @@ const SAFE_JOBS: &[&str] = &[
     "export.svg.run",
     "export.raster_remote.run",
     "export.svg_remote.run",
+    // #720 audits exact-run native-token ownership and physical settlement for
+    // the bounded read-only workers, staged verification state and Command /
+    // asset / SQL publication. Remote import still needs Network approval.
+    "terrain.benchmark.run",
+    "terrain.pipeline.run",
+    "terrain.mask.verify",
+    "terrain.source.verify",
+    "terrain.layer.import",
+    "terrain.layer_url.import",
+    "terrain.contours.run",
+    "terrain.classes.run",
 ];
 
 #[cfg(test)]
@@ -1379,11 +1390,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("must-not-exist");
         let request = InvokeRequest::new(
-            "terrain.source.verify",
-            json!({"layer_id":uuid::Uuid::new_v4().to_string()}),
+            "agent.eval_fixture.run",
+            json!({"recipe": {
+                "schema_version":1,"id":"blocked","package":"fixtures/blocked.bcarto",
+                "steps":[{"op":"new","name":"Blocked","crs":"EPSG:3857"}],
+                "project_sha256":"0".repeat(64)
+            },"out":missing}),
         );
         assert!(
-            matches!(session.invoke_agent_controlled(&control,request),Outcome::Unavailable {ref owner,..} if owner.as_deref()==Some("#44"))
+            matches!(session.invoke_agent_controlled(&control,request),Outcome::Unavailable {ref owner,..} if owner.as_deref()==Some("#579"))
         );
         assert!(session.pending_approvals().is_empty());
         assert!(!missing.exists());

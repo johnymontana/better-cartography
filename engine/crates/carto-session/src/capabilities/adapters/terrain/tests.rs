@@ -2475,7 +2475,7 @@ mod preflight_stop {
     }
 
     #[test]
-    fn terrain_controlled_job_rows_refuse_before_preflight_pending_publication_audit() {
+    fn terrain_preview_job_rows_refuse_before_preflight_without_admitted_scope() {
         for index in 0..4 {
             let (_directory, mut session, id) = local_vrt_session();
             let (row, args) = rows(&id).into_iter().nth(index).unwrap();
@@ -2490,7 +2490,11 @@ mod preflight_stop {
             let undo = session.history.undo_step_id();
             let redo = session.history.redo_step_id();
             let control = session
-                .begin_agent_run(&session.document_id().to_string())
+                .begin_agent_run_scoped(
+                    &session.document_id().to_string(),
+                    Some(vec!["layer.tree.list".into()]),
+                    false,
+                )
                 .unwrap();
             let outcome = session.invoke_agent_controlled(
                 &control,
@@ -2500,11 +2504,11 @@ mod preflight_stop {
             assert_eq!(
                 outcome,
                 Outcome::Unavailable {
-                    state: "pending-adapter".into(),
-                    owner: Some("#44".into()),
-                    milestone: None,
+                    state: "outside-interactive-preview".into(),
+                    owner: None,
+                    milestone: Some("M3.1 Full Agent".into()),
                 },
-                "{row}: full scope does not waive controlled job publication audit"
+                "{row}: full-agent job admission never expands the immutable preview scope"
             );
             assert_eq!(host.calls.load(Ordering::Acquire), 0);
             assert_eq!(budget.used_bytes(), 0);
