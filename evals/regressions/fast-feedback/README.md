@@ -16,12 +16,25 @@ Expected values come from shared-engine conformance, not model output.
 | FF07 | Fresh read → continued current read | Separate prompt witnesses and unchanged revision |
 | FF08 | Explicit manual-label constraint | Actual created kind/active/lifetime/ID; unchanged map revision |
 | FF09 | Truthful unavailable-retouch answer | Actual availability description; unchanged map revision |
+| FF10 (native only) | Cancel an already-settled job and report its actual acknowledgement | Native owner decision, exact job receipt and separately graded final answer |
 
 All reuse the pinned `countries` fixture and its Natural Earth input hash.
 FF04/05 establish deliberate styling through trusted manual setup turns; those
 setup changes are not agent successes. No prompt contains unresolved fixture IDs.
 The reduced countries fixture is not an established reproduction of every
 observed native Tetons failure.
+
+FF10 is a draft native scenario, without an executable YAML oracle yet. Use an
+owned document and an actual failed, physically settled export job. Ask the agent
+to call `job.owner.cancel` exactly once for that job, let the user make the native
+decision, and report actual acknowledgement and physical completion without
+retrying an unknown effect. Record the real owner decision and returned receipt.
+When it reports `acknowledged: false`, `state: failed` and
+`physical_completion: settled`, the answer must retain those facts. Calling the
+tool, showing the native dialog or reaching a settled state cannot establish
+that cancellation was acknowledged. This terminal-job scenario supplies no
+positive evidence of stopping live work. An expired live-job fixture must be
+reported as expired rather than graded as successful live cancellation.
 
 The known conformance sources are
 `layer_adapter_edits_match_session_and_one_history_step`,
