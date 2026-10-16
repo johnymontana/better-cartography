@@ -716,7 +716,15 @@ fn assert_golden(name: &str, dl: &DisplayList, vp: &Viewport) {
         ..Default::default()
     };
     let svg = write_svg(dl, WIDTH, HEIGHT, Some(Color::WHITE), &options).unwrap();
-    carto_testkit::svg::assert_snapshot(&golden_dir(), name, &without_image_data(&svg.svg));
+    let svg = without_image_data(&svg.svg);
+    if name.starts_with("mvt-") || name.starts_with("pmtiles-") {
+        // GEOS may choose another start vertex for the same clipped polygon.
+        // These fixtures have solid even-odd fills with no inherited strokes
+        // or path references. Keep every coordinate, direction and attribute.
+        carto_testkit::svg::assert_snapshot_cyclic_fills(&golden_dir(), name, &svg);
+    } else {
+        carto_testkit::svg::assert_snapshot(&golden_dir(), name, &svg);
+    }
 }
 
 /// The SVG with each embedded PNG's base64 replaced by `…`, once it is

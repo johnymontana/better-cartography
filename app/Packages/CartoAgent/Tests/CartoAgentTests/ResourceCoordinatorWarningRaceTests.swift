@@ -85,6 +85,11 @@ struct ResourceCoordinatorWarningRaceTests {
         observer.jobChanged(event: JobEvent(sequence: 8, job: Coordination.job("c", state: .running)))
         observer.jobChanged(event: JobEvent(sequence: 9, job: Coordination.job("c", state: .completed)))
         #expect(await Coordination.eventually { await coordinator.snapshot().liveJobIDs.isEmpty })
+        // Actor delivery and the bridge's physical-worker proof settle separately.
+        #expect(await Coordination.eventually {
+            let settled = coordinator.admission.current
+            return settled.heldExportOrImportCount == 0 && settled.runningExportOrImportCount == 0
+        })
         #expect(coordinator.admission.current.heldExportOrImportCount == 0)
         #expect(coordinator.admission.current.runningExportOrImportCount == 0)
         bridge.detach()

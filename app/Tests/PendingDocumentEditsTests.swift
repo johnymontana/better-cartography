@@ -37,11 +37,26 @@ struct PendingDocumentEditsTests {
         let edits = PendingDocumentEdits()
         let style = PendingDocumentEdit()
         var saved = "old"
-        style.schedule(in: edits, after: .milliseconds(50)) { saved = "first" }
-        style.schedule(in: edits, after: .milliseconds(50)) { saved = "last" }
+        var commits: [String] = []
+        style.schedule(in: edits, after: .milliseconds(50)) {
+            saved = "first"
+            commits.append(saved)
+        }
+        style.schedule(in: edits, after: .milliseconds(50)) {
+            saved = "last"
+            commits.append(saved)
+        }
         #expect(saved == "old")
-        try await Task.sleep(for: .milliseconds(100))
+        // The debounce task itself can start late on a busy runner. Observe its
+        // actual callback within a bound instead of treating this task's wake-up
+        // order as proof that the other task's delay has already elapsed.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while commits.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         #expect(saved == "last")
+        #expect(commits == ["last"])
+        #expect(!edits.hasPendingEdits)
     }
 
     @Test func canceledOrReleasedViewsDoNotCommitAndNestedFlushIsSafe() {

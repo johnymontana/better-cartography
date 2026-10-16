@@ -13,15 +13,18 @@ final class NativeAgentChatBackend: AgentChatBackend {
     private let coordinator: ResourceCoordinator
     private let management: () throws -> ModelManagement
     private let session: DocumentConversationSession
+    private let settings: AgentChatSettings
     private let prepareProfile: (@Sendable (ResourceCoordinator) async throws -> ModelProfile)?
-    private var current: (conversationID: UUID, incarnation: UUID, runner: AgentRunner)?
+    private var current: (conversationID: UUID, incarnation: UUID, scope: AgentCapabilityScope, runner: AgentRunner)?
 
     init(document: MapDocument, coordinator: ResourceCoordinator = AgentResources.coordinator,
          management: @escaping () throws -> ModelManagement = AgentResources.modelManagement,
          session: DocumentConversationSession? = nil,
+         settings: AgentChatSettings = .shared,
          prepareProfile: (@Sendable (ResourceCoordinator) async throws -> ModelProfile)? = nil) {
         self.document = document; self.coordinator = coordinator; self.management = management
         self.session = session ?? document.conversationSession; self.prepareProfile = prepareProfile
+        self.settings = settings
     }
     /// This is the accepted native mirror, not a Session read. UI event handling
     /// and Stop must remain available while an inspection holds the engine lock.
@@ -35,6 +38,7 @@ final class NativeAgentChatBackend: AgentChatBackend {
     var documentName: String { document?.displayName ?? "Closed map" }
     var incarnation: UUID? { acceptedIdentity?.incarnation }
     var nativePreparationInFlight: Bool { AgentNativePreparationActivity.shared.isPreparing(documentID: documentID) }
+    var capabilityScope: AgentCapabilityScope { settings.capabilityScope }
 
     func history(conversationID: UUID?) async throws -> AgentChatHistory {
         guard let document else { throw AgentRunnerError.wrongDocument }
@@ -57,6 +61,9 @@ final class NativeAgentChatBackend: AgentChatBackend {
     }
 
     func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
+        // Snapshot the host preference before suspending. Settings changes affect
+        // the next request, never the authority of an already preparing/running one.
+        let scope = capabilityScope
         guard let document else { throw AgentRunnerError.wrongDocument }
         guard !nativePreparationInFlight else { throw Self.nativePreparationError() }
         try document.flushPendingDocumentEdits()
@@ -88,15 +95,15 @@ final class NativeAgentChatBackend: AgentChatBackend {
         guard let synchronizedIdentity = acceptedIdentity, synchronizedIdentity.id == id,
               synchronizedIdentity.incarnation == incarnation else { throw AgentRunnerError.wrongDocument }
         guard !nativePreparationInFlight else { throw Self.nativePreparationError() }
-        if let current, current.conversationID == conversation, current.incarnation == incarnation {
+        if let current, current.conversationID == conversation, current.incarnation == incarnation, current.scope == scope {
             return (current.runner, conversation, profile, try await current.runner.continuationTranscript())
         }
         current?.runner.stop()
         let adapter = try await document.prepareNativeAgentHost(expectedIncarnation: incarnation.uuidString.lowercased())
         let runner = AgentRunner(documentID: id, host: adapter.router, coordinator: coordinator,
                                  store: store, conversationID: conversation, jobBridge: document.agentJobBridge,
-                                 capabilityScope: .interactivePreview)
-        current = (conversation, incarnation, runner)
+                                 capabilityScope: scope)
+        current = (conversation, incarnation, scope, runner)
         return (runner, conversation, profile, try await runner.continuationTranscript())
     }
 

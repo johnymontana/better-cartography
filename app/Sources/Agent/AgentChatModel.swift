@@ -32,6 +32,7 @@ protocol AgentChatBackend: AnyObject, Sendable {
     var documentName: String { get }
     var incarnation: UUID? { get }
     var nativePreparationInFlight: Bool { get }
+    var capabilityScope: AgentCapabilityScope { get }
     func history(conversationID: UUID?) async throws -> AgentChatHistory
     func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?)
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool
@@ -40,6 +41,7 @@ protocol AgentChatBackend: AnyObject, Sendable {
 
 extension AgentChatBackend {
     var nativePreparationInFlight: Bool { false }
+    var capabilityScope: AgentCapabilityScope { .interactivePreview }
 }
 
 @MainActor @Observable
@@ -89,7 +91,19 @@ final class AgentChatModel {
         backend.nativePreparationInFlight ? AgentNativePreparationActivity.holdMessage : nil
     }
     var capabilityScopeText: String {
-        retainedConstraints ? "Interactive preview · inspection only" : "Interactive preview · layer appearance and view edits"
+        if fullCapabilityScope { return "Full beta · implemented operations with controlled dispatch" }
+        return retainedConstraints ? "Interactive preview · inspection only" : "Interactive preview · layer appearance and view edits"
+    }
+    private var fullCapabilityScope: Bool {
+        (selectedCapabilityScopeName ?? backend.capabilityScope.name) == AgentCapabilityScope.full.name
+    }
+    var capabilityScopeHelp: String {
+        if fullCapabilityScope {
+            return "Ask for style, label, view, terrain inspection or export operations. Operations without a controlled path are reported as unavailable. Check Engine results; use Edit > Undo/Redo and File > Save."
+        }
+        return retainedConstraints
+            ? "Ask about the map and its recorded facts. Native editing, Save and chronological Undo remain in their ordinary menus."
+            : "Change layer names, visibility, opacity, blend, scale range, fill or stroke. Use the File menu to save and Edit > Undo for chronological undo. Label editing, SQL styles, data/terrain edits and agent export are unavailable in this preview."
     }
     var canSend: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var canStop: Bool { busy && !stopping }
