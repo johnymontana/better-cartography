@@ -146,6 +146,8 @@ ${contracts}
 
 Severity: 'must_fix' = a bug, a convention AGENTS.md forbids, a contract deviation, a missing acceptance item the agent could have done, or a test that does not test; 'should_fix' = worth doing now but not blocking; 'nit' = style. Needing a rebase is not a must_fix. Be specific: file, function, what is wrong, what would fix it. Do not pad. Verdict 'approve' when there is no must_fix finding. If you find a real defect outside the PR's scope, post one comment on the triage issue #${TRIAGE} ('<area> — <one sentence> — PR #N — <file:line>') and mention it in 'acceptance'. Never file an issue (AGENTS.md process rules).
 
+User-facing UI: if the PR changes what a user sees in the app, it must name the native concept board it implements (design/native-v0.2/boards/) and include an app screenshot beside the matching concept --demo state, with deviations explained (AGENTS.md, Product design and UX references). A missing board citation or screenshot is a must_fix unless the PR body says why it cannot be captured headlessly and gives the click path instead.
+
 Return: verdict; findings; acceptance (one line per Task and Acceptance bullet: met / not met / cannot verify headlessly, with evidence).`
 }
 

@@ -82,6 +82,10 @@ do not establish shipped capabilities, model quality or accessibility acceptance
 Preserve document identity, pending drafts, manual edits, Undo, permissions and truthful
 progress/Stop outcomes. Cite the relevant design revision and requirement IDs in
 implementation PRs, explain deviations, and provide concrete native verification steps.
+A pull request that changes user-facing UI also names the native concept board it implements
+(`design/native-v0.2/boards/`) and puts a screenshot of the running app beside the matching
+concept state (`--demo <state>`) in its body, noting any deviation and whether it was
+intended.
 
 Resolve conflicts explicitly rather than silently overriding issue contracts. In particular,
 coordinate #507's command-bar Escape behavior with #726's shell dismissal rule.
