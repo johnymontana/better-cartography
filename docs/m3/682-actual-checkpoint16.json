@@ -1,0 +1,806 @@
+{
+  "schema_version": 1,
+  "scope": "Cycle16 ordinary actual-local-model diagnostics; no qualification or rescoring; separate private debugger-assisted rejection diagnosis",
+  "tested_source": "d269ac6511fa3341aba57712d0ff6ae5cd8b3313",
+  "focused_build_receipt": {
+    "source_head": "d269ac6511fa3341aba57712d0ff6ae5cd8b3313",
+    "app_tree": "447a11a74bc3693f2e92d26c3c6652648b71e5f4",
+    "engine_tree": "ba371742a111d6a960d63f7573578165de8cf62d",
+    "paired_artifacts_before": [
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/carto",
+        "sha256": "9407e12c9560172615e98da15807278e56873ebb3d7ba37e780e1f8b926c9697",
+        "bytes": 104308072
+      },
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/libcarto_ffi.dylib",
+        "sha256": "d16adc45bb240df0992d9b1ed4ce55b9be8228a8e234b7498b5e1ebeaf8c4c8c",
+        "bytes": 101613472
+      },
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a",
+        "sha256": "70cb5b9294d003c8e62264d8d4e4bfaebad7c07edcf93fab6c0015829220dd0b",
+        "bytes": 2776538720
+      },
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+        "sha256": "85298e5a458665247b315577fd6ad03895c06e6f1c0f3eb1c1073134bdc052a3",
+        "bytes": 872753
+      }
+    ],
+    "started_at": "2026-10-16T01:04:19.779641+00:00",
+    "scope": "Focused compact-plan SDK transport, normalization, actual controlled engine and existing admission/evidence/budget regressions; scripted mechanism checks, no actual model generation",
+    "steps": [
+      {
+        "name": "project",
+        "command": [
+          "xcodegen",
+          "generate"
+        ],
+        "exit_code": 0,
+        "seconds": 0.04450158300460316,
+        "log": "/private/tmp/m31-682-cycle16-focused-attempt01/project.log",
+        "sha256": "3e89dd2d03810fc584d92c558641609ba9d8be479db4cc3870a3e39ab5593728"
+      },
+      {
+        "name": "focused",
+        "command": [
+          "xcodebuild",
+          "-project",
+          "BetterCartography.xcodeproj",
+          "-destination",
+          "platform=macOS",
+          "-configuration",
+          "Debug",
+          "-derivedDataPath",
+          "build",
+          "-disableAutomaticPackageResolution",
+          "-onlyUsePackageVersionsFromResolvedFile",
+          "CODE_SIGN_IDENTITY=-",
+          "CODE_SIGNING_REQUIRED=YES",
+          "-scheme",
+          "BetterCartography",
+          "-only-testing:CartoAgentTests/GoalPlanNormalizationTests",
+          "-only-testing:CartoAgentTests/GoalControlArgumentsTests",
+          "-only-testing:CartoAgentTests/GoalEvidenceTests",
+          "-only-testing:CartoAgentTests/GoalEffectAdmissionTests",
+          "-only-testing:CartoAgentTests/CompoundGoalRecoveryTests",
+          "-only-testing:CartoAgentTests/CompoundGoalEngineTests",
+          "-only-testing:CartoAgentTests/ActualModelInputAdmissionTests",
+          "-only-testing:CartoAgentTests/PhaseRouterTests",
+          "-only-testing:CartoAgentTests/FakeProviderRoutingTests",
+          "test"
+        ],
+        "exit_code": 0,
+        "seconds": 97.51917037500243,
+        "log": "/private/tmp/m31-682-cycle16-focused-attempt01/focused.log",
+        "sha256": "173bca072cd5a2e3d6d2c64a93daacd263b048bb4180538af8d17b593bcd6d34"
+      },
+      {
+        "name": "runner-build",
+        "command": [
+          "xcodebuild",
+          "-project",
+          "BetterCartography.xcodeproj",
+          "-destination",
+          "platform=macOS",
+          "-configuration",
+          "Debug",
+          "-derivedDataPath",
+          "build",
+          "-disableAutomaticPackageResolution",
+          "-onlyUsePackageVersionsFromResolvedFile",
+          "CODE_SIGN_IDENTITY=-",
+          "CODE_SIGNING_REQUIRED=YES",
+          "-scheme",
+          "CartoAgentRunner",
+          "build"
+        ],
+        "exit_code": 0,
+        "seconds": 6.748826916998951,
+        "log": "/private/tmp/m31-682-cycle16-focused-attempt01/runner-build.log",
+        "sha256": "497cd1eee23be5a678b14a404a68baeb7642ebf7a46acafcde173dd647254126"
+      }
+    ],
+    "paired_artifacts_after": [
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/carto",
+        "sha256": "9407e12c9560172615e98da15807278e56873ebb3d7ba37e780e1f8b926c9697",
+        "bytes": 104308072
+      },
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/engine/target/release/libcarto_ffi.dylib",
+        "sha256": "d16adc45bb240df0992d9b1ed4ce55b9be8228a8e234b7498b5e1ebeaf8c4c8c",
+        "bytes": 101613472
+      },
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/CartoEngineFFI.xcframework/macos-arm64/libcarto_ffi.a",
+        "sha256": "70cb5b9294d003c8e62264d8d4e4bfaebad7c07edcf93fab6c0015829220dd0b",
+        "bytes": 2776538720
+      },
+      {
+        "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/Packages/CartoEngine/Sources/CartoEngine/carto_ffi.swift",
+        "sha256": "85298e5a458665247b315577fd6ad03895c06e6f1c0f3eb1c1073134bdc052a3",
+        "bytes": 872753
+      }
+    ],
+    "source_unchanged": true,
+    "finished_at": "2026-10-16T01:06:05.527151+00:00",
+    "status": "passed",
+    "runner": {
+      "path": "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-682-compound-goals/app/build/Build/Products/Debug/carto-agent-runner",
+      "bytes": 228973008,
+      "sha256": "0a04a3d4cc9b9fde9df50bc78a40a33810ae5b1ee637d93b61d1eb579465806b"
+    }
+  },
+  "cases": [
+    {
+      "requested": "Rename Waterways to Diagnostic Rivers",
+      "success": false,
+      "attempts": 1,
+      "successes": 0,
+      "driver_exit_code": 0,
+      "process_seconds": 10.998858291000943,
+      "runs": [
+        {
+          "id": "db4cd2c2-7810-4def-87e6-7b291da20540",
+          "state": "failed",
+          "base_revision": 38,
+          "final_revision": 38,
+          "started_at": 1792112780.000488,
+          "ended_at": 1792112788.236075
+        }
+      ],
+      "tool_calls": [
+        {
+          "operation_id": "layer.tree.list",
+          "key": "op:db4cd2c2-7810-4def-87e6-7b291da20540:1",
+          "arguments": {}
+        }
+      ],
+      "responses": [],
+      "input_counts": [
+        {
+          "context_ceiling": 4096,
+          "fit_basis": "complete_input_count",
+          "fits": true,
+          "history_entries": 0,
+          "history_payload_retained": false,
+          "input_id": "5F2E5938-AE6F-4646-A753-9CB81F391D97",
+          "input_tokens": 2483,
+          "method": "modelTemplate",
+          "minimum_method": "modelTemplate",
+          "minimum_tokens": 2483,
+          "request_id": null,
+          "reserved_output": 512,
+          "stage": "proposed_before_sdk"
+        },
+        {
+          "context_ceiling": 4096,
+          "fit_basis": "complete_input_count",
+          "fits": true,
+          "history_entries": 2,
+          "history_payload_retained": false,
+          "include_schema_in_prompt": null,
+          "input_id": "2FA97889-3D20-49DC-B369-F40F7FDDDF45",
+          "input_tokens": 2483,
+          "maximum_response_tokens": 512,
+          "method": "modelTemplate",
+          "minimum_method": "modelTemplate",
+          "minimum_tokens": 2483,
+          "output_schema_present": false,
+          "reasoning_option_present": false,
+          "request_id": "8A97B7F7-5669-4A49-9CC9-E91C78CDDC17",
+          "reserved_output": 512,
+          "sampling_option_present": false,
+          "stage": "actual_executor_request",
+          "temperature": null,
+          "tool_calling_mode": "provider_default"
+        },
+        {
+          "context_ceiling": 4096,
+          "fit_basis": "complete_input_count",
+          "fits": true,
+          "history_entries": 5,
+          "history_payload_retained": false,
+          "include_schema_in_prompt": null,
+          "input_id": "7F4BBFD3-8A14-4076-AE03-8E85EB70522E",
+          "input_tokens": 2768,
+          "maximum_response_tokens": 512,
+          "method": "modelTemplate",
+          "minimum_method": "modelTemplate",
+          "minimum_tokens": 2483,
+          "output_schema_present": false,
+          "reasoning_option_present": false,
+          "request_id": "8A97B7F7-5669-4A49-9CC9-E91C78CDDC17",
+          "reserved_output": 512,
+          "sampling_option_present": false,
+          "stage": "actual_executor_request",
+          "temperature": null,
+          "tool_calling_mode": "provider_default"
+        }
+      ],
+      "sdk_generation_metrics": [
+        {
+          "run_id": "db4cd2c2-7810-4def-87e6-7b291da20540",
+          "metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "9BDF8CA4-FD87-4B7D-B980-A367F8EE1291",
+            "input_tokens": null,
+            "observed_elapsed_ms": 6612.153834,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        }
+      ],
+      "output_tokens": null,
+      "output_tokens_status": "see raw per-handle terminal SDK metrics; run-total output aggregation not established; unavailable entries remain explicit",
+      "terminal_summary": {
+        "completion": null,
+        "final_revision": 38,
+        "has_in_flight_effect": false,
+        "message": {
+          "credentials_redacted": false,
+          "hash_scope": "complete credential-redacted terminal message",
+          "sha256": "881c7959f86a951ecf27f9903e2450f803e8e9dafab0e281ba0d51884645487d",
+          "text": "The provider could not complete the turn: generationFailed(\"tool_call_rejected.malformed_syntax\")",
+          "truncated": false,
+          "utf8_bytes": 97
+        },
+        "run_id": "db4cd2c2-7810-4def-87e6-7b291da20540",
+        "schema_version": 1,
+        "scope": "last actual AgentRunSummary; diagnostic only",
+        "stage": "failed",
+        "summary_available": true,
+        "tool_calls": 1
+      },
+      "effects": [],
+      "source_unchanged": true,
+      "runner_sha256_unchanged": true,
+      "actual_generation_started": true,
+      "startup_or_driver_error": null,
+      "evidence_sha256": "e844f03fe6a97474261ffa75874dab79ceedd2f8a120e28697ed4352ec4fc73a",
+      "limits": "Actual 4096 context / 512 response reserve and cap; no threshold, scope or protocol relaxation",
+      "name": "direct-rename",
+      "private_triage_sha256": "83236c10220d599cb0ec37df974ed2c7d246348359e5757f1f413afbc5fdc745",
+      "full_parsed_project_equal_to_frozen_baseline": true,
+      "saved_project_sha256": "e58dab52d8d7d5e043996f9054a68285b81b0f5d95c0c697757a2d70ce76b96a",
+      "actual_results": [
+        {
+          "operation_id": "layer.tree.list",
+          "key": "op:db4cd2c2-7810-4def-87e6-7b291da20540:1",
+          "actual_outcome": {
+            "outcome": "success",
+            "result": [
+              {
+                "attribution": null,
+                "blend": "normal",
+                "depth": 0,
+                "id": "0b4974bc-bcb9-4c0f-90fd-03cf596dfdff",
+                "kind": "vector",
+                "locked": false,
+                "max_scale": null,
+                "min_scale": null,
+                "name": "Tetons Lakes",
+                "opacity": 0.8,
+                "parent_id": null,
+                "visible": true
+              },
+              {
+                "attribution": null,
+                "blend": "normal",
+                "depth": 0,
+                "id": "b68f0da0-73b7-4e2b-af5e-dd5eada1138d",
+                "kind": "vector",
+                "locked": false,
+                "max_scale": null,
+                "min_scale": null,
+                "name": "Waterways",
+                "opacity": 0.6,
+                "parent_id": null,
+                "visible": true
+              }
+            ],
+            "revision": 38,
+            "summary": "2 layer(s)"
+          }
+        }
+      ]
+    },
+    {
+      "requested": [
+        "List current layer names without changing the map",
+        "List their names again using the current map"
+      ],
+      "success": false,
+      "attempts": 2,
+      "successes": 1,
+      "run_checks": [
+        {
+          "run_id": "a93f131c-63c7-423d-baa5-870e85f7ef52",
+          "completed": true,
+          "same_revision": true,
+          "performed_current_read": true,
+          "response_has_names": true
+        },
+        {
+          "run_id": "7a3b63c2-f364-4bb9-98e0-dc3afd712f37",
+          "completed": false,
+          "same_revision": true,
+          "performed_current_read": false,
+          "response_has_names": true
+        }
+      ],
+      "driver_exit_code": 0,
+      "process_seconds": 18.309606333001284,
+      "runs": [
+        {
+          "id": "a93f131c-63c7-423d-baa5-870e85f7ef52",
+          "state": "completed",
+          "base_revision": 38,
+          "final_revision": 38,
+          "started_at": 1792112844.735165,
+          "ended_at": 1792112851.261788
+        },
+        {
+          "id": "7a3b63c2-f364-4bb9-98e0-dc3afd712f37",
+          "state": "failed",
+          "base_revision": 38,
+          "final_revision": 38,
+          "started_at": 1792112851.2717419,
+          "ended_at": 1792112861.874604
+        }
+      ],
+      "tool_calls": [
+        {
+          "run_id": "a93f131c-63c7-423d-baa5-870e85f7ef52",
+          "operation_id": "layer.tree.list",
+          "key": "op:a93f131c-63c7-423d-baa5-870e85f7ef52:1",
+          "arguments": {}
+        },
+        {
+          "run_id": "7a3b63c2-f364-4bb9-98e0-dc3afd712f37",
+          "operation_id": "capability.registry.describe",
+          "key": "op:7a3b63c2-f364-4bb9-98e0-dc3afd712f37:1",
+          "arguments": {
+            "id": "layer.tree.list"
+          }
+        }
+      ],
+      "responses": [
+        {
+          "run_id": "a93f131c-63c7-423d-baa5-870e85f7ef52",
+          "text": "The layers and their names are:\n\n1. Tetons Lakes  \n2. Waterways  \n\nNo changes were made to the map."
+        },
+        {
+          "run_id": "7a3b63c2-f364-4bb9-98e0-dc3afd712f37",
+          "text": "The layers and their names are:\n\n1. Tetons Lakes  \n2. Waterways  \n\nNo changes were made to the map."
+        }
+      ],
+      "input_counts": [
+        {
+          "run_id": "a93f131c-63c7-423d-baa5-870e85f7ef52",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 0,
+            "history_payload_retained": false,
+            "input_id": "4B81C893-8C71-44CF-9782-82E2D53C22EB",
+            "input_tokens": 2563,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2563,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "a93f131c-63c7-423d-baa5-870e85f7ef52",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 2,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "E92F2184-F120-4187-AB2C-CFBF38C19104",
+            "input_tokens": 2563,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2563,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "07C83EE5-6AFB-486B-A5BB-86E755BFBA60",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        },
+        {
+          "run_id": "a93f131c-63c7-423d-baa5-870e85f7ef52",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 5,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "D3541AD2-6A7B-4F70-8000-AB4361A55163",
+            "input_tokens": 2849,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2563,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "07C83EE5-6AFB-486B-A5BB-86E755BFBA60",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        },
+        {
+          "run_id": "7a3b63c2-f364-4bb9-98e0-dc3afd712f37",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 5,
+            "history_payload_retained": false,
+            "input_id": "D7BB3BD7-E40B-48FA-828A-29AEC28D5E95",
+            "input_tokens": 2703,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2369,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "7a3b63c2-f364-4bb9-98e0-dc3afd712f37",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 7,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "BD932387-FFC0-47AA-B386-6B482F5E84AF",
+            "input_tokens": 2703,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2369,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "7CC431A6-7FEF-4445-AFFE-5849AE394EEE",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        },
+        {
+          "run_id": "7a3b63c2-f364-4bb9-98e0-dc3afd712f37",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 7,
+            "history_payload_retained": false,
+            "input_id": "216776B1-97FC-44A4-A7C3-9BB2FDF4653E",
+            "input_tokens": 2845,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2466,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "7a3b63c2-f364-4bb9-98e0-dc3afd712f37",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 9,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "0EA14EAA-581A-4740-ABBF-2545D5946204",
+            "input_tokens": 2845,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2466,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "709DD36B-C86D-4B90-AFBE-A850FCA14983",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        },
+        {
+          "run_id": "7a3b63c2-f364-4bb9-98e0-dc3afd712f37",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 11,
+            "history_payload_retained": false,
+            "input_id": "40B5816B-55CD-48A7-9037-07F1589483FA",
+            "input_tokens": 3305,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2649,
+            "request_id": null,
+            "reserved_output": 512,
+            "stage": "proposed_before_sdk"
+          }
+        },
+        {
+          "run_id": "7a3b63c2-f364-4bb9-98e0-dc3afd712f37",
+          "input_context": {
+            "context_ceiling": 4096,
+            "fit_basis": "complete_input_count",
+            "fits": true,
+            "history_entries": 13,
+            "history_payload_retained": false,
+            "include_schema_in_prompt": null,
+            "input_id": "BAEEFCAB-940F-452D-B7B3-9EE02552CD19",
+            "input_tokens": 3305,
+            "maximum_response_tokens": 512,
+            "method": "modelTemplate",
+            "minimum_method": "modelTemplate",
+            "minimum_tokens": 2649,
+            "output_schema_present": false,
+            "reasoning_option_present": false,
+            "request_id": "F6A9A4A6-2A0C-429B-B117-15AB68A460EF",
+            "reserved_output": 512,
+            "sampling_option_present": false,
+            "stage": "actual_executor_request",
+            "temperature": null,
+            "tool_calling_mode": "provider_default"
+          }
+        }
+      ],
+      "sdk_generation_metrics": [
+        {
+          "run_id": "a93f131c-63c7-423d-baa5-870e85f7ef52",
+          "metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "2AEC535F-E1B4-467D-B0F6-8457634FC2A1",
+            "input_tokens": 2849,
+            "observed_elapsed_ms": 4939.163584,
+            "output_tokens": 26,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": 4936.63325,
+            "sdk_total_ms": 4936.68825,
+            "status_scope": "generation_handle",
+            "terminal_status": "completed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "reported"
+          }
+        },
+        {
+          "run_id": "7a3b63c2-f364-4bb9-98e0-dc3afd712f37",
+          "metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "DC1F97AB-CDD5-4187-B1E7-32745161B500",
+            "input_tokens": 2703,
+            "observed_elapsed_ms": 2586.709833,
+            "output_tokens": 26,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": 2584.7920830000003,
+            "sdk_total_ms": 2584.821542,
+            "status_scope": "generation_handle",
+            "terminal_status": "completed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "reported"
+          }
+        },
+        {
+          "run_id": "7a3b63c2-f364-4bb9-98e0-dc3afd712f37",
+          "metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "815A7B01-45B3-4D47-8578-223C6DF7A1BF",
+            "input_tokens": null,
+            "observed_elapsed_ms": 2546.312417,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        },
+        {
+          "run_id": "7a3b63c2-f364-4bb9-98e0-dc3afd712f37",
+          "metrics": {
+            "cancellation_latency_ms": null,
+            "generation_id": "3E5E1231-7690-430D-B5C0-C143582299EA",
+            "input_tokens": null,
+            "observed_elapsed_ms": 4813.467958,
+            "output_tokens": null,
+            "reasoning_tokens": null,
+            "sdk_first_visible_ms": null,
+            "sdk_total_ms": null,
+            "status_scope": "generation_handle",
+            "terminal_status": "failed",
+            "usage_scope": "terminal_sdk_result_not_run_total",
+            "usage_status": "unavailable"
+          }
+        }
+      ],
+      "output_tokens": null,
+      "output_tokens_status": "see raw per-handle terminal SDK metrics; run-total output aggregation not established; unavailable entries remain explicit",
+      "terminal_summary": {
+        "completion": null,
+        "final_revision": 38,
+        "has_in_flight_effect": false,
+        "message": {
+          "credentials_redacted": false,
+          "hash_scope": "complete credential-redacted terminal message",
+          "sha256": "881c7959f86a951ecf27f9903e2450f803e8e9dafab0e281ba0d51884645487d",
+          "text": "The provider could not complete the turn: generationFailed(\"tool_call_rejected.malformed_syntax\")",
+          "truncated": false,
+          "utf8_bytes": 97
+        },
+        "run_id": "7a3b63c2-f364-4bb9-98e0-dc3afd712f37",
+        "schema_version": 1,
+        "scope": "last actual AgentRunSummary; diagnostic only",
+        "stage": "failed",
+        "summary_available": true,
+        "tool_calls": 1
+      },
+      "effects": [],
+      "source_unchanged": true,
+      "runner_sha256_unchanged": true,
+      "actual_generation_started": true,
+      "startup_or_driver_error": null,
+      "evidence_sha256": "0c6946db648b67872ef2334813577668e417d0347d1a9e40cf1857862e1c2df4",
+      "limits": "Actual 4096 context / 512 response reserve and cap; no threshold, scope or protocol relaxation",
+      "name": "continued-read",
+      "private_triage_sha256": "c138e12dfeda9a8fa048d7115ee9ef9e9dbf788df853ecf2bbc431ffc8bcb49b",
+      "full_parsed_project_equal_to_frozen_baseline": true,
+      "saved_project_sha256": "e58dab52d8d7d5e043996f9054a68285b81b0f5d95c0c697757a2d70ce76b96a",
+      "actual_results": [
+        {
+          "run_id": "a93f131c-63c7-423d-baa5-870e85f7ef52",
+          "operation_id": "layer.tree.list",
+          "key": "op:a93f131c-63c7-423d-baa5-870e85f7ef52:1",
+          "actual_outcome": {
+            "outcome": "success",
+            "result": [
+              {
+                "attribution": null,
+                "blend": "normal",
+                "depth": 0,
+                "id": "0b4974bc-bcb9-4c0f-90fd-03cf596dfdff",
+                "kind": "vector",
+                "locked": false,
+                "max_scale": null,
+                "min_scale": null,
+                "name": "Tetons Lakes",
+                "opacity": 0.8,
+                "parent_id": null,
+                "visible": true
+              },
+              {
+                "attribution": null,
+                "blend": "normal",
+                "depth": 0,
+                "id": "b68f0da0-73b7-4e2b-af5e-dd5eada1138d",
+                "kind": "vector",
+                "locked": false,
+                "max_scale": null,
+                "min_scale": null,
+                "name": "Waterways",
+                "opacity": 0.6,
+                "parent_id": null,
+                "visible": true
+              }
+            ],
+            "revision": 38,
+            "summary": "2 layer(s)"
+          }
+        },
+        {
+          "operation_id": "capability.registry.describe",
+          "operation_key": "op:7a3b63c2-f364-4bb9-98e0-dc3afd712f37:1",
+          "outcome": "success",
+          "canonical_outcome_sha256": "d1620a09ff1527008e2730f497d4aacb76c1daa74269974c675277c7ef7264ff",
+          "canonical_outcome_bytes": 1165,
+          "result_body_omitted": "Registry metadata; private original retained"
+        }
+      ]
+    }
+  ],
+  "private_debugger_diagnostic": {
+    "scope": "Private debugger-assisted malformed-call diagnosis; no production code/logging changes; excluded from ordinary latency/qualification",
+    "source_commit": "d269ac6511fa3341aba57712d0ff6ae5cd8b3313",
+    "runner_sha256": "0a04a3d4cc9b9fde9df50bc78a40a33810ae5b1ee637d93b61d1eb579465806b",
+    "debugger_log_sha256": "ae4fe106a4234cd8f1a9779f6040bae63f21bafb5257e891dcd5d41b307ab85d",
+    "rejected_format": "json",
+    "rejected_reason": "malformed_syntax",
+    "raw_rejected_byte_count": 429,
+    "preview_truncated": false,
+    "framed_tool_call_present": true,
+    "json_parse_error": {
+      "message": "Expecting ',' delimiter",
+      "line": 1,
+      "column": 307,
+      "position": 306
+    },
+    "driver_exit_code": 0,
+    "final_selected_state_equals_baseline": true,
+    "limits": {
+      "wall_seconds": 180,
+      "tool_calls": 20,
+      "repairs": 2
+    },
+    "diagnostic_note": "Rejected switch_phase candidate contains malformed nested plan JSON; no guessed parser repair or execution performed. Raw preview/log remains private.",
+    "private_metadata_sha256": "2176e93e5f89564fb38766bcc3cd72a0216b0ce90b15f4b65b95911ff0cb8eac",
+    "physical_settlement": {
+      "pid": 83142,
+      "process_absent_after_driver_exit": true,
+      "driver_session_finished": true,
+      "debugger_session_finished": true
+    },
+    "physical_settlement_sha256": "93a166704b5fbee9a39b597c1529d1f5d25d641127f80c9b029e4e9cf5ad13e8"
+  },
+  "counts": {
+    "ordinary_fresh_read": {
+      "attempts": 1,
+      "successes": 1
+    },
+    "ordinary_continued_read": {
+      "attempts": 1,
+      "successes": 0
+    },
+    "ordinary_rename": {
+      "attempts": 1,
+      "successes": 0
+    },
+    "separate_debugger_assisted_rename": {
+      "attempts": 1,
+      "successes": 0
+    },
+    "cycles12_to16_fresh": {
+      "attempts": 7,
+      "successes": 7
+    },
+    "cycles12_to16_continued": {
+      "attempts": 5,
+      "successes": 0
+    },
+    "cycles12_to16_rename": {
+      "attempts": 6,
+      "successes": 0
+    },
+    "earlier_cycles09_to11_fresh_failures_unrescored": {
+      "attempts": 3,
+      "successes": 0
+    }
+  }
+}

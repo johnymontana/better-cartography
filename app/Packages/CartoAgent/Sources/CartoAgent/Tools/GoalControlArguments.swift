@@ -32,9 +32,9 @@ public struct GoalStepInput {
     public var operation_id: String
     @Guide(description: "Exact literal argument object")
     public var arguments: GeneratedContent
-    @Guide(description: "Literal final-state or receipt checks", .maximumCount(8))
+    @Guide(description: "This read step's literal result checks; also used for receipt proof", .maximumCount(8))
     public var result_checks: [GoalResultCheckInput]?
-    @Guide(description: "Edited step numbers checked here, e.g.1", .maximumCount(8))
+    @Guide(description: "Read verification step only: edited step numbers, e.g.1", .maximumCount(8))
     public var verifies: [String]?
     @Guide(description: "Omitted typed IDs from an earlier planned result", .maximumCount(8))
     public var bindings: [GoalTargetBindingInput]?
