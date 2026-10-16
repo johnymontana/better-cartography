@@ -69,7 +69,8 @@ with scripted output and a real Engine. Its cases cover:
   evidence from before an actual clarification also cannot satisfy the new epoch.
 - Stable fallback presentation across an outer completion recovery.
 - No fallback with absent history, a new runner, another chat or another document.
-- Explicit extent/style requests, caller phases and pending phase controls winning.
+- Explicit extent/style request windows matching the same fresh current request,
+  with exact extent assertions; caller phases and pending phase controls winning.
 - Two-ID/deduplication bounds, latest-key failure precedence, unsuccessful and
   control/schema/action/wrapper exclusions, and new-scope filtering.
 
@@ -79,9 +80,27 @@ fit, latency, supported-task success, physical Stop latency or native acceptance
 Existing `GoalEvidenceTests`, `CompoundGoalEngineTests`,
 `CompoundGoalRecoveryTests`, `ActualModelInputAdmissionTests`, `PhaseRouterTests`,
 `PhaseSwitchPromiseTests`, `AgentContinuationTests` and `GuidedToolModeTests`
-remain relevant regression suites. Only source review and `git diff --check` were
-performed while preparing this checkpoint. All builds and runtime checks remain
-pending, with no passing result inferred from the test source.
+remain relevant regression suites. At the initial source handoff, only source
+review and `git diff --check` had run; no passing result was inferred from test
+source. Subsequent focused execution and its limits are recorded below.
+
+The first focused execution at source `607787aa747d95931c88d24592b782ed045a3936`
+compiled and ran 66 tests in eight suites, with one failing style-routing
+expectation (81.855 seconds). Its retained receipt is
+`/private/tmp/m31-682-cycle21-focused-attempt01/receipt.json`. The test expected
+`style_simple_get` first for “Read style_simple_get.”, but the actual first tool
+was `layer_style_set`. This is the existing #682 phase-order gap: the word
+`style` hints `layer.style.set`, adding document-data alongside style-labels;
+enum ordering chooses document-data first, where the literal style read is not
+a candidate. This candidate does not fix or qualify that behavior.
+
+The corrected test compares the complete actual SDK tool-definition window of
+the continued explicit request with an independent fresh request for that same
+goal and catalog. It retains the exact extent expectations and records the known
+`layer_style_set` style outcome. Both fixtures perform no current read and must
+fail completion; they establish routing precedence only. The failed attempt
+remains recorded. The corrected source still needs compilation and execution;
+no broader passing or actual-model result is inferred here.
 
 First compare unchanged fresh and continued prompts with the pinned baseline.
 Record every request, enabled tools, actual requested reads, requested/achieved
