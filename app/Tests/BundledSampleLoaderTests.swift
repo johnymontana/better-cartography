@@ -2,6 +2,8 @@
 import AppKit
 import CartoEngine
 import Foundation
+import Observation
+import Synchronization
 import Testing
 
 private final class BundledSampleTestBundle: NSObject {}
@@ -70,7 +72,16 @@ struct BundledSampleLoaderTests {
         // database or managed terrain leases. Save uses the real NSDocument path.
         try FileManager.default.removeItem(at: template)
         let destination = root.appendingPathComponent("My Tetons.bcarto")
+        let chat = first.chatModel
+        chat.composer = "Keep my draft"
+        let nameChanged = Mutex(false)
+        withObservationTracking { _ = chat.documentName } onChange: {
+            nameChanged.withLock { $0 = true }
+        }
         try await save(first, to: destination)
+        #expect(nameChanged.withLock { $0 })
+        #expect(chat.documentName == first.displayName && chat.documentName != "Untitled")
+        #expect(chat.documentID == firstID && chat.composer == "Keep my draft")
         #expect(first.fileURL == destination && first.engine.documentId() == firstID)
         #expect(!first.isDocumentEdited)
         let reopened = MapDocument()

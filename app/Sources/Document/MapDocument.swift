@@ -273,6 +273,7 @@ final class MapDocument: DraftAwareDocument {
                 if let self, self.identitySaves.didSave(saveOperation, error: error, engine: self.engine) {
                     self.state.refresh(from: self.engine)
                 }
+                if error == nil { self?.agentChat?.refreshDocumentName() }
             }
             completionHandler(receipt, error)
         }
