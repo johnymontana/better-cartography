@@ -71,30 +71,34 @@ final class RequestBudgetAttempt: Sendable {
     }
 
     func observe(tokens: Int, kind: RequestBudgetMeasurement.PreparedInput.Kind, selected: Bool) throws {
-        try state.withLock { value in
+        let failure: ProviderError? = state.withLock { value in
             guard value.inputs.count < 16, tokens >= 0 else {
                 value.status = .refused
-                throw ProviderError.contextExceeded
+                return .contextExceeded
             }
             value.inputs.append(.init(kind: kind, tokens: tokens, selected: selected))
-            guard selected else { return }
+            guard selected else { return nil }
             guard effectiveContextTokens > 0, configured.reservedOutputTokens >= 0,
                   configured.reservedOutputTokens < effectiveContextTokens,
                   tokens <= effectiveContextTokens - configured.reservedOutputTokens else {
                 value.status = .refused
-                throw ProviderError.contextExceeded
+                return .contextExceeded
             }
             value.status = .admitted
+            return nil
         }
+        if let failure { throw failure }
     }
 
     func requireValidatedInput() throws {
-        try state.withLock { value in
+        let admitted = state.withLock { value in
             guard value.status == .admitted else {
                 value.status = .missingPreparedInput
-                throw ProviderError.generationFailed("request_budget.missing_prepared_input")
+                return false
             }
+            return true
         }
+        guard admitted else { throw ProviderError.generationFailed("request_budget.missing_prepared_input") }
     }
 
     func refuse() { state.withLock { $0.status = .refused } }
@@ -126,10 +130,12 @@ final class RequestBudgetLedger: Sendable {
     func begin(_ request: LanguageModelExecutorGenerationRequest) throws -> RequestBudgetAttempt {
         let attempt = try RequestBudgetAttempt(request: request, configured: configured,
             declaredContextTokens: declaredContextTokens, declaredMaxOutputTokens: declaredMaxOutputTokens)
-        try attempts.withLock { values in
-            guard values.count < 256 else { throw ProviderError.contextExceeded }
+        let inserted = attempts.withLock { values in
+            guard values.count < 256 else { return false }
             values.append(attempt)
+            return true
         }
+        guard inserted else { throw ProviderError.contextExceeded }
         return attempt
     }
 

@@ -177,3 +177,33 @@ Findings:
   moves off the macOS 26 runner; objects built for 26 link into the app
   without warnings. Resolved by #148: the engine targets 27.0 too, and since #175
   so do its Swift package and the static dependencies.
+
+
+## Amendment 2026-10-16 (#48): exact request budgets
+
+Keep the shipped configured 4,096-token context and 512-token output reserve.
+The outer runner estimate/compaction is a conservative handoff aid, not authority
+to start an oversized request. Each actual SDK executor request, including internal
+tool continuations, carries its configured budget and clamps the forwarded output
+cap to the minimum of the reserve, an explicit lower request and the provider's
+known output ceiling. A smaller output request does not reduce reserved headroom.
+
+The MLX provider wraps the loaded `ModelContainer`'s original `UserInputProcessor`
+and checks the resulting `LMInput.text.tokens.size` after the real tokenizer,
+chat template, typed schemas and retained result text are prepared. The outer
+executor installs the task-local attempt immediately around each actual SDK call;
+a missing scope or missing installed processor refuses. A tool-free baseline
+preparation is recorded separately and is not evidence for a selected tool-aware
+input. The system provider uses `SystemLanguageModel.tokenCount` on the current
+transcript, actual enabled definitions and output schema. No character estimator,
+truncation or remote fallback substitutes for these boundaries.
+
+For pinned mlx-swift-lm 3.32.3, tool calling combined with an output schema can
+fall back to an unselected baseline; reasoning with required tools can construct
+another input and raise a phase-two output floor without preparing again. These
+combinations refuse before any forward pass pending their own exact boundary proof.
+Ordinary non-reasoning MLX tool calls remain enabled. Overflow after a real tool
+keeps its committed outcome, correlation key and partial transcript; it never retries
+that effect. Request metadata records exact counts and refusal separately from
+SDK usage snapshots. Infrastructure controls with scripted output are not model
+success, configured-performance or hardware qualification.
