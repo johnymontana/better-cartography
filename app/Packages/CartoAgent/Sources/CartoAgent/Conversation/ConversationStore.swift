@@ -190,12 +190,14 @@ public final class ConversationStore: Sendable {
     /// attachments replaced by a placeholder; one over `maxTranscriptSize` is not
     /// stored, which the `run.ended` event records. A successful model summary is
     /// recorded atomically with the terminal state, separately from engine results.
+    /// Optional host status stays on run.ended, distinct from generated prose.
     /// Returns only newly recorded summary text (with the usual credential redaction).
     /// Whitespace-equivalent existing responses are duplicates; case, punctuation
     /// and paraphrases are preserved because they can change the meaning.
     @discardableResult
     public func endRun(_ runID: UUID, state: RunState, finalRevision: UInt64?,
-                       transcript: Transcript?, finishSummary: String? = nil) throws(ConversationStoreError) -> String? {
+                       transcript: Transcript?, finishSummary: String? = nil,
+                       terminalStatus: String? = nil) throws(ConversationStoreError) -> String? {
         let json = transcript.flatMap(Self.storedTranscriptJSON)
         let kept = json.map { $0.utf8.count <= Self.maxTranscriptSize } ?? false
         return try transaction { (db) throws(ConversationStoreError) -> String? in
@@ -219,7 +221,8 @@ public final class ConversationStore: Sendable {
                                             "transcript_stored": String(kept),
                                             "transcript_offered": String(transcript != nil)]
             _ = try insert(ConversationEvent(conversationID: conversation, runID: runID, kind: .runEnded,
-                                             revision: finalRevision, payload: Self.payload(detail)), on: db)
+                                             revision: finalRevision, text: terminalStatus.map(Self.redactedText),
+                                             payload: Self.payload(detail)), on: db)
             return recordedSummary
         }
     }

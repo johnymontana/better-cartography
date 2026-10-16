@@ -32,7 +32,14 @@ completion receipt. Native file pickers and confirmation dialogs still require t
   qualify a model's choice of action. Native checks have observed rejected label tool calls
   and a label-hide request that changed whole-layer visibility instead. Inspect the Engine
   result and canvas, use Undo for an unintended edit, and use native controls when a request
-  fails. Bounded conversation/finish behavior remains beta work in #682.
+  fails. Chat now bounds discovery attempts and separates recorded action results from
+  generated text, but actual System checks still failed compound edits and long explanations:
+  some requests returned Apple error 4050000 before any tool call; a list-then-rename request
+  only listed layers and redundantly asked for known facts; explanatory requests attempted
+  an invalid edit, asked an irrelevant question or exhausted discovery without an answer.
+  A direct unavailable-terrain reply and direct renames succeeded in these diagnostic checks;
+  they do not qualify compound/long-form behavior. Read the recorded results and request one
+  bounded action at a time. These are observed limits, not repeated model/corpus qualification.
 - **Constraints:** retaining confirmed constraints across Revert, reopen and conversation
   compaction remains unfinished (#554). Full-scope label/style edits do not yet enforce all
   `preserve_manual_labels` and `restrict_region` constraints (#602); a stored constraint is

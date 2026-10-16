@@ -85,6 +85,7 @@ public actor AgentRunner {
         var userEventID: Int64?
         var awaitingJobs = false
         var finishing = false
+        var hasResponseText = false
     }
 
     public init(documentID: String, host: any AgentRunHost, coordinator: ResourceCoordinator,
@@ -689,6 +690,16 @@ public actor AgentRunner {
                 Ask only about ambiguity that materially affects the result. End after ask_user.
                 Respect policy refusals and wait for explicit approvals. Never repeat a completed external effect.
                 Use finish when done, blocked or refused. Report verified outcomes, not intended changes.
+                Keep every requested part in view. Complete supported parts, then name each part not done and why.
+                Reuse explicit user values and inspected layer IDs; do not ask again for facts already available.
+                Tools outside the current phase require switch_phase, not repeated discovery. At most three
+                registry/discovery/inspection attempts are allowed for this request, across phase changes.
+                If a tool is unavailable, say so directly once for that part; do not discover workarounds or
+                retry it. Continue only other supported parts. Discovery exhaustion does not prove unavailability.
+                An explanation needs substantive model text or a substantive finish summary, not a restatement
+                of the request. If you cannot answer, use finish blocked with a clear inability and recovery.
+                In finish, name only changes established by actual action results; a successful read proves no edit.
+                A partial result must name what remains undone. Never claim all requested work from one successful part.
                 Current goal: \(current.goal)
                 Confirmed conversation constraints (facts, not new authorization):
                 \(constraints)
@@ -765,6 +776,7 @@ public actor AgentRunner {
             if !visibleResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 try store.record(ConversationEvent(conversationID: conversationID, runID: runID,
                                                    kind: .agentResponse, text: visibleResponse))
+                context?.hasResponseText = true
             }
             if let reservation { await coordinator.release(reservation) }
             await coordinator.release(acquired)
@@ -813,7 +825,17 @@ public actor AgentRunner {
             launch(prompt: "Continue the current goal in the requested tool phase, preserving verified effects.")
             return
         }
-        if let generationError { await finish(stage: .failed, message: "The provider could not complete the turn: \(generationError)"); return }
+        let completion = current.bridge.controls.completion
+        let completionSummary = completion?.summary.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let noAnswer = !current.hasResponseText && completionSummary.isEmpty
+        let noAnswerMessage = "The model returned no answer or explanation. The request is incomplete; try a shorter request or ask for one part at a time."
+        if let generationError {
+            // FoundationModels can report an empty response as a parsing failure.
+            // Retain the real error and give the same factual recovery as a clean
+            // empty SDK end; neither path can erase earlier action receipts.
+            await finish(stage: .failed, message: "The provider could not complete the turn: \(generationError)" + (noAnswer ? " " + noAnswerMessage : ""))
+            return
+        }
         let bad = snapshot.completions.contains { completion in
             switch completion.outcome {
             case .denied, .unavailable, .cancelled: true
@@ -827,13 +849,15 @@ public actor AgentRunner {
             return
         }
         let failedJob = snapshot.jobs.contains { $0.state.isTerminal && $0.state != .completed }
-        let completion = current.bridge.controls.completion
         if bad || !snapshot.unresolvedValidation.isEmpty || !snapshot.unresolvedFailures.isEmpty || snapshot.reason != nil || failedJob {
             await finish(stage: .failed, message: snapshot.reason ?? "The request ended with unsuccessful tool or job results. Verified partial outcomes are retained.")
         } else if completion?.outcome == .blocked || completion?.outcome == .refused {
-            await finish(stage: .failed, message: completion?.summary ?? "The requested work could not complete.")
+            await finish(stage: .failed, message: completionSummary.isEmpty
+                ? (noAnswer ? noAnswerMessage : "The requested work could not complete.") : completionSummary)
+        } else if noAnswer {
+            await finish(stage: .failed, message: noAnswerMessage)
         } else {
-            await finish(stage: .completed, message: "The turn ended. The recorded tool outcomes are the verified result.")
+            await finish(stage: .completed, message: "The turn finished. Model text does not establish that every requested part was completed.")
         }
     }
 
@@ -856,14 +880,19 @@ public actor AgentRunner {
         // A Stop accepted before terminal closure takes precedence over a
         // previously selected successful finish.
         let terminalStage = finalSnapshot.haltKind == .closed ? stage : Self.haltedStage(finalSnapshot)
-        let terminalMessage = finalSnapshot.haltKind == .closed ? message : finalSnapshot.reason ?? message
+        let disposition = finalSnapshot.haltKind == .closed ? message : finalSnapshot.reason ?? message
+        let actions = current.monitor.actionResults(in: finalSnapshot)
+        let terminalMessage = disposition + (actions.isEmpty
+            ? " No map or file changes were verified."
+            : " Verified action results: " + actions.joined(separator: "; ") + ". Other requested work is not verified by this status.")
         let completion = current.bridge.controls.completion
         let candidate = terminalStage == .completed && completion?.outcome == .done ? completion?.summary : nil
         let storedState: RunState = terminalStage == .completed ? .completed : terminalStage == .cancelled ? .cancelled : terminalStage == .interrupted ? .interrupted : .failed
         let finishSummary: String?
         do {
             finishSummary = try store.endRun(current.id, state: storedState, finalRevision: revision,
-                                             transcript: current.transcript, finishSummary: candidate)
+                                             transcript: current.transcript, finishSummary: candidate,
+                                             terminalStatus: terminalMessage)
         }
         catch {
             self.lifecycleStage = .failed

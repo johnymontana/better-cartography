@@ -39,11 +39,15 @@ struct AgentChatModelTests {
         #expect(model.rows.filter { $0.kind == .generated }.map(\.text) == [answer])
         let conversation = UUID()
         backend.immediateHistory = .init(selected: conversation, events: [
-            .init(conversationID: conversation, runID: run, kind: .agentResponse, text: answer)
+            .init(conversationID: conversation, runID: run, kind: .agentResponse, text: answer),
+            .init(conversationID: conversation, runID: run, kind: .runEnded, text: "Recorded results retained.")
         ])
         let reopened = AgentChatModel(backend: backend); reopened.reload()
         for _ in 0..<1_000 where reopened.loadingHistory { await Task.yield() }
-        #expect(reopened.rows.map(\.kind) == [.generated] && reopened.rows.map(\.text) == [answer])
+        #expect(reopened.rows.map(\.kind) == [.generated, .status])
+        #expect(reopened.rows.map(\.text) == [answer, "Recorded results retained."])
+        #expect(AgentChatModel.historyRow(.init(conversationID: conversation, runID: UUID(), kind: .runEnded)) == nil,
+                "Old terminal rows without host status cannot acquire invented completion text")
     }
 
     @Test func stoppedFailedAndForeignFinishCannotBecomeAVisibleSuccessfulAnswer() {
