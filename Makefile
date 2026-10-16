@@ -75,14 +75,17 @@ APP_BUNDLE := $(APP_BUILD)/Build/Products/Debug/Better Cartography.app
 XCODEBUILD := xcodebuild -project BetterCartography.xcodeproj -scheme BetterCartography -destination "platform=macOS" -configuration Debug -derivedDataPath $(APP_BUILD) CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES
 
 app: bindings
+	python3 $(ROOT)scripts/prepare-beta-sample.py
 	cd $(ROOT)app && xcodegen generate && $(XCODEBUILD) build 2>&1 | grep -E "error:|warning: .*\.swift|BUILD (SUCCEEDED|FAILED)" | grep -v CoreSimulator || true
 
 # The unit-test bundle compiles the app files it tests itself (app/project.yml), so this
 # never launches the app.
 app-test: bindings
+	python3 $(ROOT)scripts/prepare-beta-sample.py
 	cd $(ROOT)app && xcodegen generate && $(XCODEBUILD) test 2>&1 | grep -E "error:|warning: .*\.swift|✘|Test run with|TEST (SUCCEEDED|FAILED)" | grep -v CoreSimulator; test $${PIPESTATUS[0]} -eq 0
 
 agent-runner: bindings
+	python3 $(ROOT)scripts/prepare-beta-sample.py
 	cd $(ROOT)app && xcodegen generate && xcodebuild -project BetterCartography.xcodeproj -scheme CartoAgentRunner -destination "platform=macOS" -configuration Debug -derivedDataPath $(APP_BUILD) CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES build
 
 run: app

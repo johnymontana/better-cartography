@@ -25,6 +25,9 @@ APP_PATHS = re.compile(
     r"^(app/|engine/crates/carto-ffi/|engine/crates/uniffi-bindgen/|engine/Cargo\.(toml|lock)$"
     r"|engine/\.cargo/|engine/rust-toolchain\.toml$|rust-toolchain\.toml$|scripts/build-engine\.sh$"
     r"|Makefile$|\.github/|scripts/local-ci\.sh$|scripts/local_ci_plan\.py$|deps/|vendor/)"
+    r"|^(scripts/prepare-beta-sample\.py$|testdata/tetons/|testdata/terrain/fetch\.py$"
+    r"|engine/crates/carto-session/examples/(tetons_map\.rs$|support/tetons_map\.rs$)"
+    r"|docs/qa/tetons-fixture/(rivers-style\.json$|terrain-import\.json\.in$))"
 )
 
 

@@ -57,8 +57,19 @@ cargo run -p carto-cli -- export /tmp/demo.bcarto --out /tmp/demo.svg --illustra
 
 # App: build the engine XCFramework + Swift bindings, then generate and build the Xcode project
 cd .. && scripts/build-engine.sh
+# Explicit build-time download: pinned 51.4 MB USGS source, checked by SHA-256.
+# Subsequent sample preparation and app use are offline.
+python3 scripts/prepare-beta-sample.py --fetch-inputs
+python3 scripts/prepare-beta-sample.py
 cd app && xcodegen generate && open BetterCartography.xcodeproj
 ```
+
+Beta 0.5 opens a Welcome window with **Open Sample**, **New Map**, and **Open Map…**.
+The bundled Tetons relief map opens as a fresh unsaved copy; save it to your own location,
+then use **File → Export…** for PNG, TIFF or SVG. **Window → Welcome** starts another
+sample copy without resetting saved work. Models are optional. The generated package,
+source notices, hashes and reference exports stay under `app/build/SampleResources` and
+are copied into the app before signing; generated data is not committed.
 
 ## Imported data
 

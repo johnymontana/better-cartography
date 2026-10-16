@@ -1193,6 +1193,8 @@ fn menu_actions_have_rows() {
         // by opening Settings or restoring a saved preference.
         .filter(|s| s != "AppDelegate.showSettings")
         .filter(|s| !cited.contains(s.as_str()))
+        // Welcome chooses a new human-owned document; it is not a model action.
+        .filter(|s| s != "AppDelegate.showWelcome")
         .collect();
     assert!(
         missing.is_empty(),

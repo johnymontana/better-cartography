@@ -131,6 +131,8 @@ enum MainMenu {
     @MainActor
     private static func windowMenu() -> NSMenuItem {
         let m = NSMenu(title: "Window")
+        m.addItem(withTitle: "Welcome", action: #selector(AppDelegate.showWelcome(_:)), keyEquivalent: "")
+        m.addItem(.separator())
         m.addItem(withTitle: "Minimize", action: #selector(NSWindow.miniaturize(_:)), keyEquivalent: "m")
         m.addItem(withTitle: "Zoom", action: #selector(NSWindow.zoom(_:)), keyEquivalent: "")
         m.addItem(.separator())
