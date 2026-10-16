@@ -306,7 +306,8 @@ public struct SwitchPhaseTool: Tool, Sendable {
             // explicit null is no plan. The frozen presence guard above must
             // run first, even for null, and no other literal is coerced.
             if case .null = raw.kind { return nil }
-            return try GoalPlanInput(raw).generatedContent.jsonString
+            _ = try GoalPlanInput(raw)
+            return raw.jsonString
         }
         return switchPhase(to: arguments.phase, reason: arguments.reason, goalPlanJSON: plan, includeKey: true)
     }

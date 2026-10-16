@@ -30,3 +30,11 @@ Retain checkpoint 15's 56 focused passes and fresh-read success alongside both
 rename failures and the continued-read failure. Cumulative fresh reads are 6/6;
 continued reads 0/4 and renames 0/5 remain unmet. Clarification harness cleanup is
 distinct from explicit Stop evidence; no full-agent quality gate is claimed.
+
+Present compact plan steps while retaining the existing frozen draft and effect
+ledger. Derive omitted mechanical metadata and literal typed-ID provenance only
+from current actual inspections; preserve raw legacy fields and explicitly refuse
+unknown fields and null required metadata while preserving nullable optionals.
+Keep explicit finish witnesses and all effect/Stop/final
+verification guards. Source regressions and actual-model/native execution are
+pending; no additional task success or qualification is claimed.

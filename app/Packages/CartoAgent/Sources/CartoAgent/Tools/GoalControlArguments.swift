@@ -5,35 +5,40 @@ import FoundationModels
 /// Structured model-authored data on the existing controls. GeneratedContent
 /// leaves carry literal JSON arguments/check values, never an expression or an
 /// instruction to execute. The runner validates and freezes its own Codable plan.
+/// Present only the compact fields. Keep the actual object intact so legacy
+/// metadata and unknown fields reach strict admission instead of disappearing in
+/// an @Generable round trip. This transport does not infer facts or admit a plan.
+public struct GoalPlanInput: Generable {
+    private let original: GeneratedContent
+    public static var generationSchema: GenerationSchema { CompactGoalPlanInput.generationSchema }
+
+    public init(_ content: GeneratedContent) throws {
+        try GoalPlanNormalization.validateTransport(JSONValue.parse(content.jsonString))
+        original = content
+    }
+
+    public var generatedContent: GeneratedContent { original }
+}
+
 @Generable
-public struct GoalPlanInput {
-    @Guide(description: "Format version:1", .range(1...1))
-    public var version: Int
-    @Guide(description: "All requested work,1–8 steps", .count(1...8))
-    public var steps: [GoalStepInput]
+private struct CompactGoalPlanInput {
+    @Guide(description: "All requested edits and final verification,1–8 steps", .count(1...8))
+    var steps: [GoalStepInput]
 }
 
 @Generable
 public struct GoalStepInput {
-    @Guide(description: "Unique step ID")
-    public var id: String
-    @Guide(description: "Requested work")
-    public var description: String
-    @Guide(description: "inspection:read facts; effect:change; verification:final state; answer:model text", .anyOf(["effect", "inspection", "verification", "answer"]))
-    public var kind: String
-    @Guide(description: "Operation ID or exact tool name; omit for answer")
-    public var operation_id: String?
-    @Guide(description: "Literal argument object, e.g. {}; omit for answer")
-    public var arguments: GeneratedContent?
-    @Guide(description: "Literal result checks; required for verification/receipt; optional for inspection", .maximumCount(8))
+    @Guide(description: "Exact operation ID or tool name")
+    public var operation_id: String
+    @Guide(description: "Exact literal argument object")
+    public var arguments: GeneratedContent
+    @Guide(description: "Literal final-state or receipt checks", .maximumCount(8))
     public var result_checks: [GoalResultCheckInput]?
-    @Guide(description: "Effect IDs checked by this final verification", .maximumCount(8))
+    @Guide(description: "Edited step numbers checked here, e.g.1", .maximumCount(8))
     public var verifies: [String]?
-    @Guide(description: "Current-run map-inspection provenance for literal target IDs", .maximumCount(8))
-    public var grounding: [GoalTargetGroundingInput]?
-    @Guide(description: "Omitted target IDs from earlier planned creation/read; no text/SQL/path substitution", .maximumCount(8))
+    @Guide(description: "Omitted typed IDs from an earlier planned result", .maximumCount(8))
     public var bindings: [GoalTargetBindingInput]?
-    @Guide(description: "state:later verification(default); receipt:eligible native/file/ack with checks", .anyOf(["state", "receipt"]))
+    @Guide(description: "state:later verification(default); receipt:eligible actual receipt with checks", .anyOf(["state", "receipt"]))
     public var proof: String?
 }
 

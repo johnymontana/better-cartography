@@ -137,13 +137,45 @@ struct GoalControlArgumentsTests {
         #expect(finish["properties"]?["witnesses_json"] == nil)
 
         let plan = try SchemaBridgeTests.encoded(GoalPlanInput.generationSchema)
-        #expect(plan["properties"]?["version"]?["minimum"] == .integer(1))
-        #expect(plan["properties"]?["version"]?["maximum"] == .integer(1))
+        #expect(Set(plan["properties"]?.objectValue?.keys.map { $0 } ?? []) == ["steps"])
         #expect(plan["properties"]?["steps"]?["minItems"] == .integer(1))
         #expect(plan["properties"]?["steps"]?["maxItems"] == .integer(8))
         let step = try SchemaBridgeTests.encoded(GoalStepInput.generationSchema)
-        #expect(step["properties"]?["kind"]?["enum"] == .array(["effect", "inspection", "verification", "answer"].map(JSONValue.string)))
+        #expect(Set(step["properties"]?.objectValue?.keys.map { $0 } ?? []) ==
+                ["operation_id", "arguments", "result_checks", "verifies", "bindings", "proof"])
         #expect(step["properties"]?["arguments"]?["type"] != .string("string"), "The actual provider schema must not turn literal arguments back into JSON text")
+    }
+
+    @Test func actualSDKCompactPlanTransportKeepsRawLegacyFieldsAndRefusesUnknownOnes() async throws {
+        let compact = #"{"steps":[{"operation_id":"layer.tree.list","arguments":{}}]}"#
+        let legacy = #"{"version":1,"steps":[{"id":"read","description":"Explicit legacy metadata","kind":"inspection","operation_id":"layer.tree.list","arguments":{},"grounding":[]}]}"#
+        let nullable = #"{"version":1,"steps":[{"id":"read","description":"Nullable optional fields","kind":"inspection","operation_id":"layer.tree.list","arguments":{},"proof":null,"bindings":null,"verifies":null,"grounding":null,"result_checks":null},{"id":"answer","description":"Legacy answer","kind":"answer","operation_id":null,"arguments":null}]}"#
+        for json in [compact, legacy, nullable] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let tool = try #require(bridge.generationTools(phase: .documentData, request: RoutingRequest(text: "Read layers"))
+                .first { $0.name == "switch_phase" })
+            let payload = JSONValue.object(["phase": .string("document_data"), "reason": .string("Read actual facts"),
+                "goal_plan": try JSONValue.parse(json)])
+            let provider = Fixtures.textProvider([
+                FakeTurn(steps: [.toolCall(name: "switch_phase", argumentsJSON: payload.jsonText)]),
+                FakeTurn(steps: [.text("Transport probe ended.")]),
+            ])
+            _ = try await provider.generate(GenerationRequest(prompt: FoundationModels.Prompt("Transport probe"), tools: [tool])).result()
+            let raw = try #require(bridge.controls.takeProposedPlan())
+            #expect(try JSONValue.parse(raw) == JSONValue.parse(json), "No legacy metadata disappears under the compact schema")
+            #expect(bridge.turn.calls.allSatisfy { $0.operationID == "switch_phase" }, "Plan transport is not an engine invocation")
+        }
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let tool = try #require(bridge.generationTools(phase: .documentData, request: RoutingRequest(text: "Read layers"))
+            .first { $0.name == "switch_phase" })
+        let unknown = #"{"phase":"style_labels","reason":"style_simple_get","goal_plan":{"steps":[{"operation_id":"layer.tree.list","arguments":{},"invented":true}]}}"#
+        let provider = Fixtures.textProvider([
+            FakeTurn(steps: [.toolCall(name: "switch_phase", argumentsJSON: unknown)]),
+            FakeTurn(steps: [.text("Unknown field was refused.")]),
+        ])
+        _ = try? await provider.generate(GenerationRequest(prompt: FoundationModels.Prompt("Unknown transport probe"), tools: [tool])).result()
+        #expect(provider.model.turnsPlayed >= 1)
+        #expect(bridge.controls.takeProposedPlan() == nil && bridge.controls.pendingPhaseSwitch == nil)
     }
 
     @Test func structuredInputKeepsLiteralJSONAndDoesNotRepairGuessedData() throws {

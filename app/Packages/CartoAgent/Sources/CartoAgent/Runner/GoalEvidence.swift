@@ -129,7 +129,9 @@ struct BoundGoalPlan: Sendable {
                       manifest: CapabilityManifest, completions: [AgentToolCompletion],
                       epochStartIndex: Int, revision: UInt64, trustedKeys: Set<OperationKey> = []) throws -> Self {
         guard json.utf8.count <= byteLimit else { throw Problem("The goal plan exceeds 12 KiB.") }
-        let plan = try decodePlan(json, manifest: manifest)
+        let normalized = try GoalPlanNormalization.normalize(json, runID: runID, manifest: manifest,
+            completions: completions, epochStartIndex: epochStartIndex, revision: revision, trustedKeys: trustedKeys)
+        let plan = try decodePlan(normalized, manifest: manifest)
         guard plan.version == 1, (1...8).contains(plan.steps.count) else {
             throw Problem("Use goal plan version 1 with one to eight steps.", code: "goal_plan.version_or_count")
         }
