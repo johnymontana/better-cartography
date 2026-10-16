@@ -519,6 +519,11 @@ stable IDs, units, availability, inspect/action schemas, permissions and tests.
 Model profiles receive relevant bounded subsets, schema summaries, source revisions,
 selection and warnings; small context windows do not cap total app coverage. Later
 M4/M5/M5.5/M6 operations extend the manifest in their owning implementation.
+Phase routing ranks presentation rather than granting permission. Within the same
+five domain tools plus five controls, explicitly requested implemented layer
+operations may accompany layer work in another phase; keep the actual ID read
+available. The host-filtered catalog, shared dispatch/policy/revision gates and
+ordinary phase switching for other work remain authoritative (ADR 0012).
 
 **Execution and collaboration.** Separate inference/planning from prepare/preview
 and short revision-checked commits. No history transaction spans inference or an

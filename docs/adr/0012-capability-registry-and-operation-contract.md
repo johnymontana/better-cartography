@@ -832,6 +832,20 @@ never routed away by `DynamicProfile`. The policy service lives in
 `carto-session::policy` and is enforced inside `invoke` (#322); the approval UI and OS
 consent are Swift.
 
+**Amended 2026-10-16 (#48): bounded compound layer presentation.** A phase is a
+ranking/presentation boundary, not permission to dispatch. When a request names
+implemented layer work in the active phase, its explicitly cited or ordinary
+hinted implemented operations requiring the shared `layer_id` target type may
+also compete for the same five domain-tool slots. This allows a stroke edit and
+an opacity edit to remain available together with the real layer-ID prerequisite
+read. All five controls and the ten-tool total remain unchanged. Rows come only
+from the same host-filtered catalog; unknown identifiers, unrelated operations,
+unavailable operations and other target families are not added by this rule.
+Other work retains phase switching. This changes no engine capability scope,
+permission, approval, idempotency, revision or Stop admission, and performs no
+automatic SDK retry or effect replay. Actual-model completion still requires
+separate observed effects, complete results and a correct final answer.
+
 A schema-validated, policy-checked dispatch by stable operation id is the intended
 mechanism, not the forbidden generic escape hatch. What remains forbidden is an
 unvalidated JSON/SQL mutation, a `configure_*` tool without tested parameter coverage,
