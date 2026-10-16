@@ -27,6 +27,12 @@ Annotated boards in `boards/`; each callout cites the requirement or issue it il
 | [08 Geometry proposal](boards/08-geometry-proposal.jpg) | Ghost path, geometry diff, deviation from source |
 | [09 Geoprocessing](boards/09-geoprocessing.jpg) | Goal → recipe → run → review |
 | [10 Derived layer](boards/10-derived-layer.jpg) | Classified route, legend, lineage, reopen recipe |
+| [14 Catalog: elevation](boards/14-catalog-elevation.jpg) | Surface vs bare earth, vertical datum, native vs delivered resolution, pinned release |
+| [15 Catalog: connect](boards/15-catalog-connect.jpg) | "Requires API key" state, Keychain connection, what the plan shows |
+| [16 Source refresh](boards/16-source-refresh.jpg) | Release-to-release preview, schema changes, your edits, one Undo step |
+| [17 Catalog: Project Folder](boards/17-catalog-project-folder.jpg) | Local files in the catalog; nothing sent over the network |
+
+Boards 11–13 are reserved for the compact window states (#764).
 
 `screenshots/` holds the raw window captures (light, plus three dark). To regenerate both after
 changing the concept, run `tools/capture.sh` while the Mac is idle. It launches each `--demo`
@@ -39,6 +45,7 @@ design/native-v0.2/run.sh                     # build (release) and open as an .
 .build/release/CartographyConcept --demo X    # X: thinking | question | proposal | before | stale | history
                                               #    nodes | bend | catalog | fetch | imported
                                               #    processing | terrain | viewshed | facilities | derived
+                                              #    elevation | connect | refresh | local
                                               # add --dark for dark appearance
 ```
 
@@ -86,6 +93,13 @@ losing the map selection. The catalog is a native browser, not a web page:
   *Add Points of Interest* step. Undo removes the layer and says the download stays in the project.
 - **Imported layers keep provenance.** The layer appears in Layers with a download badge, and its pinned
   source (release, requested vs delivered area, licence, attribution) appears in Sources and the inspector.
+
+**Catalog decisions recorded 2026-10-16 (M4 review):**
+- M4's core providers are Overture (Places, Buildings, Transportation), Natural Earth, Copernicus GLO-30 and AWS Terrain Tiles.
+- Sample rows ship inside the cached descriptors, so nothing is fetched before Add.
+- Project Folder is local file import in the catalog, with no network.
+- Credentialed sources show "Requires API key" and use Connect… with a Keychain profile.
+- Refresh is previewed before anything is replaced.
 
 Three Overture themes are fetchable in the concept: **Places** (11 categorised POIs drawn as badge,
 glyph or dot symbols), **Buildings** (footprints) and **Transportation** (cased roads, dashed tracks).

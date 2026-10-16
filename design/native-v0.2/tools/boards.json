@@ -456,5 +456,175 @@
         "text": "Returns to Geoprocessing with the same parameters for a rerun."
       }
     ]
+  },
+  {
+    "image": "elevation.png",
+    "out": "14-catalog-elevation.png",
+    "title": "Catalog: elevation sources",
+    "subtitle": "Elevation cards show what the numbers mean: surface vs bare earth, vertical datum, native vs delivered resolution, and a pinned release.",
+    "callouts": [
+      {
+        "x": 238,
+        "y": 390,
+        "label": "Elevation collection",
+        "text": "Copernicus GLO-30, AWS Terrain Tiles and OpenTopography: the M4 core set plus the first credentialed source. CAT-01"
+      },
+      {
+        "x": 487,
+        "y": 352,
+        "label": "Credential state on the card",
+        "text": "A source that needs an API key says so before you open it."
+      },
+      {
+        "x": 643,
+        "y": 591,
+        "label": "Pinned release",
+        "text": "“2021 release (pinned)”. Tiled sources say “No fixed release” instead of pretending. CAT-01"
+      },
+      {
+        "x": 568,
+        "y": 613,
+        "label": "Surface and vertical",
+        "text": "Surface model (DSM) vs bare earth; metres and geoid (EGM2008). CAT-02"
+      },
+      {
+        "x": 568,
+        "y": 666,
+        "label": "Native vs delivered",
+        "text": "30 m native, 30 m delivered, not resampled. Resampling never invents detail. CAT-02"
+      },
+      {
+        "x": 1425,
+        "y": 400,
+        "label": "Plan: what is sent",
+        "text": "Destination, HTTPS byte ranges for 1° tiles, no credentials, and what the request can reveal. CAT-03"
+      }
+    ]
+  },
+  {
+    "image": "connect.png",
+    "out": "15-catalog-connect.png",
+    "title": "Catalog: connect a provider that needs a key",
+    "subtitle": "Credentials are a native connection, not a chat message. The key lives in the Keychain; the plan only names the profile.",
+    "callouts": [
+      {
+        "x": 487,
+        "y": 352,
+        "label": "Requires API key",
+        "text": "Shown on the result before anything is opened."
+      },
+      {
+        "x": 940,
+        "y": 300,
+        "label": "Connect sheet",
+        "text": "Opened by Connect… in place of Add to Map. #338"
+      },
+      {
+        "x": 520,
+        "y": 399,
+        "label": "Secure entry",
+        "text": "A secure field; the key is saved as a Keychain profile."
+      },
+      {
+        "x": 520,
+        "y": 437,
+        "label": "Single destination",
+        "text": "The key is sent only to the provider's host."
+      },
+      {
+        "x": 505,
+        "y": 534,
+        "label": "Never shown",
+        "text": "Not in the plan, logs or project files, and never given to the assistant. CAT-05"
+      },
+      {
+        "x": 1425,
+        "y": 500,
+        "label": "Plan credentials",
+        "text": "“Requires API key · not connected”, then “Profile “OpenTopography” · key hidden”."
+      }
+    ]
+  },
+  {
+    "image": "refresh.png",
+    "out": "16-source-refresh.png",
+    "title": "Source refresh preview",
+    "subtitle": "Refresh shows exactly what will change, what happens to your edits, and that Undo restores the previous snapshot, before anything is replaced.",
+    "callouts": [
+      {
+        "x": 448,
+        "y": 207,
+        "label": "Release to release",
+        "text": "Opened from Preview Refresh… in the layer's Source section. Same provider; a newer pinned release. #360"
+      },
+      {
+        "x": 448,
+        "y": 280,
+        "label": "Counts",
+        "text": "Added, removed, changed and unchanged features for the requested area. CAT-06"
+      },
+      {
+        "x": 448,
+        "y": 388,
+        "label": "Schema changes",
+        "text": "A renamed field is shown, and labels can follow the new field or stay as they are."
+      },
+      {
+        "x": 448,
+        "y": 535,
+        "label": "Your edits",
+        "text": "Features you edited by hand are listed. Keep my edits is the default; never matched by name alone."
+      },
+      {
+        "x": 448,
+        "y": 650,
+        "label": "What it costs",
+        "text": "Download size and destination; the current snapshot stays so Undo restores it exactly."
+      },
+      {
+        "x": 975,
+        "y": 692,
+        "label": "One undo step",
+        "text": "Refresh applies as one Undo step and records a network entry in History."
+      }
+    ]
+  },
+  {
+    "image": "local.png",
+    "out": "17-catalog-project-folder.png",
+    "title": "Catalog: files on this Mac",
+    "subtitle": "Project Folder lists local files with the same card, detail and plan, and makes clear that importing them sends nothing.",
+    "callouts": [
+      {
+        "x": 238,
+        "y": 486,
+        "label": "On This Mac",
+        "text": "Project Folder is local file import in the catalog (decision recorded with this board)."
+      },
+      {
+        "x": 548,
+        "y": 211,
+        "label": "Local result",
+        "text": "Same explained card: geometry, count and licence (your file)."
+      },
+      {
+        "x": 1425,
+        "y": 350,
+        "label": "No network",
+        "text": "Destination This Mac; sends nothing."
+      },
+      {
+        "x": 1425,
+        "y": 528,
+        "label": "No download",
+        "text": "Estimates say “None · local file”; the import still makes a working copy."
+      },
+      {
+        "x": 548,
+        "y": 808,
+        "label": "Sample rows from the file",
+        "text": "Read from the file itself; catalog sources ship their samples with the descriptor."
+      }
+    ]
   }
 ]

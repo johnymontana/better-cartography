@@ -41,6 +41,13 @@ enum CatalogCollection: String, CaseIterable, Identifiable, Hashable {
     static let openData: [CatalogCollection] = [.elevation, .naturalEarth]
 }
 
+struct ElevationFacts {
+    let surface: String
+    let vertical: String
+    let native: String
+    let delivered: String
+}
+
 struct Dataset: Identifiable, Hashable {
     enum LicenseStatus { case known, check, varies }
 
@@ -64,13 +71,23 @@ struct Dataset: Identifiable, Hashable {
     let location: String
     let layer: LayerID?
     let summary: String
+    /// Release shown on the card and pinned in the plan.
+    var release: String = "Unknown in descriptor"
+    /// Elevation-specific facts the card must show (CAT-02).
+    var elevation: ElevationFacts? = nil
+    /// Name of the connection profile this source needs; nil for anonymous sources.
+    var credentialProfile: String? = nil
+    /// A file on this Mac: importing it sends nothing over the network.
+    var isLocal = false
+    /// What the request discloses (CAT-03).
+    var sends = "HTTPS byte-range requests"
 
     static func == (a: Dataset, b: Dataset) -> Bool { a.id == b.id }
     func hash(into h: inout Hasher) { h.combine(id) }
 }
 
 enum Catalog {
-    static let all: [Dataset] = [
+    private static let base: [Dataset] = [
         Dataset(id: "overture.places", collection: .places, title: "Places", path: "theme=places / type=place",
                 provider: "Overture Maps Foundation", geometry: "Points", symbol: "mappin.and.ellipse",
                 tint: Color(red: 0.86, green: 0.47, blue: 0.12),
@@ -162,6 +179,71 @@ enum Catalog {
                 columns: [("NAME", "VARCHAR"), ("ADM0_A3", "VARCHAR"), ("geometry", "GEOMETRY")], sample: [],
                 location: "naturalearthdata.com", layer: nil,
                 summary: "Useful for a locator inset, not for the main map."),
+    ]
+
+    /// Descriptors ship with the app (cached), so search and detail work with no network.
+    static let all: [Dataset] = base.map(enrich) + extras
+
+    private static func enrich(_ source: Dataset) -> Dataset {
+        var d = source
+        if d.id.hasPrefix("overture.") { d.release = "\(Overture.release) (pinned)" }
+        if d.id == "naturalearth.10m" { d.release = "v5.1.2 (pinned)"; d.sends = "HTTPS download of the pinned files" }
+        if d.id == "copernicus.glo30" {
+            d.release = "2021 release (pinned)"
+            d.sends = "HTTPS byte-range requests for 1° tiles"
+            d.elevation = ElevationFacts(surface: "Surface model (DSM): includes buildings and trees",
+                                         vertical: "Metres · EGM2008 geoid",
+                                         native: "30 m (1 arc-second)",
+                                         delivered: "30 m · not resampled")
+        }
+        return d
+    }
+
+    private static let extras: [Dataset] = [
+        Dataset(id: "aws.terrarium", collection: .elevation, title: "AWS Terrain Tiles", path: "Terrarium PNG tiles · z0–15",
+                provider: "Mapzen / AWS Open Data", geometry: "Raster · 1 band", symbol: "square.grid.3x3.topleft.filled",
+                tint: Color(red: 0.45, green: 0.50, blue: 0.40),
+                license: "Mixed open sources · attribution required", licenseStatus: .known,
+                attribution: "Terrain Tiles: Mapzen, with data from SRTM, GMTED, ETOPO1, NED and others; see the tile source list",
+                coverage: "Global", detail: "Resolution varies by place and zoom",
+                estimate: "64 tiles at z13", downloadKB: 3_900,
+                columns: [("band 1", "Float32 · metres · decoded from Terrarium RGB")], sample: [],
+                location: "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png", layer: nil,
+                summary: "Global and keyless. Detail is delivered per zoom, not a native survey resolution.",
+                release: "No fixed release (tiles can change)",
+                elevation: ElevationFacts(surface: "Mixed: bare earth and surface models by region",
+                                          vertical: "Metres · mixed datums by source",
+                                          native: "Varies by source (3–90 m)",
+                                          delivered: "≈ 19 m at z13 · resampled, not native"),
+                sends: "HTTPS tile requests (one per tile)"),
+        Dataset(id: "opentopography.srtmgl1", collection: .elevation, title: "OpenTopography · SRTM GL1", path: "Global DEM API",
+                provider: "OpenTopography", geometry: "Raster · 1 band", symbol: "key.fill",
+                tint: Color(red: 0.30, green: 0.42, blue: 0.62),
+                license: "Per product · shown before Add", licenseStatus: .known,
+                attribution: "SRTM GL1 via OpenTopography; cite the product DOI shown in the plan",
+                coverage: "60°N–56°S", detail: "Requests count against your API quota",
+                estimate: "1 request", downloadKB: 2_400,
+                columns: [("band 1", "Int16 · metres · EGM96")], sample: [],
+                location: "https://portal.opentopography.org/API/globaldem", layer: nil,
+                summary: "Needs a free API key. The key is stored in your Keychain and never shown to the assistant.",
+                release: "SRTM GL1 v3 (pinned)",
+                elevation: ElevationFacts(surface: "Surface model (DSM)",
+                                          vertical: "Metres · EGM96 geoid",
+                                          native: "30 m (1 arc-second)",
+                                          delivered: "30 m · not resampled"),
+                credentialProfile: "OpenTopography",
+                sends: "HTTPS request with your area and API key"),
+        Dataset(id: "local.huts", collection: .local, title: "huts_2026.geojson", path: "Project Folder / data",
+                provider: "This Mac", geometry: "Points", symbol: "doc",
+                tint: Color(red: 0.45, green: 0.45, blue: 0.50),
+                license: "Your file", licenseStatus: .known, attribution: "Your own data: add credit if it comes from someone else",
+                coverage: "Larkspur Range", detail: "WGS 84 · 23 features",
+                estimate: "23 features", downloadKB: 0,
+                columns: [("name", "VARCHAR"), ("beds", "INTEGER"), ("geometry", "GEOMETRY (Point)")],
+                sample: [["1", "Corvid Hut", "24"], ["2", "Wren Lake Shelter", "6"]],
+                location: "~/Maps/Larkspur Range/data/huts_2026.geojson", layer: nil,
+                summary: "A file in the project folder. Importing it is local: nothing is sent over the network.",
+                release: "Modified Oct 12, 2026", isLocal: true, sends: "Nothing: local file"),
     ]
 
     static let suggested = ["overture.places", "overture.transportation", "overture.buildings", "copernicus.glo30"]
@@ -350,7 +432,8 @@ struct CatalogView: View {
             Section(model.collection == .suggested && model.interpretation != nil ? "Best Matches" : model.collection.title) {
                 ForEach(datasets) { d in
                     DatasetRow(dataset: d, reason: model.interpretation?.reasons[d.id],
-                               imported: d.layer.map { model.state.imported.contains($0) } ?? false)
+                               imported: d.layer.map { model.state.imported.contains($0) } ?? false,
+                               needsKey: d.credentialProfile.map { !model.connections.contains($0) } ?? false)
                         .tag(d.id)
                 }
             }
@@ -378,7 +461,7 @@ struct CatalogView: View {
                         .frame(height: 250)
                         .clipShape(.rect(cornerRadius: 12))
                         .overlay(alignment: .bottomLeading) {
-                            Text("Preview from cached sample · not downloaded")
+                            Text(d.isLocal ? "Extent of the file" : "Preview from cached sample · not downloaded")
                                 .font(.caption2.weight(.medium))
                                 .padding(.horizontal, 8).padding(.vertical, 4)
                                 .glassEffect(.regular, in: .capsule)
@@ -397,14 +480,18 @@ struct CatalogView: View {
 
                     Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
                         GridRow { fact("Geometry", d.geometry); fact("Coverage", d.coverage) }
-                        GridRow { fact("Release", d.collection == .elevation || d.collection == .naturalEarth ? "Unknown in descriptor" : Overture.release); fact("Detail", d.detail) }
-                        GridRow { fact("In your area", d.estimate); fact("Download", d.downloadKB > 0 ? "≈ \(sizeText(d.downloadKB)) (estimate)" : "Unknown") }
+                        GridRow { fact(d.isLocal ? "Modified" : "Release", d.release); fact("Detail", d.detail) }
+                        if let e = d.elevation {
+                            GridRow { fact("Surface", e.surface); fact("Vertical", e.vertical) }
+                            GridRow { fact("Native resolution", e.native); fact("Delivered", e.delivered) }
+                        }
+                        GridRow { fact("In your area", d.estimate); fact("Download", d.isLocal ? "None · local file" : d.downloadKB > 0 ? "≈ \(sizeText(d.downloadKB)) (estimate)" : "Unknown") }
                         GridRow {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("License").font(.caption).foregroundStyle(.secondary)
                                 LicenseBadge(dataset: d)
                             }
-                            fact("Checked", "Descriptor cached Oct 14, 2026")
+                            fact("Checked", d.isLocal ? "Read from the file just now" : "Descriptor cached Oct 14, 2026")
                         }
                     }
 
@@ -439,7 +526,8 @@ struct CatalogView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(4)
                         } label: {
-                            Label("Sample Rows", systemImage: "list.bullet.rectangle")
+                            Label(d.isLocal ? "Sample Rows · from the file" : "Sample Rows · shipped with the descriptor (\(d.release))",
+                                  systemImage: "list.bullet.rectangle")
                         }
                     }
 
@@ -478,18 +566,29 @@ struct CatalogView: View {
             .fixedSize()
             Toggle("Clip to area", isOn: $model.clipToArea)
             Spacer()
-            if d.layer == nil {
-                Text("Preview only in this concept").font(.caption).foregroundStyle(.secondary)
+            if let profile = d.credentialProfile, !model.connections.contains(profile) {
+                Text("Requires an API key").font(.caption).foregroundStyle(.secondary)
+                Button {
+                    model.connectFor = d.id
+                } label: {
+                    Label("Connect…", systemImage: "key")
+                }
+                .buttonStyle(.glassProminent)
+                .controlSize(.large)
+            } else {
+                if d.layer == nil {
+                    Text("Preview only in this concept").font(.caption).foregroundStyle(.secondary)
+                }
+                Button {
+                    model.startFetch(d)
+                } label: {
+                    Label(imported ? "In Map" : "Add to Map", systemImage: imported ? "checkmark" : "plus")
+                }
+                .buttonStyle(.glassProminent)
+                .controlSize(.large)
+                .disabled(d.layer == nil || imported || model.fetch != nil || d.licenseStatus == .check)
+                .keyboardShortcut(.return, modifiers: .command)
             }
-            Button {
-                model.startFetch(d)
-            } label: {
-                Label(imported ? "In Map" : "Add to Map", systemImage: imported ? "checkmark" : "plus")
-            }
-            .buttonStyle(.glassProminent)
-            .controlSize(.large)
-            .disabled(d.layer == nil || imported || model.fetch != nil || d.licenseStatus == .check)
-            .keyboardShortcut(.return, modifiers: .command)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
@@ -540,6 +639,7 @@ struct DatasetRow: View {
     let dataset: Dataset
     let reason: String?
     let imported: Bool
+    var needsKey = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -551,6 +651,13 @@ struct DatasetRow: View {
                         Text("In map").font(.caption2.weight(.semibold))
                             .padding(.horizontal, 5).padding(.vertical, 1)
                             .background(.green.opacity(0.18), in: .capsule)
+                    }
+                    if needsKey {
+                        Label("Requires API key", systemImage: "key.fill")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(.orange.opacity(0.14), in: .capsule)
                     }
                 }
                 Text("\(dataset.provider) · \(dataset.geometry)").font(.caption).foregroundStyle(.secondary)
@@ -635,23 +742,37 @@ struct PlanInspector: View {
             Form {
                 Section("Acquisition Plan") {
                     LabeledContent("Source", value: d.title)
-                    LabeledContent("Release", value: d.collection == .elevation || d.collection == .naturalEarth ? "Unknown" : "\(Overture.release) (pinned)")
+                    LabeledContent(d.isLocal ? "Modified" : "Release", value: d.release)
                     LabeledContent("Area", value: model.area.title)
                     Text(model.area.detail).font(.caption).foregroundStyle(.secondary)
                     LabeledContent("Result", value: model.clipToArea ? "Clipped, editable working copy" : "Intersecting features, editable copy")
                     LabeledContent("New layer", value: d.layer?.name ?? "—")
                 }
                 Section("Network") {
-                    LabeledContent("Destination", value: d.location.hasPrefix("s3://overturemaps") ? "overturemaps-us-west-2 (AWS S3)" : d.location)
-                    LabeledContent("Sends", value: "HTTPS byte-range requests")
-                    LabeledContent("Credentials", value: "None · public bucket")
-                    Label("The files requested can reveal the approximate area. No project data or prompts are sent, and the on-device assistant is not involved.",
-                          systemImage: "info.circle")
-                        .font(.caption).foregroundStyle(.secondary)
+                    if d.isLocal {
+                        LabeledContent("Destination", value: "This Mac")
+                        LabeledContent("Sends", value: d.sends)
+                        Label("Importing a local file makes no network request.", systemImage: "lock.shield")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        LabeledContent("Destination", value: d.location.hasPrefix("s3://overturemaps") ? "overturemaps-us-west-2 (AWS S3)" : d.location)
+                        LabeledContent("Sends", value: d.sends)
+                        if let profile = d.credentialProfile {
+                            LabeledContent("Credentials", value: model.connections.contains(profile)
+                                           ? "Profile “\(profile)” · key hidden" : "Requires API key · not connected")
+                        } else {
+                            LabeledContent("Credentials", value: "None · public source")
+                        }
+                        Label(d.credentialProfile == nil
+                              ? "The files requested can reveal the approximate area. No project data or prompts are sent, and the on-device assistant is not involved."
+                              : "The request includes your area and API key. The key comes from your Keychain; it never appears in the plan, logs or the assistant.",
+                              systemImage: "info.circle")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Section("Estimates") {
                     LabeledContent("Features", value: d.estimate)
-                    LabeledContent("Download", value: d.downloadKB > 0 ? "≈ \(sizeText(d.downloadKB))" : "Unknown")
+                    LabeledContent("Download", value: d.isLocal ? "None · local file" : d.downloadKB > 0 ? "≈ \(sizeText(d.downloadKB))" : "Unknown")
                     LabeledContent("Project disk", value: d.downloadKB > 0 ? "≈ \(sizeText(d.downloadKB * 2))" : "Unknown")
                 }
                 Section("Usage") {

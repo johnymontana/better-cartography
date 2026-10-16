@@ -213,6 +213,7 @@ struct InspectorView: View {
                         NSPasteboard.general.setString(d.attribution, forType: .string)
                         model.flash("Attribution copied")
                     }
+                    Button("Preview Refresh…") { model.refreshSource = source }
                     Button("Show in Catalog") {
                         model.selectedDataset = d.id
                         model.collection = d.collection
