@@ -520,8 +520,9 @@ struct AgentRunnerTests {
         #expect(summary.message.contains("stored constraint revalidation") && summary.message.contains("stale_revision"))
         #expect(fixture.host.engine.revision() == 0 && !fixture.host.engine.canUndo())
         #expect(fixture.provider.model.turnsPlayed == 1)
-        #expect(summary.toolCompletions.count == 1)
-        #expect(summary.toolCompletions.first?.outcome.revision == 1)
+        #expect(summary.toolCompletions.map(\.outcome.tag) == ["needs_approval", "success"])
+        #expect(summary.toolCompletions.first?.key == summary.toolCompletions.last?.key)
+        #expect(summary.toolCompletions.last?.outcome.revision == 1)
         #expect(fixture.store.pendingApprovals().isEmpty)
     }
 
