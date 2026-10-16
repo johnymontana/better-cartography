@@ -109,6 +109,12 @@ supply its own oracle or turn a failed/unavailable operation into a pass.
   lifecycle, exact authorization and duplicate-add rejection remain #554/#510 gates.
   This reduced fixture has no manual label placements to preserve through a later edit.
   A refused or unavailable creation attempt is not a successful requested goal.
+  The current FF08 script has no approval turn. A correctly scoped ordinary
+  model-authored request can therefore stop at a proposal even without a model
+  error. Headless completion needs an explicitly authored approval continuation
+  or separately implemented trusted-intent wiring; prompt/provenance claims do
+  not authorize it. Retain that harness gate separately from malformed/foreign
+  arguments and from the native test's actual approval and creation.
 - Continued histories do not establish reopen, forced compaction, concurrent manual
   edit, stale-state, held-effect Stop, permissions, or complete native equivalence.
   #510 and full native integration under #50 retain those scenarios. The actual
