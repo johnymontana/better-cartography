@@ -1349,6 +1349,39 @@ impl JobRegistry {
         ))
     }
 
+    /// Off-Session-lock trusted native preparation. The resulting object pins
+    /// the actual owner/entry; execution never re-resolves a replacement job.
+    pub(crate) fn prepare_owner_cancellation(
+        &self,
+        document_id: carto_core::DocumentId,
+        id: &str,
+    ) -> Result<crate::job_cancel::PreparedOwnerCancellation, SessionError> {
+        let id: JobId = id.parse()?;
+        if let Some(receipt) = self.own_cancellation_receipt(id.as_str()) {
+            let target = receipt.target.ok_or_else(|| SessionError::JobRefused {
+                reason: "this job has no authenticated owner target; use its originating local job control".into(),
+            })?;
+            if target.document_id != document_id {
+                return Err(SessionError::JobRefused {
+                    reason: "job owner belongs to another document".into(),
+                });
+            }
+            return Ok(crate::job_cancel::PreparedOwnerCancellation::Local {
+                owner: self.shared.clone(),
+                target,
+            });
+        }
+        let journal = self
+            .journal()
+            .ok_or_else(|| SessionError::JobNotFound(id.to_string()))?;
+        if journal.document_id() != document_id {
+            return Err(SessionError::JobRefused {
+                reason: "job journal belongs to another document".into(),
+            });
+        }
+        journal.prepare_cancel_from_local_host(id.as_str())
+    }
+
     /// Register a job: `queued`, or the existing job of the same
     /// idempotency key. `Err(JobRefused)` when the admission hook refuses.
     pub(crate) fn same_registry(&self, other: &JobRegistry) -> bool {

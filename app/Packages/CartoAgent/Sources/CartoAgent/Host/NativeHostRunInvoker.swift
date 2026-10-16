@@ -41,6 +41,12 @@ public protocol NativeHostEffectClaim: Sendable {
     func setHostContext(json: String) throws -> String
     func preparePackageWrite() throws -> PreparedPackageContents
     func finishSave(result:JSONValue?,diagnostic:String?)->String
+    /// Off MainActor: resolve and cancel only the captured exact native target.
+    func cancelOwnerJob() -> String
+}
+
+public extension NativeHostEffectClaim {
+    func cancelOwnerJob() -> String { #"{"outcome":"unavailable","state":"native_owner_cancellation_unavailable"}"# }
 }
 
 private struct EngineNativeEffectClaim: NativeHostEffectClaim {
@@ -52,6 +58,7 @@ private struct EngineNativeEffectClaim: NativeHostEffectClaim {
     func setHostContext(json: String) throws -> String { try engine.setNativeHostContextForEffect(proof: proof, json: json) }
     func preparePackageWrite() throws -> PreparedPackageContents { try engine.preparePackageWriteForNativeEffect(proof:proof) }
     func finishSave(result:JSONValue?,diagnostic:String?)->String { proof.finishNativeSave(resultJson:result?.jsonText,diagnostic:diagnostic) }
+    func cancelOwnerJob() -> String { proof.cancelOwnerJob() }
 }
 
 public extension Engine {

@@ -67,6 +67,9 @@ final class DocumentNativeHostAdapter {
             let destination = request.arguments["path"]?.stringValue ?? request.arguments["package_path"]?.stringValue
             let detail = destination.map { " Destination: \($0)." } ?? ""
             decision = confirm("Replace “\(document.displayName ?? "Map")” and discard its unsaved edits?\(detail)", button: "Replace") ? .discardUnsavedWork : .cancel
+        case "job.owner.cancel":
+            guard let jobID = request.arguments["job_id"]?.stringValue else { return nil }
+            decision = confirm("Ask job \(jobID) to stop for “\(document.displayName ?? "Map")”? Files already written will remain.", button: "Request Stop") ? .perform : .cancel
         default:
             decision = confirm("Allow \(request.operationID) for “\(document.displayName ?? "Map")”?", button: "Continue") ? .perform : .cancel
         }
@@ -101,6 +104,12 @@ final class DocumentNativeHostAdapter {
             if ["host.file.pick_import", "host.file.pick_symbol"].contains(request.operationID) { issuance = nil }
             else { issuance = try await handle.prepareEffect(key: "primary") }
             switch request.operationID {
+            case "job.owner.cancel":
+                guard decision == .perform, let issuance else { return .denied(reason: "host.cancellation_decision_required") }
+                // Target preparation, final one-use claim and native transport
+                // run off MainActor/Session. The callback retains actual facts
+                // after issuance, including unknown acknowledgement/settlement.
+                return .engineOutcome(await issuance.cancelOwnerJob())
             case "host.document.open_blank":
                 guard issuance?.beginEffect() == true else { return .cancelled }
                 let created = try NSDocumentController.shared.makeUntitledDocument(ofType: "com.bettercartography.bcarto.project")
@@ -242,8 +251,8 @@ final class DocumentNativeHostAdapter {
             case "host.view.toggle_labels_tool", "host.view.toggle_layers_sidebar", "host.view.toggle_attribute_table":
                 guard issuance?.beginEffect() == true else { return .cancelled }
                 guard let controller=document.windowControllers.compactMap({$0 as? MapWindowController}).first,
-                      controller.performNativeViewAction(request.operationID) else { return .failed(message:"The target document has no corresponding native view") }
-                return .completed(result:.null,summary:"Updated the target document view")
+                      let receipt=controller.performNativeViewAction(request.operationID) else { return .failed(message:"The target document has no corresponding native view") }
+                return .completed(result:receipt.result,summary:receipt.summary)
             case "host.projection_picker.open":
                 guard document.windowForSheet?.contentViewController != nil else { return .failed(message:"The target document has no projection picker presenter") }
                 guard issuance?.beginEffect() == true else { return .cancelled }

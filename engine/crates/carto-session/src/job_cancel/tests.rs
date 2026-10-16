@@ -310,7 +310,7 @@ fn explicit_host_cancel_keeps_model_refusal_and_physical_receipt_distinct() {
             ))
             .name(),
         "unavailable",
-        "typed native authorization remains pending #629, without borrowing CLI authority"
+        "ordinary invocation cannot borrow typed native or CLI authority"
     );
     assert!(
         reader.cancel_job(id.as_str()).is_err(),

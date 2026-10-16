@@ -78,6 +78,10 @@ public struct NativeHostEffectHandle: Sendable {
     public func preparePackageWrite() throws -> PreparedPackageContents {
         guard let claim else { throw CocoaError(.coderInvalidValue) };return try claim.preparePackageWrite()
     }
+    public func cancelOwnerJob() async -> String {
+        guard let claim else { return #"{"outcome":"failed","message":"Native cancellation proof is missing"}"# }
+        return await Task.detached { claim.cancelOwnerJob() }.value
+    }
     public func setHostContext(json: String) async throws -> String {
         guard let claim else { throw CocoaError(.coderInvalidValue) }
         return try await Task.detached { try claim.setHostContext(json: json) }.value

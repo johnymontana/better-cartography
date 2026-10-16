@@ -206,6 +206,7 @@ struct NativeEffectState {
     issued: AtomicBool,
     applied: AtomicBool,
     checkpoint: std::sync::OnceLock<Arc<native::NativeSaveCheckpoint>>,
+    owner_cancel: Option<native::NativeOwnerCancellationSnapshot>,
 }
 
 /// Native-only proof prepared away from MainActor. Issuance is a one-use logical

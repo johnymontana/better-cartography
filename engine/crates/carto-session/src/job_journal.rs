@@ -208,6 +208,10 @@ impl JobJournal {
         }
     }
 
+    pub(crate) fn document_id(&self) -> DocumentId {
+        self.document_id
+    }
+
     pub(crate) fn cancel_target(
         &self,
         job_id: &JobId,
@@ -259,13 +263,23 @@ impl JobJournal {
         })
     }
 
-    /// Explicit CLI-host routing only. Ordinary registry/FFI/model cancellation
-    /// still refuses foreign jobs. A UUID collision is ambiguous, never a reason
-    /// to select another registry or a newer owner after transport failure.
+    /// Explicit CLI-host routing. The typed native adapter separately prepares
+    /// this same exact target before its final authorization claim. Ordinary
+    /// registry/FFI/model cancellation still refuses foreign jobs. A UUID
+    /// collision never selects another registry after transport failure.
     pub(crate) fn cancel_from_local_host(
         &self,
         id: &str,
     ) -> Result<JobCancellationReceipt, SessionError> {
+        self.prepare_cancel_from_local_host(id)?.cancel()
+    }
+
+    /// Resolve once into an authenticated exact target. The host can validate
+    /// its original document/Stop admission after this read and before issuance.
+    pub(crate) fn prepare_cancel_from_local_host(
+        &self,
+        id: &str,
+    ) -> Result<crate::job_cancel::PreparedOwnerCancellation, SessionError> {
         let id = JobId::from_raw(id);
         let mut matches = self.others().into_iter().flat_map(|file| {
             let header = file.header;
@@ -282,6 +296,15 @@ impl JobJournal {
         if matches.next().is_some() {
             return Err(SessionError::Other("job id has multiple journal owners; cancellation refused; inspect the exact registry".into()));
         }
+        let terminal_fallback = (record.state.is_terminal()
+            && record.state != JobState::UnknownEffect)
+            .then(|| JobCancellationReceipt {
+                job_id: id.clone(),
+                target: None,
+                acknowledged: false,
+                state: record.state,
+                physical_completion: JobPhysicalCompletion::Unknown,
+            });
         if let Some(address) = header.cancel {
             if address.document_id != self.document_id {
                 return Err(SessionError::Other(
@@ -289,8 +312,13 @@ impl JobJournal {
                         .into(),
                 ));
             }
-            match crate::job_cancel::cancel_remote(address, id.clone()) {
-                Ok(receipt) => return Ok(receipt),
+            match crate::job_cancel::prepare_remote(address, id.clone()) {
+                Ok(remote) => {
+                    return Ok(crate::job_cancel::PreparedOwnerCancellation::Remote {
+                        remote: Box::new(remote),
+                        terminal_fallback,
+                    });
+                }
                 Err(error)
                     if !record.state.is_terminal() || record.state == JobState::UnknownEffect =>
                 {
@@ -308,13 +336,9 @@ impl JobJournal {
                 header.pid
             )));
         }
-        Ok(JobCancellationReceipt {
-            job_id: id,
-            target: None,
-            acknowledged: false,
-            state: record.state,
-            physical_completion: JobPhysicalCompletion::Unknown,
-        })
+        Ok(crate::job_cancel::PreparedOwnerCancellation::Terminal(
+            terminal_fallback.expect("known terminal fallback was checked"),
+        ))
     }
 
     /// Whether this journal still belongs to this exact session incarnation.

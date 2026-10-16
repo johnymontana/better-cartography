@@ -3,6 +3,18 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
+#[cfg(test)]
+mod owner_cancel_tests;
+
+#[derive(Debug)]
+pub(super) struct NativeOwnerCancellationSnapshot {
+    registry: Arc<crate::JobRegistry>,
+    document_id: carto_core::DocumentId,
+    job_id: String,
+    completed: std::sync::OnceLock<Outcome>,
+    execution: Mutex<()>,
+}
+
 #[derive(Debug)]
 pub(super) struct NativeSaveCheckpoint {
     job: Mutex<Option<crate::JobHandle>>,
@@ -22,6 +34,110 @@ pub enum NativeSaveEffectPreparation {
     Existing(Outcome),
 }
 impl AgentNativeEffectProof {
+    /// Off MainActor and off Engine.session. Resolve one authenticated owner,
+    /// then admit issuance against the original document/run/revision before
+    /// sending cancellation to that exact target. No model-supplied owner facts.
+    pub fn cancel_owner_job(&self) -> Outcome {
+        let Some(snapshot) = &self.state.owner_cancel else {
+            return Outcome::Denied {
+                diagnostic: None,
+                reason_code: "host.not_owner_cancellation".into(),
+                scope: self.state.operation_id.clone(),
+            };
+        };
+        // This private off-main callback is one-shot, including failed target
+        // preparation. Reusing it cannot resolve a different owner after an
+        // unknown transport result. Stop uses independent admission locks.
+        let _execution = snapshot
+            .execution
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(outcome) = snapshot.completed.get() {
+            return outcome.clone();
+        }
+        let outcome = self.cancel_owner_job_once(snapshot);
+        let _ = snapshot.completed.set(outcome.clone());
+        outcome
+    }
+
+    fn cancel_owner_job_once(&self, snapshot: &NativeOwnerCancellationSnapshot) -> Outcome {
+        if self.control.is_stopped() {
+            return Outcome::Cancelled { job_id: None };
+        }
+        if self.control.epoch.invalidated.load(Ordering::Acquire) {
+            return Outcome::Denied {
+                diagnostic: None,
+                reason_code: "host.document_closed_or_changed".into(),
+                scope: self.state.operation_id.clone(),
+            };
+        }
+        let prepared = match snapshot
+            .registry
+            .prepare_owner_cancellation(snapshot.document_id, &snapshot.job_id)
+        {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                return Outcome::Failed {
+                    message: format!(
+                        "Cancellation was not issued because its exact owner target could not be prepared: {error}"
+                    ),
+                };
+            }
+        };
+        match self.claim() {
+            NativeEffectAdmission::Issued => {}
+            NativeEffectAdmission::Stopped => return Outcome::Cancelled { job_id: None },
+            NativeEffectAdmission::StaleRevision { expected, actual } => {
+                return Outcome::StaleRevision { expected, actual };
+            }
+            NativeEffectAdmission::Replaced | NativeEffectAdmission::StateChanged { .. } => {
+                return Outcome::Denied {
+                    diagnostic: None,
+                    reason_code: "host.document_closed_or_changed".into(),
+                    scope: self.state.operation_id.clone(),
+                };
+            }
+            NativeEffectAdmission::AlreadyIssued => {
+                return snapshot
+                    .completed
+                    .get()
+                    .cloned()
+                    .unwrap_or_else(|| Outcome::Denied {
+                        diagnostic: None,
+                        reason_code: "host.owner_cancellation_in_flight".into(),
+                        scope: self.state.operation_id.clone(),
+                    });
+            }
+        }
+        match prepared.cancel() {
+            Ok(receipt) => match serde_json::to_value(&receipt) {
+                Ok(result) if receipt.state == crate::JobState::UnknownEffect => Outcome::Denied {
+                    reason_code: "host.owner_cancellation_unacknowledged".into(),
+                    scope: self.state.operation_id.clone(),
+                    diagnostic: Some(format!(
+                        "Cancellation was not acknowledged; the original effect remains unknown. Actual owner receipt: {result}. Inspect the original job; no effect was retried"
+                    )),
+                },
+                Ok(result) => Outcome::Success {
+                    revision: self.version.revision,
+                    result,
+                    summary: format!(
+                        "Job cancellation observed: {}; physical completion {:?}; acknowledgement {}. Published output is not undone",
+                        receipt.state.as_str(),
+                        receipt.physical_completion,
+                        receipt.acknowledged
+                    ),
+                },
+                Err(error) => Outcome::Failed {
+                    message: error.to_string(),
+                },
+            },
+            Err(error) => Outcome::Failed {
+                message: error.to_string(),
+            },
+        }
+    }
+
     /// Actual callback reconciliation. Call off MainActor; no engine or commit
     /// mutex is held while journaling/delivering this real checkpoint outcome.
     pub fn finish_native_save(
@@ -190,6 +306,28 @@ impl Session {
             issued: AtomicBool::new(false),
             applied: AtomicBool::new(false),
             checkpoint: std::sync::OnceLock::new(),
+            owner_cancel: if prepared.request.operation_id == "job.owner.cancel" {
+                let id = prepared
+                    .request
+                    .arguments
+                    .get("job_id")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| {
+                        Outcome::problem("/job_id", "required", "An existing job UUID is required")
+                    })?;
+                let _: crate::JobId = id.parse().map_err(|_| {
+                    Outcome::problem("/job_id", "format", "A valid job UUID is required")
+                })?;
+                Some(NativeOwnerCancellationSnapshot {
+                    registry: self.jobs(),
+                    document_id: self.document_id(),
+                    job_id: id.to_owned(),
+                    completed: std::sync::OnceLock::new(),
+                    execution: Mutex::new(()),
+                })
+            } else {
+                None
+            },
         });
         let state = {
             // Acquire metadata before the cancellation gate. No observer, SQL,

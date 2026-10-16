@@ -211,7 +211,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Job,
         kind: Kind::Action,
-        summary: "Owner-directed cross-process cancellation is implemented only for the explicit local CLI host command. Typed native host authorization and owner-fact capture remain pending #629; controlled invocation is unavailable. The actual host client obtains immutable document/incarnation/registry/registration facts from an authenticated owner; model arguments never confer that authority. Acknowledgement, logical outcome and physical completion remain distinct. Full activation/inventory remain #691/#326.",
+        summary: "Ask one exact authenticated job owner to stop through the typed native host or explicit CLI host command. Native requests require the user's actual decision; immutable document/incarnation/registry/registration facts come from the captured host and authenticated owner, never model arguments. Acknowledgement, logical outcome and physical completion remain distinct, and published output is not undone. Ordinary controlled engine invocation remains unavailable.",
         arguments: &[arg(
             "job_id",
             ValueType::String,
@@ -221,7 +221,7 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Json {
             schema: "jobs.schema.json#/$defs/JobCancellationReceipt",
         },
-        availability: pending("#629"),
+        availability: Availability::HostOnly,
         effect: Effect::SettingsChange,
         prerequisites: &[Prerequisite::OpenDocument, Prerequisite::UserConsent],
         cancellable: false,
@@ -234,12 +234,20 @@ pub(super) const ROWS: &[Capability] = &[
             "throwing_observer_cannot_skip_hook_or_kill_the_listener",
             "throwing_hook_is_not_retried_and_later_independent_request_still_works",
             "second_cli_cancels_real_export_before_publication_and_duplicate_retry_does_not_run",
+            "native_owner_cancel_keeps_exact_receipt_and_physical_pending_without_repeating_hooks",
+            "native_owner_cancel_old_permission_cannot_target_after_stop_close_replacement_or_edit",
+            "native_owner_cancel_collision_and_missing_transport_issue_nothing",
+            "native_control_cancels_separate_process_export_and_cli_observes_same_physical_result",
+            "native_control_preserves_save_as_close_exit_and_already_published_truth",
         ],
         bindings: Bindings {
             session: &["cancel_job_from_local_host"],
-            ffi: &[],
+            ffi: &["NativeEffectProof.cancel_owner_job"],
             cli: &["job cancel"],
-            native: &[],
+            native: &[
+                "DocumentNativeHostAdapter",
+                "NativeHostEffectHandle.cancelOwnerJob",
+            ],
         },
     },
     Capability {
