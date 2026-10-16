@@ -764,6 +764,7 @@ public actor AgentRunner {
                 monitor.stop(reason: "The active compute budget was exhausted.", kind: .budget)
             }
             defer { timer.cancel(); monitor.endCompute() }
+            let generationStarted = ContinuousClock.now
             let generation = try await coordinator.generate(request, lease: acquired)
             monitor.track(generation)
             var generationError: ProviderError?
@@ -792,6 +793,12 @@ public actor AgentRunner {
                     if error != .generationFailed("runner.turn_boundary") { generationError = error }
                 case .started: send(.generationStarted, runID: runID)
                 case .toolCalled: break
+                }
+                // Adopt the actual terminal/partial transcript above before a
+                // diagnostic write can fail; retained effects must not disappear.
+                if let metrics = event.metricsPayload(generationID: generation.id, elapsed: generationStarted.duration(to: .now)) {
+                    try store.record(ConversationEvent(conversationID: conversationID, runID: runID, kind: .toolResult,
+                        payload: metrics)) // No capability/key: metadata is never a performed tool or effect.
                 }
             }
             _ = try? await generation.result()
@@ -1008,7 +1015,7 @@ public actor AgentRunner {
         context = current
         // Diagnostics can contain model step IDs. Fence them as data, so they
         // cannot become new instructions or grant a broader tool scope.
-        launch(prompt: "Completion was not established. For an observation, read current facts then answer in plain text; no finish or plan is needed. For effects, use the admitted plan and verify missing work without replaying successes; submit a plan before any effect. Ask actual missing input or finish blocked/refused with unperformed parts.\n" + Untrusted(diagnostic, origin: "completion diagnostic").text)
+        launch(prompt: "Completion was not established. For current map facts, make a read for this request (inspect the read tool if missing), then answer plainly; history is not that read. For effects, use the admitted plan and verify missing work without replaying successes; submit a plan before any effect. Ask actual missing input or finish blocked/refused with unperformed parts.\n" + Untrusted(diagnostic, origin: "completion diagnostic").text)
     }
 
     private static func currentRunFacts(snapshot: AgentRunMonitor.Snapshot) -> String {

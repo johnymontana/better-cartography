@@ -65,6 +65,30 @@ struct FakeGenerationTests {
         #expect(handle.terminalResponseText(in: result) == nil)
     }
 
+    @Test func terminalMetricsKeepReportedNullAndZeroWithoutContentOrInventedUsage() throws {
+        let id = GenerationHandle.ID()
+        let result = GenerationResult(transcript: Transcript(entries: []), text: "PRIVATE response", total: .milliseconds(40),
+            usage: GenerationUsage(inputTokens: nil, outputTokens: 0, reasoningTokens: 3))
+        let payload = try #require(GenerationEvent.completed(result).metricsPayload(generationID: id, elapsed: .milliseconds(45)))
+        let metrics = try JSONValue.parse(payload.json)["generation_metrics"]
+        #expect(metrics?["generation_id"] == .string(id.rawValue.uuidString))
+        #expect(metrics?["usage_status"] == .string("reported") && metrics?["input_tokens"] == .null)
+        #expect(metrics?["output_tokens"] == .integer(0) && metrics?["reasoning_tokens"] == .integer(3))
+        #expect(metrics?["sdk_total_ms"]?.doubleValue == 40 && metrics?["observed_elapsed_ms"]?.doubleValue == 45)
+        #expect(!payload.truncated && payload.bytes <= 1024 && !payload.json.contains("PRIVATE"))
+        let missing = [GenerationEvent.failed(.generationFailed("PRIVATE error")), .canceled(latency: .milliseconds(7))]
+        for event in missing {
+            let absent = try #require(event.metricsPayload(generationID: id, elapsed: .milliseconds(50)))
+            let values = try JSONValue.parse(absent.json)["generation_metrics"]
+            #expect(values?["usage_status"] == .string("unavailable"))
+            #expect(values?["input_tokens"] == .null && values?["output_tokens"] == .null && values?["reasoning_tokens"] == .null)
+            #expect(values?["sdk_total_ms"] == .null && !absent.json.contains("PRIVATE"))
+            if case .canceled = event { #expect(values?["cancellation_latency_ms"]?.doubleValue == 7) }
+            else { #expect(values?["cancellation_latency_ms"] == .null) }
+        }
+        #expect(GenerationEvent.progress(.streaming).metricsPayload(generationID: id, elapsed: .zero) == nil)
+    }
+
     @Test func cancelEndsTheStreamWithinFiftyMilliseconds() async throws {
         let fragments = (0..<200).map { FakeTurn.Step.text("word\($0) ") }
         let provider = Fixtures.textProvider([FakeTurn(steps: fragments)], fragmentDelay: .milliseconds(10))

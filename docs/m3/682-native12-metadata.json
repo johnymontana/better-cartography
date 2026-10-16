@@ -1,0 +1,280 @@
+{
+  "schema_version": 1,
+  "recorded_at": "2026-10-16T00:06:15.308185+00:00",
+  "source_head": "4452c52937f867cd02df78d627c45b5765391216",
+  "app_tree": "b452667e3eca6a6ca783656713d4cb9d140fae64",
+  "engine_tree": "ba371742a111d6a960d63f7573578165de8cf62d",
+  "preparation_sha256": "5dc630e4086bf1cc8d754b05bad503b391eff14e79a315736e4312cbfff02cac",
+  "main_executable_sha256": "237cf27d012e9301524585b0014ac2a81f71852ab65f26c3bd363d3e373a2e31",
+  "app_files_unchanged": true,
+  "owned_process_absent_after_quit": true,
+  "profile_id": "qwen3-4b-pair",
+  "capability_scope": "interactivePreview; controlled production native Chat",
+  "hardware": "Apple M3 Max64GiB; not16GBqualification",
+  "macOS": "27.0.1",
+  "read_task_attempts": 2,
+  "read_task_successes": 2,
+  "user_stop_scenarios": {
+    "attempts": 1,
+    "successes": 1,
+    "observed": "Actual native Stop clicked after generation; schema and substantive actual read receipts retained, no generated answer accepted, cancelled atrevision38; freshChatreadcompletedafterward.",
+    "click_and_ax_roundtrip_seconds": 2.4254,
+    "physical_cancellation_latency_seconds": null,
+    "limit": "No held-effect/job/persistence race or subsecond cancellation qualification."
+  },
+  "save_close_reopen": {
+    "verified": true,
+    "run_id": "5de1e890-6f8c-4116-a1f8-a3c7c2975900",
+    "answer_and_actual_read_restored": true,
+    "observed_activity": "Ready",
+    "no_replay_runs_at_reopen": 1
+  },
+  "full_project_json_unchanged": true,
+  "effects_count": 0,
+  "output_tokens": null,
+  "output_tokens_status": "not retained by this source; unavailable, not inferred from512cap",
+  "confinement": "Offline environment metadata in copied app and local-only model path; native OS-level network confinement not established",
+  "qualification": "Small actual native proof only; no fullscope/qualifyingcorpus/16GB/cartographer/visual/VoiceOver/fullCI acceptance",
+  "source_evidence_sha256": "001e317291d3cd7d7ac493335004821210b22f42120fd0e1ec167128fa5c777f",
+  "conversation_backup": {
+    "sha256": "f9d3ba583fb2d3527feb0f7149efce51a0b7423d898601a188617d550e48a0f9",
+    "bytes": 573440
+  },
+  "runs": [
+    {
+      "id": "5de1e890-6f8c-4116-a1f8-a3c7c2975900",
+      "conversation_id": "18caa576-00f5-402b-a69c-c7c808461667",
+      "state": "completed",
+      "base_revision": 38,
+      "final_revision": 38,
+      "started_at": 1792108964.122167,
+      "ended_at": 1792108981.123388,
+      "model": {
+        "quantization": "4-bit, group 64",
+        "reference": {
+          "kind": "mlx",
+          "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+          "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+        },
+        "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+        "runtime": "mlx-swift-lm 3.32.3",
+        "weights_bytes": 2277298813
+      },
+      "run_seconds": 17.00122094154358,
+      "actual_manifest_tool_calls": [
+        {
+          "operation_key": "op:5de1e890-6f8c-4116-a1f8-a3c7c2975900:2"
+        },
+        {
+          "operation_key": "op:5de1e890-6f8c-4116-a1f8-a3c7c2975900:3"
+        }
+      ],
+      "actual_read_count": 1,
+      "response_count": 1,
+      "response_records_sha256": "c5c8b513f3acba73eff950c57a296b4ae75442df4e0bc2ba44755d17ed760792",
+      "input_counts": [
+        {
+          "context_ceiling": 4096,
+          "fits": true,
+          "input_tokens": 2754,
+          "method": "modelTemplate",
+          "reserved_output": 512,
+          "stage": "proposed_before_sdk"
+        },
+        {
+          "context_ceiling": 4096,
+          "fits": true,
+          "input_tokens": 2754,
+          "maximum_response_tokens": 512,
+          "method": "modelTemplate",
+          "reserved_output": 512,
+          "stage": "actual_executor_request"
+        },
+        {
+          "context_ceiling": 4096,
+          "fits": true,
+          "input_tokens": 2902,
+          "maximum_response_tokens": 512,
+          "method": "modelTemplate",
+          "reserved_output": 512,
+          "stage": "actual_executor_request"
+        },
+        {
+          "context_ceiling": 4096,
+          "fits": true,
+          "input_tokens": 3058,
+          "maximum_response_tokens": 512,
+          "method": "modelTemplate",
+          "reserved_output": 512,
+          "stage": "actual_executor_request"
+        },
+        {
+          "context_ceiling": 4096,
+          "fits": true,
+          "input_tokens": 3345,
+          "maximum_response_tokens": 512,
+          "method": "modelTemplate",
+          "reserved_output": 512,
+          "stage": "actual_executor_request"
+        }
+      ]
+    },
+    {
+      "id": "54ac2dbd-3894-4751-924c-e48a340876f8",
+      "conversation_id": "e947f019-3e1f-4f9f-b459-796f4c519e86",
+      "state": "cancelled",
+      "base_revision": 38,
+      "final_revision": 38,
+      "started_at": 1792109051.315011,
+      "ended_at": 1792109061.7349172,
+      "model": {
+        "quantization": "4-bit, group 64",
+        "reference": {
+          "kind": "mlx",
+          "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+          "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+        },
+        "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+        "runtime": "mlx-swift-lm 3.32.3",
+        "weights_bytes": 2277298813
+      },
+      "run_seconds": 10.41990613937378,
+      "actual_manifest_tool_calls": [
+        {
+          "operation_key": "op:54ac2dbd-3894-4751-924c-e48a340876f8:2"
+        },
+        {
+          "operation_key": "op:54ac2dbd-3894-4751-924c-e48a340876f8:3"
+        }
+      ],
+      "actual_read_count": 1,
+      "response_count": 0,
+      "response_records_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "input_counts": [
+        {
+          "context_ceiling": 4096,
+          "fits": true,
+          "input_tokens": 2754,
+          "method": "modelTemplate",
+          "reserved_output": 512,
+          "stage": "proposed_before_sdk"
+        },
+        {
+          "context_ceiling": 4096,
+          "fits": true,
+          "input_tokens": 2754,
+          "maximum_response_tokens": 512,
+          "method": "modelTemplate",
+          "reserved_output": 512,
+          "stage": "actual_executor_request"
+        },
+        {
+          "context_ceiling": 4096,
+          "fits": true,
+          "input_tokens": 2910,
+          "maximum_response_tokens": 512,
+          "method": "modelTemplate",
+          "reserved_output": 512,
+          "stage": "actual_executor_request"
+        },
+        {
+          "context_ceiling": 4096,
+          "fits": true,
+          "input_tokens": 3066,
+          "maximum_response_tokens": 512,
+          "method": "modelTemplate",
+          "reserved_output": 512,
+          "stage": "actual_executor_request"
+        },
+        {
+          "context_ceiling": 4096,
+          "fits": true,
+          "input_tokens": 3353,
+          "maximum_response_tokens": 512,
+          "method": "modelTemplate",
+          "reserved_output": 512,
+          "stage": "actual_executor_request"
+        }
+      ]
+    },
+    {
+      "id": "d6f232ea-3162-4f96-9d49-b50108841ba8",
+      "conversation_id": "0dc4e418-75f2-4068-865a-2f9dc91c3faf",
+      "state": "completed",
+      "base_revision": 38,
+      "final_revision": 38,
+      "started_at": 1792109082.598483,
+      "ended_at": 1792109097.986786,
+      "model": {
+        "quantization": "4-bit, group 64",
+        "reference": {
+          "kind": "mlx",
+          "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+          "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+        },
+        "resolved_commit": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+        "runtime": "mlx-swift-lm 3.32.3",
+        "weights_bytes": 2277298813
+      },
+      "run_seconds": 15.38830280303955,
+      "actual_manifest_tool_calls": [
+        {
+          "operation_key": "op:d6f232ea-3162-4f96-9d49-b50108841ba8:2"
+        },
+        {
+          "operation_key": "op:d6f232ea-3162-4f96-9d49-b50108841ba8:3"
+        }
+      ],
+      "actual_read_count": 1,
+      "response_count": 1,
+      "response_records_sha256": "c5c8b513f3acba73eff950c57a296b4ae75442df4e0bc2ba44755d17ed760792",
+      "input_counts": [
+        {
+          "context_ceiling": 4096,
+          "fits": true,
+          "input_tokens": 2754,
+          "method": "modelTemplate",
+          "reserved_output": 512,
+          "stage": "proposed_before_sdk"
+        },
+        {
+          "context_ceiling": 4096,
+          "fits": true,
+          "input_tokens": 2754,
+          "maximum_response_tokens": 512,
+          "method": "modelTemplate",
+          "reserved_output": 512,
+          "stage": "actual_executor_request"
+        },
+        {
+          "context_ceiling": 4096,
+          "fits": true,
+          "input_tokens": 2901,
+          "maximum_response_tokens": 512,
+          "method": "modelTemplate",
+          "reserved_output": 512,
+          "stage": "actual_executor_request"
+        },
+        {
+          "context_ceiling": 4096,
+          "fits": true,
+          "input_tokens": 3056,
+          "maximum_response_tokens": 512,
+          "method": "modelTemplate",
+          "reserved_output": 512,
+          "stage": "actual_executor_request"
+        },
+        {
+          "context_ceiling": 4096,
+          "fits": true,
+          "input_tokens": 3342,
+          "maximum_response_tokens": 512,
+          "method": "modelTemplate",
+          "reserved_output": 512,
+          "stage": "actual_executor_request"
+        }
+      ]
+    }
+  ],
+  "archive_scope": "Bounded metadata only; raw SQLite, full prompt/transcript, binaries and weights stay local. Source/native12 evidence remains for its recorded frozen4452 app, not this new candidate."
+}
