@@ -40,6 +40,14 @@ public final class ModelHostAdapter: Sendable {
     private let management: ModelManagement
     public init(management: ModelManagement) { self.management = management }
 
+    /// Trusted runtime composition only. Headless inference receives this closed
+    /// five-operation adapter, never the installer-capable management facade.
+    public static func live(rootDirectory: URL, coordinator: ResourceCoordinator) throws -> ModelHostAdapter {
+        let store = LocalModelStore(rootDirectory: rootDirectory)
+        let management = try ModelManagement.live(store: store, unload: { await coordinator.unload(reference: $0) })
+        return ModelHostAdapter(management: management)
+    }
+
     static func accepts(_ request: JSONValue) -> Bool {
         let operation = request["operation_id"]?.stringValue
         let target = operation == "capability.registry.run" ? request["arguments"]?["id"]?.stringValue : operation

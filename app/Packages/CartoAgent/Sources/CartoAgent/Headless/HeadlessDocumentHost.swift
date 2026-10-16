@@ -9,7 +9,7 @@ import Foundation
 public final class HeadlessDocumentHost: AgentRunHost, Sendable {
     private let engine: Engine
     private let modelAdapter: ModelHostAdapter?
-    public init(engine: Engine, modelManagement: ModelManagement? = nil) { self.engine = engine; modelAdapter = modelManagement.map { ModelHostAdapter(management: $0) } }
+    public init(engine: Engine, modelAdapter: ModelHostAdapter? = nil) { self.engine = engine; self.modelAdapter = modelAdapter }
     public func beginRun(documentID: String, capabilityScope: AgentCapabilityScope) throws -> any AgentRunBinding {
         let manifest = try CapabilityManifest(json: engine.capabilitiesJSON())
         return Binding(engine: engine, modelAdapter: modelAdapter, invoker: try engine.beginNativeAgentRun(documentID: documentID,

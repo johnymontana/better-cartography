@@ -181,9 +181,9 @@ public final class NativeHostRouter: CapabilityInvoker, @unchecked Sendable {
     private let modelAdapter: ModelHostAdapter?
     public static let capacity = 256
 
-    public init(engine: any NativeHostEngine, modelManagement: ModelManagement? = nil) throws {
+    public init(engine: any NativeHostEngine, modelAdapter: ModelHostAdapter? = nil) throws {
         self.engine = engine
-        modelAdapter = modelManagement.map { ModelHostAdapter(management: $0) }
+        self.modelAdapter = modelAdapter
         target = engine.documentId()
         defaultOwner = RunOwner(invoker: try engine.beginNativeAgentRun(documentID: target))
         let manifest = try CapabilityManifest(json: engine.capabilitiesJson())

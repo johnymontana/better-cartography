@@ -151,12 +151,11 @@ public actor HeadlessRuntime {
         let (store, _) = try service.store(for: engine.documentId(), parentDocumentID: engine.parentDocumentId(),
             currentRevision: engine.revision(), jobs: source, packagePath: package)
         let conversation = try store.createConversation(title: task)
-        let modelManagement: ModelManagement?
+        let modelAdapter: ModelHostAdapter?
         if case .local(_, let directory) = configuration.provider {
-            let store = LocalModelStore(rootDirectory: directory)
-            modelManagement = try ModelManagement.live(store: store, unload: { await coordinator.unload(reference: $0) })
-        } else { modelManagement = nil }
-        let runner = AgentRunner(documentID: engine.documentId(), host: HeadlessDocumentHost(engine: engine, modelManagement: modelManagement), coordinator: coordinator,
+            modelAdapter = try ModelHostAdapter.live(rootDirectory: directory, coordinator: coordinator)
+        } else { modelAdapter = nil }
+        let runner = AgentRunner(documentID: engine.documentId(), host: HeadlessDocumentHost(engine: engine, modelAdapter: modelAdapter), coordinator: coordinator,
             store: store, conversationID: conversation, jobBridge: bridge, capabilityScope: configuration.capabilityScope)
         self.taskID = task; self.outDirectory = directory; self.budgets = budgets; self.limitsJSON = limits
         self.engine = engine; self.bridge = bridge

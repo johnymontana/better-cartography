@@ -7,6 +7,26 @@ import Testing
 @testable import CartoAgent
 
 struct ModelHostAdapterTests {
+    @Test func localRuntimeFactoryInjectsOnlyTheTypedAdapterAndDoesNotInstallMissingModels() throws {
+        let directory = try TemporaryDirectory()
+        let root = directory.url.appendingPathComponent("Models", isDirectory: true)
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+        let adapter = try ModelHostAdapter.live(rootDirectory: root, coordinator: coordinator)
+        let engine = Engine()
+        let host = HeadlessDocumentHost(engine: engine, modelAdapter: adapter)
+        let binding = try host.beginRun(documentID: engine.documentId(), capabilityScope: .full)
+        let result = Outcome.decode(try binding.invoke(operationID: "model.catalog.list", argumentsJSON: "{}",
+            expectedRevision: nil, idempotencyKey: "factory-catalog"))
+        guard case .success(_, let page, _) = result else {
+            Issue.record("Typed configured runtime did not return its actual empty-store catalog: \(result)")
+            return
+        }
+        #expect(page["entries"]?.arrayValue?.first?["state"]?["state"] == .string("missing"))
+        let paths = FileManager.default.enumerator(atPath: root.path)?.allObjects as? [String] ?? []
+        #expect(!paths.contains { $0.hasSuffix(".safetensors") })
+        #expect(engine.jobList().isEmpty && engine.revision() == 0 && !engine.canUndo())
+    }
+
     @Test(arguments: [false, true])
     func allFiveRowsRunThroughTheManifestBridgeAndActualEnginePolicy(headless: Bool) async throws {
         let setup = try ModelManagementTests.Setup()
@@ -14,8 +34,8 @@ struct ModelHostAdapterTests {
         let engine = Engine()
         let host: any AgentRunHost =
             headless
-            ? HeadlessDocumentHost(engine: engine, modelManagement: setup.management)
-            : try NativeHostRouter(engine: engine, modelManagement: setup.management)
+            ? HeadlessDocumentHost(engine: engine, modelAdapter: ModelHostAdapter(management: setup.management))
+            : try NativeHostRouter(engine: engine, modelAdapter: ModelHostAdapter(management: setup.management))
         let run = try host.beginRun(documentID: engine.documentId(), capabilityScope: .full)
         let turn = TurnContext(runID: UUID(), startingRevision: 0)
         let tools = try ToolCatalog(
@@ -83,14 +103,14 @@ struct ModelHostAdapterTests {
     @Test func headlessRuntimeUsesTheSameTypedStoreAndDoesNotInventOSConsent() async throws {
         let setup = try ModelManagementTests.Setup()
         let engine = Engine()
-        let binding = try HeadlessDocumentHost(engine: engine, modelManagement: setup.management).beginRun(
+        let binding = try HeadlessDocumentHost(engine: engine, modelAdapter: ModelHostAdapter(management: setup.management)).beginRun(
             documentID: engine.documentId(), capabilityScope: .full)
         let result = Outcome.decode(
             try binding.invoke(
                 operationID: "capability.registry.run", argumentsJSON: #"{"id":"model.catalog.list","arguments":{}}"#,
                 expectedRevision: 0, idempotencyKey: "wrapped-catalog"))
         #expect(result.tag == "success")
-        let native = try NativeHostRouter(engine: engine, modelManagement: setup.management).bindAgentRun(
+        let native = try NativeHostRouter(engine: engine, modelAdapter: ModelHostAdapter(management: setup.management)).bindAgentRun(
             documentID: engine.documentId())
         let equivalent = Outcome.decode(
             try native.invoke(
@@ -119,7 +139,7 @@ struct ModelHostAdapterTests {
     @Test func previewAndStopCannotAcquireModelAuthority() throws {
         let setup = try ModelManagementTests.Setup()
         let engine = Engine()
-        let router = try NativeHostRouter(engine: engine, modelManagement: setup.management)
+        let router = try NativeHostRouter(engine: engine, modelAdapter: ModelHostAdapter(management: setup.management))
         let preview = try router.bindAgentRun(
             documentID: engine.documentId(),
             allowedOperationIDs: AgentCapabilityScope.interactivePreview.allowedOperationIDs.map { $0.sorted() },
@@ -146,7 +166,7 @@ struct ModelHostAdapterTests {
         try await setup.installAll()
         let before = setup.text.store.installRecord(repo: setup.text.entry.repo, commit: setup.text.entry.commit)
         let engine = Engine()
-        let router = try NativeHostRouter(engine: engine, modelManagement: setup.management)
+        let router = try NativeHostRouter(engine: engine, modelAdapter: ModelHostAdapter(management: setup.management))
         let run = try router.bindAgentRun(documentID: engine.documentId())
         let outcome = Outcome.decode(
             try run.invoke(
@@ -198,7 +218,7 @@ struct ModelHostAdapterTests {
         let bridge = coordinator.attach(to: engine)
         defer { bridge.detach() }
         #expect(JobKind.model.isHeavy)
-        let router = try NativeHostRouter(engine: engine, modelManagement: setup.management)
+        let router = try NativeHostRouter(engine: engine, modelAdapter: ModelHostAdapter(management: setup.management))
         let run = try router.bindAgentRun(documentID: engine.documentId())
         let result = Outcome.decode(
             try run.invoke(
@@ -213,7 +233,7 @@ struct ModelHostAdapterTests {
         let setup = try ModelManagementTests.Setup()
         let before = await setup.management.profile()
         let engine = Engine()
-        let router = try NativeHostRouter(engine: engine, modelManagement: setup.management)
+        let router = try NativeHostRouter(engine: engine, modelAdapter: ModelHostAdapter(management: setup.management))
         let run = try router.bindAgentRun(documentID: engine.documentId())
         var request: [String: JSONValue] = [
             "operation_id": .string("model.profile.set"), "arguments": .object(["profile_id": .string("system-only")]),
