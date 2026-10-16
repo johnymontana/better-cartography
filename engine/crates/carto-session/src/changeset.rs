@@ -54,7 +54,11 @@
 //! refused (`operation_id_reused`) rather than prepared and committed a
 //! second time. Save As keeps the session's history, so it carries the
 //! committed records over to the new identity (they can still be
-//! reverted), while a prepared one is `document_replaced`.
+//! reverted), while a prepared one is `document_replaced`. Revert to Saved
+//! retains the same document's inspection/retry records, invalidates every old
+//! incarnation's edit authority and releases its column snapshots; commit and
+//! revert then report `document_replaced` before any terminal fast path.
+//! Opening another document clears the old document's records and retry keys.
 //!
 //! The step vocabulary ([`STEP_ROWS`]) is the project-only rows backed by
 //! one `Command` each. Tree moves and grouping, CRS and terrain edits, and
@@ -78,6 +82,11 @@ use crate::capabilities::{
 use crate::data_commands::ColumnSnapshot;
 use crate::invoke::{Outcome, ValidationProblem};
 use crate::{Bbox, Session, SessionError};
+
+mod inverse;
+use inverse::inverse;
+#[cfg(test)]
+mod replacement_tests;
 
 /// The manifest rows a change-set step may name: project-only, reversible
 /// edits backed by one `Command` each.
@@ -315,7 +324,9 @@ pub struct StepRecord {
     pub after: Option<Value>,
     /// The session-owned snapshot of old column values for a committed
     /// `data.column.set` (#595). It is retained until ledger eviction or
-    /// session close; clients cannot choose or mutate this table.
+    /// session close or document replacement; after replacement the identifier
+    /// is historical metadata, never authority to restore the old table.
+    /// Clients cannot choose or mutate this table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub column_snapshot: Option<String>,
     /// The step changes nothing (the value is already the one asked for).
@@ -724,17 +735,14 @@ fn prepare_label_remove(s: &Session, a: &mut Arguments) -> Result<PreparedStep, 
 
 fn prepare_view(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
     let extent: Bbox = a.get("extent")?;
-    // Stricter than the direct call, which the canvas drives: an agent's
-    // extent is finite with min < max on both axes, or it is refused.
-    let finite = [extent.min_x, extent.min_y, extent.max_x, extent.max_y]
-        .iter()
-        .all(|v| v.is_finite());
-    if !finite || extent.min_x >= extent.max_x || extent.min_y >= extent.max_y {
+    // #633 requires the same valid view for native setters and package loads.
+    // Keep the agent's typed argument refusal, including overflowing spans.
+    if !extent.is_valid() {
         return Err(a.refuse(
             "extent",
             "range",
             format!(
-                "an extent is finite with min_x < max_x and min_y < max_y, not [{}, {}, {}, {}]",
+                "an extent and its spans are finite with min_x < max_x and min_y < max_y, not [{}, {}, {}, {}]",
                 extent.min_x, extent.min_y, extent.max_x, extent.max_y
             ),
         ));
@@ -1147,127 +1155,6 @@ pub(crate) fn current_value(
     }
 }
 
-/// The steps that put `step`'s value `before` back: rows and their
-/// arguments, in order (one per label override for `/labels`).
-fn inverse(step: &StepRecord) -> Vec<(&'static str, Value)> {
-    let args = step.arguments.as_object().cloned().unwrap_or_default();
-    let layer_id = args.get("layer_id").cloned().unwrap_or(Value::Null);
-    if matches!(
-        step.operation.as_str(),
-        "data.column.add" | "data.join.apply"
-    ) {
-        return added_columns(step)
-            .into_iter()
-            .map(|name| {
-                (
-                    "data.column.remove",
-                    json!({"layer_id": layer_id, "name": name}),
-                )
-            })
-            .collect();
-    }
-    match step.path.as_str() {
-        "/style" => {
-            return vec![(
-                "layer.style.set",
-                json!({"layer_id": layer_id, "style": step.before}),
-            )];
-        }
-        "/raster_style" => {
-            return vec![(
-                "style.raster.set",
-                json!({"layer_id": layer_id, "style": step.before}),
-            )];
-        }
-        "/labels" => {
-            let before = step.before.as_object().cloned().unwrap_or_default();
-            return before
-                .into_iter()
-                .map(|(feature_id, label_override)| {
-                    let feature_id: Value =
-                        feature_id.parse::<i64>().map_or(Value::Null, Value::from);
-                    (
-                        "label.override.set",
-                        json!({"layer_id": layer_id, "feature_id": feature_id,
-                               "override": label_override}),
-                    )
-                })
-                .collect();
-        }
-        _ => {}
-    }
-    vec![inverse_value(step)]
-}
-
-/// The step that puts a single value `before` back.
-fn inverse_value(step: &StepRecord) -> (&'static str, Value) {
-    let args = step.arguments.as_object().cloned().unwrap_or_default();
-    let layer_id = args.get("layer_id").cloned().unwrap_or(Value::Null);
-    let before = step.before.clone();
-    match step.operation.as_str() {
-        "layer.opacity.set" => (
-            "layer.opacity.set",
-            json!({"layer_id": layer_id, "opacity": before}),
-        ),
-        "layer.blend.set" => (
-            "layer.blend.set",
-            json!({"layer_id": layer_id, "blend": before}),
-        ),
-        "layer.visibility.set" => (
-            "layer.visibility.set",
-            json!({"layer_id": layer_id, "visible": before}),
-        ),
-        "layer.name.set" => (
-            "layer.name.set",
-            json!({"layer_id": layer_id, "name": before}),
-        ),
-        "layer.scale_range.set" => {
-            let mut out = Map::new();
-            out.insert("layer_id".into(), layer_id);
-            for end in ["min_scale", "max_scale"] {
-                if let Some(v) = before.get(end).filter(|v| !v.is_null()) {
-                    out.insert(end.into(), v.clone());
-                }
-            }
-            ("layer.scale_range.set", Value::Object(out))
-        }
-        "layer.style.set" => (
-            "layer.style.set",
-            json!({"layer_id": layer_id, "style": before}),
-        ),
-        "label.override.set" | "label.override.remove" => {
-            let feature_id = args.get("feature_id").cloned().unwrap_or(Value::Null);
-            if before.is_null() {
-                (
-                    "label.override.remove",
-                    json!({"layer_id": layer_id, "feature_id": feature_id}),
-                )
-            } else {
-                (
-                    "label.override.set",
-                    json!({"layer_id": layer_id, "feature_id": feature_id, "override": before}),
-                )
-            }
-        }
-        // Every terrain step reverts as one complete pipeline and scale.
-        // A null scale (an unresolved legacy document) is kept as null:
-        // `revert_change_set` applies terrain inverses through
-        // `prepare_terrain_restore`, which clears it.
-        op if op.starts_with("terrain.") => (
-            "terrain.pipeline.set",
-            json!({
-                "layer_id": layer_id,
-                "pipeline": before.get("pipeline").cloned().unwrap_or(Value::Null),
-                "map_scale_denominator": before
-                    .get("map_scale_denominator")
-                    .cloned()
-                    .unwrap_or(Value::Null),
-            }),
-        ),
-        _ => ("view.extent.set", json!({"extent": before})),
-    }
-}
-
 /// The names of the columns a step's `after` holds and its `before` did
 /// not (`/columns/<name>`: an object or null; `/columns`: a list of them).
 fn added_columns(step: &StepRecord) -> Vec<String> {
@@ -1383,6 +1270,26 @@ impl ChangeSetLedger {
     /// The document was replaced in place (`Session::continue_revision`).
     pub(crate) fn document_replaced(&mut self) {
         self.generation += 1;
+        self.release_invalidated_snapshots();
+    }
+
+    /// Only owner moves under replacement publication. Failed admission leaves
+    /// the original ledger alone. The caller releases old snapshots afterward.
+    pub(crate) fn inherit_replaced_document(&mut self, previous: &mut Self) {
+        std::mem::swap(self, previous);
+        self.generation += 1;
+    }
+
+    /// A retained record is inspection/retry history, not an owner of resources
+    /// from an invalidated document incarnation. SQL/drop stays off admission.
+    pub(crate) fn release_invalidated_snapshots(&mut self) {
+        for entry in &mut self.entries {
+            if entry.generation != self.generation {
+                for snapshot in &mut entry.snapshots {
+                    drop(snapshot.take());
+                }
+            }
+        }
     }
 
     /// The document took identity `new` in place of `old` (Save As,
@@ -1737,6 +1644,9 @@ impl Session {
             .ok_or_else(|| not_found(operation_id))?;
         let now = self.revision();
         self.changesets.entries[index].record.observed_revision = now;
+        if let Some(outcome) = self.change_set_replacement_conflict(index, now) {
+            return Ok(outcome);
+        }
         let record = &self.changesets.entries[index].record;
         match record.state {
             ChangeSetState::Prepared => {}
@@ -1916,6 +1826,9 @@ impl Session {
             .ok_or_else(|| not_found(operation_id))?;
         let now = self.revision();
         self.changesets.entries[index].record.observed_revision = now;
+        if let Some(outcome) = self.change_set_replacement_conflict(index, now) {
+            return Ok(outcome);
+        }
         let entry = &self.changesets.entries[index];
         match entry.record.state {
             ChangeSetState::Committed => {}
@@ -2011,11 +1924,11 @@ impl Session {
                 commands.push(self.changesets.wrap(operation_id, i, command));
                 continue;
             }
-            for (operation, arguments) in inverse(&steps[i]) {
+            for (operation, arguments) in inverse(&steps[i])? {
                 if seen.iter().any(|(o, a)| *o == operation && *a == arguments) {
                     continue;
                 }
-                let command = if steps[i].operation.starts_with("terrain.") {
+                let command = if operation == "terrain.pipeline.set" {
                     self.prepare_terrain_inverse(&arguments)?
                 } else {
                     self.prepare_step(operation, &arguments)?.command
@@ -2249,6 +2162,22 @@ impl Session {
                 actual: Some(json!(document)),
                 revision: now,
             })
+    }
+
+    /// Replacement wins over terminal/idempotent fast paths, including a
+    /// previously reverted record whose old values are absent from the new map.
+    fn change_set_replacement_conflict(
+        &mut self,
+        index: usize,
+        now: u64,
+    ) -> Option<ChangeSetOutcome> {
+        let conflict = self.replaced(&self.changesets.entries[index], now)?;
+        let record = &mut self.changesets.entries[index].record;
+        record.conflicts = vec![conflict];
+        if record.state == ChangeSetState::Prepared {
+            record.state = ChangeSetState::Conflict;
+        }
+        Some(ChangeSetOutcome::Conflict(record.clone()))
     }
 
     /// Every precondition of entry `index` that no longer holds.
@@ -3977,7 +3906,8 @@ mod tests {
                 operation: (*row).into(),
                 arguments: json!({"layer_id": layer}),
                 ..record.steps[0].clone()
-            });
+            })
+            .unwrap();
             assert_eq!(inverses.len(), 1);
             let (operation, args) = &inverses[0];
             assert_eq!(*operation, "terrain.pipeline.set", "{row}");
@@ -4053,7 +3983,8 @@ mod tests {
             after: None,
             column_snapshot: None,
             noop: false,
-        });
+        })
+        .unwrap();
         assert_eq!(inverses.len(), 1);
         let (operation, args) = &inverses[0];
         assert_eq!(*operation, "terrain.pipeline.set");

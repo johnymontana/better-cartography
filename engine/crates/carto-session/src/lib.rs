@@ -1710,8 +1710,9 @@ impl Session {
 
     /// Replace the document after its contents were loaded/validated. Native
     /// scene/job hooks and the journal root survive; jobs, history, prepared
-    /// edits and authorization from the old session do not. Reopening the
-    /// same identity advances its revision through the shared replacement rule.
+    /// edit authority and authorization from the old session do not. Reopening
+    /// the same identity advances its revision and retains invalidated change-set
+    /// inspection/retry records. Another document gets no old-map metadata.
     pub fn replace_document(&mut self, replacement: Session) -> Result<(), SessionError> {
         self.replace_document_with_destination(replacement, None)
     }
@@ -1744,6 +1745,7 @@ impl Session {
         let scene_observer = self.scene.observer();
         let hooks = self.jobs.host_hooks();
         let journal_root = self.job_journal_root.clone();
+        let same_document = replacement.document_id() == self.document_id();
         replacement.set_change_origin(self.change_origin());
         replacement.continue_revision(self.document_id(), self.revision());
         if replacement.document_id() == self.document_id() {
@@ -1788,9 +1790,15 @@ impl Session {
             ));
         }
         // Only prepared owner moves belong under the epoch publication gate.
+        if same_document {
+            replacement
+                .changesets
+                .inherit_replaced_document(&mut self.changesets);
+        }
         let previous = std::mem::replace(self, replacement);
         drop(publication);
         drop(previous);
+        self.changesets.release_invalidated_snapshots();
         // Drop the old session (and release its journal lock) before opening
         // the journal of a reloaded package with the same document identity.
         self.set_scene_observer(scene_observer);
@@ -1932,6 +1940,8 @@ impl Session {
         // All validation, authoring teardown and metadata copies precede the
         // bounded owner move. Close acknowledgement never waits for this work.
         let approvals = self.approvals.for_document_replacement();
+        let changesets =
+            (project.document_id != self.document_id()).then(changeset::ChangeSetLedger::default);
         self.close_terrain_authoring();
         let authoring = terrain::TerrainAuthoringState::default();
         let assets = TerrainAssetStore::default();
@@ -1973,6 +1983,7 @@ impl Session {
             std::mem::replace(&mut self.agent_epoch, next_epoch),
             std::mem::replace(&mut self.context, context),
             std::mem::replace(&mut self.approvals, approvals),
+            changesets.map(|ledger| std::mem::replace(&mut self.changesets, ledger)),
         );
         epoch.mark_invalidated();
         drop(publication);
@@ -11276,7 +11287,7 @@ mod changeset;
 pub mod eval;
 pub use changeset::{
     ChangeSetError, ChangeSetOutcome, ChangeSetRecord, ChangeSetSpec, ChangeSetState, ChangeStep,
-    Conflict, ConflictKind, Precondition, ReadRecord, ReadScope, StepRecord,
+    Conflict, ConflictKind, Precondition, ReadRecord, ReadScope, STEP_ROWS, StepRecord,
 };
 mod host_context;
 pub use host_context::{

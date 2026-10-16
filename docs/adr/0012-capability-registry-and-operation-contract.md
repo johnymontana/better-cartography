@@ -1092,8 +1092,8 @@ transaction held across a turn. `carto_session::changeset` holds the types (sche
   preparer makes the unchanged test for them. The change-set preparer
   (`changeset::Preparer = fn(&Session, &mut Arguments) -> Result<PreparedStep, _>`)
   wraps `prepare_<name>` and adds the target, path and value before; `PreparedStep.command`
-  is that `Option<Box<dyn Command>>`. A `view.extent.set` step is stricter than the
-  direct call: an extent that is not finite with min < max on both axes is `range` at
+  is that `Option<Box<dyn Command>>`. A `view.extent.set` step requires a finite
+  extent with min < max on both axes; invalid input is `range` at
   `/steps/<i>/arguments/extent`. A step row must run without approval or consent of its
   own (`policy::rule_for` is `Allow`, no `user_consent`, not a protection row), since it
   commits under `agent.changeset.commit`'s policy; `begin` refuses any other row and a
@@ -1606,3 +1606,31 @@ rewrite an outcome or authorize a replay. Gone-file pruning (seven days,
 physical completion rules are unchanged. Mirrored canvas events remain
 excluded from the journal. The wire schemas and operation arguments do
 not change.
+
+**Amended 2026-10-16 (#578): replacement-scoped change-set history.** Revert to
+Saved through the native Engine's package-open path retains the same document
+UUID's in-memory change-set records and evicted retry keys. Successful replacement
+invalidates their originating incarnation; a later commit or revert reports
+`document_replaced`, including an already committed or reverted record. Historical
+committed/reverted states and before/after values remain inspectable; they do not
+authorize edits in the replacement. Retained column-snapshot tables are released
+after publication, so old inspection metadata does not retain database ownership.
+An unsuccessful replacement leaves the old ledger alone. Opening a different
+document UUID clears the old document's records and keys rather than exposing
+another map's metadata. Closing the Session still discards its in-memory ledger.
+The `STEP_ROWS` vocabulary is also exported from the crate root. CLI `changeset
+apply` prepares and commits in its one process; revert/cancel/get/list therefore
+advertise only their persistent Session/FFI bindings, not cross-process access to
+records. Canonical-spec equality and eviction retry-key retention remain the
+existing safety contract.
+
+Compensation matches supported operations explicitly, with no value-path or
+terrain-prefix fallback. Every `STEP_ROWS` entry must have an explicit inverse
+(column-set uses its separately retained SQL snapshot). An unknown recorded step
+refuses preparation of the whole compensation before any command applies.
+
+The original #578 degenerate-before-extent report predates #633. Current native
+view setters and package validation both reject degenerate, non-finite and
+overflowing extents before publication. Preserve that admission invariant;
+compensation restores exact admitted recorded extents through the shared Command
+preparer and Undo/Redo. No agent-specific bypass may reintroduce an invalid view.
