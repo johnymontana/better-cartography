@@ -1550,13 +1550,10 @@ fn check_reads(
             .to_string()
     };
     let scope = ctes.len();
-    if let Some(entries) = map
+    let entries = map
         .get("cte_map")
         .and_then(|m| m.get("map"))
-        .and_then(Value::as_array)
-    {
-        ctes.extend(entries.iter().map(|e| text(e, "key")));
-    }
+        .and_then(Value::as_array);
     let table_read = |ctes: &[String]| {
         let (name, schema) = (text(value, "table_name"), text(value, "schema_name"));
         let ours = text(value, "catalog_name").is_empty()
@@ -1569,27 +1566,59 @@ fn check_reads(
             Err(not_readable(&format!("“{name}”")))
         }
     };
-    let checked = match map.get("type").and_then(Value::as_str) {
-        Some("TABLE_FUNCTION") => {
-            let name = map
-                .get("function")
-                .map(|f| text(f, "function_name"))
-                .unwrap_or_default();
-            if READ_TABLE_FUNCTIONS
-                .iter()
-                .any(|f| f.eq_ignore_ascii_case(&name))
-            {
-                Ok(())
-            } else {
-                Err(not_readable(&format!("the table function {name}()")))
+    let result = (|| {
+        // DuckDB serializes definitions in declaration order. A body's own
+        // name and later siblings do not shadow a replacement scan there.
+        if let Some(entries) = entries {
+            for entry in entries {
+                let name = entry
+                    .get("key")
+                    .and_then(Value::as_str)
+                    .filter(|name| !name.is_empty())
+                    .ok_or_else(|| refusal(format!("{UNINSPECTABLE}: unknown CTE name")))?;
+                let body = entry
+                    .get("value")
+                    .filter(|body| body.is_object())
+                    .ok_or_else(|| refusal(format!("{UNINSPECTABLE}: unknown CTE body")))?;
+                check_reads(body, tables, ctes)?;
+                ctes.push(name.to_string());
             }
         }
-        Some("BASE_TABLE") => table_read(ctes),
-        // `DESCRIBE t`, `SHOW t`: the table it names, when it names one.
-        Some("SHOW_REF") if !text(value, "table_name").is_empty() => table_read(ctes),
-        _ => Ok(()),
-    };
-    let result = checked.and_then(|()| map.values().try_for_each(|v| check_reads(v, tables, ctes)));
+        match map.get("type").and_then(Value::as_str) {
+            Some("TABLE_FUNCTION") => {
+                let name = map
+                    .get("function")
+                    .map(|f| text(f, "function_name"))
+                    .unwrap_or_default();
+                if !READ_TABLE_FUNCTIONS
+                    .iter()
+                    .any(|f| f.eq_ignore_ascii_case(&name))
+                {
+                    return Err(not_readable(&format!("the table function {name}()")));
+                }
+            }
+            Some("BASE_TABLE") => table_read(ctes)?,
+            Some("SHOW_REF") if !text(value, "table_name").is_empty() => table_read(ctes)?,
+            _ => {}
+        }
+        for (key, child) in map {
+            // Definitions were checked above with their actual scope; walking
+            // them again after publishing every name would reopen the hole.
+            if key == "cte_map" && entries.is_some() {
+                continue;
+            }
+            let child_scope = ctes.len();
+            // A recursive CTE sees itself only in its recursive term. Its
+            // anchor must not authorize a file with the same quoted name.
+            if key == "right" && text(value, "type") == "RECURSIVE_CTE_NODE" {
+                ctes.push(text(value, "cte_name"));
+            }
+            let result = check_reads(child, tables, ctes);
+            ctes.truncate(child_scope);
+            result?;
+        }
+        Ok(())
+    })();
     ctes.truncate(scope);
     result
 }
@@ -2268,6 +2297,95 @@ mod tests {
             nested["select_list"][0]["subquery"]["node"]["from_table"]["function"]["function_name"],
             "read_text"
         );
+    }
+
+    #[test]
+    fn one_select_cte_forward_and_self_names_cannot_authorize_replacement_scans() {
+        let parser = parser_connection().unwrap();
+        let database = Connection::open_in_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("private.csv");
+        std::fs::write(&path, "secret\n8675309\n").unwrap();
+        let path = path.to_str().unwrap();
+        let version: String = database
+            .query_row("SELECT version()", [], |r| r.get(0))
+            .unwrap();
+        for (shape, sql, expected) in [
+            (
+                "forward",
+                format!(
+                    "WITH a AS (SELECT * FROM '{path}'), \"{path}\" AS (SELECT -1 AS secret) SELECT secret FROM a"
+                ),
+                8675309,
+            ),
+            (
+                "self",
+                format!(
+                    "WITH \"{path}\" AS (SELECT * FROM '{path}') SELECT secret FROM \"{path}\""
+                ),
+                8675309,
+            ),
+            (
+                "recursive anchor",
+                format!(
+                    "WITH RECURSIVE \"{path}\"(secret) AS (SELECT secret FROM '{path}' UNION ALL SELECT secret+1 FROM \"{path}\" WHERE secret<8675310) SELECT max(secret) FROM \"{path}\""
+                ),
+                8675310,
+            ),
+        ] {
+            // Actual execution is confined to this owned temporary CSV. It pins
+            // the linked DuckDB binder behavior independently of our guard.
+            let actual: i64 = database.query_row(&sql, [], |r| r.get(0)).unwrap();
+            println!("DuckDB {version}: {shape} CTE read temporary CSV sentinel {actual}");
+            assert_eq!(
+                actual, expected,
+                "the later/self CTE is not in this body's scope"
+            );
+            assert!(one_select(&parser, &sql, 0, &[]).is_err(), "{shape}: {sql}");
+        }
+    }
+
+    #[test]
+    fn one_select_cte_declaration_order_and_recursive_scope_are_pinned() {
+        let parser = parser_connection().unwrap();
+        let tree = |sql: &str| -> serde_json::Value {
+            let text: String = parser
+                .query_row(
+                    "SELECT json_serialize_sql(CAST(? AS VARCHAR))",
+                    [sql],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            println!("{sql}\n{text}");
+            serde_json::from_str(&text).unwrap()
+        };
+        let chained_sql = "WITH z AS (SELECT 1 AS n), a AS (SELECT n FROM z) SELECT n FROM a";
+        let chained = tree(chained_sql);
+        let entries = chained["statements"][0]["node"]["cte_map"]["map"]
+            .as_array()
+            .unwrap();
+        assert_eq!(
+            entries
+                .iter()
+                .map(|e| e["key"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["z", "a"]
+        );
+        let recursive_sql = "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r WHERE n<3) SELECT max(n) FROM r";
+        let recursive = tree(recursive_sql);
+        let node =
+            &recursive["statements"][0]["node"]["cte_map"]["map"][0]["value"]["query"]["node"];
+        assert_eq!(node["type"], "RECURSIVE_CTE_NODE");
+        assert_eq!(node["cte_name"], "r");
+        assert_eq!(node["right"]["from_table"]["table_name"], "r");
+        let database = Connection::open_in_memory().unwrap();
+        for (sql, expected) in [(chained_sql, 1_i64), (recursive_sql, 3)] {
+            assert!(one_select(&parser, sql, 0, &[]).is_ok());
+            assert_eq!(
+                database.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap(),
+                expected
+            );
+        }
     }
 
     /// What [`one_select`] lets user SQL read (#322): the caller's tables,

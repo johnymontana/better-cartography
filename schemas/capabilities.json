@@ -1230,7 +1230,7 @@
       "version": 1,
       "domain": "capability",
       "kind": "inspect",
-      "summary": "What the policy (#322) decides for one call without running it (preview this; running it is invoke, discussing it calls nothing): allow, needs_approval with the approval id the user must grant (the call is staged for the host to show), or deny. capability.registry.run is decided by the row it dispatches.",
+      "summary": "What the policy decides for one call without running or staging it: allow, needs_approval with a hypothetical binding id, or deny. An inspection cannot create, grant or evict a pending approval; invoke the actual operation first to stage a decision for the host. capability.registry.run is decided by the row it dispatches.",
       "arguments": [
         {
           "name": "id",
@@ -1269,6 +1269,8 @@
       "owner": "#322",
       "tests": [
         "capability_policy_check_previews_without_running",
+        "policy_inspection_flood_cannot_evict_or_grant_a_real_pending_decision",
+        "commits_hide_stale_approvals_and_retire_them_on_drain_decision_or_grant",
         "staged_edit_runs_once_after_grant_and_never_after_decline",
         "approval_is_bound_to_the_exact_call",
         "registry_run_is_gated_by_the_inner_row"
