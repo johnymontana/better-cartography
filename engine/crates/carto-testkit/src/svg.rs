@@ -29,6 +29,10 @@ const DIFF_SUFFIXES: &[&str] = &[".actual.svg"];
 /// Input is not validated; malformed markup comes through as well as it
 /// can. Normalizing twice gives the same text as normalizing once.
 pub fn normalize(svg: &str) -> String {
+    normalize_with_cyclic_fills(svg, false)
+}
+
+fn normalize_with_cyclic_fills(svg: &str, cyclic_fills: bool) -> String {
     let mut out = String::with_capacity(svg.len());
     let mut depth = 0usize;
     let mut rest = svg;
@@ -48,7 +52,7 @@ pub fn normalize(svg: &str) -> String {
             (len, format!("</{name}>"), Nesting::Close)
         } else if rest.starts_with('<') {
             let len = tag_len(rest);
-            let (node, self_closing) = start_tag(&rest[..len]);
+            let (node, self_closing) = start_tag(&rest[..len], cyclic_fills);
             let nesting = if self_closing {
                 Nesting::Same
             } else {
@@ -91,8 +95,34 @@ pub fn assert_snapshot(dir: &Path, name: &str, svg: &str) {
     }
 }
 
+/// Compare a polygon fixture whose filled rings may start at any vertex.
+///
+/// This opt-in is for generated fixtures with no inherited stroke, markers,
+/// animation or references to the polygon paths. Only explicit solid, even-odd
+/// fills made of closed absolute M/L rings are rotated. Ring order, direction,
+/// coordinates, other attributes and all other paths remain significant.
+#[track_caller]
+pub fn assert_snapshot_cyclic_fills(dir: &Path, name: &str, svg: &str) {
+    if let Err(message) =
+        check_with_cyclic_fills(dir, &diff_dir(), name, svg, update_requested(), true)
+    {
+        panic!("{message}");
+    }
+}
+
 fn check(dir: &Path, diffs: &Path, name: &str, svg: &str, update: bool) -> Result<(), String> {
-    let actual = normalize(svg);
+    check_with_cyclic_fills(dir, diffs, name, svg, update, false)
+}
+
+fn check_with_cyclic_fills(
+    dir: &Path,
+    diffs: &Path,
+    name: &str,
+    svg: &str,
+    update: bool,
+    cyclic_fills: bool,
+) -> Result<(), String> {
+    let actual = normalize_with_cyclic_fills(svg, cyclic_fills);
     let path = dir.join(format!("{name}.svg"));
     let stored = fs::read_to_string(&path);
     remove_stale(diffs, name, DIFF_SUFFIXES);
@@ -121,7 +151,7 @@ fn check(dir: &Path, diffs: &Path, name: &str, svg: &str, update: bool) -> Resul
             actual_path.display()
         ));
     };
-    let expected = normalize(&stored);
+    let expected = normalize_with_cyclic_fills(&stored, cyclic_fills);
     if expected == actual {
         return Ok(());
     }
@@ -195,7 +225,7 @@ fn collapse(s: &str) -> String {
 }
 
 /// `<name b='2' a="1"/>` → (`<name a="1" b="2"/>`, true).
-fn start_tag(raw: &str) -> (String, bool) {
+fn start_tag(raw: &str, cyclic_fills: bool) -> (String, bool) {
     let inner = raw.strip_prefix('<').unwrap_or(raw);
     let inner = inner.strip_suffix('>').unwrap_or(inner).trim_end();
     let (inner, self_closing) = match inner.strip_suffix('/') {
@@ -246,6 +276,25 @@ fn start_tag(raw: &str) -> (String, bool) {
     }
     attributes.sort_by(|a, b| a.0.cmp(b.0));
 
+    let value = |key| {
+        attributes
+            .iter()
+            .find(|(k, _)| *k == key)
+            .and_then(|(_, v)| v.as_deref())
+    };
+    if cyclic_fills
+        && name == "path"
+        && value("fill-rule") == Some("evenodd")
+        && value("fill").is_some_and(|fill| fill.starts_with('#'))
+        && attributes
+            .iter()
+            .all(|(key, _)| matches!(*key, "d" | "fill" | "fill-rule" | "data-id" | "id"))
+        && let Some((_, Some(path))) = attributes.iter_mut().find(|(key, _)| *key == "d")
+        && let Some(canonical) = cyclic_ring_starts(path)
+    {
+        *path = canonical;
+    }
+
     let mut tag = format!("<{name}");
     for (key, value) in attributes {
         match value {
@@ -255,6 +304,48 @@ fn start_tag(raw: &str) -> (String, bool) {
     }
     tag.push_str(if self_closing { "/>" } else { ">" });
     (tag, self_closing)
+}
+
+/// Choose a cyclic start without reversing or sorting a ring's vertices.
+/// Unknown path syntax stays strict rather than being partly normalized.
+fn cyclic_ring_starts(path: &str) -> Option<String> {
+    let rings = path.strip_prefix('M')?;
+    let mut out = String::with_capacity(path.len());
+    for ring in rings.split('M') {
+        let mut points: Vec<_> = ring.strip_suffix('Z')?.split('L').collect();
+        for point in &points {
+            let coordinates: Vec<_> = point.split_whitespace().collect();
+            if coordinates.len() != 2
+                || coordinates
+                    .iter()
+                    .any(|coordinate| coordinate.parse::<f64>().map_or(true, |n| !n.is_finite()))
+            {
+                return None;
+            }
+        }
+        if points.first() == points.last() {
+            points.pop();
+        }
+        if points.len() < 3 {
+            return None;
+        }
+        let n = points.len();
+        let start = (0..n).min_by(|&a, &b| {
+            (0..n)
+                .map(|i| points[(a + i) % n])
+                .cmp((0..n).map(|i| points[(b + i) % n]))
+        })?;
+        out.push('M');
+        out.push_str(points[start]);
+        for i in 1..n {
+            out.push('L');
+            out.push_str(points[(start + i) % n]);
+        }
+        out.push('L');
+        out.push_str(points[start]);
+        out.push('Z');
+    }
+    Some(out)
 }
 
 /// Round every decimal number in an attribute value to two decimals. In
@@ -383,6 +474,64 @@ mod tests {
     fn normalizing_is_idempotent() {
         let once = normalize(SVG);
         assert_eq!(normalize(&once), once);
+    }
+
+    #[test]
+    fn cyclic_fill_comparison_keeps_geometry_and_winding_strict() {
+        let svg = |path: &str| {
+            format!(
+                r##"<svg><path d="{path}" fill="#9cc7e6" fill-rule="evenodd" id="water.1"/></svg>"##
+            )
+        };
+        let original = svg("M0 0L4 0L4 4L0 4L0 0ZM1 1L1 2L2 2L2 1L1 1Z");
+        let rotated = svg("M4 4L0 4L0 0L4 0L4 4ZM2 1L1 1L1 2L2 2L2 1Z");
+        let canonical = normalize_with_cyclic_fills(&original, true);
+        assert_eq!(canonical, normalize_with_cyclic_fills(&rotated, true));
+        assert_eq!(canonical, normalize_with_cyclic_fills(&canonical, true));
+        assert_ne!(
+            normalize(&original),
+            normalize(&rotated),
+            "ordinary snapshots stay strict"
+        );
+        for changed in [
+            "M0 0L4.01 0L4 4L0 4L0 0ZM1 1L1 2L2 2L2 1L1 1Z",
+            "M0 0L0 4L4 4L4 0L0 0ZM1 1L1 2L2 2L2 1L1 1Z",
+            "M0 0L4 0L4 4L0 4L0 0Z",
+            "M1 1L1 2L2 2L2 1L1 1ZM0 0L4 0L4 4L0 4L0 0Z",
+        ] {
+            assert_ne!(canonical, normalize_with_cyclic_fills(&svg(changed), true));
+        }
+        assert_ne!(
+            canonical,
+            normalize_with_cyclic_fills(&original.replace("#9cc7e6", "#ff0000"), true)
+        );
+    }
+
+    #[test]
+    fn cyclic_fill_comparison_does_not_rewrite_other_path_semantics() {
+        let first = "M0 0L4 0L4 4L0 4L0 0Z";
+        let rotated = "M4 4L0 4L0 0L4 0L4 4Z";
+        for attributes in [
+            r##"fill="#9cc7e6" fill-rule="evenodd" stroke="#123456" stroke-dasharray="2 3""##,
+            r##"fill="#9cc7e6" fill-rule="evenodd" marker-start="url(#arrow)""##,
+            r##"fill="none" fill-rule="evenodd""##,
+            r##"fill="#9cc7e6" fill-rule="nonzero""##,
+        ] {
+            let svg = |path| format!(r#"<path d="{path}" {attributes}/>"#);
+            assert_ne!(
+                normalize_with_cyclic_fills(&svg(first), true),
+                normalize_with_cyclic_fills(&svg(rotated), true)
+            );
+        }
+        for untouched in [
+            "M0 0L4 0L4 4",
+            "m0 0l4 0l4 4z",
+            "M0 0C1 2 3 4 4 4Z",
+            "M0 0LNaN 2L4 4Z",
+            "M0 0L1 1Z",
+        ] {
+            assert!(cyclic_ring_starts(untouched).is_none());
+        }
     }
 
     #[test]
