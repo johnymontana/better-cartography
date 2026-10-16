@@ -5,6 +5,16 @@ Source baseline: main `b8010812e2c3680884c518378902b9b0b9d91082`.
 Design reference: #705 at `22210969de10183873343c42f7314fa442f64aed`.
 This review extends the integrated review in #704.
 
+
+> **Superseded in part (2026-10-16).** Read this review with the
+> [native adoption plan](698-native-adoption-plan.md), which wins where they differ.
+> The design reference is now native concept v0.2 (board 01), not #705. The compact rule
+> below is replaced by D3: the inspector collapses before the sidebar, the minimum stays
+> 800×500, and a panel with an unsaved edit never collapses (#764). The utility area is the
+> trailing inspector with an Assistant tab (D1). #726 and #727 are now scheduled in M3.1, with
+> dependencies #759 and #764. The state-ownership, draft, focus, Undo and activity rules below
+> remain in force.
+
 ## Recommendation
 
 Start with a bounded native shell refactor that reuses existing functionality, then expose Assistant activity outside its panel. Do not start by translating the entire integrated prototype into production: its acquisition, geoprocessing and representation workflows span later milestones and capabilities that the current preview does not expose.
