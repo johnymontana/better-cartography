@@ -16,6 +16,7 @@ public struct EngineJobOutcomeSource: JobOutcomeSource {
         case .import: "import"
         case .terrainRender: "terrain_render"
         case .terrain: "terrain"
+        case .model: "model"
         }
         let state: String = switch record.state {
         case .queued: "queued"

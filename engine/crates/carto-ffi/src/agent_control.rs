@@ -8,7 +8,7 @@ use crate::{Engine, EngineError};
 
 #[derive(uniffi::Object)]
 pub struct AgentRunControl {
-    control: carto_session::AgentRunControl,
+    pub(crate) control: carto_session::AgentRunControl,
 }
 
 #[derive(uniffi::Object)]

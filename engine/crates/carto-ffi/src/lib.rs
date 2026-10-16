@@ -14,6 +14,8 @@ pub use map_export::*;
 mod terrain_runtime;
 pub use terrain_runtime::*;
 mod agent_control;
+mod model_host;
+pub use model_host::*;
 mod changeset;
 pub use agent_control::{
     AgentRunControl, DocumentLifecycleControl, NativeEffectAdmission, NativeEffectProof,

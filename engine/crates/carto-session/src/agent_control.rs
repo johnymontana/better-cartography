@@ -14,8 +14,10 @@ use crate::{InvokeRequest, Outcome, Session, SessionError};
 
 mod reads;
 pub(crate) use reads::AgentReadCancellationLease;
+mod model;
 mod native;
 mod native_context;
+pub use model::{ModelVerificationJob, ModelVerificationPreparation};
 pub use native::NativeSaveEffectPreparation;
 mod scope;
 use scope::AgentDispatchScope;

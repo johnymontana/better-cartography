@@ -24,9 +24,16 @@ public protocol NativeHostRunInvoker: Sendable {
     /// Prepare off MainActor. The proof's claim takes only tiny admission locks.
     func prepareEffect(requestJSON: String, effectKey: String) throws -> any NativeHostEffectClaim
     func prepareSaveEffect(requestJSON:String,effectKey:String,destination:String) throws -> NativeHostSavePreparation
+    func prepareModelVerification(requestJSON: String, cancellation: any ModelVerificationCancellation) throws -> ModelVerificationPreparation
     func approve(approvalID: String) throws
     /// Removes only this binding's unused approval, including after Stop.
     func revoke(approvalID: String)
+}
+
+public extension NativeHostRunInvoker {
+    func prepareModelVerification(requestJSON: String, cancellation: any ModelVerificationCancellation) throws -> ModelVerificationPreparation {
+        throw CocoaError(.featureUnsupported)
+    }
 }
 
 public enum NativeHostSavePreparation: Sendable {
@@ -124,6 +131,9 @@ private final class EngineNativeHostRunInvoker: NativeHostRunInvoker, Sendable {
         case .prepared(let proof): return .prepared(EngineNativeEffectClaim(engine:engine,proof:proof))
         case .existing(let outcomeJSON): return .existingOutcome(outcomeJSON)
         }
+    }
+    func prepareModelVerification(requestJSON: String, cancellation: any ModelVerificationCancellation) throws -> ModelVerificationPreparation {
+        try engine.prepareModelVerification(control: control, requestJson: requestJSON, cancellation: cancellation)
     }
     func approve(approvalID: String) throws {
         _ = try engine.grantAgentApproval(control: control, approvalId: approvalID)

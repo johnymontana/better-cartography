@@ -8,10 +8,11 @@ import Foundation
 /// Scripted approvals cannot manufacture an OS permission or native effect proof.
 public final class HeadlessDocumentHost: AgentRunHost, Sendable {
     private let engine: Engine
-    public init(engine: Engine) { self.engine = engine }
+    private let modelAdapter: ModelHostAdapter?
+    public init(engine: Engine, modelAdapter: ModelHostAdapter? = nil) { self.engine = engine; self.modelAdapter = modelAdapter }
     public func beginRun(documentID: String, capabilityScope: AgentCapabilityScope) throws -> any AgentRunBinding {
         let manifest = try CapabilityManifest(json: engine.capabilitiesJSON())
-        return Binding(engine: engine, invoker: try engine.beginNativeAgentRun(documentID: documentID,
+        return Binding(engine: engine, modelAdapter: modelAdapter, invoker: try engine.beginNativeAgentRun(documentID: documentID,
             allowedOperationIDs: capabilityScope.allowedOperationIDs.map { $0.sorted() },
             refuseConstrainedMutations: capabilityScope.refuseConstrainedMutations),
             nativeOperationIDs: Set(manifest.rows.filter { $0.availability.state == "host-only" }.map(\.id)))
@@ -40,8 +41,10 @@ public final class HeadlessDocumentHost: AgentRunHost, Sendable {
         let engine: Engine
         let invoker: any NativeHostRunInvoker
         let nativeOperationIDs: Set<String>
-        init(engine: Engine, invoker: any NativeHostRunInvoker, nativeOperationIDs: Set<String>) {
-            self.engine = engine; self.invoker = invoker; self.nativeOperationIDs = nativeOperationIDs
+        let modelAdapter: ModelHostAdapter?
+        let modelOwner = UUID()
+        init(engine: Engine, modelAdapter: ModelHostAdapter?, invoker: any NativeHostRunInvoker, nativeOperationIDs: Set<String>) {
+            self.engine = engine; self.modelAdapter = modelAdapter; self.invoker = invoker; self.nativeOperationIDs = nativeOperationIDs
         }
         func capabilitiesJSON() -> String { engine.capabilitiesJSON() }
         func describeCapability(id: String) throws -> String { try engine.describeCapability(id: id) }
@@ -70,6 +73,9 @@ public final class HeadlessDocumentHost: AgentRunHost, Sendable {
         }
         func invokeAuthorized(requestJSON: String) throws -> String {
             let request = try JSONValue.parse(requestJSON)
+            if let modelAdapter, ModelHostAdapter.accepts(request) {
+                return try modelAdapter.invoke(requestJSON: requestJSON, invoker: invoker, owner: modelOwner)
+            }
             let operation = request["operation_id"]?.stringValue
             let target = operation == "capability.registry.run" ? request["arguments"]?["id"]?.stringValue : operation
             guard let target, nativeOperationIDs.contains(target) else {

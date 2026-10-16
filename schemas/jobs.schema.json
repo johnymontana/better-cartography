@@ -99,6 +99,11 @@
           "type": "string",
           "const": "terrain",
           "description": "Contour/class generation, mask/source verification, pipeline runs and\nbenchmarks. Elevation-source imports remain `Import`, canvas terrain\nrenders remain `TerrainRender`, and map output remains `Export` (#612)."
+        },
+        {
+          "type": "string",
+          "const": "model",
+          "description": "Local model verification owned by a typed host worker."
         }
       ],
       "description": "What a job does."

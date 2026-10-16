@@ -149,6 +149,8 @@ class AgentLocalOnlyGuardTests(unittest.TestCase):
             "Store/C.swift": "_ = OfflineBundleImporter.self\n",
             "Catalog/D.swift": "let t = HubTransport(store: s)\n",
             "Testing/E.swift": "// drives ModelInstaller\n",
+            "Host/F.swift": "let facade: ModelManagement? = nil\n",
+            "Headless/G.swift": "let facade = ModelManagement.self\n",
         }
         for name, text in planted.items():
             with self.subTest(name=name):

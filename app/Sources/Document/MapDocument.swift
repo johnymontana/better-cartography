@@ -114,7 +114,7 @@ class MapDocument: DraftAwareDocument {
                 pending = (UUID(), expectedIncarnation, Task {
                     try await withCheckedThrowingContinuation { continuation in
                         DispatchQueue.global(qos: .userInitiated).async {
-                            continuation.resume(with: Result(catching: { try NativeHostRouter(engine: preparingEngine) }))
+                            continuation.resume(with: Result(catching: { try NativeHostRouter(engine: preparingEngine, modelAdapter: ModelHostAdapter(management: AgentResources.modelManagement())) }))
                         }
                     }
                 })

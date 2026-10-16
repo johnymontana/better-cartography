@@ -11300,8 +11300,8 @@ pub use inspection::{
 };
 mod native_host;
 pub use agent_control::{
-    AgentDocumentControl, AgentNativeEffectProof, AgentRunControl, NativeEffectAdmission,
-    NativeSaveEffectPreparation,
+    AgentDocumentControl, AgentNativeEffectProof, AgentRunControl, ModelVerificationJob,
+    ModelVerificationPreparation, NativeEffectAdmission, NativeSaveEffectPreparation,
 };
 pub use invoke::{InvokeRequest, InvokeTransport, Outcome, ValidationProblem};
 pub use native_host::NativeHostPreparation;

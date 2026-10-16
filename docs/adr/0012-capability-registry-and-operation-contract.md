@@ -1660,3 +1660,36 @@ view setters and package validation both reject degenerate, non-finite and
 overflowing extents before publication. Preserve that admission invariant;
 compensation restores exact admitted recorded extents through the shared Command
 preparer and Undo/Redo. No agent-specific bypass may reintroduce an invalid view.
+
+**Amended 2026-10-16 (#559): typed local Model-domain host adapter.** The five
+Swift-owned rows (`model.catalog.list`, `model.provider.list`, `model.profile.get`,
+`model.profile.set`, `model.weights.verify`) use the existing narrow native-host
+preparation service, including registry-wrapper normalization, schema, scope,
+policy, immutable run/document incarnation and revision checks. A configured native
+or headless `ModelHostAdapter` then calls the shared `ModelManagement` actor.
+Standalone Rust invocation validates and gates these rows but explicitly requests
+`model_host_runtime`; it does not fabricate a Swift catalog or store. The model
+cannot choose a store root, supply a proof or grant approval. Add/import/remove/
+install-cancel remain host-only consent flows.
+
+A native effect proof is claimed inside the model actor immediately before the
+saved-profile write or verification-record publication, without an intervening
+await. Profile selection changes the saved selection; an already running native
+or headless request retains its captured inference profile/providers. Exact
+operation keys retain their actual outcome and reject changed payloads or another
+run owner. The synchronous tool boundary waits only in the existing serial GCD
+action slot; asynchronous model actor work and workers remain outside that queue.
+
+Weight verification is a real `JobKind::Model` job registered against the originating
+run and shared registry. The ResourceCoordinator treats it as heavy work and may
+hold/refuse it. Its private host object retains the physical JobHandle through
+actual detached hashing settlement, even after Stop or document retirement. The
+registry cancellation callback cancels the Swift task; acknowledgement alone never
+finishes the job or frees an entry for deletion. The actor checks cancellation and
+claims its exact publication proof before writing or withdrawing verification.
+A separate tiny per-job publication gate also binds independent job cancellation,
+so its acknowledgement revokes later record writes without stopping the entire run.
+The terminal report contains the actual pinned commit, per-file hashes, `all_ok`,
+duration and install record (when valid); successful execution of verification
+with `all_ok:false` does not assert valid weights. A completed record publication
+reports its real completion even if Stop follows issuance.
