@@ -212,6 +212,7 @@ struct ResultDeliveryRunnerTests {
         #expect(summary.resultDeliveries[completion.key]?.status == .refused)
         #expect(summary.presentationObservedKeys.contains(completion.key))
         #expect(summary.stage == .failed && summary.finishSummary == nil)
+        try archive(summary, completion: completion, expectedStatus: "refused")
         #expect(try fixture.host.engine.projectJson() == before)
         #expect(fixture.host.engine.revision() == revision)
         #expect(!fixture.host.engine.canUndo())
@@ -230,6 +231,27 @@ struct ResultDeliveryRunnerTests {
         #expect(summary.resultDeliveries[completion.key]?.status == .complete)
         #expect(summary.presentationObservedKeys.contains(completion.key))
         #expect(summary.stage == .completed)
+        try archive(summary, completion: completion, expectedStatus: "complete")
+    }
+
+    private func archive(_ summary: AgentRunSummary, completion: AgentToolCompletion,
+                         expectedStatus: String) throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let archive = try HeadlessToolArchive(directory: directory)
+        try archive.append(completion, turnIndex: 0, delivery: summary.resultDeliveries[completion.key],
+                           observedByModel: summary.presentationObservedKeys.contains(completion.key))
+        _ = try archive.finish()
+        let record = try JSONValue.parse(String(contentsOf: archive.url, encoding: .utf8))
+        #expect(record["schema_version"] == .integer(3))
+        #expect(record["outcome"] == (try JSONValue.parse(completion.outcome.jsonText)))
+        #expect(record["result_delivery"]?["status"] == .string(expectedStatus))
+        #expect(record["result_delivery"]?["observed_by_model"] == .bool(true))
+        if expectedStatus == "complete" {
+            guard case .success(_, let value, _) = completion.outcome else { return }
+            #expect(try JSONValue.parse(try #require(record["result_delivery"]?["presented_json"]?.stringValue)) == value)
+        }
     }
 
     @Test func omittedReadCannotBecomeCompletedAndRawReceiptSurvives() async throws {

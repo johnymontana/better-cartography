@@ -1622,6 +1622,7 @@ mod tests {
             operation_id: "layer.tree.list".into(),
             turn_index,
             arguments_subset: json!({}),
+            require_delivery: false,
             pointer: "".into(),
             expect: Expectation::Count { count: 0 },
         };
@@ -1661,6 +1662,7 @@ mod tests {
         task.preconditions.clear();
         task.expected.assertions = vec![Assertion::VerifiedTool {
             arguments_subset: json!(["wrong"]),
+            require_delivery: false,
             operation_id: "layer.tree.list".into(),
             turn_index: Some(100),
             pointer: "bad~pointer".into(),
@@ -1688,6 +1690,7 @@ mod tests {
             operation_id: "layer.style.get".into(),
             turn_index: Some(0),
             arguments_subset: json!({"layer_id":"$layer:Countries"}),
+            require_delivery: false,
             pointer: "/0/id".into(),
             expect: Expectation::Equals {
                 value: json!("$layer:Countries"),

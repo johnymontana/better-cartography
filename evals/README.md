@@ -236,6 +236,15 @@ completed; it does not prove that the model received the complete result or
 answered correctly. Bounded model delivery is a separate #730 contract, and final
 answer assessment remains separate from this execution assertion.
 
+Set **require_delivery: true** on a verified-tool assertion when the task needs
+the model to receive that complete value. The production runner's version 3
+receipt separately retains the exact whole JSON presentation, byte count, digest
+and actual SDK transcript observation. Missing, refused or unobserved delivery
+fails this assertion while the original performed-read assertion can still pass.
+The reader checks that complete presented JSON equals the native result under
+the existing 8,192-byte presentation limit. This proves receipt of the data;
+answer correctness still requires its own assessment.
+
 Mark query/inspection tasks with **read_only: true**. At least one actual inspection
 assertion is required. A multi-prompt read-only task must declare its requested reads
 in **read_only_turns** (at most 128 distinct indices), and each declared turn needs an
