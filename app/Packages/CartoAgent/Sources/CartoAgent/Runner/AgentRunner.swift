@@ -765,7 +765,10 @@ public actor AgentRunner {
             // The provider's nil default may exceed the admitted output reserve
             // (pinned MLX defaults to 4096). Author the bound here; the executor
             // wrapper forwards these actual options unchanged on every request.
-            let options = GenerationOptions(maximumResponseTokens: current.limits.reservedOutputTokens)
+            // Compare the pinned MLX backend's existing greedy sampler without
+            // enabling required/guided tool mode or changing System defaults.
+            let options = GenerationOptions(samplingMode: acquired.identity.reference.kind == .mlx ? .greedy : nil,
+                                            maximumResponseTokens: current.limits.reservedOutputTokens)
             let request = GenerationRequest(transcript: transcript, instructions: instructions,
                                             prompt: Prompt(prompt), tools: tools, options: options, profile: profile)
             monitor.beginCompute()
@@ -864,6 +867,11 @@ public actor AgentRunner {
             report["maximum_response_tokens"] = request.generationOptions.maximumResponseTokens.map { .integer(Int64($0)) } ?? .null
             report["temperature"] = request.generationOptions.temperature.map(JSONValue.number) ?? .null
             report["sampling_option_present"] = .bool(request.generationOptions.samplingMode != nil)
+            // Requested SDK options, not a measured backend temperature/mode.
+            // Keep future non-greedy modes bounded instead of serializing seeds.
+            report["sampling_mode"] = .string(request.generationOptions.samplingMode.map {
+                $0 == .greedy ? "greedy" : "other_requested"
+            } ?? "provider_default")
             report["tool_calling_mode"] = .string(request.generationOptions.toolCallingMode.map { String(describing: $0.kind) } ?? "provider_default")
             report["reasoning_option_present"] = .bool(request.contextOptions.reasoningLevel != nil)
             report["include_schema_in_prompt"] = request.contextOptions.includeSchemaInPrompt.map(JSONValue.bool) ?? .null
