@@ -193,9 +193,9 @@ public actor ModelManagement {
 
     /// Delete the entry's snapshot at its commit, the snapshots of its repository that
     /// an update superseded (`DeleteConsent.supersededCommits`), their records and the
-    /// blobs nothing else links to. When the active profile uses the repository,
-    /// `unload` runs first; the profile is left as it was, so it reports the model
-    /// missing rather than switching silently.
+    /// blobs nothing else links to. Every snapshot being deleted is unloaded
+    /// first, even after a saved-profile change left its generation in flight.
+    /// The profile is left as it was and never switches silently.
     public func remove(entryID: String, consent: DeleteConsent) async throws {
         let impact = try deletionImpact(entryID: entryID)
         guard consent == impact else { throw InstallError.consentMismatch }
@@ -205,16 +205,17 @@ public actor ModelManagement {
         // or import of it reach this actor, and `refuseIfBusy` refuses it.
         removing.insert(entryID)
         defer { removing.remove(entryID) }
-        for (_, reference) in profile().references where reference.repo == entry.repo {
-            await unload(reference)
+        let commits = [entry.commit] + consent.supersededCommits
+        for commit in commits {
+            await unload(ModelReference(kind: entry.reference.kind, repo: entry.repo, revision: commit))
         }
         let fileManager = FileManager.default
         let repoDir = store.repoDirectory(repo: entry.repo)
-        let commits = [entry.commit] + consent.supersededCommits
         for commit in commits {
             let snapshot = store.snapshotDirectory(repo: entry.repo, commit: commit)
             if fileManager.fileExists(atPath: snapshot.path) { try fileManager.removeItem(at: snapshot) }
             try store.removeInstallRecord(repo: entry.repo, commit: commit)
+            try store.removeMeasuredTimings(repo: entry.repo, commit: commit)
         }
         if let ref = store.resolveRef(repo: entry.repo), commits.contains(ref) {
             try? fileManager.removeItem(at: repoDir.appending(path: "refs").appending(path: "main"))
@@ -253,6 +254,20 @@ public actor ModelManagement {
     }
 
     // MARK: - Profile
+
+    /// Publish an actual completed measurement only while its pinned snapshot is
+    /// still verified. Sharing the delete actor prevents a late timing write
+    /// from recreating a record after removal.
+    public func recordMeasuredTimings(_ timings: MeasuredStageTimings) throws {
+        guard let entry = catalog.entry(repo: timings.repo), entry.commit == timings.commit else {
+            throw InstallError.notInCatalog(timings.repo)
+        }
+        try refuseIfBusy(entry.id)
+        guard store.installState(for: entry).isVerified else {
+            throw ProfileError.notVerified(repo: entry.repo)
+        }
+        try store.writeMeasuredTimings(timings)
+    }
 
     public enum ProfileError: Error, Sendable, Equatable {
         case unknownProfile(String)

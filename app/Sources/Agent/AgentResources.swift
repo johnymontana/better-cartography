@@ -63,9 +63,10 @@ enum AgentResources {
     /// The model manager (#42) for the native UI (#503) and the model-domain tools,
     /// unloading through the coordinator so a removed model's generations are cancelled
     /// and ended before its files go.
-    static func modelManagement() throws -> ModelManagement {
+    private static let management = Result<ModelManagement, any Error> {
         try ModelManagement.live(store: modelStore, unload: { reference in
             await coordinator.unload(reference: reference)
         })
     }
+    static func modelManagement() throws -> ModelManagement { try management.get() }
 }

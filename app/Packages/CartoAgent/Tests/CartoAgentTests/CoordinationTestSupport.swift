@@ -58,9 +58,10 @@ final class ScriptedProvider: AgentModelProvider {
 
     private let state = Locked(State())
 
-    init(role: ModelRole, repo: String? = nil, weightsBytes: Int64? = 1 << 30, kind: ProviderKind = .mlx) {
+    init(role: ModelRole, repo: String? = nil, weightsBytes: Int64? = 1 << 30, kind: ProviderKind = .mlx,
+         reference: ModelReference? = nil) {
         self.role = role
-        self.identity = ModelIdentity(reference: ModelReference(kind: kind, repo: repo ?? "test/\(role.rawValue)"),
+        self.identity = ModelIdentity(reference: reference ?? ModelReference(kind: kind, repo: repo ?? "test/\(role.rawValue)"),
                                       runtime: "scripted", weightsBytes: weightsBytes)
     }
 
@@ -70,6 +71,11 @@ final class ScriptedProvider: AgentModelProvider {
     var active: Int { state.withLock { $0.active } }
     var isUnloading: Bool { state.withLock { $0.unloading } }
     var unloadsWhileGenerating: Int { state.withLock { $0.unloadsWhileGenerating } }
+    var generationsStarted: Int { state.withLock { $0.generations.count } }
+
+    func finishAllGenerations() {
+        for latch in state.withLock({ Array($0.generations.values) }) { latch.open() }
+    }
 
     /// The next loads wait until the returned latch opens.
     func holdLoads() -> Latch {

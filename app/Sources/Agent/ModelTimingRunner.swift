@@ -2,87 +2,48 @@
 import CartoAgent
 import Darwin
 import Foundation
-import FoundationModels
-import os
 
 /// The model manager's explicit Measure action (#503): one real run of an installed,
 /// verified model of the active profile on this Mac, through the app's one resource
 /// coordinator, recording what it measured with the hardware and build it ran on. It
-/// runs only when the user presses Measure, never on its own; nothing else registers a
-/// provider with the coordinator yet (no chat UI, #45), so registering here displaces
-/// no other work. Stages:
+/// runs only when the user presses Measure. It reuses the selected profile's provider
+/// registration and runs both generations through coordinator tracking. Stages:
 ///
 /// - cold load: the coordinator's load of the model after unloading it, from the
 ///   provider's `.loadingWeights` step to `.ready` (weights read and placed in memory;
 ///   the OS file cache may hold them from an earlier run);
-/// - shader warm-up: `warmUp()`'s duration (one generated token through the session
+/// - shader warm-up: one coordinator-tracked token through the session
 ///   path, which compiles the GPU shaders; #522: the task's whole duration, not GPU
-///   compile time alone);
+///   compile time alone;
 /// - warm reply: `GenerationResult.total` of one short request on the warm model.
 ///
-/// Never loads a model `ModelManagement.providers()` does not report `.available` (an
-/// `.unverified` snapshot is never loaded).
+/// `prepareSelectedProviders` verifies availability before registering the selected
+/// profile; an unverified snapshot is never loaded.
 struct ModelTimingRunner: Sendable {
     let management: ModelManagement
-    let store: LocalModelStore
     let coordinator: ResourceCoordinator
 
     func measure(entry: ModelCatalog.Entry) async throws -> MeasuredStageTimings {
-        let statuses = await management.providers()
-        guard let status = statuses.first(where: { $0.identity.reference.repo == entry.repo }) else {
+        let selected = try await management.prepareSelectedProviders(on: coordinator)
+        guard let (role, _) = selected.references.first(where: { $0.reference == entry.reference }) else {
             throw ModelManagerMessage(text: "\(entry.id) is not part of the selected profile. Select a profile that uses it, then measure it.")
         }
-        guard status.availability == .available else {
-            throw ModelManagerMessage(text: "\(entry.id) can’t be loaded (\(Self.describe(status.availability))). Nothing was measured.")
-        }
-        let role = status.role
-        let reference = entry.reference
-        let provider = MLXModelProvider(reference: reference, role: role, store: store)
-        // Cold: whatever this process holds of it goes first.
-        await coordinator.unload(reference: reference)
-        await coordinator.register(provider, role: role)
-
-        let marks = OSAllocatedUnfairLock<[LoadProgress.Stage: ContinuousClock.Instant]>(initialState: [:])
-        let lease: ModelLease
+        let measurement: ModelMeasurement
         do {
-            lease = try await coordinator.acquireModel(role: role, priority: .userRequest) { step in
-                let now = ContinuousClock.now
-                marks.withLock { if $0[step.stage] == nil { $0[step.stage] = now } }
-            }
+            measurement = try await coordinator.measureModel(role: role, reference: entry.reference)
         } catch {
-            throw ModelManagerMessage(text: "\(entry.id) did not load: \(Self.describe(error)). Nothing was measured.")
+            // A profile change during measurement owns the next registration.
+            // Never restore a stale captured provider over that selection.
+            _ = try? await management.prepareSelectedProviders(on: coordinator)
+            throw ModelManagerMessage(text: "\(entry.id) was not measured: \(Self.describe(error)). Nothing was recorded.")
         }
-        let loaded = ContinuousClock.now
-        let stages = marks.withLock { $0 }
-        guard let weightsStart = stages[.loadingWeights] else {
-            await coordinator.release(lease)
-            await coordinator.unload(reference: reference)
-            throw ModelManagerMessage(text: "The load of \(entry.id) was not observed from its start, so nothing was recorded. Measure again.")
-        }
-        let coldLoad = Self.milliseconds((stages[.ready] ?? loaded) - weightsStart)
-
-        var shader: Double?
-        let shaderStart = ContinuousClock.now
-        if (try? await provider.warmUp()) != nil {
-            shader = Self.milliseconds(ContinuousClock.now - shaderStart)
-        }
-
-        var warm: Double?
-        if let handle = try? await coordinator.generate(
-            GenerationRequest(prompt: Prompt("Reply with OK."), options: GenerationOptions(maximumResponseTokens: 8)), lease: lease),
-            let result = try? await handle.result() {
-            warm = Self.milliseconds(result.total)
-        }
-        await coordinator.release(lease)
-        await coordinator.unload(reference: reference)
-
-        guard store.installRecord(repo: entry.repo, commit: entry.commit) != nil else {
-            throw ModelManagerMessage(text: "\(entry.id) was removed or lost its verification while it was measured; nothing was recorded.")
-        }
-        let timings = MeasuredStageTimings(repo: entry.repo, commit: entry.commit, coldLoadMs: coldLoad,
-                                           shaderCompileMs: shader, warmResponseMs: warm,
+        _ = try await management.prepareSelectedProviders(on: coordinator)
+        let timings = MeasuredStageTimings(repo: entry.repo, commit: entry.commit,
+                                           coldLoadMs: measurement.coldLoadMs,
+                                           shaderCompileMs: measurement.shaderCompileMs,
+                                           warmResponseMs: measurement.warmResponseMs,
                                            host: Self.hostDetail(), appBuild: Self.appBuild)
-        try store.writeMeasuredTimings(timings)
+        try await management.recordMeasuredTimings(timings)
         return timings
     }
 
@@ -126,24 +87,6 @@ struct ModelTimingRunner: Sendable {
         var size = MemoryLayout<Int64>.size
         guard sysctlbyname(name, &value, &size, nil, 0) == 0 else { return nil }
         return value
-    }
-
-    static func milliseconds(_ duration: Duration) -> Double {
-        let parts = duration.components
-        return Double(parts.seconds) * 1000 + Double(parts.attoseconds) / 1e15
-    }
-
-    static func describe(_ availability: ProviderAvailability) -> String {
-        switch availability {
-        case .available: "available"
-        case .busy: "a load is in progress"
-        case .unavailable(let reason):
-            switch reason {
-            case .unverified: "its files are not verified; verify or reinstall it"
-            case .assetsMissing, .assetsIncomplete: "its files are missing; install it"
-            case .deviceNotEligible, .appleIntelligenceNotEnabled, .modelNotReady, .unsupportedLocale: "\(reason)"
-            }
-        }
     }
 
     static func describe(_ error: any Error) -> String {
