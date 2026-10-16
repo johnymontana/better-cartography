@@ -254,19 +254,42 @@ fn remote_layer(
     }
 }
 
-fn source_describe(_s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+fn source_describe(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let source: TerrainSourceRequest = a.get("source")?;
     local_only(a, "source", std::slice::from_ref(&source), false)?;
-    describe_source(&source, &local_resolver())
+    describe_source(s, &source, &local_resolver())
         .map_err(|e| remote_member(a, "source", "terrain.source_url.describe", e))
 }
 
 fn describe_source(
+    s: &Session,
     source: &TerrainSourceRequest,
     resolver: &TerrainResolver,
 ) -> Result<Reply, SessionError> {
-    let control = TerrainReadControl::new(IMPORT_BUDGET)?;
-    let info = inspect_elevation_source(source, resolver, StatsMode::default(), &control)?;
+    #[cfg(test)]
+    let injected = s.terrain_inspection_test_control.clone();
+    #[cfg(not(test))]
+    let injected = None::<TerrainReadControl>;
+    let control = match injected {
+        Some(control) => control,
+        None => TerrainReadControl::new(IMPORT_BUDGET)?,
+    };
+    // Own the exact token before any source resolution, staging, hashing,
+    // native open or statistics. Stop only signals it; actual reservations
+    // and this lease survive until the native inspector physically returns.
+    let agent = s.active_agent_run();
+    let _cancel = agent
+        .as_ref()
+        .map(|agent| agent.track_read_cancellation(control.cancellation_token()))
+        .transpose()?;
+    let inspected = inspect_elevation_source(source, resolver, StatsMode::default(), &control);
+    control
+        .check_cancelled()
+        .map_err(|_| SessionError::Cancelled)?;
+    let info = inspected.map_err(|error| match error {
+        carto_terrain::TerrainReadError::Cancelled => SessionError::Cancelled,
+        other => other.into(),
+    })?;
     let summary = format!("{} source", info.driver);
     Ok(Reply::value(result_json(&info)?, summary))
 }
@@ -342,9 +365,18 @@ fn vertical_unit(name: &str) -> VerticalUnit {
     }
 }
 
-fn source_url_describe(_s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+fn source_url_describe(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let source = url_source(a)?;
-    describe_source(&source, &TerrainResolver::default())
+    #[cfg(test)]
+    let resolver = TerrainResolver {
+        package_dir: None,
+        // Existing logical HTTPS -> HTTP loopback engineering seam. This
+        // translates a URL only; the real acquisition/range/native work runs.
+        url_resolver: s.terrain_inspection_test_url_resolver.clone(),
+    };
+    #[cfg(not(test))]
+    let resolver = TerrainResolver::default();
+    describe_source(s, &source, &resolver)
 }
 
 // ------------------------------------------------------------------ layers

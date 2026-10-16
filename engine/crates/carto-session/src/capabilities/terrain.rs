@@ -8,7 +8,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Inspect,
-        summary: "Inspect a local elevation source (GeoTIFF/VRT): metadata, sampled heights, assumptions; never contacts the network: a remote source, or a VRT with an https:// or /vsicurl/ child, is validation_error enum, use terrain.source_url.describe.",
+        summary: "Inspect a local elevation source (GeoTIFF/VRT): metadata, sampled heights, assumptions; never contacts the network: a remote source, or a VRT with an https:// or /vsicurl/ child, is validation_error enum, use terrain.source_url.describe. Runs inline without a job; host Stop signals the actual run's read token independently, while physical completion waits for native work to return.",
         arguments: &[arg(
             "source",
             ValueType::Object {
@@ -30,6 +30,10 @@ pub(super) const ROWS: &[Capability] = &[
             "terrain_source_describe_matches_session",
             "terrain_sources_refuse_remote_locations_on_local_rows",
             "terrain_local_rows_refuse_a_vrt_with_a_remote_child_without_network",
+            "terrain_source_inspection_controlled_positive_matches_native_without_mutation",
+            "terrain_source_inspection_prestopped_scoped_and_unapproved_calls_do_no_acquisition",
+            "terrain_source_inspection_controlled_local_vrt_never_uses_the_network_resolver",
+            "terrain_source_inspection_stop_reaches_native_while_callback_and_job_observer_are_held",
         ],
         bindings: Bindings {
             session: &[],
@@ -2145,7 +2149,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Inspect,
-        summary: "Inspect a remote elevation source (HTTPS COG or Terrarium/Mapbox Terrain-RGB tile template): metadata, sampled heights, assumptions; contacts the network.",
+        summary: "Inspect a remote elevation source (HTTPS COG or Terrarium/Mapbox Terrain-RGB tile template): metadata, sampled heights, assumptions; contacts the network. Runs inline without a job; host Stop signals the actual run's read token independently, while physical completion waits for native work to return.",
         arguments: &[
             arg(
                 "url",
@@ -2211,7 +2215,13 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: false,
         owner: "#328",
-        tests: &["terrain_url_rows_need_download_approval_and_validate_their_template"],
+        tests: &[
+            "terrain_url_rows_need_download_approval_and_validate_their_template",
+            "terrain_source_inspection_controlled_positive_matches_native_without_mutation",
+            "terrain_source_inspection_prestopped_scoped_and_unapproved_calls_do_no_acquisition",
+            "terrain_source_inspection_stop_during_approved_url_acquisition_prevents_statistics",
+            "terrain_source_inspection_stop_reaches_native_while_callback_and_job_observer_are_held",
+        ],
         bindings: Bindings {
             session: &[],
             ffi: &["Engine.inspect_terrain_source"],
