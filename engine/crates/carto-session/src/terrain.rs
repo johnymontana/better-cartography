@@ -789,7 +789,9 @@ impl Session {
         if inline {
             spec_job = spec_job.run_inline();
         }
-        let handle = match self.register_job(spec_job)? {
+        let handle = match self
+            .register_job_with_read_cancellation(spec_job, control.cancellation_token())?
+        {
             JobTicket::New(handle) => handle,
             JobTicket::Existing(record) => return Ok(Started::Existing(record)),
         };
@@ -875,9 +877,10 @@ impl Session {
             return Err(error("terrain layer needs a nonempty printable name"));
         }
         prepared.document.validate_storage().map_err(diagnostics)?;
-        prepared._store.require(&prepared.document.managed_files)?;
-        self.terrain_assets
-            .adopt(&prepared._store, &prepared.document.managed_files)?;
+        let mut assets = Some(
+            self.terrain_assets
+                .prepare_adoption(&prepared._store, &prepared.document.managed_files)?,
+        );
         let layer = Layer::new(
             name,
             LayerKind::Terrain {
@@ -885,8 +888,14 @@ impl Session {
             },
         );
         let id = layer.id;
-        self.history
-            .transaction(&mut self.project, "Add terrain", |h, p| {
+        #[cfg(test)]
+        let gate = self.terrain_job_before_publication.take();
+        let current_assets = &mut self.terrain_assets;
+        let result = self.history.transaction_for_with_publication(
+            &mut self.project,
+            "Add terrain",
+            None,
+            |h, p| {
                 h.execute(
                     p,
                     Box::new(AddLayer {
@@ -904,8 +913,28 @@ impl Session {
                         )),
                     )?;
                 }
+                #[cfg(test)]
+                if let Some(gate) = gate {
+                    gate.hold();
+                }
                 Ok::<_, SessionError>(())
-            })?;
+            },
+            || {
+                assets
+                    .take()
+                    .map(|assets| std::mem::replace(current_assets, assets))
+            },
+        );
+        if result.is_err() && self.project.layer(id).is_some() {
+            // Keep actual partial publication recoverable if compensation
+            // failed. The error/History integrity revision remain factual;
+            // retaining its referenced data is not a successful completion.
+            if let Some(assets) = assets.take() {
+                self.terrain_assets = assets;
+            }
+        }
+        let (_, displaced_assets) = result?;
+        drop(displaced_assets);
         self.invalidate_terrain_edits();
         self.list_layers()
             .into_iter()

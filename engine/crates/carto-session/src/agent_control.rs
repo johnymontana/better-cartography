@@ -761,6 +761,45 @@ impl Session {
         Ok(value)
     }
 
+    /// Publish a prepared runtime change for its captured document/run, never
+    /// whichever agent happens to be active when an off-lock worker returns.
+    /// The caller prepares locks/storage first and retains refused preparation
+    /// outside this call. Only bounded metadata moves belong in `publish`.
+    pub(crate) fn publish_captured_runtime_state<T>(
+        &self,
+        document: &AgentDocumentControl,
+        agent: Option<(&AgentRunControl, u64)>,
+        publish: impl FnOnce() -> Result<T, SessionError>,
+    ) -> Result<T, SessionError> {
+        let epoch = self.agent_epoch.clone();
+        let _epoch = epoch.publication();
+        if document.is_closed()
+            || document.document_id != self.document_id()
+            || !Arc::ptr_eq(&document.epoch, &epoch)
+        {
+            return Err(SessionError::Cancelled);
+        }
+        if let Some((control, expected)) = agent {
+            if !Arc::ptr_eq(&control.epoch, &epoch) {
+                return Err(SessionError::Cancelled);
+            }
+            if self.revision() != expected {
+                return Err(SessionError::StaleRevision {
+                    expected,
+                    actual: self.revision(),
+                });
+            }
+        }
+        let control = agent.map(|(control, _)| control.commit());
+        let mut admission = control.as_ref().map(CommitControl::admit).transpose()?;
+        let value = publish()?;
+        self.history.revision_clock().publish(self.revision());
+        if let Some(admission) = &mut admission {
+            admission.published();
+        }
+        Ok(value)
+    }
+
     /// Final native engine effects must revalidate under the engine lock even
     /// after issuance. A manual edit after claim cannot be discarded by Open or
     /// Revert. Stop after issuance does not invent rollback of an issued callback.

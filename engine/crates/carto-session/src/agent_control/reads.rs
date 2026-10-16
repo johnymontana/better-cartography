@@ -51,7 +51,7 @@ impl AgentRunControl {
             .position(|slot| slot.as_ref().is_none_or(|slot| slot.strong_count() == 0))
             .ok_or_else(|| {
                 SessionError::Other(
-                    "Too many active preview preparations; wait for one to finish and retry".into(),
+                    "Too many active native reads; wait for one to finish and retry".into(),
                 )
             })?;
         let slot = Arc::new(ReadCancellationSlot {

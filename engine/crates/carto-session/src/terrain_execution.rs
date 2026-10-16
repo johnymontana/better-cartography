@@ -415,16 +415,19 @@ impl crate::Session {
     ) -> Result<crate::Started<serde_json::Value>, crate::SessionError> {
         let budget = TerrainMemoryBudget::new(budget_bytes, physical_memory_bytes()?)?;
         let control = budget.control();
+        #[cfg(test)]
+        let control = self.terrain_job_test_control.clone().unwrap_or(control);
         let cancel = control.clone();
         let mut spec = crate::JobSpec::import("terrain.pipeline.run", request)
             .labelled("Run terrain pipeline")
             .on_cancel(move || cancel.cancel())
             .run_inline();
         spec.kind = crate::JobKind::Terrain;
-        let job = match self.register_job(spec)? {
-            crate::JobTicket::New(job) => job,
-            crate::JobTicket::Existing(record) => return Ok(crate::Started::Existing(record)),
-        };
+        let job =
+            match self.register_job_with_read_cancellation(spec, control.cancellation_token())? {
+                crate::JobTicket::New(job) => job,
+                crate::JobTicket::Existing(record) => return Ok(crate::Started::Existing(record)),
+            };
         if let Err(e) = job.start_unless_cancelled(&|| control.check_cancelled().is_err()) {
             return Err(cancelled_or(&control, e));
         }
@@ -459,16 +462,19 @@ impl crate::Session {
         validate_agent_benchmark(width, height, tile_size)?;
         let budget = TerrainMemoryBudget::new(budget_bytes, physical_memory_bytes()?)?;
         let control = budget.control();
+        #[cfg(test)]
+        let control = self.terrain_job_test_control.clone().unwrap_or(control);
         let cancel = control.clone();
         let mut spec = crate::JobSpec::import("terrain.benchmark.run", request)
             .labelled("Terrain benchmark")
             .on_cancel(move || cancel.cancel())
             .run_inline();
         spec.kind = crate::JobKind::Terrain;
-        let job = match self.register_job(spec)? {
-            crate::JobTicket::New(job) => job,
-            crate::JobTicket::Existing(record) => return Ok(crate::Started::Existing(record)),
-        };
+        let job =
+            match self.register_job_with_read_cancellation(spec, control.cancellation_token())? {
+                crate::JobTicket::New(job) => job,
+                crate::JobTicket::Existing(record) => return Ok(crate::Started::Existing(record)),
+            };
         if let Err(error) = job.start_unless_cancelled(&|| control.check_cancelled().is_err()) {
             return Err(cancelled_or(&control, error));
         }

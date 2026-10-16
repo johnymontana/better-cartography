@@ -10,6 +10,7 @@ mod reporting;
 #[cfg(test)]
 mod scene_tests;
 mod snapshot;
+mod source_verification;
 pub use reporting::{SubmittedTerrainImage, TerrainCanvasReport};
 #[cfg(test)]
 mod source_verification_tests;
@@ -725,113 +726,6 @@ impl TerrainSceneController {
             entry.submitted_image = None;
         }
         walk(&list.root, project, &mut state.entries);
-    }
-
-    pub(crate) fn verified_sources(
-        &self,
-        project: &Project,
-        layer: LayerId,
-        diagnostic: Option<String>,
-        dependency: Option<&carto_data::terrain::TerrainInputIdentity>,
-    ) -> Result<()> {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.closed {
-            return Err(TerrainReadError::Cancelled);
-        }
-        let mut retired = Vec::new();
-        for (id, entry) in &mut state.entries {
-            let selected = *id == layer;
-            let mut shared = false;
-            let mut unqualified = false;
-            if !selected && let Some(dependency) = dependency {
-                let Some(current) = project.layer(*id).and_then(|layer| match &layer.kind {
-                    LayerKind::Terrain { document } => Some(document),
-                    _ => None,
-                }) else {
-                    continue;
-                };
-                // A corrected/replaced layer is not governed by an obsolete
-                // ready snapshot, even if its old source shared this failure.
-                if !crate::terrain_assets::same_source_inputs(current, &entry.snapshot.document) {
-                    continue;
-                }
-                shared = dependency_in_document(current, dependency);
-                if !shared
-                    && matches!(
-                        dependency,
-                        carto_data::terrain::TerrainInputIdentity::LocalFile { .. }
-                    )
-                {
-                    let prepared = entry
-                        .snapshot
-                        .prepared
-                        .lock()
-                        .map_err(|_| invalid("terrain source cache poisoned"))?;
-                    if let Some(prepared) = prepared.as_ref() {
-                        shared = prepared.sources.manifests().iter().any(|manifest| {
-                            manifest
-                                .members
-                                .iter()
-                                .any(|member| dependency_in_member(member, dependency))
-                        });
-                    } else {
-                        // The existing supported VRT inventory is not available
-                        // until preparation finishes. Retire only unqualified
-                        // pending work; do not diagnose an unrelated source as
-                        // failed or read a manifest beneath the Session lock.
-                        unqualified = entry.ready.is_none()
-                            && (entry.handle.is_some()
-                                || matches!(
-                                    entry.stage,
-                                    TerrainRenderStage::Queued
-                                        | TerrainRenderStage::Preparing
-                                        | TerrainRenderStage::Executing
-                                ));
-                    }
-                }
-            }
-            if !selected && !shared && !unqualified {
-                continue;
-            }
-            let next_channel = PreviewChannel::unique()?;
-            let old_channel = std::mem::replace(&mut entry.channel, next_channel);
-            let old_handle = entry.handle.take();
-            let old_ready = entry.ready.take();
-            entry.prepared_invalid = true;
-            entry.stale_model = true;
-            entry.stale_dependencies = false;
-            entry.generation = 0;
-            entry.user_cancelled = false;
-            entry.requested = None;
-            entry.blocked_capacity_epoch = None;
-            entry.blocked_resource_epoch = None;
-            entry.submitted_quality = None;
-            entry.submitted_image = None;
-            entry.error = if selected || shared {
-                diagnostic.clone()
-            } else {
-                None
-            };
-            entry.stage = if entry.error.is_some() {
-                TerrainRenderStage::Failed
-            } else {
-                TerrainRenderStage::Idle
-            };
-            self.changed(entry);
-            retired.push((old_channel, old_handle, old_ready));
-        }
-        if !retired.is_empty() {
-            self.compatibility.fetch_add(1, Ordering::AcqRel);
-        }
-        drop(state);
-        // This method is called under Session. No client callback is invoked;
-        // adapters request their normal redraw after releasing Session.
-        for (channel, handle, ready) in retired {
-            let _ = self.scheduler.release_channel(channel);
-            drop((handle, ready));
-        }
-        self.wake.notify_all();
-        Ok(())
     }
 
     fn set_user_cancelled(&self, layer: LayerId, expected: &str, cancelled: bool) -> Result<bool> {

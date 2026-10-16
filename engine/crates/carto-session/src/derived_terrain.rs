@@ -24,6 +24,9 @@ use carto_terrain::TerrainReadControl;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+mod publication;
+use publication::PreparedGenerationPublication;
+
 use crate::terrain::TerrainJobLease;
 use crate::{
     DataVersion, JobHandle, JobId, JobRequest, JobSpec, JobTicket, LayerSummary, Session,
@@ -436,10 +439,11 @@ impl Session {
         if inline {
             job = job.run_inline();
         }
-        let handle = match self.register_job(job)? {
-            JobTicket::New(handle) => handle,
-            JobTicket::Existing(record) => return Ok(Started::Existing(record)),
-        };
+        let handle =
+            match self.register_job_with_read_cancellation(job, control.cancellation_token())? {
+                JobTicket::New(handle) => handle,
+                JobTicket::Existing(record) => return Ok(Started::Existing(record)),
+            };
         match self.snapshot_derived(spec, control) {
             Ok(mut snapshot) => {
                 snapshot.record = Some(handle);
@@ -559,9 +563,17 @@ impl Session {
         };
         job.progress("commit", 0, None);
         let control = prepared.snapshot.job.control.clone();
-        let result = self
-            .commit_derived_unrecorded(prepared, name)
-            .map_err(|e| cancellation_or(&control, e));
+        let revision = self.revision();
+        let result = self.commit_derived_unrecorded(prepared, name);
+        let result = result.map_err(|error| {
+            // A failed compensation records an integrity revision. Stop does
+            // not make that actual partial effect a clean cancellation.
+            if self.revision() == revision {
+                cancellation_or(&control, error)
+            } else {
+                error
+            }
+        });
         let value = result
             .as_ref()
             .ok()
@@ -665,9 +677,11 @@ impl Session {
             (DerivedTerrainProduct::ClassPolygons(_), false) => "Generate class polygons",
             (DerivedTerrainProduct::ClassPolygons(_), true) => "Regenerate class polygons",
         };
+        let generation_table = prepared.generation.table().to_owned();
+        let publication = PreparedGenerationPublication::new(prepared.generation);
         let command = PublishDerived {
             label,
-            generation: Some(prepared.generation),
+            generation: Some(publication.clone()),
             id,
             parent: capture.spec.parent,
             layer: new_layer,
@@ -675,11 +689,44 @@ impl Session {
             new_source,
             _assets: capture.assets.clone(),
         };
-        self.history.execute(&mut self.project, Box::new(command))?;
-        if let Some(database) = prepared.database_for_session.take() {
-            self.db = Some(database);
+        let mut database = prepared.database_for_session.take();
+        #[cfg(test)]
+        let gate = self.terrain_job_before_publication.take();
+        let current_database = &mut self.db;
+        let result = self.history.transaction_for_with_publication(
+            &mut self.project,
+            label,
+            None,
+            |history, project| {
+                history.execute(project, Box::new(command))?;
+                #[cfg(test)]
+                if let Some(gate) = gate {
+                    gate.hold();
+                }
+                Ok::<_, SessionError>(())
+            },
+            || {
+                publication.retain();
+                database
+                    .take()
+                    .map(|database| std::mem::replace(current_database, Some(database)))
+            },
+        );
+        if result.is_err()
+            && referenced_generation_tables(&self.project)
+                .contains(&generation_table.to_ascii_lowercase())
+        {
+            // Integrity failure is factual partial publication, not Cancelled.
+            // Keep data still referenced by the actual model for recovery.
+            publication.retain();
+            if self.db.is_none() {
+                self.db = database.take();
+            }
         }
+        drop(publication);
         self.after_history();
+        let ((), displaced_database) = result?;
+        drop(displaced_database);
         self.layer_summary(id)
     }
 }
@@ -716,7 +763,7 @@ fn class_style(settings: &ClassSettings) -> Result<VectorStyle, SessionError> {
 }
 struct PublishDerived {
     label: &'static str,
-    generation: Option<PreparedDerivedVector>,
+    generation: Option<PreparedGenerationPublication>,
     id: LayerId,
     parent: Option<LayerId>,
     layer: Option<Layer>,
@@ -785,9 +832,9 @@ impl Command for PublishDerived {
                 )
                 .map_err(|_| CommandError::Other("derived destination disappeared".into()))?;
         }
-        if let Some(mut prepared) = self.generation.take() {
-            prepared.accept_publication();
-        }
+        // The outer owner keeps native cleanup armed until History's final
+        // publication accepts this model, or compensation has actually settled.
+        drop(self.generation.take());
         Ok(())
     }
     fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {

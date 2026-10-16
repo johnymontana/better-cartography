@@ -33,7 +33,7 @@ pub enum TerrainSourceOwnership {
 
 #[derive(Clone, Default)]
 pub struct TerrainAssetStore(Arc<Mutex<Store>>);
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Store {
     directory: Option<Arc<tempfile::TempDir>>,
     files: BTreeMap<String, ManagedAssetLease>,
@@ -206,8 +206,36 @@ fn same_file_state(before: &fs::Metadata, after: &fs::Metadata) -> bool {
 }
 
 impl TerrainAssetStore {
+    #[cfg(test)]
+    pub(crate) fn retained_file_paths(&self) -> Vec<PathBuf> {
+        self.0
+            .lock()
+            .unwrap()
+            .files
+            .values()
+            .map(|file| file.path.clone())
+            .collect()
+    }
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Build an independent inventory before the Command's final admission.
+    /// The live pool must not retain an unpublished import's private files.
+    /// Successful publication moves this prepared owner into the Session;
+    /// refusal drops it outside the commit gate without changing the old pool.
+    pub(crate) fn prepare_adoption(
+        &self,
+        other: &Self,
+        files: &[ManagedTerrainFile],
+    ) -> Result<Self, SessionError> {
+        let current = self
+            .0
+            .lock()
+            .map_err(|_| fail("terrain asset lock poisoned"))?
+            .clone();
+        let prepared = Self(Arc::new(Mutex::new(current)));
+        prepared.adopt(other, files)?;
+        Ok(prepared)
     }
     /// Registry-only transfer: failed/canceled preparation owns its private
     /// pool; only a successful commit adopts its immutable file leases.
@@ -637,6 +665,8 @@ impl TerrainVerificationRegistry {
 #[derive(Clone)]
 struct VerificationCapture {
     instance: u64,
+    owner: crate::AgentDocumentControl,
+    agent: Option<(crate::AgentRunControl, u64)>,
     layer: carto_core::LayerId,
     document: carto_core::terrain::TerrainDocument,
     alive: crate::terrain::TerrainReadGuard,
@@ -690,6 +720,8 @@ impl crate::Session {
         Ok(TerrainSourceCheck {
             capture: Some(VerificationCapture {
                 instance: self.terrain_instance(),
+                owner: self.agent_document_control(),
+                agent: self.active_agent_run().map(|run| (run, self.revision())),
                 layer,
                 document: document.clone(),
                 alive,
@@ -759,10 +791,11 @@ impl crate::Session {
             .on_cancel(move || cancel.cancel())
             .run_inline();
         spec.kind = crate::JobKind::Terrain;
-        let job = match self.register_job(spec)? {
-            crate::JobTicket::New(job) => job,
-            crate::JobTicket::Existing(record) => return Ok(crate::Started::Existing(record)),
-        };
+        let job =
+            match self.register_job_with_read_cancellation(spec, control.cancellation_token())? {
+                crate::JobTicket::New(job) => job,
+                crate::JobTicket::Existing(record) => return Ok(crate::Started::Existing(record)),
+            };
         let cancelled = |e: SessionError| {
             if control.check_cancelled().is_err() {
                 SessionError::Cancelled
@@ -812,19 +845,45 @@ impl crate::Session {
                 &capture.document,
                 &self.terrain_document(&capture.layer.to_string())?,
             )
-            || !capture.latest.swap(false, Ordering::AcqRel)
+            || !capture.latest.load(Ordering::Acquire)
         {
             return Err(fail(
                 "Terrain sources changed during verification; verify the current layer again.",
             ));
         }
-        if let Some(controller) = &self.terrain_scene {
-            controller.verified_sources(
-                &self.project,
-                capture.layer,
-                result.diagnostics.first().cloned(),
-                completed.failed_dependency.as_ref(),
-            )?;
+        // Cache/controller locking, bounded vector allocation and channel
+        // preparation precede Stop/Close admission. Refusal drops this unused
+        // preparation outside either gate and leaves the old runtime intact.
+        let controller = self.terrain_scene.clone();
+        let mut prepared = controller
+            .as_ref()
+            .map(|controller| {
+                controller.prepare_verified_sources(
+                    &self.project,
+                    capture.layer,
+                    result.diagnostics.first().map(String::as_str),
+                    completed.failed_dependency.as_ref(),
+                )
+            })
+            .transpose()?;
+        #[cfg(test)]
+        if let Some(gate) = self.terrain_job_before_publication.take() {
+            gate.hold();
+        }
+        let published = self.publish_captured_runtime_state(
+            &capture.owner,
+            capture
+                .agent
+                .as_ref()
+                .map(|(run, revision)| (run, *revision)),
+            || {
+                completed.lease.check()?;
+                capture.latest.store(false, Ordering::Release);
+                Ok(prepared.take().map(|prepared| prepared.publish()))
+            },
+        )?;
+        if let Some(published) = published {
+            published.finish();
         }
         Ok(result)
     }
