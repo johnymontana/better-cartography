@@ -1,0 +1,92 @@
+#!/bin/bash
+# Merges the pull requests that are ready, without a person in the loop (docs/beta-0.5.md
+# rule 6, #732). Run it on a timer (`/loop 10m scripts/merge-queue.sh`, or launchd).
+#
+# A pull request is ready when it carries the `approved` label, is not a draft, is not
+# labelled `ci-failed`, merges cleanly, and either
+#   - hosted CI (.github/workflows/ci.yml) has passed on its head commit, or
+#   - it changes only paths hosted CI ignores (scripts/local_ci_plan.py CI_IGNORED), so
+#     no run exists and none is needed.
+# Ready pull requests merge in number order with a merge commit, pinned to the head commit
+# the checks ran on, and the branch is deleted. A pull request whose checks failed, or that
+# does not merge cleanly, gets the `ci-failed` label and a comment saying why; remove the
+# label after fixing it. A pull request whose checks are still running is left for the
+# next pass. Each decision is printed and appended to .claude/merge-queue.log.
+#
+# CARTO_MERGE_QUEUE_DRY_RUN=1 prints the decisions and changes nothing.
+set -euo pipefail
+REPO=${CARTO_REPO:-johnymontana/better-cartography}
+ROOT=$(cd "$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)
+PLAN_TOOL=$ROOT/scripts/local_ci_plan.py
+LOG=$ROOT/.claude/merge-queue.log
+DRY=${CARTO_MERGE_QUEUE_DRY_RUN:-}
+mkdir -p "$(dirname "$LOG")"
+
+say() { echo "merge-queue $(date -u +%FT%TZ): $*" | tee -a "$LOG"; }
+act() { if [ -n "$DRY" ]; then echo "  (dry run) $*"; else "$@"; fi; }
+
+# Another instance must not merge the same pull request. macOS has no flock; a directory
+# is created atomically and removed when this process ends. Remove a stale one by hand.
+LOCK=$ROOT/.claude/merge-queue.lock
+mkdir "$LOCK" 2>/dev/null || { say "another merge queue is running (or $LOCK is stale)"; exit 0; }
+trap 'rmdir "$LOCK"' EXIT
+
+prs=$(gh pr list --repo "$REPO" --label approved --state open --limit 50 \
+  --json number --jq 'sort_by(.number)[].number')
+[ -n "$prs" ] || { say "nothing approved"; exit 0; }
+
+for pr in $prs; do
+  view=$(gh pr view "$pr" --repo "$REPO" \
+    --json number,isDraft,mergeable,headRefOid,labels,files,title)
+  if [ "$(jq -r .isDraft <<<"$view")" = true ]; then say "#$pr: draft; skipped"; continue; fi
+  if jq -e '.labels[] | select(.name == "ci-failed")' <<<"$view" >/dev/null; then
+    say "#$pr: labelled ci-failed; skipped until the label is removed"; continue
+  fi
+  head=$(jq -r .headRefOid <<<"$view")
+  case "$(jq -r .mergeable <<<"$view")" in
+    CONFLICTING)
+      say "#$pr: does not merge cleanly into main; labelled ci-failed"
+      act gh pr edit "$pr" --repo "$REPO" --add-label ci-failed
+      act gh pr comment "$pr" --repo "$REPO" --body "merge-queue: this pull request conflicts with main. Rebase, push, and remove the \`ci-failed\` label."
+      continue;;
+    MERGEABLE) ;;
+    *) say "#$pr: mergeability unknown yet; next pass"; continue;;
+  esac
+
+  if [ "$(jq -r '.files[].path' <<<"$view" | python3 "$PLAN_TOOL" ci-needed)" = no ]; then
+    why="changes only paths hosted CI ignores"
+  else
+    # The checks of the head commit. `gh pr checks` fails with exit 8 while any are pending.
+    checks=$(gh pr checks "$pr" --repo "$REPO" --json name,bucket,workflow,link 2>/dev/null || true)
+    ci=$(jq -c '[.[] | select(.workflow == "CI")]' <<<"${checks:-[]}")
+    failed=$(jq -r '.[] | select(.bucket == "fail" or .bucket == "cancel") | "\(.name) \(.link)"' <<<"$ci")
+    pending=$(jq -r '.[] | select(.bucket == "pending") | .name' <<<"$ci")
+    passed=$(jq -r '.[] | select(.bucket == "pass") | .name' <<<"$ci")
+    if [ -n "$failed" ]; then
+      say "#$pr: CI failed on $head ($(echo "$failed" | paste -sd, -)); labelled ci-failed"
+      act gh pr edit "$pr" --repo "$REPO" --add-label ci-failed
+      act gh pr comment "$pr" --repo "$REPO" --body "$(printf 'merge-queue: hosted CI failed on %s.\n\n%s\n\nFix, push, and remove the `ci-failed` label.' "$head" "$failed")"
+      continue
+    fi
+    if [ -n "$pending" ]; then say "#$pr: CI running ($(echo "$pending" | paste -sd, -)); next pass"; continue; fi
+    if ! grep -qx 'Guard (Linux)' <<<"$passed" || ! grep -qx 'Engine (Rust)' <<<"$passed"; then
+      say "#$pr: no CI result on $head yet (is the \`approved\` label what triggered it?); next pass"
+      continue
+    fi
+    why="CI passed on $head ($(echo "$passed" | paste -sd, -))"
+  fi
+
+  say "#$pr: merging ($why)"
+  if act gh pr merge "$pr" --repo "$REPO" --merge --delete-branch --match-head-commit "$head"; then
+    act gh pr comment "$pr" --repo "$REPO" --body "merge-queue: merged $head; $why."
+  else
+    say "#$pr: merge refused (the head moved or main changed); next pass"
+  fi
+done
+
+# A red main is everyone's problem, not the queue's; say so once per pass.
+main_run=$(gh run list --repo "$REPO" --workflow ci.yml --branch main --limit 1 \
+  --json conclusion,url --jq '.[0] | "\(.conclusion) \(.url)"' 2>/dev/null || true)
+case "$main_run" in
+  failure*|cancelled*|timed_out*) say "main's last CI run did not pass: $main_run";;
+esac
