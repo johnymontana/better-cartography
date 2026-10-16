@@ -56,12 +56,35 @@ for pr in $prs; do
   if [ "$(jq -r '.files[].path' <<<"$view" | python3 "$PLAN_TOOL" ci-needed)" = no ]; then
     why="changes only paths hosted CI ignores"
   else
-    # The checks of the head commit. `gh pr checks` fails with exit 8 while any are pending.
-    checks=$(gh pr checks "$pr" --repo "$REPO" --json name,bucket,workflow,link 2>/dev/null || true)
-    ci=$(jq -c '[.[] | select(.workflow == "CI")]' <<<"${checks:-[]}")
-    failed=$(jq -r '.[] | select(.bucket == "fail" or .bucket == "cancel") | "\(.name) \(.link)"' <<<"$ci")
-    pending=$(jq -r '.[] | select(.bucket == "pending") | .name' <<<"$ci")
-    passed=$(jq -r '.[] | select(.bucket == "pass") | .name' <<<"$ci")
+    # Check one coherent CI run, rather than collapsing check names across runs.
+    # Unrelated label events create all-skipped runs which can hide an earlier
+    # passing Guard in `gh pr checks`. Ignore those no-ops only: a newer real
+    # pending or failed run must never fall back to an older passing one.
+    runs=$(gh run list --repo "$REPO" --workflow ci.yml --event pull_request \
+      --commit "$head" --limit 50 --json databaseId,headSha,status,conclusion,url)
+    run=$(jq -c --arg head "$head" \
+      '[.[] | select(.headSha == $head and .conclusion != "skipped")][0] // empty' <<<"$runs")
+    if [ -z "$run" ]; then say "#$pr: no eligible CI run on $head yet; next pass"; continue; fi
+    run_id=$(jq -r .databaseId <<<"$run")
+    # Re-read status and jobs together: the selected run may have been rerun
+    # since listing. A different head or incomplete result cannot authorize merge.
+    run=$(gh run view "$run_id" --repo "$REPO" --json headSha,status,conclusion,url,jobs)
+    if [ "$(jq -r .headSha <<<"$run")" != "$head" ]; then
+      say "#$pr: CI head does not match $head; next pass"; continue
+    fi
+    if [ "$(jq -r .status <<<"$run")" != completed ]; then
+      say "#$pr: CI running ($(jq -r .url <<<"$run")); next pass"; continue
+    fi
+    if [ "$(jq -r .conclusion <<<"$run")" != success ]; then
+      say "#$pr: CI did not pass on $head ($(jq -r .url <<<"$run")); labelled ci-failed"
+      act gh pr edit "$pr" --repo "$REPO" --add-label ci-failed
+      act gh pr comment "$pr" --repo "$REPO" --body "merge-queue: hosted CI did not pass on $head: $(jq -r .url <<<"$run"). Fix, push, and remove the \`ci-failed\` label."
+      continue
+    fi
+    ci=$(jq -c .jobs <<<"$run")
+    failed=$(jq -r '.[] | select(.status == "completed" and .conclusion != "success" and .conclusion != "skipped") | "\(.name) \(.url)"' <<<"$ci")
+    pending=$(jq -r '.[] | select(.status != "completed") | .name' <<<"$ci")
+    passed=$(jq -r '.[] | select(.status == "completed" and .conclusion == "success") | .name' <<<"$ci")
     if [ -n "$failed" ]; then
       say "#$pr: CI failed on $head ($(echo "$failed" | paste -sd, -)); labelled ci-failed"
       act gh pr edit "$pr" --repo "$REPO" --add-label ci-failed
