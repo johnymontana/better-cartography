@@ -1,0 +1,54 @@
+{
+  "scope": "FF07 authoring/schema/fixture-reference checks only; no scenario/model or task-success qualification",
+  "task_source_head": "d5f8e148cc64dcc2300c24422eb86e87ed74d52b",
+  "task_sha256": "e3d15a5a9d65ba42b27114de5705cc0140bf2fa163cbfcbebe02727839f8cc12",
+  "cli_sha256": "aa3c064868cd0e6991f0e65e2fb4611723e628efcd358676f7534a6b57ffe6be",
+  "fixture_root": "/Users/lyonwj/github/johnymontana/better-cartography",
+  "steps": [
+    {
+      "action": "validate",
+      "command": [
+        "/private/tmp/m31-666-scoring-attempt02/carto",
+        "eval",
+        "validate",
+        "--root",
+        "/Users/lyonwj/github/johnymontana/better-cartography",
+        "--json",
+        "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-48-fast-feedback-regressions/evals/regressions/fast-feedback/ff07-continued-current-read.yaml"
+      ],
+      "exit_code": 0,
+      "seconds": 0.24623462500312598,
+      "output_sha256": "fc1c5c1b6af52a7f1ccce6fa9e37f4dcebbf1e6297dee9008c1712de92f64543",
+      "problems": [
+        {
+          "file": ".claude/worktrees/codex-48-fast-feedback-regressions/evals/regressions/fast-feedback/ff07-continued-current-read.yaml",
+          "problems": []
+        }
+      ]
+    },
+    {
+      "action": "check",
+      "command": [
+        "/private/tmp/m31-666-scoring-attempt02/carto",
+        "eval",
+        "check",
+        "--root",
+        "/Users/lyonwj/github/johnymontana/better-cartography",
+        "--json",
+        "/Users/lyonwj/github/johnymontana/better-cartography/.claude/worktrees/codex-48-fast-feedback-regressions/evals/regressions/fast-feedback/ff07-continued-current-read.yaml"
+      ],
+      "exit_code": 0,
+      "seconds": 0.5186865830037277,
+      "output_sha256": "98e20bd6316c3445a327b38ba6b97190e8e5266b5367ff6ce55ed17c41d6fd38",
+      "problems": [
+        {
+          "file": ".claude/worktrees/codex-48-fast-feedback-regressions/evals/regressions/fast-feedback/ff07-continued-current-read.yaml",
+          "problems": []
+        }
+      ]
+    }
+  ],
+  "source_unchanged": true,
+  "private_receipt_sha256": "6d1db3482dee61088cd653a8efc91b4b396a976adc33367f3d7c2557c0964dcf",
+  "cli_original_source": "0f128ce360de4a7f6a4d8eee3a15025d12430d03; historical compiled evaluator, same engine tree"
+}

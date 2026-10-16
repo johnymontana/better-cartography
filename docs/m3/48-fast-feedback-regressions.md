@@ -113,3 +113,13 @@ frozen corpus and unqualified. Existing alternate-valid-read limitations and
 scenario/model execution are pending for this new case; the historical six-file
 authoring check01 above is unchanged. The full >=100/three >=95% requirements and
 all hardware, native, integrity and human gates remain intact.
+
+
+FF07's [narrow authoring receipt](48-ff07-authoring-check01.json) now records
+validate/check exit0 with no problems at task source `d5f8e148`. The check
+regenerated the existing fixture and resolved both per-prompt ID references; it
+did not execute prompt turns, expected postconditions or a model. The frozen
+CLI retains its historical #666 build identity (`0f128ce3`, executable
+`aa3c0648…`); this is no current-main CI or v2 producer qualification. The new
+scenario remains unexecuted/unqualified, with human/oracle and alternate-read
+review pending. Private raw outputs remain in the receipt's named directory.
