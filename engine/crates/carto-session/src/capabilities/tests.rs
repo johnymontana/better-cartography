@@ -264,6 +264,12 @@ const EXCLUDED: &[(&str, &str)] = &[
          it (#322: the approval sheet lists the staged calls)",
     ),
     (
+        "Session.set_layer_assistant_protected",
+        "#508: the user's own control over what the assistant may change without asking \
+         (app sidebar/inspector, carto layer --protect-from-assistant); deliberately not an \
+         agent operation, so the assistant can never lift a protection",
+    ),
+    (
         "Session.grant_approval",
         "authorization is granted by the host from the user's own act; an agent never calls it",
     ),

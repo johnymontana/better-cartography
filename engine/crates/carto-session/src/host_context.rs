@@ -133,6 +133,9 @@ pub struct LayerCard {
     pub visible: bool,
     /// Locked itself; a layer in a locked group is listed under `locks`.
     pub locked: bool,
+    /// The assistant asks the user before changing it. Effective: itself or
+    /// a group it is in.
+    pub assistant_protected: bool,
     pub opacity: f32,
     /// The revision of the last commit that touched it.
     pub revision: u64,
@@ -817,6 +820,10 @@ impl Session {
             .into_iter()
             .map(|l| LayerCard {
                 revision: self.layer_revision(&l.id).unwrap_or(self.project.revision),
+                assistant_protected: l
+                    .id
+                    .parse()
+                    .is_ok_and(|id| self.project.assistant_protection_holder(id).is_some()),
                 hidden_by: hidden.get(&l.id).cloned(),
                 selected: host.is_some_and(|h| h.selected_layer_ids.contains(&l.id)),
                 id: l.id,
@@ -1111,6 +1118,9 @@ impl Session {
                 }
                 if l.locked {
                     flags.push("locked".into());
+                }
+                if l.assistant_protected {
+                    flags.push("protected from assistant".into());
                 }
                 if (l.opacity - 1.0).abs() > f32::EPSILON {
                     flags.push(format!("opacity {}", short(f64::from(l.opacity))));

@@ -2,9 +2,11 @@
 import CartoEngine
 import SwiftUI
 
-/// Opacity, blend mode, scale range and lock of the selected layer, shown
-/// under the layer list. Each committed change is one engine call and one
-/// undo step; a locked layer (or one in a locked group) only unlocks.
+/// Opacity, blend mode, scale range, lock and protection from the assistant
+/// of the selected layer, shown under the layer list. Each committed change
+/// is one engine call and one undo step; a locked layer (or one in a locked
+/// group) only unlocks. Protection (#508) never disables an edit: the user
+/// edits a protected layer; the assistant asks first.
 struct LayerInspectorView: View {
     let state: DocumentState
     let document: MapDocument
@@ -15,7 +17,9 @@ struct LayerInspectorView: View {
            let layer = state.layers.first(where: { $0.id == id }) {
             VStack(alignment: .leading, spacing: 0) {
                 Divider()
-                LayerPropertiesEditor(layer: layer, locked: state.isLocked(id), document: document)
+                LayerPropertiesEditor(layer: layer, locked: state.isLocked(id),
+                                      protectedFromAssistant: state.isProtectedFromAssistant(id),
+                                      document: document)
                     .id(id)
                     .padding(12)
             }
@@ -37,6 +41,8 @@ private struct LayerPropertiesEditor: View {
     let layer: LayerSummary
     /// Locked itself or by a group it is in.
     let locked: Bool
+    /// Protected from the assistant itself or by a group it is in.
+    let protectedFromAssistant: Bool
     let document: MapDocument
 
     /// Percent, while the slider moves; committed when it is released.
@@ -48,9 +54,10 @@ private struct LayerPropertiesEditor: View {
         case zoomedIn, zoomedOut
     }
 
-    init(layer: LayerSummary, locked: Bool, document: MapDocument) {
+    init(layer: LayerSummary, locked: Bool, protectedFromAssistant: Bool = false, document: MapDocument) {
         self.layer = layer
         self.locked = locked
+        self.protectedFromAssistant = protectedFromAssistant
         self.document = document
         _opacity = State(initialValue: Double(layer.opacity) * 100)
         _minScale = State(initialValue: layer.minScale)
@@ -69,6 +76,31 @@ private struct LayerPropertiesEditor: View {
                 .help(layer.locked
                       ? "Unlock to edit, move or remove the layer"
                       : "Lock the layer: it can then only be shown, hidden and unlocked")
+                ViewThatFits(in: .horizontal) {
+                    protectionToggle.labelStyle(.titleAndIcon)
+                    protectionToggle.labelStyle(.iconOnly)
+                }
+            }
+            // Outside the locked group: protection is a permission, not an
+            // edit, and Allow works on a locked layer too.
+            if protectedFromAssistant {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "hand.raised.fill").foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text(layer.assistantProtected
+                         ? "Protected. You can edit it; the assistant asks first."
+                         : "Protected by its group. You can edit it; the assistant asks first.")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button("Allow") { setProtected(false) }
+                        .controlSize(.small)
+                        .disabled(!layer.assistantProtected)
+                        .help(layer.assistantProtected
+                              ? "Allow assistant changes to this layer"
+                              : "Allow assistant changes on the protected group")
+                }
+                .accessibilityElement(children: .combine)
             }
             Group {
                 LabeledContent("Opacity") {
@@ -116,6 +148,23 @@ private struct LayerPropertiesEditor: View {
                 .frame(minWidth: 48, maxWidth: 84)
                 .help(title)
                 .accessibilityLabel("Hide beyond, \(title.lowercased())")
+        }
+    }
+
+    private var protectionToggle: some View {
+        Toggle(isOn: Binding(get: { layer.assistantProtected }, set: setProtected)) {
+            Label(layer.assistantProtected ? "Protected from Assistant" : "Protect from Assistant",
+                  systemImage: layer.assistantProtected ? "hand.raised.fill" : "hand.raised")
+        }
+        .toggleStyle(.button)
+        .help(layer.assistantProtected
+              ? "Allow the assistant to change this layer without asking"
+              : "Protect from the assistant: it asks before changing this layer; your own edits are unaffected")
+    }
+
+    private func setProtected(_ protect: Bool) {
+        document.performEngineEdit(protect ? "Protect Layer from Assistant" : "Allow Assistant Changes") { engine in
+            try engine.setLayerAssistantProtected(id: layer.id, protected: protect)
         }
     }
 

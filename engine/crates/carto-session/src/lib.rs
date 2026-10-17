@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use carto_core::StyleError;
 use carto_core::command::{
     AddLayer, Command, CommandError, GroupLayers, History, MoveLayer, RemoveLayer, RenameLayer,
-    SetCrs, SetLayerBlend, SetLayerLocked, SetLayerOpacity, SetLayerScaleRange, SetLayerVisibility,
-    SetView, UngroupLayers,
+    SetCrs, SetLayerAssistantProtection, SetLayerBlend, SetLayerLocked, SetLayerOpacity,
+    SetLayerScaleRange, SetLayerVisibility, SetView, UngroupLayers,
 };
 use carto_core::command::{ClearLabelOverrides, SetLabelOverride, SetRasterStyle, SetStyle};
 use carto_core::display_list::{
@@ -341,6 +341,10 @@ pub struct LayerSummary {
     /// Whether this layer itself is locked; anything in a locked group is
     /// locked too.
     pub locked: bool,
+    /// Whether this layer itself is protected from the assistant (the
+    /// assistant asks before changing it); anything in a protected group is
+    /// protected too.
+    pub assistant_protected: bool,
     /// Scale range as scale denominators: the layer draws between 1 :
     /// `min_scale` and 1 : `max_scale`; `None` leaves that end open.
     pub min_scale: Option<f64>,
@@ -2086,6 +2090,7 @@ impl Session {
                     opacity: l.opacity,
                     blend: l.blend.name().to_string(),
                     locked: l.locked,
+                    assistant_protected: l.assistant_protected,
                     min_scale: l.min_scale,
                     max_scale: l.max_scale,
                 });
@@ -2408,6 +2413,28 @@ impl Session {
             |l| l.locked == locked,
             |id| Box::new(SetLayerLocked::new(id, locked)),
         )
+    }
+
+    /// Protect a layer from the assistant, or allow its changes again, as one
+    /// undo step. A permission, not an edit of the layer, so it works on a
+    /// locked layer too. Returns `false` when unchanged.
+    pub fn set_layer_assistant_protected(
+        &mut self,
+        id: &str,
+        protected: bool,
+    ) -> Result<bool, SessionError> {
+        self.edit_layer(
+            id,
+            false,
+            |l| l.assistant_protected == protected,
+            |id| Box::new(SetLayerAssistantProtection::new(id, protected)),
+        )
+    }
+
+    /// The layer that makes the assistant ask before changing `id`: the
+    /// layer itself or its innermost protected group.
+    pub(crate) fn assistant_protection_holder(&self, id: LayerId) -> Option<&Layer> {
+        self.project.assistant_protection_holder(id)
     }
 
     /// Add a layer for any file: a raster ([`is_raster_file`]) through
@@ -7748,6 +7775,9 @@ mod tests {
         assert!(s.set_layer_blend(&ids["H"], "multiply").unwrap());
         assert!(s.set_layer_scale_range(&ids["H"], Some(1e5), None).unwrap());
         assert!(s.set_layer_locked(&ids["H"], true).unwrap());
+        // A permission, not an edit: it works on the locked layer.
+        assert!(s.set_layer_assistant_protected(&ids["H"], true).unwrap());
+        assert!(!s.set_layer_assistant_protected(&ids["H"], true).unwrap());
         let hydro = s
             .layer_summary(Session::parse_id(&ids["H"]).unwrap())
             .unwrap();
@@ -7756,6 +7786,7 @@ mod tests {
         assert_eq!(hydro.blend, "multiply");
         assert_eq!((hydro.min_scale, hydro.max_scale), (Some(1e5), None));
         assert!(hydro.locked);
+        assert!(hydro.assistant_protected);
 
         // It all survives a save, and each step undoes on its own.
         let tmp = tempfile::tempdir().unwrap();
@@ -7770,6 +7801,7 @@ mod tests {
         assert_eq!(
             labels,
             [
+                "Protect layer from assistant",
                 "Lock layer",
                 "Change scale range",
                 "Change blend mode",

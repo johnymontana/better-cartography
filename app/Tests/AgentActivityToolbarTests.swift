@@ -56,6 +56,25 @@ struct AgentActivityToolbarTests {
         #expect(model.rows.last?.text.contains(value.detail) == true)
     }
 
+    /// #508: the pill names a protected layer's question and keeps the approval's Stop rules.
+    @Test func protectionApprovalIsWaitingForYouAndNamesTheLayer() throws {
+        let (document, backend, model) = try fixture(); defer { document.close() }
+        let run = UUID()
+        backend.approvalDetails = .init(reasonCode: "policy.protected_layer", targets: ["missing-layer"], summary: "")
+        send(.stage(.waitingForApproval), to: model, run: run)
+        let completion = AgentToolCompletion(key: .init(runID: run, index: 1), operationID: "layer.opacity.set",
+            arguments: .object([:]), expectedRevision: 0,
+            outcome: .needsApproval(approvalID: "approval", effect: "reversible_edit", scope: "layer.opacity.set"))
+        send(.approval(completion), to: model, run: run)
+        let value = AgentActivityPresentation(document: document)
+        #expect(value.kind == .waitingForYou && value.title == "Waiting for you")
+        #expect(value.detail.hasPrefix("Needs your permission: "))
+        #expect(value.detail.contains("“missing-layer” is protected from the assistant"), "an unknown layer is named by id")
+        #expect(value.canStop && !value.isBusy && value.progress == nil)
+        model.hidePermissionQuestion()
+        #expect(AgentActivityPresentation(document: document).detail == value.detail, "hiding the card keeps the pill")
+    }
+
     @Test func questionApprovalAndNativeRequestsAreWaitingWithoutInventedAnswers() throws {
         for request in 0..<3 {
             let (document, backend, model) = try fixture(); defer { document.close() }

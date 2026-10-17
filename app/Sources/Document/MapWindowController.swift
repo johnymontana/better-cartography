@@ -413,7 +413,9 @@ extension MapWindowController: NSToolbarDelegate {
             item.label = "Show Assistant"; item.toolTip = "Show Assistant"
             item.visibilityPriority = .high
             if activityHost == nil {
-                let host = AgentActivityToolbarHost(rootView: AgentActivityToolbarView(document: document, onShow: { [weak self] in
+                let host = AgentActivityToolbarHost(rootView: AgentActivityToolbarView(document: document, onShow: { [weak self, weak document] in
+                    // The pill brings back a permission card Escape hid (#508).
+                    document?.chatModel.showPermissionQuestion()
                     self?.preparePanelFocusMove()
                     self?.showAssistant(nil)
                 }))

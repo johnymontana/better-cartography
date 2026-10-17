@@ -421,6 +421,39 @@ extension AgentProposalTests {
         model.refreshStatus(); try await settle(model)
         #expect(model.status?.rows.first?.revertState == "reverted")
     }
+    /// #508 / D2: Escape hides the permission question first, then the proposal
+    /// card; neither answers anything or changes the map.
+    @Test func escapeHidesThePermissionQuestionBeforeTheProposalCard() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        try await stage(document, layer: layer, id: "escape-card")
+        let backend = ChatPresentationBackend()
+        let lifecycle = document.engine.documentLifecycleControl()
+        backend.documentID = lifecycle.documentId()
+        backend.incarnation = UUID(uuidString: lifecycle.incarnationId())
+        backend.approvalDetails = .init(reasonCode: "policy.protected_layer", targets: [layer], summary: "")
+        let chat = AgentChatModel(backend: backend)
+        #expect(document.installChatPresentationForTesting(chat))
+        let run = UUID()
+        chat.consume(.init(runID: run, documentID: chat.documentID, revision: 0, value: .stage(.waitingForApproval)))
+        chat.consume(.init(runID: run, documentID: chat.documentID, revision: 0, value: .approval(AgentToolCompletion(
+            key: .init(runID: run, index: 1), operationID: "layer.opacity.set", arguments: .object([:]), expectedRevision: nil,
+            outcome: .needsApproval(approvalID: "a1", effect: "reversible_edit", scope: "layer.opacity.set")))))
+        let controller = MapCanvasViewController(document: document)
+        controller.loadViewIfNeeded()
+        let canvas = try #require(controller.view as? MapCanvasView)
+        #expect(canvas.subviews.contains { $0 is AgentPermissionHostingView })
+        let model = document.proposalModel
+        let before = try document.engine.projectJson()
+        #expect(chat.protectionQuestion != nil && chat.isPermissionQuestionVisible && model.isCardVisible)
+        #expect(canvas.onProposalEscape?() == true)
+        #expect(!chat.isPermissionQuestionVisible && chat.protectionQuestion != nil && model.isCardVisible)
+        #expect(chat.stage == .waitingForApproval, "Escape never denies")
+        #expect(canvas.onProposalEscape?() == true)
+        #expect(!model.isCardVisible && model.hasProposal)
+        #expect(try document.engine.projectJson() == before)
+        await model.discard()
+    }
     @Test func affectedEditShowsOutOfDateAndMissingHumanContextCannotReprepare() async throws {
         let (document, layer, directory) = try fixture()
         defer { document.close(); try? FileManager.default.removeItem(at: directory) }

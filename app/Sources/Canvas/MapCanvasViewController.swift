@@ -58,7 +58,13 @@ final class MapCanvasViewController: NSViewController {
         let v = MapCanvasView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), device: CanvasGPU.device)
         v.delegate = renderer
         v.onProposalEscape = { [weak self] in
-            guard let self, document.proposalModel.hasCard, document.proposalModel.isCardVisible else { return false }
+            guard let self else { return false }
+            // Escape hides the permission question first; it never answers it (D2, #508).
+            let chat = document.chatModel
+            if chat.protectionQuestion != nil, chat.isPermissionQuestionVisible {
+                chat.hidePermissionQuestion(); return true
+            }
+            guard document.proposalModel.hasCard, document.proposalModel.isCardVisible else { return false }
             document.proposalModel.hideCard(); return true
         }
         v.onProposalApply = { [weak self] in
@@ -119,6 +125,11 @@ final class MapCanvasViewController: NSViewController {
         proposalOverlay.frame = v.bounds
         proposalOverlay.autoresizingMask = [.width, .height]
         v.addSubview(proposalOverlay)
+        let permissionOverlay = AgentPermissionHostingView(
+            rootView: AgentPermissionOverlay(document: document, chat: document.chatModel))
+        permissionOverlay.frame = v.bounds
+        permissionOverlay.autoresizingMask = [.width, .height]
+        v.addSubview(permissionOverlay)
         canvas = v
         view = v
         observeProposalState()

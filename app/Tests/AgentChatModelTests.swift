@@ -23,6 +23,9 @@ final class ChatPresentationBackend: AgentChatBackend {
     func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) { throw AgentRunnerError.noRun }
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool { nativePending }
     func nativeHandler(_ completion: AgentToolCompletion) throws -> (@Sendable (NativeHostContinuation) async throws -> Outcome)? { nil }
+    /// What the engine's staged record would say; `nil` like a lookup that found nothing.
+    var approvalDetails: AgentApprovalDetails?
+    func approvalDetails(approvalID: String) -> AgentApprovalDetails? { approvalDetails }
 }
 
 @MainActor
@@ -173,6 +176,52 @@ struct AgentChatModelTests {
         for _ in 0..<100 where model.busy { await Task.yield() }
         #expect(model.stage == .cancelled && !model.busy)
     }
+
+    /// #508: a protected layer's approval is the focused question; Escape (hide)
+    /// leaves it pending, and only a protection reason makes it that question.
+    @Test func protectedLayerApprovalIsAFocusedQuestionThatEscapeHidesWithoutDenying() {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
+        func send(_ value: AgentRunEvent.Value) { model.consume(.init(runID: run, documentID: backend.documentID, revision: 3, value: value)) }
+        backend.approvalDetails = .init(reasonCode: "policy.protected_layer", targets: ["layer-1"],
+                                        summary: "layer.opacity.set on “Towns” (layer-1): protected from the assistant; …")
+        let completion = AgentToolCompletion(key: .init(runID: run, index: 1), operationID: "layer.opacity.set",
+            arguments: .object(["layer_id": .string("layer-1"), "opacity": .number(0.5)]), expectedRevision: 3,
+            outcome: .needsApproval(approvalID: "a1", effect: "reversible_edit", scope: "layer.opacity.set"))
+        send(.stage(.waitingForApproval)); send(.approval(completion))
+        #expect(model.protectionQuestion == AgentProtectionQuestion(approvalID: "a1", operationID: "layer.opacity.set", layerIDs: ["layer-1"]))
+        #expect(model.isPermissionQuestionVisible)
+        #expect(model.protectionQuestionText(layers: [("layer-1", "Towns")])
+                == "“Towns” is protected from the assistant. Allow this request to change it once?")
+        model.hidePermissionQuestion()
+        #expect(!model.isPermissionQuestionVisible)
+        #expect(model.approval != nil && model.stage == .waitingForApproval && model.protectionQuestion != nil, "hiding is not denying")
+        model.showPermissionQuestion()
+        #expect(model.isPermissionQuestionVisible)
+        // A new approval shows the card again even after it was hidden.
+        model.hidePermissionQuestion(); send(.approval(completion))
+        #expect(model.isPermissionQuestionVisible)
+        send(.ended(.init(goal: "Fade", stage: .cancelled, toolCompletions: [], message: Self.kept, finalRevision: 3)))
+        #expect(model.approval == nil && model.approvalDetails == nil && model.protectionQuestion == nil)
+
+        // Another reason stays the generic approval.
+        let other = UUID()
+        backend.approvalDetails = .init(reasonCode: "policy.staged_destructive_edit", targets: ["layer-1"], summary: "")
+        model.consume(.init(runID: other, documentID: backend.documentID, revision: 3, value: .stage(.preparing)))
+        model.consume(.init(runID: other, documentID: backend.documentID, revision: 3, value: .stage(.waitingForApproval)))
+        model.consume(.init(runID: other, documentID: backend.documentID, revision: 3, value: .approval(completion)))
+        #expect(model.approval != nil && model.protectionQuestion == nil)
+        #expect(model.protectionQuestionText(layers: [("layer-1", "Towns")]) == nil)
+        // No engine record (stale or unreadable): the generic approval too.
+        backend.approvalDetails = nil
+        model.consume(.init(runID: other, documentID: backend.documentID, revision: 3, value: .approval(completion)))
+        #expect(model.approval != nil && model.protectionQuestion == nil)
+
+        #expect(AgentChatModel.protectionQuestionText(layerNames: ["Towns", "Rivers"])
+                == "“Towns” and “Rivers” are protected from the assistant. Allow this request to change them once?")
+        #expect(AgentChatModel.protectionQuestionText(layerNames: ["A", "B", "C"]).hasPrefix("“A”, “B” and “C” are protected"))
+        #expect(AgentChatModel.keptProtectedMessage == Self.kept)
+    }
+    private static let kept = "Kept protected; the assistant did not change the layer."
 
     @Test func queuedProgressCannotVisuallyUndoStopOrRestoreAnOldApproval() {
         let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()

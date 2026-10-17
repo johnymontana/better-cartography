@@ -148,4 +148,29 @@ struct DesignSystemRenderingTests {
                           isVisible: .constant(true), isLocked: .constant(false), isBusy: true)
         }.environment(\.cartoAccessibilityPreview, .init(reduceMotion: true)), width: 260, name: "layer-states")
     }
+
+    /// #508: the permission card and the protection badge render in both appearances.
+    @Test func permissionQuestionAndProtectedRowRenderInBothAppearances() throws {
+        var images: [Data] = []
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            images.append(try render(CartoFloatingCard(title: "Needs your permission") {
+                AgentPermissionQuestionContent(
+                    text: AgentChatModel.protectionQuestionText(layerNames: ["Towns"]),
+                    onAllowOnce: {}, onKeepProtected: {})
+            }, width: 360, name: "permission-\(appearance.rawValue)", appearance: appearance))
+        }
+        #expect(images[0] != images[1])
+        let plain = try render(CartoLayerRow(title: "Towns", systemImage: "map",
+                                             isVisible: .constant(true), isLocked: .constant(false)),
+                               width: 260, name: "row-plain")
+        let protected = try render(CartoLayerRow(title: "Towns", systemImage: "map",
+                                                 isVisible: .constant(true), isLocked: .constant(false),
+                                                 isAssistantProtected: true),
+                                   width: 260, name: "row-protected")
+        #expect(plain != protected, "the badge draws")
+        _ = try render(CartoLayerRow(title: "Towns", systemImage: "map",
+                                     isVisible: .constant(true), isLocked: .constant(true),
+                                     isAssistantProtected: true),
+                       width: 260, name: "row-protected-dark", appearance: .darkAqua)
+    }
 }

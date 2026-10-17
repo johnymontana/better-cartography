@@ -561,12 +561,13 @@ public actor AgentRunner {
         }
     }
 
-    public func denyApproval() async throws {
+    /// `message` is the run's final status line (Keep Protected says why, #508).
+    public func denyApproval(message: String = "The user declined the proposed call; it was not executed.") async throws {
         guard let current = context, let pending = current.monitor.snapshot.pending,
               case .needsApproval(let id, _, _) = pending.outcome else { throw AgentRunnerError.noPendingApproval }
         current.monitor.host.revoke(approvalID: id)
         try current.monitor.resolveStoredApproval(engineID: id, resolution: .denied)
-        await finish(stage: .cancelled, message: "The user declined the proposed call; it was not executed.")
+        await finish(stage: .cancelled, message: message)
     }
 
     /// Mint through the private originating binding, then consume the exact lease.

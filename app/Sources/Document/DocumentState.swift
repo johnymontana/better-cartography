@@ -132,6 +132,18 @@ final class DocumentState {
         }
         return false
     }
+
+    /// Whether the assistant asks before changing the layer (#508): it, or a
+    /// group it is in, is protected from the assistant. Display only; the
+    /// engine's policy decides.
+    func isProtectedFromAssistant(_ id: String) -> Bool {
+        var next: String? = id
+        while let current = next, let layer = layers.first(where: { $0.id == current }) {
+            if layer.assistantProtected { return true }
+            next = layer.parentId
+        }
+        return false
+    }
 }
 
 /// A label selected with the Labels tool: its layer and feature.

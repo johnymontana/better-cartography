@@ -7,8 +7,8 @@ import UniformTypeIdentifiers
 /// The layer tree in the sidebar: groups disclose their children; rows drag
 /// onto other rows to reorder (upper or lower edge: before or after the row)
 /// or into a group (the middle of a group row); the context menu groups,
-/// ungroups, renames inline (also on double-click), locks, sets opacity
-/// and blend mode and deletes; Edit › Delete and the Delete key delete the
+/// ungroups, renames inline (also on double-click), locks, protects from
+/// the assistant (#508), sets opacity and blend mode and deletes; Edit › Delete and the Delete key delete the
 /// selection while the list has focus. Every edit is one engine call,
 /// mirrored into the undo manager, after which the document refreshes
 /// `state` and the canvas redraws from its revision.
@@ -138,6 +138,17 @@ struct LayerListView: View {
                     }
                 }
             }
+            // A permission, not an edit: available on locked layers too.
+            let protect = !targets.allSatisfy(\.assistantProtected)
+            Button(protect ? "Protect from Assistant" : "Allow Assistant Changes") {
+                for layer in targets where layer.assistantProtected != protect {
+                    document.performEngineEdit(protect ? "Protect Layer from Assistant" : "Allow Assistant Changes") { engine in
+                        try engine.setLayerAssistantProtected(id: layer.id, protected: protect)
+                    }
+                }
+            }
+            .help(protect ? "The assistant asks before changing this layer; your own edits are unaffected"
+                          : "Let the assistant change this layer without asking")
         }
         if targets.count == 1, let layer = targets.first {
             Menu("Opacity") {
@@ -240,11 +251,16 @@ struct LayerNode: Identifiable, Sendable {
     let children: [LayerNode]?
     /// A group this layer is in is locked, which locks the layer too.
     let inLockedGroup: Bool
+    /// A group this layer is in is protected from the assistant, which
+    /// protects the layer too (#508).
+    var inProtectedGroup: Bool = false
 
     var id: String { layer.id }
     var isGroup: Bool { layer.kind == "group" }
     /// The engine refuses edits other than visibility and unlocking.
     var isLocked: Bool { layer.locked || inLockedGroup }
+    /// The assistant asks before changing it; the user's edits are unaffected.
+    var isAssistantProtected: Bool { layer.assistantProtected || inProtectedGroup }
 
     /// The tree of `layers`, which the engine lists depth first with each
     /// layer's `parentId`, siblings in drawing order.
@@ -253,15 +269,19 @@ struct LayerNode: Identifiable, Sendable {
         for layer in layers {
             children[layer.parentId, default: []].append(layer)
         }
-        func build(_ parent: String?, locked: Bool) -> [LayerNode] {
+        func build(_ parent: String?, locked: Bool, protected: Bool) -> [LayerNode] {
             (children[parent] ?? []).map { layer in
                 LayerNode(
                     layer: layer,
-                    children: layer.kind == "group" ? build(layer.id, locked: locked || layer.locked) : nil,
-                    inLockedGroup: locked)
+                    children: layer.kind == "group"
+                        ? build(layer.id, locked: locked || layer.locked,
+                                protected: protected || layer.assistantProtected)
+                        : nil,
+                    inLockedGroup: locked,
+                    inProtectedGroup: protected)
             }
         }
-        return build(nil, locked: false)
+        return build(nil, locked: false, protected: false)
     }
 }
 
@@ -299,7 +319,8 @@ private struct LayerRow: View {
                 CartoLayerRow(title: layer.name, subtitle: layer.kind, systemImage: "map",
                     isVisible: Binding(get: { layer.visible }, set: { _ in toggleVisibility() }),
                     isLocked: Binding(get: { node.isLocked }, set: setLocked),
-                    isSelected: false, isGroup: node.isGroup, lockingEnabled: !node.inLockedGroup)
+                    isSelected: false, isGroup: node.isGroup, lockingEnabled: !node.inLockedGroup,
+                    isAssistantProtected: node.isAssistantProtected)
                     .modifier(OutOfScale(help: outOfScale))
             }
             if layer.opacity < 1 || layer.blend != "normal" || layer.minScale != nil || layer.maxScale != nil {

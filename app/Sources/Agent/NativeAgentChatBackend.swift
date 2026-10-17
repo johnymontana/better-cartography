@@ -148,6 +148,17 @@ final class NativeAgentChatBackend: AgentChatBackend {
         document.proposalModel.accept(completion, expectedIncarnation: current.incarnation.uuidString.lowercased(), context: context)
     }
 
+    /// The engine's staged record of `approvalID` (`pending_approvals_json`, current
+    /// revision only); `nil` when it is gone or cannot be read.
+    func approvalDetails(approvalID: String) -> AgentApprovalDetails? {
+        guard let document, let pending = try? JSONValue.parse(document.engine.pendingApprovalsJson()),
+              let row = pending.arrayValue?.first(where: { $0["approval_id"]?.stringValue == approvalID }),
+              let reason = row["reason_code"]?.stringValue else { return nil }
+        return AgentApprovalDetails(reasonCode: reason,
+                                    targets: row["targets"]?.arrayValue?.compactMap(\.stringValue) ?? [],
+                                    summary: row["summary"]?.stringValue ?? "")
+    }
+
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool {
         guard let document, let adapter = try? document.nativeAgentHost() else { return false }
         return adapter.router.pendingRequests.contains { $0.operationKey == completion.key.description }

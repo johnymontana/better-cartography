@@ -89,8 +89,9 @@ enum Command {
         action: TilesAction,
     },
     /// List the layer tree of a package in drawing order (first drawn first,
-    /// at the bottom), groups indented, with opacity, blend mode, lock and
-    /// scale range where they are not the defaults.
+    /// at the bottom), groups indented, with opacity, blend mode, lock,
+    /// protection from the assistant and scale range where they are not the
+    /// defaults.
     Layers { package: PathBuf },
     /// Without a layer: the document's identity and revisions
     /// (`document_id`, `parent_document_id`, `revision`, `schema_version`,
@@ -632,14 +633,16 @@ struct LayerArgs {
 
 /// `carto layer <package> <layer> [changes]`. A locked layer (or one in a
 /// locked group) takes only `--unlock`, which applies first; `--lock`
-/// applies last.
+/// applies last. `--protect-from-assistant` and `--allow-assistant` work on
+/// locked layers too: protection is a permission, not an edit.
 #[derive(Args)]
 #[command(group(
     ArgGroup::new("change")
         .required(true)
         .multiple(true)
         .args([
-            "name", "show", "hide", "opacity", "blend", "lock", "unlock", "min_scale", "max_scale"
+            "name", "show", "hide", "opacity", "blend", "lock", "unlock", "min_scale", "max_scale",
+            "protect_from_assistant", "allow_assistant"
         ])
 ))]
 struct LayerEdit {
@@ -671,6 +674,13 @@ struct LayerEdit {
     /// Unlock the layer before making the other changes.
     #[arg(long)]
     unlock: bool,
+    /// Protect the layer from the assistant: it asks before changing it.
+    /// Your own edits are unaffected.
+    #[arg(long, conflicts_with = "allow_assistant")]
+    protect_from_assistant: bool,
+    /// Allow the assistant to change the layer without asking again.
+    #[arg(long)]
+    allow_assistant: bool,
     /// Hide the layer when zoomed in beyond 1 : N (N or 1:N; `none` clears it).
     #[arg(long, value_name = "N", value_parser = parse_scale)]
     min_scale: Option<ScaleArg>,
@@ -763,6 +773,9 @@ fn layer_line(l: &LayerSummary) -> String {
     if l.locked {
         line += " locked";
     }
+    if l.assistant_protected {
+        line += " protected";
+    }
     if l.min_scale.is_some() || l.max_scale.is_some() {
         line += &format!(" scale={}", scale_range_text(l.min_scale, l.max_scale));
     }
@@ -792,6 +805,12 @@ fn edit_layer(edit: LayerEdit, events: bool) -> Result<()> {
     let mut changes = Vec::new();
     if edit.unlock && s.set_layer_locked(&layer, false).context("unlocking")? {
         changes.push("unlocked".to_string());
+    }
+    if edit.allow_assistant
+        && s.set_layer_assistant_protected(&layer, false)
+            .context("allowing assistant changes")?
+    {
+        changes.push("allowed assistant changes".to_string());
     }
     if let Some(name) = &edit.name
         && s.rename_layer(&layer, name).context("renaming")?
@@ -824,6 +843,12 @@ fn edit_layer(edit: LayerEdit, events: bool) -> Result<()> {
         {
             changes.push(format!("scale range {}", scale_range_text(min, max)));
         }
+    }
+    if edit.protect_from_assistant
+        && s.set_layer_assistant_protected(&layer, true)
+            .context("protecting from the assistant")?
+    {
+        changes.push("protected from assistant".to_string());
     }
     if edit.lock && s.set_layer_locked(&layer, true).context("locking")? {
         changes.push("locked".to_string());
@@ -2891,6 +2916,29 @@ mod tests {
         assert!(parse(&["m.bcarto", "id"]).is_err(), "nothing to change");
         assert!(parse(&["m.bcarto", "id", "--lock", "--unlock"]).is_err());
         assert!(parse(&["move", "m.bcarto", "id"]).is_err(), "no --index");
+        let Command::Layer(protect) = parse(&["m.bcarto", "id", "--protect-from-assistant"])
+            .unwrap()
+            .command
+        else {
+            panic!("not a layer command");
+        };
+        assert!(protect.edit.protect_from_assistant && !protect.edit.allow_assistant);
+        assert!(
+            parse(&[
+                "m.bcarto",
+                "id",
+                "--protect-from-assistant",
+                "--allow-assistant"
+            ])
+            .is_err()
+        );
+        let Command::Layer(allow) = parse(&["m.bcarto", "id", "--allow-assistant"])
+            .unwrap()
+            .command
+        else {
+            panic!("not a layer command");
+        };
+        assert!(allow.edit.allow_assistant, "satisfies the change group");
     }
 
     /// `carto crs <package> [crs]` keeps working beside `carto crs search`,
@@ -2958,6 +3006,7 @@ mod tests {
             opacity: 1.0,
             blend: "normal".into(),
             locked: false,
+            assistant_protected: false,
             min_scale: None,
             max_scale: None,
         };
@@ -2969,10 +3018,11 @@ mod tests {
         l.opacity = 0.5;
         l.blend = "multiply".into();
         l.locked = true;
+        l.assistant_protected = true;
         l.max_scale = Some(5e7);
         assert_eq!(
             layer_line(&l),
-            "  ○ Lakes [vector] id opacity=0.5 blend=multiply locked scale=..1:50000000"
+            "  ○ Lakes [vector] id opacity=0.5 blend=multiply locked protected scale=..1:50000000"
         );
         assert_eq!(scale_range_text(Some(2500.5), None), "1:2500.5..");
         assert_eq!(scale_range_text(None, None), "none");

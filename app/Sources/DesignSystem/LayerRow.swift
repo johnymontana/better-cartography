@@ -16,12 +16,17 @@ struct CartoLayerRow: View {
     private let isGroup: Bool
     private let visibilityEnabled: Bool
     private let lockingEnabled: Bool
+    private let isAssistantProtected: Bool
+
+    /// The help and accessibility text of the protection badge (#508).
+    static let assistantProtectionHelp = "Protected from the assistant — it asks before changing this layer"
 
     init(title: String, subtitle: String? = nil, systemImage: String,
          isVisible: Binding<Bool>, isLocked: Binding<Bool>,
          hasProposal: Bool = false, isSelected: Bool = false, isBusy: Bool = false,
          isMissing: Bool = false, isGroup: Bool = false,
-         visibilityEnabled: Bool = true, lockingEnabled: Bool = true) {
+         visibilityEnabled: Bool = true, lockingEnabled: Bool = true,
+         isAssistantProtected: Bool = false) {
         self.title = title
         self.subtitle = subtitle
         self.systemImage = systemImage
@@ -34,6 +39,7 @@ struct CartoLayerRow: View {
         self.isGroup = isGroup
         self.visibilityEnabled = visibilityEnabled
         self.lockingEnabled = lockingEnabled
+        self.isAssistantProtected = isAssistantProtected
     }
 
     var body: some View {
@@ -60,6 +66,12 @@ struct CartoLayerRow: View {
                 Image(systemName: "sparkles").foregroundStyle(.tint)
                     .accessibilityLabel("Changed by pending proposal")
                     .help("Changed by the pending proposal")
+            }
+            if isAssistantProtected {
+                Image(systemName: "hand.raised.fill")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityLabel("Protected from Assistant")
+                    .help(Self.assistantProtectionHelp)
             }
             Button { isLocked.toggle() } label: {
                 Image(systemName: isLocked ? "lock.fill" : "lock.open")
@@ -91,6 +103,7 @@ struct CartoLayerRow: View {
 
     private var accessibilityStatus: String {
         var values = [isVisible ? "Visible" : "Hidden", isLocked ? "Locked" : "Unlocked"]
+        if isAssistantProtected { values.append("Protected from Assistant") }
         if hasProposal { values.append("Changed by pending proposal") }
         if isMissing { values.append("Missing source") }
         if isBusy { values.append("Busy") }

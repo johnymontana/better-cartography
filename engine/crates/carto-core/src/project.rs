@@ -456,6 +456,13 @@ impl Project {
     pub fn lock_holder(&self, id: LayerId) -> Option<&Layer> {
         self.lineage(id).into_iter().find(|l| l.locked)
     }
+
+    /// What makes the assistant ask before changing a layer: the layer
+    /// itself when it is protected from the assistant, else the innermost
+    /// protected group it is in.
+    pub fn assistant_protection_holder(&self, id: LayerId) -> Option<&Layer> {
+        self.lineage(id).into_iter().find(|l| l.assistant_protected)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -494,6 +501,11 @@ pub struct Layer {
     /// [`Project::lock_holder`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
+    /// The assistant asks the user before changing this layer (or anything
+    /// in a protected group); the user's own edits are unaffected. See
+    /// [`Project::assistant_protection_holder`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub assistant_protected: bool,
     /// Scale range, as scale denominators (the `N` of 1 : `N`): the layer
     /// draws only while the map scale is between 1 : `min_scale` (the most
     /// zoomed in) and 1 : `max_scale` (the most zoomed out), inclusive. `None`
@@ -523,6 +535,7 @@ impl Layer {
             opacity: 1.0,
             blend: BlendMode::Normal,
             locked: false,
+            assistant_protected: false,
             min_scale: None,
             max_scale: None,
             kind,
@@ -989,17 +1002,25 @@ mod tests {
     fn layer_tree_properties_default_and_round_trip() {
         let mut p = sample();
         let json = p.to_json().unwrap();
-        for key in ["blend", "locked", "min_scale", "max_scale"] {
+        for key in [
+            "blend",
+            "locked",
+            "assistant_protected",
+            "min_scale",
+            "max_scale",
+        ] {
             assert!(!json.contains(key), "{key} is not written by default");
         }
         let countries = &mut p.layers[0];
         countries.blend = BlendMode::Multiply;
         countries.locked = true;
+        countries.assistant_protected = true;
         countries.min_scale = Some(1e6);
         countries.max_scale = Some(5e7);
         let json = p.to_json().unwrap();
         assert!(json.contains(r#""blend": "multiply""#), "{json}");
         assert!(json.contains(r#""locked": true"#));
+        assert!(json.contains(r#""assistant_protected": true"#));
         assert!(json.contains(r#""min_scale": 1000000.0"#));
         let back = Project::from_json(&json).unwrap();
         assert_eq!(back, p);
@@ -1137,6 +1158,21 @@ mod tests {
         p.layer_mut(relief).unwrap().locked = true;
         assert_eq!(p.lock_holder(relief).unwrap().id, relief);
         assert!(p.lock_holder(p.layers[0].id).is_none());
+    }
+
+    #[test]
+    fn assistant_protection_holder_is_the_layer_or_its_innermost_protected_group() {
+        let mut p = sample();
+        let terrain = p.layers[1].id;
+        let relief = p.layers[1].children().unwrap()[0].id;
+        assert!(p.assistant_protection_holder(relief).is_none());
+        p.layer_mut(terrain).unwrap().assistant_protected = true;
+        assert_eq!(p.assistant_protection_holder(relief).unwrap().id, terrain);
+        // Protection is not a lock.
+        assert!(p.lock_holder(relief).is_none());
+        p.layer_mut(relief).unwrap().assistant_protected = true;
+        assert_eq!(p.assistant_protection_holder(relief).unwrap().id, relief);
+        assert!(p.assistant_protection_holder(p.layers[0].id).is_none());
     }
 
     /// `sample()` as a schema 4 file: no identity or revision.

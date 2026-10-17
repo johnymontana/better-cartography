@@ -182,6 +182,10 @@
           "description": "A locked layer (or anything in a locked group) can be shown, hidden\nand unlocked, but not edited, moved or removed; see\n[`Project::lock_holder`].",
           "type": "boolean"
         },
+        "assistant_protected": {
+          "description": "The assistant asks the user before changing this layer (or anything\nin a protected group); the user's own edits are unaffected. See\n[`Project::assistant_protection_holder`].",
+          "type": "boolean"
+        },
         "min_scale": {
           "description": "Scale range, as scale denominators (the `N` of 1 : `N`): the layer\ndraws only while the map scale is between 1 : `min_scale` (the most\nzoomed in) and 1 : `max_scale` (the most zoomed out), inclusive. `None`\nleaves that end open.",
           "type": [
