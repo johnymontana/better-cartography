@@ -64,7 +64,11 @@ struct SkillRunnerTests {
             let entered = DispatchSemaphore(value: 0); let release = DispatchSemaphore(value: 0)
             let blocker = Task { await bridge.turn.withActionSlot { _ in entered.signal(); release.wait(); return true } }
             defer { release.signal() }
-            let reached = await Task.detached { entered.wait(timeout: .now() + 10) == .success }.value
+            let reached = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                DispatchQueue.global().async {
+                    continuation.resume(returning: entered.wait(timeout: .now() + 10) == .success)
+                }
+            }
             try #require(reached)
             let tool = try #require(bridge.generationTools(phase: .documentData, request: .init(text: "Which projection?")).last as? ReadSkillTool)
             let call = Transcript.ToolCall(id: "held-read", toolName: "read_skill",
