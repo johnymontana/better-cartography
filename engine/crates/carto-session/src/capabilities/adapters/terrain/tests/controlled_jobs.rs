@@ -289,6 +289,45 @@ fn controlled_terrain_jobs_complete_real_native_work_and_replay_one_physical_eff
                     assert_eq!(value["layer"]["kind"], "vector");
                     assert!(value["feature_count"].as_u64().unwrap() > 0);
                     assert_eq!(f.session.list_layers().len(), layers + 1);
+                    let id = value["layer"]["id"].as_str().unwrap();
+                    let stored = f
+                        .session
+                        .terrain_vector_lineage(id)
+                        .unwrap()
+                        .unwrap()
+                        .clone();
+                    stored.validate().unwrap();
+                    assert_eq!(
+                        stored.input.source_layer.to_string(),
+                        f.request.arguments["source_layer_id"].as_str().unwrap()
+                    );
+                    assert_eq!(value["feature_count"], stored.feature_count);
+                    match &stored.product {
+                        crate::derived_terrain::DerivedTerrainProduct::Contours(settings) => {
+                            assert_eq!(row, "terrain.contours.run");
+                            assert_eq!(
+                                settings.interval_m(),
+                                f.request.arguments["interval_m"].as_f64().unwrap()
+                            );
+                        }
+                        crate::derived_terrain::DerivedTerrainProduct::ClassPolygons(settings) => {
+                            assert_eq!(row, "terrain.classes.run");
+                            assert_eq!(json!(settings.kind), f.request.arguments["kind"]);
+                            assert_eq!(
+                                json!(settings.boundaries_deg),
+                                f.request.arguments["boundaries"]
+                            );
+                        }
+                    }
+                    let before_inspection = f.session.project_json().unwrap();
+                    let inspected = result(entry.call(
+                        &mut f.session,
+                        &run,
+                        InvokeRequest::new("terrain.vector_lineage.get", json!({"layer_id":id})),
+                    ));
+                    assert_eq!(inspected["lineage"], serde_json::to_value(&stored).unwrap());
+                    assert_eq!(f.session.project_json().unwrap(), before_inspection);
+                    assert_eq!(f.job_records(), records);
                 }
                 "terrain.source.verify" => assert_eq!(value["ready"], true),
                 "terrain.mask.verify" => {
