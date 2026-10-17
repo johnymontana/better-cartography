@@ -499,8 +499,8 @@ overwritten. Task IDs are validated safe filename components, with selected
 files/configurations contained in their respective directories.
 
 The schema-1 aggregate records task count, passed/failed counts and a `results`
-array with each `task_id`, `passed`, `qualification`, actual `provider_kind`,
-`generation_started`, `outcome`, `completion`, `completion_turn_index` and relative
+array with each `"task_id"`, `passed`, `qualification`, actual `"provider_kind"`,
+`"generation_started"`, `outcome`, `completion`, `"completion_turn_index"` and relative
 `artifacts` directory. Unknown values remain null. `runner-done.json`, metadata,
 verified-tools, saved final package, assertion results and bounded diagnostics
 remain with each attempt. Failed rows remain `unqualified` even when real local
@@ -509,7 +509,7 @@ attempt. Do not count refused/unavailable/prerequisite-only/timeout/oracle failu
 or mock-only passes as successful real-model completion.
 
 Protocol 1 adds nullable `completion` (`done`, `blocked`, `refused`) and
-`completion_turn_index`, sourced from the actual ended AgentRunSummary and trusted
+`"completion_turn_index"`, sourced from the actual ended AgentRunSummary and trusted
 prompt index among all scripted turns. `expected.require_finish` defaults false
 for legacy tasks/runners. When true, only an actual `done` on the final prompt,
 with generation started, passes; missing/null, prose or an earlier prompt fails.
