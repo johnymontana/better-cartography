@@ -63,7 +63,7 @@ struct ManifestFixtureTests {
     ///   `target` (`agent.reference.query conversation_refs`), an eval recipe step's
     ///   `arguments` (`agent.eval_fixture.run recipe`, `agent.eval_task.check recipe`), a whole eval task
     ///   (`agent.eval_task.check task`), a change-set step's `arguments`, which are
-    ///   another row's (`agent.changeset.begin steps`, #44);
+    ///   another row's (`agent.changeset.begin steps`, #44, and `agent.proposal.begin steps`, #501);
     /// - arrays of free-form objects: a terrain import's local sources
     ///   (`terrain.layer.import sources`, #328).
     ///
@@ -77,6 +77,7 @@ struct ManifestFixtureTests {
         "agent.eval_fixture.run recipe",
         "agent.eval_task.check recipe",
         "agent.eval_task.check task",
+        "agent.proposal.begin steps",
         "agent.reference.query conversation_refs",
         "host.context.set context",
         "layer.style.set_patch patch",

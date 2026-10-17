@@ -342,6 +342,7 @@ impl Session {
             .history
             .publish_external_change(&mut self.project, history);
         let displaced_epoch = std::mem::replace(&mut self.agent_epoch, next_epoch);
+        let displaced_proposals = std::mem::take(&mut self.proposals);
         epoch.mark_invalidated();
         drop(publication);
         epoch.finish_invalidation();
@@ -350,6 +351,7 @@ impl Session {
             displaced_approvals,
             displaced_history,
             displaced_epoch,
+            displaced_proposals,
         ));
         // The real issued write can still report completion; only new source
         // metadata/admission is refused when Close wins publication.

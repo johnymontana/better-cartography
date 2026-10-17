@@ -266,10 +266,11 @@ pub fn rule_for(row: &Capability) -> Rule {
                 .next()
                 .and_then(|last| last.split('_').next())
                 .unwrap_or_default();
-            // The selection and agent change-sets (#44) are session memory:
+            // The selection and agent change-sets/proposals (#44/#501) are session memory:
             // no file, no commit (a change-set commits through its own
             // `reversible_edit` row).
-            if !(FREE_SETTINGS_VERBS.contains(&verb) || matches!(object, "selection" | "changeset"))
+            if !(FREE_SETTINGS_VERBS.contains(&verb)
+                || matches!(object, "selection" | "changeset" | "proposal"))
             {
                 return approve("policy.settings_change");
             }

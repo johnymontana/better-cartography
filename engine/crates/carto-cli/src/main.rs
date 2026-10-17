@@ -18,6 +18,7 @@ mod capability;
 mod changeset;
 mod eval;
 mod jobs;
+mod proposal;
 mod terrain;
 
 #[derive(Parser)]
@@ -276,6 +277,8 @@ enum Command {
     /// Agent change-sets (#44): `carto changeset apply` prepares a set of
     /// edits and commits them as one undo step after checking that they
     /// still apply.
+    /// Stage, compare and explicitly apply/discard a proposal in one process.
+    Proposal(proposal::ProposalArgs),
     Changeset {
         #[command(subcommand)]
         action: changeset::ChangesetAction,
@@ -2116,6 +2119,7 @@ fn main() -> Result<()> {
         Command::Eval { action } => eval::run(action)?,
         Command::Capability { action } => capability::run(action, events)?,
         Command::Changeset { action } => changeset::run(action, events)?,
+        Command::Proposal(args) => proposal::run(args, events)?,
         Command::Job { action } => jobs::run(action)?,
     }
     Ok(())

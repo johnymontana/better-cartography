@@ -55,6 +55,7 @@ class MapDocument: DraftAwareDocument {
     @MainActor private var nativeHostPreparation: (id: UUID, incarnation: String, task: Task<NativeHostRouter, Error>)?
     @MainActor private var nativeHostClosed = false
     @MainActor private var agentChat: AgentChatModel?
+    @MainActor lazy var proposalModel = AgentProposalModel(document: self)
     @MainActor var chatModel: AgentChatModel {
         if let agentChat { return agentChat }
         let chat = AgentChatModel(backend: NativeAgentChatBackend(document: self))
@@ -203,6 +204,7 @@ class MapDocument: DraftAwareDocument {
         lifecycle.invalidate()
         nativeUndoManager.closeAdmissions()
         agentChat?.invalidate(closing: true)
+        proposalModel.invalidate()
         nativeHostClosed = true
         nativeHostAdapter?.close()
         terrainRequests.close()
@@ -314,6 +316,7 @@ class MapDocument: DraftAwareDocument {
             MainActor.assumeIsolated {
                 if let self, self.identitySaves.didSave(saveOperation, error: error, engine: self.engine) {
                     self.state.refresh(from: self.engine)
+                    self.proposalModel.refreshBinding()
                 }
                 if error == nil { self?.agentChat?.refreshDocumentName() }
             }
@@ -521,6 +524,7 @@ class MapDocument: DraftAwareDocument {
     }
 
     func nativeHistoryDidReplace(_ current: DocumentLifecycleControl) {
+        proposalModel.refreshBinding()
         let removed = nativeUndoTargets.filter { !$0.value.history.sharesHistoryWith(other: current) }
         for (step, target) in removed {
             undoManager?.removeAllActions(withTarget: target)

@@ -1,0 +1,270 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProposalSchemas",
+  "type": "object",
+  "properties": {
+    "spec": {
+      "$ref": "#/$defs/ProposalSpec"
+    },
+    "record": {
+      "$ref": "#/$defs/ProposalRecord"
+    },
+    "options": {
+      "$ref": "#/$defs/ProposalPreviewOptions"
+    }
+  },
+  "required": [
+    "spec",
+    "record",
+    "options"
+  ],
+  "$defs": {
+    "ProposalSpec": {
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "rationale": {
+          "type": "string"
+        },
+        "base_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProposalStep"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "operation_id",
+        "title",
+        "rationale",
+        "base_revision",
+        "steps"
+      ]
+    },
+    "ProposalStep": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "$ref": "#/$defs/ProposalOperation"
+        },
+        "arguments": true
+      },
+      "additionalProperties": false,
+      "required": [
+        "operation",
+        "arguments"
+      ]
+    },
+    "ProposalOperation": {
+      "type": "string",
+      "enum": [
+        "layer.opacity.set",
+        "layer.blend.set",
+        "layer.visibility.set",
+        "layer.name.set",
+        "layer.scale_range.set",
+        "layer.style.set",
+        "label.override.set",
+        "label.override.remove",
+        "terrain.scale.set",
+        "terrain.pipeline.set",
+        "terrain.node.set",
+        "terrain.node.set_parameter",
+        "terrain.node.set_port",
+        "terrain.node.add",
+        "terrain.node.remove",
+        "terrain.node.move",
+        "terrain.node.set_enabled",
+        "terrain.output.set",
+        "terrain.preset.apply",
+        "terrain.builtin_preset.apply",
+        "style.simple.set",
+        "style.raster.set",
+        "style.preset.apply",
+        "label.layer_overrides.remove",
+        "layer.style.set_patch"
+      ]
+    },
+    "ProposalRecord": {
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "rationale": {
+          "type": "string"
+        },
+        "document_id": {
+          "type": "string"
+        },
+        "base_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "state": {
+          "$ref": "#/$defs/ProposalState"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StepRecord"
+          }
+        },
+        "committed_revision": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "operation_id",
+        "title",
+        "rationale",
+        "document_id",
+        "base_revision",
+        "state",
+        "steps"
+      ]
+    },
+    "ProposalState": {
+      "type": "string",
+      "enum": [
+        "previewing",
+        "applied",
+        "discarded"
+      ]
+    },
+    "StepRecord": {
+      "description": "One step as prepared, and as committed.",
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string"
+        },
+        "arguments": {
+          "description": "The validated arguments."
+        },
+        "layer_id": {
+          "description": "The layer it writes; `None` for the view.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "layer_revision": {
+          "description": "That layer's revision at `begin`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "path": {
+          "description": "What it writes: `/opacity`, `/blend`, `/visible`, `/name`,\n`/scale_range`, `/style`, `/labels/<feature id>`, `/view/extent`,\n`/columns/<name>` (one column) or `/columns` (joined columns).",
+          "type": "string"
+        },
+        "before": {
+          "description": "The value there at `begin`."
+        },
+        "after": {
+          "description": "The value there after the commit (or found after a failure)."
+        },
+        "column_snapshot": {
+          "description": "The session-owned snapshot of old column values for a committed\n`data.column.set` (#595). It is retained until ledger eviction or\nsession close or document replacement; after replacement the identifier\nis historical metadata, never authority to restore the old table.\nClients cannot choose or mutate this table.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "noop": {
+          "description": "The step changes nothing (the value is already the one asked for).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "operation",
+        "arguments",
+        "path",
+        "before",
+        "noop"
+      ]
+    },
+    "ProposalPreviewOptions": {
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "extent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bbox"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "width",
+        "height"
+      ]
+    },
+    "Bbox": {
+      "description": "Axis-aligned bounding box in the units of whatever CRS it belongs to.",
+      "type": "object",
+      "properties": {
+        "min_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_y": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "min_x",
+        "min_y",
+        "max_x",
+        "max_y"
+      ]
+    }
+  }
+}

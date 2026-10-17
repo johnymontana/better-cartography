@@ -5,10 +5,12 @@ import FoundationModels
 import Testing
 
 @MainActor
-private final class ChatPresentationBackend: AgentChatBackend {
+final class ChatPresentationBackend: AgentChatBackend {
     var documentID = UUID().uuidString.lowercased()
     var documentName = "Same map"
     var incarnation: UUID? = UUID()
+    var onProposal: ((AgentToolCompletion) -> Void)?
+    func proposalStaged(_ completion: AgentToolCompletion) { onProposal?(completion) }
     var nativePending = false
     var nativePreparationInFlight = false
     var holdHistory = false

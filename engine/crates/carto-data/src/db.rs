@@ -1333,6 +1333,23 @@ impl Database {
     /// Copy every table into a new database file (used when an in-memory
     /// project is saved into a package for the first time, or on Save As).
     pub fn copy_to_file(&self, path: &Path) -> Result<(), DataError> {
+        self.copy_to_file_with_control(path, None)
+    }
+    fn copy_to_file_with_control(
+        &self,
+        path: &Path,
+        control: Option<&carto_terrain::TerrainReadControl>,
+    ) -> Result<(), DataError> {
+        let guard = control
+            .map(|control| {
+                crate::interrupt_guard::InterruptGuard::new(
+                    &self.conn,
+                    std::sync::Arc::clone(control.cancellation_token()),
+                    "database-copy",
+                )
+            })
+            .transpose()
+            .map_err(|error| DataError::Other(error.to_string()))?;
         let current: String =
             self.run(|conn| conn.query_row("SELECT current_database()", [], |r| r.get(0)))?;
         let p = quote_literal(&path.to_string_lossy());
@@ -1348,6 +1365,7 @@ impl Database {
             "ATTACH {p} AS {target} (STORAGE_VERSION '{STORAGE_VERSION}'); \
              COPY FROM DATABASE {cur} TO {target}; DETACH {target};"
         ));
+        drop(guard);
         if result.is_err() {
             let _ = self.execute_batch(&format!("DETACH IF EXISTS {target}"));
         }

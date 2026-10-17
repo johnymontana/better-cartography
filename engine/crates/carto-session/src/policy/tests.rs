@@ -665,7 +665,7 @@ fn rules_follow_the_manifest_columns() {
         rule("host.terrain_authoring.set"),
         approve("policy.protection_change")
     );
-    // Cancel, retry, toggle, the selection and agent change-sets are settings the user's own
+    // Cancel, retry, toggle, selection, agent change-sets and proposals are settings the user's own
     // request covers.
     assert_eq!(rule("job.registry.cancel"), Rule::Allow);
     let mut checked = 0;
@@ -679,7 +679,8 @@ fn rules_follow_the_manifest_columns() {
                 || row.id.ends_with(".retry")
                 || row.id.contains(".toggle")
                 || row.id.contains(".selection.")
-                || row.id.contains(".changeset.");
+                || row.id.contains(".changeset.")
+                || row.id.contains(".proposal.");
             let consent = row.prerequisites.contains(&Prerequisite::UserConsent);
             assert_eq!(
                 r == Rule::Allow,

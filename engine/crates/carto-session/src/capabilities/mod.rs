@@ -53,6 +53,7 @@ mod label;
 mod layer;
 mod meta;
 mod model;
+mod proposal;
 pub mod registry;
 mod render;
 mod style;
@@ -503,6 +504,7 @@ pub fn manifest() -> &'static [Capability] {
         let mut rows: Vec<Capability> = [
             asset::ROWS,
             changeset::ROWS,
+            proposal::ROWS,
             context::ROWS,
             data::ROWS,
             document::ROWS,
@@ -922,7 +924,7 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 8] {
+pub fn files() -> [(&'static str, String); 9] {
     [
         ("capabilities.json", to_file_contents()),
         (
@@ -941,6 +943,10 @@ pub fn files() -> [(&'static str, String); 8] {
             crate::map_export::preview_schema_file_contents(),
         ),
         ("changeset.schema.json", changeset_schema_file_contents()),
+        (
+            "proposal.schema.json",
+            crate::proposal::schema_file_contents(),
+        ),
         // `layer.style.set_patch`'s operations (#327).
         (
             "style-patch.schema.json",

@@ -112,6 +112,11 @@ final class NativeAgentChatBackend: AgentChatBackend {
             AgentNativePreparationActivity.holdMessage])
     }
 
+    func proposalStaged(_ completion: AgentToolCompletion) {
+        guard let current, current.incarnation == incarnation else { return }
+        document?.proposalModel.accept(completion, expectedIncarnation: current.incarnation.uuidString.lowercased())
+    }
+
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool {
         guard let document, let adapter = try? document.nativeAgentHost() else { return false }
         return adapter.router.pendingRequests.contains { $0.operationKey == completion.key.description }

@@ -1,0 +1,263 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoAgent
+import CartoEngine
+import Testing
+
+@Suite(.serialized)
+@MainActor
+struct AgentProposalTests {
+    private func fixture() throws -> (MapDocument, String, URL) {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let source = directory.appendingPathComponent("trail.geojson")
+        try #"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[0,0],[1,1]]}}]}"#.write(to: source, atomically: true, encoding: .utf8)
+        let document = MapDocument()
+        let manager = try #require(document.undoManager)
+        manager.groupsByEvent = false; manager.beginUndoGrouping()
+        document.importFile(at: source); manager.endUndoGrouping()
+        return (document, try #require(document.engine.listLayers().first).id, directory)
+    }
+    private func stageCompletion(_ document: MapDocument, layer: String, id: String) throws -> AgentToolCompletion {
+        let revision = document.engine.revision()
+        let arguments: JSONValue = .object(["operation_id": .string(id), "title": .string("Emphasize trail"),
+            "rationale": .string("A stronger trail stays visible in print."), "base_revision": .number(Double(revision)),
+            "steps": .array([.object(["operation": .string("layer.opacity.set"), "arguments": .object(["layer_id": .string(layer), "opacity": .number(0.5)])])])])
+        let outcome = Outcome.decode(try document.engine.invoke(operationId: "agent.proposal.begin", argumentsJson: arguments.jsonText, expectedRevision: revision, idempotencyKey: nil))
+        #expect(outcome.tag == "success")
+        return AgentToolCompletion(key: .init(runID: UUID(), index: 1), operationID: "agent.proposal.begin", arguments: arguments, expectedRevision: revision, outcome: outcome)
+    }
+    private func stage(_ document: MapDocument, layer: String, id: String) async throws {
+        document.proposalModel.accept(try stageCompletion(document, layer: layer, id: id))
+        let deadline = Date().addingTimeInterval(15)
+        while document.proposalModel.isBusy, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!document.proposalModel.isBusy)
+        #expect(document.proposalModel.message == nil)
+        #expect(document.proposalModel.beforeImage != nil && document.proposalModel.afterImage != nil)
+    }
+    @Test func previewVisibilityAndDiscardLeaveMapHistoryAndDirtyStateAlone() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let before = try document.engine.projectJson(); let revision = document.engine.revision()
+        let undo = document.undoManager?.undoActionName; let dirty = document.isDocumentEdited
+        try await stage(document, layer: layer, id: "discard-test")
+        let model = document.proposalModel
+        #expect(model.hasProposal && model.isCardVisible)
+        model.showingAfter = false; #expect(model.image === model.beforeImage)
+        model.showingAfter = true; #expect(model.image === model.afterImage)
+        model.hideCard(); #expect(!model.isCardVisible && model.hasProposal)
+        model.showCard(); #expect(model.isCardVisible)
+        #expect(try document.engine.projectJson() == before)
+        #expect(document.engine.revision() == revision)
+        #expect(document.undoManager?.undoActionName == undo)
+        #expect(document.isDocumentEdited == dirty)
+        await model.discard()
+        #expect(!model.hasProposal)
+        #expect(try document.engine.projectJson() == before)
+        #expect(document.undoManager?.undoActionName == undo)
+    }
+    @Test func explicitApplyCreatesOneNativeAssistantUndoAndStaleApplyKeepsManualEdit() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let revision = document.engine.revision()
+        try await stage(document, layer: layer, id: "apply-test")
+        await document.proposalModel.apply()
+        #expect(!document.proposalModel.hasProposal)
+        #expect(document.engine.revision() == revision + 1)
+        #expect(document.undoManager?.undoActionName == "Assistant: Emphasize trail")
+        document.undoManager?.undo()
+        #expect(document.engine.listLayers().first?.opacity == 1)
+        document.undoManager?.redo()
+        #expect(document.engine.listLayers().first?.opacity == 0.5)
+        try await stage(document, layer: layer, id: "stale-test")
+        document.undoManager?.beginUndoGrouping()
+        #expect(document.performEngineEdit("Manual name") { try $0.renameLayer(id: layer, name: "Manual trail") })
+        document.undoManager?.endUndoGrouping()
+        let before = try document.engine.projectJson()
+        await document.proposalModel.apply()
+        #expect(document.proposalModel.hasProposal)
+        #expect(document.proposalModel.message?.contains("map changed") == true)
+        #expect(try document.engine.projectJson() == before)
+    }
+    @Test func sameUUIDReplacementRetiresTheOldCardBeforeAnyNewAction() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        try await stage(document, layer: layer, id: "old-incarnation")
+        let json = try document.engine.projectJson()
+        try document.engine.loadProjectJson(json: json)
+        let replacement = try document.engine.projectJson()
+        document.proposalModel.refreshBinding()
+        #expect(!document.proposalModel.hasProposal)
+        await document.proposalModel.apply()
+        await document.proposalModel.discard()
+        #expect(try document.engine.projectJson() == replacement)
+        try await stage(document, layer: layer, id: "fresh-after-replacement")
+        #expect(document.proposalModel.hasProposal)
+        await document.proposalModel.discard()
+    }
+
+    @Test func saveAsIdentityRetiresTheOldSlotAndAcceptsANewProposal() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        try await stage(document, layer: layer, id: "before-save-as")
+        let oldLifecycle = document.engine.documentLifecycleControl()
+        let oldProof = try oldLifecycle.beginNativeEdit()
+        let contents = try document.engine.preparePackageWrite().withNewDocumentIdentity()
+        try DocumentPackageIO.write(contents: contents, to: directory.appendingPathComponent("copy.bcarto"), original: nil)
+        #expect(document.engine.adoptDocumentIdentity(contents: contents))
+        document.consumeNativeHistory()
+        document.proposalModel.refreshBinding()
+        #expect(oldLifecycle.isClosed())
+        #expect(!document.proposalModel.hasProposal)
+        let before = try document.engine.projectJson()
+        #expect(throws: (any Error).self) { try document.engine.applyProposal(admission: oldProof, operationId: "before-save-as") }
+        #expect(try document.engine.projectJson() == before)
+        try await stage(document, layer: layer, id: "after-save-as")
+        #expect(document.proposalModel.hasProposal)
+        await document.proposalModel.discard()
+    }
+
+    @Test func actualToolDiscardClearsOnlyItsMatchingIncarnationAndProposal() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let before = try document.engine.projectJson()
+        let undo = document.undoManager?.undoActionName
+        try await stage(document, layer: layer, id: "tool-discard")
+        let incarnation = document.engine.documentLifecycleControl().incarnationId()
+        func cancel(_ id: String, index: Int) throws -> AgentToolCompletion {
+            let arguments: JSONValue = .object(["operation_id": .string(id)])
+            let outcome = Outcome.decode(try document.engine.invoke(operationId: "agent.proposal.cancel",
+                argumentsJson: arguments.jsonText, expectedRevision: nil, idempotencyKey: nil))
+            return AgentToolCompletion(key: .init(runID: UUID(), index: index), operationID: "agent.proposal.cancel",
+                arguments: arguments, expectedRevision: nil, outcome: outcome)
+        }
+        let discarded = try cancel("tool-discard", index: 1)
+        #expect(discarded.outcome.tag == "success")
+        document.proposalModel.accept(discarded, expectedIncarnation: UUID().uuidString)
+        #expect(document.proposalModel.hasProposal, "A foreign incarnation cannot clear the card")
+        document.proposalModel.accept(discarded, expectedIncarnation: incarnation)
+        #expect(!document.proposalModel.hasProposal)
+        #expect(try document.engine.projectJson() == before)
+        #expect(document.undoManager?.undoActionName == undo)
+        try await stage(document, layer: layer, id: "keep-active")
+        document.proposalModel.accept(try cancel("tool-discard", index: 2), expectedIncarnation: incarnation)
+        #expect(document.proposalModel.record?.operationID == "keep-active")
+        let refused = try cancel("unknown-proposal", index: 3)
+        #expect(refused.outcome.tag != "success")
+        document.proposalModel.accept(refused, expectedIncarnation: incarnation)
+        #expect(document.proposalModel.record?.operationID == "keep-active")
+        // A terminal Applied cancel retry is a receipt, never a Discard.
+        let admission = try document.beginNativeEngineEdit()
+        let applied = Outcome.decode(try document.engine.applyProposal(admission: admission, operationId: "keep-active"))
+        #expect(applied.tag == "success")
+        document.consumeNativeHistory()
+        let terminal = try cancel("keep-active", index: 4)
+        if case .success(_, let payload, _) = terminal.outcome {
+            #expect(payload["state"]?.stringValue == "applied")
+        } else { Issue.record("Expected the real terminal Applied receipt") }
+        document.proposalModel.accept(terminal, expectedIncarnation: incarnation)
+        #expect(document.proposalModel.record?.operationID == "keep-active")
+        document.proposalModel.invalidate()
+    }
+
+    @Test func comparisonRetiresAnInflightGestureAndRestoresNormalCanvasCallbacks() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let controller = MapCanvasViewController(document: document)
+        controller.loadViewIfNeeded()
+        let canvas = try #require(controller.view as? MapCanvasView)
+        let base = document.engine.viewExtent()
+        canvas.onPan?(30, 10)
+        #expect(controller.extent != base)
+        let revision = document.engine.revision()
+        try await stage(document, layer: layer, id: "inflight-gesture")
+        #expect(controller.extent == base)
+        canvas.onPan?(40, 20)
+        canvas.onMagnify?(0.2, CGPoint(x: 100, y: 100))
+        canvas.onGestureEnd?()
+        controller.zoomIn(nil)
+        #expect(controller.extent == base)
+        #expect(document.engine.viewExtent() == base)
+        #expect(document.engine.revision() == revision)
+        await document.proposalModel.discard()
+        await Task.yield()
+        #expect(controller.extent == base)
+        canvas.onPan?(30, 10)
+        #expect(controller.extent != base)
+        document.undoManager?.beginUndoGrouping()
+        canvas.onGestureEnd?()
+        document.undoManager?.endUndoGrouping()
+        #expect(document.engine.revision() == revision + 1)
+        #expect(document.engine.viewExtent() == controller.extent)
+    }
+
+    @Test func applyFlushesTheRealPendingDraftThenRefusesItsMovedBase() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        try await stage(document, layer: layer, id: "pending-draft")
+        let revision = document.engine.revision()
+        let draft = PendingDocumentEdit()
+        var commits = 0
+        draft.set(in: document.pendingEdits, phase: .text) {
+            document.undoManager?.beginUndoGrouping()
+            defer { document.undoManager?.endUndoGrouping() }
+            #expect(document.performEngineEdit("Manual draft name") {
+                try $0.renameLayer(id: layer, name: "Draft trail")
+            })
+            commits += 1
+        }
+        await document.proposalModel.apply()
+        #expect(commits == 1)
+        #expect(document.engine.revision() == revision + 1)
+        #expect(document.engine.listLayers().first?.name == "Draft trail")
+        #expect(document.engine.listLayers().first?.opacity == 1)
+        #expect(document.proposalModel.hasProposal)
+        #expect(document.proposalModel.message?.contains("map changed") == true)
+        #expect(document.undoManager?.undoActionName == "Manual draft name")
+    }
+
+    @Test func publishedSuccessDeliveredAfterStopRemainsDiscardableAndCancelledStageCannotOpenCard() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let before = try document.engine.projectJson()
+        let revision = document.engine.revision()
+        // Real engine staging wins publication before the chat receives Stop.
+        let completion = try stageCompletion(document, layer: layer, id: "published-before-stop")
+        let backend = ChatPresentationBackend()
+        backend.documentID = document.engine.documentId()
+        let incarnation = document.engine.documentLifecycleControl().incarnationId()
+        backend.incarnation = UUID(uuidString: incarnation)
+        backend.onProposal = { [weak document] receipt in
+            document?.proposalModel.accept(receipt, expectedIncarnation: incarnation)
+        }
+        let chat = AgentChatModel(backend: backend)
+        let run = completion.key.runID
+        chat.consume(.init(runID: run, documentID: backend.documentID, revision: revision, value: .stage(.planning)))
+        chat.stop()
+        chat.consume(.init(runID: run, documentID: backend.documentID, revision: revision, value: .verified(completion)))
+        let deadline = Date().addingTimeInterval(15)
+        while document.proposalModel.isBusy, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(chat.stopping)
+        #expect(document.proposalModel.hasProposal && document.proposalModel.isCardVisible)
+        #expect(document.proposalModel.afterImage != nil)
+        #expect(try document.engine.projectJson() == before)
+        await document.proposalModel.discard()
+        #expect(!document.proposalModel.hasProposal)
+        // Actual controlled cancellation wins before publication: no pending
+        // slot and no card can be manufactured by the delivered completion.
+        var arguments = try #require(completion.arguments.objectValue)
+        arguments["operation_id"] = .string("cancelled-before-publication")
+        let control = try document.engine.beginAgentRun(documentId: backend.documentID)
+        control.stop()
+        let outcome = Outcome.decode(try document.engine.invokeAgentControlled(control: control,
+            operationId: "agent.proposal.begin", argumentsJson: JSONValue.object(arguments).jsonText,
+            expectedRevision: revision, idempotencyKey: nil))
+        #expect(outcome.tag == "cancelled")
+        let cancelled = AgentToolCompletion(key: .init(runID: run, index: 2), operationID: "agent.proposal.begin",
+            arguments: .object(arguments), expectedRevision: revision, outcome: outcome)
+        chat.consume(.init(runID: run, documentID: backend.documentID, revision: revision, value: .verified(cancelled)))
+        #expect(!document.proposalModel.hasProposal)
+        #expect(try document.engine.projectJson() == before)
+    }
+
+}

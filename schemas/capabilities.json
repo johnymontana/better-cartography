@@ -964,6 +964,293 @@
       }
     },
     {
+      "id": "agent.proposal.apply",
+      "version": 1,
+      "domain": "agent",
+      "kind": "action",
+      "summary": "Explicit user Apply only. Exact incarnation/base/data/source checks, original command replay, one Assistant Undo step. Model invocation cannot accept its own proposal.",
+      "arguments": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Opaque exact proposal/retry key."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "changeset.schema.json#/$defs/ChangeSetRecord"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#501",
+      "tests": [
+        "proposal_stage_discard_preserve_live_history",
+        "proposal_apply_equals_preview_and_is_one_undo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.apply_proposal"
+        ],
+        "ffi": [
+          "Engine.apply_proposal"
+        ],
+        "cli": [
+          "proposal"
+        ],
+        "native": [
+          "AgentProposalModel"
+        ]
+      }
+    },
+    {
+      "id": "agent.proposal.begin",
+      "version": 1,
+      "domain": "agent",
+      "kind": "action",
+      "summary": "Stage a broad subjective request as one shadow proposal, never a live edit. Supported steps are existing project-only layer/style/label/Terrain v1 change-set commands; view.extent.set, data.column.add/set, data.join.apply and external-file steps are refused. Preset expansion that creates fresh node IDs requires terrain.pipeline.set with explicit IDs. Use preview, then explicit native Apply or Discard.",
+      "arguments": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Opaque exact proposal/retry key."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Human proposal/Undo title."
+        },
+        {
+          "name": "rationale",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Why these changes; 1..2048 UTF-8 bytes."
+        },
+        {
+          "name": "base_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Exact current base revision."
+        },
+        {
+          "name": "steps",
+          "type": "array",
+          "of": {
+            "type": "json",
+            "schema": "proposal.schema.json#/$defs/ProposalStep"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "1..64 supported non-overlapping reversible project steps."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "proposal.schema.json#/$defs/ProposalRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "settings_change",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#501",
+      "tests": [
+        "proposal_stage_discard_preserve_live_history",
+        "proposal_apply_equals_preview_and_is_one_undo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.begin_proposal",
+          "Session.fork_for_proposal"
+        ],
+        "ffi": [
+          "Engine.invoke"
+        ],
+        "cli": [
+          "proposal"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "agent.proposal.cancel",
+      "version": 1,
+      "domain": "agent",
+      "kind": "action",
+      "summary": "Explicit Discard drops shadow resources and preserves document/history; Escape only hides the card.",
+      "arguments": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Opaque exact proposal/retry key."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "proposal.schema.json#/$defs/ProposalRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "settings_change",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#501",
+      "tests": [
+        "proposal_stage_discard_preserve_live_history",
+        "proposal_apply_equals_preview_and_is_one_undo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.cancel_proposal"
+        ],
+        "ffi": [
+          "Engine.invoke"
+        ],
+        "cli": [
+          "proposal"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "agent.proposal.get",
+      "version": 1,
+      "domain": "agent",
+      "kind": "inspect",
+      "summary": "Inspect a proposal record; no image bytes or document edits.",
+      "arguments": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Opaque exact proposal/retry key."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "proposal.schema.json#/$defs/ProposalRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#501",
+      "tests": [
+        "proposal_stage_discard_preserve_live_history",
+        "proposal_apply_equals_preview_and_is_one_undo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.proposal"
+        ],
+        "ffi": [
+          "Engine.invoke"
+        ],
+        "cli": [
+          "proposal"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "agent.proposal.preview",
+      "version": 1,
+      "domain": "agent",
+      "kind": "inspect",
+      "summary": "Render Before/After through shared immutable display-list IR including Final terrain; 1..1024 pixels per side. Document unchanged. Bulk images are for native/CLI display, never model prose.",
+      "arguments": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Opaque exact proposal/retry key."
+        },
+        {
+          "name": "width",
+          "type": "integer",
+          "unit": "pixels",
+          "required": true,
+          "doc": "Width 1..1024."
+        },
+        {
+          "name": "height",
+          "type": "integer",
+          "unit": "pixels",
+          "required": true,
+          "doc": "Height 1..1024."
+        },
+        {
+          "name": "extent",
+          "type": "json",
+          "schema": "project.schema.json#/$defs/Bbox",
+          "unit": "map_units",
+          "required": false,
+          "doc": "Shared comparison extent."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "record,width,height,extent,before_png_base64,after_png_base64,warnings"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#501",
+      "tests": [
+        "proposal_stage_discard_preserve_live_history",
+        "proposal_apply_equals_preview_and_is_one_undo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.preview_proposal"
+        ],
+        "ffi": [
+          "Engine.invoke"
+        ],
+        "cli": [
+          "proposal"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "agent.reference.query",
       "version": 1,
       "domain": "agent",

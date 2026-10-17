@@ -12,6 +12,8 @@ pub enum PreparedInvocation {
     Complete(InvokeTransport),
     DatabaseQuery(Box<crate::DatabaseQueryInvocation>),
     Preview(Box<PreviewInvocation>),
+    ProposalPreview(Box<crate::ProposalPreviewInvocation>),
+    ProposalBegin(Box<crate::ProposalBeginInvocation>),
     Output(Box<crate::OutputInvocation>),
     Extent(Box<crate::ExtentInvocation>),
 }
@@ -132,6 +134,49 @@ impl Session {
             return match crate::capabilities::prepare_registry_target(&mut arguments) {
                 Ok(inner) => self.prepare_invocation_in(inner, registry),
                 Err(outcome) => PreparedInvocation::Complete(outcome.into()),
+            };
+        }
+        if row.id == "agent.proposal.begin" {
+            let spec = serde_json::from_value::<crate::ProposalSpec>(serde_json::Value::Object(
+                arguments.values().clone(),
+            ));
+            return match spec {
+                Ok(spec) => match self.capture_proposal_begin(spec) {
+                    Ok(Ok(work)) => PreparedInvocation::ProposalBegin(Box::new(work)),
+                    Ok(Err(record)) => PreparedInvocation::Complete(
+                        Outcome::Success {
+                            revision: self.revision(),
+                            result: serde_json::to_value(record).unwrap_or_default(),
+                            summary: "Existing proposal receipt; not applied again".into(),
+                        }
+                        .into(),
+                    ),
+                    Err(e) => PreparedInvocation::Complete(e.into_outcome().into()),
+                },
+                Err(e) => PreparedInvocation::Complete(
+                    Outcome::problem("/", "proposal", e.to_string()).into(),
+                ),
+            };
+        }
+        if row.id == "agent.proposal.preview" {
+            let parsed = (|| -> Result<_, SessionError> {
+                Ok((
+                    arguments.str("operation_id")?,
+                    crate::ProposalPreviewOptions {
+                        width: arguments.get("width")?,
+                        height: arguments.get("height")?,
+                        extent: arguments.opt("extent")?,
+                    },
+                ))
+            })();
+            return match parsed {
+                Ok((id, options)) => match self.capture_proposal_preview(&id, options) {
+                    Ok(work) => PreparedInvocation::ProposalPreview(Box::new(work)),
+                    Err(error) => PreparedInvocation::Complete(error.into_outcome().into()),
+                },
+                Err(error) => PreparedInvocation::Complete(
+                    outcome_of_error(row, &request.arguments, error).into(),
+                ),
             };
         }
         if row.id == "data.database.query" {

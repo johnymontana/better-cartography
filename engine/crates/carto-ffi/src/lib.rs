@@ -3388,3 +3388,5 @@ mod tests {
 
 // The capability registry and `invoke` (#43).
 mod capability;
+
+mod proposal;
