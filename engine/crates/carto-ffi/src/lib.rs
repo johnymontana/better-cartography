@@ -3136,8 +3136,15 @@ mod tests {
     /// edits refuse it before a job can be exposed or a file written.
     #[test]
     fn svg_scene_preparation_releases_the_engine_and_checks_data_changes() {
-        use std::sync::mpsc;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        };
         use std::time::Duration;
+
+        // A hang guard only: the probe must finish before this hold expires.
+        const HOLD: Duration = Duration::from_secs(60);
 
         for change_data in [false, true] {
             let dir = tempfile::tempdir().unwrap();
@@ -3160,8 +3167,10 @@ mod tests {
             engine.set_style(layer.id.clone(), style.into()).unwrap();
             let (reached_tx, reached_rx) = mpsc::channel();
             let (resume_tx, resume_rx) = mpsc::channel();
+            let timed_out = Arc::new(AtomicBool::new(false));
             let worker = {
                 let engine = engine.clone();
+                let gave_up = timed_out.clone();
                 std::thread::spawn(move || {
                     let job = engine.svg_export_job_with(
                         160,
@@ -3169,7 +3178,8 @@ mod tests {
                         &carto_session::SvgExportOptions::default(),
                         |snapshot| {
                             reached_tx.send(()).unwrap();
-                            resume_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                            let elapsed = resume_rx.recv_timeout(HOLD).is_err();
+                            gave_up.store(elapsed, Ordering::SeqCst);
                             snapshot.prepare()
                         },
                     )?;
@@ -3177,7 +3187,7 @@ mod tests {
                         .map_err(EngineError::from)
                 })
             };
-            reached_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            let reached = reached_rx.recv_timeout(HOLD);
             let (read_tx, read_rx) = mpsc::channel();
             let reader = {
                 let engine = engine.clone();
@@ -3205,16 +3215,21 @@ mod tests {
                     read_tx.send(()).unwrap();
                 })
             };
-            let responsive = read_rx.recv_timeout(Duration::from_secs(2));
-            // Always release before asserting, so a regression reports a
-            // failure rather than leaving its export worker blocked.
-            resume_tx.send(()).unwrap();
-            let result = worker.join().unwrap();
-            reader.join().unwrap();
+            let responsive = read_rx.recv_timeout(HOLD + Duration::from_secs(5));
+            // Release and join both threads even if a ceiling elapsed or one
+            // thread panicked, before reporting the ordering failure.
+            let _ = resume_tx.send(());
+            let result = worker.join();
+            let reader_result = reader.join();
+            reached.expect("scene preparation reached its hold");
+            // A retained lock lets the reader answer only after the hold gives
+            // up, so a response alone cannot prove the engine was released.
             assert!(
-                responsive.is_ok(),
+                responsive.is_ok() && !timed_out.load(Ordering::SeqCst),
                 "the engine waited for scene preparation"
             );
+            reader_result.unwrap();
+            let result = result.unwrap();
             if change_data {
                 assert_eq!(
                     result.unwrap_err().to_string(),
