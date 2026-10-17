@@ -309,12 +309,25 @@ pub fn run(action: EvalAction) -> Result<()> {
             out,
             root,
         } => {
-            let selected = path.or(task).context("a task file or directory is required")?;
+            let selected = path
+                .or(task)
+                .context("a task file or directory is required")?;
             if selected.is_dir() || mock_config_dir.is_some() {
-                suite::run(selected, runner, runner_arguments, mock_config_dir, out, root)?;
+                suite::run(
+                    selected,
+                    runner,
+                    runner_arguments,
+                    mock_config_dir,
+                    out,
+                    root,
+                )?;
             } else {
                 runner::run(runner::Options {
-                    task: selected, runner, arguments: runner_arguments, output: out, root,
+                    task: selected,
+                    runner,
+                    arguments: runner_arguments,
+                    output: out,
+                    root,
                 })?;
             }
         }
@@ -479,13 +492,29 @@ mod argument_tests {
     use super::*;
     use clap::Parser;
     #[derive(Parser)]
-    struct Args { #[command(subcommand)] action: EvalAction }
+    struct Args {
+        #[command(subcommand)]
+        action: EvalAction,
+    }
     #[test]
     fn explicit_runner_and_exactly_one_selector_are_required() {
-        assert!(Args::try_parse_from(["eval","run","directory","--runner","/bin/cat"]).is_ok());
-        assert!(Args::try_parse_from(["eval","run","--task","file","--runner","/bin/cat"]).is_ok());
-        for args in [vec!["eval","run","directory","--task","file","--runner","/bin/cat"],
-                     vec!["eval","run","directory"],vec!["eval","run","--runner","/bin/cat"]] {
+        assert!(Args::try_parse_from(["eval", "run", "directory", "--runner", "/bin/cat"]).is_ok());
+        assert!(
+            Args::try_parse_from(["eval", "run", "--task", "file", "--runner", "/bin/cat"]).is_ok()
+        );
+        for args in [
+            vec![
+                "eval",
+                "run",
+                "directory",
+                "--task",
+                "file",
+                "--runner",
+                "/bin/cat",
+            ],
+            vec!["eval", "run", "directory"],
+            vec!["eval", "run", "--runner", "/bin/cat"],
+        ] {
             assert!(Args::try_parse_from(args).is_err());
         }
     }

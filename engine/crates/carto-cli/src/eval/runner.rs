@@ -79,7 +79,9 @@ pub(super) struct Options {
     pub root: Option<PathBuf>,
 }
 
-pub(super) fn interrupted() -> bool { INTERRUPTED.load(Ordering::Relaxed) }
+pub(super) fn interrupted() -> bool {
+    INTERRUPTED.load(Ordering::Relaxed)
+}
 
 pub(super) fn run(options: Options) -> Result<()> {
     let _signals = SignalGuard::install()?;
@@ -515,9 +517,15 @@ impl Drop for RunnerProcess {
 
 fn verify_finish(task: &EvalTask, done: &Value) -> Result<()> {
     if task.expected.require_finish {
-        let last = task.turns.iter().rposition(|t| matches!(t, carto_core::eval::Turn::Prompt { .. }));
-        if done["completion"] != "done" || done["generation_started"] != true
-            || last.is_none() || done["completion_turn_index"].as_u64() != last.map(|i| i as u64) {
+        let last = task
+            .turns
+            .iter()
+            .rposition(|t| matches!(t, carto_core::eval::Turn::Prompt { .. }));
+        if done["completion"] != "done"
+            || done["generation_started"] != true
+            || last.is_none()
+            || done["completion_turn_index"].as_u64() != last.map(|i| i as u64)
+        {
             bail!("the final prompt requires an actual finish(done) control completion");
         }
     }
@@ -568,12 +576,24 @@ fn validate_message(value: &Value) -> Result<()> {
         ],
         _ => bail!("unknown runner message type"),
     };
-    let optional: &[&str] = if value["type"] == "done" { &["completion", "completion_turn_index"] } else { &[] };
-    if required.iter().any(|key| !object.contains_key(*key)) || object.keys().any(|key| !required.contains(&key.as_str()) && !optional.contains(&key.as_str())) {
+    let optional: &[&str] = if value["type"] == "done" {
+        &["completion", "completion_turn_index"]
+    } else {
+        &[]
+    };
+    if required.iter().any(|key| !object.contains_key(*key))
+        || object
+            .keys()
+            .any(|key| !required.contains(&key.as_str()) && !optional.contains(&key.as_str()))
+    {
         bail!("runner message fields do not match protocol v1");
     }
-    if object.get("completion").is_some_and(|v| !v.is_null() && !matches!(v.as_str(), Some("done" | "blocked" | "refused")))
-        || object.get("completion_turn_index").is_some_and(|v| !v.is_null() && v.as_u64().is_none_or(|n| n > u64::from(u32::MAX))) {
+    if object.get("completion").is_some_and(|v| {
+        !v.is_null() && !matches!(v.as_str(), Some("done" | "blocked" | "refused"))
+    }) || object
+        .get("completion_turn_index")
+        .is_some_and(|v| !v.is_null() && v.as_u64().is_none_or(|n| n > u64::from(u32::MAX)))
+    {
         bail!("invalid runner finish evidence");
     }
     for key in [
@@ -697,14 +717,27 @@ mod tests {
             "turns":[{"turn":"prompt","text":"First"},{"turn":"host_context","context":{}},{"turn":"prompt","text":"Last"}],
             "expected":{"outcome":"completed","require_finish":true,"assertions":[]},
             "budgets":{"wall_seconds":10,"tool_calls":10},"provenance":{"established_by":"conformance","reference":"layer_tree_list_matches_session"}})).unwrap();
-        for done in [json!({}),json!({"completion":null}),json!({"completion":"done","completion_turn_index":0,"generation_started":true}),
+        for done in [
+            json!({}),
+            json!({"completion":null}),
+            json!({"completion":"done","completion_turn_index":0,"generation_started":true}),
             json!({"completion":"done","completion_turn_index":2,"generation_started":false}),
-            json!({"completion":"blocked","completion_turn_index":2,"generation_started":true})] {
-            assert!(verify_finish(&task,&done).is_err(), "{done}");
+            json!({"completion":"blocked","completion_turn_index":2,"generation_started":true}),
+        ] {
+            assert!(verify_finish(&task, &done).is_err(), "{done}");
         }
-        assert!(verify_finish(&task,&json!({"completion":"done","completion_turn_index":2,"generation_started":true})).is_ok());
-        task.expected.require_finish=false;
-        assert!(verify_finish(&task,&json!({})).is_ok(), "legacy runner remains usable");
+        assert!(
+            verify_finish(
+                &task,
+                &json!({"completion":"done","completion_turn_index":2,"generation_started":true})
+            )
+            .is_ok()
+        );
+        task.expected.require_finish = false;
+        assert!(
+            verify_finish(&task, &json!({})).is_ok(),
+            "legacy runner remains usable"
+        );
     }
 
     #[test]

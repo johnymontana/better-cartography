@@ -593,8 +593,14 @@ fn check_version(version: u32, report: &mut ValidationReport) {
 pub fn validate_task(task: &EvalTask, root: &Path) -> ValidationReport {
     let mut report = ValidationReport::default();
     check_version(task.schema_version, &mut report);
-    if task.expected.require_finish && task.expected.outcome != carto_core::eval::ExpectedOutcome::Completed {
-        report.push("/expected/require_finish", "schema", "require_finish is valid only for completed tasks");
+    if task.expected.require_finish
+        && task.expected.outcome != carto_core::eval::ExpectedOutcome::Completed
+    {
+        report.push(
+            "/expected/require_finish",
+            "schema",
+            "require_finish is valid only for completed tasks",
+        );
     }
     if !is_slug(&task.id) {
         report.push(

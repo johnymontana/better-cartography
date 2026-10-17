@@ -25,13 +25,22 @@ pub(super) fn run(
 ) -> Result<()> {
     let root = super::root_of(root, Some(&selected))?.canonicalize()?;
     let cases = select(&selected, &root, &arguments, mock_configs.as_deref())?;
-    let executable = executable.canonicalize().context("the explicit runner executable")?;
-    if !executable.is_file() { bail!("the runner must be an executable file"); }
+    let executable = executable
+        .canonicalize()
+        .context("the explicit runner executable")?;
+    if !executable.is_file() {
+        bail!("the runner must be an executable file");
+    }
     let output = output.unwrap_or_else(|| {
-        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
         root.join(".claude/evals").join(format!("suite-{stamp}"))
     });
-    if let Some(parent) = output.parent() { std::fs::create_dir_all(parent)?; }
+    if let Some(parent) = output.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
     std::fs::create_dir(&output).context("a fresh suite output directory is required")?;
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&output, std::fs::Permissions::from_mode(0o700))?;
@@ -43,16 +52,22 @@ pub(super) fn run(
         if runner::interrupted() {
             std::fs::create_dir(&child)?;
             std::fs::set_permissions(&child, std::fs::Permissions::from_mode(0o700))?;
-            runner::private_json(&child.join("result.json"), &json!({
-                "schema_version":1,"task_id":case.id,"passed":false,
-                "qualification":"unqualified","code":"not_run_after_interrupt"
-            }))?;
+            runner::private_json(
+                &child.join("result.json"),
+                &json!({
+                    "schema_version":1,"task_id":case.id,"passed":false,
+                    "qualification":"unqualified","code":"not_run_after_interrupt"
+                }),
+            )?;
         } else {
             // One real subprocess and independent fixture per task. An ordinary
             // scoring/startup failure cannot prevent later cases from reporting.
             if let Err(error) = runner::run_case(runner::Options {
-                task: case.path.clone(), runner: executable.clone(),
-                arguments: case.arguments.clone(), output: Some(child.clone()), root: Some(root.clone()),
+                task: case.path.clone(),
+                runner: executable.clone(),
+                arguments: case.arguments.clone(),
+                output: Some(child.clone()),
+                root: Some(root.clone()),
             }) {
                 if !child.join("result.json").exists() {
                     // A pre-inference race (e.g. removed input) remains a failed
@@ -61,68 +76,132 @@ pub(super) fn run(
                         std::fs::create_dir(&child)?;
                         std::fs::set_permissions(&child, std::fs::Permissions::from_mode(0o700))?;
                     }
-                    runner::private_json(&child.join("result.json"), &json!({
-                        "schema_version":1,"task_id":case.id,"passed":false,
-                        "qualification":"unqualified","code":"case_failure","message":error.to_string()
-                    }))?;
+                    runner::private_json(
+                        &child.join("result.json"),
+                        &json!({
+                            "schema_version":1,"task_id":case.id,"passed":false,
+                            "qualification":"unqualified","code":"case_failure","message":error.to_string()
+                        }),
+                    )?;
                 }
             }
         }
         rows.push(row(&case.id, &child)?);
     }
     let passed = rows.iter().filter(|row| row["passed"] == true).count();
-    runner::private_json(&output.join("suite-result.json"), &json!({
-        "schema_version":1,"task_count":rows.len(),"passed":passed,
-        "failed":rows.len()-passed,"results":rows
-    }))?;
-    println!("suite {passed}/{} passed; artifacts {}", cases.len(), output.display());
-    if passed != cases.len() { bail!("{} fast-feedback case(s) failed", cases.len()-passed); }
+    runner::private_json(
+        &output.join("suite-result.json"),
+        &json!({
+            "schema_version":1,"task_count":rows.len(),"passed":passed,
+            "failed":rows.len()-passed,"results":rows
+        }),
+    )?;
+    println!(
+        "suite {passed}/{} passed; artifacts {}",
+        cases.len(),
+        output.display()
+    );
+    if passed != cases.len() {
+        bail!("{} fast-feedback case(s) failed", cases.len() - passed);
+    }
     Ok(())
 }
 
 fn row(id: &str, directory: &Path) -> Result<Value> {
     let result: Value = serde_json::from_slice(&std::fs::read(directory.join("result.json"))?)?;
     let done_path = directory.join("runner-done.json");
-    let done: Value = if done_path.is_file() { serde_json::from_slice(&std::fs::read(done_path)?)? } else { Value::Null };
+    let done: Value = if done_path.is_file() {
+        serde_json::from_slice(&std::fs::read(done_path)?)?
+    } else {
+        Value::Null
+    };
     let mut row = json!({"task_id":id,"artifacts":id,"passed":result["passed"]==true,
         "qualification":result["qualification"].as_str().unwrap_or("unqualified")});
-    for field in ["provider_kind", "generation_started", "outcome", "completion", "completion_turn_index"] {
+    for field in [
+        "provider_kind",
+        "generation_started",
+        "outcome",
+        "completion",
+        "completion_turn_index",
+    ] {
         row[field] = done[field].clone();
     }
     Ok(row)
 }
 
-fn select(selected: &Path, root: &Path, arguments: &[OsString], mock_configs: Option<&Path>) -> Result<Vec<Case>> {
-    let selected = selected.canonicalize().context("the selected task file or directory")?;
+fn select(
+    selected: &Path,
+    root: &Path,
+    arguments: &[OsString],
+    mock_configs: Option<&Path>,
+) -> Result<Vec<Case>> {
+    let selected = selected
+        .canonicalize()
+        .context("the selected task file or directory")?;
     let directory = selected.is_dir();
-    let files = if directory { super::yaml_files(&selected, ".yaml")? } else { vec![selected.clone()] };
-    if files.is_empty() { bail!("the selected suite contains no task YAML files"); }
-    if mock_configs.is_some() && arguments.iter().any(|arg| {
-        arg.to_str().is_some_and(|arg| arg == "--configuration" || arg.starts_with("--configuration="))
-    }) { bail!("--mock-config-dir conflicts with runner --configuration arguments"); }
-    let configs = mock_configs.map(Path::canonicalize).transpose().context("the explicit mock configuration directory")?;
-    if configs.as_ref().is_some_and(|path| !path.is_dir()) { bail!("--mock-config-dir must be a directory"); }
+    let files = if directory {
+        super::yaml_files(&selected, ".yaml")?
+    } else {
+        vec![selected.clone()]
+    };
+    if files.is_empty() {
+        bail!("the selected suite contains no task YAML files");
+    }
+    if mock_configs.is_some()
+        && arguments.iter().any(|arg| {
+            arg.to_str()
+                .is_some_and(|arg| arg == "--configuration" || arg.starts_with("--configuration="))
+        })
+    {
+        bail!("--mock-config-dir conflicts with runner --configuration arguments");
+    }
+    let configs = mock_configs
+        .map(Path::canonicalize)
+        .transpose()
+        .context("the explicit mock configuration directory")?;
+    if configs.as_ref().is_some_and(|path| !path.is_dir()) {
+        bail!("--mock-config-dir must be a directory");
+    }
     let mut ids = BTreeSet::new();
     let mut cases = Vec::new();
     for path in files {
         let canonical = path.canonicalize()?;
-        if directory && !canonical.starts_with(&selected) { bail!("a task symlink escapes the selected directory"); }
-        if !canonical.is_file() { bail!("selected task is not a regular file"); }
+        if directory && !canonical.starts_with(&selected) {
+            bail!("a task symlink escapes the selected directory");
+        }
+        if !canonical.is_file() {
+            bail!("selected task is not a regular file");
+        }
         let document = super::read_yaml(&path).map_err(|r| super::report_error("task", &r))?;
-        let task = carto_session::eval::parse_task(&document).map_err(|r| super::report_error("task", &r))?;
+        let task = carto_session::eval::parse_task(&document)
+            .map_err(|r| super::report_error("task", &r))?;
         // Existing validation checks safe slug IDs, filename equality, inputs,
         // fixture references and all frozen oracles before any process starts.
         let report = super::validate_parsed_task(&path, &task, root);
-        if !report.is_ok() { return Err(super::report_error("task", &report)); }
-        if !ids.insert(task.id.clone()) { bail!("duplicate task ID in selected suite"); }
+        if !report.is_ok() {
+            return Err(super::report_error("task", &report));
+        }
+        if !ids.insert(task.id.clone()) {
+            bail!("duplicate task ID in selected suite");
+        }
         let mut args = arguments.to_vec();
         if let Some(configs) = &configs {
-            let config = configs.join(format!("{}.mock.json", task.id)).canonicalize().context("a mock configuration is required for every selected task ID")?;
-            if !config.starts_with(configs) { bail!("a mock configuration symlink escapes its directory"); }
+            let config = configs
+                .join(format!("{}.mock.json", task.id))
+                .canonicalize()
+                .context("a mock configuration is required for every selected task ID")?;
+            if !config.starts_with(configs) {
+                bail!("a mock configuration symlink escapes its directory");
+            }
             validate_mock(&config)?;
-            args.push("--configuration".into()); args.push(config.into_os_string());
+            args.push("--configuration".into());
+            args.push(config.into_os_string());
         }
-        cases.push(Case {path, id: task.id, arguments: args});
+        cases.push(Case {
+            path,
+            id: task.id,
+            arguments: args,
+        });
     }
     Ok(cases)
 }
@@ -134,16 +213,40 @@ fn validate_mock(path: &Path) -> Result<()> {
     use std::io::Read;
     let mut bytes = Vec::new();
     file.take((1 << 20) + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > 1 << 20 { bail!("mock configuration exceeds the bootstrap limit"); }
-    let value: Value = serde_json::from_slice(&bytes).context("invalid mock configuration JSON")?;
-    let fields = value.as_object().context("mock configuration must be an object")?;
-    if value["schema_version"] != 1 || value["provider"] != "mock" || value["capability_scope"] != "full"
-        || fields.keys().any(|key| !["schema_version", "provider", "capability_scope", "resource_profile", "script"].contains(&key.as_str()))
-        || fields.get("resource_profile").is_some_and(|v| !matches!(v.as_str(), Some("memory-16gb" | "memory-higher"))) {
-        bail!("suite mock configuration must explicitly select schema 1, provider mock and full scope");
+    if bytes.len() > 1 << 20 {
+        bail!("mock configuration exceeds the bootstrap limit");
     }
-    let turns = value["script"].as_array().context("mock script must be an array")?;
-    if turns.len() > 128 { bail!("mock script exceeds 128 streams"); }
+    let value: Value = serde_json::from_slice(&bytes).context("invalid mock configuration JSON")?;
+    let fields = value
+        .as_object()
+        .context("mock configuration must be an object")?;
+    if value["schema_version"] != 1
+        || value["provider"] != "mock"
+        || value["capability_scope"] != "full"
+        || fields.keys().any(|key| {
+            ![
+                "schema_version",
+                "provider",
+                "capability_scope",
+                "resource_profile",
+                "script",
+            ]
+            .contains(&key.as_str())
+        })
+        || fields
+            .get("resource_profile")
+            .is_some_and(|v| !matches!(v.as_str(), Some("memory-16gb" | "memory-higher")))
+    {
+        bail!(
+            "suite mock configuration must explicitly select schema 1, provider mock and full scope"
+        );
+    }
+    let turns = value["script"]
+        .as_array()
+        .context("mock script must be an array")?;
+    if turns.len() > 128 {
+        bail!("mock script exceeds 128 streams");
+    }
     let mut count = 0;
     for turn in turns {
         for step in turn.as_array().context("mock stream must be an array")? {
@@ -151,8 +254,14 @@ fn validate_mock(path: &Path) -> Result<()> {
             let object = step.as_object().context("mock step must be an object")?;
             let valid = (object.len() == 1 && step["text"].is_string())
                 || (object.len() == 1 && step["delay_ms"].as_u64().is_some_and(|ms| ms <= 120_000))
-                || (object.len() == 2 && step["tool"].as_str().is_some_and(|name| !name.is_empty() && name.len() <= 128) && step["arguments"].is_object());
-            if !valid || count > 1024 { bail!("invalid or oversized mock script step"); }
+                || (object.len() == 2
+                    && step["tool"]
+                        .as_str()
+                        .is_some_and(|name| !name.is_empty() && name.len() <= 128)
+                    && step["arguments"].is_object());
+            if !valid || count > 1024 {
+                bail!("invalid or oversized mock script step");
+            }
         }
     }
     Ok(())
@@ -174,46 +283,78 @@ mod tests {
             "budgets":{"wall_seconds":10,"tool_calls":10},"provenance":{"established_by":"conformance","reference":"layer_tree_list_matches_session"}})).unwrap()).unwrap();
         path
     }
-    #[test] fn selection_is_sorted_and_empty_or_escaping_ids_fail() {
+    #[test]
+    fn selection_is_sorted_and_empty_or_escaping_ids_fail() {
         let root = root();
         assert!(select(root.path(), root.path(), &[], None).is_err());
-        task(root.path(), "z-case"); task(root.path(), "a-case");
+        task(root.path(), "z-case");
+        task(root.path(), "a-case");
         let cases = select(root.path(), root.path(), &[], None).unwrap();
-        assert_eq!(cases.iter().map(|c|c.id.as_str()).collect::<Vec<_>>(), ["a-case", "z-case"]);
+        assert_eq!(
+            cases.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            ["a-case", "z-case"]
+        );
         let path = task(root.path(), "bad");
         let mut doc: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        doc["id"] = json!("../escape"); std::fs::write(&path, doc.to_string()).unwrap();
+        doc["id"] = json!("../escape");
+        std::fs::write(&path, doc.to_string()).unwrap();
         assert!(select(root.path(), root.path(), &[], None).is_err());
     }
-    #[test] fn duplicate_body_ids_and_task_symlink_escapes_are_rejected() {
-        let root = root(); let first = task(root.path(), "a-case");
+    #[test]
+    fn duplicate_body_ids_and_task_symlink_escapes_are_rejected() {
+        let root = root();
+        let first = task(root.path(), "a-case");
         std::fs::copy(&first, root.path().join("b-case.yaml")).unwrap();
         assert!(select(root.path(), root.path(), &[], None).is_err());
         std::fs::remove_file(root.path().join("b-case.yaml")).unwrap();
-        let outside = tempfile::tempdir().unwrap(); let file = task(outside.path(), "escape");
+        let outside = tempfile::tempdir().unwrap();
+        let file = task(outside.path(), "escape");
         std::os::unix::fs::symlink(file, root.path().join("escape.yaml")).unwrap();
         assert!(select(root.path(), root.path(), &[], None).is_err());
     }
-    #[test] fn all_mock_configs_are_preflighted_and_cannot_select_actual_models() {
-        let root = root(); let path = task(root.path(), "a-case");
-        let configs = root.path().join("mocks"); std::fs::create_dir(&configs).unwrap();
+    #[test]
+    fn all_mock_configs_are_preflighted_and_cannot_select_actual_models() {
+        let root = root();
+        let path = task(root.path(), "a-case");
+        let configs = root.path().join("mocks");
+        std::fs::create_dir(&configs).unwrap();
         assert!(select(&path, root.path(), &[], Some(&configs)).is_err());
         let config = configs.join("a-case.mock.json");
         for provider in ["local", "mock"] {
             std::fs::write(&config, json!({"schema_version":1,"provider":provider,"capability_scope":"full","script":[]}).to_string()).unwrap();
-            assert_eq!(select(&path, root.path(), &[], Some(&configs)).is_ok(), provider == "mock");
+            assert_eq!(
+                select(&path, root.path(), &[], Some(&configs)).is_ok(),
+                provider == "mock"
+            );
         }
-        assert!(select(&path, root.path(), &["--configuration=other.json".into()], Some(&configs)).is_err());
+        assert!(
+            select(
+                &path,
+                root.path(),
+                &["--configuration=other.json".into()],
+                Some(&configs)
+            )
+            .is_err()
+        );
         let outside = tempfile::NamedTempFile::new().unwrap();
-        std::fs::remove_file(&config).unwrap(); std::os::unix::fs::symlink(outside.path(), &config).unwrap();
+        std::fs::remove_file(&config).unwrap();
+        std::os::unix::fs::symlink(outside.path(), &config).unwrap();
         assert!(select(&path, root.path(), &[], Some(&configs)).is_err());
     }
-    #[test] fn failed_rows_preserve_actual_attempt_identity_without_promoting_qualification() {
+    #[test]
+    fn failed_rows_preserve_actual_attempt_identity_without_promoting_qualification() {
         let root = tempfile::tempdir().unwrap();
-        runner::private_json(&root.path().join("result.json"), &json!({"passed":false,"qualification":"unqualified"})).unwrap();
+        runner::private_json(
+            &root.path().join("result.json"),
+            &json!({"passed":false,"qualification":"unqualified"}),
+        )
+        .unwrap();
         runner::private_json(&root.path().join("runner-done.json"), &json!({"provider_kind":"local","generation_started":true,"outcome":"completed","completion":null,"completion_turn_index":0})).unwrap();
         let row = row("case", root.path()).unwrap();
-        assert_eq!(row["passed"], false); assert_eq!(row["qualification"], "unqualified");
-        assert_eq!(row["provider_kind"], "local"); assert_eq!(row["generation_started"], true); assert!(row["completion"].is_null());
+        assert_eq!(row["passed"], false);
+        assert_eq!(row["qualification"], "unqualified");
+        assert_eq!(row["provider_kind"], "local");
+        assert_eq!(row["generation_started"], true);
+        assert!(row["completion"].is_null());
     }
 }
