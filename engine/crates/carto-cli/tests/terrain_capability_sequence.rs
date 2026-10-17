@@ -1,9 +1,9 @@
 //! #328's scripted agent-tool sequence through the real binary: create a
 //! terrain map, refine it, save a preset, reopen it in a new process and
-//! export it, every step a `carto capability invoke` of a `terrain.*` row
-//! (the calls the agent makes), the export `carto export` (not `carto
-//! render`, which omits terrain, #512). Each invoke is its own process, so
-//! every step after the first reads the package the previous one saved.
+//! export it through `carto capability invoke`: terrain rows followed by
+//! `export.raster.run` and its exact file-write approval. Each invoke is its
+//! own process, so every step after the first reads the package the previous
+//! one saved. Export uses the shared Final map path, including terrain.
 //!
 //! The same sequence runs on the pinned Tetons DEM window when it has been
 //! fetched (`python3 testdata/tetons/fetch.py --fetch tetons-n44w111`), and is skipped
@@ -42,11 +42,76 @@ fn invoke(package: &Path, row: &str, args: Value) -> Value {
         "--args",
         &args.to_string(),
     ]));
-    let text = String::from_utf8(output.stdout).unwrap();
-    let outcome: Value = serde_json::from_str(text.lines().last().unwrap())
-        .unwrap_or_else(|e| panic!("{row}: {e}: {text}"));
+    let outcome = outcome(row, &output);
     assert_eq!(outcome["outcome"], "success", "{row}: {outcome}");
     outcome["result"].clone()
+}
+
+fn outcome(row: &str, output: &Output) -> Value {
+    let text = std::str::from_utf8(&output.stdout).unwrap();
+    serde_json::from_str(text.lines().last().unwrap())
+        .unwrap_or_else(|e| panic!("{row}: {e}: {text}"))
+}
+
+/// Approve only this fixture's exact export, using its real pending receipt.
+fn invoke_export_approved(package: &Path, png: &Path) {
+    const ROW: &str = "export.raster.run";
+    let saved = std::fs::read(package.join("project.json")).unwrap();
+    let project: Value = serde_json::from_slice(&saved).unwrap();
+    let revision = project["revision"].as_u64().unwrap();
+    let arguments = json!({"path":png,"format":"png","width":320,"height":200,
+        "extent_mode":"all_layers"})
+    .to_string();
+    let call = [
+        "capability",
+        "invoke",
+        package.to_str().unwrap(),
+        ROW,
+        "--args",
+        &arguments,
+    ];
+    assert!(!png.exists(), "the fixture must start without an export");
+    let pending = carto(&call);
+    assert_eq!(pending.status.code(), Some(1));
+    let pending = outcome(ROW, &pending);
+    assert_eq!(pending["outcome"], "needs_approval", "{pending}");
+    assert_eq!(pending["scope"], ROW);
+    assert_eq!(pending["effect"], "file_overwrite");
+    let approval = pending["approval_id"].as_str().unwrap();
+    assert!(!approval.is_empty());
+    assert!(!png.exists(), "an unapproved export must publish no file");
+    assert_eq!(std::fs::read(package.join("project.json")).unwrap(), saved);
+
+    let mut approved_call = call.to_vec();
+    approved_call.extend(["--approval", approval]);
+    let output = ok(carto(&approved_call));
+    let completed = outcome(ROW, &output);
+    assert_eq!(completed["outcome"], "success", "{completed}");
+    assert_eq!(completed["revision"], revision);
+    let result = &completed["result"];
+    assert_eq!(result["commit_state"], "committed", "{completed}");
+    assert_eq!(result["width"], 320);
+    assert_eq!(result["height"], 200);
+    assert!(result["diagnostic"].is_null(), "{result}");
+    assert!(result["recovery_directory"].is_null(), "{result}");
+    assert_eq!(result["file_effect_undoable"], false);
+    let path = json!(png);
+    assert!(result["files"].as_array().unwrap().contains(&path));
+    let job_id = result["job_id"].as_str().unwrap();
+    assert!(!job_id.is_empty());
+    let job = &result["job"];
+    assert_eq!(job["id"], job_id);
+    assert_eq!(job["operation_id"], ROW);
+    assert_eq!(job["state"], "completed");
+    let published = job["outputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|output| output["path"] == path)
+        .expect("the export job must name the actual output");
+    assert_eq!(published["published"], true);
+    assert!(png.is_file());
+    assert_eq!(std::fs::read(package.join("project.json")).unwrap(), saved);
 }
 
 fn repo() -> PathBuf {
@@ -143,26 +208,16 @@ fn sequence(dir: &Path, dem: &Dem) -> PathBuf {
         json!({"layer_id": layer}),
     );
     assert_eq!(verified["ready"], true, "{verified}");
-    // Export through the shared map export path.
+    // Export through the same capability and approval path the agent uses.
     let png = dir.join("relief.png");
-    ok(carto(&[
-        "export",
-        package.to_str().unwrap(),
-        "-o",
-        png.to_str().unwrap(),
-        "--extent",
-        "all",
-        "--width",
-        "320",
-        "--height",
-        "200",
-    ]));
+    invoke_export_approved(&package, &png);
     png
 }
 
 /// Not blank: the export drew the relief (more than one distinct colour).
 fn assert_drew_relief(png: &Path) {
     let image = carto_testkit::golden::read_png(png).unwrap();
+    assert_eq!((image.width, image.height), (320, 200));
     let mut colours: Vec<&[u8]> = image.rgba.chunks_exact(4).collect();
     colours.sort_unstable();
     colours.dedup();
