@@ -143,9 +143,10 @@ public actor HeadlessRuntime {
         let mockBindings: HeadlessMockBindings?
         if case .mock = configuration.provider { mockBindings = HeadlessMockBindings(engine: engine) }
         else { mockBindings = nil }
-        let resolver: FakeToolArgumentsResolver? = mockBindings.map { bindings in
-            { _, json in try await bindings.resolve(json) }
-        }
+        let resolver: FakeToolArgumentsResolver?
+        if let bindings = mockBindings {
+            resolver = { _, json in try await bindings.resolve(json) }
+        } else { resolver = nil }
         do { profile = try await configuration.prepare(on: coordinator, catalog: catalog, mockToolArguments: resolver) }
         catch HeadlessConfigurationError.modelNotVerified {
             guard case .local(let id, _) = configuration.provider, let known = catalog.profile(id: id) else { throw HeadlessConfigurationError.unknownProfile }
