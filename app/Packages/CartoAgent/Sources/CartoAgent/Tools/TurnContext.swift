@@ -33,8 +33,8 @@ public final class TurnContext: Sendable {
 
     /// Only host request routing may tighten this latch. Phase-switch text and
     /// discovery never loosen it for an already admitted run.
-    func requireProposal(for request: RoutingRequest) {
-        if PhaseRouter.collaborationRoute(for: request) == .proposal { state.withLock { $0.proposalRequired = true } }
+    func requireProposal(for request: RoutingRequest, ranking: PhaseRanking) {
+        if ranking.collaborationRoute(for: request) == .proposal { state.withLock { $0.proposalRequired = true } }
     }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {

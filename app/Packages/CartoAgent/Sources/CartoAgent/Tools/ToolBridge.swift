@@ -44,7 +44,7 @@ public struct ToolBridge: Sendable {
 
     /// The tools of one turn: the five control tools and the phase's ranked domain tools.
     public func generationTools(phase: ToolPhase, request: RoutingRequest) -> [any Tool] {
-        turn.requireProposal(for: request)
+        turn.requireProposal(for: request, ranking: router.ranking)
         return routedTools(phase: phase, request: request)
     }
 
@@ -52,7 +52,7 @@ public struct ToolBridge: Sendable {
     /// `phaseSwitch.toolNames`, ranked for the same request (#564).
     public func generationTools(for phaseSwitch: PhaseSwitch) -> [any Tool] {
         // A phase request may tighten, never loosen, the host-goal latch.
-        turn.requireProposal(for: phaseSwitch.request)
+        turn.requireProposal(for: phaseSwitch.request, ranking: router.ranking)
         return routedTools(phase: phaseSwitch.phase, request: phaseSwitch.request)
     }
 
@@ -65,7 +65,7 @@ public struct ToolBridge: Sendable {
     /// The next turn's tools: a pending `switch_phase` wins (taken, so it applies once),
     /// else `phase` and `request`.
     public func nextTurnTools(phase: ToolPhase, request: RoutingRequest) -> [any Tool] {
-        turn.requireProposal(for: request)
+        turn.requireProposal(for: request, ranking: router.ranking)
         if let phaseSwitch = controls.takePhaseSwitch() { return generationTools(for: phaseSwitch) }
         return generationTools(phase: phase, request: request)
     }

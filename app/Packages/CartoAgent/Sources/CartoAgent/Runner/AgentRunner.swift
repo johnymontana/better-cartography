@@ -239,7 +239,7 @@ public actor AgentRunner {
                         try monitor.prepareMetadata()
                         guard !monitor.snapshot.stopped else { continuation.resume(returning: nil); return }
                         let bridge = try ToolBridge(invoker: monitor, runID: id)
-                        bridge.turn.requireProposal(for: RoutingRequest(text: goal))
+                        bridge.turn.requireProposal(for: RoutingRequest(text: goal), ranking: bridge.router.ranking)
                         if binding.documentID() != documentID {
                             monitor.stop(reason: "The document identity changed during preparation.", kind: .documentChanged)
                         }

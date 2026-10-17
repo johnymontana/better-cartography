@@ -234,7 +234,7 @@ public struct SwitchPhaseTool: Tool, Sendable {
         // Ranked once: the answer and the next turn's tools come from the same request
         // (`ToolBridge.generationTools(for:)`, #564).
         let request = RoutingRequest(text: reason)
-        turn.requireProposal(for: request)
+        turn.requireProposal(for: request, ranking: ranking)
         let domain = turn.requiresProposal ? ranking.proposalTools(for: phase, request: request, limit: PhaseRouter.maximumDomainTools) : ranking.domainTools(for: phase, request: request)
         let names = ControlToolName.all + domain.map(\.name)
         state.record(PhaseSwitch(phase: phase, reason: reason, request: request, toolNames: names))

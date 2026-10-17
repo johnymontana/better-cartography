@@ -36,7 +36,7 @@ struct SimpleStyleCandidatesTests {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         for text in ["Use layer.style.set to change the stroke.", "Use layer_style_set to change the fill.",
                      "Set a SQL expression for stroke width.", "Change the marker symbol color.",
-                     "Set the fill color in every rule.", "Set a dashed stroke.", "Change label color.",
+                     "Set the fill color in every rule.", "Set a dashed stroke.", "Set label color to red.",
                      "Change the stroke cap to butt.", "Replace the whole style with a new fill."] {
             let tools = bridge.generationTools(phase: .styleLabels, request: RoutingRequest(text: text))
             let full = try #require(tools.compactMap { $0 as? ManifestTool }.first { $0.name == "layer_style_set" })

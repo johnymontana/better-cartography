@@ -108,7 +108,7 @@ struct FakeProviderRoutingTests {
         _ = directory
         let bridge = try ToolBridge(invoker: engine, runID: UUID())
         let result = try await Self.run([("terrain_retouch_apply", #"{"layer_id": "\#(layer.id)"}"#)], bridge: bridge,
-                                        phase: .terrain, text: "retouch the terrain")
+                                        phase: .terrain, text: "Call terrain.retouch.apply for this layer")
         let output = try #require(Self.outputs(result).first)
         #expect(output.text.hasPrefix("outcome: unavailable\noperation: terrain.retouch.apply\nstate: unavailable\nmilestone: M3.5"))
     }

@@ -2,6 +2,10 @@
 import Foundation
 import FoundationModels
 
+/// Quoted names/values are arguments rather than design intent. Backticks are
+/// handled separately so an actual catalog operation can still be cited as code.
+private let collaborationQuotedArguments = #""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|“[^”]*”|‘[^’]*’"#
+
 /// What routing reads of a turn's request.
 public struct RoutingRequest: Sendable {
     public var text: String
@@ -44,6 +48,17 @@ public struct PhaseRanking: Sendable {
                   seen.insert(row.id).inserted else { return nil }
             return row
         }
+    }
+
+    /// Only exact operations in this host's actual catalog can clarify intent.
+    /// Ranking hints, URL paths and quoted names never supply that evidence.
+    func collaborationRoute(for request: RoutingRequest) -> CollaborationRoute {
+        let citationText = request.text
+            .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s]+"#, with: " ", options: .regularExpression)
+        var actual = request
+        actual.requestedOperationIDs = Set(citedRows(in: citationText).map(\.id))
+        return PhaseRouter.collaborationRoute(for: actual)
     }
 
     /// Intent words retain the user's action order. A generic "layer" or "map"
@@ -193,7 +208,7 @@ public struct PhaseRouter: Sendable {
     }
 
     public func domainTools(for phase: ToolPhase, request: RoutingRequest) -> [ManifestTool] {
-        if Self.collaborationRoute(for: request) == .proposal {
+        if ranking.collaborationRoute(for: request) == .proposal {
             return ranking.proposalTools(for: phase, request: request, limit: Self.maximumTools - controlTools.count)
         }
         return ranking.domainTools(for: phase, request: request, limit: Self.maximumTools - controlTools.count)
@@ -264,19 +279,21 @@ public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal
 extension PhaseRouter {
     public static func collaborationRoute(for request: RoutingRequest) -> CollaborationRoute {
         let text = request.text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        let readPrefixes = ["what ", "how ", "describe ", "list ", "inspect ", "explain ", "show me "]
-        if readPrefixes.contains(where: text.hasPrefix) { return .direct }
+        let readPrefixes = ["what ", "which ", "how ", "describe ", "list ", "inspect ", "explain ", "show me "]
         // Quoted arguments are names/values, not design intent. Match whole
         // descriptive words so a layer such as Betterton cannot match better.
-        let unquoted = text.replacingOccurrences(of: #""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`|“[^”]*”|‘[^’]*’"#,
-            with: " ", options: .regularExpression)
+        let unquoted = text.replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"`[^`]*`"#, with: " ", options: .regularExpression)
         let descriptive = " " + unquoted.split { !$0.isLetter && !$0.isNumber }.joined(separator: " ") + " "
         let subjective = ["easier to read", "more readable", "improve", "better", "beautify", "polish", "clean up", "redesign", "looks good", "look good", "more professional", "design a", "restyle", "simplify the map", "nicer", "stand out", "clearer"]
         if subjective.contains(where: { descriptive.contains(" " + $0 + " ") }) { return .proposal }
+        if readPrefixes.contains(where: text.hasPrefix) { return .direct }
         if text.isEmpty || !request.requestedOperationIDs.isEmpty { return .direct }
-        let words = PhaseRanking.words(of: unquoted)
+        // Identifier segments are not natural-language action words. Only the
+        // actual host catalog may recognize a cited .set/_set operation.
+        let words = Set(PhaseRanking.literalTokens(of: unquoted))
         let bounded: Set<String> = ["set", "rename", "hide", "show", "add", "import", "export", "download", "save", "undo", "redo", "lock", "unlock", "delete", "remove", "move", "group", "ungroup", "clear", "read", "describe", "list", "inspect", "copy", "reproject", "thinner", "thicker", "width", "opacity", "stroke", "fill"]
-        if !words.isDisjoint(with: bounded.union(ToolPhase.colourWords)) || text.contains("_set") || text.contains(".set") { return .direct }
+        if !words.isDisjoint(with: bounded.union(ToolPhase.colourWords)) { return .direct }
         return .proposal
     }
 }
