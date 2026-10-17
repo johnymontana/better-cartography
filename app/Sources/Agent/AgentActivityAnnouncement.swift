@@ -97,15 +97,16 @@ final class AgentActivityToolbarHost: NSHostingView<AgentActivityToolbarView> {
     private func observe() {
         guard let owner, window != nil else { return }
         let token = observation
+        let refresh: @MainActor @Sendable () -> Void = { [weak self] in
+            guard let self, token == self.observation else { return }
+            self.observe()
+        }
         let activity = withObservationTracking {
             _ = owner.state.refreshGeneration
             _ = owner.chatModel.documentName
             return AgentActivityPresentation(document: owner)
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self, token == observation else { return }
-                observe()
-            }
+        } onChange: {
+            Task { @MainActor in refresh() }
         }
         // Lifecycle validation stays outside rendering, and retires queued speech
         // even when a Revert preserves the map UUID and visible activity text.
@@ -124,8 +125,8 @@ final class AgentActivityToolbarHost: NSHostingView<AgentActivityToolbarView> {
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
             guard let self, token == observation else { return }
             pending = nil
-            guard let window, window.isVisible, window.isKeyWindow, !isHiddenOrHasHiddenAncestor,
-                  let owner, !owner.engine.documentLifecycleControl().isClosed(),
+            guard let window = self.window, window.isVisible, window.isKeyWindow, !isHiddenOrHasHiddenAncestor,
+                  let owner = self.owner, !owner.engine.documentLifecycleControl().isClosed(),
                   owner.engine.documentLifecycleControl().incarnationId() == incarnation else { gate.reset(); return }
             if let text = gate.takePending(at: ProcessInfo.processInfo.systemUptime) { announce(text) }
         }

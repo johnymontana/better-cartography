@@ -15,9 +15,10 @@ struct AgentActivityToolbarView: View {
     var body: some View {
         let activity = AgentActivityPresentation(document: document)
         let status = AgentChatModel.bounded(activity.title == activity.detail ? activity.title : "\(activity.title). \(activity.detail)")
+        let stopAction: (() -> Void)? = activity.showsStop ? { stop() } : nil
         CartoActivityPill(title: activity.title, detail: status,
                          systemImage: activity.systemImage, progress: activity.progress, isBusy: activity.isBusy,
-                         onShow: onShow, onStop: activity.showsStop ? stop : nil,
+                         onShow: onShow, onStop: stopAction,
                          showAccessibilityLabel: "Show Assistant", stopAccessibilityLabel: "Stop Assistant",
                          isStopEnabled: activity.canStop)
             .frame(minWidth: 150, idealWidth: 220, maxWidth: 260)

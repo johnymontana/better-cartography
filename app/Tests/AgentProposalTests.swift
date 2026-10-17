@@ -74,7 +74,8 @@ struct AgentProposalTests {
         let host = try activityHost(controller); try await settleActivityToolbar(host)
         let project = try document.engine.projectJson(); let revision = document.engine.revision()
         let undo = document.undoManager?.undoActionName
-        #expect(try activityButton("Show Assistant", in: host).accessibilityPerformPress())
+        #expect(controller.inspector?.selectedTab == .style)
+        try pressActivityButton(try activityButton("Show Assistant", in: host))
         #expect(proposal.record?.operationID == "toolbar-preview" && proposal.hasProposal)
         #expect(!proposal.showingAfter && !proposal.isCardVisible)
         #expect(try document.engine.projectJson() == project)

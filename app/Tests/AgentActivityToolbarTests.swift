@@ -156,9 +156,15 @@ struct AgentActivityToolbarTests {
             #expect(host.bounds.width >= 150 && host.bounds.width <= 260 && host.bounds.height == 32)
             let show = try activityButton("Show Assistant", in: host)
             let stop = try activityButton("Stop Assistant", in: host)
+            let nativeShow = try activityNativeButton(show)
+            let nativeStop = try activityNativeButton(stop)
+            #expect(nativeShow.window === controller.window && nativeStop.window === controller.window)
+            #expect(nativeShow.bounds.width > 24)
+            #expect(nativeStop.bounds.width >= 24 && nativeStop.bounds.height >= 24)
             #expect(show.accessibilityRole() == .button && stop.accessibilityRole() == .button)
             #expect((show.accessibilityValue() as? String)?.contains("Waiting for you") == true)
-            #expect(show.accessibilityPerformPress())
+            #expect(controller.inspector?.selectedTab == .style)
+            try pressActivityButton(show)
             #expect(controller.inspector?.selectedTab == .assistant && controller.overlay == .inspector)
             #expect(controller.inspector?.hosts[.assistant] === retainedAssistant)
             #expect(model.question?.question == question && model.approval == approval && model.nativeInput == native)
@@ -166,12 +172,12 @@ struct AgentActivityToolbarTests {
             #expect(model.busy && !model.stopping && document.engine.revision() == revision)
             #expect(try document.engine.projectJson() == project)
             #expect(document.undoManager?.undoActionName == undo)
-            #expect(stop.accessibilityPerformPress())
+            try pressActivityButton(stop)
             #expect(model.stopping && !model.canStop)
             try await settleActivityToolbar(host)
             let disabledStop = try activityButton("Stop Assistant", in: host)
             #expect(!disabledStop.isAccessibilityEnabled())
-            _ = disabledStop.accessibilityPerformPress()
+            try pressActivityButton(disabledStop)
             #expect(model.stopping && model.rows == rows && document.engine.revision() == revision)
             #expect(controller.window?.isVisible == false)
         }
@@ -184,15 +190,50 @@ func activityHost(_ controller: MapWindowController) throws -> AgentActivityTool
 }
 
 @MainActor
-func activityButton(_ label: String, in host: NSView) throws -> any NSAccessibility {
-    func walk(_ object: Any, depth: Int) -> [any NSAccessibility] {
-        guard depth < 20, let element = object as? any NSAccessibility else { return [] }
-        let children = (element.accessibilityChildren() ?? []).flatMap { walk($0, depth: depth + 1) }
-        return [element] + children
+func activityButton(_ label: String, in host: NSView) throws -> any NSAccessibilityProtocol {
+    var visited = Set<ObjectIdentifier>()
+    func walk(_ object: Any, depth: Int) -> [any NSAccessibilityProtocol] {
+        guard depth < 30, let object = object as? NSObject,
+              visited.insert(ObjectIdentifier(object)).inserted else { return [] }
+        let element = object as? any NSAccessibilityProtocol
+        // SwiftUI's virtual AX children are empty in an unshown window. Walk
+        // actual mounted native views too; actions still go through the real
+        // production NSButton accessibility implementation, never a test seam.
+        let native: [Any] = (object as? NSView)?.subviews ?? []
+        let children = ((element?.accessibilityChildren() ?? []) + native).flatMap { walk($0, depth: depth + 1) }
+        return element.map { [$0] + children } ?? children
     }
-    return try #require(walk(host, depth: 0).first {
+    let elements = walk(host, depth: 0)
+    if !elements.contains(where: { $0.accessibilityRole() == .button && $0.accessibilityLabel() == label }) {
+        print("727 AX host window=\(String(describing: host.window)) superview=\(String(describing: host.superview)) bounds=\(host.bounds) children=\(String(describing: host.accessibilityChildren()))")
+        for element in elements {
+            print("727 AX element \(String(reflecting: type(of: element))) role=\(String(describing: element.accessibilityRole())) label=\(String(describing: element.accessibilityLabel())) children=\(String(describing: element.accessibilityChildren()))")
+        }
+    }
+    return try #require(elements.first {
         $0.accessibilityRole() == .button && $0.accessibilityLabel() == label
     }, "The mounted production toolbar must expose the actual \(label) button")
+}
+
+@MainActor
+func pressActivityButton(_ element: any NSAccessibilityProtocol) throws {
+    let cell = try #require(element as? NSButtonCell)
+    let label = cell.accessibilityLabel() ?? "Unnamed"
+    let enabled = cell.isAccessibilityEnabled()
+    // AppKit dispatches the real cell's action but reports false in these
+    // unshown windows. Record that platform acknowledgement; callers require
+    // actual presentation/run/store outcomes rather than inferring an effect.
+    let acknowledged = cell.accessibilityPerformPress()
+    print("727 real NSButtonCell press label=\(label) enabled=\(enabled) acknowledgement=\(acknowledged)")
+}
+
+@MainActor
+func activityNativeButton(_ element: any NSAccessibilityProtocol) throws -> NSButton {
+    if let button = element as? NSButton { return button }
+    // The actual standard AppKit AX action element is its cell. Its controlView
+    // must be the mounted production button; no substitute AX node is created.
+    let cell = try #require(element as? NSButtonCell)
+    return try #require(cell.controlView as? NSButton)
 }
 
 @MainActor

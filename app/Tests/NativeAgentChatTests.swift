@@ -431,6 +431,8 @@ struct NativeAgentChatTests {
         let defaults = try #require(UserDefaults(suiteName: "727-sdk-question-\(UUID())"))
         let controller = MapWindowController(document: document, preferences: defaults)
         document.addWindowController(controller)
+        let host = try activityHost(controller); try await settleActivityToolbar(host)
+        try await eventually(model: model) { !model.loadingHistory }
         model.composer = "Choose a layer"; model.send()
         try await eventually(model: model) { model.question != nil }
         controller.toggleInspector(nil)
@@ -438,9 +440,10 @@ struct NativeAgentChatTests {
         let question = model.question?.question; let rows = model.rows
         let turns = probe.provider?.model.turnsPlayed
         let revision = document.engine.revision()
-        let host = try activityHost(controller); try await settleActivityToolbar(host)
+        try await settleActivityToolbar(host)
         #expect(AgentActivityPresentation(document: document).kind == .waitingForYou)
-        #expect(try activityButton("Show Assistant", in: host).accessibilityPerformPress())
+        #expect(controller.inspector?.selectedTab == .style)
+        try pressActivityButton(try activityButton("Show Assistant", in: host))
         try await settleActivityToolbar(host)
         #expect(controller.inspector?.selectedTab == .assistant)
         #expect(model.question?.question == question && model.composer == "Unsent answer" && model.rows == rows)
@@ -467,6 +470,10 @@ struct NativeAgentChatTests {
         let one = MapWindowController(document: first, preferences: defaultsA)
         let two = MapWindowController(document: second, preferences: defaultsB)
         first.addWindowController(one); second.addWindowController(two)
+        let host = try activityHost(one)
+        try await settleActivityToolbar(host)
+        try await settleActivityToolbar(try activityHost(two))
+        try await eventually { !a.loadingHistory && !b.loadingHistory }
         a.composer = "Inspect first"; a.send()
         b.composer = "Inspect second"; b.send()
         try await eventually { a.busy && b.busy && firstProbe.started && secondProbe.started }
@@ -475,10 +482,10 @@ struct NativeAgentChatTests {
         let revisionB = second.engine.revision()
         _ = try first.engine.setCrs(crs: "EPSG:4326"); first.changed()
         let revisionA = first.engine.revision()
-        let host = try activityHost(one)
         try await settleActivityToolbar(host)
         let stop = try activityButton("Stop Assistant", in: host)
-        #expect(stop.accessibilityPerformPress())
+        #expect(stop.isAccessibilityEnabled())
+        try pressActivityButton(stop)
         #expect(a.stopping && AgentActivityPresentation(document: first).kind == .stopping)
         #expect(!b.stopping && b.busy)
         try await eventually(model: a) { !a.busy }
@@ -491,7 +498,7 @@ struct NativeAgentChatTests {
         let conversation = try #require(a.conversationID)
         #expect(store.runs(conversationID: conversation).last?.state == .cancelled)
         first.close()
-        _ = stop.accessibilityPerformPress() // A retained action cannot target B.
+        try pressActivityButton(stop) // A retained action cannot target B.
         #expect(b.busy && !b.stopping && second.engine.revision() == revisionB)
         b.stop(); try await eventually(model: b) { !b.busy }
         #expect(b.stage == .cancelled)

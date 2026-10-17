@@ -454,7 +454,8 @@ struct MapShellTests {
         }
         #expect(reachedPreparation && document.terrainEdits.hasPendingEdits)
         let host = try activityHost(controller); try await settleActivityToolbar(host)
-        #expect(try activityButton("Show Assistant", in: host).accessibilityPerformPress())
+        #expect(controller.inspector?.selectedTab == .style)
+        try pressActivityButton(try activityButton("Show Assistant", in: host))
         try await settle(view)
         #expect(controller.inspector?.selectedTab == .assistant && controller.inspector?.hasPendingEdits == true)
         #expect(document.terrainEdits.hasPendingEdits && !document.inspectorEdits.hasPendingEdits)
@@ -506,7 +507,8 @@ struct MapShellTests {
         let selection = document.state.selectedLayerIDs
         let localUndo = try #require(number.undoManager); let couldUndo = localUndo.canUndo
         #expect(document.inspectorEdits.hasPendingEdits)
-        #expect(try activityButton("Show Assistant", in: host).accessibilityPerformPress())
+        #expect(controller.inspector?.selectedTab == .style)
+        try pressActivityButton(try activityButton("Show Assistant", in: host))
         try await settle(shell.view)
         #expect(controller.inspector?.selectedTab == .assistant)
         #expect(controller.layoutState == .init(inspectorDocked: true, sidebarDocked: true))
