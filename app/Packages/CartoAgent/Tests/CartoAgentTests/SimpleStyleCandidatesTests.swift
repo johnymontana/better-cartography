@@ -35,11 +35,12 @@ struct SimpleStyleCandidatesTests {
     @Test func explicitAndAdvancedVectorStyleWorkKeepsTheUnchangedTypedTool() throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         for text in ["Use layer.style.set to change the stroke.", "Use layer_style_set to change the fill.",
-                     "Set a SQL expression for stroke width.", "Change the marker symbol color.",
+                     "Set a SQL expression for stroke width.", "Set the marker symbol color to red.",
                      "Set the fill color in every rule.", "Set a dashed stroke.", "Set label color to red.",
                      "Change the stroke cap to butt.", "Replace the whole style with a new fill."] {
             let tools = bridge.generationTools(phase: .styleLabels, request: RoutingRequest(text: text))
-            let full = try #require(tools.compactMap { $0 as? ManifestTool }.first { $0.name == "layer_style_set" })
+            let full = try #require(tools.compactMap { $0 as? ManifestTool }.first { $0.name == "layer_style_set" },
+                                    "Precise advanced style request: \(text)")
             #expect(full.bridged.jsonTextProperties.isEmpty)
             #expect(try SchemaBridgeTests.encoded(full.parameters)["$defs"]?.objectValue?.isEmpty == false)
         }
