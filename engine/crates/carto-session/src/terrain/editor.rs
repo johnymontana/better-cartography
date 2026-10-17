@@ -69,10 +69,8 @@ impl Session {
         layer: &str,
         pipeline: TerrainPipeline,
     ) -> Result<bool, SessionError> {
-        self.edit_terrain(layer, |document| {
-            document.pipeline = pipeline;
-            validate_editor(document)
-        })
+        let command = self.prepare_terrain_editor_candidate(layer, pipeline, None)?;
+        self.execute_terrain_command(command)
     }
     pub fn begin_terrain_editor_edit(
         &mut self,

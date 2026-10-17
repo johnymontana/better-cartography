@@ -1238,7 +1238,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Terrain,
         kind: Kind::Action,
-        summary: "Preview candidate pipelines, nodes and scales live in the terrain editor, then commit them as one undo step or cancel.",
+        summary: "Validate a candidate pipeline and optional scale, then commit synchronously as one undo step. Does not retain an editor gesture or return a rendered preview.",
         arguments: &[
             LAYER,
             arg(
@@ -1273,6 +1273,10 @@ pub(super) const ROWS: &[Capability] = &[
             "locked_changed_or_read_only_gestures_no_longer_select_preview",
             "editor_graph_compositions_removal_and_order_preserve_explicit_connections",
             "terrain_editor_preview_matches_session",
+            "controlled_editor_candidate_commits_once_through_both_entry_points",
+            "controlled_editor_refusals_and_noops_preserve_native_preview",
+            "controlled_editor_stop_and_close_after_preparation_preserve_native_preview",
+            "controlled_editor_candidate_obeys_run_scope_and_mutation_guards",
         ],
         bindings: Bindings {
             session: &[
@@ -2438,6 +2442,7 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: true,
         owner: "#328",
         tests: &[
+            "controlled_terrain_url_denial_makes_no_requests_or_private_effects",
             "controlled_terrain_jobs_complete_real_native_work_and_replay_one_physical_effect",
             "controlled_terrain_jobs_stop_independently_of_held_queued_observers_and_native_workers",
             "controlled_terrain_jobs_keep_factual_completion_when_stop_follows_terminal_publication",

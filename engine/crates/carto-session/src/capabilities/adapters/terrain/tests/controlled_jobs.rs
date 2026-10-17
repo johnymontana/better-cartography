@@ -1236,3 +1236,42 @@ fn controlled_terrain_regeneration_keeps_manual_labels_under_live_preservation_c
         f.assert_settled();
     }
 }
+
+#[test]
+fn controlled_terrain_url_denial_makes_no_requests_or_private_effects() {
+    for entry in [Entry::Invoke, Entry::Prepare] {
+        let mut f = Fixture::new("terrain.layer_url.import");
+        let run = f
+            .session
+            .begin_agent_run(&f.session.document_id().to_string())
+            .unwrap();
+        let before = f.session.project_json().unwrap();
+        let undo = f.session.undo_label().map(str::to_owned);
+        let redo = f.session.redo_label().map(str::to_owned);
+        let assets = f.session.terrain_assets.retained_file_paths();
+        let outcome = entry.call(&mut f.session, &run, f.request.clone());
+        let Outcome::NeedsApproval {
+            approval_id, scope, ..
+        } = outcome
+        else {
+            panic!("actual URL import must request consent: {outcome:?}");
+        };
+        assert_eq!(scope, "terrain.layer_url.import");
+        f.assert_no_acquisition();
+        assert!(f.job_records().is_empty());
+        assert!(f.session.revoke_approval(&approval_id));
+        f.request.approval_id = Some(approval_id);
+        let outcome = entry.call(&mut f.session, &run, f.request.clone());
+        assert!(
+            matches!(outcome, Outcome::Denied { ref reason_code, .. } if reason_code == "policy.approval_unknown"),
+            "{outcome:?}"
+        );
+        f.assert_no_acquisition();
+        assert!(f.job_records().is_empty());
+        assert_eq!(f.session.project_json().unwrap(), before);
+        assert_eq!(f.session.undo_label(), undo.as_deref());
+        assert_eq!(f.session.redo_label(), redo.as_deref());
+        assert_eq!(f.session.terrain_assets.retained_file_paths(), assets);
+        assert!(f.session.take_change_events().is_empty());
+    }
+}

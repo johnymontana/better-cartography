@@ -7,6 +7,7 @@
 
 mod controlled_controls;
 mod controlled_jobs;
+mod editor_preview;
 mod lineage;
 mod lineage_sequence;
 mod source_stop;
