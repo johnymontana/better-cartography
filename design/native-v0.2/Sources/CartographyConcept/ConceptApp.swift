@@ -3,9 +3,16 @@ import SwiftUI
 
 @main
 struct ConceptApp: App {
-    @State private var model = ConceptModel()
+    @State private var model: ConceptModel
+    private let launch: ConceptLaunchOptions
 
     init() {
+        do { launch = try ConceptLaunchOptions(arguments: ProcessInfo.processInfo.arguments) }
+        catch {
+            FileHandle.standardError.write(Data("CartographyConcept: \(error)\n".utf8))
+            exit(64)
+        }
+        _model = State(initialValue: ConceptModel())
         NSApplication.shared.setActivationPolicy(.regular)
         if ProcessInfo.processInfo.arguments.contains("--dark") {
             NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
@@ -16,6 +23,11 @@ struct ConceptApp: App {
     var body: some Scene {
         WindowGroup("Larkspur Range") {
             ContentView(model: model)
+                .background(ConceptWindow(requestedSize: launch.windowSize) { size in
+                    model.windowWidth = size.width
+                    model.windowHeight = size.height
+                    model.reconcilePanels()
+                })
         }
         .windowToolbarStyle(.unified)
         .defaultSize(width: 1440, height: 900)
@@ -73,13 +85,15 @@ struct ConceptApp: App {
                 Toggle("Snap to Source", isOn: Bindable(model).snapToSource)
             }
             CommandGroup(after: .sidebar) {
+                Button("Toggle Layers") { model.toggleSidebar() }
+                    .keyboardShortcut("s", modifiers: [.command, .option])
                 Button(model.workspace == .catalog ? "Show Map" : "Show Catalog") {
                     model.workspace = model.workspace == .catalog ? .map : .catalog
                 }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
                 Button("Show Geoprocessing") { model.workspace = .processing }
                     .keyboardShortcut("g", modifiers: [.command, .shift])
-                Button(model.showInspector ? "Hide Inspector" : "Show Inspector") { model.showInspector.toggle() }
+                Button("Toggle Inspector") { model.toggleInspector() }
                     .keyboardShortcut("i", modifiers: [.command, .option])
             }
         }

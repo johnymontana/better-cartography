@@ -458,6 +458,90 @@
     ]
   },
   {
+    "image": "compact-800.png",
+    "out": "11-compact-800.png",
+    "title": "Compact shell · 800 × 500",
+    "subtitle": "Both panels collapse. Toolbar buttons reveal one overlay at a time; the proposal stays anchored above its narrower composer. D3, SH-01/02, COLLAB-003.",
+    "callouts": [
+      {
+        "x": 114,
+        "y": 25,
+        "label": "Layers overlay",
+        "text": "Below 900 pt Layers gives its width to the canvas. Its toolbar button opens a temporary leading overlay. D3, SH-01"
+      },
+      {
+        "x": 773,
+        "y": 25,
+        "label": "Inspector overlay",
+        "text": "Below 1100 pt the inspector is an overlay opened from its toolbar button. Selection and drafts retain the same owner. D3, SH-02"
+      },
+      {
+        "x": 570,
+        "y": 260,
+        "label": "Card above the composer",
+        "text": "The pending proposal remains unapplied. A bounded scrolling card keeps comparison and explicit actions reachable. Escape only hides; Stop remains explicit. D2, COLLAB-003/004"
+      },
+      {
+        "x": 400,
+        "y": 455,
+        "label": "Narrower composer",
+        "text": "The field follows the available canvas width. Context stays attached and suggestion chips scroll instead of forcing the window wider. #507, D3"
+      }
+    ]
+  },
+  {
+    "image": "compact-900.png",
+    "out": "12-compact-900.png",
+    "title": "Compact shell · 900 × 500",
+    "subtitle": "At the sidebar threshold Layers remains docked; the inspector opens as a temporary overlay over the canvas. D3, SH-01/02.",
+    "callouts": [
+      {
+        "x": 120,
+        "y": 220,
+        "label": "Sidebar remains docked",
+        "text": "Widths at or above 900 pt retain Layers when requested. Below 900 it becomes a leading overlay. D3"
+      },
+      {
+        "x": 745,
+        "y": 140,
+        "label": "Inspector as an overlay",
+        "text": "Opened explicitly by the trailing toolbar button. Closing this presentation changes neither map selection nor pending assistant work. D2, D3"
+      },
+      {
+        "x": 430,
+        "y": 455,
+        "label": "Composer stays with the canvas",
+        "text": "Its available width narrows with the canvas; cards share its trailing anchor above it. The overlay can be closed to return to the proposal. #507, COLLAB-003"
+      }
+    ]
+  },
+  {
+    "image": "compact-1100.png",
+    "out": "13-compact-1100.png",
+    "title": "Shell threshold · 1100 × 500",
+    "subtitle": "At 1100 pt both requested panels dock. A simulated pending inspector edit overrides collapse during later resizing. D3, SH-01/02.",
+    "callouts": [
+      {
+        "x": 125,
+        "y": 200,
+        "label": "Layers docked",
+        "text": "Normal collapse order is inspector first below 1100, then Layers below 900. Equality retains the requested panel. D3"
+      },
+      {
+        "x": 945,
+        "y": 72,
+        "label": "Pending-edit exercise",
+        "text": "Choose Simulate pending inspector edit, type valid or invalid unfinished text, then resize to 900 and 800. The inspector stays docked and Layers yields first. Escape never commits or discards. D2, D3"
+      },
+      {
+        "x": 540,
+        "y": 455,
+        "label": "Minimum-height composition",
+        "text": "The toolbar is included in this 500 pt outer frame. Compact cards use bounded scrolling above the composer; the inspector form scrolls independently. D3"
+      }
+    ]
+  },
+  {
     "image": "elevation.png",
     "out": "14-catalog-elevation.png",
     "title": "Catalog: elevation sources",

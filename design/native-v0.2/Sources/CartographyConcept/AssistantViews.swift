@@ -19,14 +19,16 @@ struct ComposerView: View {
         GlassEffectContainer(spacing: 10) {
             VStack(spacing: 10) {
                 if focused.wrappedValue && model.composerText.isEmpty && !model.isBusy && model.proposal == nil {
-                    HStack(spacing: 8) {
-                        ForEach(suggestions, id: \.0) { s in
-                            Button(s.0) {
-                                model.composerText = s.1
-                                model.submit()
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(suggestions, id: \.0) { s in
+                                Button(s.0) {
+                                    model.composerText = s.1
+                                    model.submit()
+                                }
+                                .buttonStyle(.glass)
+                                .controlSize(.small)
                             }
-                            .buttonStyle(.glass)
-                            .controlSize(.small)
                         }
                     }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -41,7 +43,7 @@ struct ComposerView: View {
                     if let sel = model.selection {
                         HStack(spacing: 4) {
                             Image(systemName: sel.symbol)
-                            Text(sel.name)
+                            Text(sel.name).lineLimit(1)
                             Button {
                                 model.selection = nil
                             } label: {
@@ -50,6 +52,7 @@ struct ComposerView: View {
                             .buttonStyle(.plain)
                             .foregroundStyle(.secondary)
                         }
+                        .frame(maxWidth: 160)
                         .font(.caption.weight(.medium))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
@@ -113,6 +116,7 @@ struct ComposerView: View {
 
 struct AssistantCard: View {
     @Bindable var model: ConceptModel
+    var maximumWidth: CGFloat = 330
 
     var body: some View {
         Group {
@@ -120,23 +124,14 @@ struct AssistantCard: View {
             case .idle:
                 EmptyView()
             case .thinking(let request, let steps, let completed):
-                thinking(request, steps, completed)
+                if !model.cardHidden { thinking(request, steps, completed) }
             case .question(let q):
-                if !model.cardHidden { question(q).background(escapeHides) }
+                if !model.cardHidden { question(q) }
             case .proposal(let p):
-                if !model.cardHidden { proposal(p).background(escapeHides) }
+                if !model.cardHidden { proposal(p) }
             }
         }
-        .frame(width: 330)
-    }
-
-    /// D2: Escape hides the card. It never discards a proposal or denies a permission;
-    /// the toolbar pill brings the card back.
-    private var escapeHides: some View {
-        Button("") { withAnimation(.snappy) { model.cardHidden = true } }
-            .keyboardShortcut(.cancelAction)
-            .opacity(0)
-            .accessibilityHidden(true)
+        .frame(maxWidth: maximumWidth)
     }
 
     private func header(_ title: String, _ trailing: String? = nil) -> some View {
@@ -312,12 +307,18 @@ struct ActivityPill: View {
         switch model.phase {
         case .thinking(_, let steps, let completed):
             HStack(spacing: 8) {
-                ProgressView(value: Double(completed), total: Double(steps.count))
-                    .progressViewStyle(.circular)
-                    .controlSize(.small)
-                Text("Preparing · \(min(completed + 1, steps.count)) of \(steps.count)")
-                    .font(.callout)
-                    .monospacedDigit()
+                Button { model.cardHidden = false } label: {
+                    HStack(spacing: 8) {
+                        ProgressView(value: Double(completed), total: Double(steps.count))
+                            .progressViewStyle(.circular)
+                            .controlSize(.small)
+                        Text("Preparing · \(min(completed + 1, steps.count)) of \(steps.count)")
+                            .font(.callout)
+                            .monospacedDigit()
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("Show the preparation card")
                 Button {
                     model.stop()
                 } label: {

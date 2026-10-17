@@ -151,6 +151,7 @@ enum Tool: String, CaseIterable, Identifiable {
 }
 
 enum Workspace: String { case map, catalog, processing }
+enum ConceptPanel { case sidebar, inspector }
 
 // MARK: - Assistant
 
@@ -180,6 +181,8 @@ struct Question {
 }
 
 enum AssistantPhase {
+    var hasCard: Bool { if case .idle = self { return false }; return true }
+
     case idle
     case thinking(request: String, steps: [String], completed: Int)
     case question(Question)
@@ -238,7 +241,68 @@ final class ConceptModel {
     /// Escape hides the question or proposal card; the request stays pending (decision D2).
     var cardHidden = false
     var toast: String?
+    var windowWidth: CGFloat = 1440
+    var windowHeight: CGFloat = 900
+    var showSidebar = true
     var showInspector = true
+    var panelOverlay: ConceptPanel?
+    /// Simulated text only. This survives panel presentation and never edits MapState.
+    var pendingInspectorEdit: String?
+
+    var layout: ConceptLayout.State {
+        ConceptLayout.resolve(windowWidth: windowWidth, inspectorRequested: showInspector,
+                              sidebarRequested: showSidebar, pendingInspectorEdit: pendingInspectorEdit != nil)
+    }
+
+    func reconcilePanels() {
+        if (panelOverlay == .inspector && layout.inspectorDocked)
+            || (panelOverlay == .sidebar && layout.sidebarDocked) { panelOverlay = nil }
+    }
+
+    func toggleInspector() {
+        defer { reconcilePanels() }
+        if pendingInspectorEdit != nil {
+            flash("Inspector kept open — finish or explicitly discard the simulated edit")
+            return
+        }
+        if windowWidth < ConceptLayout.inspectorCollapseWidth {
+            showInspector = true
+            panelOverlay = panelOverlay == .inspector ? nil : .inspector
+        } else { showInspector.toggle(); panelOverlay = nil }
+    }
+
+    func toggleSidebar() {
+        defer { reconcilePanels() }
+        if layout.sidebarDocked { showSidebar = false; panelOverlay = nil }
+        else if windowWidth >= ConceptLayout.sidebarCollapseWidth && pendingInspectorEdit == nil {
+            showSidebar = true; panelOverlay = nil
+        } else { showSidebar = true; panelOverlay = panelOverlay == .sidebar ? nil : .sidebar }
+    }
+
+    /// D2: only presentation changes. No Stop, Apply, denial or draft acceptance.
+    @discardableResult func dismissTransient() -> Bool {
+        if panelOverlay != nil { panelOverlay = nil; return true }
+        if gesture != nil { cancelGesture(); return true }
+        if !cardHidden {
+            switch phase {
+            case .idle: break
+            default: cardHidden = true; return true
+            }
+        }
+        return false
+    }
+
+    func beginInspectorEdit() {
+        showInspector = true
+        pendingInspectorEdit = "3.0 pt — unfinished"
+        panelOverlay = nil
+    }
+
+    func finishInspectorEdit(discard: Bool) {
+        pendingInspectorEdit = nil
+        reconcilePanels()
+        flash(discard ? "Simulated draft discarded explicitly" : "Simulated draft committed explicitly")
+    }
     var inspectorTab = 0
 
     // Catalog
@@ -290,14 +354,21 @@ final class ConceptModel {
 
     let terrain = Terrain.make()
 
-    init() {
-        let args = ProcessInfo.processInfo.arguments
+    init(arguments args: [String] = ProcessInfo.processInfo.arguments) {
+        if let size = try? ConceptLaunchOptions(arguments: args).windowSize {
+            windowWidth = size.width; windowHeight = size.height
+        }
         guard let i = args.firstIndex(of: "--demo"), i + 1 < args.count else { return }
         let demo = args[i + 1]
         func proposal(_ request: String) {
             phase = Planner.plan(request, selection: selection, base: state, locked: locked, allowLabels: false).outcome
         }
         switch demo {
+        case "compact-800", "compact-900", "compact-1100":
+            proposal("Make the High Route stand out for print")
+            if demo == "compact-900" { panelOverlay = .inspector }
+        case "compact-edit":
+            beginInspectorEdit()
         case "thinking":
             let plan = Planner.plan("Make the High Route a little quieter", selection: selection, base: state, locked: locked, allowLabels: false)
             phase = .thinking(request: "Make the High Route a little quieter", steps: plan.steps, completed: 2)
