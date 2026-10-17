@@ -220,6 +220,7 @@ public struct SwitchPhaseTool: Tool, Sendable {
     let ranking: PhaseRanking
     let state: ControlState
     let turn: TurnContext
+    var skillState: SkillReadState? = nil
 
     public func call(arguments: Arguments) async throws -> String {
         switchPhase(to: arguments.phase, reason: arguments.reason, includeKey: true)
@@ -235,8 +236,9 @@ public struct SwitchPhaseTool: Tool, Sendable {
         // (`ToolBridge.generationTools(for:)`, #564).
         let request = RoutingRequest(text: reason)
         turn.requireProposal(for: request, ranking: ranking)
+        if let id = SkillReadState.requestedID(reason: reason) { skillState?.request(id) }
         let domain = turn.requiresProposal ? ranking.proposalTools(for: phase, request: request, limit: PhaseRouter.maximumDomainTools) : ranking.domainTools(for: phase, request: request)
-        let names = ControlToolName.all + domain.map(\.name)
+        let names = skillState?.pendingID != nil ? SkillReadState.toolNames : ControlToolName.all + domain.map(\.name)
         state.record(PhaseSwitch(phase: phase, reason: reason, request: request, toolNames: names))
         return "phase \(phase.rawValue) is active from the next turn; tools: " + names.joined(separator: ", ")
             }()

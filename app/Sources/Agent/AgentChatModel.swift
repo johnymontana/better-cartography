@@ -8,7 +8,7 @@ import Observation
 /// Presentation only. Engine outcomes remain authoritative; model text and proposed
 /// tool calls never become verified changes. A panel owns one explicit document.
 struct AgentChatRow: Identifiable, Equatable {
-    enum Kind: String { case user = "You", generated = "Generated text", proposed = "Proposed action", verified = "Engine result", status = "Run status" }
+    enum Kind: String { case skill = "Skill", user = "You", generated = "Generated text", proposed = "Proposed action", verified = "Engine result", status = "Run status" }
     let id: UUID
     let kind: Kind
     var text: String
@@ -347,6 +347,11 @@ final class AgentChatModel {
             }
         case .proposed(_, let name, _): append(.init(kind: .proposed, text: name, runID: event.runID))
         case .correlated, .generationMeasured: break
+        case .skillRead(let receipt):
+            guard !stopping, receipt.observedByModel, receipt.delivery.status == .complete,
+                  receipt.key.runID == event.runID, AgentSkillRow.valid(receipt.identity) else { break }
+            append(.init(kind: .skill, text: "\(receipt.identity.id) v\(receipt.identity.version) · \(receipt.identity.sha256)",
+                         runID: event.runID, operationKey: receipt.key.description))
         case .verified(let completion):
             // A stage published before Stop remains a pending proposal. The
             // document adapter accepts only an actual Success/Previewing receipt
@@ -407,6 +412,7 @@ final class AgentChatModel {
             guard let text = event.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             return .init(kind: .generated, text: bounded(text), runID: event.runID)
         case .toolResult:
+            if let row = AgentSkillRow.history(event) { return row }
             guard let payload = event.payload, event.capabilityID != nil else { return nil }
             let details: String
             if payload.truncated { details = "Recorded result details were truncated; inspect History and the map. No outcome is inferred from partial JSON." }

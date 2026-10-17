@@ -44,13 +44,9 @@ struct ToolNameValidationTests {
         #expect(ToolCatalog.citedToolNames(in: text) == ["set_projection", "layer_tree_list", "discover_capabilities"])
     }
 
-    /// The repository's skills and eval tasks, read through the Swift catalog: every name
-    /// it cannot resolve is one the Rust test `skill_and_eval_tool_references_resolve`
-    /// records as stale (`STALE_SKILL_TOOLS`, owned by #46), never a new one.
-    @Test func skillReferencesResolveOrAreKnownStale() throws {
+    /// Every reference resolves against current capabilities or genuine SDK tools.
+    @Test func skillReferencesResolveWithoutExemptions() throws {
         let root = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../../").standardized
-        let stale: Set<String> = ["read_skill", "describe_layer", "get_warnings", "suggest_crs", "render_preview",
-                                  "set_projection"]
         let (catalog, _) = try BridgeFixtures.catalog(invoker: Engine())
         var files = 0
         for directory in ["skills", "evals", "evals/tasks"] {
@@ -59,7 +55,7 @@ struct ToolNameValidationTests {
             for file in entries where ["md", "yaml", "yml"].contains(file.pathExtension) {
                 files += 1
                 let unknown = Set(catalog.validateReferences(in: try String(contentsOf: file, encoding: .utf8)))
-                #expect(unknown.isSubset(of: stale), "\(file.lastPathComponent): \(unknown.subtracting(stale).sorted())")
+                #expect(unknown.isEmpty, "\(file.lastPathComponent): \(unknown.sorted())")
             }
         }
         #expect(files > 0, "no skills found under \(root.path)")

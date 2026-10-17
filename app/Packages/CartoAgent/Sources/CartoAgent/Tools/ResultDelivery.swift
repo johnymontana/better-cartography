@@ -13,7 +13,12 @@ public struct ResultDelivery: Sendable, Equatable {
     public let presentedJSON: String?
 
     public init(outcome: Outcome) {
-        guard case .success(_, let result, _) = outcome, result != .null else {
+        if case .success(_, let result, _) = outcome { self.init(result: result) }
+        else { self.init(result: .null) }
+    }
+
+    public init(result: JSONValue) {
+        guard result != .null else {
             status = .notApplicable; nativeBytes = 0; presentedJSON = nil
             return
         }

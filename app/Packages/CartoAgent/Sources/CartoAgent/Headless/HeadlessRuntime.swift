@@ -11,6 +11,7 @@ import Synchronization
 public actor HeadlessRuntime {
     private struct StopState { var stopped = false; var runner: AgentRunner? }
     private nonisolated let stopState = Mutex(StopState())
+    private let skillLibrary: BundledSkillLibrary?
     private let configuration: HeadlessConfiguration
     private let output: HeadlessOutput
     private let catalog: ModelCatalog
@@ -43,6 +44,10 @@ public actor HeadlessRuntime {
     private var toolCalls = 0
     private var actualModels: [ModelIdentity] = []
     private var scopeSelections: [JSONValue] = []
+    private var skillReads: [JSONValue] = []
+    private var skillIdentities: [SkillIdentity] = []
+    private var recordedSkillKeys: Set<OperationKey> = []
+    private let skillReadPromptOrigins = SkillReadPromptOrigins()
     private var generationMeasurements: [JSONValue] = []
     private var measuredGenerations: Set<GenerationHandle.ID> = []
     private var generationStarted = false
@@ -52,7 +57,8 @@ public actor HeadlessRuntime {
     private let failureContinuation: AsyncStream<Void>.Continuation
 
     public init(configuration: HeadlessConfiguration, output: HeadlessOutput,
-                catalog: ModelCatalog, coordinator: ResourceCoordinator) {
+                catalog: ModelCatalog, coordinator: ResourceCoordinator, skillLibrary: BundledSkillLibrary? = nil) {
+        self.skillLibrary = skillLibrary
         self.configuration = configuration
         self.output = output
         self.catalog = catalog
@@ -164,7 +170,8 @@ public actor HeadlessRuntime {
             modelAdapter = try ModelHostAdapter.live(rootDirectory: directory, coordinator: coordinator)
         } else { modelAdapter = nil }
         let runner = AgentRunner(documentID: engine.documentId(), host: HeadlessDocumentHost(engine: engine, modelAdapter: modelAdapter), coordinator: coordinator,
-            store: store, conversationID: conversation, jobBridge: bridge, capabilityScope: configuration.capabilityScope)
+            store: store, conversationID: conversation, jobBridge: bridge, capabilityScope: configuration.capabilityScope, skillLibrary: skillLibrary)
+        try await runner.bindSkillReadPromptOrigins(skillReadPromptOrigins)
         self.taskID = task; self.outDirectory = directory; self.budgets = budgets; self.limitsJSON = limits
         self.engine = engine; self.bridge = bridge
         self.runner = runner; self.profile = profile
@@ -197,6 +204,7 @@ public actor HeadlessRuntime {
             guard pendingApproval == nil else { throw HeadlessRuntimeError.unexpectedMessage }
             if prerequisiteUnavailable { try acknowledgeTurn(); return }
             activePromptIndex = index
+            skillReadPromptOrigins.beginPrompt(index)
             if waitingForQuestion {
                 waitingForQuestion = false
                 try await runner.answer(text)
@@ -286,6 +294,19 @@ public actor HeadlessRuntime {
                     try toolArchive?.append(completion, turnIndex: index, delivery: delivery,
                         observedByModel: summary.presentationObservedKeys.contains(completion.key))
                 }
+                for receipt in summary.skillReads {
+                    guard receipt.key.runID == event.runID, event.documentID == engine?.documentId(),
+                          let index = skillReadPromptOrigins.index(for: receipt.key),
+                          skillReads.count < 128, recordedSkillKeys.insert(receipt.key).inserted else {
+                        throw HeadlessRuntimeError.artifactWriteFailed
+                    }
+                    var fields = receipt.metadata.objectValue ?? [:]
+                    fields.removeValue(forKey: "tool")
+                    fields["key"] = .string(receipt.key.description)
+                    fields["turn_index"] = .integer(Int64(index))
+                    skillReads.append(.object(fields))
+                    if !skillIdentities.contains(receipt.identity) { skillIdentities.append(receipt.identity) }
+                }
                 for job in summary.jobs {
                     // An actual JobStarted ID binds the registry result. Inline
                     // jobs already returned their actual tool result; native job
@@ -342,7 +363,8 @@ public actor HeadlessRuntime {
         metadataFields["engine_version"] = .string(engine.version())
         metadataFields["tool_manifest_sha256"] = .string(SHA256.hash(data: Data(engine.capabilitiesJson().utf8))
             .map { String(format: "%02x", $0) }.joined())
-        metadataFields["skill_identities"] = .array([])
+        metadataFields["skill_identities"] = .array(skillIdentities.map(\.jsonValue))
+        metadataFields["skill_reads"] = .array(skillReads)
         metadataFields["effective_scopes"] = .array(scopeSelections)
         metadataFields["generation_measurements"] = .array(generationMeasurements)
         let metadata = JSONValue.object(metadataFields)
@@ -405,6 +427,7 @@ public actor HeadlessRuntime {
         case .generation: "generation"; case .generationStarted: "generation_started"
         case .generationMeasured: "generation_measured"
         case .modelText: "model_text_redacted"; case .proposed: "proposed"
+        case .skillRead: "skill_read"
         case .correlated: "correlated"; case .verified: "verified"; case .job: "job"
         case .compacted: "compacted"; case .question: "question"; case .approval: "approval"
         case .limits: "limits"; case .ended: "ended"

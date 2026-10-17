@@ -56,6 +56,7 @@ public struct AgentToolCompletion: Sendable, Equatable {
 }
 
 public struct AgentRunSummary: Sendable {
+    public let skillReads: [SkillReadReceipt]
     public let goal: String
     public let stage: AgentRunStage
     /// Only answers actually received from the engine. A model claim never adds one.
@@ -84,7 +85,9 @@ public struct AgentRunSummary: Sendable {
     public init(goal: String, stage: AgentRunStage, toolCompletions: [AgentToolCompletion],
                 message: String, finalRevision: UInt64, hasInFlightEffect: Bool = false, jobs: [JobRecord] = [],
                 toolCalls: Int = 0, completion: CompletionKind? = nil, finishSummary: String? = nil,
-                presentationObservedKeys: Set<OperationKey> = [], resultDeliveries: [OperationKey: ResultDelivery] = [:]) {
+                presentationObservedKeys: Set<OperationKey> = [], resultDeliveries: [OperationKey: ResultDelivery] = [:],
+                skillReads: [SkillReadReceipt] = []) {
+        self.skillReads = skillReads
         self.goal = goal
         self.stage = stage
         self.toolCompletions = toolCompletions
@@ -146,6 +149,7 @@ public struct AgentRunEvent: Sendable {
         case proposed(callID: String, toolName: String, arguments: JSONValue)
         case correlated(callID: String, key: OperationKey)
         case verified(AgentToolCompletion)
+        case skillRead(SkillReadReceipt)
         case job(JobRecord)
         case compacted(HandoffPlan)
         case question(PendingQuestion)

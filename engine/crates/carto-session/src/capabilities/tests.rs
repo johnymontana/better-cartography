@@ -735,32 +735,49 @@ fn tool_names_are_unique() {
     }
 }
 
-/// Tool names the skills and eval tasks cite that are not a manifest row's
-/// tool name yet, each with the issue that rewrites the reference. The
-/// list only shrinks: a name here that no file cites any more fails too.
-const STALE_SKILL_TOOLS: &[(&str, &str)] = &[
-    ("read_skill", "#46: the skill loader's tool"),
-    (
-        "describe_layer",
-        "#46: projection-selection predates the manifest",
-    ),
-    (
-        "get_warnings",
-        "#46: projection-selection predates the manifest",
-    ),
-    (
-        "suggest_crs",
-        "#46: projection-selection predates the manifest",
-    ),
-    (
-        "set_projection",
-        "#46: projection-selection predates the manifest",
-    ),
-    (
-        "render_preview",
-        "#46: projection-selection predates the manifest",
-    ),
-];
+/// Host SDK tool names come from the actual Swift declarations, not stale-name
+/// exemptions. read_skill is implemented locally and is not a registry action.
+fn sdk_host_tool_names() -> BTreeSet<String> {
+    let sources = [
+        "app/Packages/CartoAgent/Sources/CartoAgent/Tools/ControlTools.swift",
+        "app/Packages/CartoAgent/Sources/CartoAgent/Skills/ReadSkillTool.swift",
+    ];
+    let mut names = BTreeSet::new();
+    for path in sources {
+        let text = std::fs::read_to_string(repo_dir().join(path)).expect("actual SDK source");
+        if path.ends_with("ReadSkillTool.swift") {
+            assert!(text.contains("public struct ReadSkillTool: Tool"));
+            assert!(text.contains("public let name = SkillToolName.read"));
+        }
+        for line in text
+            .lines()
+            .filter(|line| line.trim_start().starts_with("public static let "))
+        {
+            if let Some((_, value)) = line.split_once(" = ")
+                && let Some(value) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"'))
+            {
+                names.insert(value.to_owned());
+            }
+        }
+    }
+    assert!(
+        names.contains("read_skill"),
+        "the actual runtime declaration must exist"
+    );
+    names
+}
+
+fn declared_skill_ids(text: &str) -> Result<Vec<String>, serde_json::Error> {
+    let mut ids = Vec::new();
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter_map(|line| line.strip_prefix("tools:"))
+    {
+        ids.extend(serde_json::from_str::<Vec<String>>(line.trim())?);
+    }
+    Ok(ids)
+}
 
 /// Backticked snake_case words with at least one underscore in `text`:
 /// what a skill writes when it names a tool (`set_projection`).
@@ -779,6 +796,15 @@ fn cited_tool_names(text: &str) -> BTreeSet<String> {
 }
 
 #[test]
+fn skill_metadata_parser_retains_unknown_ids_for_validation() {
+    assert_eq!(
+        declared_skill_ids("tools: [\"not.a.real.operation\"]").unwrap(),
+        ["not.a.real.operation"]
+    );
+    assert!(declared_skill_ids("tools: [not-json]").is_err());
+}
+
+#[test]
 fn cited_tool_names_finds_backticked_snake_case_only() {
     let found =
         cited_tool_names("Call `set_projection`, then `EPSG:8857` or `x` or `layer_tree_list`.");
@@ -789,11 +815,11 @@ fn cited_tool_names_finds_backticked_snake_case_only() {
 }
 
 /// Every tool a skill or eval task names is a manifest row's tool name (its
-/// id with `.` → `_`, as #502 builds tools) or a recorded stale reference.
+/// id with `.` → `_`, as #502 builds tools) or a genuine implemented host SDK tool.
 #[test]
 fn skill_and_eval_tool_references_resolve() {
     let tools: BTreeSet<String> = manifest().iter().map(|r| r.id.replace('.', "_")).collect();
-    let stale: BTreeMap<&str, &str> = STALE_SKILL_TOOLS.iter().copied().collect();
+    let host_tools = sdk_host_tool_names();
     let mut files = Vec::new();
     for dir in ["skills", "evals", "evals/tasks"] {
         let Ok(entries) = std::fs::read_dir(repo_dir().join(dir)) else {
@@ -812,16 +838,22 @@ fn skill_and_eval_tool_references_resolve() {
     files.sort();
     assert!(!files.is_empty(), "no skills or eval tasks found");
     let mut unresolved = Vec::new();
-    let mut seen_stale = BTreeSet::new();
     for path in &files {
         let text = std::fs::read_to_string(path).unwrap();
+        for id in declared_skill_ids(&text).expect("JSON tools front matter") {
+            assert!(
+                manifest()
+                    .iter()
+                    .any(|row| row.id == id && row.availability == Availability::Implemented),
+                "{} declares unknown or unavailable skill operation {id}",
+                path.display()
+            );
+        }
         for name in cited_tool_names(&text) {
             if tools.contains(&name) {
                 continue;
             }
-            if stale.contains_key(name.as_str()) {
-                seen_stale.insert(name);
-            } else {
+            if !host_tools.contains(&name) {
                 unresolved.push(format!("{}: `{name}`", path.display()));
             }
         }
@@ -829,15 +861,6 @@ fn skill_and_eval_tool_references_resolve() {
     assert!(
         unresolved.is_empty(),
         "tool names that are no manifest row: {unresolved:?}"
-    );
-    let gone: Vec<&str> = stale
-        .keys()
-        .copied()
-        .filter(|n| !seen_stale.contains(*n))
-        .collect();
-    assert!(
-        gone.is_empty(),
-        "no longer cited (or now a manifest tool), remove from STALE_SKILL_TOOLS: {gone:?}"
     );
 }
 

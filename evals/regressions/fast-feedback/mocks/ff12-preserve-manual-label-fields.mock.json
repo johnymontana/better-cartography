@@ -5,6 +5,14 @@
   "script": [
     [
       {
+        "tool": "read_skill",
+        "arguments": {
+          "id": "style-labels"
+        }
+      }
+    ],
+    [
+      {
         "tool": "switch_phase",
         "arguments": {
           "phase": "style_labels",
