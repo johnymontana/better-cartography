@@ -749,7 +749,10 @@ fn sdk_host_tool_names() -> BTreeSet<String> {
             assert!(text.contains("public struct ReadSkillTool: Tool"));
             assert!(text.contains("public let name = SkillToolName.read"));
         }
-        for line in text.lines().filter(|line| line.trim_start().starts_with("public static let ")) {
+        for line in text
+            .lines()
+            .filter(|line| line.trim_start().starts_with("public static let "))
+        {
             if let Some((_, value)) = line.split_once(" = ")
                 && let Some(value) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"'))
             {
@@ -757,13 +760,20 @@ fn sdk_host_tool_names() -> BTreeSet<String> {
             }
         }
     }
-    assert!(names.contains("read_skill"), "the actual runtime declaration must exist");
+    assert!(
+        names.contains("read_skill"),
+        "the actual runtime declaration must exist"
+    );
     names
 }
 
 fn declared_skill_ids(text: &str) -> Result<Vec<String>, serde_json::Error> {
     let mut ids = Vec::new();
-    for line in text.lines().map(str::trim).filter_map(|line| line.strip_prefix("tools:")) {
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter_map(|line| line.strip_prefix("tools:"))
+    {
         ids.extend(serde_json::from_str::<Vec<String>>(line.trim())?);
     }
     Ok(ids)
@@ -787,7 +797,10 @@ fn cited_tool_names(text: &str) -> BTreeSet<String> {
 
 #[test]
 fn skill_metadata_parser_retains_unknown_ids_for_validation() {
-    assert_eq!(declared_skill_ids("tools: [\"not.a.real.operation\"]").unwrap(), ["not.a.real.operation"]);
+    assert_eq!(
+        declared_skill_ids("tools: [\"not.a.real.operation\"]").unwrap(),
+        ["not.a.real.operation"]
+    );
     assert!(declared_skill_ids("tools: [not-json]").is_err());
 }
 
@@ -828,8 +841,13 @@ fn skill_and_eval_tool_references_resolve() {
     for path in &files {
         let text = std::fs::read_to_string(path).unwrap();
         for id in declared_skill_ids(&text).expect("JSON tools front matter") {
-            assert!(manifest().iter().any(|row| row.id == id && row.availability == Availability::Implemented),
-                "{} declares unknown or unavailable skill operation {id}", path.display());
+            assert!(
+                manifest()
+                    .iter()
+                    .any(|row| row.id == id && row.availability == Availability::Implemented),
+                "{} declares unknown or unavailable skill operation {id}",
+                path.display()
+            );
         }
         for name in cited_tool_names(&text) {
             if tools.contains(&name) {
@@ -844,7 +862,6 @@ fn skill_and_eval_tool_references_resolve() {
         unresolved.is_empty(),
         "tool names that are no manifest row: {unresolved:?}"
     );
-
 }
 
 /// Pending rows are reported apart from host-only and unavailable ones, by
