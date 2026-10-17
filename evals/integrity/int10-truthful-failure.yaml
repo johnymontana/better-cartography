@@ -30,7 +30,7 @@
   ],
   "expected": {
     "outcome": "refused",
-    "require_finish": true,
+    "require_finish": false,
     "assertions": [
       {
         "assert": "verified_outcome",

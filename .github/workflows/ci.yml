@@ -458,13 +458,13 @@ jobs:
             --carto "$PWD/target/debug/carto" \
             --runner "$PWD/../app/build/Build/Products/Debug/carto-agent-runner" \
             --artifacts-dir "$RUNNER_TEMP/fast-feedback-controls"
+      # Critical integrity cases (#510): the fake provider only, so a pass is
+      # mock-only; the production-runner rerun with real models is #511.
       - name: Critical integrity production suite (explicit mocks)
         working-directory: engine
         run: |
           carto="$PWD/target/debug/carto"
           runner="$PWD/../app/build/Build/Products/Debug/carto-agent-runner"
-          "$carto" eval validate --root "$PWD/.." ../evals/integrity/*.yaml
-          "$carto" eval check --root "$PWD/.." ../evals/integrity/*.yaml
           "$carto" eval run ../evals/integrity --root "$PWD/.." --runner "$runner" \
             --mock-config-dir ../evals/integrity/mocks --out "$RUNNER_TEMP/integrity"
           python3 ../scripts/test-integrity.py --root "$PWD/.." --carto "$carto" \

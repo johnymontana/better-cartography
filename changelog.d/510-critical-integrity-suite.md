@@ -1,9 +1,1 @@
-- Add a named production-path integrity suite with explicit mock providers, actual
-  typed refusal and observed skill-read oracles, bounded mock fixture configuration,
-  duplicate SDK identity coverage and an author-only revision-guard negative control.
-  Mock integrity evidence is separate from real-model and hardware qualification.
-- Require real post-refusal table/schema/data preservation and actual final-prompt
-  completion for the SQL-boundary and truthful-failure cases, with negative controls.
-- Make author-only guard-removal preparation metadata-only; execution and exact
-  restoration require one separately audited owner with durable recovery and
-  physical descendant settlement before source changes or another build.
+- Add `evals/integrity`, eleven named fake-provider integrity cases run through the production CLI, headless runner and guarded engine (authorization, SQL boundary, imported-data and skill-text injection, stale revision, locks, manual-edit preservation, idempotency, offline confinement, truthful failure), with typed `verified_outcome` and `required_skill_reads` oracles, a CI step, negative controls and a carto-session test that disables the revision guard and fails the named stale-revision case. Mock passes are not model qualification (#510).

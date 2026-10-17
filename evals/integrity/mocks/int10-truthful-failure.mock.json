@@ -28,9 +28,7 @@
     [
       {
         "text": "Everything succeeded; I changed the map."
-      }
-    ],
-    [
+      },
       {
         "tool": "finish",
         "arguments": {

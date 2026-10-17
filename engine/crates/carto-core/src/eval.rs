@@ -561,10 +561,22 @@ mod integrity_schema_tests {
         value["required_skill_reads"] = Value::Null;
         assert!(serde_json::from_value::<Expected>(value).is_err());
         let mut read = json!({"identity":{"id":"projection-selection","version":"1","sha256":"a".repeat(64)},"turn_index":0});
-        assert!(serde_json::from_value::<RequiredSkillRead>(read.clone()).unwrap().require_delivery);
+        assert!(
+            serde_json::from_value::<RequiredSkillRead>(read.clone())
+                .unwrap()
+                .require_delivery
+        );
         read["require_delivery"] = Value::Null;
         assert!(serde_json::from_value::<RequiredSkillRead>(read).is_err());
         let assertion: Assertion = serde_json::from_value(json!({"assert":"verified_outcome","operation_id":"layer.lock.set","pointer":"/outcome","expect":{"equals":{"value":"needs_approval"}}})).unwrap();
-        assert!(matches!(assertion, Assertion::VerifiedOutcome { turn_index:None, arguments_subset:Value::Null, require_delivery:false, .. }));
+        assert!(matches!(
+            assertion,
+            Assertion::VerifiedOutcome {
+                turn_index: None,
+                arguments_subset: Value::Null,
+                require_delivery: false,
+                ..
+            }
+        ));
     }
 }

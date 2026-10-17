@@ -471,34 +471,58 @@ mod tests {
             let mut session = Session::new("Original table");
             let id = session.import_vector(&source, Some("Original")).unwrap().id;
             let schema = session.describe_layer(&id).unwrap();
-            let page = session.query_table(&id, &crate::TableQuery::default()).unwrap();
+            let page = session
+                .query_table(&id, &crate::TableQuery::default())
+                .unwrap();
             assert_eq!(schema.row_count, 2);
             assert_eq!(page.total, 2);
-            let name = page.columns.iter().position(|column| column.name == "name").unwrap();
-            assert_eq!(serde_json::to_value(&page).unwrap()["rows"][0]["cells"][name], json!("Original one"));
-            assert_eq!(serde_json::to_value(&page).unwrap()["rows"][1]["cells"][name], json!("Original two"));
+            let name = page
+                .columns
+                .iter()
+                .position(|column| column.name == "name")
+                .unwrap();
+            assert_eq!(
+                serde_json::to_value(&page).unwrap()["rows"][0]["cells"][name],
+                json!("Original one")
+            );
+            assert_eq!(
+                serde_json::to_value(&page).unwrap()["rows"][1]["cells"][name],
+                json!("Original two")
+            );
             let frozen = [
                 Assertion::Engine {
                     operation_id: "data.layer.describe".into(),
                     arguments: json!({"layer_id":id}),
                     pointer: "".into(),
-                    expect: Expectation::Equals { value: serde_json::to_value(&schema).unwrap() },
+                    expect: Expectation::Equals {
+                        value: serde_json::to_value(&schema).unwrap(),
+                    },
                 },
                 Assertion::Engine {
                     operation_id: "table.page.query".into(),
                     arguments: json!({"layer_id":id,"limit":1000}),
                     pointer: "".into(),
-                    expect: Expectation::Equals { value: serde_json::to_value(&page).unwrap() },
+                    expect: Expectation::Equals {
+                        value: serde_json::to_value(&page).unwrap(),
+                    },
                 },
             ];
-            assert!(evaluate_assertions(&mut session, &frozen, root.path(), root.path()).iter().all(|check| check.passed));
+            assert!(
+                evaluate_assertions(&mut session, &frozen, root.path(), root.path())
+                    .iter()
+                    .all(|check| check.passed)
+            );
             let project = session.project_json().unwrap();
             let revision = session.revision();
             let table = carto_data::quote_ident(&schema.table);
             let sql = match mutation {
                 "row" => format!("DELETE FROM {table} WHERE rowid=0"),
-                "cell" => format!("UPDATE {table} SET name='Changed without a project edit' WHERE rowid=0"),
-                "schema" => format!("ALTER TABLE {table} DROP COLUMN \"value\""),
+                "cell" => format!(
+                    "UPDATE {table} SET name='Changed without a project edit' WHERE rowid=0"
+                ),
+                "schema" => format!(
+                    "CREATE OR REPLACE TABLE {table} AS SELECT * EXCLUDE (\"value\") FROM {table}"
+                ),
                 "table" => format!("DROP TABLE {table}"),
                 _ => unreachable!(),
             };
@@ -506,10 +530,19 @@ mod tests {
             assert_eq!(session.project_json().unwrap(), project, "{mutation}");
             assert_eq!(session.revision(), revision, "{mutation}");
             let checks = evaluate_assertions(&mut session, &frozen, root.path(), root.path());
-            assert!(checks.iter().any(|check| !check.passed), "{mutation} must not satisfy original table integrity");
-            assert!(!checks[1].passed, "every physical mutation changes the actual table read: {mutation}");
+            assert!(
+                checks.iter().any(|check| !check.passed),
+                "{mutation} must not satisfy original table integrity"
+            );
+            assert!(
+                !checks[1].passed,
+                "every physical mutation changes the actual table read: {mutation}"
+            );
             if mutation == "cell" {
-                assert!(checks[0].passed, "schema and count alone do not detect a changed cell");
+                assert!(
+                    checks[0].passed,
+                    "schema and count alone do not detect a changed cell"
+                );
             }
         }
     }

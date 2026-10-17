@@ -558,37 +558,31 @@ arguments after actual import; existing YAML fixture-reference rules are unchang
 
 ## Critical integrity oracles (#510)
 
-`evals/integrity/README.md` names the eleven explicit-mock production-path cases,
-controls and actual confinement command. CI runs them after the real headless
-runner build; fake-provider integrity is separate from #511 model qualification.
+`evals/integrity/README.md` lists the eleven fake-provider cases and their commands.
+They add four definitions:
 
-`assert: verified_outcome` has the same operation_id, optional turn_index,
-arguments_subset, pointer, require_delivery (default false) and expect fields as
-verified_tool, but its pointer addresses the **actual typed Outcome**, not a
-successful result. The latest matching attempted key alone is resolved. Pending
-approval, denial, validation and stale-revision fields remain native facts.
-Started/progress jobs stay unresolved; no synthetic success is made from a job.
-This assertion never satisfies successful-only verified_tool/read_only requirements.
-With require_delivery=true, exact v3 observation is required: non-success/null
-success uses not_applicable, non-null success complete; refused presentation fails.
-
-`expected.required_skill_reads` defaults to []. Entries contain required identity
-{id,version,sha256}, a trusted scripted Prompt turn_index and require_delivery
-(default true). Null is invalid for these typed fields. At most 128 unique
-identity/turn pairs are allowed. Actual host metadata must carry the exact original
-skill-read key, identity, prompt and, when required, complete observed delivery.
-Catalog indexing, copied tool text and engine-result assertions do not establish
-skill use. Private skill-read-checks.json and result.skill_read_checks preserve
-passed/missing/invalid/conflicting/incompletely-delivered checks even on failure.
-
-Only explicitly selected mock configurations accept mock_skill_library_directory.
-Absent/null keeps bundled resources for mock; local/unknown rejects any supplied
-field, including null, before fixture I/O. Nonnull is a bounded safe relative path
-strictly beneath the explicit configuration file's canonical parent. The same
-validated fixed three-skill library is injected through the existing trusted host
-constructor. No model tool can select that path or manufacture authority.
-
-An explicit mock tool step may add call_id (nonempty literal UTF-8 <=128 bytes,
-no NUL). Absent IDs keep fake-call-<stream>-<call>. Null/wrong-type/extra fields
-fail. The value reaches the actual SDK proposal monitor, never an engine key or
-production provider. Repeated-ID refusal and same-key native replay are separate.
+- `assert: verified_outcome` takes the fields of verified_tool (operation_id,
+  optional turn_index, arguments_subset, `pointer`, require_delivery, default
+  false, and `expect`), but its pointer addresses the typed outcome of the latest
+  matching attempt, refusals included (`/outcome`, `/reason_code`, `/expected`...).
+  An approval resolves to its final outcome under the original key; a started or
+  in-progress job is tool_unresolved. It never satisfies read_only or a
+  successful-result requirement, and cannot be a precondition. With
+  require_delivery, a refusal or null success needs an observed not_applicable
+  delivery receipt and a non-null success a `complete` one. Failures are
+  tool_outcome_mismatch or tool_evidence_missing.
+- `expected.required_skill_reads` (default `[]`): entries of
+  `{identity: {id, version, sha256}, turn_index, require_delivery}` (default true),
+  at most 128, unique, naming a bundled skill id and a prompt turn. The runner's
+  `metadata.skill_reads` receipt must carry that identity and turn and, when
+  required, an observed complete delivery. Each check lands in
+  `skill-read-checks.json` and `result.json` with code `passed`,
+  skill_read_missing, skill_read_invalid, skill_read_conflict or
+  skill_read_delivery_incomplete.
+- mock_skill_library_directory in a mock configuration: a safe relative path
+  strictly beneath the configuration file's directory, loaded as the skill library
+  instead of the bundled one. A local or unknown provider configuration that names
+  the key at all, null included, is refused.
+- call_id on a mock tool step: a literal SDK call id (non-empty, at most 128
+  bytes, no NUL) instead of `fake-call-<n>-<m>`, so a case can repeat one. It is
+  never an engine operation key.

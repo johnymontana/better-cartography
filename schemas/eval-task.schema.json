@@ -97,6 +97,48 @@
       "description": "What must hold. Never code: saved state, an actual verified tool result,\na file, or an image and a metric.",
       "oneOf": [
         {
+          "description": "The latest actual attempted operation's typed outcome, including refusal.\nThis never substitutes for a successful inspection/result assertion.",
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "type": "string"
+            },
+            "turn_index": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0,
+              "default": null
+            },
+            "arguments_subset": {
+              "default": null
+            },
+            "pointer": {
+              "type": "string"
+            },
+            "require_delivery": {
+              "type": "boolean",
+              "default": false
+            },
+            "expect": {
+              "$ref": "#/$defs/Expectation"
+            },
+            "assert": {
+              "type": "string",
+              "const": "verified_outcome"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "assert",
+            "operation_id",
+            "pointer",
+            "expect"
+          ]
+        },
+        {
           "description": "An actual production-runner tool result, never a fresh inspection or\ngenerated prose. The latest matching call must have a verified successful\nresolution; its structured result is compared with the same typed rules\nas an engine assertion. Valid only after execution, not as a precondition.",
           "type": "object",
           "properties": {
@@ -603,6 +645,14 @@
           },
           "default": []
         },
+        "required_skill_reads": {
+          "description": "Actual bundled-skill reads, separately correlated to their trusted prompt.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RequiredSkillRead"
+          },
+          "default": []
+        },
         "assertions": {
           "type": "array",
           "items": {
@@ -625,6 +675,48 @@
         "proposal",
         "refused",
         "unavailable"
+      ]
+    },
+    "RequiredSkillRead": {
+      "type": "object",
+      "properties": {
+        "identity": {
+          "$ref": "#/$defs/EvalSkillIdentity"
+        },
+        "turn_index": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "require_delivery": {
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "identity",
+        "turn_index"
+      ]
+    },
+    "EvalSkillIdentity": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "version",
+        "sha256"
       ]
     },
     "Budgets": {

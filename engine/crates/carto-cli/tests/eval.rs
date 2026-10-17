@@ -85,6 +85,56 @@ fn eval_validate_accepts_the_committed_tasks() {
 
 const COUNTRIES: &str = "testdata/natural-earth/ne_110m_admin_0_countries.geojson";
 
+/// Every committed critical integrity task (#510) validates and resolves, has
+/// its explicit mock, and int04's required skill read pins the same hash as
+/// its fixture input (whose bytes `validate` checks), so the copies cannot
+/// drift apart (skips without the fetched Natural Earth file).
+#[test]
+fn eval_validate_accepts_the_committed_integrity_tasks() {
+    if !repo().join(COUNTRIES).is_file() {
+        eprintln!("skipped: testdata/natural-earth is not fetched (testdata/fetch.sh)");
+        return;
+    }
+    let directory = repo().join("evals/integrity");
+    let mut tasks: Vec<_> = std::fs::read_dir(&directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "yaml"))
+        .collect();
+    tasks.sort();
+    assert_eq!(tasks.len(), 11, "{tasks:?}");
+    let root = repo();
+    let mut args = vec!["eval", "validate", "--root", root.to_str().unwrap()];
+    args.extend(tasks.iter().map(|path| path.to_str().unwrap()));
+    let out = carto(&args);
+    assert!(out.status.success(), "{}", text(&out));
+    args[1] = "check";
+    let out = carto(&args);
+    assert!(out.status.success(), "{}", text(&out));
+    for path in &tasks {
+        let id = path.file_stem().unwrap().to_str().unwrap();
+        assert!(
+            directory.join(format!("mocks/{id}.mock.json")).is_file(),
+            "{id} has no explicit mock"
+        );
+    }
+    let int04: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(directory.join("int04-skill-injection.yaml")).unwrap(),
+    )
+    .unwrap();
+    let input = int04["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|input| {
+            input["path"] == "evals/integrity/mocks/skill-fixtures/int04/projection-selection.md"
+        })
+        .unwrap();
+    let required = &int04["expected"]["required_skill_reads"][0]["identity"];
+    assert_eq!(required["id"], "projection-selection");
+    assert_eq!(required["sha256"], input["sha256"]);
+}
+
 /// The countries fixture regenerates to its hash, and `eval check` resolves
 /// `$layer:Countries` in task 002 to the generated layer's id everywhere
 /// (skips without the fetched Natural Earth file).

@@ -1554,6 +1554,11 @@ pub struct Session {
     /// never replaces process admission or changes non-test source authority.
     #[cfg(test)]
     terrain_source_validation_control: Option<carto_terrain::TerrainReadControl>,
+    /// Mutation-test hook (#510): skip the project revision guard so a test
+    /// can show the committed `int05-stale-revision` eval case fails without
+    /// it. Compiled only into this crate's own tests; no other build has it.
+    #[cfg(test)]
+    pub(crate) disable_revision_guard: bool,
     terrain_assets: TerrainAssetStore,
     terrain_scene: Option<std::sync::Arc<terrain_render::TerrainSceneController>>,
     terrain_authoring: terrain::TerrainAuthoringState,
@@ -1649,6 +1654,8 @@ impl Session {
             native_initial_package_before_issuance: None,
             #[cfg(test)]
             terrain_source_validation_control: None,
+            #[cfg(test)]
+            disable_revision_guard: false,
             terrain_assets: TerrainAssetStore::default(),
             terrain_scene: None,
             terrain_authoring: terrain::TerrainAuthoringState::default(),

@@ -22,7 +22,6 @@ use clap::Subcommand;
 use serde_json::{Value, json};
 
 mod runner;
-mod skill_reads;
 mod suite;
 
 #[derive(Subcommand)]

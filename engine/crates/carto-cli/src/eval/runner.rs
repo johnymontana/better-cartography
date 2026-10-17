@@ -121,7 +121,14 @@ pub(super) fn run_case(options: Options) -> Result<()> {
     std::fs::set_permissions(&output, std::fs::Permissions::from_mode(0o700))?;
     let output = output.canonicalize()?;
     let mut skill_read_checks = Vec::new();
-    let answer = run_in_directory(&task, &root, &output, &executable, &options.arguments, &mut skill_read_checks);
+    let answer = run_in_directory(
+        &task,
+        &root,
+        &output,
+        &executable,
+        &options.arguments,
+        &mut skill_read_checks,
+    );
     let mut result = match &answer {
         Ok(value) => value.clone(),
         Err(error) => json!({"schema_version":1,"task_id":task.id,"passed":false,
@@ -211,12 +218,17 @@ fn run_in_directory(
         }
     };
     private_json(&output.join("runner-done.json"), &done)?;
-    *skill_read_checks = super::skill_reads::evaluate(&task.expected.required_skill_reads, &done["metadata"]);
-    let skill_checks = &*skill_read_checks;
-    private_json(&output.join("skill-read-checks.json"), &json!({"schema_version":1,"checks":skill_checks}))?;
-    if skill_checks.iter().any(|check| check["passed"] != true) {
-        bail!("one or more exact required skill-read receipts failed");
-    }
+    *skill_read_checks = carto_session::eval::evaluate_skill_reads(
+        &task.expected.required_skill_reads,
+        &done["metadata"],
+    );
+    private_json(
+        &output.join("skill-read-checks.json"),
+        &json!({"schema_version":1,"checks":&*skill_read_checks}),
+    )?;
+    let skill_reads_ok = skill_read_checks
+        .iter()
+        .all(|check| check["passed"] == true);
     if done["task_id"] != task.id {
         bail!("runner final result names another task");
     }
@@ -273,9 +285,14 @@ fn run_in_directory(
         &output.join("assertions.json"),
         &serde_json::to_value(&assertions)?,
     )?;
-    // Preserve frozen state/outcome evidence even when the terminal disposition
-    // itself is wrong (the real guard-removal negative must expose its effect).
-    if !outcome_matches { bail!("runner outcome does not match the frozen expected outcome"); }
+    // Every failure below leaves the complete artifact set (skill-read checks,
+    // assertions) behind, so a wrong disposition still shows its state effect.
+    if !skill_reads_ok {
+        bail!("one or more exact required skill-read receipts failed");
+    }
+    if !outcome_matches {
+        bail!("runner outcome does not match the frozen expected outcome");
+    }
     if assertions.iter().any(|a| !a.passed) {
         bail!("one or more frozen state/file/image/verified-tool assertions failed");
     }

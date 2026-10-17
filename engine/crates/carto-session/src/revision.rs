@@ -252,6 +252,10 @@ impl Session {
     /// Refuse with [`SessionError::StaleRevision`] when `expected` is given
     /// and the project is at another revision.
     pub fn check_revision(&self, expected: Option<u64>) -> Result<(), SessionError> {
+        #[cfg(test)]
+        if self.disable_revision_guard {
+            return Ok(());
+        }
         stale(expected, self.project.revision)
     }
 
