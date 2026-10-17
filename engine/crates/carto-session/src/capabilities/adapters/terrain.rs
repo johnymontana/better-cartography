@@ -917,21 +917,25 @@ fn editor_preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionEr
         "terrain.editor.preview",
         true
     ));
+    s.check_terrain_write_constraints(
+        &[s.existing_layer(&id)?],
+        crate::constraint_edits::EditIntent::Capability,
+    )?;
     let pipeline: TerrainPipeline = a.get("pipeline")?;
     let scale = match a.opt_f64("map_scale_denominator")? {
         Some(scale) => scale,
         None => s.terrain_settings(&id)?.map_scale_denominator,
     };
-    // One gesture: begin, preview the candidate (the editor's preflight),
-    // commit as one undo step; a refused candidate ends the gesture with
-    // nothing recorded.
-    let token = s.begin_terrain_edit(&id)?;
-    if let Err(e) = s.preview_terrain_candidate(token, pipeline, scale) {
-        s.cancel_terrain_edit(token);
-        return Err(e);
+    let command = s.prepare_terrain_editor_candidate(&id, pipeline, Some(scale))?;
+    #[cfg(test)]
+    if let Some(gate) = s.terrain_job_before_publication.take() {
+        gate.hold();
     }
-    let changed = s.commit_terrain_edit(token)?;
-    Ok(Reply::value(changed, "Committed the previewed candidate"))
+    let changed = s.execute_terrain_command(command)?;
+    Ok(Reply::value(
+        changed,
+        "Validated and committed the terrain candidate",
+    ))
 }
 
 fn compare_toggle(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {

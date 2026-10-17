@@ -75,6 +75,23 @@ impl Session {
         })
     }
 
+    /// A complete editor candidate, including both Preview and Final support
+    /// preflight. Preparation never creates or replaces a native gesture.
+    pub(crate) fn prepare_terrain_editor_candidate(
+        &self,
+        id: &str,
+        pipeline: TerrainPipeline,
+        map_scale_denominator: Option<f64>,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        self.prepare_terrain_edit(id, |document| {
+            document.pipeline = pipeline;
+            if let Some(scale) = map_scale_denominator {
+                document.map_scale_denominator = Some(scale);
+            }
+            validate_editor(document)
+        })
+    }
+
     /// Record a prepared terrain command as one undo step; `false` when
     /// there was nothing to record. Transient previews and comparisons end,
     /// as after every committed terrain edit.

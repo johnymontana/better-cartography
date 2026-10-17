@@ -967,6 +967,7 @@ const SAFE_ACTIONS: &[&str] = &[
     "terrain.render.cancel",
     "terrain.render.retry",
     "terrain.operation.cancel",
+    "terrain.editor.preview",
     "terrain.baseline.revert",
     "terrain.builtin_preset.apply",
     "terrain.lake_flattening.add",
