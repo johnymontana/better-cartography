@@ -141,7 +141,7 @@ final class AgentChatModel {
                 guard session == sessionID, historyGeneration == request, !closed, !busy else { return }
                 conversations = history.conversations; conversationID = history.selected
                 recoveryRuns = history.runs.filter { $0.state == .interrupted }
-                rows = history.events.compactMap(Self.historyRow).suffix(Self.rowLimit).map { $0 }
+                rows = Self.historyRows(history.events)
                 unavailable = nil
             } catch { if session == sessionID, historyGeneration == request { unavailable = Self.errorText(error) } }
         }
@@ -404,10 +404,36 @@ final class AgentChatModel {
         if rows.count > Self.rowLimit { rows.removeFirst(rows.count - Self.rowLimit) }
     }
     static func bounded(_ text: String) -> String { text.count <= textLimit ? text : String(text.prefix(textLimit)) + "\n… See Conversation History for the recorded text." }
+    /// Reopened history. A run's `goal.set` stands in for its prompt only when no
+    /// `user.prompt` was recorded (runs stopped during preparation before #540);
+    /// conversation-level goals (steer, setGoal) are never shown as prompts.
+    static func historyRows(_ events: [ConversationEvent]) -> [AgentChatRow] {
+        let prompted = Set(events.filter { $0.kind == .userPrompt }.compactMap(\.runID))
+        return Array(events.lazy.filter { event in
+            guard event.kind == .goalSet else { return true }
+            guard let run = event.runID else { return false }
+            return !prompted.contains(run)
+        }.compactMap(historyRow).suffix(rowLimit))
+    }
+    /// The recorded terminal state of a `run.ended` event, as Chat labels it.
+    static func terminalLabel(_ event: ConversationEvent) -> String? {
+        guard let payload = event.payload, !payload.truncated,
+              let detail = try? JSONDecoder().decode([String: String].self, from: Data(payload.json.utf8)),
+              let state = detail["state"].flatMap(RunState.init(rawValue:)) else { return nil }
+        switch state {
+        case .cancelled: return "Stopped"
+        case .failed: return "Failed"
+        case .interrupted: return "Interrupted"
+        case .completed, .running: return nil
+        }
+    }
     static func historyRow(_ event: ConversationEvent) -> AgentChatRow? {
         switch event.kind {
         case .userPrompt, .questionAnswered:
             return .init(kind: .user, text: bounded(event.text ?? ""), runID: event.runID)
+        case .goalSet:
+            guard let text = event.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return .init(kind: .user, text: bounded(text), runID: event.runID)
         case .agentResponse, .agentRationale:
             guard let text = event.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             return .init(kind: .generated, text: bounded(text), runID: event.runID)
@@ -422,8 +448,13 @@ final class AgentChatModel {
         case .runInterrupted, .effectUnknown:
             return .init(kind: .status, text: "Interrupted work requires inspection before an explicit resume.", runID: event.runID)
         case .runEnded:
-            guard let text = event.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            return .init(kind: .status, text: bounded(text), runID: event.runID)
+            let text = (event.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let label = terminalLabel(event) else {
+                guard !text.isEmpty else { return nil }
+                return .init(kind: .status, text: bounded(text), runID: event.runID)
+            }
+            let shown = text.isEmpty ? label : text.lowercased().hasPrefix(label.lowercased()) ? text : label + ": " + text
+            return .init(kind: .status, text: bounded(shown), runID: event.runID)
         default: return nil
         }
     }

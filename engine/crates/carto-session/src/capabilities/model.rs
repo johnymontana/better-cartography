@@ -3,8 +3,8 @@
 
 use super::prelude::*;
 
-/// Map › Conversation History… (#324): the app's management sheet. The agent
-/// path stays pending until #43's `invoke` and #502's tools exist.
+/// Map › Conversation History… (#324): the app's management sheet, the user's
+/// path. The agent path stays pending; #404 (M6 capability parity) owes it.
 const HISTORY_SHEET: Bindings = Bindings {
     session: &[],
     ffi: &[],
@@ -315,12 +315,12 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "Conversation summaries.",
         },
-        availability: pending("#324"),
+        availability: pending("#404"),
         effect: Effect::Inspect,
         prerequisites: &[],
         cancellable: false,
         undoable: false,
-        owner: "#324",
+        owner: "#404",
         tests: &[],
         bindings: HISTORY_SHEET,
     },
@@ -342,12 +342,12 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "Nothing; success or an error.",
         },
-        availability: pending("#324"),
+        availability: pending("#404"),
         effect: Effect::FileOverwrite,
         prerequisites: &[Prerequisite::FileWrite],
         cancellable: false,
         undoable: false,
-        owner: "#324",
+        owner: "#404",
         tests: &[],
         bindings: HISTORY_SHEET,
     },
@@ -366,12 +366,12 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "Nothing; success or an error.",
         },
-        availability: pending("#324"),
+        availability: pending("#404"),
         effect: Effect::FileOverwrite,
         prerequisites: &[Prerequisite::UserConsent],
         cancellable: false,
         undoable: false,
-        owner: "#324",
+        owner: "#404",
         tests: &[],
         bindings: HISTORY_SHEET,
     },
@@ -390,12 +390,12 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "Nothing; success or an error.",
         },
-        availability: pending("#324"),
+        availability: pending("#404"),
         effect: Effect::FileOverwrite,
         prerequisites: &[Prerequisite::FileWrite, Prerequisite::UserConsent],
         cancellable: false,
         undoable: false,
-        owner: "#324",
+        owner: "#404",
         tests: &[],
         bindings: HISTORY_SHEET,
     },
@@ -414,12 +414,12 @@ pub(super) const ROWS: &[Capability] = &[
         result: ValueType::Object {
             doc: "Nothing; success or an error.",
         },
-        availability: pending("#324"),
+        availability: pending("#404"),
         effect: Effect::SettingsChange,
         prerequisites: &[Prerequisite::UserConsent],
         cancellable: false,
         undoable: false,
-        owner: "#324",
+        owner: "#404",
         tests: &[],
         bindings: HISTORY_SHEET,
     },

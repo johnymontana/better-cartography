@@ -20,13 +20,117 @@ final class ChatPresentationBackend: AgentChatBackend {
         if holdHistory { return try await withCheckedThrowingContinuation { heldHistory.append($0) } }
         return immediateHistory
     }
-    func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) { throw AgentRunnerError.noRun }
+    var prepareCalls = 0
+    func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
+        prepareCalls += 1; throw AgentRunnerError.noRun
+    }
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool { nativePending }
     func nativeHandler(_ completion: AgentToolCompletion) throws -> (@Sendable (NativeHostContinuation) async throws -> Outcome)? { nil }
 }
 
+/// A real conversation store in a temporary root, so reopened history has the
+/// production event and payload shape (#540).
+@MainActor
+struct ReopenedChatStore {
+    let root = FileManager.default.temporaryDirectory.appending(path: "Reopen540-\(UUID())", directoryHint: .isDirectory)
+    let backend = ChatPresentationBackend()
+    let store: ConversationStore
+    let conversation: UUID
+    init() throws {
+        let (store, _) = try ConversationService(rootDirectory: root).store(for: backend.documentID, parentDocumentID: nil,
+            currentRevision: 0, jobs: NoJobOutcomes(), packagePath: nil)
+        self.store = store
+        conversation = try store.createConversation(title: "Reopened turns")
+    }
+    func beginRun(_ goal: String) throws -> UUID {
+        try store.beginRun(conversationID: conversation,
+            model: .init(reference: .init(kind: .system, repo: "apple.system.default"), runtime: "fixture"), goal: goal, baseRevision: 0)
+    }
+    func reopen() async -> AgentChatModel {
+        backend.immediateHistory = AgentChatHistory(conversations: store.conversations(), selected: conversation,
+            events: store.recentEvents(conversationID: conversation), runs: store.runs(conversationID: conversation))
+        let model = AgentChatModel(backend: backend); model.reload()
+        for _ in 0..<1_000 where model.loadingHistory { await Task.yield() }
+        return model
+    }
+    func remove() { try? FileManager.default.removeItem(at: root) }
+}
+
 @MainActor
 struct AgentChatModelTests {
+    @Test func earlyStoppedTurnReappearsAsPromptAndStoppedAfterReload() async throws {
+        let fixture = try ReopenedChatStore(); defer { fixture.remove() }
+        let goal = "List the current layer names."
+        // A store written before #540: the run was stopped during preparation and
+        // has its goal.set but no user.prompt.
+        let run = try fixture.beginRun(goal)
+        try fixture.store.endRun(run, state: .cancelled, finalRevision: 0, transcript: nil,
+            terminalStatus: "Stopped. The run ended before inference; no map or file changes were made.")
+        let model = await fixture.reopen()
+        #expect(model.rows.map(\.kind) == [.user, .status])
+        #expect(model.rows.first?.text == goal)
+        #expect(model.rows.last?.text.hasPrefix("Stopped") == true)
+        #expect(model.rows.allSatisfy { $0.runID == run })
+        #expect(model.stage == .idle && !model.busy && model.activity == "Ready")
+        model.composer = "Another question"
+        #expect(model.canSend)
+        #expect(fixture.backend.prepareCalls == 0, "Reopening history must not start or resume a run")
+        #expect(model.recoveryRuns.isEmpty)
+    }
+
+    @Test func failedTurnShowsFailedWithoutDuplicatingThePrompt() async throws {
+        let fixture = try ReopenedChatStore(); defer { fixture.remove() }
+        let goal = "Describe the rivers layer."
+        let run = try fixture.beginRun(goal)
+        _ = try fixture.store.record(ConversationEvent(conversationID: fixture.conversation, runID: run, kind: .userPrompt,
+                                                       revision: 0, text: goal))
+        let reason = "The run could not continue: malformed_syntax. No map or file changes were verified."
+        try fixture.store.endRun(run, state: .failed, finalRevision: 0, transcript: nil, terminalStatus: reason)
+        let model = await fixture.reopen()
+        #expect(model.rows.map(\.kind) == [.user, .status])
+        #expect(model.rows.filter { $0.kind == .user }.map(\.text) == [goal])
+        #expect(model.rows.last?.text == "Failed: " + reason)
+        #expect(fixture.backend.prepareCalls == 0 && !model.busy)
+    }
+
+    @Test func terminalStateWithoutTextStillShowsItsRecordedState() async throws {
+        let fixture = try ReopenedChatStore(); defer { fixture.remove() }
+        let stopped = try fixture.beginRun("Stopped long ago")
+        try fixture.store.endRun(stopped, state: .cancelled, finalRevision: 0, transcript: nil)
+        let failed = try fixture.beginRun("Failed long ago")
+        try fixture.store.endRun(failed, state: .failed, finalRevision: 0, transcript: nil)
+        let done = try fixture.beginRun("Completed long ago")
+        try fixture.store.endRun(done, state: .completed, finalRevision: 0, transcript: nil)
+        let model = await fixture.reopen()
+        #expect(model.rows.filter { $0.kind == .status }.map(\.text) == ["Stopped", "Failed"])
+        #expect(model.rows.filter { $0.kind == .user }.count == 3)
+        #expect(AgentChatModel.historyRow(.init(conversationID: fixture.conversation, runID: UUID(), kind: .runEnded)) == nil,
+                "A terminal row with neither text nor a recorded state cannot acquire invented text")
+    }
+
+    @Test func conversationLevelGoalSetIsNotAPromptRow() async throws {
+        let fixture = try ReopenedChatStore(); defer { fixture.remove() }
+        try fixture.store.setGoal(conversationID: fixture.conversation, text: "A revised goal")
+        let run = try fixture.beginRun("A revised goal")
+        _ = try fixture.store.record(ConversationEvent(conversationID: fixture.conversation, runID: run, kind: .userPrompt,
+                                                       revision: 0, text: "A revised goal"))
+        let model = await fixture.reopen()
+        #expect(model.rows.map(\.kind) == [.user])
+        #expect(model.rows.first?.runID == run)
+    }
+
+    @Test func completedTurnTextIsUnchanged() async throws {
+        let fixture = try ReopenedChatStore(); defer { fixture.remove() }
+        let run = try fixture.beginRun("Inspect")
+        _ = try fixture.store.record(ConversationEvent(conversationID: fixture.conversation, runID: run, kind: .userPrompt,
+                                                       revision: 0, text: "Inspect"))
+        try fixture.store.endRun(run, state: .completed, finalRevision: 0, transcript: nil,
+                                 finishSummary: "The map has one layer.", terminalStatus: "Recorded results retained.")
+        let model = await fixture.reopen()
+        #expect(model.rows.map(\.kind) == [.user, .generated, .status])
+        #expect(model.rows.last?.text == "Recorded results retained.")
+    }
+
     @Test func finishOnlyAnswerIsGeneratedInTheOriginalTurnAndReopenedHistoryOnce() async throws {
         let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
         let answer = "The selected layer is MLX Rivers. Its current stroke color is #1D4ED8, stroke width is 2 points, and opacity is 60 percent."

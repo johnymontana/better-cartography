@@ -238,7 +238,7 @@ fn eval_validate_reports_actionable_problems() {
     let problem = &report[0]["problems"][0];
     assert_eq!(problem["code"], "operation_unavailable");
     assert!(
-        problem["message"].as_str().unwrap().contains("#324"),
+        problem["message"].as_str().unwrap().contains("#404"),
         "{problem}"
     );
 
