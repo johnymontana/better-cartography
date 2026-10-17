@@ -15,11 +15,13 @@ argv is printed as JSON.
 import argparse
 import datetime
 import glob
+import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sandbox"))
 import confine  # noqa: E402
@@ -117,30 +119,72 @@ def build_info(bundle_id, info, repo=REPO):
                 git_head=head, git_dirty=None if status is None else bool(status))
 
 
-def find_probe_log(log_dir, pid):
-    """The exec'd app keeps the launcher child's PID, which names its log."""
+def find_probe_log(log_dir, pid, *, not_before_ns: int):
+    """Return exact-PID evidence and any rejection, preserving absence vs stale."""
     pattern = os.path.join(glob.escape(str(log_dir)), f"agent-probe-*-{int(pid)}.jsonl")
-    matches = sorted(glob.glob(pattern), key=os.path.getmtime)
-    return Path(matches[-1]) if matches else None
+    candidates = []
+    for name in sorted(glob.glob(pattern)):
+        path = Path(name)
+        try:
+            modified = path.stat().st_mtime_ns
+        except OSError:
+            return path, "unreadable"
+        candidates.append((modified, name, path))
+    if not candidates:
+        return None, None
+    modified, _, path = max(candidates)
+    return path, None if modified >= not_before_ns else "stale"
 
 
 def summarize_probe_log(path):
     path = Path(path)
-    lines, loopback, done = 0, None, False
-    for raw in path.read_text().splitlines():
-        if not raw.strip():
+    summary = dict(path=str(path), sha256=None, lines=0,
+                   loopback={"errno": None, "networkDenied": None},
+                   done=False, qualified=False, error=None)
+    try:
+        data = path.read_bytes()
+    except OSError:
+        summary["error"] = "unreadable"
+        return summary
+    # The digest describes exactly the bytes parsed, even if the file later changes.
+    summary["sha256"] = hashlib.sha256(data).hexdigest()
+
+    def reject_constant(_):
+        raise ValueError("nonfinite JSON constant")
+
+    loopback_seen = False
+    for number, raw in enumerate(data.splitlines(), 1):
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeError:
+            summary["lines"] += 1
+            summary["error"] = summary["error"] or "invalid_utf8"
             continue
-        lines += 1
-        entry = json.loads(raw)
-        if entry.get("event") == "network.loopback" and loopback is None:
-            detail = entry.get("detail") or {}
-            loopback = {"errno": detail.get("errno"), "networkDenied": detail.get("networkDenied")}
-        elif entry.get("event") == "probe.done":
-            done = True
-    loopback = loopback or {"errno": None, "networkDenied": None}
-    qualified = (loopback["errno"] == "EPERM" and loopback["networkDenied"] == "true" and done)
-    return dict(path=str(path), sha256=confine.sha(path), lines=lines, loopback=loopback,
-                done=done, qualified=qualified)
+        if not text.strip():
+            continue
+        summary["lines"] += 1
+        try:
+            entry = json.loads(text, parse_constant=reject_constant)
+        except (ValueError, RecursionError):
+            summary["error"] = summary["error"] or f"malformed_json_line:{number}"
+            continue
+        detail = entry.get("detail", {}) if isinstance(entry, dict) else None
+        if (not isinstance(entry, dict) or not isinstance(entry.get("event"), str)
+                or not isinstance(detail, dict)
+                or not all(isinstance(value, str) for value in detail.values())):
+            summary["error"] = summary["error"] or f"invalid_record_line:{number}"
+            continue
+        if entry["event"] == "network.loopback" and not loopback_seen:
+            summary["loopback"] = {"errno": detail.get("errno"),
+                                   "networkDenied": detail.get("networkDenied")}
+            loopback_seen = True
+        elif entry["event"] == "probe.done":
+            summary["done"] = True
+    summary["qualified"] = (summary["error"] is None
+                            and summary["loopback"]["errno"] == "EPERM"
+                            and summary["loopback"]["networkDenied"] == "true"
+                            and summary["done"])
+    return summary
 
 
 def launched_pid(out):
@@ -175,6 +219,7 @@ def main(argv=None):
         environment={"PROJ_NETWORK": "OFF"}, out=out, entry=Path(__file__).resolve(),
         event=EVENT, extra_plan=dict(command=args.command, log_dir=str(log_dir)))
     pid, failure = None, None
+    not_before_ns = time.time_ns()
     try:
         pid = confine.launch(spec)
     except SystemExit as error:
@@ -183,21 +228,30 @@ def main(argv=None):
     if not (out / "launch-plan.json").exists():
         raise failure or SystemExit(1)  # nothing of ours to add a receipt to
     confine.save_new(out / "build.json", build)
-    log = find_probe_log(log_dir, pid) if pid else None
-    summary = summarize_probe_log(log) if log else None
+    log, log_error = (find_probe_log(log_dir, pid, not_before_ns=not_before_ns)
+                      if pid else (None, None))
+    summary = summarize_probe_log(log) if log and log_error is None else None
     if summary:
         confine.save_new(out / "probe-log.json", summary)
     try:
         confined = json.loads((out / "app-confinement.json").read_text()).get("qualified") is True
     except (OSError, ValueError):
         confined = False
-    # A probe run needs its log; another executable qualifies on confinement and,
-    # if it wrote a probe log, on that log too.
-    log_verified = summary["qualified"] if summary else (False if args.command == "probe" else None)
+    # Only genuinely absent evidence is optional for exec. Known rejected evidence
+    # must never look unattempted, even when no fresh log was produced.
+    if log_error is not None:
+        log_verified = False
+    elif summary is not None:
+        log_verified = summary["qualified"]
+        log_error = summary["error"] or (None if log_verified else "unqualified")
+    else:
+        log_verified = False if args.command == "probe" else None
+        log_error = "missing" if args.command == "probe" else None
     print(json.dumps({"event": "AGENT_DONE", "pid": pid, "confinement_verified": confined,
                       "probe_log": str(log) if log else None, "probe_log_verified": log_verified,
+                      "probe_log_error": log_error,
                       "receipt": str(out)}), flush=True)
-    if failure is not None or log_verified is False:
+    if failure is not None or not confined or log_verified is False:
         raise SystemExit(1)
     return 0
 
