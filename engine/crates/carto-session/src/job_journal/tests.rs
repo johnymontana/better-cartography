@@ -83,6 +83,22 @@ struct Held {
     finished: mpsc::Receiver<bool>,
 }
 
+/// Keep the new retirement regression's real worker from outliving its
+/// fixture when an assertion fails before its explicit release.
+struct SettleHeldOnDrop<'a> {
+    held: &'a Held,
+    settled: bool,
+}
+
+impl Drop for SettleHeldOnDrop<'_> {
+    fn drop(&mut self) {
+        if !self.settled {
+            let _ = self.held.release.send(());
+            let _ = self.held.finished.recv_timeout(WAIT);
+        }
+    }
+}
+
 fn hold_export(a: &Session, path: PathBuf) -> Held {
     hold_export_with(a, path, JobRequest::default())
 }
@@ -699,6 +715,144 @@ fn old_journals_of_gone_processes_are_pruned() {
     drop(held);
 }
 
+/// Act at the actual create_new-to-flock window, independently of the
+/// create() retry loop. A one-attempt create() still executes this hook.
+fn prune_first_stages(journal: &JobJournal, count: usize) -> Arc<Mutex<Vec<PathBuf>>> {
+    let paths = Arc::new(Mutex::new(Vec::new()));
+    let captured = paths.clone();
+    *journal.stage_hook.lock().unwrap() = Some(Box::new(move |point, path, _file| {
+        if point != StagePoint::Created {
+            return;
+        }
+        let mut paths = captured.lock().unwrap();
+        assert!(paths.len() < 4, "create exceeded its initial + three retries");
+        assert!(!paths.iter().any(|previous| previous == path));
+        paths.push(path.to_path_buf());
+        assert!(writer_gone(&File::open(path).unwrap()));
+        if paths.len() <= count {
+            prune(path.parent().unwrap(), SystemTime::now());
+            assert!(!path.exists(), "the real prune unlinked the unlocked tmp");
+        }
+    }));
+    paths
+}
+
+#[test]
+fn create_restages_when_prune_unlinks_its_tmp() {
+    for pruned in [1, 3] {
+        let dir = tempfile::tempdir().unwrap();
+        let document = DocumentId::new();
+        let journal = JobJournal::open(dir.path(), document);
+        let paths = prune_first_stages(&journal, pruned);
+
+        let (mut writer, name) = journal.create().expect("a fresh stage publishes");
+        let paths = paths.lock().unwrap().clone();
+        assert_eq!(paths.len(), pruned + 1);
+        assert!(paths.iter().all(|path| !path.exists()));
+        assert!(files_with_extension(&journal.directory, "tmp").is_empty());
+        let published = journal.directory.join(name);
+        assert_eq!(journal_files(&journal.directory), vec![published.clone()]);
+        assert!(!writer_gone(&File::open(&published).unwrap()));
+
+        let mut cache = ReadCache::default();
+        let files = read_directory(&journal.directory, document, None, &mut cache);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].header.document_id, document);
+        assert_eq!(files[0].header.journal, JOURNAL_VERSION);
+        assert_eq!(files[0].header.pid, std::process::id());
+        assert!(files[0].live.is_empty() && files[0].terminal.is_empty());
+
+        let reader = JobJournal::open(dir.path(), document);
+        write_line(
+            &mut writer,
+            &JobEvent {
+                sequence: 1,
+                job: record(X, JobState::Running, None),
+            },
+        )
+        .unwrap();
+        assert_eq!(reader.read_others()[0].state, JobState::Running);
+        drop(writer);
+        assert_eq!(reader.read_others()[0].state, JobState::UnknownEffect);
+    }
+}
+
+#[test]
+fn create_stops_after_three_retries_of_unlinked_tmp_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = JobJournal::open(dir.path(), DocumentId::new());
+    let paths = prune_first_stages(&journal, usize::MAX);
+
+    let error = journal.create().unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    let paths = paths.lock().unwrap();
+    assert_eq!(paths.len(), 4, "initial attempt plus three fresh stages");
+    assert!(paths.iter().all(|path| !path.exists()));
+    assert!(files_with_extension(&journal.directory, "tmp").is_empty());
+    assert!(journal_files(&journal.directory).is_empty());
+}
+
+fn assert_stage_error_cleans_tmp(
+    fault: StagePoint,
+    replacement: impl FnOnce(&Path) -> File + Send + 'static,
+    expected_errno: i32,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = JobJournal::open(dir.path(), DocumentId::new());
+    std::fs::create_dir_all(&journal.directory).unwrap();
+    let sentinel = journal.directory.join("untouched.probe");
+    std::fs::write(&sentinel, b"keep").unwrap();
+    let staged = Arc::new(Mutex::new(None));
+    let captured = staged.clone();
+    let mut replacement = Some(replacement);
+    *journal.stage_hook.lock().unwrap() = Some(Box::new(move |point, path, file| {
+        if point != fault {
+            return;
+        }
+        assert!(path.is_file(), "stage really created its own temp");
+        if point == StagePoint::Locked {
+            assert!(!writer_gone(&File::open(path).unwrap()));
+        }
+        assert!(captured.lock().unwrap().replace(path.to_path_buf()).is_none());
+        let replace = replacement.take().expect("one staging attempt");
+        // File's assignment closes the old descriptor safely. The actual
+        // lock()/write_line() that follows must report the kernel error.
+        *file = replace(path);
+    }));
+
+    let error = journal.stage().unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(expected_errno));
+    let path = staged.lock().unwrap().clone().expect("reached the fault");
+    assert!(!path.exists(), "the failed stage leaked {path:?}");
+    assert!(files_with_extension(&journal.directory, "tmp").is_empty());
+    assert!(journal_files(&journal.directory).is_empty());
+    assert_eq!(std::fs::read(sentinel).unwrap(), b"keep");
+}
+
+#[test]
+fn stage_removes_its_tmp_on_real_flock_error() {
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+
+    let (socket, _peer) = UnixStream::pair().unwrap();
+    let descriptor: OwnedFd = socket.into();
+    let socket = File::from(descriptor);
+    let expected = lock(&socket, libc::LOCK_EX)
+        .expect_err("a socket cannot hold this filesystem lock")
+        .raw_os_error()
+        .expect("a real kernel error");
+    assert_stage_error_cleans_tmp(StagePoint::Created, move |_| socket, expected);
+}
+
+#[test]
+fn stage_removes_its_tmp_on_real_header_write_error() {
+    assert_stage_error_cleans_tmp(
+        StagePoint::Locked,
+        |path| File::open(path).unwrap(),
+        libc::EBADF,
+    );
+}
+
 #[test]
 fn a_reader_never_sees_a_journal_before_its_writer_holds_the_lock() {
     let dir = tempfile::tempdir().unwrap();
@@ -844,6 +998,7 @@ fn a_journal_file_is_parsed_once_and_then_only_its_new_lines() {
         text.len()
     );
     assert_eq!(journal.parses(), 1, "the second list parsed nothing");
+    assert_eq!(journal.parsed_bytes(), text.len(), "the initial input only");
     assert_eq!(first, second);
     assert_eq!(first.len(), 1, "{first:?}");
     assert_eq!(first[0].state, JobState::Running);
@@ -855,18 +1010,22 @@ fn a_journal_file_is_parsed_once_and_then_only_its_new_lines() {
         Ok(JobTicket::Existing(r)) if r.state == JobState::Running
     ));
     assert_eq!(journal.parses(), 1);
+    assert_eq!(journal.parsed_bytes(), text.len(), "lookups reused the parse");
 
-    write_line(
-        &mut writer,
-        &JobEvent {
-            sequence: LINES + 2,
-            job: progress(LINES),
-        },
-    )
-    .unwrap();
+    let appended = JobEvent {
+        sequence: LINES + 2,
+        job: progress(LINES),
+    };
+    let appended_bytes = serde_json::to_vec(&appended).unwrap().len() + 1;
+    write_line(&mut writer, &appended).unwrap();
     let third = s.job_list();
     assert_eq!(third[0].progress.as_ref().unwrap().done, LINES);
     assert_eq!(journal.parses(), 2, "only the appended line was parsed");
+    assert_eq!(
+        journal.parsed_bytes(),
+        text.len() + appended_bytes,
+        "a full reparse on growth must fail this byte-cost assertion"
+    );
 
     drop(writer);
     let fourth = s.job_list();
@@ -878,6 +1037,11 @@ fn a_journal_file_is_parsed_once_and_then_only_its_new_lines() {
     );
     assert_eq!(fourth[0].progress.as_ref().unwrap().done, LINES);
     assert_eq!(journal.parses(), 2, "an unchanged file is not parsed again");
+    assert_eq!(
+        journal.parsed_bytes(),
+        text.len() + appended_bytes,
+        "checking writer liveness parses no more bytes"
+    );
 }
 
 #[test]
@@ -979,6 +1143,78 @@ fn save_as_during_a_running_job_keeps_it_live_under_the_original_id() {
     assert_eq!(JobJournal::read_all(&root, copy).len(), 1);
     assert_eq!(JobJournal::read_all(&root, original).len(), 1);
     assert_eq!(journal_files(&root.join(original.to_string())), old_files);
+}
+
+#[test]
+fn disabling_journaling_retires_only_the_already_running_job() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Jobs");
+    let (mut a, b) = two_sessions(dir.path(), &root);
+    let document = a.document_id();
+    let revision = a.revision();
+    let project = a.project_json().unwrap();
+    let out = dir.path().join("held.png");
+    let held = hold_export_with(&a, out.clone(), keyed("op:disable:running"));
+    let mut settlement = SettleHeldOnDrop {
+        held: &held,
+        settled: false,
+    };
+    let old_files = journal_files(&root.join(document.to_string()));
+    assert_eq!(old_files.len(), 1);
+    assert!(!writer_gone(&File::open(&old_files[0]).unwrap()));
+
+    a.set_job_journal_directory(None);
+    assert!(a.jobs().journal().is_none());
+    assert_eq!(a.document_id(), document);
+    assert_eq!(a.revision(), revision);
+    assert_eq!(a.project_json().unwrap(), project);
+    let running = b.job_record(&held.id).unwrap();
+    assert_eq!(running.state, JobState::Running);
+    assert_eq!(running.idempotency_key.as_deref(), Some("op:disable:running"));
+    assert!(!writer_gone(&File::open(&old_files[0]).unwrap()));
+    assert!(matches!(
+        b.jobs().register(JobSpec::export(
+            "export.raster.run",
+            keyed("op:disable:running")
+        )),
+        Ok(JobTicket::Existing(record)) if record.id.as_str() == held.id
+    ));
+
+    let JobTicket::New(later) = a
+        .jobs()
+        .register(JobSpec::export("export.raster.run", keyed("op:disable:later")))
+        .unwrap()
+    else {
+        panic!("the later job must be new");
+    };
+    let later_id = later.id().to_string();
+    later.start().unwrap();
+    later.finish(Ok(()), Vec::new(), None).unwrap();
+    assert!(
+        JobJournal::read_all(&root, document)
+            .iter()
+            .all(|record| record.id.as_str() != later_id)
+    );
+    assert_eq!(journal_files(&root.join(document.to_string())), old_files);
+    assert_eq!(b.job_record(&held.id).unwrap().state, JobState::Running);
+
+    held.release.send(()).unwrap();
+    let completed = held.finished.recv_timeout(WAIT).expect("the export ends");
+    settlement.settled = true;
+    assert!(completed);
+    let recorded = JobJournal::read_all(&root, document);
+    assert_eq!(recorded.len(), 1, "only the original job was journaled");
+    assert_eq!(recorded[0].id.as_str(), held.id);
+    assert_eq!(recorded[0].state, JobState::Completed);
+    assert_eq!(recorded[0].outputs[0].path, out);
+    assert!(out.is_file());
+    assert_eq!(b.job_record(&held.id).unwrap().state, JobState::Completed);
+    assert!(writer_gone(&File::open(&old_files[0]).unwrap()));
+    assert_eq!(journal_files(&root.join(document.to_string())), old_files);
+    assert!(files_with_extension(&root.join(document.to_string()), "tmp").is_empty());
+    assert_eq!(a.document_id(), document);
+    assert_eq!(a.revision(), revision);
+    assert_eq!(a.project_json().unwrap(), project);
 }
 
 #[test]

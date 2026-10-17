@@ -124,6 +124,28 @@ struct Writer {
     disabled: bool,
 }
 
+/// Armed only after this stage exclusively creates its own path. Declare
+/// before the writer so error/unwind drops the descriptor before unlinking.
+struct StagedCleanup(Option<PathBuf>);
+
+impl Drop for StagedCleanup {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StagePoint {
+    Created,
+    Locked,
+}
+
+#[cfg(test)]
+type StageHook = Box<dyn FnMut(StagePoint, &Path, &mut File) + Send>;
+
 /// One registry's journal for one document: the writer of its own file and
 /// the reader of every other process's. See the module documentation.
 pub struct JobJournal {
@@ -138,6 +160,8 @@ pub struct JobJournal {
     owner_nonce: uuid::Uuid,
     cancel_owner: Mutex<Option<CancelOwner>>,
     cancel_endpoint: Mutex<Option<Arc<Endpoint>>>,
+    #[cfg(test)]
+    stage_hook: Mutex<Option<StageHook>>,
 }
 
 struct CancelOwner {
@@ -182,6 +206,8 @@ impl JobJournal {
             owner_nonce: uuid::Uuid::new_v4(),
             cancel_owner: Mutex::new(None),
             cancel_endpoint: Mutex::new(None),
+            #[cfg(test)]
+            stage_hook: Mutex::new(None),
         })
     }
 
@@ -558,6 +584,27 @@ impl JobJournal {
             .parses
     }
 
+    /// Actual bytes supplied to the parser, including any incomplete tail.
+    #[cfg(test)]
+    fn parsed_bytes(&self) -> usize {
+        self.cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .parsed_bytes
+    }
+
+    #[cfg(test)]
+    fn run_stage_hook(&self, point: StagePoint, path: &Path, file: &mut File) {
+        if let Some(hook) = self
+            .stage_hook
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+        {
+            hook(point, path, file);
+        }
+    }
+
     fn append(&self, writer: &mut Writer, event: &JobEvent) -> std::io::Result<()> {
         if writer.file.is_none() {
             let (file, name) = self.create()?;
@@ -601,13 +648,19 @@ impl JobJournal {
         let nonce = uuid::Uuid::new_v4().simple().to_string();
         let stem = format!("{:013}-{}-{}", since.as_millis(), self.pid, &nonce[..8]);
         let tmp = self.directory.join(format!("{stem}.tmp"));
+        let mut cleanup = StagedCleanup(None);
         let mut file = OpenOptions::new()
             .append(true)
             .create_new(true)
             .open(&tmp)?;
+        cleanup.0 = Some(tmp.clone());
+        #[cfg(test)]
+        self.run_stage_hook(StagePoint::Created, &tmp, &mut file);
         // Blocking: a reader holds its shared lock only for the instant it
         // checks liveness.
         lock(&file, libc::LOCK_EX)?;
+        #[cfg(test)]
+        self.run_stage_hook(StagePoint::Locked, &tmp, &mut file);
         write_line(
             &mut file,
             &JournalHeader {
@@ -618,6 +671,7 @@ impl JobJournal {
                 cancel: self.cancel_address(),
             },
         )?;
+        cleanup.0 = None;
         Ok((file, tmp))
     }
 
@@ -823,6 +877,9 @@ struct ReadCache {
     /// Reads that parsed bytes of a file.
     #[cfg(test)]
     parses: usize,
+    /// Cumulative parser input, not a computed change in the cached offset.
+    #[cfg(test)]
+    parsed_bytes: usize,
 }
 
 /// A file's records, `None` when it has no complete header of
@@ -854,6 +911,7 @@ fn read_file_with<T>(
         #[cfg(test)]
         {
             cache.parses += 1;
+            cache.parsed_bytes += bytes.len();
         }
     }
     let parsed = cache.files.get(path)?;
