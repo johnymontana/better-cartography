@@ -725,7 +725,10 @@ fn prune_first_stages(journal: &JobJournal, count: usize) -> Arc<Mutex<Vec<PathB
             return;
         }
         let mut paths = captured.lock().unwrap();
-        assert!(paths.len() < 4, "create exceeded its initial + three retries");
+        assert!(
+            paths.len() < 4,
+            "create exceeded its initial + three retries"
+        );
         assert!(!paths.iter().any(|previous| previous == path));
         paths.push(path.to_path_buf());
         assert!(writer_gone(&File::open(path).unwrap()));
@@ -813,7 +816,13 @@ fn assert_stage_error_cleans_tmp(
         if point == StagePoint::Locked {
             assert!(!writer_gone(&File::open(path).unwrap()));
         }
-        assert!(captured.lock().unwrap().replace(path.to_path_buf()).is_none());
+        assert!(
+            captured
+                .lock()
+                .unwrap()
+                .replace(path.to_path_buf())
+                .is_none()
+        );
         let replace = replacement.take().expect("one staging attempt");
         // File's assignment closes the old descriptor safely. The actual
         // lock()/write_line() that follows must report the kernel error.
@@ -1010,7 +1019,11 @@ fn a_journal_file_is_parsed_once_and_then_only_its_new_lines() {
         Ok(JobTicket::Existing(r)) if r.state == JobState::Running
     ));
     assert_eq!(journal.parses(), 1);
-    assert_eq!(journal.parsed_bytes(), text.len(), "lookups reused the parse");
+    assert_eq!(
+        journal.parsed_bytes(),
+        text.len(),
+        "lookups reused the parse"
+    );
 
     let appended = JobEvent {
         sequence: LINES + 2,
@@ -1170,7 +1183,10 @@ fn disabling_journaling_retires_only_the_already_running_job() {
     assert_eq!(a.project_json().unwrap(), project);
     let running = b.job_record(&held.id).unwrap();
     assert_eq!(running.state, JobState::Running);
-    assert_eq!(running.idempotency_key.as_deref(), Some("op:disable:running"));
+    assert_eq!(
+        running.idempotency_key.as_deref(),
+        Some("op:disable:running")
+    );
     assert!(!writer_gone(&File::open(&old_files[0]).unwrap()));
     assert!(matches!(
         b.jobs().register(JobSpec::export(
@@ -1182,7 +1198,10 @@ fn disabling_journaling_retires_only_the_already_running_job() {
 
     let JobTicket::New(later) = a
         .jobs()
-        .register(JobSpec::export("export.raster.run", keyed("op:disable:later")))
+        .register(JobSpec::export(
+            "export.raster.run",
+            keyed("op:disable:later"),
+        ))
         .unwrap()
     else {
         panic!("the later job must be new");
