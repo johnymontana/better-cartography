@@ -24,16 +24,16 @@ struct RetryWork {
     gate: Option<Arc<crate::jobs::TerrainJobPublicationGate>>,
 }
 enum RetryInput {
-    Existing(RetryReceipt, Option<AgentRunControl>),
+    Existing(Box<RetryReceipt>, Option<AgentRunControl>),
     New(Box<RetryWork>),
 }
 /// Opaque exact-origin work; callers run it outside Engine.session.
 pub struct ProposalRetryInvocation(RetryInput);
 enum RetryResult {
-    Existing(RetryReceipt, Option<AgentRunControl>),
+    Existing(Box<RetryReceipt>, Option<AgentRunControl>),
     New {
         work: Box<RetryWorkFinish>,
-        fork: ProposalSession,
+        fork: Box<ProposalSession>,
     },
 }
 struct RetryWorkFinish {
@@ -69,7 +69,7 @@ impl Session {
                 return Err(denied("host.document_closed_or_replaced"));
             }
             return Ok(ProposalRetryInvocation(RetryInput::Existing(
-                receipt.clone(),
+                Box::new(receipt.clone()),
                 self.active_agent_run(),
             )));
         }
@@ -262,7 +262,7 @@ impl Session {
                 if retries.len() > 64 {
                     retired.insert(retries.remove(0).spec.replacement_operation_id);
                 }
-                let next = Arc::new(Mutex::new(fork));
+                let next = Arc::new(Mutex::new(*fork));
                 // The ledger is exclusively owned by this Session. Move it out
                 // so the existing final epoch/Stop gate can publish every slot
                 // and receipt together using bounded owner swaps only.
@@ -363,7 +363,7 @@ impl ProposalRetryInvocation {
                     gate.hold();
                 }
                 Ok(CompletedProposalRetry(RetryResult::New {
-                    fork,
+                    fork: Box::new(fork),
                     work: Box::new(RetryWorkFinish {
                         old,
                         spec,

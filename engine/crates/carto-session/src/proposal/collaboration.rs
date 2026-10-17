@@ -173,7 +173,7 @@ impl ProposalDependencies {
         writes.iter().any(|write| {
             self.reads
                 .iter()
-                .chain(target.into_iter())
+                .chain(target)
                 .any(|read| write.overlaps(read))
                 || target.is_none() && self.pending.iter().any(|read| write.overlaps(read))
                 || write.layer_id.is_none() && write.path == "/"
@@ -554,22 +554,22 @@ impl Session {
         // A prepared native provider owns the verified acquired identities.
         // Recheck after command preparation, still before opening History or
         // acquiring its native/Stop publication permits.
-        if let Some(sources) = &sources {
-            if let Err(error) = sources.check(self) {
-                if !super::source_proof::source_integrity_failure(&error) {
-                    return Err(error);
-                }
-                record.state = ChangeSetState::Conflict;
-                record.conflicts = vec![conflict(
-                    self,
-                    index,
-                    &step,
-                    ConflictKind::ReadChanged,
-                    None,
-                )];
-                record.diagnostic = Some(super::source_proof::SOURCE_CONFLICT.into());
-                return Ok(ChangeSetOutcome::Conflict(record));
+        if let Some(sources) = &sources
+            && let Err(error) = sources.check(self)
+        {
+            if !super::source_proof::source_integrity_failure(&error) {
+                return Err(error);
             }
+            record.state = ChangeSetState::Conflict;
+            record.conflicts = vec![conflict(
+                self,
+                index,
+                &step,
+                ConflictKind::ReadChanged,
+                None,
+            )];
+            record.diagnostic = Some(super::source_proof::SOURCE_CONFLICT.into());
+            return Ok(ChangeSetOutcome::Conflict(record));
         }
         let before = self.revision();
         // Reserve receipt capacity before any short native/Stop admission.
