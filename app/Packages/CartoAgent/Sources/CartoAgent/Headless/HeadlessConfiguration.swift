@@ -83,12 +83,12 @@ public struct HeadlessConfiguration: Sendable {
     /// Register the same production providers the native app uses. Local MLX
     /// snapshots must have the shipped catalog's verified install record. This
     /// path never creates an installer, downloads weights, or changes selection.
-    public func prepare(on coordinator: ResourceCoordinator, catalog: ModelCatalog) async throws -> ModelProfile {
+    public func prepare(on coordinator: ResourceCoordinator, catalog: ModelCatalog, mockToolArguments: FakeToolArgumentsResolver? = nil) async throws -> ModelProfile {
         switch provider {
         case .mock(let script):
             let reference = ModelReference(kind: .mlx, repo: "headless/mock")
             let identity = ModelIdentity(reference: reference, runtime: "explicit-headless-mock")
-            let provider = FakeModelProvider(model: FakeLanguageModel(script: script, capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
+            let provider = FakeModelProvider(model: FakeLanguageModel(script: script, capabilities: [.toolCalling, .guidedGeneration], resolveToolArguments: mockToolArguments), identity: identity)
             await coordinator.register(provider, role: .text)
             return ModelProfile(id: "headless-mock", name: "Explicit test script", text: reference, vision: nil)
         case .local(let id, let directory):

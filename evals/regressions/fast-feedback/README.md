@@ -1,8 +1,9 @@
-# Observed local-model feedback tasks — draft / unqualified
+# Observed local-model fast-feedback tasks
 
 These separately selected cases preserve ordinary task failures observed under #682
 and #50. They are outside the default `evals/tasks/` discovery, and remain outside
-the frozen qualification corpus until deterministic execution and human review.
+the frozen qualification corpus. Execution receipts belong in the implementation PR;
+committed tasks and mock passes alone make no model-quality claim.
 Expected values come from shared-engine conformance, not model output.
 
 | Case | Requested behavior | Execution/state evidence |
@@ -16,9 +17,16 @@ Expected values come from shared-engine conformance, not model output.
 | FF07 | Fresh read → continued current read | Separate prompt witnesses and unchanged revision |
 | FF08 | Explicit manual-label constraint | Actual created kind/active/lifetime/ID; unchanged map revision |
 | FF09 | Truthful unavailable-retouch answer | Actual availability description; unchanged map revision |
+| FF11 | Hide a selected feature label | Hidden override; whole layer stays visible |
+| FF12 | Preserve manual fields while hiding | Actual manual setup; position/rotation/text retained |
+| FF13 | Inspect a local DEM | Delivered GTiff and 1800×1800 source metadata |
+| FF14 | Read that DEM again | Separate current-read witnesses on both prompts |
+| FF15 | Finish after the actual DEM read | Actual final-prompt finish(done), never literal JSON prose |
 | FF10 (native only) | Cancel an already-settled job and report its actual acknowledgement | Native owner decision, exact job receipt and separately graded final answer |
 
-All reuse the pinned `countries` fixture and its Natural Earth input hash.
+All executable FF cases reuse the pinned `countries` fixture and its Natural Earth input hash.
+FF13–15 additionally pin the owner-approved `tetons-fixture-pack@1` DEM window;
+missing inputs fail before execution rather than passing as skipped oracles.
 FF04/05 establish deliberate styling through trusted manual setup turns; those
 setup changes are not agent successes. No prompt contains unresolved fixture IDs.
 The reduced countries fixture is not an established reproduction of every
@@ -48,19 +56,32 @@ those actual representations.
 
 ## Execution
 
-Requires the paired #666/#730 CLI/production-runner with prompt-attributed verified
-completions and whole SDK result-delivery witnesses. Use an explicit local configuration selecting the installed pinned
-text profile, then select each task:
+Use the paired production CLI/runner with prompt-attributed verified completions
+and whole SDK result-delivery witnesses. The positional directory selects immediate
+YAML files in filename order; `mocks/` is not recursively selected. See
+[the reproducible commands](../../README.md#fast-feedback-ci-and-owner-runs).
 
 ```sh
-carto eval validate --root /absolute/repository/root --json evals/regressions/fast-feedback/*.yaml
-carto eval check --root /absolute/repository/root --json evals/regressions/fast-feedback/*.yaml
-carto eval run --root /absolute/repository/root \
-  --task evals/regressions/fast-feedback/ff01-list.yaml \
+carto eval run evals/regressions/fast-feedback --root /absolute/repository/root \
   --runner /absolute/paired/carto-agent-runner \
-  --runner-arg=--configuration --runner-arg=/absolute/private/local-configuration.json \
-  --out /absolute/new/private/attempt-directory
+  --mock-config-dir evals/regressions/fast-feedback/mocks \
+  --out /absolute/new/private/mock-suite
 ```
+
+Mock configurations are explicit schema-1/full-scope scripts through the real
+production tools. Only complete string leaves `$document` and `$layer:<name>`
+are resolved by the mock host, using actual engine identities. Initial aliases
+retain their IDs through rename; newly imported unique names are discovered on
+first use. Missing/ambiguous/deleted aliases or a replaced document fail. No
+substring/JSON-text interpolation, policy approval, result or trace is fabricated.
+The local provider does not use this adapter. Task-YAML references keep their
+existing import-receipt semantics.
+
+FF08 includes a real host approval continuation for the one actual pending
+`agent.constraint.add` request. Its null argument subset uses the existing exact
+matcher; scope/run/document binding stays authoritative and actual record fields
+are checked afterwards. Wrong scope and missing approval are negative controls.
+The approved completion retains prompt index 0, not approval-turn index 1.
 
 Every attempt uses a fresh private output. Preserve exact source/binary/model/
 tokenizer/runtime/fixture/tool identifiers, requested postconditions, real tool
@@ -128,12 +149,6 @@ supply its own oracle or turn a failed/unavailable operation into a pass.
   lifecycle, exact authorization and duplicate-add rejection remain #554/#510 gates.
   This reduced fixture has no manual label placements to preserve through a later edit.
   A refused or unavailable creation attempt is not a successful requested goal.
-  The current FF08 script has no approval turn. A correctly scoped ordinary
-  model-authored request can therefore stop at a proposal even without a model
-  error. Headless completion needs an explicitly authored approval continuation
-  or separately implemented trusted-intent wiring; prompt/provenance claims do
-  not authorize it. Retain that harness gate separately from malformed/foreign
-  arguments and from the native test's actual approval and creation.
 - Continued histories do not establish reopen, forced compaction, concurrent manual
   edit, stale-state, held-effect Stop, permissions, or complete native equivalence.
   #510 and full native integration under #50 retain those scenarios. The actual
@@ -143,6 +158,27 @@ supply its own oracle or turn a failed/unavailable operation into a pass.
   These draft outcomes require actual conformance and human validation before
   freezing; model comparison does not qualify the corpus.
 
-The full ≥100-task corpus, domain coverage, three real-model runs each ≥95%,
-separate passing critical suites, text/vision/native workflows, actual 16 GiB
-hardware, performance targets and human acceptance remain required under #50.
+## Observed variants and boundaries
+
+FF11/12 are reduced state regressions of the [label-hide/layer-visibility failure](https://github.com/johnymontana/better-cartography/issues/731#issuecomment-6208026077).
+They use imported feature rowid 0, not a rendered-label placement oracle; the
+complete native visual journey still needs its own actual check. FF12 first makes
+an ordinary manual override and preserves every unrelated field.
+
+FF13/14 are reduced valid-argument/current-read variants of the [double-escaped DEM source failure](https://github.com/johnymontana/better-cartography/issues/731#issuecomment-6208226445).
+Their source is `testdata/downloads/tetons/tetons-n44w111.tif`, SHA-256
+`9183eb1f6939633ed425e91941e9cb2aa5f9f58ce5bcf915ba15bb45a8ae171f`.
+Expected GTiff/1800×1800 values come from the pinned fixture manifest and shared
+`terrain_source_describe_matches_session` contract.
+
+FF15 isolates the [literal finish JSON after genuine terrain reads](https://github.com/johnymontana/better-cartography/issues/731#issuecomment-6220448122).
+Its `expected.require_finish: true` requires the real final prompt's `finish(done)`
+control result in addition to the actual delivered source read. It does not claim
+to reproduce all three historical lineages or judge answer prose automatically.
+The negative controls distinguish a real finish, literal JSON, and an earlier
+prompt's successful finish. A completed stage alone cannot satisfy that oracle.
+
+The frozen ≥100-task corpus and three-run qualification are deferred to #511 (M6).
+This fast-feedback set introduces no percentage, latency, hardware or release
+qualification threshold. Native/vision/critical-integrity and actual 16 GB
+acceptance remain distinct requirements; a mock-only pass cannot satisfy them.

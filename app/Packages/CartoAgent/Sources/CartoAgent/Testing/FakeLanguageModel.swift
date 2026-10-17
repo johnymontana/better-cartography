@@ -8,6 +8,8 @@ import Synchronization
 // transcript and cancellation paths as the real providers. Production code never
 // references these types, and nothing they produce is reported as a measurement.
 
+public typealias FakeToolArgumentsResolver = @Sendable (_ toolName: String, _ argumentsJSON: String) async throws -> String
+
 /// One model turn: what a single `respond` call streams.
 public struct FakeTurn: Sendable {
     public enum Step: Sendable {
@@ -33,13 +35,15 @@ public struct FakeLanguageModel: FoundationModels.LanguageModel {
     public let capabilities: LanguageModelCapabilities
     public let executorConfiguration: FakeExecutor.Configuration
     public let fragmentDelay: Duration
+    let resolveToolArguments: FakeToolArgumentsResolver?
     let cursor: FakeScriptCursor
 
-    public init(script: [FakeTurn], capabilities: [LanguageModelCapabilities.Capability], fragmentDelay: Duration = .zero) {
+    public init(script: [FakeTurn], capabilities: [LanguageModelCapabilities.Capability], fragmentDelay: Duration = .zero, resolveToolArguments: FakeToolArgumentsResolver? = nil) {
         self.capabilities = LanguageModelCapabilities(capabilities)
         self.executorConfiguration = FakeExecutor.Configuration(id: UUID())
         self.fragmentDelay = fragmentDelay
         self.cursor = FakeScriptCursor(script)
+        self.resolveToolArguments = resolveToolArguments
     }
 
     /// How many turns were requested so far.
@@ -82,8 +86,10 @@ public struct FakeExecutor: LanguageModelExecutor {
             case .text(let text):
                 await channel.send(.response(action: .appendText(text, tokenCount: 1)))
             case .toolCall(let name, let json):
+                let arguments = try await model.resolveToolArguments?(name, json) ?? json
+                try Task.checkCancellation()
                 await channel.send(.toolCalls(action: .toolCall(
-                    id: "fake-call-\(index)-\(call)", name: name, action: .appendArguments(json, tokenCount: 1))))
+                    id: "fake-call-\(index)-\(call)", name: name, action: .appendArguments(arguments, tokenCount: 1))))
                 call += 1
             case .delay(let duration):
                 try await Task.sleep(for: duration)

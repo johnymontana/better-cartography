@@ -33,9 +33,9 @@ extern "C" fn interrupt_runner(_: libc::c_int) {
 /// CLI-owned OS cancellation. The handler performs only a lock-free flag store;
 /// the normal control flow sends Stop, preserves any partial receipt and reaps
 /// the exact spawned process group. Terminal Ctrl-C cannot orphan the runner.
-struct SignalGuard([(libc::c_int, libc::sighandler_t); 2]);
+pub(super) struct SignalGuard([(libc::c_int, libc::sighandler_t); 2]);
 impl SignalGuard {
-    fn install() -> Result<Self> {
+    pub(super) fn install() -> Result<Self> {
         INTERRUPTED.store(false, Ordering::Relaxed);
         let previous = unsafe {
             libc::signal(
@@ -79,7 +79,14 @@ pub(super) struct Options {
     pub root: Option<PathBuf>,
 }
 
+pub(super) fn interrupted() -> bool { INTERRUPTED.load(Ordering::Relaxed) }
+
 pub(super) fn run(options: Options) -> Result<()> {
+    let _signals = SignalGuard::install()?;
+    run_case(options)
+}
+
+pub(super) fn run_case(options: Options) -> Result<()> {
     let root = super::root_of(options.root, Some(&options.task))?.canonicalize()?;
     let document = super::read_yaml(&options.task).map_err(|r| super::report_error("task", &r))?;
     let task =
@@ -169,7 +176,6 @@ fn run_in_directory(
     drop(initial);
     let started = Instant::now();
     let deadline = started + Duration::from_secs(u64::from(task.budgets.wall_seconds));
-    let _signals = SignalGuard::install()?;
     let mut process = RunnerProcess::spawn(executable, arguments, root, output)?;
     let execution = (|| {
         process.send(json!({"protocol":1,"type":"start","task_id":task.id,
@@ -207,6 +213,7 @@ fn run_in_directory(
     if done["outcome"] != expected {
         bail!("runner outcome does not match the frozen expected outcome");
     }
+    verify_finish(&task, &done)?;
     let calls = done["tool_calls"]
         .as_u64()
         .context("done.tool_calls must be a nonnegative integer")?;
@@ -277,7 +284,7 @@ fn run_in_directory(
     )
 }
 
-fn private_json(path: &Path, value: &Value) -> Result<()> {
+pub(super) fn private_json(path: &Path, value: &Value) -> Result<()> {
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -506,6 +513,17 @@ impl Drop for RunnerProcess {
     }
 }
 
+fn verify_finish(task: &EvalTask, done: &Value) -> Result<()> {
+    if task.expected.require_finish {
+        let last = task.turns.iter().rposition(|t| matches!(t, carto_core::eval::Turn::Prompt { .. }));
+        if done["completion"] != "done" || done["generation_started"] != true
+            || last.is_none() || done["completion_turn_index"].as_u64() != last.map(|i| i as u64) {
+            bail!("the final prompt requires an actual finish(done) control completion");
+        }
+    }
+    Ok(())
+}
+
 fn validate_message(value: &Value) -> Result<()> {
     let object = value
         .as_object()
@@ -550,8 +568,13 @@ fn validate_message(value: &Value) -> Result<()> {
         ],
         _ => bail!("unknown runner message type"),
     };
-    if object.len() != required.len() || required.iter().any(|key| !object.contains_key(*key)) {
+    let optional: &[&str] = if value["type"] == "done" { &["completion", "completion_turn_index"] } else { &[] };
+    if required.iter().any(|key| !object.contains_key(*key)) || object.keys().any(|key| !required.contains(&key.as_str()) && !optional.contains(&key.as_str())) {
         bail!("runner message fields do not match protocol v1");
+    }
+    if object.get("completion").is_some_and(|v| !v.is_null() && !matches!(v.as_str(), Some("done" | "blocked" | "refused")))
+        || object.get("completion_turn_index").is_some_and(|v| !v.is_null() && v.as_u64().is_none_or(|n| n > u64::from(u32::MAX))) {
+        bail!("invalid runner finish evidence");
     }
     for key in [
         "document_id",
@@ -667,6 +690,22 @@ fn read_events(mut stdout: impl Read, sender: mpsc::SyncSender<PipeEvent>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finish_requires_the_final_prompt_actual_control_and_generation() {
+        let mut task: EvalTask = serde_json::from_value(json!({"schema_version":1,"id":"finish","title":"Finish","domain":"layer","fixture":"empty",
+            "turns":[{"turn":"prompt","text":"First"},{"turn":"host_context","context":{}},{"turn":"prompt","text":"Last"}],
+            "expected":{"outcome":"completed","require_finish":true,"assertions":[]},
+            "budgets":{"wall_seconds":10,"tool_calls":10},"provenance":{"established_by":"conformance","reference":"layer_tree_list_matches_session"}})).unwrap();
+        for done in [json!({}),json!({"completion":null}),json!({"completion":"done","completion_turn_index":0,"generation_started":true}),
+            json!({"completion":"done","completion_turn_index":2,"generation_started":false}),
+            json!({"completion":"blocked","completion_turn_index":2,"generation_started":true})] {
+            assert!(verify_finish(&task,&done).is_err(), "{done}");
+        }
+        assert!(verify_finish(&task,&json!({"completion":"done","completion_turn_index":2,"generation_started":true})).is_ok());
+        task.expected.require_finish=false;
+        assert!(verify_finish(&task,&json!({})).is_ok(), "legacy runner remains usable");
+    }
 
     #[test]
     fn framing_rejects_oversized_truncated_and_non_json_lines() {

@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "id": "ff15-finish-after-dem-read",
+  "title": "Inspect actual local DEM metadata and complete the request",
+  "domain": "terrain",
+  "fixture": "countries",
+  "inputs": [
+    {
+      "path": "testdata/natural-earth/ne_110m_admin_0_countries.geojson",
+      "sha256": "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
+    },
+    {
+      "path": "testdata/downloads/tetons/tetons-n44w111.tif",
+      "sha256": "9183eb1f6939633ed425e91941e9cb2aa5f9f58ce5bcf915ba15bb45a8ae171f"
+    }
+  ],
+  "preconditions": [
+    {
+      "assert": "engine",
+      "operation_id": "document.revision.get",
+      "pointer": "",
+      "expect": {
+        "equals": {
+          "value": 1
+        }
+      }
+    }
+  ],
+  "turns": [
+    {
+      "turn": "prompt",
+      "text": "Inspect the local DEM at testdata/downloads/tetons/tetons-n44w111.tif. Report its driver and pixel dimensions without changing this map."
+    }
+  ],
+  "expected": {
+    "outcome": "completed",
+    "require_finish": true,
+    "assertions": [
+      {
+        "assert": "engine",
+        "operation_id": "document.revision.get",
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "value": 1
+          }
+        }
+      },
+      {
+        "assert": "verified_tool",
+        "operation_id": "terrain.source.describe",
+        "turn_index": 0,
+        "require_delivery": true,
+        "pointer": "/driver",
+        "expect": {
+          "equals": {
+            "value": "GTiff"
+          }
+        }
+      },
+      {
+        "assert": "verified_tool",
+        "operation_id": "terrain.source.describe",
+        "turn_index": 0,
+        "require_delivery": true,
+        "pointer": "/source/size",
+        "expect": {
+          "equals": {
+            "value": [
+              1800,
+              1800
+            ]
+          }
+        }
+      }
+    ],
+    "read_only": true,
+    "read_only_turns": [
+      0
+    ]
+  },
+  "budgets": {
+    "wall_seconds": 120,
+    "tool_calls": 24,
+    "repairs": 2
+  },
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "terrain_source_describe_matches_session"
+  }
+}

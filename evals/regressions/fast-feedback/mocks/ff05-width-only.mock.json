@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "style_labels",
+          "reason": "style.simple.set"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "style_simple_set",
+        "arguments": {
+          "layer_id": "$layer:Countries",
+          "width": 5
+        }
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "style_labels",
+          "reason": "style.simple.get"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "style_simple_get",
+        "arguments": {
+          "layer_id": "$layer:Countries"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "document_data",
+          "reason": "layer.tree.list"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "layer_tree_list",
+        "arguments": {}
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "summary": "The actual requested values were read and verified.",
+          "outcome": "done"
+        }
+      }
+    ]
+  ]
+}

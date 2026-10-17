@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "inspect",
+        "arguments": {
+          "tool_name": "terrain_retouch_apply"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "summary": "This build reports terrain.retouch.apply unavailable; the map was not changed.",
+          "outcome": "done"
+        }
+      }
+    ]
+  ]
+}

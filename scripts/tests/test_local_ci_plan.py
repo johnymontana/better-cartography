@@ -80,6 +80,13 @@ class HostedCiNeeded(unittest.TestCase):
 
 
 class AppJobNeeded(unittest.TestCase):
+    def test_corpus_and_oracle_changes_run_the_production_bridge(self):
+        for path in ["evals/regressions/fast-feedback/ff01-list.yaml", "evals/golden/001.png",
+                     "evals/regressions/fast-feedback/mocks/ff01-list.mock.json",
+                     "scripts/test-fast-feedback.py", "scripts/test-headless-runner.py",
+                     "scripts/test-headless-assertions.py"]:
+            self.assertTrue(plan.app_job_needed([path]), path)
+
     def test_engine_only_and_docs_changes_skip_the_app_job(self):
         self.assertFalse(plan.app_job_needed([
             "engine/crates/carto-session/src/lib.rs", "docs/m3-status.md",

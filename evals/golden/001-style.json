@@ -1,0 +1,22 @@
+{
+  "rules": [
+    {
+      "name": "population",
+      "symbol": {
+        "layers": [
+          {
+            "type": "fill",
+            "color": {
+              "sql": "CASE WHEN POP_EST < 10000000 THEN '#deebf7' WHEN POP_EST < 100000000 THEN '#9ecae1' ELSE '#3182bd' END"
+            }
+          },
+          {
+            "type": "stroke",
+            "color": "#ffffff",
+            "width": 0.4
+          }
+        ]
+      }
+    }
+  ]
+}

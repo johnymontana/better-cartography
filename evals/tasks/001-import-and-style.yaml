@@ -1,16 +1,4 @@
-# Import a vector file and style it with a data-driven ramp.
-#
-# Schema: schemas/eval-task.schema.json (evals/README.md walks through it).
-# Check with: cd engine && cargo run -p carto-cli -- eval validate
-#
-# The assertions use implemented inspections only. Two more return when
-# their operations ship, and are not invented before:
-# - the style assertion (rule 0's fill colour is SQL, style.simple.get null)
-#   needs the imported layer's id in its arguments, which `$layer:` references
-#   (#545) provide; style.simple.get itself is implemented (#327);
-# - the image assertion (a 1200 x 800 render scored by dssim against
-#   golden/001.png within 0.02) needs render.png.render, pending on #506,
-#   and the golden image and its recipe, which #174 owns.
+# Shared CLI recipe and immutable golden: evals/README.md, Fast feedback.
 schema_version: 1
 id: 001-import-and-style
 title: Import the countries file and colour it by population with a blue ramp
@@ -28,9 +16,14 @@ preconditions:
         count: 0
 turns:
   - turn: prompt
-    text: Import the countries file and colour countries by population with a light-to-dark blue ramp.
+    text: >-
+      Import testdata/natural-earth/ne_110m_admin_0_countries.geojson as Countries.
+      Keep the map in EPSG:3857. Set a population fill SQL expression exactly:
+      CASE WHEN POP_EST < 10000000 THEN '#deebf7' WHEN POP_EST < 100000000 THEN '#9ecae1' ELSE '#3182bd' END.
+      Set a white #ffffff stroke of 0.4 points. Preserve the imported geometry.
 expected:
   outcome: completed
+  require_finish: true
   assertions:
     - assert: engine
       operation_id: layer.tree.list
@@ -44,6 +37,16 @@ expected:
       expect:
         equals:
           value: vector
+    - assert: image
+      operation_id: render.png.render
+      arguments:
+        width: 1024
+        height: 768
+        gpu: false
+        extent: {min_x: -20037508.342789244, min_y: -20037508.342789244, max_x: 20037508.342789244, max_y: 20037508.342789244}
+      reference: golden/001.png
+      metric: dssim
+      threshold: 0.02
 budgets:
   wall_seconds: 120
   tool_calls: 20

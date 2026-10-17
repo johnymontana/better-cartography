@@ -440,6 +440,21 @@ jobs:
           python3 ../scripts/test-headless-assertions.py \
             --root "$PWD/.." --carto "$PWD/target/debug/carto" \
             --runner "$PWD/../app/build/Build/Products/Debug/carto-agent-runner"
+      - name: Fast-feedback production oracles (explicit mocks)
+        working-directory: engine
+        run: |
+          cargo run -p carto-cli -- eval run ../evals/regressions/fast-feedback \
+            --root "$PWD/.." --runner "$PWD/../app/build/Build/Products/Debug/carto-agent-runner" \
+            --mock-config-dir ../evals/regressions/fast-feedback/mocks \
+            --out "$RUNNER_TEMP/fast-feedback"
+          cargo run -p carto-cli -- eval run --task ../evals/tasks/001-import-and-style.yaml \
+            --root "$PWD/.." --runner "$PWD/../app/build/Build/Products/Debug/carto-agent-runner" \
+            --runner-arg=--configuration --runner-arg="$PWD/../evals/mocks/001-import-and-style.mock.json" \
+            --out "$RUNNER_TEMP/fast-feedback-001"
+          python3 ../scripts/test-fast-feedback.py --root "$PWD/.." \
+            --carto "$PWD/target/debug/carto" \
+            --runner "$PWD/../app/build/Build/Products/Debug/carto-agent-runner" \
+            --artifacts-dir "$RUNNER_TEMP/fast-feedback-controls"
       # Hostless: the test bundle compiles the app files it tests, no app is launched.
       - name: App unit tests
         working-directory: app

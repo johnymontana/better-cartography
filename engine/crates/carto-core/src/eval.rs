@@ -266,6 +266,9 @@ pub enum ImageMetric {
 #[serde(deny_unknown_fields)]
 pub struct Expected {
     pub outcome: ExpectedOutcome,
+    /// Require an actual finish(done) on the final prompt, not completed prose.
+    #[serde(default)]
+    pub require_finish: bool,
     /// A query/inspection task whose success requires actual tool evidence.
     /// Corpus authors must mark read-only tasks; final fixture state alone does
     /// not prove that the agent read it. Existing mutation tasks default false.
