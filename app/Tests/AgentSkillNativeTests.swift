@@ -41,7 +41,7 @@ struct AgentSkillNativeTests {
         scope.whenQuiescent { session.forget() }
         chat.composer = "Which projection for Iceland?"; chat.send()
         try await eventually { !chat.busy }
-        #expect(chat.stage == .completed, chat.unavailable ?? chat.activity)
+        #expect(chat.stage == .completed, Comment(rawValue: chat.unavailable ?? chat.activity ?? "No preparation diagnostic"))
         let runner = try #require(tracked.runner)
         let summary = try #require(await runner.lastSummary)
         let receipt = try #require(summary.skillReads.first)
