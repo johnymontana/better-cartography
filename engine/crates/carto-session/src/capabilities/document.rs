@@ -334,7 +334,7 @@ pub(super) const ROWS: &[Capability] = &[
         summary: "The document card: identity, revision, schema version, name, map CRS and every layer with its revision.",
         arguments: &[],
         result: ValueType::Object {
-            doc: "DocumentInfo: document_id, parent_document_id, revision, schema_version, name, crs, layers [{id, revision}] in drawing order.",
+            doc: "DocumentInfo: document_id, parent_document_id, revision, schema_version, migrated_from_schema (when the read source was older), name, crs, layers [{id, revision}] in drawing order.",
         },
         availability: Availability::Implemented,
         effect: Effect::Inspect,

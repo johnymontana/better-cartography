@@ -184,6 +184,7 @@ class MapDocument: DraftAwareDocument {
 
     override func makeWindowControllers() {
         state.refresh(from: engine)
+        markMigratedDocumentEdited()
         hostContextSync.start()
         if jobBridge == nil { jobBridge = AgentResources.coordinator.attach(to: engine) }
         addWindowController(MapWindowController(document: self))
@@ -258,6 +259,7 @@ class MapDocument: DraftAwareDocument {
         conversationSession.documentOpened(documentID: engine.documentId(), revision: engine.revision(),
                                            packagePath: url.path)
         documentModelDidRead()
+        if !template, engine.documentInfo().migratedFromSchema != nil { recordDocumentModelMigration() }
         nativeHistory.didRead()
     }
 
@@ -378,7 +380,20 @@ class MapDocument: DraftAwareDocument {
         discardPendingDocumentEdits()
         terrainRequests.cancelAll()
         try super.revert(toContentsOf: url, ofType: typeName)
+        // super.revert cleared AppKit's change count, and its read ran as a
+        // snapshot read (bc_readingSnapshot), which readPackage does not mark:
+        // a migrated reload still needs a save for its identity to reach disk.
+        markMigratedDocumentEdited(recordingModel: true)
         state.refresh(from: engine)
+    }
+
+    /// Title-bar Edited state and autosave scheduling for a document read from
+    /// a package older than schema 5 (#521). An ordinary open marked the model
+    /// ledger in readPackage; Revert marks it here.
+    private func markMigratedDocumentEdited(recordingModel: Bool = false) {
+        guard engine.documentInfo().migratedFromSchema != nil else { return }
+        if recordingModel { recordDocumentModelMigration() }
+        updateChangeCount(.changeDone)
     }
 
     // MARK: - Actions

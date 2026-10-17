@@ -128,6 +128,11 @@ pub struct DocumentInfo {
     pub parent_document_id: Option<DocumentId>,
     pub revision: u64,
     pub schema_version: u32,
+    /// The older schema the source this session read was migrated from,
+    /// while that migration's document id and revision are not yet on
+    /// disk (#521); absent once this session has written the package.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub migrated_from_schema: Option<u32>,
     pub name: String,
     pub crs: String,
     /// Every layer, groups and what is in them included, in drawing order
@@ -179,6 +184,7 @@ impl Session {
             parent_document_id: self.project.parent_document_id,
             revision: self.project.revision,
             schema_version: self.project.schema_version,
+            migrated_from_schema: self.migrated_from_schema,
             name: self.project.name.clone(),
             crs: self.project.crs.to_auth_string(),
             layers,
@@ -290,6 +296,46 @@ impl Session {
         );
     }
 
+    /// Give `candidate`, a migrated reload of this document's own package,
+    /// this document's identity (#521). A package saved before schema 5
+    /// has no document id or revision on disk, so every read assigns a
+    /// fresh id; without this, Revert to Saved would turn the open map
+    /// into another document at revision 0. Borrows only when both this
+    /// session and the candidate were migrated on read and their package
+    /// directories canonicalize to the same path: a persisted identity is
+    /// never handed to a legacy file that later appears at the same path,
+    /// and an independent copy keeps its own id. A candidate that already
+    /// borrowed another document's identity is refused. Idempotent, so the
+    /// prepared open and its adoption may both call it.
+    pub fn inherit_legacy_identity(&self, candidate: &mut Session) -> Result<(), SessionError> {
+        if let Some(from) = candidate.inherited_identity_from {
+            if from != self.document_id() {
+                return Err(SessionError::Other(
+                    "The prepared package was read for another open document; open it again".into(),
+                ));
+            }
+            return Ok(());
+        }
+        if self.migrated_from_schema.is_none() || candidate.migrated_from_schema.is_none() {
+            return Ok(());
+        }
+        let same_package = match (self.package_dir(), candidate.package_dir()) {
+            (Some(open), Some(read)) => {
+                match (std::fs::canonicalize(open), std::fs::canonicalize(read)) {
+                    (Ok(open), Ok(read)) => open == read,
+                    _ => false,
+                }
+            }
+            _ => false,
+        };
+        if same_package {
+            candidate.project.document_id = self.document_id();
+            candidate.project.parent_document_id = self.parent_document_id();
+            candidate.inherited_identity_from = Some(self.document_id());
+        }
+        Ok(())
+    }
+
     /// Give the document a new identity, the old one becoming its parent
     /// (Save As, #324). Bumps the revision with one event (document facet
     /// `document`) and records no undo step: undo never gives a copy back
@@ -393,8 +439,8 @@ fn stale(expected: Option<u64>, actual: u64) -> Result<(), SessionError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use carto_core::Project;
     use carto_core::command::{Command, CommandError};
+    use carto_core::{Bbox, Project};
 
     const SQUARE: &str = r#"{"type": "FeatureCollection", "features": [{"type": "Feature",
         "properties": {"name": "a"}, "geometry": {"type": "Polygon",
@@ -593,6 +639,187 @@ mod tests {
         assert_eq!(reopened.revision(), 6);
         reopened.continue_revision(DocumentId::new(), 99);
         assert_eq!(reopened.revision(), 6, "another document keeps its own");
+    }
+
+    fn legacy_package(directory: &std::path::Path, name: &str) -> std::path::PathBuf {
+        let package = directory.join(name);
+        Session::new("Legacy").save_package(&package).unwrap();
+        let path = package.join("project.json");
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        json["schema_version"] = 4.into();
+        for key in ["document_id", "parent_document_id", "revision"] {
+            json.as_object_mut().unwrap().remove(key);
+        }
+        std::fs::write(path, json.to_string()).unwrap();
+        package
+    }
+
+    #[test]
+    fn legacy_revert_keeps_identity_and_advances_revision_without_saving_the_source() {
+        let directory = tempfile::tempdir().unwrap();
+        let package = legacy_package(directory.path(), "Legacy.bcarto");
+        let original_bytes = std::fs::read(package.join("project.json")).unwrap();
+        let mut session = Session::open_package(&package).unwrap();
+        assert_eq!(session.document_info().migrated_from_schema, Some(4));
+        let id = session.document_id();
+        let old_run = session.begin_agent_run(&id.to_string()).unwrap();
+        for x in 0..5 {
+            session
+                .set_view_extent(Bbox::new(f64::from(x), 0.0, f64::from(x) + 2.0, 1.0))
+                .unwrap();
+        }
+        assert_eq!(session.revision(), 5);
+        let candidate = Session::open_package(&package).unwrap();
+        assert_ne!(candidate.document_id(), id, "the source still has no ID");
+        session.replace_document(candidate).unwrap();
+        assert_eq!(session.document_id(), id);
+        assert_eq!(session.revision(), 6);
+        assert_eq!(session.parent_document_id(), None);
+        assert!(!session.can_undo());
+        assert!(!session.can_redo());
+        assert!(old_run.is_stopped());
+        assert!(session.check_revision(Some(5)).is_err());
+        assert_eq!(
+            std::fs::read(package.join("project.json")).unwrap(),
+            original_bytes
+        );
+        session
+            .replace_document(Session::open_package(&package).unwrap())
+            .unwrap();
+        assert_eq!((session.document_id(), session.revision()), (id, 7));
+        assert_eq!(session.document_info().migrated_from_schema, Some(4));
+        // The first actual save persists the established identity, without a
+        // new migration identity on the next ordinary open.
+        session.save_package(&package).unwrap();
+        assert_eq!(session.document_info().migrated_from_schema, None);
+        let reopened = Session::open_package(&package).unwrap();
+        assert_eq!((reopened.document_id(), reopened.revision()), (id, 7));
+        assert_eq!(reopened.document_info().migrated_from_schema, None);
+    }
+
+    #[test]
+    fn independent_legacy_copies_and_save_as_do_not_borrow_the_old_identity() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = legacy_package(directory.path(), "First.bcarto");
+        let second = legacy_package(directory.path(), "Second.bcarto");
+        assert_eq!(
+            std::fs::read(first.join("project.json")).unwrap(),
+            std::fs::read(second.join("project.json")).unwrap()
+        );
+        let mut session = Session::open_package(&first).unwrap();
+        let first_id = session.document_id();
+        let other = Session::open_package(&second).unwrap();
+        let other_id = other.document_id();
+        session.replace_document(other).unwrap();
+        assert_eq!(session.document_id(), other_id);
+        assert_ne!(session.document_id(), first_id);
+        assert_eq!(session.revision(), 0);
+        // Actual Save As publication/adoption ends the migrated state.
+        let copy = session
+            .complete_package_write(session.snapshot_package_write().unwrap().prepare().unwrap())
+            .unwrap()
+            .with_new_document_identity()
+            .unwrap();
+        let copy_id = copy.project().document_id;
+        let destination = directory.path().join("Saved Copy.bcarto");
+        copy.write_atomic(&destination, None).unwrap();
+        assert!(session.adopt_document_identity(&copy));
+        assert_eq!(session.document_info().migrated_from_schema, None);
+        assert!(session.record_package_write(&copy, destination.clone()));
+        assert_eq!(session.document_id(), copy_id);
+        assert_eq!(
+            Session::open_package(&destination).unwrap().document_id(),
+            copy_id
+        );
+        session
+            .replace_document(Session::open_package(&second).unwrap())
+            .unwrap();
+        assert_ne!(session.document_id(), copy_id);
+        assert_ne!(session.document_id(), other_id);
+    }
+
+    #[test]
+    fn persisted_ids_are_authoritative_and_foreign_json_releases_legacy_source_binding() {
+        let directory = tempfile::tempdir().unwrap();
+        let package = legacy_package(directory.path(), "Legacy.bcarto");
+        let legacy_bytes = std::fs::read(package.join("project.json")).unwrap();
+        let mut session = Session::open_package(&package).unwrap();
+        let original_id = session.document_id();
+        let persisted = Project::new("Persisted other document");
+        std::fs::write(package.join("project.json"), persisted.to_json().unwrap()).unwrap();
+        session
+            .replace_document(Session::open_package(&package).unwrap())
+            .unwrap();
+        assert_eq!(session.document_id(), persisted.document_id);
+        assert_ne!(session.document_id(), original_id);
+        let foreign = Project::new("Unrelated raw JSON");
+        session
+            .load_project_json(&foreign.to_json().unwrap())
+            .unwrap();
+        assert_eq!(session.document_info().migrated_from_schema, None);
+        std::fs::write(package.join("project.json"), legacy_bytes).unwrap();
+        let candidate = Session::open_package(&package).unwrap();
+        let fresh_id = candidate.document_id();
+        session.replace_document(candidate).unwrap();
+        assert_eq!(session.document_id(), fresh_id);
+        assert_ne!(session.document_id(), foreign.document_id);
+        assert_ne!(session.document_id(), original_id);
+    }
+
+    #[test]
+    fn a_candidate_borrowed_for_another_document_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let package = legacy_package(directory.path(), "A.bcarto");
+        let mut session = Session::open_package(&package).unwrap();
+        let id = session.document_id();
+        let mut candidate = Session::open_package(&package).unwrap();
+        session.inherit_legacy_identity(&mut candidate).unwrap();
+        assert_eq!(candidate.document_id(), id);
+        session.inherit_legacy_identity(&mut candidate).unwrap();
+        assert_eq!(candidate.document_id(), id, "idempotent");
+        session.replace_document(Session::new("other")).unwrap();
+        let other = session.document_id();
+        assert!(session.replace_document(candidate).is_err());
+        assert_eq!(session.document_id(), other);
+        assert_eq!(session.project().name, "other");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_legacy_reload_borrows_through_a_symlinked_package_location() {
+        let directory = tempfile::tempdir().unwrap();
+        let package = legacy_package(directory.path(), "Original.bcarto");
+        let alias = directory.path().join("Alias.bcarto");
+        std::os::unix::fs::symlink(&package, &alias).unwrap();
+        let mut session = Session::open_package(&package).unwrap();
+        let id = session.document_id();
+        // AppKit reports its own spelling of the URL; the engine compares
+        // canonical paths.
+        session.set_native_package_location(Some(alias)).unwrap();
+        let mut candidate = Session::open_package(&package).unwrap();
+        session.inherit_legacy_identity(&mut candidate).unwrap();
+        assert_eq!(candidate.document_id(), id);
+        session.replace_document(candidate).unwrap();
+        assert_eq!((session.document_id(), session.revision()), (id, 1));
+    }
+
+    #[test]
+    fn load_project_json_reports_migration_from_its_source_schema() {
+        let mut session = Session::new("t");
+        assert_eq!(session.document_info().migrated_from_schema, None);
+        let mut legacy: serde_json::Value =
+            serde_json::from_str(&Project::new("Legacy").to_json().unwrap()).unwrap();
+        legacy["schema_version"] = 4.into();
+        for key in ["document_id", "parent_document_id", "revision"] {
+            legacy.as_object_mut().unwrap().remove(key);
+        }
+        session.load_project_json(&legacy.to_string()).unwrap();
+        assert_eq!(session.document_info().migrated_from_schema, Some(4));
+        session
+            .load_project_json(&Project::new("Current").to_json().unwrap())
+            .unwrap();
+        assert_eq!(session.document_info().migrated_from_schema, None);
     }
 
     #[test]

@@ -1867,6 +1867,9 @@ pub struct DocumentInfo {
     pub parent_document_id: Option<String>,
     pub revision: u64,
     pub schema_version: u32,
+    /// The older schema the read source was migrated from while its
+    /// assigned id is not yet on disk (#521); the document needs a save.
+    pub migrated_from_schema: Option<u32>,
     pub name: String,
     pub crs: String,
     pub layers: Vec<LayerRevision>,
@@ -1879,6 +1882,7 @@ impl From<carto_session::DocumentInfo> for DocumentInfo {
             parent_document_id: i.parent_document_id.map(|id| id.to_string()),
             revision: i.revision,
             schema_version: i.schema_version,
+            migrated_from_schema: i.migrated_from_schema,
             name: i.name,
             crs: i.crs,
             layers: i
@@ -2276,6 +2280,22 @@ mod tests {
     use super::*;
 
     const LAYER: &str = "6a1f0f0e-8d3b-4c55-9a51-2b7f1e0c9d41";
+
+    #[test]
+    fn document_info_reports_migration_through_the_ffi() {
+        let directory = tempfile::tempdir().unwrap();
+        let package = crate::package::legacy_package(directory.path());
+        let engine = Engine::new();
+        assert_eq!(engine.document_info().migrated_from_schema, None);
+        engine
+            .open_package(package.to_string_lossy().into())
+            .unwrap();
+        let info = engine.document_info();
+        assert_eq!(
+            (info.schema_version, info.migrated_from_schema),
+            (5, Some(4))
+        );
+    }
 
     /// Assets through the engine: imported under a unique name, listed,
     /// read back, and replaced as a document read does.

@@ -115,7 +115,10 @@ impl Engine {
     ) -> Result<Arc<PreparedPackageOpen>, EngineError> {
         let source =
             std::fs::canonicalize(&path).map_err(|error| EngineError::Failed(error.to_string()))?;
-        let session = carto_session::Session::open_package(&source)?;
+        let mut session = carto_session::Session::open_package(&source)?;
+        // A migrated reload of the open package reports the open document's
+        // id before the host registers it (#521).
+        self.with(|current| current.inherit_legacy_identity(&mut session))?;
         Ok(Arc::new(PreparedPackageOpen {
             session: Mutex::new(Some(session)),
             source,
@@ -190,8 +193,68 @@ impl Engine {
 }
 
 #[cfg(test)]
+pub(crate) fn legacy_package(directory: &Path) -> PathBuf {
+    let package = directory.join("legacy.bcarto");
+    Engine::new()
+        .save_package(package.to_string_lossy().into())
+        .unwrap();
+    let file = package.join("project.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    json["schema_version"] = 4.into();
+    for key in ["document_id", "parent_document_id", "revision"] {
+        json.as_object_mut().unwrap().remove(key);
+    }
+    std::fs::write(file, json.to_string()).unwrap();
+    package
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepared_legacy_identity_cannot_survive_another_document() {
+        let directory = tempfile::tempdir().unwrap();
+        let package = legacy_package(directory.path());
+        let engine = Engine::new();
+        engine
+            .open_package(package.to_string_lossy().into())
+            .unwrap();
+        engine.set_crs("EPSG:4326".into()).unwrap();
+        let original = engine.document_id();
+        let prepared = engine
+            .prepare_package_open(package.to_string_lossy().into())
+            .unwrap();
+        assert_eq!(prepared.document_id().unwrap(), original);
+        engine.new_project("Different current map".into()).unwrap();
+        assert_ne!(engine.document_id(), original);
+        let before = engine.project_json().unwrap();
+        assert!(engine.adopt_package_open(prepared).is_err());
+        assert_eq!(engine.project_json().unwrap(), before);
+    }
+
+    #[test]
+    fn prepared_legacy_revert_reports_the_actual_identity_before_native_registration() {
+        let directory = tempfile::tempdir().unwrap();
+        let package = legacy_package(directory.path());
+        let engine = Engine::new();
+        let file = package.join("project.json");
+        let source = std::fs::read_to_string(&file).unwrap();
+        engine
+            .open_package(package.to_string_lossy().into())
+            .unwrap();
+        let id = engine.document_id();
+        let before = engine.project_json().unwrap();
+        let prepared = engine
+            .prepare_package_open(package.to_string_lossy().into())
+            .unwrap();
+        assert_eq!(prepared.document_id().unwrap(), id);
+        assert_eq!(engine.project_json().unwrap(), before);
+        engine.adopt_package_open(prepared).unwrap();
+        assert_eq!((engine.document_id(), engine.revision()), (id, 1));
+        assert_eq!(std::fs::read_to_string(file).unwrap(), source);
+    }
 
     #[test]
     fn prepared_open_does_not_replace_current_document_until_adopted() {

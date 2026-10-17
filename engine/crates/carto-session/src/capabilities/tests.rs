@@ -17,6 +17,10 @@ use super::*;
 /// needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Session.inherit_legacy_identity",
+        "#521 candidate identity plumbing for a migrated reload of the open package, called by replace_document and the FFI's prepared open; reopening remains document.package.open",
+    ),
+    (
         "Session.finish_proposal_begin",
         "#501 exact-origin publication of ordinary off-lock staging; no model authority",
     ),
