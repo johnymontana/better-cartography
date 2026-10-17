@@ -104,7 +104,7 @@ All six recommendations were accepted by the owner on 2026-10-16.
 |---|---|---|
 | D1 | Where does the Chat transcript live once the composer and cards are primary? | An inspector **Assistant** tab next to Style · Data · History, holding the conversation, questions, approvals and history. This is the shared utility area #726 already specifies. |
 | D2 | Escape (the #507 / #726 conflict) | Escape dismisses the topmost transient (card, menu, composer focus) or cancels a drag. It never stops the assistant; Stop is ⌘. and the Stop buttons. |
-| D3 | Compact window | The outer native window minimum is 800×500 logical points. Inspector docks at widths ≥1100 pt; Layers docks at ≥900 pt. Below those thresholds the toolbar buttons open one temporary overlay at a time. The composer narrows with its canvas and compact cards anchor above it with bounded scrolling. An unsaved inspector edit keeps that panel docked; the unedited sidebar yields first. Escape never accepts or discards the draft. See the D3 handoff below and concept boards 11–13. #764 does not gate #726: #726 starts with these constants and adopts the measured thresholds when available. |
+| D3 | Compact window | The outer native window minimum is 800×500 logical points. Inspector docks at widths ≥1100 pt; Layers docks at ≥900 pt. Below those thresholds the toolbar buttons open one temporary overlay at a time. The composer narrows with its canvas and compact cards anchor above it with bounded scrolling. An unsaved inspector edit keeps that panel docked; the unedited sidebar yields first. Escape never accepts or discards the draft. See the D3 handoff below and concept boards 11–13. #764 does not gate #726: #726 starts with these provisional constants and must measure the actual 800×500 toolbar/content-layout, attribute-table and canvas rectangles, then confirm or revise the thresholds before it ships. |
 | D4 | Workspace tabs before their milestones | Hidden until the first capability ships: Geoprocessing in M3.5, Catalog in M4. |
 | D5 | Page metaphor before M5 | Keep the canvas full bleed until #61; do not fake a page. |
 | D6 | Glass budget | DS-GLASS as above. |
@@ -126,8 +126,12 @@ Boards [11](../../../design/native-v0.2/boards/11-compact-800.jpg),
 `--demo compact-800/compact-900/compact-1100 --size 800x500/900x500/1100x500` respectively.
 `--demo compact-edit --size 800x500` exercises the retained pending inspector text.
 They are scripted concept captures, distinct from the actual native measurements below.
-Owner board review remains pending. The 1100/900 constants are the initial D3 design
-thresholds; the production shell must verify its own control layout and preserve draft owners.
+**Owner acceptance, 2026-10-16:** the owner accepted boards 11–13 in this chat and directed:
+“Accept boards; defer measurements to #726 before it ships.” Exact native 800×500 toolbar,
+content-layout, attribute-table and canvas measurements therefore transfer from #764 to #726;
+they are not completed or waived. #726 must record them and confirm or revise the provisional
+1100/900 production thresholds before it ships. The production shell must also preserve draft
+owners. This owner disposition changes the measurement's issue ownership, not its evidence.
 #764 does not gate #726 and does not qualify native focus, accessibility or model behavior.
 
 Native 800×500 measurements: **UNMET, 2026-10-16**. The untouched Debug/ad-hoc runtime
@@ -155,7 +159,8 @@ actual toolbar/content-layout, table and canvas rectangles through the native vi
 or an already-authorized accessibility client; record those values, source/build and macOS
 here. Check both panel buttons, scrolling, the narrower composer and reachable card actions
 against boards 11–13 in #726's implementation, then confirm or revise the 1100/900 constants.
-Owner review of boards 11–13 and the exact native geometry check remain open.
+The owner accepted boards 11–13. The exact native geometry check remains unmet and is owned by
+#726 before it ships, under the owner disposition above.
 
 ## Process changes
 
