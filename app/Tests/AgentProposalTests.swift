@@ -387,7 +387,7 @@ extension AgentProposalTests {
         let old = Outcome.decode(try document.engine.invoke(operationId: "agent.proposal.get", argumentsJson: #"{"operation_id":"unrelated-card"}"#, expectedRevision: nil, idempotencyKey: nil))
         if case .success(_, let record, _) = old {
             #expect(record["state"]?.stringValue == "discarded")
-            #expect(record["base_revision"] == .number(Double(oldBase)))
+            #expect(record["base_revision"] == .integer(Int64(oldBase)))
         } else { Issue.record("Actual old immutable record must remain inspectable") }
         await model.apply()
         #expect(document.engine.listLayers().first { $0.id == other }?.opacity == 0.2)

@@ -175,6 +175,11 @@ struct NativeAgentChatTests {
     @Test func reprepareRunsTheTrustedGoalAgainAndReadsTheActualManualWidth() async throws {
         let root = try directory()
         let document = MapDocument(); defer { document.close() }
+        let defaultsName = "ProposalReprepareScope-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let settings = AgentChatSettings(defaults: defaults)
+        settings.mode = .full // Proposal tools are outside the old preview-only fixture scope.
         let layer = try lineFixture(document: document, root: root)
         #expect(try document.engine.setSimpleStyle(layerId: layer, style: .init(
             fill: nil, stroke: .init(r: 0, g: 80, b: 180, a: 255), strokeWidth: 1)))
@@ -182,9 +187,11 @@ struct NativeAgentChatTests {
         let originalRevision = document.engine.revision()
         func proposal(_ id: String, revision: UInt64) -> String {
             JSONValue.object(["operation_id": .string(id), "title": .string("Readable trail"),
-                "rationale": .string("Compare a stronger stroke before applying."), "base_revision": .number(Double(revision)),
-                "steps": .array([.object(["operation": .string("style.simple.set"), "arguments": .object([
-                    "layer_id": .string(layer), "width": .number(2)])])])]).jsonText
+                "rationale": .string("Compare a stronger stroke before applying."), "base_revision": .integer(Int64(revision)),
+                // The real SDK schema represents this nested free-form value as JSON text;
+                // ArgumentNormalizer still decodes it before the engine validates the step.
+                "steps": .array([.object(["operation": .string("style.simple.set"), "arguments": .string(JSONValue.object([
+                    "layer_id": .string(layer), "width": .number(2)]).jsonText)])])]).jsonText
         }
         let chat = try await model(document: document, root: root.appendingPathComponent("history"), script: [
             FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
@@ -194,7 +201,7 @@ struct NativeAgentChatTests {
             FakeTurn(steps: [.toolCall(name: "style_simple_get", argumentsJSON: JSONValue.object(["layer_id": .string(layer)]).jsonText)]),
             FakeTurn(steps: [.toolCall(name: "agent_proposal_begin", argumentsJSON: proposal("current-width", revision: originalRevision + 1))]),
             FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"The fresh proposal uses the current width and still requires Apply.","outcome":"done"}"#)]),
-        ])
+        ], settings: settings)
         #expect(document.installChatPresentationForTesting(chat))
         let goal = "Make this trail easier to read"
         chat.composer = goal; chat.send()
