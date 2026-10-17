@@ -4,3 +4,5 @@ Requests keep their captured selection through preparation, questions and steeri
 revision and view facts remain current. Escape hides without clearing or stopping.
 Menu-backed Apply, Compare and Stop preserve text editors, pending drafts, native
 Undo and per-map ownership. Questions expose separately named option controls.
+Bundled skill reads and their versioned transcript identities use the same captured
+request context; answering a question does not attach a later map selection.

@@ -31,7 +31,8 @@ struct NativeAgentChatTests {
 
     private func model(document: MapDocument, root: URL, script: [FakeTurn], probe: GenerationProbe? = nil,
                        settings: AgentChatSettings? = nil, preparationGate: ComposerPreparationGate? = nil,
-                       preparationProbe: ComposerPreparationProbe? = nil) async throws -> AgentChatModel {
+                       preparationProbe: ComposerPreparationProbe? = nil,
+                       skillLibrary: BundledSkillLibrary? = nil) async throws -> AgentChatModel {
         let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "test/chat45", revision: "pinned"), runtime: "fake", weightsBytes: 0)
         let provider = FakeModelProvider(model: FakeLanguageModel(script: script, capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
         probe?.provider = provider
@@ -50,7 +51,7 @@ struct NativeAgentChatTests {
                                               prepareProfile: { coordinator in
             if let preparationGate { await preparationGate.wait() }
             try await coordinator.ensureProvider(provider, role: .text); return profile
-        })
+        }, skillLibrary: skillLibrary)
         let scope = try #require(ConversationFixtureScope.current)
         if let preparationGate { scope.beforeStop { await preparationGate.release() } }
         let tracked = FixtureBackend(backend: backend, session: session, coordinator: coordinator, scope: scope,
@@ -705,6 +706,91 @@ private actor ComposerPreparationGate {
 }
 
 extension NativeAgentChatTests {
+    /// The merged skill loader must use this same immutable submission binding,
+    /// including an explicit opt-out, through SDK preflight and a real question.
+    @Test(arguments: [false, true])
+    func actualBundledSkillAndQuestionKeepComposerContextAndOriginalHistory(attachesSelection: Bool) async throws {
+        let root = try directory(); let document = MapDocument(); defer { document.close() }
+        let first = try lineFixture(document: document, root: root)
+        let second = try document.engine.importVector(path: root.appendingPathComponent("river.geojson").path, name: "Later selection")
+        document.state.refresh(from: document.engine); document.state.selectedLayerIDs = [first]
+        document.state.selectedFeatureLayerID = first; document.state.selectedFeatureIDs = [0]
+        document.state.selectedLabel = SelectedLabel(layerID: first, featureID: 0)
+        let library = try BundledSkillLibrary(directory: URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../skills").standardized, manifest: CapabilityManifest(json: document.engine.capabilitiesJson()))
+        let skill = try library.read(id: "projection-selection")
+        let defaultsName = "507-skill-context-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let settings = AgentChatSettings(defaults: defaults); settings.mode = .full
+        let historyRoot = root.appendingPathComponent("history")
+        let chat = try await model(document: document, root: historyRoot, script: [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"projection-selection"}"#)]),
+            .init(steps: [.toolCall(name: "ask_user", argumentsJSON: #"{"question":"Which area should I inspect?","options":["Iceland"]}"#)]),
+            .init(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"control","reason":"host.selection.get"}"#)]),
+            .init(steps: [.toolCall(name: "host_selection_get", argumentsJSON: "{}")]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Read the bundled projection guidance and inspected the submitted selection; no projection edit was requested or made.","outcome":"done"}"#)]),
+        ], settings: settings, skillLibrary: library)
+        chat.includesSelection = attachesSelection
+        let goal = "Which projection for Iceland?"
+        chat.composer = goal; chat.submitComposer()
+        let captured = try #require(chat.activeSubmissionContext)
+        #expect(chat.composer.isEmpty && captured.source == (attachesSelection ? .currentSelection : .noSelection))
+        try await eventually(model: chat) { chat.question != nil }
+        #expect(chat.activeSubmissionContext == captured && document.matchesAgentSubmissionContext(captured))
+        #expect(chat.rows.filter { $0.kind == .skill }.count == 1)
+        #expect(chat.rows.contains { $0.kind == .skill && $0.text.contains(skill.identity.sha256) })
+        document.state.selectedLayerIDs = [second.id]
+        document.state.selectedFeatureLayerID = second.id; document.state.selectedFeatureIDs = []
+        document.state.selectedLabel = nil
+        document.undoManager?.beginUndoGrouping()
+        #expect(document.performEngineEdit("Manual later name") { try $0.renameLayer(id: second.id, name: "Manual later name") })
+        document.undoManager?.endUndoGrouping()
+        document.state.extent = ViewExtent(minX: -8, minY: -6, maxX: 9, maxY: 10)
+        let projectAfterManualEdit = try document.engine.projectJson(), revision = document.engine.revision()
+        try await document.synchronizeAgentContext()
+        chat.composer = "Iceland"; chat.submitComposer()
+        #expect(chat.activeSubmissionContext == captured)
+        try await eventually(model: chat) { !chat.busy }
+        #expect(chat.stage == .completed && chat.activeSubmissionContext == nil)
+        #expect(!document.matchesAgentSubmissionContext(captured))
+        let (store, _) = try ConversationService(rootDirectory: historyRoot).store(for: document.engine.documentId(),
+            parentDocumentID: nil, currentRevision: revision, jobs: NoJobOutcomes(), packagePath: nil)
+        ConversationFixtureScope.current?.track(store)
+        let conversation = try #require(chat.conversationID)
+        let events = store.recentEvents(conversationID: conversation)
+        let skillEvent = try #require(events.first { $0.kind == .toolResult && $0.capabilityID == nil
+            && $0.payload.flatMap { try? JSONValue.parse($0.json) }?["tool"] == .string("read_skill") })
+        let skillMetadata = try JSONValue.parse(#require(skillEvent.payload).json)
+        #expect(skillMetadata["identity"]?["id"] == .string(skill.identity.id))
+        #expect(skillMetadata["identity"]?["version"] == .string(skill.identity.version))
+        #expect(skillMetadata["identity"]?["sha256"] == .string(skill.identity.sha256))
+        #expect(skillMetadata["observed_by_model"] == .bool(true))
+        #expect(skillMetadata["result_delivery"]?["status"] == .string("complete"))
+        let selectionEvent = try #require(events.first { $0.kind == .toolResult && $0.capabilityID == "host.selection.get" })
+        guard case .success(_, let result, _) = try JSONDecoder().decode(Outcome.self,
+            from: Data(#require(selectionEvent.payload).json.utf8)) else {
+            Issue.record("The actual skill/question continuation must inspect its original context"); return
+        }
+        #expect(result["selected_layer_ids"] == .array(attachesSelection ? [.string(first)] : []))
+        for key in ["selected_feature_ids", "selected_label_ids"] {
+            #expect(result[key] == .array(attachesSelection ? [.array([.string(first), .integer(0)])] : []))
+        }
+        #expect(result["revision"] == .integer(Int64(revision)))
+        let runID = try #require(skillEvent.runID)
+        #expect(selectionEvent.runID == runID && skillEvent.operationKey?.runID == runID)
+        #expect(events.contains { $0.kind == .userPrompt && $0.runID == runID && $0.text == goal })
+        #expect(events.contains { $0.kind == .questionAnswered && $0.runID == runID && $0.text == "Iceland" })
+        #expect(try document.engine.projectJson() == projectAfterManualEdit && document.engine.revision() == revision)
+        #expect(document.state.selectedLayerIDs == [second.id] && document.state.selectedFeatureIDs.isEmpty && document.state.selectedLabel == nil)
+        #expect(document.undoManager?.undoActionName == "Manual later name")
+        chat.reload(conversationID: conversation); try await eventually(model: chat) { !chat.loadingHistory }
+        #expect(chat.rows.filter { $0.kind == .skill }.count == 1)
+        #expect(chat.rows.contains { $0.kind == .skill && $0.operationKey == skillEvent.operationKey?.description })
+        #expect(chat.rows.contains { $0.kind == .user && $0.text == goal })
+        #expect(try document.engine.projectJson() == projectAfterManualEdit && document.engine.revision() == revision)
+    }
+
     @Test func composerCapturedSelectionSurvivesActualPreparationWhileRevisionAndViewStayCurrent() async throws {
         let root = try directory(); let document = MapDocument(); defer { document.close() }
         let first = try lineFixture(document: document, root: root)
