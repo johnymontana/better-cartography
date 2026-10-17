@@ -18,11 +18,11 @@ struct AgentProposalTests {
         document.importFile(at: source); manager.endUndoGrouping()
         return (document, try #require(document.engine.listLayers().first).id, directory)
     }
-    private func stageCompletion(_ document: MapDocument, layer: String, id: String) throws -> AgentToolCompletion {
+    private func stageCompletion(_ document: MapDocument, layer: String, id: String, opacity: Double = 0.5) throws -> AgentToolCompletion {
         let revision = document.engine.revision()
         let arguments: JSONValue = .object(["operation_id": .string(id), "title": .string("Emphasize trail"),
             "rationale": .string("A stronger trail stays visible in print."), "base_revision": .number(Double(revision)),
-            "steps": .array([.object(["operation": .string("layer.opacity.set"), "arguments": .object(["layer_id": .string(layer), "opacity": .number(0.5)])])])])
+            "steps": .array([.object(["operation": .string("layer.opacity.set"), "arguments": .object(["layer_id": .string(layer), "opacity": .number(opacity)])])])])
         let outcome = Outcome.decode(try document.engine.invoke(operationId: "agent.proposal.begin", argumentsJson: arguments.jsonText, expectedRevision: revision, idempotencyKey: nil))
         #expect(outcome.tag == "success")
         return AgentToolCompletion(key: .init(runID: UUID(), index: 1), operationID: "agent.proposal.begin", arguments: arguments, expectedRevision: revision, outcome: outcome)
@@ -263,6 +263,53 @@ struct AgentProposalTests {
 }
 
 extension AgentProposalTests {
+    @Test(arguments: [false, true])
+    func verifiedBeginRetiresPendingRefreshAndSettlesItsActualCurrentCandidate(replace: Bool) async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let model = document.proposalModel
+        let engine = document.engine
+        let before = try engine.projectJson(); let revision = engine.revision()
+        let undo = document.undoManager?.undoActionName; let dirty = document.isDocumentEdited
+        let incarnation = engine.documentLifecycleControl().incarnationId()
+        let first = try stageCompletion(document, layer: layer, id: "pending-refresh")
+        let originalContext = ProposalRequestContext(humanRequest: "Make this trail easier to read",
+            runID: first.key.runID, documentID: engine.documentId(), incarnation: incarnation, targetLayerIDs: [layer])
+        model.accept(first, expectedIncarnation: incarnation, context: originalContext)
+        let oldCompletion = try #require(model.pendingRefreshCompletionForTesting())
+        #expect(model.isBusy && model.status == nil && model.beforeImage == nil && model.afterImage == nil)
+
+        // No MainActor suspension has occurred: the real first refresh Task is
+        // pending, so its completion can only arrive after the next adoption.
+        // Both receipts below come from actual Engine operations, not invented
+        // records or a mutable busy-state seam.
+        if replace {
+            let cancelled = Outcome.decode(try engine.invoke(operationId: "agent.proposal.cancel",
+                argumentsJson: #"{"operation_id":"pending-refresh"}"#, expectedRevision: nil, idempotencyKey: nil))
+            #expect(cancelled.tag == "success")
+        }
+        let nextID = replace ? "replacement-refresh" : "pending-refresh"
+        let nextOpacity = replace ? 0.25 : 0.5
+        let next = try stageCompletion(document, layer: layer, id: nextID, opacity: nextOpacity)
+        let currentContext = ProposalRequestContext(humanRequest: originalContext.humanRequest,
+            runID: next.key.runID, documentID: originalContext.documentID, incarnation: incarnation, targetLayerIDs: [layer])
+        model.accept(next, expectedIncarnation: incarnation, context: currentContext)
+        let currentCompletion = try #require(model.pendingRefreshCompletionForTesting())
+        #expect(model.record?.operationID == nextID && model.requestContext == currentContext)
+        await oldCompletion()
+        await currentCompletion()
+
+        #expect(!model.isBusy && model.message == nil)
+        #expect(model.record?.operationID == nextID && model.status?.record.operationID == nextID)
+        #expect(model.status?.validity == "current" && model.status?.currentRevision == revision)
+        #expect(model.record?.steps.first?.after == .number(nextOpacity))
+        #expect(model.requestContext == currentContext && model.requestContext != originalContext)
+        #expect(model.beforeImage != nil && model.afterImage != nil && model.hasComparison && model.canApply)
+        #expect(model.status?.rows.first?.revertState == "not_applied")
+        #expect(try engine.projectJson() == before && engine.revision() == revision)
+        #expect(document.undoManager?.undoActionName == undo && document.isDocumentEdited == dirty)
+        await model.discard()
+    }
     private func settle(_ model: AgentProposalModel) async throws {
         let deadline = Date().addingTimeInterval(20)
         while model.isBusy, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }

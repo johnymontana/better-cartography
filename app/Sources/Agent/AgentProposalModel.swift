@@ -89,6 +89,14 @@ final class AgentProposalModel {
     private var revertRequests: [UInt32: String] = [:]
 
     init(document: MapDocument) { self.document = document }
+    #if DEBUG
+    /// Read-only completion of the actual owned task; tests cannot cancel it or
+    /// replace its engine result through this snapshot.
+    func pendingRefreshCompletionForTesting() -> (@Sendable () async -> Void)? {
+        guard let pending = task else { return nil }
+        return { await pending.value }
+    }
+    #endif
     var hasProposal: Bool { record?.state == "previewing" }
     var hasAppliedCard: Bool { record?.state == "applied" }
     var hasCard: Bool { hasProposal || hasAppliedCard }
@@ -127,7 +135,10 @@ final class AgentProposalModel {
             invalidate(); return
         }
         guard completion.operationID == "agent.proposal.begin", next.state == "previewing" else { return }
-        control?.stop(); task?.cancel(); request = UUID()
+        control?.stop(); control = nil; task?.cancel(); task = nil; request = UUID()
+        // The retired task cannot clear busy after its request token changes.
+        // Reset that presentation ownership before starting the accepted refresh.
+        isBusy = false
         record = next; status = nil; incarnation = lifecycle.incarnationId(); showingAfter = true; isCardVisible = true
         beforeImage = nil; afterImage = nil; message = nil; revertRequests = [:]
         requestContext = context.flatMap { value in
