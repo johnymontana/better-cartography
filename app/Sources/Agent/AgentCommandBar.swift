@@ -1,6 +1,9 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoAgent
 import Foundation
 import Observation
+import SwiftUI
 
 /// Per-window presentation only. The document's AgentChatModel continues to own
 /// the one draft, conversation, decisions and run when this surface is hidden.
@@ -8,11 +11,190 @@ import Observation
 final class AgentComposerPresentation {
     var isPresented = true
     var focusRequest: UInt64 = 0
+    fileprivate var controlBounds: [CGRect] = []
 
     func showAndFocus() {
         isPresented = true
         focusRequest &+= 1
     }
 
-    func hide() { isPresented = false }
+    func hide() { isPresented = false; controlBounds = [] }
+}
+
+/// Board01 callout8 / board03 callout4, DB-15. One retained composer and the
+/// existing proposal surface above the same Metal canvas; no runtime owner.
+@MainActor
+struct AgentCanvasOverlay: View {
+    let document: MapDocument
+    let presentation: AgentComposerPresentation
+    @FocusState private var focused: Bool
+    private let suggestions = [
+        "Inspect the selected layer",
+        "Make the selected layer stand out",
+        "Help improve label readability",
+    ]
+
+    init(document: MapDocument, presentation: AgentComposerPresentation) {
+        self.document = document; self.presentation = presentation
+    }
+
+    var body: some View {
+        let _ = document.state.refreshGeneration
+        let incarnation = document.engine.documentLifecycleControl().incarnationId()
+        GeometryReader { geometry in
+            ZStack(alignment: .bottom) {
+                AgentProposalOverlay(model: document.proposalModel, bottomInset: presentation.isPresented ? 94 : 0)
+                VStack(spacing: 8) {
+                    if presentation.isPresented, let question = document.chatModel.question {
+                        CartoFloatingCard(title: "Waiting for you") {
+                            ScrollView {
+                                AgentQuestionOptions(model: document.chatModel, question: question,
+                                    isPresented: { presentation.isPresented })
+                            }
+                        }
+                        .frame(maxWidth: 520, maxHeight: max(40, geometry.size.height - 150))
+                        .background(boundsReader)
+                    }
+                    if focused, document.chatModel.composer.isEmpty, !document.chatModel.busy,
+                       !document.chatModel.hasInFlightEffect, presentation.isPresented {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack {
+                                ForEach(suggestions, id: \.self) { suggestion in
+                                    Button(suggestion) {
+                                        guard presentation.isPresented, isCurrent(incarnation) else { return }
+                                        document.chatModel.composer = suggestion
+                                    }
+                                        .buttonStyle(.bordered).controlSize(.small)
+                                        .accessibilityHint("Fill the draft without sending")
+                                }
+                            }
+                        }.background(boundsReader)
+                    }
+                    composer
+                        .opacity(presentation.isPresented ? 1 : 0)
+                        .allowsHitTesting(presentation.isPresented)
+                        .accessibilityHidden(!presentation.isPresented)
+                        .background(boundsReader)
+                }
+                .frame(maxWidth: min(600, max(0, geometry.size.width - 24)))
+                .padding(12)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .coordinateSpace(name: "assistantCanvas")
+            .onPreferenceChange(AgentComposerBounds.self) { bounds in
+                let current = presentation.isPresented ? bounds : []
+                if presentation.controlBounds != current { presentation.controlBounds = current }
+            }
+            .onChange(of: presentation.focusRequest) { _, _ in focused = true }
+            .onChange(of: presentation.isPresented) { _, shown in if !shown { focused = false } }
+        }
+    }
+
+    private var boundsReader: some View {
+        GeometryReader { proxy in
+            Color.clear.preference(key: AgentComposerBounds.self,
+                value: [proxy.frame(in: .named("assistantCanvas"))])
+        }
+    }
+
+    private var composer: some View {
+        let model = document.chatModel
+        let incarnation = document.engine.documentLifecycleControl().incarnationId()
+        // A new incarnation mounts a new native field. Retained old delegates
+        // still own only their original guarded binding, never a replacement.
+        let draft = Binding(get: { model.composer }, set: { value in
+            let current = document.engine.documentLifecycleControl()
+            guard !current.isClosed(), current.incarnationId() == incarnation else { return }
+            model.composer = value
+        })
+        return VStack(alignment: .leading, spacing: 4) {
+            if !model.includesSelection, model.canChangeSubmissionContext {
+                Button("Attach current selection") { if isCurrent(incarnation) { model.includesSelection = true } }
+                    .buttonStyle(.plain).font(.caption)
+            }
+            CartoComposerField(text: draft, focus: $focused,
+                context: contextChip,
+                placeholder: model.question == nil ? "Describe a change to your map…" : "Your answer…",
+                isBusy: model.busy, canSubmit: model.canSubmitComposer,
+                onSubmit: { guard isCurrent(incarnation) else { return }; model.submitComposer() },
+                onRemoveContext: model.canChangeSubmissionContext ? { if isCurrent(incarnation) { model.includesSelection = false } } : nil,
+                onStop: model.busy ? { if isCurrent(incarnation), model.canStop { model.stop() } } : nil,
+                isInputEnabled: true, allowsBusySubmission: model.question != nil,
+                isStopEnabled: model.canStop)
+            Text(AgentActivityPresentation(document: document).detail)
+                .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                .accessibilityLabel("Assistant activity: \(AgentActivityPresentation(document: document).detail)")
+        }.id(incarnation)
+    }
+    private func isCurrent(_ incarnation: String) -> Bool {
+        let current = document.engine.documentLifecycleControl()
+        return !current.isClosed() && current.incarnationId() == incarnation
+    }
+    private var contextChip: CartoComposerContext? {
+        let model = document.chatModel
+        if let owned = model.activeSubmissionContext {
+            return CartoComposerContext(title: "This run: \(owned.title)", systemImage: "paperclip")
+        }
+        guard model.includesSelection else { return nil }
+        let state = document.state
+        let count = state.selectedLayerIDs.count
+        var parts: [String] = []
+        if count == 1, let id = state.selectedLayerIDs.first {
+            parts.append(state.layers.first(where: { $0.id == id })?.name ?? "Selected layer unavailable")
+        } else if count > 1 { parts.append("\(count) layers") }
+        if !state.selectedFeatureIDs.isEmpty { parts.append("\(state.selectedFeatureIDs.count) features") }
+        if state.selectedLabel != nil { parts.append("1 label") }
+        return parts.isEmpty ? nil : CartoComposerContext(title: String(parts.joined(separator: " · ").prefix(160)), systemImage: "paperclip")
+    }
+}
+
+/// Every option remains a distinct actual Button. Opening either surface never
+/// answers it; only that button or the explicit shared Answer submission does.
+@MainActor
+struct AgentQuestionOptions: View {
+    let model: AgentChatModel
+    let question: PendingQuestion
+    private let generation: UUID
+    private let isPresented: () -> Bool
+    init(model: AgentChatModel, question: PendingQuestion, isPresented: @escaping () -> Bool = { true }) {
+        self.model = model; self.question = question
+        self.generation = model.questionGeneration; self.isPresented = isPresented
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(question.question).font(.callout).bold().fixedSize(horizontal: false, vertical: true)
+            ForEach(Array(question.options.enumerated()), id: \.offset) { _, option in
+                Button(option) {
+                    guard isPresented(), model.questionGeneration == generation, model.question == question else { return }
+                    model.answer(option)
+                }
+                    .disabled(model.stopping || model.question != question)
+                    .accessibilityLabel(option)
+            }
+            Text("Or type an answer below.").font(.caption).foregroundStyle(.secondary)
+        }.accessibilityElement(children: .contain)
+    }
+}
+
+@MainActor
+final class AgentCanvasOverlayHostingView: NSHostingView<AgentCanvasOverlay> {
+    var beforeFocusMove: (() -> Void)?
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let model = rootView.document.proposalModel
+        let local = isFlipped ? point : NSPoint(x: point.x, y: bounds.height - point.y)
+        let composer = rootView.presentation.isPresented && rootView.presentation.controlBounds.contains { $0.contains(local) }
+        guard composer || model.hasComparison || (model.hasCard && model.interactionBounds.contains(local)) else { return nil }
+        let hit = super.hitTest(point)
+        if composer, NSApp.currentEvent?.type == .leftMouseDown,
+           NSApp.currentEvent?.window === window,
+           ((window?.firstResponder as? NSView).map({ !$0.isDescendant(of: self) }) ?? true) {
+            beforeFocusMove?()
+        }
+        return hit
+    }
+}
+
+private struct AgentComposerBounds: PreferenceKey {
+    static let defaultValue: [CGRect] = []
+    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) { value.append(contentsOf: nextValue()) }
 }

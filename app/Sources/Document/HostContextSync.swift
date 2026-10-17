@@ -154,6 +154,13 @@ final class HostContextSync {
         invalidateSelectionPublication()
     }
 
+    /// Read the one actual producer binding, never an inferred UI owner.
+    func matchesSelection(_ context: AgentChatSubmissionContext) -> Bool {
+        let current = engine.documentLifecycleControl()
+        return !stopped && !current.isClosed() && current.documentId() == context.documentID
+            && current.incarnationId() == context.incarnation && selectionBinding == context
+    }
+
     /// An old terminal callback cannot retire the context of a newer request.
     @discardableResult
     func releaseSelection(requestID: UUID, incarnation: String) -> Bool {

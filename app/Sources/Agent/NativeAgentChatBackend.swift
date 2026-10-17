@@ -70,13 +70,27 @@ final class NativeAgentChatBackend: AgentChatBackend {
         }
     }
 
-    func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
+    func captureSubmissionContext(source: AgentChatContextSource) throws -> AgentChatSubmissionContext {
+        guard let document else { throw AgentRunnerError.wrongDocument }
+        return try document.captureAgentSubmissionContext(source: source)
+    }
+    func releaseSubmissionContext(_ context: AgentChatSubmissionContext) {
+        document?.releaseAgentSubmissionContext(context)
+    }
+
+    func prepare(conversationID: UUID?, title: String, context: AgentChatSubmissionContext) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
         // Snapshot the host preference before suspending. Settings changes affect
         // the next request, never the authority of an already preparing/running one.
         let scope = capabilityScope
         guard let document else { throw AgentRunnerError.wrongDocument }
         guard !nativePreparationInFlight else { throw Self.nativePreparationError() }
+        try context.validate(lifecycle: document.engine.documentLifecycleControl())
+        // Existing raw + accepted-raster preflight may truthfully refuse while
+        // work remains pending. No native edit/History permit crosses an await.
         try document.flushPendingDocumentEdits()
+        try document.bindAgentSubmissionContext(context)
+        var transferred = false
+        defer { if !transferred { document.releaseAgentSubmissionContext(context) } }
         guard let accepted = acceptedIdentity else { throw AgentRunnerError.wrongDocument }
         let incarnation = accepted.incarnation
         let engine = document.engine; let id = accepted.id
@@ -111,14 +125,23 @@ final class NativeAgentChatBackend: AgentChatBackend {
         guard let currentIdentity = acceptedIdentity, currentIdentity.id == id,
               currentIdentity.incarnation == incarnation else { throw AgentRunnerError.wrongDocument }
         guard !nativePreparationInFlight else { throw Self.nativePreparationError() }
-        // Existing native host-context producer supplies actual current selection/view.
+        // Publish the captured selection with newly captured live revision/view.
         // No model-authored source/event_id is interpreted as a user constraint.
+        guard document.matchesAgentSubmissionContext(context) else { throw CancellationError() }
         try await document.synchronizeAgentContext()
+        guard document.matchesAgentSubmissionContext(context) else { throw CancellationError() }
         guard let synchronizedIdentity = acceptedIdentity, synchronizedIdentity.id == id,
               synchronizedIdentity.incarnation == incarnation else { throw AgentRunnerError.wrongDocument }
         guard !nativePreparationInFlight else { throw Self.nativePreparationError() }
         if let current, current.conversationID == conversation, current.incarnation == incarnation, current.scope == scope {
-            return (current.runner, conversation, profile, try await current.runner.continuationTranscript())
+            let history = try await current.runner.continuationTranscript()
+            guard document.matchesAgentSubmissionContext(context) else { throw CancellationError() }
+            try await document.synchronizeAgentContext()
+            guard document.matchesAgentSubmissionContext(context) else { throw CancellationError() }
+            try context.validate(lifecycle: document.engine.documentLifecycleControl())
+            guard !nativePreparationInFlight else { throw Self.nativePreparationError() }
+            transferred = true
+            return (current.runner, conversation, profile, history)
         }
         current?.runner.stop()
         let adapter = try await document.prepareNativeAgentHost(expectedIncarnation: incarnation.uuidString.lowercased())
@@ -126,7 +149,14 @@ final class NativeAgentChatBackend: AgentChatBackend {
                                  store: store, conversationID: conversation, jobBridge: document.agentJobBridge,
                                  capabilityScope: scope, skillLibrary: library)
         current = (conversation, incarnation, scope, runner)
-        return (runner, conversation, profile, try await runner.continuationTranscript())
+        let history = try await runner.continuationTranscript()
+        guard document.matchesAgentSubmissionContext(context) else { throw CancellationError() }
+        try await document.synchronizeAgentContext()
+        guard document.matchesAgentSubmissionContext(context) else { throw CancellationError() }
+        try context.validate(lifecycle: document.engine.documentLifecycleControl())
+        guard !nativePreparationInFlight else { throw Self.nativePreparationError() }
+        transferred = true
+        return (runner, conversation, profile, history)
     }
 
     private static func nativePreparationError() -> NSError {

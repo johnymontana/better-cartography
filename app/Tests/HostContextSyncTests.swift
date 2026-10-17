@@ -399,3 +399,30 @@ private final class HostContextWorkerGate: @unchecked Sendable {
         condition.unlock()
     }
 }
+
+extension HostContextSyncTests {
+    @Test func exactReadOnlyMatchCannotAcceptAnotherRequestOrRetiredAcknowledgement() async throws {
+        let (engine, layer, directory) = try squareEngine()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let state = DocumentState(); state.refresh(from: engine); state.selectedLayerIDs = [layer.id]
+        let sync = HostContextSync(state: state, engine: engine)
+        let original = try AgentChatSubmissionContext.capture(source: .currentSelection, state: state,
+            lifecycle: engine.documentLifecycleControl())
+        #expect(!sync.matchesSelection(original))
+        try sync.bindSelection(original); try await sync.flush()
+        #expect(sync.matchesSelection(original))
+        let newer = try AgentChatSubmissionContext.capture(source: .currentSelection, state: state,
+            lifecycle: engine.documentLifecycleControl())
+        #expect(!sync.matchesSelection(newer), "Equal IDs are not the same request owner")
+        try sync.bindSelection(newer)
+        #expect(!sync.matchesSelection(original) && sync.matchesSelection(newer))
+        #expect(!sync.releaseSelection(requestID: original.requestID, incarnation: original.incarnation))
+        #expect(sync.matchesSelection(newer))
+        try await sync.flush()
+        #expect(sync.lastPushed?.selectedLayerIDs == [layer.id])
+        let before = try engine.projectJson()
+        #expect(sync.matchesSelection(newer) && !sync.matchesSelection(original))
+        #expect(try engine.projectJson() == before)
+        sync.stop(); #expect(!sync.matchesSelection(newer))
+    }
+}

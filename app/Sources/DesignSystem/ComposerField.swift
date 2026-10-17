@@ -1,4 +1,5 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import AppKit
 import SwiftUI
 
 struct CartoComposerContext: Equatable {
@@ -91,15 +92,10 @@ struct CartoComposerField: View {
                     .frame(maxWidth: 160)
                     .layoutPriority(1)
             }
-            TextField(placeholder, text: $text)
-                .textFieldStyle(.plain)
-                .font(.system(size: 14))
-                .focused(focus)
-                .disabled(!(isInputEnabled ?? !isBusy))
-                .accessibilityLabel("Ask assistant")
-                .onSubmit {
-                    if canSubmit && (!isBusy || allowsBusySubmission) { onSubmit() }
-                }
+            CartoComposerEditor(text: $text, focus: focus, placeholder: placeholder,
+                isEnabled: isInputEnabled ?? !isBusy,
+                canSubmit: canSubmit && (!isBusy || allowsBusySubmission), onSubmit: onSubmit)
+                .frame(minHeight: 24, idealHeight: 38, maxHeight: 70)
             if isBusy {
                 if let onStop {
                     Button(action: onStop) {
@@ -107,8 +103,9 @@ struct CartoComposerField: View {
                             .font(.system(size: 22))
                     }
                     .buttonStyle(.plain)
+                    .frame(minWidth: 24, minHeight: 24).layoutPriority(2)
                     .disabled(!isStopEnabled)
-                    .accessibilityLabel("Stop assistant")
+                    .accessibilityLabel("Stop Assistant")
                     .help("Stop the assistant (⌘.)")
                 } else {
                     CartoBusyIndicator(progress: nil)
@@ -120,8 +117,8 @@ struct CartoComposerField: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!canSubmit)
-                .accessibilityLabel("Send to assistant")
-                .help("Send to assistant")
+                .accessibilityLabel("Send to Assistant")
+                .help("Send to Assistant")
             }
         }
         .padding(.leading, 16)
@@ -130,5 +127,119 @@ struct CartoComposerField: View {
         .frame(minHeight: 46)
         .cartoFloatingSurface(in: Capsule())
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// Native text ownership keeps composition, caret and typing Undo independent of
+/// the document's engine Undo. This view remains mounted when its surface hides.
+@MainActor
+private struct CartoComposerEditor: NSViewRepresentable {
+    @Binding var text: String
+    let focus: FocusState<Bool>.Binding
+    let placeholder: String
+    let isEnabled: Bool
+    let canSubmit: Bool
+    let onSubmit: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeNSView(context: Context) -> NSScrollView {
+        let field = AgentComposerTextView(frame: .zero)
+        field.delegate = context.coordinator
+        field.drawsBackground = false
+        field.font = .systemFont(ofSize: 14)
+        field.textColor = .labelColor
+        field.isRichText = false
+        field.isAutomaticQuoteSubstitutionEnabled = false
+        field.allowsUndo = true
+        field.isHorizontallyResizable = false
+        field.isVerticallyResizable = true
+        field.minSize = NSSize(width: 0, height: 24)
+        field.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        field.textContainer?.widthTracksTextView = true
+        field.textContainerInset = NSSize(width: 0, height: 3)
+        field.autoresizingMask = [.width]
+        field.string = text
+        field.setAccessibilityLabel("Ask Assistant")
+        field.setAccessibilityHelp("Return sends or answers; Shift-Return inserts a line. Escape hides the composer and keeps the draft.")
+        field.placeholder = placeholder
+        field.submit = { [weak coordinator = context.coordinator] in coordinator?.submit() }
+        field.focusChanged = { [weak coordinator = context.coordinator] value in coordinator?.focusChanged(value) }
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = field
+        return scroll
+    }
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let field = scroll.documentView as? AgentComposerTextView else { return }
+        field.isEditable = isEnabled
+        field.placeholder = placeholder
+        if field.string != text, !field.hasMarkedText() {
+            let selection = field.selectedRange()
+            field.string = text
+            field.setSelectedRange(NSRange(location: min(selection.location, (text as NSString).length), length: 0))
+            field.typingUndo.removeAllActions()
+        }
+        if focus.wrappedValue, field.window?.firstResponder !== field {
+            DispatchQueue.main.async { [weak field, weak coordinator = context.coordinator] in
+                guard let field, coordinator?.mounted == true, coordinator?.parent.focus.wrappedValue == true,
+                      !field.isHiddenOrHasHiddenAncestor else { return }
+                field.window?.makeFirstResponder(field)
+            }
+        }
+    }
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+        coordinator.mounted = false
+        (scroll.documentView as? NSTextView)?.delegate = nil
+    }
+    @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
+        var mounted = true
+        var parent: CartoComposerEditor
+        init(_ parent: CartoComposerEditor) { self.parent = parent }
+        func textDidChange(_ notification: Notification) {
+            guard mounted, let field = notification.object as? NSTextView else { return }
+            parent.text = field.string
+        }
+        func undoManager(for view: NSTextView) -> UndoManager? { (view as? AgentComposerTextView)?.typingUndo }
+        func focusChanged(_ value: Bool) { if mounted { parent.focus.wrappedValue = value } }
+        func submit() { if mounted && parent.isEnabled && parent.canSubmit { parent.onSubmit() } }
+    }
+}
+
+@MainActor
+final class AgentComposerTextView: NSTextView {
+    let typingUndo = UndoManager()
+    var submit: (() -> Void)?
+    var focusChanged: ((Bool) -> Void)?
+    var placeholder = "" { didSet { needsDisplay = true } }
+    override var undoManager: UndoManager? { typingUndo }
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { focusChanged?(true) }
+        return accepted
+    }
+    override func resignFirstResponder() -> Bool {
+        let accepted = super.resignFirstResponder()
+        if accepted { focusChanged?(false) }
+        return accepted
+    }
+    override func keyDown(with event: NSEvent) {
+        if (event.keyCode == 36 || event.keyCode == 76),
+           event.modifierFlags.intersection([.shift, .command, .control, .option]).isEmpty,
+           !hasMarkedText() { submit?(); return }
+        super.keyDown(with: event)
+    }
+    override func cancelOperation(_ sender: Any?) {
+        if hasMarkedText() { super.cancelOperation(sender); return }
+        window?.windowController?.cancelOperation(sender)
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if string.isEmpty && !placeholder.isEmpty {
+            (placeholder as NSString).draw(at: NSPoint(x: 4, y: textContainerInset.height),
+                withAttributes: [.font: font ?? NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.placeholderTextColor])
+        }
     }
 }

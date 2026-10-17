@@ -604,3 +604,45 @@ extension AgentProposalTests {
         await document.proposalModel.discard()
     }
 }
+
+extension AgentProposalTests {
+    @Test func guardedMenuApplyCompareAndEscapeKeepActualProposalAndOneNativeUndo() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        try await stage(document, layer: layer, id: "507-shortcuts")
+        let defaults = try #require(UserDefaults(suiteName: "507-proposal-\(UUID())"))
+        let controller = MapWindowController(document: document, preferences: defaults)
+        document.addWindowController(controller)
+        let window = try #require(controller.window)
+        window.makeFirstResponder(controller.canvas?.view)
+        let proposal = document.proposalModel
+        let original = try document.engine.projectJson(), revision = document.engine.revision()
+        let before = proposal.showingAfter
+        controller.toggleAssistantComparison(nil)
+        #expect(proposal.showingAfter != before && document.engine.revision() == revision)
+        controller.cancelOperation(nil) // hides composer only
+        controller.cancelOperation(nil) // hides card only
+        #expect(proposal.hasProposal && !proposal.isCardVisible && !controller.composerPresentation.isPresented)
+        #expect(try document.engine.projectJson() == original)
+        controller.askAssistant(nil)
+        try await settleActivityToolbar(try #require(controller.canvas?.assistantOverlay))
+        let field = try #require(composerFields(try #require(controller.canvas?.assistantOverlay)).first)
+        window.makeFirstResponder(field)
+        let comparison = proposal.showingAfter
+        controller.toggleAssistantComparison(nil); controller.applyAssistantProposal(nil)
+        #expect(proposal.showingAfter == comparison && document.engine.revision() == revision && proposal.hasProposal)
+        // No Cmd-Return handler remains on the canvas/card to bypass this text owner.
+        field.keyDown(with: try composerKey(36, "\r", modifiers: [.command], window: window))
+        #expect(document.engine.revision() == revision && proposal.hasProposal)
+        window.makeFirstResponder(controller.canvas?.view)
+        controller.applyAssistantProposal(nil)
+        let deadline = ContinuousClock.now + .seconds(15)
+        while (proposal.isBusy || !proposal.hasAppliedCard), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(proposal.hasAppliedCard && document.engine.revision() == revision + 1)
+        #expect(document.engine.listLayers().first { $0.id == layer }?.opacity == 0.5)
+        document.undoManager?.undo()
+        #expect(document.engine.listLayers().first { $0.id == layer }?.opacity == 1)
+        #expect(document.engine.revision() == revision + 2)
+        #expect(window.isVisible == false)
+    }
+}

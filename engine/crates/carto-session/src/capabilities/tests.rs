@@ -1270,6 +1270,17 @@ fn menu_actions_have_rows() {
             ]
             .contains(&s.as_str())
         })
+        // #507: exact human-only focus/comparison and physical Stop actions.
+        // None grants a model operation or relaxes policy; Apply is cited by
+        // the existing HostOnly proposal row instead of being exempted.
+        .filter(|s| {
+            ![
+                "MapWindowController.askAssistant",
+                "MapWindowController.toggleAssistantComparison",
+                "MapWindowController.stopAssistant",
+            ]
+            .contains(&s.as_str())
+        })
         .collect();
     assert!(
         missing.is_empty(),

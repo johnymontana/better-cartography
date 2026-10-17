@@ -483,6 +483,10 @@ class MapDocument: DraftAwareDocument {
         try hostContextSync.bindSelection(context)
     }
 
+    func matchesAgentSubmissionContext(_ context: AgentChatSubmissionContext) -> Bool {
+        hostContextSync.matchesSelection(context)
+    }
+
     func releaseAgentSubmissionContext(_ context: AgentChatSubmissionContext) {
         hostContextSync.releaseSelection(requestID: context.requestID, incarnation: context.incarnation)
     }

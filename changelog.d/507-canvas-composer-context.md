@@ -1,1 +1,6 @@
-Add a floating Assistant composer and guarded keyboard/accessibility paths, sharing the document conversation and capturing truthful selection context without retargeting pending work. Escape preserves the draft; Stop retains its existing physical outcome ownership. (#507)
+The canvas now has a retained ⌘K composer sharing the Assistant draft and run,
+with an explicitly removable selection chip and suggestions that only fill text.
+Requests keep their captured selection through preparation, questions and steering;
+revision and view facts remain current. Escape hides without clearing or stopping.
+Menu-backed Apply, Compare and Stop preserve text editors, pending drafts, native
+Undo and per-map ownership. Questions expose separately named option controls.

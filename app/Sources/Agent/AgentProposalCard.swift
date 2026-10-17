@@ -6,6 +6,7 @@ import SwiftUI
 /// the live canvas and manual editing available (boards 01/08, COLLAB-003/005).
 struct AgentProposalOverlay: View {
     @Bindable var model: AgentProposalModel
+    var bottomInset: CGFloat = 0
     var body: some View {
         if model.hasCard {
             ZStack(alignment: .bottomTrailing) {
@@ -64,16 +65,17 @@ struct AgentProposalOverlay: View {
                                     }
                                     Spacer()
                                     Button("Apply") { Task { await model.apply() } }.buttonStyle(.borderedProminent)
-                                        .keyboardShortcut(.return, modifiers: .command).disabled(!model.canApply)
+                                        .disabled(!model.canApply)
                                 } else {
                                     Button("Refresh status") { model.refreshStatus() }.disabled(model.isBusy)
                                 }
                             }
                         }.onExitCommand { model.hideCard() }
                     }
-                }.padding(12)
+                }.padding(12).padding(.bottom, bottomInset)
                     .background(GeometryReader { proxy in Color.clear.preference(key: ProposalInteractionBounds.self, value: proxy.frame(in: .named("proposalOverlay"))) })
-            }.coordinateSpace(name: "proposalOverlay")
+            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .coordinateSpace(name: "proposalOverlay")
                 .onPreferenceChange(ProposalInteractionBounds.self) { model.interactionBounds = $0 }
         }
     }

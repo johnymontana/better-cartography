@@ -174,3 +174,22 @@ struct DesignSystemRenderingTests {
                        width: 260, name: "row-protected-dark", appearance: .darkAqua)
     }
 }
+
+extension DesignSystemRenderingTests {
+    @Test func actualCanvasComposerRendersCompactAndAccessibilityAppearancesWithoutSubmitting() throws {
+        let document = MapDocument(); defer { document.close() }
+        document.chatModel.composer = "An unsent draft that remains editable while the same Assistant owns its state"
+        let original = try document.engine.projectJson()
+        let presentation = AgentComposerPresentation()
+        let light = try render(AgentCanvasOverlay(document: document, presentation: presentation).frame(height: 300),
+            width: 300, name: "composer-compact-light")
+        let dark = try render(AgentCanvasOverlay(document: document, presentation: presentation)
+            .frame(height: 300).environment(\.colorScheme, .dark), width: 300, name: "composer-compact-dark", appearance: .darkAqua)
+        #expect(light != dark)
+        _ = try render(AgentCanvasOverlay(document: document, presentation: presentation).frame(height: 400)
+            .environment(\.cartoAccessibilityPreview, .init(increasedContrast: true, reduceMotion: true, reduceTransparency: true)),
+            width: 800, name: "composer-wide-accessibility")
+        #expect(try document.engine.projectJson() == original && !document.chatModel.busy)
+        #expect(document.chatModel.composer.hasPrefix("An unsent draft"))
+    }
+}
