@@ -113,6 +113,164 @@ fn no_image(controller: &TerrainSceneController, id: LayerId, output: TerrainOut
     assert!(reply(entry, output).image.is_none());
 }
 
+#[cfg(unix)]
+#[test]
+fn controlled_source_verification_reports_unreadable_linked_input_without_quarantining_final() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct RestorePermissions {
+        path: std::path::PathBuf,
+        permissions: fs::Permissions,
+    }
+    impl Drop for RestorePermissions {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.path, self.permissions.clone());
+        }
+    }
+
+    for unreadable_folder in [false, true] {
+        let (directory, mut session, controller, _, linked, output) = setup();
+        let id = linked.to_string();
+        session.rename_layer(&id, "Temporary manual name").unwrap();
+        session.undo().unwrap();
+        assert!(session.can_undo() && session.can_redo());
+        let ready = render(&session, &controller, linked, output);
+        let compatibility = controller.compatibility.load(Ordering::Acquire);
+        let version = controller.version.load(Ordering::Acquire);
+        let before = session.project_json().unwrap();
+        let revision = session.revision();
+        let history = (
+            session.history.undo_step_id(),
+            session.history.redo_step_id(),
+        );
+        session.take_change_events();
+        let run = session
+            .begin_agent_run(&session.document_id().to_string())
+            .unwrap();
+        let request = crate::InvokeRequest::new(
+            "terrain.source.verify",
+            serde_json::json!({"layer_id":linked}),
+        )
+        .with_idempotency_key(Some("unreadable linked DEM".into()));
+        let path = directory.path().join("controller-gesture.tif");
+        let blocked = if unreadable_folder {
+            directory.path().to_owned()
+        } else {
+            path.clone()
+        };
+        let restore = RestorePermissions {
+            permissions: fs::metadata(&blocked).unwrap().permissions(),
+            path: blocked.clone(),
+        };
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
+        // A privileged/readable fixture is not evidence of unreadable-input handling.
+        assert_eq!(
+            fs::File::open(&path).unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        if unreadable_folder {
+            assert_eq!(
+                fs::canonicalize(&path).unwrap_err().kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+        }
+        let outcome = session.invoke_agent_controlled(&run, request.clone());
+        let crate::Outcome::Failed { message } = outcome else {
+            panic!(
+                "unreadable input must fail verification: {}",
+                outcome.to_json()
+            );
+        };
+        assert!(message.contains(path.to_str().unwrap()), "{message}");
+        assert!(message.contains("permission denied"), "{message}");
+        assert!(
+            message.contains("available and readable, then verify again"),
+            "{message}"
+        );
+        let jobs = session
+            .job_list()
+            .into_iter()
+            .filter(|job| job.operation_id.as_deref() == Some("terrain.source.verify"))
+            .collect::<Vec<_>>();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].state, crate::JobState::Failed);
+        assert!(jobs[0].result.is_none());
+        assert_eq!(jobs[0].diagnostic.as_deref(), Some(message.as_str()));
+        assert!(
+            session
+                .jobs()
+                .retirement_snapshot()
+                .physical_live_job_ids
+                .is_empty()
+        );
+        assert_eq!(session.project_json().unwrap(), before);
+        assert_eq!(session.revision(), revision);
+        assert_eq!(
+            (
+                session.history.undo_step_id(),
+                session.history.redo_step_id()
+            ),
+            history
+        );
+        assert!(session.take_change_events().is_empty());
+        assert_eq!(
+            controller.compatibility.load(Ordering::Acquire),
+            compatibility
+        );
+        assert_eq!(controller.version.load(Ordering::Acquire), version);
+        {
+            let state = controller.state.lock().unwrap();
+            let entry = &state.entries[&linked];
+            assert_eq!(entry.stage, TerrainRenderStage::Ready);
+            assert!(Arc::ptr_eq(entry.ready.as_ref().unwrap(), &ready));
+            assert!(reply(entry, output).image.is_some());
+        }
+
+        fs::set_permissions(&blocked, restore.permissions.clone()).unwrap();
+        drop(restore);
+        assert!(fs::File::open(&path).is_ok());
+        // A retry keeps the original physical outcome even after access is restored.
+        let replay = session.invoke_agent_controlled(&run, request);
+        let crate::Outcome::Success { result, .. } = replay else {
+            panic!("replay must return the original job record");
+        };
+        assert_eq!(result["id"], jobs[0].id.as_str());
+        assert_eq!(result["state"], "failed");
+        assert_eq!(result["diagnostic"], message);
+        let fresh = session.invoke_agent_controlled(
+            &run,
+            crate::InvokeRequest::new(
+                "terrain.source.verify",
+                serde_json::json!({"layer_id":linked}),
+            )
+            .with_idempotency_key(Some("readable linked DEM".into())),
+        );
+        let crate::Outcome::Success { result, .. } = fresh else {
+            panic!("a fresh verification must read the restored file");
+        };
+        assert_eq!(result["ready"], true);
+        assert_eq!(result["diagnostics"], serde_json::json!([]));
+        assert_ne!(result["job_id"], jobs[0].id.as_str());
+        assert_eq!(session.project_json().unwrap(), before);
+        assert_eq!(session.revision(), revision);
+        assert_eq!(
+            (
+                session.history.undo_step_id(),
+                session.history.redo_step_id()
+            ),
+            history
+        );
+        assert!(session.take_change_events().is_empty());
+        assert!(
+            session
+                .jobs()
+                .retirement_snapshot()
+                .physical_live_job_ids
+                .is_empty()
+        );
+    }
+}
+
 #[test]
 fn controlled_source_verification_stop_and_close_refuse_prepared_runtime_invalidation() {
     for close in [false, true] {

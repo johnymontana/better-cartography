@@ -31,7 +31,13 @@ pub(crate) struct FileStamp {
 }
 impl FileStamp {
     fn read(path: &Path) -> Result<Self> {
-        let metadata = fs::metadata(path).map_err(|_| invalid(format!("Local elevation file is unavailable: {}. Restore the exact recorded file at this path, or import a new terrain layer with the replacement DEM.", path.display())))?;
+        let metadata = fs::metadata(path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::PermissionDenied {
+                source_read_io(error)
+            } else {
+                invalid(format!("Local elevation file is unavailable: {}. Restore the exact recorded file at this path, or import a new terrain layer with the replacement DEM.", path.display()))
+            }
+        })?;
         if !metadata.is_file() {
             return Err(invalid(format!(
                 "Elevation source must be a regular file: {}. Restore the exact recorded file, or import a new terrain layer with the replacement DEM.",
@@ -155,17 +161,30 @@ impl AcquiredSource {
     }
 }
 
+fn source_read_io(error: std::io::Error) -> TerrainReadError {
+    // Keep an operational read failure distinct from evidence of changed input.
+    // Native/OS error strings may contain arbitrary, unbounded details; the
+    // reopener supplies the recorded source identity around this bounded reason.
+    let reason = match error.kind() {
+        std::io::ErrorKind::PermissionDenied => "permission denied",
+        std::io::ErrorKind::NotFound => "file is no longer available",
+        std::io::ErrorKind::Interrupted => "read was interrupted",
+        std::io::ErrorKind::UnexpectedEof => "file ended during the read",
+        _ => "I/O read failed",
+    };
+    TerrainReadError::Io(format!(
+        "Cannot read elevation file: {reason}. Check that the recorded file and its containing folders are available and readable, then verify again."
+    ))
+}
+
 pub(crate) fn sha_file(path: &Path, control: &TerrainReadControl) -> Result<String> {
     let _memory = control.reserve_bytes(64 * 1024)?;
     let mut buffer = super::filled_buffer(64 * 1024, 0u8)?;
-    let mut file = File::open(path)
-        .map_err(|_| TerrainReadError::Io("could not fingerprint elevation file".into()))?;
+    let mut file = File::open(path).map_err(source_read_io)?;
     let mut hash = Sha256::new();
     loop {
         control.check_cancelled()?;
-        let n = file
-            .read(&mut buffer)
-            .map_err(|_| TerrainReadError::Io("elevation fingerprint read failed".into()))?;
+        let n = file.read(&mut buffer).map_err(source_read_io)?;
         if n == 0 {
             break;
         }
@@ -200,7 +219,13 @@ pub(crate) fn local_path(
 ) -> Result<PathBuf> {
     match location {
         TerrainLocation::LinkedFile { path } => {
-            fs::canonicalize(path).map_err(|_| invalid(format!("Linked elevation file is unavailable: {path}. Restore the exact recorded file at this path, or import a new terrain layer with the replacement DEM.")))
+            fs::canonicalize(path).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::PermissionDenied {
+                    source_read_io(error)
+                } else {
+                    invalid(format!("Linked elevation file is unavailable: {path}. Restore the exact recorded file at this path, or import a new terrain layer with the replacement DEM."))
+                }
+            })
         }
         TerrainLocation::Managed { file } => {
             if !file.path.starts_with("assets/terrain/")
@@ -214,10 +239,21 @@ pub(crate) fn local_path(
                 .package_dir
                 .as_ref()
                 .ok_or_else(|| invalid("managed source needs its package directory"))?;
-            let base =
-                fs::canonicalize(package).map_err(|_| invalid("package directory unavailable"))?;
+            let base = fs::canonicalize(package).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::PermissionDenied {
+                    source_read_io(error)
+                } else {
+                    invalid("package directory unavailable")
+                }
+            })?;
             let path = fs::canonicalize(base.join(&file.path))
-                .map_err(|_| invalid(format!("Managed terrain file is unavailable: {}. Restore this package asset from an intact copy, or import a new terrain layer with the replacement DEM.", file.path)))?;
+                .map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::PermissionDenied {
+                        source_read_io(error)
+                    } else {
+                        invalid(format!("Managed terrain file is unavailable: {}. Restore this package asset from an intact copy, or import a new terrain layer with the replacement DEM.", file.path))
+                    }
+                })?;
             if !path.starts_with(&base) {
                 return Err(invalid("managed terrain file escapes its package"));
             }
@@ -427,7 +463,7 @@ fn acquire_one(
         let mut head = [0u8; 4096];
         let n = File::open(&path)
             .and_then(|mut f| f.read(&mut head))
-            .map_err(|_| invalid("source identification failed"))?;
+            .map_err(source_read_io)?;
         // Only TIFF magic can bypass the bounded XML/dependency parser. This
         // also catches a VRT hidden behind another suffix or long XML preamble.
         !matches!(
@@ -843,6 +879,22 @@ pub(crate) fn read_pinned_file(
 #[cfg(test)]
 mod integrity_tests {
     use super::*;
+
+    #[test]
+    fn source_read_io_reports_bounded_recovery_without_raw_error_details() {
+        let private = "private filesystem detail ".repeat(4096);
+        let error = source_read_io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            private,
+        ));
+        let TerrainReadError::Io(message) = error else {
+            panic!("an operational read failure cannot prove invalid input");
+        };
+        assert!(message.len() < 256);
+        assert!(!message.contains("private filesystem"));
+        assert!(message.contains("permission denied"));
+        assert!(message.contains("available and readable, then verify again"));
+    }
 
     #[test]
     fn private_vrt_output_failures_are_io_without_invalid_dependency_evidence() {
