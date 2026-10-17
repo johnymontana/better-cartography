@@ -56,6 +56,38 @@ struct AgentProposalTests {
         #expect(try document.engine.projectJson() == before)
         #expect(document.undoManager?.undoActionName == undo)
     }
+    @Test func activityUsesActualPreviewReadinessAndShowNeverChangesTheProposal() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let proposal = document.proposalModel
+        proposal.accept(try stageCompletion(document, layer: layer, id: "toolbar-preview"))
+        let preparing = AgentActivityPresentation(document: document)
+        #expect(preparing.title == "Preparing preview" && preparing.progress == nil && !preparing.canStop)
+        let deadline = Date().addingTimeInterval(15)
+        while proposal.isBusy, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(AgentActivityPresentation(document: document).kind == .proposalReady)
+        proposal.showingAfter = false; proposal.hideCard()
+        let defaults = try #require(UserDefaults(suiteName: "727-proposal-\(UUID())"))
+        let controller = MapWindowController(document: document, preferences: defaults)
+        document.addWindowController(controller)
+        let host = try activityHost(controller); try await settleActivityToolbar(host)
+        let project = try document.engine.projectJson(); let revision = document.engine.revision()
+        let undo = document.undoManager?.undoActionName
+        #expect(try activityButton("Show Assistant", in: host).accessibilityPerformPress())
+        #expect(proposal.record?.operationID == "toolbar-preview" && proposal.hasProposal)
+        #expect(!proposal.showingAfter && !proposal.isCardVisible)
+        #expect(try document.engine.projectJson() == project)
+        #expect(document.engine.revision() == revision && document.undoManager?.undoActionName == undo)
+        let ready = AgentActivityPresentation(document: document)
+        #expect(ready.kind == .proposalReady && !ready.canStop && !ready.showsStop)
+        let manager = try #require(document.undoManager); manager.beginUndoGrouping()
+        document.performEngineEdit("Manual name") { try $0.renameLayer(id: layer, name: "Manual trail") }
+        manager.endUndoGrouping()
+        #expect(AgentActivityPresentation(document: document).kind == .proposalNeedsReview)
+        await proposal.discard()
+        #expect(AgentActivityPresentation(document: document).kind != .proposalReady)
+    }
+
     @Test func explicitApplyCreatesOneNativeAssistantUndoAndStaleApplyKeepsManualEdit() async throws {
         let (document, layer, directory) = try fixture()
         defer { document.close(); try? FileManager.default.removeItem(at: directory) }

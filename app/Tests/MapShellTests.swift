@@ -432,6 +432,93 @@ struct MapShellTests {
         #expect(!window.isVisible)
     }
 
+    @Test func activityShowCannotReleaseAcceptedRasterWorkOrBypassSaveClosePreflight() async throws {
+        let (document, layer, directory, package, controller, view) = try await rasterFixture(fieldName: "Gamma")
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let revision = document.engine.revision()
+        let original = try Data(contentsOf: package.appendingPathComponent("project.json"))
+        let field = try #require(texts(view).first { $0.accessibilityLabel() == "Gamma" })
+        var reachedPreparation = false
+        var releasePreparation: CheckedContinuation<Void, Never>?
+        RasterStyleLifecycleTestHooks.afterPrepare = {
+            reachedPreparation = true
+            await withCheckedContinuation { releasePreparation = $0 }
+        }
+        defer { RasterStyleLifecycleTestHooks.afterPrepare = nil; releasePreparation?.resume() }
+        #expect(field.window?.makeFirstResponder(field) == true)
+        type("2.2", into: field)
+        _ = field.delegate?.textView?(field, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        for _ in 0..<200 {
+            if reachedPreparation { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(reachedPreparation && document.terrainEdits.hasPendingEdits)
+        let host = try activityHost(controller); try await settleActivityToolbar(host)
+        #expect(try activityButton("Show Assistant", in: host).accessibilityPerformPress())
+        try await settle(view)
+        #expect(controller.inspector?.selectedTab == .assistant && controller.inspector?.hasPendingEdits == true)
+        #expect(document.terrainEdits.hasPendingEdits && !document.inspectorEdits.hasPendingEdits)
+        var saveError: Error?; var saveReturned = false
+        document.save(to: package, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
+            saveError = error; saveReturned = true
+        }
+        let close = RasterStyleCloseProbe()
+        document.canClose(withDelegate: close,
+                          shouldClose: #selector(RasterStyleCloseProbe.document(_:shouldClose:contextInfo:)), contextInfo: nil)
+        #expect(saveReturned && saveError?.localizedDescription.contains("raster style is still being checked") == true)
+        #expect(close.decisions == [false] && document.terrainEdits.hasPendingEdits)
+        #expect(document.engine.revision() == revision && document.undoManager?.groupingLevel == 0)
+        #expect(try Data(contentsOf: package.appendingPathComponent("project.json")) == original)
+        RasterStyleLifecycleTestHooks.afterPrepare = nil
+        releasePreparation?.resume(); releasePreparation = nil
+        for _ in 0..<200 {
+            if !document.terrainEdits.hasPendingEdits && document.engine.revision() > revision { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!document.terrainEdits.hasPendingEdits && document.engine.revision() == revision + 1)
+        guard case let .rgb(_, _, _, _, levels) = try document.engine.rasterStyle(layerId: layer).bands else {
+            Issue.record("The actual fixture must retain RGB style"); return
+        }
+        #expect(levels.gamma == 2.2)
+        #expect(controller.window?.isVisible == false)
+    }
+
+    @Test func mountedActivityShowRetainsBothRawOwnersCaretAndLocalTypingUndo() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let defaults = try #require(UserDefaults(suiteName: "727-drafts-\(UUID())"))
+        let controller = MapWindowController(document: document, preferences: defaults, initialRenameID: layer)
+        document.addWindowController(controller)
+        let window = try #require(controller.window)
+        let shell = try #require(window.contentViewController as? MapShellContainer)
+        let style = try #require(controller.inspector?.hosts[.style])
+        try await settle(shell.view)
+        let rename = try #require(texts(shell.view).first { $0.accessibilityLabel() == "Layer name" })
+        type("Unaccepted name", into: rename)
+        let number = try #require(texts(style.view).first { $0.accessibilityLabel() == "Zoomed in" })
+        #expect(window.makeFirstResponder(number))
+        type("-", into: number)
+        number.setSelectedRange(NSRange(location: 1, length: 0))
+        window.setFrame(NSRect(x: 0, y: 0, width: 800, height: 500), display: false)
+        controller.applyShellLayout(); try await settle(shell.view)
+        let host = try activityHost(controller); try await settleActivityToolbar(host)
+        let revision = document.engine.revision(); let history = document.undoManager?.undoActionName
+        let selection = document.state.selectedLayerIDs
+        let localUndo = try #require(number.undoManager); let couldUndo = localUndo.canUndo
+        #expect(document.inspectorEdits.hasPendingEdits)
+        #expect(try activityButton("Show Assistant", in: host).accessibilityPerformPress())
+        try await settle(shell.view)
+        #expect(controller.inspector?.selectedTab == .assistant)
+        #expect(controller.layoutState == .init(inspectorDocked: true, sidebarDocked: true))
+        #expect(rename.string == "Unaccepted name" && number.string == "-")
+        #expect(document.inspectorEdits.hasPendingEdits && document.engine.revision() == revision)
+        #expect(document.state.selectedLayerIDs == selection)
+        #expect(document.undoManager?.undoActionName == history && localUndo.canUndo == couldUndo)
+        controller.showInspector(tab: .style); try await settle(style.view)
+        #expect(window.firstResponder === number && number.selectedRange() == NSRange(location: 1, length: 0))
+        #expect(number.undoManager === localUndo && !window.isVisible)
+    }
+
     @Test func actualRevertRetiresSameValueRawTextAndTypingUndoButKeepsTabHosts() async throws {
         let (document, _, directory) = try fixture()
         defer { document.close(); try? FileManager.default.removeItem(at: directory) }

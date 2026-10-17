@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import CartoAgent
 import SwiftUI
 import Testing
 
@@ -95,6 +96,39 @@ struct DesignSystemRenderingTests {
             CartoProposalChangeTable(changes: changes)
             CartoBeforeAfterControl(selection: .constant(.before), isEnabled: false)
         }, width: 260, name: "narrow-card")
+    }
+
+    @Test func productionActivityToolbarRendersBoundedStatesAndAccessibilityVariants() throws {
+        let document = MapDocument(); defer { document.close() }
+        let backend = ChatPresentationBackend()
+        backend.documentID = document.engine.documentLifecycleControl().documentId()
+        backend.incarnation = UUID(uuidString: document.engine.documentLifecycleControl().incarnationId())
+        let model = AgentChatModel(backend: backend)
+        #expect(document.installChatPresentationForTesting(model))
+        let run = UUID()
+        model.consume(.init(runID: run, documentID: model.documentID, revision: 0, value: .stage(.preparing)))
+        let light = try render(AgentActivityToolbarView(document: document, onShow: {})
+            .environment(\.colorScheme, .light).environment(\.cartoAccessibilityPreview, .init(reduceMotion: true)),
+                               width: 150, name: "toolbar-preparing-light-reduced")
+        let dark = try render(AgentActivityToolbarView(document: document, onShow: {})
+            .environment(\.colorScheme, .dark).environment(\.cartoAccessibilityPreview, .init(reduceMotion: true)),
+                              width: 150, name: "toolbar-preparing-dark-reduced", appearance: .darkAqua)
+        #expect(light != dark)
+        let staticFixture = AgentActivityToolbarView(document: document, onShow: {})
+            .environment(\.cartoAccessibilityPreview, .init(increasedContrast: true, reduceMotion: true, reduceTransparency: true))
+        let staticFirst = try render(staticFixture, width: 150, name: "toolbar-preparing-contrast")
+        let staticAgain = try render(staticFixture, width: 150, name: "toolbar-preparing-contrast-again")
+        #expect(staticFirst == staticAgain, "Reduced motion renders a static hourglass rather than indefinite progress")
+        model.stop()
+        let stopped = try render(AgentActivityToolbarView(document: document, onShow: {})
+            .environment(\.cartoAccessibilityPreview, .init(reduceMotion: true)),
+                                 width: 150, name: "toolbar-stopping-disabled")
+        #expect(stopped != light)
+        _ = try render(CartoActivityPill(title: String(repeating: "A long actual activity title ", count: 20),
+            detail: "Full actual activity remains available to accessibility", isBusy: true, onShow: {}, onStop: {},
+            showAccessibilityLabel: "Show Assistant", isStopEnabled: true)
+            .environment(\.cartoAccessibilityPreview, .init(reduceMotion: true)),
+                       width: 150, name: "toolbar-long-title")
     }
 
     @Test func activityAndLayerStatesRenderWithoutRuntime() throws {

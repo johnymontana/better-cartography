@@ -420,6 +420,84 @@ struct NativeAgentChatTests {
         #expect(document.state.crs == "EPSG:4326")
     }
 
+    @Test func productionToolbarShowsActualSDKQuestionWithoutAnsweringOrResuming() async throws {
+        let root = try directory(); let document = MapDocument(); defer { document.close() }
+        let probe = GenerationProbe()
+        let model = try await model(document: document, root: root, script: [
+            FakeTurn(steps: [.toolCall(name: "ask_user", argumentsJSON: #"{"question":"Which layer?","options":[]}"#)]),
+            FakeTurn(steps: [.text("Must not resume from Show Assistant")]),
+        ], probe: probe)
+        #expect(document.installChatPresentationForTesting(model))
+        let defaults = try #require(UserDefaults(suiteName: "727-sdk-question-\(UUID())"))
+        let controller = MapWindowController(document: document, preferences: defaults)
+        document.addWindowController(controller)
+        model.composer = "Choose a layer"; model.send()
+        try await eventually(model: model) { model.question != nil }
+        controller.toggleInspector(nil)
+        model.composer = "Unsent answer"
+        let question = model.question?.question; let rows = model.rows
+        let turns = probe.provider?.model.turnsPlayed
+        let revision = document.engine.revision()
+        let host = try activityHost(controller); try await settleActivityToolbar(host)
+        #expect(AgentActivityPresentation(document: document).kind == .waitingForYou)
+        #expect(try activityButton("Show Assistant", in: host).accessibilityPerformPress())
+        try await settleActivityToolbar(host)
+        #expect(controller.inspector?.selectedTab == .assistant)
+        #expect(model.question?.question == question && model.composer == "Unsent answer" && model.rows == rows)
+        #expect(probe.provider?.model.turnsPlayed == turns && model.stage == .waitingForInput)
+        #expect(document.engine.revision() == revision && controller.window?.isVisible == false)
+        model.stop(); try await eventually(model: model) { !model.busy }
+    }
+
+    @Test func productionToolbarStopCancelsOnlyItsActualSDKRunAndKeepsManualEdits() async throws {
+        let root = try directory()
+        let first = MapDocument(); let second = MapDocument()
+        defer { first.close(); second.close() }
+        try first.engine.newProject(name: "Same name"); try second.engine.newProject(name: "Same name")
+        first.displayName = "Same name"; second.displayName = "Same name"
+        let firstProbe = GenerationProbe(); let secondProbe = GenerationProbe()
+        let script = [FakeTurn(steps: [.delay(.seconds(30)), .text("Late text must not appear")])]
+        let firstRoot = root.appendingPathComponent("first")
+        let a = try await model(document: first, root: firstRoot, script: script, probe: firstProbe)
+        let b = try await model(document: second, root: root.appendingPathComponent("second"), script: script, probe: secondProbe)
+        #expect(first.installChatPresentationForTesting(a) && second.installChatPresentationForTesting(b))
+        #expect(a.documentName == b.documentName && a.documentID != b.documentID)
+        let defaultsA = try #require(UserDefaults(suiteName: "727-a-\(UUID())"))
+        let defaultsB = try #require(UserDefaults(suiteName: "727-b-\(UUID())"))
+        let one = MapWindowController(document: first, preferences: defaultsA)
+        let two = MapWindowController(document: second, preferences: defaultsB)
+        first.addWindowController(one); second.addWindowController(two)
+        a.composer = "Inspect first"; a.send()
+        b.composer = "Inspect second"; b.send()
+        try await eventually { a.busy && b.busy && firstProbe.started && secondProbe.started }
+        one.toggleInspector(nil) // The pill remains outside the hidden inspector.
+        two.showAssistant(nil) // Selecting another controller never retargets A.
+        let revisionB = second.engine.revision()
+        _ = try first.engine.setCrs(crs: "EPSG:4326"); first.changed()
+        let revisionA = first.engine.revision()
+        let host = try activityHost(one)
+        try await settleActivityToolbar(host)
+        let stop = try activityButton("Stop Assistant", in: host)
+        #expect(stop.accessibilityPerformPress())
+        #expect(a.stopping && AgentActivityPresentation(document: first).kind == .stopping)
+        #expect(!b.stopping && b.busy)
+        try await eventually(model: a) { !a.busy }
+        #expect(a.stage == .cancelled && !a.rows.contains { $0.text.contains("Late text must not appear") })
+        #expect(b.busy && !b.stopping && second.engine.revision() == revisionB)
+        #expect(first.engine.revision() == revisionA && first.state.crs == "EPSG:4326")
+        let (store, _) = try ConversationService(rootDirectory: firstRoot).store(for: first.engine.documentId(), parentDocumentID: nil,
+            currentRevision: first.engine.revision(), jobs: NoJobOutcomes(), packagePath: nil)
+        ConversationFixtureScope.current?.track(store)
+        let conversation = try #require(a.conversationID)
+        #expect(store.runs(conversationID: conversation).last?.state == .cancelled)
+        first.close()
+        _ = stop.accessibilityPerformPress() // A retained action cannot target B.
+        #expect(b.busy && !b.stopping && second.engine.revision() == revisionB)
+        b.stop(); try await eventually(model: b) { !b.busy }
+        #expect(b.stage == .cancelled)
+        #expect(one.window?.isVisible != true && two.window?.isVisible != true)
+    }
+
     @Test func tenDeterministicTurnsRetainManualEditAndScopedSavedHistory() async throws {
         let root = try directory()
         let document = MapDocument(); let other = MapDocument(); defer { document.close(); other.close() }
