@@ -60,7 +60,7 @@ class MapDocument: DraftAwareDocument {
     @MainActor lazy var proposalModel = AgentProposalModel(document: self)
     @MainActor var chatModel: AgentChatModel {
         if let agentChat { return agentChat }
-        let chat = AgentChatModel(backend: NativeAgentChatBackend(document: self))
+        let chat = AgentChatModel(backend: NativeAgentChatBackend.product(document: self))
         agentChat = chat
         return chat
     }

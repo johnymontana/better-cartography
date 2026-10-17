@@ -7,7 +7,7 @@ import Synchronization
 /// One run's synchronously revocable admission gate, truthful answers and audit writer.
 /// A Swift stop prevents new admissions. An engine invocation already entered is an
 /// in-flight effect until its actual answer arrives, never a claimed rollback.
-final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable {
+final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, SkillReadObserving, Sendable {
     static let discoveryAttemptLimit = 3
     enum HaltKind: Sendable, Equatable { case user, budget, persistence, documentChanged, closed }
     let host: any AgentRunBinding
@@ -29,6 +29,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         let reason: String?
         let pending: AgentToolCompletion?
         let completions: [AgentToolCompletion]
+        let skillReads: [SkillReadReceipt]
         let presentationObservedKeys: Set<OperationKey>
         let resultDeliveries: [OperationKey: ResultDelivery]
         let inFlight: Set<String>
@@ -55,6 +56,9 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         var reason: String?
         var pending: AgentToolCompletion?
         var completions: [AgentToolCompletion] = []
+        var skillPresentations: [OperationKey: (receipt: SkillReadReceipt, text: String)] = [:]
+        var skillBoundary = false
+        var skillFailure: String?
         var presentationObservedKeys: Set<OperationKey> = []
         var presentations: [OperationKey: OutcomeRepresentation] = [:]
         var continuationPrompts: [OperationKey: String] = [:]
@@ -104,7 +108,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
     var snapshot: Snapshot {
         state.withLock { value in
             Snapshot(stopped: value.stopped, stage: value.stage, haltKind: value.haltKind, reason: value.reason, pending: value.pending,
-                     completions: value.completions, presentationObservedKeys: value.presentationObservedKeys,
+                     completions: value.completions, skillReads: value.skillPresentations.values.map { $0.receipt }.sorted { $0.key.index < $1.key.index }, presentationObservedKeys: value.presentationObservedKeys,
                      resultDeliveries: value.presentations.mapValues(\.delivery), inFlight: value.inFlight,
                      calls: value.modelCalls.count, unresolvedValidation: value.unresolvedValidation, unresolvedFailures: value.unresolvedFailures,
                      activeSeconds: value.activeSeconds + Self.elapsed(value.computingSince),
@@ -254,6 +258,20 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
         }.joined(separator: "\n")
         guard let line = text.split(separator: "\n").first(where: { $0.hasPrefix("operation_key: ") }),
               let key = OperationKey(string: String(line.dropFirst("operation_key: ".count))), key.runID == runID else { return }
+        if call.toolName == SkillToolName.read {
+            guard output.id == call.id, output.toolName == call.toolName, host.documentID() == documentID else { return }
+            let receipt = state.withLock { value -> SkillReadReceipt? in
+                guard !value.stopped, let expected = value.skillPresentations[key], text == expected.text,
+                      !expected.receipt.observedByModel else { return nil }
+                let receipt = SkillReadReceipt(key: key, identity: expected.receipt.identity,
+                    delivery: expected.receipt.delivery, observedByModel: true)
+                value.skillPresentations[key] = (receipt, expected.text)
+                value.skillBoundary = true
+                return receipt
+            }
+            if let receipt, persistSkill(receipt, kind: .toolResult) { emit(.skillRead(receipt)) }
+            return
+        }
         let delivery = state.withLock { value -> ResultDelivery? in
             guard let expected = value.presentations[key] else { return nil }
             guard text == expected.text else { return nil }
@@ -268,6 +286,48 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, Sendable
             try store.record(ConversationEvent(conversationID: conversationID, runID: runID, kind: .toolResult,
                                                operationKey: key, payload: .bounded(payload.jsonText, limit: BoundedJSON.resultLimit)))
         } catch { stop(reason: "Conversation evidence could not be stored: \(error)", kind: .persistence) }
+    }
+
+    var skillBoundaryPending: Bool { state.withLock { $0.skillBoundary } }
+    var skillReadFailure: String? { state.withLock { $0.skillFailure } }
+    func consumeSkillBoundary() -> Bool {
+        state.withLock { value in
+            guard !value.stopped, value.skillBoundary else { return false }
+            value.skillBoundary = false
+            return true
+        }
+    }
+
+    func beforeSkillRead(key: OperationKey, id: String) -> Bool {
+        guard key.runID == runID, host.documentID() == documentID,
+              !state.withLock({ $0.stopped || $0.pending != nil }) else { return false }
+        do {
+            try store.record(ConversationEvent(conversationID: conversationID, runID: runID, kind: .toolCall,
+                operationKey: key, payload: .bounded(JSONValue.object(["tool": .string(SkillToolName.read),
+                    "id": .string(id)]).jsonText, limit: BoundedJSON.argumentLimit)))
+            return !state.withLock { $0.stopped }
+        } catch { stop(reason: "Skill read evidence could not be stored.", kind: .persistence); return false }
+    }
+    func preparedSkillRead(_ receipt: SkillReadReceipt, text: String) -> Bool {
+        guard receipt.key.runID == runID, host.documentID() == documentID,
+              receipt.identity.isValid, receipt.delivery.status == .complete else { return false }
+        let admitted = state.withLock { value in
+            guard !value.stopped, value.pending == nil, value.skillPresentations[receipt.key] == nil else { return false }
+            value.skillPresentations[receipt.key] = (receipt, text)
+            return true
+        }
+        return admitted && persistSkill(receipt, kind: .toolResult)
+    }
+    private func persistSkill(_ receipt: SkillReadReceipt, kind: EventKind) -> Bool {
+        do {
+            try store.record(ConversationEvent(conversationID: conversationID, runID: runID, kind: kind,
+                operationKey: receipt.key, text: "Skill \(receipt.identity.id) v\(receipt.identity.version)",
+                payload: .bounded(receipt.metadata.jsonText, limit: BoundedJSON.resultLimit)))
+            return true
+        } catch { stop(reason: "Skill read evidence could not be stored.", kind: .persistence); return false }
+    }
+    func failedSkillRead(key: OperationKey, message: String) {
+        state.withLock { if !$0.stopped { $0.skillFailure = message } }
     }
 
     func capabilitiesJSON() -> String { metadata.withLock { $0?.json ?? "" } }

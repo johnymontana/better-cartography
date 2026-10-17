@@ -44,6 +44,9 @@ targets:
     type: tool
     platform: macOS
     sources:
+      - path: ../skills
+        type: folder
+        buildPhase: resources
       - path: Headless
     dependencies:
       - package: CartoEngine
@@ -59,6 +62,9 @@ targets:
     platform: macOS
     sources:
       # Includes the presentation-only DesignSystem/ foundation and its previews.
+      - path: ../skills
+        type: folder
+        buildPhase: resources
       - path: Sources
       - path: build/SampleResources/Samples
         type: folder
@@ -113,6 +119,9 @@ targets:
       # Native boundary tests instantiate MapDocument and its typed adapter, but
       # never launch the app. Compile its actual dependencies in this bundle;
       # exclude the explicit application entry point and generated app Info.plist.
+      - path: ../skills
+        type: folder
+        buildPhase: resources
       - path: Sources
         excludes:
           - App/main.swift

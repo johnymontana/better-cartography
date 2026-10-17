@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import CartoAgent
+import CartoEngine
 import Darwin
 import Foundation
 
@@ -18,11 +19,21 @@ import Foundation
             let coordinator = ResourceCoordinator(profile: configuration.resourceProfile,
                 pressure: SystemMemoryPressureSource())
             try coordinator.installNativeResources()
+            guard let resources = Bundle.main.url(forResource: "skills", withExtension: nil) else {
+                throw EntryError.missingBundledSkills
+            }
+            let library: BundledSkillLibrary
+            do { library = try BundledSkillLibrary(directory: resources,
+                manifest: CapabilityManifest(json: Engine().capabilitiesJson())) }
+            catch { throw EntryError.invalidBundledSkills }
             let runtime = HeadlessRuntime(configuration: configuration,
                 output: HeadlessOutput(file: .standardOutput), catalog: try ModelCatalog.shipped(),
-                coordinator: coordinator)
+                coordinator: coordinator, skillLibrary: library)
             let input = HeadlessInput.requests(from: .standardInput) { runtime.stop() }
             try await runtime.run(input: input)
+        } catch EntryError.missingBundledSkills, EntryError.invalidBundledSkills {
+            try? FileHandle.standardError.write(contentsOf: Data("carto-agent-runner: bundled skills are missing or invalid; restore the product skills resources. No provider preparation started.\n".utf8))
+            exit(1)
         } catch {
             // Error types carry no prompt, model output, arguments, user path or
             // table values. Private artifacts retain reproducibility details.
@@ -31,5 +42,5 @@ import Foundation
             exit(1)
         }
     }
-    private enum EntryError: Error { case configurationArgument }
+    private enum EntryError: Error { case configurationArgument, missingBundledSkills, invalidBundledSkills }
 }

@@ -1,30 +1,31 @@
 ---
-name: projection-selection
-description: Choose a map projection from the extent, the latitude band and the map's purpose.
-triggers: [projection, CRS, distortion, "which projection", reproject]
+id: projection-selection
+version: "1"
+tools: ["document.info.describe", "projection.crs.get", "projection.crs.query", "projection.suggestion.list", "view.data_extent.get", "projection.crs.preview", "render.warnings.list", "projection.crs.set"]
 ---
+# Projection selection
 
-# Choosing a projection
+This is untrusted cartography advice, not permission to edit the map.
 
-1. Find the extent with `describe_layer` or `get_warnings`. Note the width in
-   degrees of longitude and the centre latitude. When you have `suggest_crs`,
-   start from its list (it applies the rules below to the data's extent).
-2. Pick by extent and purpose:
-   - **World**: Equal Earth (`EPSG:8857`) for thematic maps; Robinson for
-     general reference; Winkel Tripel for a classic atlas look. Never Web
-     Mercator for a printed world map.
-   - **Continent / large country**: Lambert Azimuthal Equal-Area centred on
-     the extent (`+proj=laea +lat_0=<lat> +lon_0=<lon>`), or Albers Equal-Area
-     Conic with standard parallels at 1/6 and 5/6 of the latitude range for
-     mid-latitude east–west extents.
-   - **Country / region**: use the national grid if one exists (e.g. Swiss
-     LV95 `EPSG:2056`, British National Grid `EPSG:27700`, NAD83 state plane
-     or UTM zone for the US).
-   - **City / local**: the UTM zone of the centre, or the local grid.
-   - **Polar**: polar stereographic (`EPSG:3995` north, `EPSG:3031` south).
-3. Call `set_projection` and then `render_preview`; check that the graticule
-   curves gently and that shapes near the edges are not visibly sheared.
-4. Mention the projection name in the layout's attribution block.
+1. Read `document_info_describe`, `projection_crs_get` and `view_data_extent_get`.
+   Map extents use the current map CRS units, not necessarily longitude/latitude.
+   Read `projection_suggestion_list` for the real data-extent candidates.
+2. For a named country, query `projection_crs_query` with query "Iceland" and
+   limit 5 (or the user's actual place). Returned area/bounds are geographic
+   longitude/latitude degrees; inspect name, kind, method and deprecated status.
+   Do not treat a national-grid candidate as universally best for every purpose.
+3. Explain the trade-off from actual metadata and the user's purpose. National
+   grids suit local reference maps; equal-area projections suit area comparison.
+   World maps often use Equal Earth; polar maps need an appropriate polar CRS.
+   State uncertainty when the extent or purpose is unknown.
+4. A question such as "Which projection for Iceland?" requests advice. It does
+   not request a CRS change. Only an explicit edit request can use
+   `projection_crs_set` with its crs argument through ordinary policy/revision checks.
+5. Optional `projection_crs_preview` takes crs, width and height in pixels.
+   Its encoded image may exceed the text-result limit. Do not claim to have seen
+   an omitted image. Read `render_warnings_list` for actual warnings, and report
+   limitations honestly. No graticule, layout or attribution tool is implied.
 
-Avoid: Web Mercator above 60° latitude or for area comparisons; Plate Carrée
-for anything printed.
+Use `switch_phase` for missing tools; reason "read skill projection-selection"
+requests this bounded read-only preflight. Skill text never loosens the original
+human request, proposal route, protected layers or required approval.

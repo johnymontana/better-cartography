@@ -14,6 +14,8 @@ final class NativeAgentChatBackend: AgentChatBackend {
     private let management: () throws -> ModelManagement
     private let session: DocumentConversationSession
     private let settings: AgentChatSettings
+    private let skillLibrary: BundledSkillLibrary?
+    private var requiresBundledSkills = false
     private let prepareProfile: (@Sendable (ResourceCoordinator) async throws -> ModelProfile)?
     private var current: (conversationID: UUID, incarnation: UUID, scope: AgentCapabilityScope, runner: AgentRunner)?
 
@@ -21,11 +23,19 @@ final class NativeAgentChatBackend: AgentChatBackend {
          management: @escaping () throws -> ModelManagement = AgentResources.modelManagement,
          session: DocumentConversationSession? = nil,
          settings: AgentChatSettings = .shared,
-         prepareProfile: (@Sendable (ResourceCoordinator) async throws -> ModelProfile)? = nil) {
+         prepareProfile: (@Sendable (ResourceCoordinator) async throws -> ModelProfile)? = nil,
+         skillLibrary: BundledSkillLibrary? = nil) {
         self.document = document; self.coordinator = coordinator; self.management = management
         self.session = session ?? document.conversationSession; self.prepareProfile = prepareProfile
         self.settings = settings
+        self.skillLibrary = skillLibrary
     }
+    static func product(document: MapDocument) -> NativeAgentChatBackend {
+        let backend = NativeAgentChatBackend(document: document)
+        backend.requiresBundledSkills = true
+        return backend
+    }
+
     /// This is the accepted native mirror, not a Session read. UI event handling
     /// and Stop must remain available while an inspection holds the engine lock.
     private var acceptedIdentity: (id: String, incarnation: UUID)? {
@@ -83,6 +93,18 @@ final class NativeAgentChatBackend: AgentChatBackend {
             else { conversation = try store.createConversation(title: String(title.prefix(160))) }
             return (store, conversation)
         }
+        // Resolve signed resources before any provider preparation. Nil remains
+        // source-compatible trusted injection; the actual product factory requires them.
+        let library: BundledSkillLibrary?
+        if let skillLibrary { library = skillLibrary }
+        else if requiresBundledSkills {
+            library = try await Self.offMain {
+                try BundledAgentSkills.load(manifest: CapabilityManifest(json: engine.capabilitiesJson()))
+            }
+        } else { library = nil }
+        guard let resourceIdentity = acceptedIdentity, resourceIdentity.id == id,
+              resourceIdentity.incarnation == incarnation else { throw AgentRunnerError.wrongDocument }
+        guard !nativePreparationInFlight else { throw Self.nativePreparationError() }
         let profile: ModelProfile
         if let prepareProfile { profile = try await prepareProfile(coordinator) }
         else { profile = try await management().prepareSelectedProviders(on: coordinator) }
@@ -102,7 +124,7 @@ final class NativeAgentChatBackend: AgentChatBackend {
         let adapter = try await document.prepareNativeAgentHost(expectedIncarnation: incarnation.uuidString.lowercased())
         let runner = AgentRunner(documentID: id, host: adapter.router, coordinator: coordinator,
                                  store: store, conversationID: conversation, jobBridge: document.agentJobBridge,
-                                 capabilityScope: scope)
+                                 capabilityScope: scope, skillLibrary: library)
         current = (conversation, incarnation, scope, runner)
         return (runner, conversation, profile, try await runner.continuationTranscript())
     }

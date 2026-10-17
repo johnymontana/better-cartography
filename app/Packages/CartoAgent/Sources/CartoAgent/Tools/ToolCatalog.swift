@@ -25,7 +25,7 @@ public struct ToolCatalog: Sendable {
         var tools: [String: ManifestTool] = [:]
         var names: [String] = []
         var fallbacks: [(operationID: String, argument: String, reason: String)] = []
-        let reserved = Set(ControlToolName.all)
+        let reserved = Set(ControlToolName.all + [SkillToolName.read])
         for row in manifest.rows {
             let name = row.toolName
             guard tools[name] == nil, !reserved.contains(name) else { throw ToolCatalogError.duplicateName(name) }
@@ -59,8 +59,18 @@ public struct ToolCatalog: Sendable {
     /// nor a control tool has, sorted. A skill citing one would send the model to a tool
     /// that does not exist.
     public func validateReferences(in text: String) -> [String] {
-        let known = Set(names).union(ControlToolName.all)
-        return Self.citedToolNames(in: text).filter { !known.contains($0) }.sorted()
+        let known = Set(names).union(ControlToolName.all + [SkillToolName.read])
+        var unresolved = Self.citedToolNames(in: text).filter { !known.contains($0) }
+        for line in text.split(separator: "\n") {
+            let line = line.trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("tools:") else { continue }
+            let raw = String(line.dropFirst("tools:".count)).trimmingCharacters(in: .whitespaces)
+            guard let ids = try? JSONDecoder().decode([String].self, from: Data(raw.utf8)) else {
+                unresolved.insert("invalid tools front matter"); continue
+            }
+            unresolved.formUnion(ids.filter { manifest.row(id: $0)?.isImplemented != true })
+        }
+        return unresolved.sorted()
     }
 
     static func citedToolNames(in text: String) -> Set<String> {
