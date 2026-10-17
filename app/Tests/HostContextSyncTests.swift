@@ -234,6 +234,45 @@ struct HostContextSyncTests {
         #expect(restored.selectedFeatureIDs == [HostContextPayload.FeatureRef(layerID: layer.id, featureID: 0)])
     }
 
+    /// #507 review: a removed chip keeps the selection out of the whole request,
+    /// not only the request-start snapshot. A later tracked push (a pan, the
+    /// run's own edit) stays masked until the agent sets a selection itself or
+    /// a later request attaches it.
+    @Test func removedChipStaysMaskedAcrossTrackedPushesUntilReattached() async throws {
+        let (engine, layer, directory) = try squareEngine()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let state = DocumentState(); state.refresh(from: engine)
+        state.selectedLayerIDs = [layer.id]
+        let sync = HostContextSync(state: state, engine: engine)
+        sync.start(); defer { sync.stop() }
+        func stored() throws -> HostContextPayload {
+            try JSONDecoder().decode(HostContextPayload.self, from: Data(try #require(engine.hostContextJson()).utf8))
+        }
+        func pan(to minX: Double) async {
+            state.extent = ViewExtent(minX: minX, minY: 0, maxX: minX + 10, maxY: 10)
+            for _ in 0..<1_000 where sync.lastPushed?.viewExtent.minX != minX { await Task.yield() }
+        }
+
+        try await sync.flush(attachSelection: false)
+        #expect(try stored().selectedLayerIDs.isEmpty)
+        await pan(to: 1)
+        #expect(sync.lastPushed?.viewExtent.minX == 1, "the tracked producer published the pan")
+        let panned = try stored()
+        #expect(panned.selectedLayerIDs.isEmpty && panned.viewExtent.minX == 1)
+
+        sync.agentSetSelection()
+        await pan(to: 2)
+        #expect(try stored().selectedLayerIDs == [layer.id], "an agent-set selection is published again")
+
+        try await sync.flush(attachSelection: false)
+        await pan(to: 3)
+        #expect(try stored().selectedLayerIDs.isEmpty)
+        try await sync.flush()
+        await pan(to: 4)
+        #expect(try stored().selectedLayerIDs == [layer.id], "the next attached request restores tracking")
+        #expect(state.selectedLayerIDs == [layer.id], "the map's own selection never changed")
+    }
+
 }
 
 

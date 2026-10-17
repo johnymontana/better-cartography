@@ -11,14 +11,17 @@ import SwiftUI
 final class AgentComposerPresentation {
     var isPresented = true
     var focusRequest: UInt64 = 0
-    fileprivate var controlBounds: [CGRect] = []
+    /// Raw SwiftUI frames, kept while hidden: hiding changes only opacity, so
+    /// SwiftUI does not deliver them again on re-show. Hit testing filters by
+    /// `isPresented` instead.
+    fileprivate(set) var controlBounds: [CGRect] = []
 
     func showAndFocus() {
         isPresented = true
         focusRequest &+= 1
     }
 
-    func hide() { isPresented = false; controlBounds = [] }
+    func hide() { isPresented = false }
 }
 
 /// Board01 callout8 / board03 callout4, DB-15. One retained composer and the
@@ -83,8 +86,7 @@ struct AgentCanvasOverlay: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .coordinateSpace(name: "assistantCanvas")
             .onPreferenceChange(AgentComposerBounds.self) { bounds in
-                let current = presentation.isPresented ? bounds : []
-                if presentation.controlBounds != current { presentation.controlBounds = current }
+                if presentation.controlBounds != bounds { presentation.controlBounds = bounds }
             }
         }
     }
@@ -124,7 +126,7 @@ struct AgentCanvasOverlay: View {
                 onSubmit: { guard isCurrent(incarnation) else { return }; model.submitComposer() },
                 onRemoveContext: model.canChangeIncludesSelection ? { if isCurrent(incarnation) { model.includesSelection = false } } : nil,
                 onStop: model.busy ? { if isCurrent(incarnation), model.canStop { model.stop() } } : nil,
-                isInputEnabled: true,
+                isInputEnabled: true, isFocusable: presentation.isPresented,
                 isStopEnabled: model.canStop)
             Text(activity)
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
@@ -184,9 +186,11 @@ struct AgentQuestionOptions: View {
 @MainActor
 final class AgentCanvasOverlayHostingView: NSHostingView<AgentCanvasOverlay> {
     var beforeFocusMove: (() -> Void)?
+    /// `point` is in the superview's coordinates (the unflipped Metal canvas);
+    /// the SwiftUI frames have a top-left origin in this flipped hosting view.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let model = rootView.document.proposalModel
-        let local = isFlipped ? point : NSPoint(x: point.x, y: bounds.height - point.y)
+        let local = superview.map { convert(point, from: $0) } ?? point
         let composer = rootView.presentation.isPresented && rootView.presentation.controlBounds.contains { $0.contains(local) }
         guard composer || model.hasComparison || (model.hasCard && model.interactionBounds.contains(local)) else { return nil }
         let hit = super.hitTest(point)

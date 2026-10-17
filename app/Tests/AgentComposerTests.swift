@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import CartoAgent
 import CartoEngine
 import SwiftUI
 import Foundation
@@ -47,6 +48,45 @@ extension AgentComposerTests {
         chat.send()
         for _ in 0..<1_000 where chat.busy { await Task.yield() }
         #expect(backend.preparedAttachSelection == [false, true])
+    }
+
+    /// #507 × #508: in a mounted window Escape hides the focused composer first,
+    /// then the permission question; it never answers it. The permission card's
+    /// overlay sits above the composer and below resource recovery.
+    @Test func mountedEscapeHidesFocusedComposerThenPermissionQuestion() async throws {
+        _ = NSApplication.shared
+        let document = MapDocument(); defer { document.close() }
+        let backend = ChatPresentationBackend()
+        backend.documentID = document.engine.documentLifecycleControl().documentId()
+        backend.incarnation = UUID(uuidString: document.engine.documentLifecycleControl().incarnationId())
+        backend.approvalDetails = .init(reasonCode: "policy.protected_layer", targets: ["l1"], summary: "")
+        let chat = AgentChatModel(backend: backend)
+        #expect(document.installChatPresentationForTesting(chat))
+        let run = UUID()
+        chat.consume(.init(runID: run, documentID: chat.documentID, revision: 0, value: .stage(.waitingForApproval)))
+        chat.consume(.init(runID: run, documentID: chat.documentID, revision: 0, value: .approval(AgentToolCompletion(
+            key: .init(runID: run, index: 1), operationID: "layer.opacity.set", arguments: .object([:]), expectedRevision: nil,
+            outcome: .needsApproval(approvalID: "a1", effect: "reversible_edit", scope: "layer.opacity.set")))))
+        let defaults = try #require(UserDefaults(suiteName: "507-508-escape-\(UUID())"))
+        let controller = MapWindowController(document: document, preferences: defaults)
+        document.addWindowController(controller)
+        let overlay = try #require(controller.canvas?.assistantOverlay)
+        let canvas = try #require(controller.canvas?.view as? MapCanvasView)
+        let permission = try #require(canvas.subviews.firstIndex { $0 is AgentPermissionHostingView })
+        let composer = try #require(canvas.subviews.firstIndex { $0 === overlay })
+        let recovery = try #require(canvas.subviews.firstIndex { $0 is CanvasResourceStatusView })
+        #expect(composer < permission && permission < recovery)
+        controller.askAssistant(nil)
+        for _ in 0..<4 { overlay.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(25)) }
+        let field = try #require(composerFields(overlay).first)
+        #expect(controller.window?.firstResponder === field)
+        #expect(chat.protectionQuestion != nil && chat.isPermissionQuestionVisible)
+        field.cancelOperation(nil)
+        #expect(!controller.composerPresentation.isPresented && chat.isPermissionQuestionVisible)
+        #expect(canvas.onProposalEscape?() == true, "the canvas routes Escape to the window's owner")
+        #expect(!chat.isPermissionQuestionVisible && chat.protectionQuestion != nil)
+        #expect(chat.stage == .waitingForApproval, "Escape never denies")
+        #expect(canvas.onProposalEscape?() == false, "nothing left for Escape to hide")
     }
 
     @Test func actualNativeComposerKeepsCaretTypingUndoAndDraftAcrossEscapeAndRefocus() async throws {
@@ -161,6 +201,55 @@ extension AgentComposerTests {
         #expect(document.engine.revision() == revision && !document.proposalModel.hasProposal)
         #expect(try document.engine.projectJson() == project)
         field.unmarkText()
+        #expect(!window.isVisible)
+    }
+}
+
+extension AgentComposerTests {
+    /// #507 review: the overlay hit-tests superview (unflipped Metal canvas)
+    /// points against SwiftUI frames with a top-left origin, and a composer
+    /// re-shown after Escape keeps its clickable bounds.
+    @Test func composerHitTestUsesCanvasCoordinatesAndSurvivesHideAndReshow() async throws {
+        _ = NSApplication.shared
+        let document = MapDocument(); defer { document.close() }
+        let defaults = try #require(UserDefaults(suiteName: "507-hit-test-\(UUID())"))
+        let controller = MapWindowController(document: document, preferences: defaults)
+        document.addWindowController(controller)
+        let window = try #require(controller.window), overlay = try #require(controller.canvas?.assistantOverlay)
+        let canvas = try #require(overlay.superview)
+        window.setFrame(NSRect(x: 0, y: 0, width: 900, height: 600), display: false)
+        controller.applyShellLayout()
+        for _ in 0..<4 { window.contentView?.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(25)) }
+        #expect(!canvas.isFlipped && overlay.isFlipped)
+        #expect(!document.proposalModel.hasComparison && !document.proposalModel.hasCard)
+        let composer = try #require(controller.composerPresentation.controlBounds.max { $0.maxY < $1.maxY })
+        #expect(composer.maxY > overlay.bounds.midY, "the composer sits at the bottom of the canvas")
+        let inOverlay = NSPoint(x: composer.midX, y: composer.midY)
+        let inCanvas = canvas.convert(inOverlay, from: overlay)
+        #expect(inCanvas.y < canvas.bounds.midY, "an unflipped canvas puts the bottom at small y")
+        #expect(overlay.hitTest(inCanvas) != nil, "a click on the composer reaches it")
+        let mirrored = NSPoint(x: inCanvas.x, y: canvas.bounds.height - inCanvas.y)
+        #expect(overlay.hitTest(mirrored) == nil, "the mirrored top strip reaches the map")
+
+        let field = try #require(composerFields(overlay).first)
+        #expect(field.acceptsFirstResponder)
+        controller.askAssistant(nil)
+        for _ in 0..<4 { overlay.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(25)) }
+        field.cancelOperation(nil)
+        for _ in 0..<4 { overlay.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(25)) }
+        #expect(!controller.composerPresentation.isPresented)
+        #expect(overlay.hitTest(inCanvas) == nil, "a hidden composer lets clicks through")
+        #expect(!field.acceptsFirstResponder && !field.canBecomeKeyView, "the hidden field leaves the key-view loop")
+        // AppKit returns true even when the target refuses (the window takes
+        // first responder instead), so check the actual responder.
+        window.makeFirstResponder(field)
+        #expect(window.firstResponder !== field, "the hidden field refuses keyboard focus")
+
+        controller.askAssistant(nil)
+        for _ in 0..<4 { overlay.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(25)) }
+        #expect(controller.composerPresentation.isPresented && field.acceptsFirstResponder)
+        #expect(window.firstResponder === field)
+        #expect(overlay.hitTest(inCanvas) != nil, "the re-shown composer is clickable again")
         #expect(!window.isVisible)
     }
 }

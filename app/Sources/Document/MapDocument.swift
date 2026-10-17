@@ -483,6 +483,9 @@ class MapDocument: DraftAwareDocument {
         try await hostContextSync.flush(attachSelection: attachSelection)
     }
 
+    /// See `HostContextSync.agentSetSelection`.
+    func agentSetHostSelection() { hostContextSync.agentSetSelection() }
+
     func consumeNativeHistory() { nativeHistory.consume() }
 
     func registerEngineUndo(actionName: String, changesSchema: Bool = false) {

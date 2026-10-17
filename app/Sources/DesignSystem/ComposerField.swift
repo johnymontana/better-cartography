@@ -61,6 +61,7 @@ struct CartoComposerField: View {
     private let onStop: (() -> Void)?
     private let isInputEnabled: Bool?
     private let isStopEnabled: Bool
+    private let isFocusable: Bool
 
     init(text: Binding<String>, isFocused: Binding<Bool> = .constant(false), focusRequest: UInt64 = 0,
          context: CartoComposerContext? = nil,
@@ -68,7 +69,7 @@ struct CartoComposerField: View {
          isBusy: Bool = false, canSubmit: Bool = true,
          onSubmit: @escaping () -> Void, onRemoveContext: (() -> Void)? = nil,
          onStop: (() -> Void)? = nil, isInputEnabled: Bool? = nil,
-         isStopEnabled: Bool = true) {
+         isFocusable: Bool = true, isStopEnabled: Bool = true) {
         _text = text
         _isFocused = isFocused
         self.focusRequest = focusRequest
@@ -81,6 +82,7 @@ struct CartoComposerField: View {
         self.onStop = onStop
         self.isInputEnabled = isInputEnabled
         self.isStopEnabled = isStopEnabled
+        self.isFocusable = isFocusable
     }
 
     var body: some View {
@@ -95,7 +97,7 @@ struct CartoComposerField: View {
                     .layoutPriority(1)
             }
             CartoComposerEditor(text: $text, isFocused: $isFocused, focusRequest: focusRequest, placeholder: placeholder,
-                isEnabled: isInputEnabled ?? !isBusy,
+                isEnabled: isInputEnabled ?? !isBusy, isFocusable: isFocusable,
                 onSubmit: onSubmit)
                 .frame(minHeight: 24, idealHeight: 38, maxHeight: 70)
             if isBusy {
@@ -141,6 +143,9 @@ private struct CartoComposerEditor: NSViewRepresentable {
     let focusRequest: UInt64
     let placeholder: String
     let isEnabled: Bool
+    /// False while the owning surface is hidden at opacity 0: the retained
+    /// field stays mounted but leaves the key-view loop.
+    let isFocusable: Bool
     let onSubmit: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -179,6 +184,7 @@ private struct CartoComposerEditor: NSViewRepresentable {
         context.coordinator.parent = self
         guard let field = scroll.documentView as? AgentComposerTextView else { return }
         field.isEditable = isEnabled
+        field.acceptsKeyboardFocus = isFocusable
         field.placeholder = placeholder
         if field.string != text, !field.hasMarkedText() {
             let selection = field.selectedRange()
@@ -237,8 +243,12 @@ final class AgentComposerTextView: NSTextView {
     var submit: (() -> Void)?
     var focusChanged: ((Bool) -> Void)?
     var placeholder = "" { didSet { needsDisplay = true } }
+    var acceptsKeyboardFocus = true
     override var undoManager: UndoManager? { typingUndo }
+    override var acceptsFirstResponder: Bool { acceptsKeyboardFocus && super.acceptsFirstResponder }
     override func becomeFirstResponder() -> Bool {
+        // makeFirstResponder does not consult acceptsFirstResponder.
+        guard acceptsKeyboardFocus else { return false }
         let accepted = super.becomeFirstResponder()
         if accepted { focusChanged?(true) }
         return accepted
