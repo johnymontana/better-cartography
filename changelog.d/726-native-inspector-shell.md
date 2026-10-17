@@ -10,3 +10,6 @@ and raster metadata preparation. Native divider collapse consults the current
 draft owner before hiding its panel.
 Moving an active editor from a compact overlay into its dock retains keyboard
 focus, selection and local typing Undo, so typing continues after the first key.
+Accepted raster fields remain document-owned through debounce and metadata
+checking. Save and Close refuse with a retry message while that work is pending,
+and keep its inspector open until it actually settles or is explicitly retired.

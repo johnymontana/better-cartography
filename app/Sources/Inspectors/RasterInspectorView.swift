@@ -11,6 +11,12 @@ import SwiftUI
 }
 #endif
 
+struct RasterStylePendingError: LocalizedError {
+    var errorDescription: String? {
+        "The raster style is still being checked. Wait for the check to finish, then try saving or closing again. Your edit is retained."
+    }
+}
+
 /// The style of the selected raster layer, shown under the layer list in
 /// place of `StyleInspectorView`: single band through a ramp, or RGB with
 /// levels; resampling and nodata. A locked layer's style is shown disabled.
@@ -64,6 +70,12 @@ private struct RasterStyleEditor: View {
     @State private var ownerIncarnation: String?
     @State private var committed: RasterStyleSpec?
     @State private var debounce: Task<Void, Never>?
+    /// The accepted value remains document-owned after its raw field clears,
+    /// including the off-main metadata read. No native admission spans that read.
+    @State private var pendingStyle = PendingTerrainEdit()
+    @State private var pendingStyleID = UUID()
+    @State private var preparation: Task<Void, Never>?
+    @State private var preparationID: UUID?
     @State private var saving = false
     /// The raster's bands as GDAL reports them, read once per layer off the
     /// main actor; `nil` while it loads or when the file cannot be read.
@@ -358,6 +370,15 @@ private struct RasterStyleEditor: View {
     private func scheduleCommit() {
         guard ownsCurrentDocument else { return }
         debounce?.cancel()
+        guard style != committed else { clearPendingStyle(); return }
+        // Raw fields are accepted by inspectorEdits. The existing throwing
+        // value/work registry covers this later phase without blocking another
+        // raw Return during the debounce or inventing a second style/history.
+        pendingStyle.set(in: document.terrainEdits,
+                         validate: { throw RasterStylePendingError() },
+                         commit: { throw RasterStylePendingError() },
+                         discard: { discardPendingStyle() })
+        presentation?.setPending(pendingStyleID, true)
         debounce = Task {
             try? await Task.sleep(for: Self.debounceDelay)
             guard !Task.isCancelled else { return }
@@ -374,9 +395,11 @@ private struct RasterStyleEditor: View {
         guard ownsCurrentDocument else { return }
         guard !saving, let committed, let edit = style, edit != committed else { return }
         saving = true
+        let requestID = UUID()
+        preparationID = requestID
         let engine = document.engine
         let id = layerID
-        Task {
+        preparation = Task {
             do {
                 // Preparation reads metadata but cannot mutate history.
                 let prepared = try await Task.detached(priority: .userInitiated) {
@@ -385,21 +408,40 @@ private struct RasterStyleEditor: View {
                 #if DEBUG
                 if let afterPrepare = RasterStyleLifecycleTestHooks.afterPrepare { await afterPrepare() }
                 #endif
-                guard ownsCurrentDocument else { saving = false; return }
+                guard ownsCurrentDocument, !Task.isCancelled, preparationID == requestID else { return }
                 // Apply and register undo in the same main-actor turn, so
                 // another edit or Undo cannot interleave those operations.
                 document.performEngineEdit("Change Raster Style") { engine in
                     try engine.applyPreparedRasterStyle(layerId: id, prepared: prepared)
                 }
             } catch {
-                if ownsCurrentDocument { document.presentError(error) }
+                if ownsCurrentDocument, !Task.isCancelled, preparationID == requestID {
+                    document.presentError(error)
+                }
             }
-            guard ownsCurrentDocument else { saving = false; return }
+            guard ownsCurrentDocument, !Task.isCancelled, preparationID == requestID else { return }
             let current = try? engine.rasterStyle(layerId: id)
             self.committed = current
             if let current, current != style { style = current }
+            preparation = nil
+            preparationID = nil
             saving = false
+            clearPendingStyle()
         }
+    }
+
+    private func clearPendingStyle() {
+        pendingStyle.clear()
+        presentation?.setPending(pendingStyleID, false)
+    }
+
+    private func discardPendingStyle() {
+        debounce?.cancel(); debounce = nil
+        preparation?.cancel(); preparation = nil
+        preparationID = nil
+        saving = false
+        style = committed
+        clearPendingStyle()
     }
 
     /// Read the style from the engine. Skipped when it is what this view last
@@ -416,8 +458,7 @@ private struct RasterStyleEditor: View {
                 (ramp.name, RampStrip.image(colors: ramp.stops.map(\.color)))
             })
         }
-        debounce?.cancel()
-        debounce = nil
+        discardPendingStyle()
         committed = current
         style = current
     }

@@ -40,14 +40,14 @@ struct MapShellTests {
         defaults.removeObject(forKey: MapShellPreferencesStore.key)
     }
 
-    private func fixture() throws -> (MapDocument, String, URL) {
+    private func fixture(document suppliedDocument: MapDocument? = nil) throws -> (MapDocument, String, URL) {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let source = directory.appendingPathComponent("river.geojson")
         try #"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[0,0],[1,1]]}}]}"#
             .write(to: source, atomically: true, encoding: .utf8)
-        let document = MapDocument()
+        let document = suppliedDocument ?? MapDocument()
         let manager = try #require(document.undoManager); manager.groupsByEvent = false
         manager.beginUndoGrouping(); document.importFile(at: source); manager.endUndoGrouping()
         let id = try #require(document.engine.listLayers().first?.id)
@@ -73,6 +73,199 @@ struct MapShellTests {
         text.insertText(value, replacementRange: NSRange(location: 0, length: text.string.utf16.count))
         text.breakUndoCoalescing()
         if ownsGroup { manager?.endUndoGrouping() }
+    }
+
+    private func rasterFixture(fieldName: String) async throws
+        -> (RasterStylePendingProbeDocument, String, URL, URL, MapWindowController, NSView) {
+        _ = NSApplication.shared
+        let document = RasterStylePendingProbeDocument()
+        let (_, _, directory) = try fixture(document: document)
+        let source = directory.appendingPathComponent("rgb.tif")
+        let export = try document.engine.prepareRasterExport(options: RasterExportOptions(
+            format: .tiff(compression: .none), size: .pixels(width: 16, height: 16, dpi: 72),
+            bits: 8, background: nil, worldFile: false, extent: nil))
+        _ = try export.run(path: source.path, listener: nil)
+        let manager = try #require(document.undoManager)
+        manager.beginUndoGrouping(); document.importFile(at: source); manager.endUndoGrouping()
+        let raster = try #require(document.state.layers.first { $0.kind == "raster" })
+        document.state.selectedLayerIDs = [raster.id]
+        if fieldName == "Min" || fieldName == "Max" {
+            var singleBand = try document.engine.rasterStyle(layerId: raster.id)
+            singleBand.bands = .singleBand(band: 1, ramp: .named(name: "viridis"), min: nil, max: nil, interpolate: true)
+            let prepared = try document.engine.prepareRasterStyle(layerId: raster.id, style: singleBand)
+            manager.beginUndoGrouping()
+            document.performEngineEdit("Fixture single-band style") { engine in
+                try engine.applyPreparedRasterStyle(layerId: raster.id, prepared: prepared)
+            }
+            manager.endUndoGrouping()
+        }
+        let package = directory.appendingPathComponent("raster-pending.bcarto")
+        document.fileType = "com.bettercartography.bcarto.project"
+        try await saveRasterFixture(document, to: package)
+        #expect(!document.isDocumentEdited && !document.hasUnautosavedChanges)
+        let defaults = try #require(UserDefaults(suiteName: "726-\(UUID().uuidString)"))
+        let controller = MapWindowController(document: document, preferences: defaults)
+        document.addWindowController(controller)
+        let view = try #require(controller.inspector?.hosts[.style]).view
+        controller.window?.setFrame(NSRect(x: 0, y: 0, width: 800, height: 500), display: false)
+        controller.applyShellLayout(); controller.showInspector(tab: .style)
+        try await settle(view)
+        manager.groupsByEvent = true
+        return (document, raster.id, directory, package, controller, view)
+    }
+
+    private func saveRasterFixture(_ document: MapDocument, to package: URL) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            document.save(to: package, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            }
+        }
+    }
+
+    @Test(arguments: ["Gamma", "Black point", "White point", "Min", "Max"], [false, true])
+    func actualAcceptedRasterFieldRemainsOwnedForImmediateSaveAndClose(
+        fieldName: String, waitForPreparation: Bool
+    ) async throws {
+        let (document, layer, directory, package, controller, view) = try await rasterFixture(fieldName: fieldName)
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let original = try Data(contentsOf: package.appendingPathComponent("project.json"))
+        let baseline = try document.engine.rasterStyle(layerId: layer)
+        let revision = document.engine.revision()
+        let field = try #require(texts(view).first { $0.accessibilityLabel() == fieldName })
+        let delegate = try #require(field.delegate)
+        let value = switch fieldName {
+        case "Gamma": "2.2"
+        case "Black point": "16"
+        case "White point": "240"
+        case "Min": "0"
+        default: "500"
+        }
+        var reachedPreparation = false
+        var releasePreparation: CheckedContinuation<Void, Never>?
+        RasterStyleLifecycleTestHooks.afterPrepare = {
+            reachedPreparation = true
+            await withCheckedContinuation { releasePreparation = $0 }
+        }
+        defer {
+            RasterStyleLifecycleTestHooks.afterPrepare = nil
+            releasePreparation?.resume()
+        }
+        #expect(field.window?.makeFirstResponder(field) == true)
+        type(value, into: field)
+        _ = delegate.textView?(field, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        if waitForPreparation {
+            for _ in 0..<200 {
+                if reachedPreparation { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(reachedPreparation, "The hook holds the TRUE engine metadata result before admission")
+        }
+        // The immediate case reaches both real entry points before any yield
+        // after Return; the other case reaches them while true metadata is held.
+        var saveCalledBack = false
+        var saveError: Error?
+        document.save(to: package, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
+            saveCalledBack = true; saveError = error
+        }
+        let close = RasterStyleCloseProbe()
+        document.canClose(withDelegate: close,
+                          shouldClose: #selector(RasterStyleCloseProbe.document(_:shouldClose:contextInfo:)),
+                          contextInfo: nil)
+        #expect(saveCalledBack && saveError?.localizedDescription.contains("raster style is still being checked") == true)
+        #expect(close.decisions == [false])
+        #expect(document.presentedErrors.last?.localizedDescription.contains("raster style is still being checked") == true)
+        #expect(document.terrainEdits.hasPendingEdits && document.isDocumentEdited && document.hasUnautosavedChanges)
+        #expect(!document.inspectorEdits.hasPendingEdits, "The raw field is accepted; its actual raster work is still owned")
+        #expect(document.engine.revision() == revision)
+        #expect(try document.engine.rasterStyle(layerId: layer) == baseline)
+        #expect(try Data(contentsOf: package.appendingPathComponent("project.json")) == original)
+        controller.applyShellLayout()
+        #expect(controller.layoutState.inspectorDocked && controller.inspector?.hasPendingEdits == true)
+        controller.toggleInspector(nil)
+        #expect(controller.layoutState.inspectorDocked && controller.transitionRefusal != nil)
+        #expect(document.undoManager?.groupingLevel == 0, "No native history group spans debounce/preparation or refusal")
+        // Drain any real native completion on the old-source negative run too;
+        // a wrongly admitted write must not outlive this private fixture.
+        for _ in 0..<200 {
+            if saveCalledBack && !close.decisions.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(saveCalledBack && close.decisions.count == 1)
+        for _ in 0..<200 {
+            if reachedPreparation { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(reachedPreparation)
+        // Return to the normal current-owner path; no prepared value or engine
+        // result has been fabricated. Only the post-read observation is released.
+        RasterStyleLifecycleTestHooks.afterPrepare = nil
+        releasePreparation?.resume(); releasePreparation = nil
+        for _ in 0..<200 {
+            if !document.terrainEdits.hasPendingEdits && document.engine.revision() > revision { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!document.terrainEdits.hasPendingEdits && document.inspectorEdits.hasPendingEdits == false)
+        #expect(document.engine.revision() == revision + 1, "One actual accepted style produces one native command")
+        let accepted = try document.engine.rasterStyle(layerId: layer)
+        switch accepted.bands {
+        case let .rgb(_, _, _, _, levels):
+            #expect(fieldName == "Gamma" ? levels.gamma == 2.2
+                : fieldName == "Black point" ? levels.black == 16 : levels.white == 240)
+        case let .singleBand(_, _, min, max, _):
+            #expect(fieldName == "Min" ? min == 0 : max == 500)
+        }
+        try await saveRasterFixture(document, to: package)
+        let reopened = Engine()
+        try DocumentPackageIO.read(engine: reopened, from: package)
+        #expect(try reopened.rasterStyle(layerId: layer) == accepted)
+        #expect(!document.isDocumentEdited && !document.hasUnautosavedChanges)
+        document.undoManager?.undo()
+        #expect(try document.engine.rasterStyle(layerId: layer) == baseline)
+        document.undoManager?.redo()
+        #expect(try document.engine.rasterStyle(layerId: layer) == accepted)
+        #expect(controller.window?.isVisible == false)
+    }
+
+    @Test func actualCloseRetiresAcceptedRasterWorkHeldAfterTruePreparation() async throws {
+        let (document, layer, directory, package, controller, view) = try await rasterFixture(fieldName: "Gamma")
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let baseline = try document.engine.projectJson(), revision = document.engine.revision()
+        let original = try Data(contentsOf: package.appendingPathComponent("project.json"))
+        let field = try #require(texts(view).first { $0.accessibilityLabel() == "Gamma" })
+        let delegate = try #require(field.delegate)
+        var reachedPreparation = false
+        var releasePreparation: CheckedContinuation<Void, Never>?
+        RasterStyleLifecycleTestHooks.afterPrepare = {
+            reachedPreparation = true
+            await withCheckedContinuation { releasePreparation = $0 }
+        }
+        defer {
+            RasterStyleLifecycleTestHooks.afterPrepare = nil
+            releasePreparation?.resume()
+        }
+        type("2.2", into: field)
+        _ = delegate.textView?(field, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        for _ in 0..<200 {
+            if reachedPreparation { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(reachedPreparation && document.terrainEdits.hasPendingEdits)
+        #expect(document.undoManager?.groupingLevel == 0)
+        // close() represents the explicit Discard decision after canClose;
+        // it must retire the owner, never apply its retained prepared result.
+        document.close()
+        #expect(document.engine.documentLifecycleControl().isClosed())
+        #expect(!document.terrainEdits.hasPendingEdits && !document.inspectorEdits.hasPendingEdits)
+        RasterStyleLifecycleTestHooks.afterPrepare = nil
+        releasePreparation?.resume(); releasePreparation = nil
+        for _ in 0..<8 { try await settle(view) }
+        #expect(try document.engine.projectJson() == baseline)
+        #expect(document.engine.revision() == revision)
+        #expect(try Data(contentsOf: package.appendingPathComponent("project.json")) == original)
+        let unchanged = try document.engine.rasterStyle(layerId: layer)
+        if case let .rgb(_, _, _, _, levels) = unchanged.bands { #expect(levels.gamma == 1) }
+        else { Issue.record("The retired fixture must remain RGB") }
+        #expect(controller.window?.isVisible == false)
     }
 
     @Test func actualInspectorInvalidRawTextSurvivesTabsCompactLayoutAndSavePreflight() async throws {
@@ -452,6 +645,7 @@ struct MapShellTests {
         type("2.2", into: old)
         _ = delegate.textView?(old, doCommandBy: #selector(NSResponder.insertNewline(_:)))
         #expect(!document.inspectorEdits.hasPendingEdits && document.engine.revision() == revision)
+        #expect(document.terrainEdits.hasPendingEdits, "The accepted raster value stays owned through debounce/preparation")
         if finishPreparationFirst {
             for _ in 0..<200 {
                 if reachedPreparation { break }
@@ -469,7 +663,7 @@ struct MapShellTests {
         manager.endUndoGrouping()
         #expect(try document.engine.projectJson() == replacement)
         #expect(document.engine.revision() == replacedRevision && !document.engine.canUndo())
-        #expect(!document.inspectorEdits.hasPendingEdits)
+        #expect(!document.inspectorEdits.hasPendingEdits && !document.terrainEdits.hasPendingEdits)
         let fresh = try #require(texts(style.view).first { $0.accessibilityLabel() == "Gamma" })
         #expect(fresh !== old && fresh.string == "1")
         // The replacement's real owner still prepares and commits normally.
@@ -516,5 +710,22 @@ struct MapShellTests {
         one.applyShellLayout()
         #expect(one.overlay == nil && !one.layoutState.inspectorDocked)
         #expect(!one.shellPreferences.inspectorRequested, "A temporary overlay never overwrites requested visibility")
+    }
+}
+
+@MainActor private final class RasterStylePendingProbeDocument: MapDocument {
+    private(set) var presentedErrors: [Error] = []
+    override func presentError(_ error: Error) -> Bool {
+        presentedErrors.append(error)
+        willNotPresentError(error)
+        return false
+    }
+}
+
+@MainActor private final class RasterStyleCloseProbe: NSObject {
+    private(set) var decisions: [Bool] = []
+    @objc func document(_ document: NSDocument, shouldClose: Bool,
+                        contextInfo: UnsafeMutableRawPointer?) {
+        decisions.append(shouldClose)
     }
 }
