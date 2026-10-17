@@ -329,6 +329,41 @@ extension AgentProposalTests {
         #expect(model.record?.operationID == "affected-card")
         await model.discard()
     }
+    @Test func retiredEngineReceiptCannotKeepAdvertisingAvailableRows() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        try await stage(document, layer: layer, id: "retired-applied-card")
+        let model = document.proposalModel
+        await model.apply()
+        #expect(model.status?.rows.first?.revertState == "available")
+        let before = try document.engine.projectJson()
+        let revision = document.engine.revision()
+        let undo = document.undoManager?.undoActionName
+        let engine = document.engine
+        // Actual bounded ledger retirement, without a document replacement or
+        // a new history edit. No fabricated status/error enters the adapter.
+        try await Task.detached {
+            for index in 0..<64 {
+                let id = "retire-old-receipt-\(index)"
+                let arguments: JSONValue = .object(["operation_id": .string(id), "title": .string("Unapplied"),
+                    "rationale": .string("Retire an old receipt"), "base_revision": .number(Double(revision)),
+                    "steps": .array([.object(["operation": .string("layer.opacity.set"), "arguments": .object([
+                        "layer_id": .string(layer), "opacity": .number(0.6)])])])])
+                let staged = Outcome.decode(try engine.invoke(operationId: "agent.proposal.begin",
+                    argumentsJson: arguments.jsonText, expectedRevision: revision, idempotencyKey: nil))
+                #expect(staged.tag == "success")
+                let discarded = Outcome.decode(try engine.invoke(operationId: "agent.proposal.cancel",
+                    argumentsJson: JSONValue.object(["operation_id": .string(id)]).jsonText, expectedRevision: nil, idempotencyKey: nil))
+                #expect(discarded.tag == "success")
+            }
+        }.value
+        model.refreshStatus(); try await settle(model)
+        #expect(model.hasAppliedCard && model.status == nil)
+        #expect(model.message?.contains("Unknown proposal") == true)
+        await model.revert(rowID: 0)
+        #expect(try engine.projectJson() == before && engine.revision() == revision)
+        #expect(document.undoManager?.undoActionName == undo)
+    }
     @Test func unrelatedEditCreatesFreshRenderedCandidateAndKeepsTheOldBaseImmutable() async throws {
         let (document, layer, directory) = try fixture()
         defer { document.close(); try? FileManager.default.removeItem(at: directory) }

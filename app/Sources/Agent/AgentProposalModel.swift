@@ -202,6 +202,10 @@ final class AgentProposalModel {
                     if isCurrent(token, currentID) { isBusy = false; control = nil }
                 } catch {
                     if let self, request == token, let currentID = self.record?.operationID, isCurrent(token, currentID) {
+                        // A failed eligibility read cannot keep advertising old
+                        // Available rows. Retain the applied card as history,
+                        // with its actual error and no compensating actions.
+                        if hasAppliedCard { self.status = nil }
                         isBusy = false; control = nil; message = error.localizedDescription
                     }
                 }
