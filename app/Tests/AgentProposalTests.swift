@@ -117,6 +117,49 @@ struct AgentProposalTests {
         await document.proposalModel.discard()
     }
 
+    @Test func actualToolDiscardClearsOnlyItsMatchingIncarnationAndProposal() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let before = try document.engine.projectJson()
+        let undo = document.undoManager?.undoActionName
+        try await stage(document, layer: layer, id: "tool-discard")
+        let incarnation = document.engine.documentLifecycleControl().incarnationId()
+        func cancel(_ id: String, index: Int) throws -> AgentToolCompletion {
+            let arguments: JSONValue = .object(["operation_id": .string(id)])
+            let outcome = Outcome.decode(try document.engine.invoke(operationId: "agent.proposal.cancel",
+                argumentsJson: arguments.jsonText, expectedRevision: nil, idempotencyKey: nil))
+            return AgentToolCompletion(key: .init(runID: UUID(), index: index), operationID: "agent.proposal.cancel",
+                arguments: arguments, expectedRevision: nil, outcome: outcome)
+        }
+        let discarded = try cancel("tool-discard", index: 1)
+        #expect(discarded.outcome.tag == "success")
+        document.proposalModel.accept(discarded, expectedIncarnation: UUID().uuidString)
+        #expect(document.proposalModel.hasProposal, "A foreign incarnation cannot clear the card")
+        document.proposalModel.accept(discarded, expectedIncarnation: incarnation)
+        #expect(!document.proposalModel.hasProposal)
+        #expect(try document.engine.projectJson() == before)
+        #expect(document.undoManager?.undoActionName == undo)
+        try await stage(document, layer: layer, id: "keep-active")
+        document.proposalModel.accept(try cancel("tool-discard", index: 2), expectedIncarnation: incarnation)
+        #expect(document.proposalModel.record?.operationID == "keep-active")
+        let refused = try cancel("unknown-proposal", index: 3)
+        #expect(refused.outcome.tag != "success")
+        document.proposalModel.accept(refused, expectedIncarnation: incarnation)
+        #expect(document.proposalModel.record?.operationID == "keep-active")
+        // A terminal Applied cancel retry is a receipt, never a Discard.
+        let admission = try document.beginNativeEngineEdit()
+        let applied = Outcome.decode(try document.engine.applyProposal(admission: admission, operationId: "keep-active"))
+        #expect(applied.tag == "success")
+        document.consumeNativeHistory()
+        let terminal = try cancel("keep-active", index: 4)
+        if case .success(_, let payload, _) = terminal.outcome {
+            #expect(payload["state"]?.stringValue == "applied")
+        } else { Issue.record("Expected the real terminal Applied receipt") }
+        document.proposalModel.accept(terminal, expectedIncarnation: incarnation)
+        #expect(document.proposalModel.record?.operationID == "keep-active")
+        document.proposalModel.invalidate()
+    }
+
     @Test func comparisonRetiresAnInflightGestureAndRestoresNormalCanvasCallbacks() async throws {
         let (document, layer, directory) = try fixture()
         defer { document.close(); try? FileManager.default.removeItem(at: directory) }

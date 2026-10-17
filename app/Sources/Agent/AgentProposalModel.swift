@@ -56,12 +56,20 @@ final class AgentProposalModel {
         record = nil; beforeImage = nil; afterImage = nil; isCardVisible = false; isBusy = false
     }
     func accept(_ completion: AgentToolCompletion, expectedIncarnation: String? = nil) {
-        guard completion.operationID == "agent.proposal.begin", case .success(_, let result, _) = completion.outcome,
-              let document, let next = try? JSONDecoder().decode(AgentProposalRecord.self, from: Data(result.jsonText.utf8)),
-              next.state == "previewing" else { return }
+        guard case .success(_, let result, _) = completion.outcome,
+              let document, let next = try? JSONDecoder().decode(AgentProposalRecord.self, from: Data(result.jsonText.utf8)) else { return }
         let lifecycle = document.engine.documentLifecycleControl()
         guard !lifecycle.isClosed(), lifecycle.documentId() == next.documentID,
               expectedIncarnation == nil || expectedIncarnation == lifecycle.incarnationId() else { return }
+        if completion.operationID == "agent.proposal.cancel" {
+            // Only the actual discarded receipt for this pending slot clears
+            // comparison. Terminal Applied retries and other proposals do not.
+            guard next.state == "discarded", next.operationID == record?.operationID,
+                  next.documentID == record?.documentID, lifecycle.incarnationId() == incarnation else { return }
+            invalidate()
+            return
+        }
+        guard completion.operationID == "agent.proposal.begin", next.state == "previewing" else { return }
         record = next; incarnation = lifecycle.incarnationId(); showingAfter = true; isCardVisible = true; message = nil
         loadPreview()
     }
