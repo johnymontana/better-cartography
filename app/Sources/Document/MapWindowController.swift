@@ -290,6 +290,12 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
             } else { window.makeFirstResponder(canvas?.view) }
             return
         }
+        // The permission question hides after a focused composer and before
+        // a compact shell overlay and the proposal card; Escape never
+        // answers it (D2, #508). The toolbar pill shows it again.
+        if let chat = inspector?.document.chatModel, chat.protectionQuestion != nil, chat.isPermissionQuestionVisible {
+            chat.hidePermissionQuestion(); return
+        }
         if overlay != nil { dismissOverlay(); return }
         if inspector?.document.proposalModel.isCardVisible == true {
             inspector?.document.proposalModel.hideCard(); return

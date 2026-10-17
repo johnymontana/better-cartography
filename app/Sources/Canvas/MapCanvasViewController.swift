@@ -64,9 +64,18 @@ final class MapCanvasViewController: NSViewController {
         v.onCancelLabelGesture = { [weak self] in self?.cancelLabelGesture() == true }
         v.onProposalEscape = { [weak self] in
             guard let self else { return false }
-            // Escape hides the permission question first; it never answers it (D2, #508).
+            // A mounted canvas shares its actual window's shell/editor Escape
+            // priority. Only a standalone canvas uses the card-only fallback.
             let chat = document.chatModel
-            if chat.protectionQuestion != nil, chat.isPermissionQuestionVisible {
+            let permissionVisible = chat.protectionQuestion != nil && chat.isPermissionQuestionVisible
+            if let window = view.window, let owner = window.windowController as? MapWindowController {
+                guard owner.canvas === self else { return false }
+                guard window.attachedSheet != nil || owner.overlay != nil || permissionVisible
+                        || document.proposalModel.isCardVisible else { return false }
+                owner.cancelOperation(nil); return true
+            }
+            // Escape hides the permission question first; it never answers it (D2, #508).
+            if permissionVisible {
                 chat.hidePermissionQuestion(); return true
             }
             guard document.proposalModel.hasCard, document.proposalModel.isCardVisible else { return false }

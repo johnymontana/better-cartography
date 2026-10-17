@@ -1058,7 +1058,9 @@ extension NativeAgentChatTests {
         #expect(try document.engine.projectJson() == project)
         // The next Escape belongs to the remaining shell overlay, not the
         // pending question or the still-published proposal underneath it.
-        controller.cancelOperation(nil)
+        let canvas = try #require(controller.canvas?.view as? MapCanvasView)
+        #expect(window.firstResponder === canvas)
+        canvas.keyDown(with: try composerKey(53, "\u{1b}", window: window))
         #expect(controller.overlay == nil && document.proposalModel.isCardVisible)
         #expect(chat.question?.question == question && chat.activeSubmissionContext == context && !chat.stopping)
         controller.askAssistant(nil); try await settleActivityToolbar(overlay)
