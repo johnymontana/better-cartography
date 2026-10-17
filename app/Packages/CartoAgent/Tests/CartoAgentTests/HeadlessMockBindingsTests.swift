@@ -36,14 +36,14 @@ import Testing
         let path = try source(directory)
         let first = try engine.importVector(path: path.path, name: "Original")
         let bindings = HeadlessMockBindings(engine: engine)
-        #expect(throws: HeadlessMockBindings.BindingError.self) { try await bindings.resolve(#"{"id":"$layer:Missing"}"#) }
+        await #expect(throws: HeadlessMockBindings.BindingError.self) { try await bindings.resolve(#"{"id":"$layer:Missing"}"#) }
         _ = try engine.importVector(path: path.path, name: "Duplicate")
         _ = try engine.importVector(path: path.path, name: "Duplicate")
-        #expect(throws: HeadlessMockBindings.BindingError.self) { try await bindings.resolve(#"{"id":"$layer:Duplicate"}"#) }
+        await #expect(throws: HeadlessMockBindings.BindingError.self) { try await bindings.resolve(#"{"id":"$layer:Duplicate"}"#) }
         try engine.removeLayer(id: first.id)
         _ = try engine.importVector(path: path.path, name: "Original")
-        #expect(throws: HeadlessMockBindings.BindingError.self) { try await bindings.resolve(#"{"id":"$layer:Original"}"#) }
+        await #expect(throws: HeadlessMockBindings.BindingError.self) { try await bindings.resolve(#"{"id":"$layer:Original"}"#) }
         _ = engine.forkDocumentIdentity()
-        #expect(throws: HeadlessMockBindings.BindingError.self) { try await bindings.resolve(#"{"id":"$document"}"#) }
+        await #expect(throws: HeadlessMockBindings.BindingError.self) { try await bindings.resolve(#"{"id":"$document"}"#) }
     }
 }
