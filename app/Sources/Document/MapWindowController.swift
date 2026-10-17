@@ -34,6 +34,7 @@ enum NativeViewReceipt {
 final class MapWindowController: NSWindowController, NSMenuItemValidation {
     private(set) var canvas: MapCanvasViewController?
     private var toolControl: NSSegmentedControl?
+    private var activityHost: AgentActivityToolbarHost?
     private static let canvasTools = NSToolbarItem.Identifier("CanvasTools")
     private static let assistantToolbar = NSToolbarItem.Identifier("ShowAssistant")
     private static let inspectorToolbar = NSToolbarItem.Identifier("Inspector")
@@ -407,11 +408,23 @@ extension MapWindowController: NSToolbarDelegate {
             control.setToolTip("Pan the map. Press L on the canvas to switch tools.", forSegment: 0)
             control.setToolTip("Select, move, rotate and edit labels. Press L on the canvas to switch tools.", forSegment: 1)
             control.setAccessibilityLabel("Canvas tool"); item.view = control; toolControl = control
+        } else if identifier == Self.assistantToolbar {
+            guard let document = inspector?.document else { return nil }
+            item.label = "Show Assistant"; item.toolTip = "Show Assistant"
+            item.visibilityPriority = .high
+            if activityHost == nil {
+                let host = AgentActivityToolbarHost(rootView: AgentActivityToolbarView(document: document, onShow: { [weak self] in
+                    self?.preparePanelFocusMove()
+                    self?.showAssistant(nil)
+                }))
+                host.bind(to: document)
+                activityHost = host
+            }
+            item.view = activityHost
         } else {
             let title: String; let symbol: String; let action: Selector
             switch identifier {
             case Self.layersToolbar: title = "Layers"; symbol = "sidebar.left"; action = #selector(toggleLayersSidebar(_:))
-            case Self.assistantToolbar: title = "Show Assistant"; symbol = "bubble.left.and.bubble.right"; action = #selector(showAssistant(_:))
             case Self.inspectorToolbar: title = "Inspector"; symbol = "sidebar.right"; action = #selector(toggleInspector(_:))
             default: return nil
             }
