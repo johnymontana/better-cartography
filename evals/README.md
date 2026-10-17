@@ -60,6 +60,7 @@ preconditions: []                 # assertions that hold on the fixture before t
 turns: […]                        # the user's side of the run, in order
 expected:
   outcome: completed              # completed | clarification | proposal | refused | unavailable
+  require_finish: false            # true requires final prompt actual finish(done), not prose
   read_only: false                 # true for query/inspection tasks; requires actual tool evidence
   read_only_turns: []               # explicit requested-read prompt indices for multi-prompt tasks
   assertions: […]                  # saved state, actual tool results, files or images
@@ -427,3 +428,129 @@ AOI, CRS, sources or derived bytes bumps the version.
   reference CLI recipe, licence record and receipt in `docs/qa/tetons-fixture/`; golden
   `engine/crates/carto-render/tests/golden/tetons-relief.png`. The #48 corpus and the #50
   exit demonstration reference this id.
+
+
+## Fast feedback: CI and owner runs
+
+#48 selects `regressions/fast-feedback/` separately from the default corpus.
+FF01–09 and the five observed variants FF11–15 run through the production bridge
+with explicit mock providers in CI. FF10 is reserved for its native-only scenario.
+Missing inputs, malformed selection/configurations and failed oracles exit nonzero.
+`--task FILE` remains supported; positional `PATH` accepts a file or immediate YAML
+directory. Both forms require an explicit executable; no runner/provider fallback
+is selected. `--mock-config-dir DIR` requires `DIR/<task-id>.mock.json` for every
+selected case and cannot be combined with another runner configuration argument.
+
+From the repository root, after the usual engine/bindings/app build:
+
+```sh
+# Explicit data acquisition, outside inference; pins live in testdata/.
+testdata/fetch.sh
+testdata/fetch.sh --tetons
+# The app build prepares the same pinned sample input in hosted CI.
+xcodebuild -project app/BetterCartography.xcodeproj -scheme CartoAgentRunner \
+  -destination 'platform=macOS' -configuration Debug -derivedDataPath app/build \
+  CODE_SIGNING_ALLOWED=NO build
+EVAL_CARTO="$PWD/engine/target/debug/carto"
+EVAL_RUNNER="$PWD/app/build/Build/Products/Debug/carto-agent-runner"
+EVAL_OUT=$(mktemp -d /tmp/carto-feedback.XXXXXX)
+"$EVAL_CARTO" eval run evals/regressions/fast-feedback --root "$PWD" \
+  --runner "$EVAL_RUNNER" --mock-config-dir evals/regressions/fast-feedback/mocks \
+  --out "$EVAL_OUT/mock"
+"$EVAL_CARTO" eval run --task evals/tasks/001-import-and-style.yaml --root "$PWD" \
+  --runner "$EVAL_RUNNER" --runner-arg=--configuration \
+  --runner-arg="$PWD/evals/mocks/001-import-and-style.mock.json" --out "$EVAL_OUT/001-mock"
+python3 scripts/test-fast-feedback.py --root "$PWD" --carto "$EVAL_CARTO" \
+  --runner "$EVAL_RUNNER" --artifacts-dir "$EVAL_OUT/controls"
+```
+
+The controls require actual production completion before treating the deliberately
+wrong state expectation as a scorer rejection; startup/input failures cannot pass
+that negative. They also reject literal finish JSON, earlier-prompt completion,
+missing/mismatched ordinary approval and an unknown mock target. Shared Swift
+Engine tests cover ambiguous/deleted targets, rename retention and actual imports.
+
+For an actual owner run, first ensure both catalog-pinned `qwen3-4b-pair` snapshots
+are already installed and verified in the existing local Models directory. Do not
+change profiles, model files/permissions, context or output reserve to make a case
+pass. Missing verified prerequisites are reported as such; this path never installs
+or downloads inference assets. With the unchanged 4096/512 configuration, write a
+private host configuration and run the same cases serially:
+
+```sh
+umask 077
+cat > "$EVAL_OUT/local.json" <<'JSON'
+{"schema_version":1,"provider":"local","profile_id":"qwen3-4b-pair","capability_scope":"full"}
+JSON
+"$EVAL_CARTO" eval run evals/regressions/fast-feedback --root "$PWD" \
+  --runner "$EVAL_RUNNER" --runner-arg=--configuration \
+  --runner-arg="$EVAL_OUT/local.json" --out "$EVAL_OUT/local"
+# A suite failure retains every row and exits nonzero; still record 001 separately.
+"$EVAL_CARTO" eval run --task evals/tasks/001-import-and-style.yaml --root "$PWD" \
+  --runner "$EVAL_RUNNER" --runner-arg=--configuration \
+  --runner-arg="$EVAL_OUT/local.json" --out "$EVAL_OUT/001-local"
+```
+
+Each fresh suite directory is 0700; `suite-result.json` and case receipts are 0600.
+Cases run in filename order under `<task-id>/` and ordinary failures do not stop
+remaining cases. Ctrl-C stops the suite, preserves interruption/unattempted rows
+and terminates only its own runner process group. Existing artifacts are never
+overwritten. Task IDs are validated safe filename components, with selected
+files/configurations contained in their respective directories.
+
+The schema-1 aggregate records task count, passed/failed counts and a `results`
+array with each `"task_id"`, `passed`, `qualification`, actual `"provider_kind"`,
+`"generation_started"`, `outcome`, `completion`, `"completion_turn_index"` and relative
+`artifacts` directory. Unknown values remain null. `runner-done.json`, metadata,
+verified-tools, saved final package, assertion results and bounded diagnostics
+remain with each attempt. Failed rows remain `unqualified` even when real local
+inference occurred; their actual provider/generation fields still identify the
+attempt. Do not count refused/unavailable/prerequisite-only/timeout/oracle failures
+or mock-only passes as successful real-model completion.
+
+Protocol 1 adds nullable `completion` (`done`, `blocked`, `refused`) and
+`"completion_turn_index"`, sourced from the actual ended AgentRunSummary and trusted
+prompt index among all scripted turns. `expected.require_finish` defaults false
+for legacy tasks/runners. When true, only an actual `done` on the final prompt,
+with generation started, passes; missing/null, prose or an earlier prompt fails.
+It is valid only with expected outcome `completed`. A finish declaration does not
+replace saved-state/read/delivery assertions or separate human answer assessment.
+
+Record all 15 selected task rows in the PR, including failures, plus source and
+binary hashes, configuration/catalog/model pins, actual request budgets, actual
+hardware/macOS/runtime and per-row artifact paths. This single feedback run is
+not the frozen ≥100-task/three-run qualification under #511, actual 16 GB evidence,
+a native UI journey or a performance claim.
+
+### Reproduce corpus 001's golden
+
+The empty EPSG:3857 fixture imports the pinned Natural Earth countries as Countries.
+The exact population SQL ramp and white 0.4-point stroke are in
+`golden/001-style.json`. Use the shared engine CLI, not a model output, to generate
+the immutable comparison image. Inspect it before committing a deliberate change:
+
+```sh
+EVAL_GOLDEN=$(mktemp -d /tmp/carto-001-golden.XXXXXX)
+"$EVAL_CARTO" new "$EVAL_GOLDEN/map.bcarto" --name Empty --crs EPSG:3857
+"$EVAL_CARTO" capability invoke "$EVAL_GOLDEN/map.bcarto" data.file.import \
+  --args '{"path":"testdata/natural-earth/ne_110m_admin_0_countries.geojson","name":"Countries"}'
+EVAL_LAYER=$("$EVAL_CARTO" capability invoke "$EVAL_GOLDEN/map.bcarto" layer.tree.list --args '{}' \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"][0]["id"])')
+"$EVAL_CARTO" style set "$EVAL_GOLDEN/map.bcarto" "$EVAL_LAYER" --json evals/golden/001-style.json
+"$EVAL_CARTO" capability invoke "$EVAL_GOLDEN/map.bcarto" render.png.render \
+  --args '{"width":1024,"height":768,"gpu":false,"extent":{"min_x":-20037508.342789244,"min_y":-20037508.342789244,"max_x":20037508.342789244,"max_y":20037508.342789244}}' \
+  > "$EVAL_GOLDEN/render.json"
+python3 - "$EVAL_GOLDEN/render.json" "$EVAL_GOLDEN/001.png" <<'PYTHON'
+import base64,json,sys
+from pathlib import Path
+value=json.loads(Path(sys.argv[1]).read_text())
+assert value['outcome']=='success'
+Path(sys.argv[2]).write_bytes(base64.b64decode(value['result'],validate=True))
+PYTHON
+```
+
+The task renders the identical fixed extent through `render.png.render` at
+1024×768 CPU, compares `golden/001.png` using RGBA8 DSSIM ≤0.02 and requires matching
+dimensions. The previous 1200×800 comment exceeded today's 1024 preview-side bound.
+The importer-created layer's random UUID is resolved only in explicit mock tool
+arguments after actual import; existing YAML fixture-reference rules are unchanged.

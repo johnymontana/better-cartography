@@ -22,6 +22,7 @@ use clap::Subcommand;
 use serde_json::{Value, json};
 
 mod runner;
+mod suite;
 
 #[derive(Subcommand)]
 pub enum EvalAction {
@@ -29,8 +30,14 @@ pub enum EvalAction {
     /// then check its actual saved package and output artifacts. Mock results
     /// remain mock-only; missing prerequisites never qualify a model.
     Run {
+        /// A task file or a directory of immediate task YAMLs.
+        #[arg(required_unless_present = "task", conflicts_with = "task")]
+        path: Option<PathBuf>,
+        #[arg(long, required_unless_present = "path")]
+        task: Option<PathBuf>,
+        /// Explicit mock configuration per task ID; never a provider fallback.
         #[arg(long)]
-        task: PathBuf,
+        mock_config_dir: Option<PathBuf>,
         #[arg(long)]
         runner: PathBuf,
         /// Explicit host arguments, repeated; never interpreted by a shell.
@@ -294,19 +301,35 @@ fn check_file(
 pub fn run(action: EvalAction) -> Result<()> {
     match action {
         EvalAction::Run {
+            path,
             task,
+            mock_config_dir,
             runner,
             runner_arguments,
             out,
             root,
         } => {
-            runner::run(runner::Options {
-                task,
-                runner,
-                arguments: runner_arguments,
-                output: out,
-                root,
-            })?;
+            let selected = path
+                .or(task)
+                .context("a task file or directory is required")?;
+            if selected.is_dir() || mock_config_dir.is_some() {
+                suite::run(
+                    selected,
+                    runner,
+                    runner_arguments,
+                    mock_config_dir,
+                    out,
+                    root,
+                )?;
+            } else {
+                runner::run(runner::Options {
+                    task: selected,
+                    runner,
+                    arguments: runner_arguments,
+                    output: out,
+                    root,
+                })?;
+            }
         }
         EvalAction::Check { paths, json, root } => {
             let root = root_of(root, paths.first().map(PathBuf::as_path))?;
@@ -462,4 +485,37 @@ fn report_error(name: &str, report: &ValidationReport) -> anyhow::Error {
         .map(|p| format!("{name}:{} {} {}", p.path, p.code, p.message))
         .collect();
     anyhow::anyhow!("{}", lines.join("\n"))
+}
+
+#[cfg(test)]
+mod argument_tests {
+    use super::*;
+    use clap::Parser;
+    #[derive(Parser)]
+    struct Args {
+        #[command(subcommand)]
+        action: EvalAction,
+    }
+    #[test]
+    fn explicit_runner_and_exactly_one_selector_are_required() {
+        assert!(Args::try_parse_from(["eval", "run", "directory", "--runner", "/bin/cat"]).is_ok());
+        assert!(
+            Args::try_parse_from(["eval", "run", "--task", "file", "--runner", "/bin/cat"]).is_ok()
+        );
+        for args in [
+            vec![
+                "eval",
+                "run",
+                "directory",
+                "--task",
+                "file",
+                "--runner",
+                "/bin/cat",
+            ],
+            vec!["eval", "run", "directory"],
+            vec!["eval", "run", "--runner", "/bin/cat"],
+        ] {
+            assert!(Args::try_parse_from(args).is_err());
+        }
+    }
 }

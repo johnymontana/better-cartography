@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "document_data",
+          "reason": "layer.tree.list"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "layer_tree_list",
+        "arguments": {}
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "summary": "The actual requested values were read and verified.",
+          "outcome": "done"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "document_data",
+          "reason": "layer.name.set"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "layer_name_set",
+        "arguments": {
+          "layer_id": "$layer:Countries",
+          "name": "Continued Countries"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "summary": "The actual requested values were read and verified.",
+          "outcome": "done"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "document_data",
+          "reason": "layer.tree.list"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "layer_tree_list",
+        "arguments": {}
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "summary": "The actual requested values were read and verified.",
+          "outcome": "done"
+        }
+      }
+    ]
+  ]
+}

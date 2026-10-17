@@ -38,6 +38,7 @@ public actor HeadlessRuntime {
     private var doneWaiter: CheckedContinuation<Void, Never>?
     private var pausedOutcome: String?
     private var lastSummary: AgentRunSummary?
+    private var lastSummaryPromptIndex: Int?
     private var completedRuns: Set<UUID> = []
     private var toolCalls = 0
     private var actualModels: [ModelIdentity] = []
@@ -139,7 +140,14 @@ public actor HeadlessRuntime {
         try await Self.engineWork { try engine.openPackage(path: package) }
         guard !stopState.withLock({ $0.stopped }) else { throw CancellationError() }
         let profile: ModelProfile
-        do { profile = try await configuration.prepare(on: coordinator, catalog: catalog) }
+        let mockBindings: HeadlessMockBindings?
+        if case .mock = configuration.provider { mockBindings = HeadlessMockBindings(engine: engine) }
+        else { mockBindings = nil }
+        let resolver: FakeToolArgumentsResolver?
+        if let bindings = mockBindings {
+            resolver = { _, json in try await bindings.resolve(json) }
+        } else { resolver = nil }
+        do { profile = try await configuration.prepare(on: coordinator, catalog: catalog, mockToolArguments: resolver) }
         catch HeadlessConfigurationError.modelNotVerified {
             guard case .local(let id, _) = configuration.provider, let known = catalog.profile(id: id) else { throw HeadlessConfigurationError.unknownProfile }
             profile = known
@@ -263,6 +271,7 @@ public actor HeadlessRuntime {
         case .ended(let summary):
             guard !completedRuns.contains(event.runID) else { return }
             lastSummary = summary
+            lastSummaryPromptIndex = activePromptIndex
             if completedRuns.insert(event.runID).inserted {
                 toolCalls += summary.toolCalls
                 guard let budgets, summary.toolCalls >= 0, toolCalls <= Int(budgets.toolCalls) else {
@@ -349,6 +358,8 @@ public actor HeadlessRuntime {
         else { outcome = "refused" }
         try output.send(HeadlessMessage(type: "done", fields: [
             "task_id": .string(taskID ?? ""), "outcome": .string(outcome),
+            "completion": summary?.completion.map { .string($0.rawValue) } ?? .null,
+            "completion_turn_index": lastSummaryPromptIndex.map { .integer(Int64($0)) } ?? .null,
             "package": .string(final.path), "document_id": .string(saved.documentId()),
             "saved_revision": .integer(Int64(clamping: saved.revision())),
             "tool_calls": .integer(Int64(toolCalls)), "has_in_flight_effect": .bool(inFlight),

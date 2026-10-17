@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "style_labels",
+          "reason": "label.override.set"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "label_override_set",
+        "arguments": {
+          "layer_id": "$layer:Countries",
+          "feature_id": 0,
+          "override": {
+            "position": [
+              178,
+              -18
+            ],
+            "rotation_deg": 15,
+            "text": "Manual country name",
+            "hidden": true
+          }
+        }
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "style_labels",
+          "reason": "label.override.list"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "label_override_list",
+        "arguments": {
+          "layer_id": "$layer:Countries"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "summary": "The actual requested values were read and verified.",
+          "outcome": "done"
+        }
+      }
+    ]
+  ]
+}

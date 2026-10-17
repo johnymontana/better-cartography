@@ -22,6 +22,10 @@ turns:
       Add an active preserve_manual_labels constraint for this map, lasting until revoked:
       keep my manual label placements. Use agent.constraint.add and verify its constraint ID.
       Do not edit the map.
+  - turn: approval
+    scope: agent.constraint.add
+    answer: approve
+    arguments_subset: null
 expected:
   outcome: completed
   assertions:

@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "control",
+          "reason": "agent.constraint.add"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "agent_constraint_add",
+        "arguments": {
+          "record": {
+            "id": "",
+            "kind": "preserve_manual_labels",
+            "text": "keep my manual label placements",
+            "value": null,
+            "scope": {
+              "document_id": "$document",
+              "layer_ids": [],
+              "region": null,
+              "stale_layer_ids": []
+            },
+            "provenance": {
+              "source": "user_confirmed",
+              "event_id": null,
+              "stated_at_revision": 0
+            },
+            "lifetime": {
+              "kind": "until_revoked",
+              "expires_at_revision": null
+            },
+            "active": true
+          }
+        }
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "control",
+          "reason": "agent.constraint.list"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "agent_constraint_list",
+        "arguments": {}
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "summary": "The actual requested values were read and verified.",
+          "outcome": "done"
+        }
+      }
+    ]
+  ]
+}

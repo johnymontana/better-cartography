@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "terrain",
+          "reason": "terrain.source.describe"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "terrain_source_describe",
+        "arguments": {
+          "source": {
+            "location": {
+              "type": "linked_file",
+              "path": "testdata/downloads/tetons/tetons-n44w111.tif"
+            },
+            "band": 1,
+            "vertical_unit": "metres"
+          }
+        }
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "summary": "The actual DEM is GTiff, 1800 by 1800 pixels; no map edits were made.",
+          "outcome": "done"
+        }
+      }
+    ]
+  ]
+}

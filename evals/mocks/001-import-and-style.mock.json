@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "document_data",
+          "reason": "data.file.import"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "data_file_import",
+        "arguments": {
+          "path": "testdata/natural-earth/ne_110m_admin_0_countries.geojson",
+          "name": "Countries"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "style_labels",
+          "reason": "layer.style.set"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "layer_style_set",
+        "arguments": {
+          "layer_id": "$layer:Countries",
+          "style": {
+            "rules": [
+              {
+                "name": "population",
+                "symbol": {
+                  "layers": [
+                    {
+                      "type": "fill",
+                      "color": {
+                        "sql": "CASE WHEN POP_EST < 10000000 THEN '#deebf7' WHEN POP_EST < 100000000 THEN '#9ecae1' ELSE '#3182bd' END"
+                      }
+                    },
+                    {
+                      "type": "stroke",
+                      "color": "#ffffff",
+                      "width": 0.4
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "summary": "Imported Countries and applied the requested population ramp.",
+          "outcome": "done"
+        }
+      }
+    ]
+  ]
+}

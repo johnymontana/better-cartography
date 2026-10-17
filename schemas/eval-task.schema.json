@@ -583,6 +583,11 @@
         "outcome": {
           "$ref": "#/$defs/ExpectedOutcome"
         },
+        "require_finish": {
+          "description": "Require an actual finish(done) on the final prompt, not completed prose.",
+          "type": "boolean",
+          "default": false
+        },
         "read_only": {
           "description": "A query/inspection task whose success requires actual tool evidence.\nCorpus authors must mark read-only tasks; final fixture state alone does\nnot prove that the agent read it. Existing mutation tasks default false.",
           "type": "boolean",

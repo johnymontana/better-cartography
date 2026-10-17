@@ -22,7 +22,7 @@ from pathlib import Path
 # steps (carto-ffi included, in the dev profile); release-only breakage is rare and
 # CARTO_LOCAL_CI_FULL=1 covers the doubt.
 APP_PATHS = re.compile(
-    r"^(app/|engine/crates/carto-ffi/|engine/crates/uniffi-bindgen/|engine/Cargo\.(toml|lock)$"
+    r"^(app/|evals/|scripts/test-(fast-feedback|headless-runner|headless-assertions)\.py$|engine/crates/carto-ffi/|engine/crates/uniffi-bindgen/|engine/Cargo\.(toml|lock)$"
     r"|engine/\.cargo/|engine/rust-toolchain\.toml$|rust-toolchain\.toml$|scripts/build-engine\.sh$"
     r"|Makefile$|\.github/|scripts/local-ci\.sh$|scripts/local_ci_plan\.py$|deps/|vendor/)"
     r"|^(scripts/prepare-beta-sample\.py$|testdata/tetons/|testdata/terrain/fetch\.py$"
