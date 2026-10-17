@@ -11485,7 +11485,9 @@ mod import_job_tests {
 
 mod proposal;
 pub use proposal::{
-    CompletedProposalBegin, CompletedProposalPreview, PROPOSAL_STEP_ROWS, ProposalBeginInvocation,
-    ProposalError, ProposalPreview, ProposalPreviewInvocation, ProposalPreviewOptions,
-    ProposalRecord, ProposalSession, ProposalSpec, ProposalState,
+    CompletedProposalBegin, CompletedProposalPreview, CompletedProposalRetry, PROPOSAL_STEP_ROWS,
+    ProposalBeginInvocation, ProposalChangeRow, ProposalError, ProposalPreview,
+    ProposalPreviewInvocation, ProposalPreviewOptions, ProposalRecord, ProposalRetryInvocation,
+    ProposalRetrySpec, ProposalRowRevertSpec, ProposalRowRevertState, ProposalSession,
+    ProposalSpec, ProposalState, ProposalStatus, ProposalValidity,
 };

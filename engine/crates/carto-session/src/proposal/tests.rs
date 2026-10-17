@@ -1,12 +1,12 @@
 use super::*;
 use serde_json::Value;
-fn proposal_test_guard() -> std::sync::MutexGuard<'static, ()> {
+pub(super) fn proposal_test_guard() -> std::sync::MutexGuard<'static, ()> {
     static SERIAL: Mutex<()> = Mutex::new(());
     SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
-fn fixture() -> (Session, tempfile::TempDir, String) {
+pub(super) fn fixture() -> (Session, tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("trail.geojson");
     std::fs::write(&path,r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Trail"},"geometry":{"type":"LineString","coordinates":[[0,0],[1,1]]}}]}"#).unwrap();
@@ -15,7 +15,7 @@ fn fixture() -> (Session, tempfile::TempDir, String) {
     s.take_change_events();
     (s, dir, id)
 }
-fn spec(s: &Session, id: &str) -> ProposalSpec {
+pub(super) fn spec(s: &Session, id: &str) -> ProposalSpec {
     ProposalSpec {
         operation_id: "proposal-1".into(),
         title: "Emphasize trail".into(),
@@ -27,7 +27,7 @@ fn spec(s: &Session, id: &str) -> ProposalSpec {
         }],
     }
 }
-fn options() -> ProposalPreviewOptions {
+pub(super) fn options() -> ProposalPreviewOptions {
     ProposalPreviewOptions {
         width: 64,
         height: 48,

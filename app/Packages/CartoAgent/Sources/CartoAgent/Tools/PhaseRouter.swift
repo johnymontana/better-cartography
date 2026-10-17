@@ -72,7 +72,7 @@ public struct PhaseRanking: Sendable {
     public func candidates(for phase: ToolPhase) -> [CapabilityRow] {
         let pinned = Set(phase.defaults)
         return catalog.manifest.rows.filter { row in
-            guard row.id != "agent.proposal.apply" else { return false }
+            guard row.id != "agent.proposal.apply", row.id != "agent.proposal.revert" else { return false }
             return ToolPhase.phase(forDomain: row.domain) == phase || phase.domains.contains(row.domain) || pinned.contains(row.id) || (phase == .styleLabels && row.id == "agent.proposal.begin")
         }
     }
@@ -119,6 +119,16 @@ public struct PhaseRanking: Sendable {
             selected.append(read.id)
         }
         return selected.compactMap { catalog.tool(named: CapabilityManifest.toolName(for: $0)) }
+    }
+
+    func proposalTools(for phase: ToolPhase, request: RoutingRequest, limit: Int) -> [ManifestTool] {
+        let fixed = ["agent.proposal.begin", "agent.proposal.check", "agent.proposal.preview", "layer.tree.list"]
+        let inspections = domainTools(for: phase, request: request, limit: catalog.manifest.rows.count)
+            .filter { $0.row.isImplemented && $0.row.kind == "inspect" && !fixed.contains($0.row.id) }
+        // A cited current-value/source inspection can occupy the remaining
+        // slot. Switching phases never exposes a direct mutation or wrapper.
+        let tools = fixed.compactMap { catalog.tool(named: CapabilityManifest.toolName(for: $0)) } + inspections
+        return Array(tools.prefix(max(0, limit)))
     }
 
     /// Lower-case words of at least three letters.
@@ -183,7 +193,10 @@ public struct PhaseRouter: Sendable {
     }
 
     public func domainTools(for phase: ToolPhase, request: RoutingRequest) -> [ManifestTool] {
-        ranking.domainTools(for: phase, request: request, limit: Self.maximumTools - controlTools.count)
+        if Self.collaborationRoute(for: request) == .proposal {
+            return ranking.proposalTools(for: phase, request: request, limit: Self.maximumTools - controlTools.count)
+        }
+        return ranking.domainTools(for: phase, request: request, limit: Self.maximumTools - controlTools.count)
     }
 
     /// Explicit operation citations come first, then constraint intent and hinted
@@ -242,5 +255,23 @@ public struct PhaseRouter: Sendable {
         let named = ToolPhase.allCases.contains { !words.isDisjoint(with: $0.vocabulary) }
         if !named, let previous = request.previousPhase { return previous }
         return plan(for: request.text).first ?? .documentData
+    }
+}
+
+/// A collaboration path is selected from the trusted human goal, separately from
+/// phase ranking. Several precise edits can still execute directly.
+public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
+extension PhaseRouter {
+    public static func collaborationRoute(for request: RoutingRequest) -> CollaborationRoute {
+        let text = request.text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let readPrefixes = ["what ", "how ", "describe ", "list ", "inspect ", "explain ", "show me "]
+        if readPrefixes.contains(where: text.hasPrefix) { return .direct }
+        let subjective = ["easier to read", "more readable", "improve", "better", "beautify", "polish", "clean up", "redesign", "looks good", "look good", "more professional", "design a", "restyle", "simplify the map", "nicer", "stand out", "clearer"]
+        if subjective.contains(where: text.contains) { return .proposal }
+        if text.isEmpty || !request.requestedOperationIDs.isEmpty { return .direct }
+        let words = PhaseRanking.words(of: text)
+        let bounded: Set<String> = ["set", "rename", "hide", "show", "add", "import", "export", "download", "save", "undo", "redo", "lock", "unlock", "delete", "remove", "move", "group", "ungroup", "clear", "read", "describe", "list", "inspect", "copy", "reproject", "thinner", "thicker", "width", "opacity", "stroke", "fill"]
+        if !words.isDisjoint(with: bounded.union(ToolPhase.colourWords)) || text.contains("_set") || text.contains(".set") { return .direct }
+        return .proposal
     }
 }

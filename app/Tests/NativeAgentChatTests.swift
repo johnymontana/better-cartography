@@ -172,6 +172,62 @@ struct NativeAgentChatTests {
         #expect(document.engine.revision() == firstRevision && duplicate.engine.revision() == secondRevision)
     }
 
+    @Test func reprepareRunsTheTrustedGoalAgainAndReadsTheActualManualWidth() async throws {
+        let root = try directory()
+        let document = MapDocument(); defer { document.close() }
+        let layer = try lineFixture(document: document, root: root)
+        #expect(try document.engine.setSimpleStyle(layerId: layer, style: .init(
+            fill: nil, stroke: .init(r: 0, g: 80, b: 180, a: 255), strokeWidth: 1)))
+        document.state.refresh(from: document.engine)
+        let originalRevision = document.engine.revision()
+        func proposal(_ id: String, revision: UInt64) -> String {
+            JSONValue.object(["operation_id": .string(id), "title": .string("Readable trail"),
+                "rationale": .string("Compare a stronger stroke before applying."), "base_revision": .number(Double(revision)),
+                "steps": .array([.object(["operation": .string("style.simple.set"), "arguments": .object([
+                    "layer_id": .string(layer), "width": .number(2)])])])]).jsonText
+        }
+        let chat = try await model(document: document, root: root.appendingPathComponent("history"), script: [
+            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.toolCall(name: "agent_proposal_begin", argumentsJSON: proposal("original-width", revision: originalRevision))]),
+            FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"A proposal is staged; the map is unchanged.","outcome":"done"}"#)]),
+            FakeTurn(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"style_labels","reason":"Read style.simple.get for the original trail before proposing"}"#)]),
+            FakeTurn(steps: [.toolCall(name: "style_simple_get", argumentsJSON: JSONValue.object(["layer_id": .string(layer)]).jsonText)]),
+            FakeTurn(steps: [.toolCall(name: "agent_proposal_begin", argumentsJSON: proposal("current-width", revision: originalRevision + 1))]),
+            FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"The fresh proposal uses the current width and still requires Apply.","outcome":"done"}"#)]),
+        ])
+        #expect(document.installChatPresentationForTesting(chat))
+        let goal = "Make this trail easier to read"
+        chat.composer = goal; chat.send()
+        try await eventually(model: chat) { !chat.busy && document.proposalModel.hasComparison }
+        let oldContext = try #require(document.proposalModel.requestContext)
+        #expect(oldContext.humanRequest == goal && oldContext.targetLayerIDs == [layer])
+        #expect(document.engine.revision() == originalRevision)
+        document.undoManager?.beginUndoGrouping()
+        #expect(document.performEngineEdit("Manual stroke width") {
+            try $0.setSimpleStyle(layerId: layer, style: .init(
+                fill: nil, stroke: .init(r: 0, g: 80, b: 180, a: 255), strokeWidth: 1.4))
+        })
+        document.undoManager?.endUndoGrouping()
+        document.proposalModel.refreshStatus()
+        try await eventually { !document.proposalModel.isBusy && document.proposalModel.isOutOfDate }
+        let manualProject = try document.engine.projectJson()
+        let style = Outcome.decode(try document.engine.invoke(operationId: "layer.style.get",
+            argumentsJson: JSONValue.object(["layer_id": .string(layer)]).jsonText, expectedRevision: nil, idempotencyKey: nil))
+        guard case .success(_, let actualStyle, _) = style else { Issue.record("Actual current style read failed"); return }
+        chat.composer = "Unrelated latest composer text"
+        await document.proposalModel.reprepare()
+        try await eventually(model: chat) { !chat.busy && document.proposalModel.record?.operationID == "current-width" && document.proposalModel.hasComparison }
+        let current = try #require(document.proposalModel.record)
+        let context = try #require(document.proposalModel.requestContext)
+        #expect(context.humanRequest == goal && context.targetLayerIDs == [layer] && context.runID != oldContext.runID)
+        #expect(current.baseRevision == originalRevision + 1 && current.steps.first?.before == actualStyle)
+        #expect(chat.rows.contains { $0.kind == .verified && $0.runID == context.runID && $0.text.contains("style.simple.get") })
+        #expect(try document.engine.simpleStyle(layerId: layer)?.strokeWidth == 1.4)
+        #expect(try document.engine.projectJson() == manualProject, "both fresh runs stage without applying")
+        #expect(document.undoManager?.undoActionName == "Manual stroke width")
+        await document.proposalModel.discard()
+    }
+
     /// #504 must deliver the actual Agent-origin commit to dirty/Undo state;
     /// Chat's verified-result reducer deliberately does not call changed/registerUndo.
     @Test func actualPreviewSimpleEditMirrorsNativeUndoAndSaveWithoutTouchingAnotherMap() async throws {
@@ -484,6 +540,10 @@ private final class FixtureBackend: AgentChatBackend {
     var documentName: String { backend.documentName }
     var incarnation: UUID? { backend.incarnation }
     var nativePreparationInFlight: Bool { backend.nativePreparationInFlight }
+    func proposalStaged(_ completion: AgentToolCompletion) { backend.proposalStaged(completion) }
+    func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?) {
+        backend.proposalStaged(completion, humanRequest: humanRequest, runID: runID, requiredTargets: requiredTargets)
+    }
     func history(conversationID: UUID?) async throws -> AgentChatHistory {
         guard !closed else { throw CancellationError() }
         let id = documentID

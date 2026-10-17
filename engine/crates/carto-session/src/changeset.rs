@@ -468,11 +468,10 @@ impl ChangeSetOutcome {
             ChangeSetOutcome::Cancelled(_) => Outcome::Cancelled { job_id: None },
             ChangeSetOutcome::Failed(r) | ChangeSetOutcome::IntegrityError(r) => Outcome::Failed {
                 message: format!(
-                    "change-set {} {}: {}; agent.changeset.get {} has the record",
+                    "change-set {} {}: {}",
                     r.operation_id,
                     r.state.name(),
-                    r.diagnostic.as_deref().unwrap_or("no diagnostic"),
-                    r.operation_id
+                    r.diagnostic.as_deref().unwrap_or("no diagnostic")
                 ),
             },
         }
@@ -1194,6 +1193,9 @@ struct Failing {
 
 #[cfg(test)]
 impl Command for Failing {
+    fn write_targets(&self) -> Vec<carto_core::command::WriteTarget> {
+        self.inner.write_targets()
+    }
     fn label(&self) -> String {
         self.inner.label()
     }
@@ -2096,6 +2098,68 @@ impl Session {
                     Ok::<_, CommandError>(())
                 });
         self.after_history();
+        result
+    }
+
+    pub(crate) fn proposal_row_value(&self, step: &StepRecord) -> Result<Value, SessionError> {
+        let id = step
+            .layer_id
+            .as_deref()
+            .ok_or_else(|| SessionError::Other("proposal row has no layer".into()))?;
+        let layer = self.existing_layer(id)?;
+        let target = if matches!(
+            step.operation.as_str(),
+            "label.override.set" | "label.override.remove"
+        ) {
+            StepTarget::Label {
+                layer,
+                feature_id: step.arguments["feature_id"]
+                    .as_i64()
+                    .ok_or_else(|| SessionError::Other("invalid retained feature ID".into()))?,
+            }
+        } else {
+            StepTarget::Layer(layer)
+        };
+        current_value(self, target, &step.path)
+    }
+
+    pub(crate) fn prepare_proposal_row_inverse(
+        &self,
+        step: &StepRecord,
+    ) -> Result<Vec<Box<dyn Command>>, SessionError> {
+        let mut commands = Vec::new();
+        for (operation, arguments) in inverse::inverse(step)? {
+            let command = if step.path == "/terrain" {
+                let layer = self.existing_layer(step.layer_id.as_deref().unwrap_or_default())?;
+                self.check_terrain_write_constraints(
+                    &[layer],
+                    crate::constraint_edits::EditIntent::Capability,
+                )?;
+                self.prepare_terrain_inverse(&arguments)?
+            } else {
+                self.prepare_step(operation, &arguments)?.command
+            };
+            if let Some(command) = command {
+                commands.push(command);
+            }
+        }
+        Ok(commands)
+    }
+
+    pub(crate) fn run_proposal_compensation(
+        &mut self,
+        operation_id: String,
+        commands: Vec<Box<dyn Command>>,
+    ) -> Result<(), CommandError> {
+        let revision = self.revision();
+        let result = self.run_change_set(
+            "Assistant: Revert proposal change".into(),
+            operation_id,
+            commands,
+        );
+        if self.revision() != revision {
+            self.invalidate_terrain_edits();
+        }
         result
     }
 

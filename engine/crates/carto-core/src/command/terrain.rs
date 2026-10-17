@@ -8,6 +8,12 @@ use crate::{
 #[derive(Debug)]
 pub struct ApplyTerrainEdit(pub TerrainEdit);
 impl Command for ApplyTerrainEdit {
+    fn write_targets(&self) -> Vec<super::WriteTarget> {
+        vec![super::WriteTarget {
+            layer_id: Some(self.0.layer),
+            path: "/terrain".into(),
+        }]
+    }
     fn changes(&self) -> ChangeSet {
         ChangeSet::layer(self.0.layer, ChangeFacet::Terrain)
     }

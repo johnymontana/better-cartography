@@ -2,12 +2,12 @@
 import AppKit
 import SwiftUI
 
-/// The image intentionally intercepts editing gestures during comparison.
-/// Empty overlay space passes through when no proposal is presented.
+/// Current comparison pixels intercept the canvas; stale/applied cards leave
+/// the live canvas and manual editing available (boards 01/08, COLLAB-003/005).
 struct AgentProposalOverlay: View {
     @Bindable var model: AgentProposalModel
     var body: some View {
-        if model.hasProposal {
+        if model.hasCard {
             ZStack(alignment: .bottomTrailing) {
                 if let image = model.image {
                     Image(nsImage: image).resizable().scaledToFill().clipped()
@@ -16,42 +16,82 @@ struct AgentProposalOverlay: View {
                         .accessibilityLabel(model.showingAfter ? "Proposed map, not applied" : "Map before proposal")
                 }
                 VStack(alignment: .trailing, spacing: 8) {
-                    Button("Previewing — not applied") { model.showCard() }
+                    Button(model.badge) { model.showCard() }
                         .buttonStyle(.bordered).accessibilityHint("Show the proposal card")
                     if model.isCardVisible, let record = model.record {
-                        CartoFloatingCard(title: record.title) {
+                        CartoFloatingCard(title: record.title, subtitle: model.badge) {
                             Text(record.rationale).font(.callout).lineLimit(4).help(record.rationale)
                             HStack {
-                                CartoBeforeAfterControl(selection: Binding(
-                                    get: { model.showingAfter ? .after : .before },
-                                    set: { model.showingAfter = $0 == .after }), isEnabled: !model.isBusy)
+                                if model.hasProposal {
+                                    CartoBeforeAfterControl(selection: Binding(
+                                        get: { model.showingAfter ? .after : .before },
+                                        set: { model.showingAfter = $0 == .after }), isEnabled: model.hasComparison && !model.isBusy)
+                                }
+                                Spacer()
                                 Button("Hide", systemImage: "xmark") { model.hideCard() }.labelStyle(.iconOnly)
                             }
                             ScrollView {
-                                CartoProposalChangeTable(changes: record.displayChanges.map {
-                                    CartoProposalChange(id: $0.id, label: $0.label, before: $0.before, after: $0.after)
-                                })
+                                if model.hasAppliedCard, let status = model.status {
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        ForEach(status.rows) { row in
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                CartoProposalChangeTable(changes: [CartoProposalChange(id: String(row.rowID), label: row.path,
+                                                    before: row.before.stringValue ?? row.before.jsonText,
+                                                    after: row.after?.stringValue ?? row.after?.jsonText ?? "Unchanged")])
+                                                HStack {
+                                                    Text(row.revertState == "conflict" ? "Keep current — later edit conflicts" : row.revertState.capitalized).font(.caption)
+                                                    Spacer()
+                                                    Button("Revert change") { Task { await model.revert(rowID: row.rowID) } }
+                                                        .disabled(model.isBusy || row.revertState != "available")
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    CartoProposalChangeTable(changes: record.displayChanges.map {
+                                        CartoProposalChange(id: $0.id, label: $0.label, before: $0.before, after: $0.after)
+                                    })
+                                }
                             }.frame(maxHeight: 160)
-                            if model.isBusy { ProgressView("Preparing comparison…").controlSize(.small) }
-                            if let message = model.message { Text(message).font(.callout).lineLimit(3).foregroundStyle(.secondary).accessibilityLabel(message) }
+                            if model.isBusy { ProgressView("Updating preview and change status…").controlSize(.small) }
+                            if let message = model.message { Text(message).font(.callout).lineLimit(3).foregroundStyle(.secondary).accessibilityLabel(message).help(message) }
                             HStack {
-                                Button("Discard") { Task { await model.discard() } }.disabled(model.isBusy)
-                                Spacer()
-                                Button("Apply") { Task { await model.apply() } }.buttonStyle(.borderedProminent)
-                                    .keyboardShortcut(.return, modifiers: .command)
-                                    .disabled(model.isBusy || model.afterImage == nil)
+                                if model.hasProposal {
+                                    Button("Discard") { Task { await model.discard() } }.disabled(model.isBusy)
+                                    Button("Re-prepare") { Task { await model.reprepare() } }.disabled(model.isBusy)
+                                    if !model.hasComparison && !model.isOutOfDate {
+                                        Button("Retry preview") { model.refreshStatus() }.disabled(model.isBusy)
+                                    }
+                                    Spacer()
+                                    Button("Apply") { Task { await model.apply() } }.buttonStyle(.borderedProminent)
+                                        .keyboardShortcut(.return, modifiers: .command).disabled(!model.canApply)
+                                } else {
+                                    Button("Refresh status") { model.refreshStatus() }.disabled(model.isBusy)
+                                }
                             }
-                        }
-                            .onExitCommand { model.hideCard() }
+                        }.onExitCommand { model.hideCard() }
                     }
                 }.padding(12)
-            }
+                    .background(GeometryReader { proxy in Color.clear.preference(key: ProposalInteractionBounds.self, value: proxy.frame(in: .named("proposalOverlay"))) })
+            }.coordinateSpace(name: "proposalOverlay")
+                .onPreferenceChange(ProposalInteractionBounds.self) { model.interactionBounds = $0 }
         }
     }
 }
 
 final class AgentProposalHostingView: NSHostingView<AgentProposalOverlay> {
     override func hitTest(_ point: NSPoint) -> NSView? {
-        rootView.model.hasProposal ? super.hitTest(point) : nil
+        guard rootView.model.hasCard else { return nil }
+        let hit = super.hitTest(point)
+        // Empty overlay space always reaches the live map when no comparison
+        // image is present. Actual card controls remain interactive.
+        let local = isFlipped ? point : NSPoint(x: point.x, y: bounds.height - point.y)
+        if !rootView.model.hasComparison, !rootView.model.interactionBounds.contains(local) { return nil }
+        return hit
     }
+}
+
+private struct ProposalInteractionBounds: PreferenceKey {
+    static let defaultValue = CGRect.zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
 }

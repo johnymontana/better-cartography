@@ -11,12 +11,24 @@
     },
     "options": {
       "$ref": "#/$defs/ProposalPreviewOptions"
+    },
+    "status": {
+      "$ref": "#/$defs/ProposalStatus"
+    },
+    "retry": {
+      "$ref": "#/$defs/ProposalRetrySpec"
+    },
+    "row_revert": {
+      "$ref": "#/$defs/ProposalRowRevertSpec"
     }
   },
   "required": [
     "spec",
     "record",
-    "options"
+    "options",
+    "status",
+    "retry",
+    "row_revert"
   ],
   "$defs": {
     "ProposalSpec": {
@@ -264,6 +276,220 @@
         "min_y",
         "max_x",
         "max_y"
+      ]
+    },
+    "ProposalStatus": {
+      "type": "object",
+      "properties": {
+        "record": {
+          "$ref": "#/$defs/ProposalRecord"
+        },
+        "current_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "validity": {
+          "$ref": "#/$defs/ProposalValidity"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProposalChangeRow"
+          }
+        }
+      },
+      "required": [
+        "record",
+        "current_revision",
+        "validity",
+        "rows"
+      ]
+    },
+    "ProposalValidity": {
+      "type": "string",
+      "enum": [
+        "current",
+        "refresh_required",
+        "out_of_date",
+        "retired"
+      ]
+    },
+    "ProposalChangeRow": {
+      "type": "object",
+      "properties": {
+        "row_id": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "operation": {
+          "type": "string"
+        },
+        "layer_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "before": true,
+        "after": true,
+        "revert_state": {
+          "$ref": "#/$defs/ProposalRowRevertState"
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Conflict"
+          }
+        }
+      },
+      "required": [
+        "row_id",
+        "operation",
+        "path",
+        "before",
+        "revert_state",
+        "conflicts"
+      ]
+    },
+    "ProposalRowRevertState": {
+      "type": "string",
+      "enum": [
+        "not_applied",
+        "available",
+        "reverted",
+        "conflict",
+        "unavailable"
+      ]
+    },
+    "Conflict": {
+      "description": "One conflict.",
+      "type": "object",
+      "properties": {
+        "step": {
+          "description": "The step it is about; `None` for the document or a read scope.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "kind": {
+          "$ref": "#/$defs/ConflictKind"
+        },
+        "path": {
+          "description": "The step's value path (`/opacity`), or `/reads/<i>` for a read.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expected": {
+          "description": "What was expected: the value before (commit), the value written\n(revert), or a revision or document id."
+        },
+        "actual": {
+          "description": "What was found."
+        },
+        "revision": {
+          "description": "The project revision it was found at.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "kind",
+        "revision"
+      ]
+    },
+    "ConflictKind": {
+      "description": "Why a commit or revert did not run.",
+      "oneOf": [
+        {
+          "description": "Another document (or a reopened copy of this one) replaced the one\nprepared against.",
+          "type": "string",
+          "const": "document_replaced"
+        },
+        {
+          "description": "A read scope changed.",
+          "type": "string",
+          "const": "read_changed"
+        },
+        {
+          "description": "A step's target was removed.",
+          "type": "string",
+          "const": "target_removed"
+        },
+        {
+          "description": "A step's target holds another value than the one expected.",
+          "type": "string",
+          "const": "value_changed"
+        }
+      ]
+    },
+    "ProposalRetrySpec": {
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "type": "string"
+        },
+        "replacement_operation_id": {
+          "type": "string"
+        },
+        "base_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "preview": {
+          "$ref": "#/$defs/ProposalPreviewOptions"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "operation_id",
+        "replacement_operation_id",
+        "base_revision",
+        "preview"
+      ]
+    },
+    "ProposalRowRevertSpec": {
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "type": "string"
+        },
+        "proposal_operation_id": {
+          "type": "string"
+        },
+        "row_id": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "expected_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "operation_id",
+        "proposal_operation_id",
+        "row_id",
+        "expected_revision"
       ]
     }
   }

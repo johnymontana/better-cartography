@@ -261,3 +261,120 @@ struct AgentProposalTests {
     }
 
 }
+
+extension AgentProposalTests {
+    private func settle(_ model: AgentProposalModel) async throws {
+        let deadline = Date().addingTimeInterval(20)
+        while model.isBusy, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!model.isBusy)
+    }
+    @Test func appliedEngineRowCompensationPreservesManualNameAndOwnsOneNativeUndo() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        try await stage(document, layer: layer, id: "row-card")
+        let model = document.proposalModel
+        await model.apply()
+        #expect(!model.hasProposal && model.hasAppliedCard && !model.hasComparison)
+        let controller = MapCanvasViewController(document: document)
+        controller.loadViewIfNeeded()
+        let canvas = try #require(controller.view as? MapCanvasView)
+        let applied = try document.engine.projectJson()
+        #expect(canvas.onProposalEscape?() == true)
+        #expect(!model.isCardVisible && model.hasAppliedCard)
+        #expect(try document.engine.projectJson() == applied)
+        model.showCard()
+        document.undoManager?.beginUndoGrouping()
+        #expect(document.performEngineEdit("Manual name") { try $0.renameLayer(id: layer, name: "Manual trail") })
+        document.undoManager?.endUndoGrouping()
+        model.refreshStatus(); try await settle(model)
+        let row = try #require(model.status?.rows.first)
+        #expect(row.rowID == 0 && row.path == "/opacity" && row.revertState == "available")
+        let revision = document.engine.revision()
+        await model.revert(rowID: row.rowID)
+        #expect(document.engine.revision() == revision + 1)
+        #expect(document.engine.listLayers().first?.name == "Manual trail")
+        #expect(document.engine.listLayers().first?.opacity == 1)
+        #expect(model.status?.rows.first?.revertState == "reverted")
+        #expect(document.undoManager?.undoActionName == "Assistant: Revert proposal change")
+        document.undoManager?.undo()
+        model.refreshStatus(); try await settle(model)
+        #expect(document.engine.listLayers().first?.opacity == 0.5)
+        #expect(document.engine.listLayers().first?.name == "Manual trail")
+        #expect(model.status?.rows.first?.revertState == "conflict")
+        document.undoManager?.redo()
+        model.refreshStatus(); try await settle(model)
+        #expect(model.status?.rows.first?.revertState == "reverted")
+    }
+    @Test func affectedEditShowsOutOfDateAndMissingHumanContextCannotReprepare() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        try await stage(document, layer: layer, id: "affected-card")
+        document.undoManager?.beginUndoGrouping()
+        #expect(document.performEngineEdit("Manual opacity") { try $0.setLayerOpacity(id: layer, opacity: 0.7) })
+        document.undoManager?.endUndoGrouping()
+        let model = document.proposalModel
+        model.refreshStatus(); try await settle(model)
+        #expect(model.isOutOfDate && model.hasProposal && !model.hasComparison && !model.canApply)
+        let controller = MapCanvasViewController(document: document)
+        controller.loadViewIfNeeded()
+        let canvas = try #require(controller.view as? MapCanvasView)
+        let before = try document.engine.projectJson()
+        #expect(canvas.onProposalEscape?() == true)
+        #expect(!model.isCardVisible && model.hasProposal)
+        #expect(try document.engine.projectJson() == before)
+        model.showCard()
+        await model.reprepare()
+        #expect(model.message?.contains("original human request") == true)
+        #expect(try document.engine.projectJson() == before)
+        #expect(model.record?.operationID == "affected-card")
+        await model.discard()
+    }
+    @Test func unrelatedEditCreatesFreshRenderedCandidateAndKeepsTheOldBaseImmutable() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        document.undoManager?.beginUndoGrouping()
+        document.importFile(at: directory.appendingPathComponent("trail.geojson"))
+        document.undoManager?.endUndoGrouping()
+        let other = try #require(document.engine.listLayers().first { $0.id != layer }).id
+        try await stage(document, layer: layer, id: "unrelated-card")
+        let oldBase = try #require(document.proposalModel.record).baseRevision
+        document.undoManager?.beginUndoGrouping()
+        #expect(document.performEngineEdit("Other layer opacity") { try $0.setLayerOpacity(id: other, opacity: 0.2) })
+        document.undoManager?.endUndoGrouping()
+        let revision = document.engine.revision()
+        let model = document.proposalModel
+        model.refreshStatus()
+        #expect(!model.canApply && model.image == nil)
+        try await settle(model)
+        #expect(model.record?.operationID != "unrelated-card")
+        #expect(model.record?.baseRevision == revision)
+        #expect(model.hasComparison && model.canApply)
+        let old = Outcome.decode(try document.engine.invoke(operationId: "agent.proposal.get", argumentsJson: #"{"operation_id":"unrelated-card"}"#, expectedRevision: nil, idempotencyKey: nil))
+        if case .success(_, let record, _) = old {
+            #expect(record["state"]?.stringValue == "discarded")
+            #expect(record["base_revision"] == .number(Double(oldBase)))
+        } else { Issue.record("Actual old immutable record must remain inspectable") }
+        await model.apply()
+        #expect(document.engine.listLayers().first { $0.id == other }?.opacity == 0.2)
+        #expect(document.engine.listLayers().first { $0.id == layer }?.opacity == 0.5)
+    }
+    @Test func capturedHumanContextKeepsStableTargetsAndRejectsForeignRunAndIncarnation() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let completion = try stageCompletion(document, layer: layer, id: "trusted-context")
+        let incarnation = document.engine.documentLifecycleControl().incarnationId()
+        let goal = "Make this map easier to read"
+        let context = ProposalRequestContext(humanRequest: goal, runID: completion.key.runID, documentID: document.engine.documentId(), incarnation: incarnation, targetLayerIDs: [layer])
+        document.proposalModel.accept(completion, expectedIncarnation: incarnation, context: context)
+        try await settle(document.proposalModel)
+        #expect(document.proposalModel.requestContext == context)
+        document.chatModel.composer = "Unrelated latest text"
+        #expect(document.proposalModel.requestContext?.humanRequest == goal)
+        #expect(document.proposalModel.requestContext?.targetLayerIDs == [layer])
+        let foreign = ProposalRequestContext(humanRequest: "Forged goal", runID: UUID(), documentID: context.documentID, incarnation: incarnation, targetLayerIDs: [layer])
+        document.proposalModel.accept(completion, expectedIncarnation: incarnation, context: foreign)
+        try await settle(document.proposalModel)
+        #expect(document.proposalModel.requestContext == nil)
+        await document.proposalModel.discard()
+    }
+}

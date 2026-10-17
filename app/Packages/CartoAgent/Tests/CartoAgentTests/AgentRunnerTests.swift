@@ -71,6 +71,21 @@ struct AgentRunnerTests {
         #expect((await fixture.coordinator.snapshot()).reservations.filter { if case .kvCache = $0.request.kind { true } else { false } }.isEmpty)
     }
 
+    @Test func broadHumanGoalKeepsProposalRouteAcrossActualSDKPhaseSwitch() async throws {
+        let fixture = try await Self.harness([
+            FakeTurn(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"style_labels","reason":"Set the stroke width to 2"}"#)]),
+            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Inspected only; a proposal has not been prepared.","outcome":"blocked"}"#)]),
+        ])
+        let stream = fixture.runner.subscribe()
+        _ = try await fixture.runner.start(goal: "Make this map easier to read", profile: Self.profile)
+        let (summary, _) = try await Self.ended(stream)
+        #expect(summary.toolCompletions.map(\.operationID) == ["layer.tree.list"])
+        #expect(summary.completion == .blocked)
+        #expect(fixture.host.calls.allSatisfy { $0.operationID == "layer.tree.list" })
+        #expect(fixture.host.currentRevision() == 0)
+    }
+
     @Test func initialGoalRoutingPresentsSimpleStyleToolsInThePreview() async throws {
         // This checks actual SDK/tool routing, with an explicitly scripted outcome;
         // native style/Undo/save qualification is the separate #45/#504 test.

@@ -26,138 +26,302 @@ struct AgentProposalRecord: Decodable, Sendable, Equatable {
     }
 }
 
-/// Document-bound engine receipt and comparison presentation. Visibility grants no authority.
+struct ProposalRequestContext: Sendable, Equatable {
+    let humanRequest: String
+    let runID: UUID
+    let documentID: String
+    let incarnation: String
+    let targetLayerIDs: [String]
+}
+private struct ProposalRowRevertRequest: Encodable {
+    let operationID: String
+    let proposalOperationID: String
+    let rowID: UInt32
+    let expectedRevision: UInt64
+    enum CodingKeys: String, CodingKey {
+        case operationID = "operation_id", proposalOperationID = "proposal_operation_id", rowID = "row_id", expectedRevision = "expected_revision"
+    }
+}
+struct AgentProposalStatus: Decodable, Sendable {
+    struct Row: Decodable, Sendable, Identifiable {
+        let rowID: UInt32
+        let operation: String
+        let layerID: String?
+        let path: String
+        let before: JSONValue
+        let after: JSONValue?
+        let revertState: String
+        let conflicts: [JSONValue]
+        var id: UInt32 { rowID }
+        enum CodingKeys: String, CodingKey {
+            case operation, path, before, after, conflicts
+            case rowID = "row_id", layerID = "layer_id", revertState = "revert_state"
+        }
+    }
+    let record: AgentProposalRecord
+    let currentRevision: UInt64
+    let validity: String
+    let reason: String?
+    let rows: [Row]
+    enum CodingKeys: String, CodingKey { case record, validity, reason, rows; case currentRevision = "current_revision" }
+}
+
+/// Engine status owns staleness and row identity. This adapter never constructs
+/// an inverse or makes a stale image current by changing its revision label.
 @MainActor @Observable
 final class AgentProposalModel {
     private weak var document: MapDocument?
     private(set) var record: AgentProposalRecord?
+    private(set) var status: AgentProposalStatus?
+    private(set) var requestContext: ProposalRequestContext?
     private(set) var beforeImage: NSImage?
     private(set) var afterImage: NSImage?
     private(set) var isBusy = false
     private(set) var message: String?
     var isCardVisible = false
     var showingAfter = true
+    var interactionBounds = CGRect.zero
     private var incarnation: String?
     private var request = UUID()
     private var task: Task<Void, Never>?
+    private var control: AgentRunControl?
+    private var requiredTargetsMismatch = false
+    private var revertRequests: [UInt32: String] = [:]
 
     init(document: MapDocument) { self.document = document }
     var hasProposal: Bool { record?.state == "previewing" }
-    var image: NSImage? { showingAfter ? afterImage : beforeImage }
+    var hasAppliedCard: Bool { record?.state == "applied" }
+    var hasCard: Bool { hasProposal || hasAppliedCard }
+    var hasComparison: Bool { hasProposal && status?.validity == "current" && !requiredTargetsMismatch && beforeImage != nil && afterImage != nil }
+    var image: NSImage? { hasComparison ? (showingAfter ? afterImage : beforeImage) : nil }
+    var canApply: Bool { hasComparison && !isBusy }
+    var isOutOfDate: Bool { requiredTargetsMismatch || status?.validity == "out_of_date" }
+    var badge: String {
+        if hasAppliedCard { return "Applied — review changes" }
+        if isOutOfDate { return "Out of date" }
+        if status?.validity == "refresh_required" { return "Updating preview" }
+        return "Previewing — not applied"
+    }
     func refreshBinding() {
         guard let document, let record else { return }
         let lifecycle = document.engine.documentLifecycleControl()
-        if lifecycle.isClosed() || lifecycle.documentId() != record.documentID || lifecycle.incarnationId() != incarnation { invalidate() }
+        if lifecycle.isClosed() || lifecycle.documentId() != record.documentID || lifecycle.incarnationId() != incarnation { invalidate(); return }
+        if !isBusy && status?.currentRevision != UInt64(max(0, document.state.revision)) { refreshStatus() }
     }
-    func showCard() { refreshBinding(); if hasProposal { isCardVisible = true } }
+    func showCard() { refreshBinding(); if hasCard { isCardVisible = true } }
     func hideCard() { isCardVisible = false }
     func invalidate() {
-        request = UUID(); task?.cancel(); task = nil
-        record = nil; beforeImage = nil; afterImage = nil; isCardVisible = false; isBusy = false
+        request = UUID(); control?.stop(); control = nil; task?.cancel(); task = nil
+        record = nil; status = nil; requestContext = nil; beforeImage = nil; afterImage = nil
+        isCardVisible = false; isBusy = false; message = nil; requiredTargetsMismatch = false; revertRequests = [:]
     }
-    func accept(_ completion: AgentToolCompletion, expectedIncarnation: String? = nil) {
+    func accept(_ completion: AgentToolCompletion, expectedIncarnation: String? = nil, context: ProposalRequestContext? = nil) {
         guard case .success(_, let result, _) = completion.outcome,
               let document, let next = try? JSONDecoder().decode(AgentProposalRecord.self, from: Data(result.jsonText.utf8)) else { return }
         let lifecycle = document.engine.documentLifecycleControl()
         guard !lifecycle.isClosed(), lifecycle.documentId() == next.documentID,
               expectedIncarnation == nil || expectedIncarnation == lifecycle.incarnationId() else { return }
         if completion.operationID == "agent.proposal.cancel" {
-            // Only the actual discarded receipt for this pending slot clears
-            // comparison. Terminal Applied retries and other proposals do not.
             guard next.state == "discarded", next.operationID == record?.operationID,
                   next.documentID == record?.documentID, lifecycle.incarnationId() == incarnation else { return }
-            invalidate()
-            return
+            invalidate(); return
         }
         guard completion.operationID == "agent.proposal.begin", next.state == "previewing" else { return }
-        record = next; incarnation = lifecycle.incarnationId(); showingAfter = true; isCardVisible = true; message = nil
-        loadPreview()
+        control?.stop(); task?.cancel(); request = UUID()
+        record = next; status = nil; incarnation = lifecycle.incarnationId(); showingAfter = true; isCardVisible = true
+        beforeImage = nil; afterImage = nil; message = nil; revertRequests = [:]
+        requestContext = context.flatMap { value in
+            value.runID == completion.key.runID && value.documentID == next.documentID && value.incarnation == incarnation ? value : nil
+        }
+        let actual = Set(next.steps.compactMap(\.layerID))
+        requiredTargetsMismatch = requestContext.map { Set($0.targetLayerIDs) != actual } ?? false
+        if requiredTargetsMismatch { message = "The new proposal changed its target identities. Keep current, Discard, and clarify the original targets." }
+        refreshStatus()
     }
     private func isCurrent(_ token: UUID, _ id: String) -> Bool {
         guard let document, request == token, record?.operationID == id else { return false }
         let lifecycle = document.engine.documentLifecycleControl()
         return !lifecycle.isClosed() && lifecycle.documentId() == record?.documentID && lifecycle.incarnationId() == incarnation
     }
-    private func loadPreview() {
-        guard let document, let record else { return }
-        let size = document.state.canvasSize
-        let factor = min(1, 1024 / max(size.width, size.height))
-        guard let args = try? JSONSerialization.data(withJSONObject: ["operation_id": record.operationID,
-            "width": max(1, Int(size.width * factor)), "height": max(1, Int(size.height * factor))]) else { return }
-        let engine = document.engine; let id = record.operationID
-        let control: AgentRunControl
+    private func newControl(_ operations: [String]) throws -> AgentRunControl {
+        guard let document, let record else { throw CancellationError() }
+        return try document.engine.beginAgentRunScoped(documentId: record.documentID,
+            allowedOperationIds: operations, refuseConstrainedMutations: false)
+    }
+    private nonisolated static func invoke(_ engine: Engine, _ control: AgentRunControl, _ operation: String, _ arguments: JSONValue) async throws -> Outcome {
+        let text = try await Task.detached {
+            try engine.invokeAgentControlled(control: control, operationId: operation, argumentsJson: arguments.jsonText, expectedRevision: nil, idempotencyKey: nil)
+        }.value
+        return Outcome.decode(text)
+    }
+    private static func decodeStatus(_ outcome: Outcome) throws -> AgentProposalStatus {
+        guard case .success(_, let payload, _) = outcome else { throw NSError(domain: "BetterCartography.Proposal", code: 1, userInfo: [NSLocalizedDescriptionKey: description(outcome)]) }
+        return try JSONDecoder().decode(AgentProposalStatus.self, from: Data(payload.jsonText.utf8))
+    }
+    private func adopt(_ next: AgentProposalStatus) {
+        status = next; record = next.record
+        if requiredTargetsMismatch { return }
+        message = next.reason
+        if next.validity != "current" || next.record.state != "previewing" { beforeImage = nil; afterImage = nil }
+    }
+    func refreshStatus() {
+        guard !isBusy, let document, let record else { return }
+        let engine = document.engine; let id = record.operationID; let token = request
+        guard isCurrent(token, id) else { invalidate(); return }
+        let scope = ["agent.proposal.check", "agent.proposal.retry", "agent.proposal.preview"] + record.steps.map(\.operation)
         do {
-            control = try engine.beginAgentRunScoped(documentId: record.documentID,
-                allowedOperationIds: ["agent.proposal.preview"], refuseConstrainedMutations: false)
-        } catch { message = error.localizedDescription; return }
-        request = UUID(); let token = request; isBusy = true
-        guard isCurrent(token, id) else { control.stop(); invalidate(); return }
-        task = Task { [weak self] in
-            defer { control.stop() }
-            do {
-                let text = try await Task.detached { try engine.invokeAgentControlled(control: control, operationId: "agent.proposal.preview", argumentsJson: String(decoding: args, as: UTF8.self), expectedRevision: nil, idempotencyKey: nil) }.value
-                guard let self, isCurrent(token, id) else { return }
-                defer { isBusy = false }
-                let outcome = Outcome.decode(text)
-                guard case .success(_, let payload, _) = outcome,
-                      let before = payload["before_png_base64"]?.stringValue.flatMap({ Data(base64Encoded: $0) }),
-                      let after = payload["after_png_base64"]?.stringValue.flatMap({ Data(base64Encoded: $0) }),
-                      let beforeImage = NSImage(data: before), let afterImage = NSImage(data: after) else {
-                    message = Self.description(outcome); return
+            let owned = try newControl(scope); control = owned; isBusy = true
+            if hasProposal { beforeImage = nil; afterImage = nil }
+            task = Task { [weak self] in
+                defer { owned.stop() }
+                do {
+                    let status = try Self.decodeStatus(await Self.invoke(engine, owned, "agent.proposal.check", .object(["operation_id": .string(id)])))
+                    guard let self, isCurrent(token, id) else { return }
+                    adopt(status)
+                    if status.validity == "refresh_required", !requiredTargetsMismatch {
+                        beforeImage = nil; afterImage = nil
+                        let replacementID = UUID().uuidString.lowercased()
+                        let args: JSONValue = .object(["operation_id": .string(id), "replacement_operation_id": .string(replacementID),
+                            "base_revision": .number(Double(status.currentRevision)), "preview": previewOptions()])
+                        let outcome = try await Self.invoke(engine, owned, "agent.proposal.retry", args)
+                        guard isCurrent(token, id) else { return }
+                        guard case .success(_, let payload, _) = outcome,
+                              let next = try? JSONDecoder().decode(AgentProposalRecord.self, from: Data(payload.jsonText.utf8)), next.operationID == replacementID,
+                              next.documentID == record.documentID, next.state == "previewing" else {
+                            message = Self.description(outcome); isBusy = false; return
+                        }
+                        self.record = next
+                        let refreshed = try Self.decodeStatus(await Self.invoke(engine, owned, "agent.proposal.check", .object(["operation_id": .string(replacementID)])))
+                        guard isCurrent(token, replacementID) else { return }
+                        adopt(refreshed)
+                    }
+                    guard let currentID = self.record?.operationID, isCurrent(token, currentID) else { return }
+                    if self.status?.validity == "current", hasProposal, !requiredTargetsMismatch {
+                        try await loadPreview(engine, owned, token: token, id: currentID)
+                    }
+                    if isCurrent(token, currentID) { isBusy = false; control = nil }
+                } catch {
+                    if let self, request == token, let currentID = self.record?.operationID, isCurrent(token, currentID) {
+                        isBusy = false; control = nil; message = error.localizedDescription
+                    }
                 }
-                self.beforeImage = beforeImage; self.afterImage = afterImage
-            } catch { if let self, isCurrent(token, id) { isBusy = false; message = error.localizedDescription } }
+            }
+        } catch { message = error.localizedDescription }
+    }
+    private func previewOptions() -> JSONValue {
+        let size = document?.state.canvasSize ?? .init(width: 640, height: 480)
+        let factor = min(1, 1024 / max(1, max(size.width, size.height)))
+        return .object(["width": .number(Double(max(1, Int(size.width * factor)))), "height": .number(Double(max(1, Int(size.height * factor)))), "extent": .null])
+    }
+    private func loadPreview(_ engine: Engine, _ owned: AgentRunControl, token: UUID, id: String) async throws {
+        guard case .object(var arguments) = previewOptions() else { return }
+        arguments.removeValue(forKey: "extent"); arguments["operation_id"] = .string(id)
+        let outcome = try await Self.invoke(engine, owned, "agent.proposal.preview", .object(arguments))
+        guard isCurrent(token, id) else { return }
+        guard case .success(_, let payload, _) = outcome,
+              let before = payload["before_png_base64"]?.stringValue.flatMap({ Data(base64Encoded: $0) }),
+              let after = payload["after_png_base64"]?.stringValue.flatMap({ Data(base64Encoded: $0) }),
+              let beforeImage = NSImage(data: before), let afterImage = NSImage(data: after) else {
+            message = Self.description(outcome); return
         }
+        self.beforeImage = beforeImage; self.afterImage = afterImage
     }
     func apply() async {
-        guard !isBusy, let document, let record, beforeImage != nil, afterImage != nil else { return }
+        guard canApply, let document, let record else { return }
         let token = request; let id = record.operationID
         guard isCurrent(token, id) else { invalidate(); return }
         let lifecycle = document.engine.documentLifecycleControl()
         do {
-            // Draft acceptance may advance the base: the engine then refuses Apply.
             try document.flushPendingDocumentEdits()
             guard isCurrent(token, id) else { invalidate(); return }
             let admission = try document.beginNativeEngineEdit(expectedHistory: lifecycle)
             defer { admission.finish() }
-            guard isCurrent(token, id) else { invalidate(); return }
-            isBusy = true; defer { isBusy = false }
+            isBusy = true
             let engine = document.engine
             try engine.setTerrainWritable(writable: !document.isLocked)
             let text = try await Task.detached { try engine.applyProposal(admission: admission, operationId: id) }.value
             guard isCurrent(token, id) else { return }
             document.consumeNativeHistory()
             let outcome = Outcome.decode(text)
-            if case .success = outcome { invalidate() }
-            else if case .unchanged = outcome { invalidate() }
-            else { message = Self.description(outcome) }
-        } catch { message = error.localizedDescription }
+            isBusy = false
+            if outcome.tag != "success" && outcome.tag != "unchanged" { message = Self.description(outcome) }
+            refreshStatus()
+            await task?.value
+        } catch { if isCurrent(token, id) { isBusy = false; message = error.localizedDescription; refreshStatus() } }
+    }
+    func revert(rowID: UInt32) async {
+        guard !isBusy, hasAppliedCard, status?.rows.contains(where: { $0.rowID == rowID && $0.revertState == "available" }) == true,
+              let document, let record else { return }
+        let token = request; let id = record.operationID
+        guard isCurrent(token, id) else { invalidate(); return }
+        do {
+            try document.flushPendingDocumentEdits()
+            guard isCurrent(token, id) else { invalidate(); return }
+            let admission = try document.beginNativeEngineEdit(expectedHistory: document.engine.documentLifecycleControl())
+            defer { admission.finish() }
+            let engine = document.engine
+            try engine.setTerrainWritable(writable: !document.isLocked)
+            let spec: String
+            if let retained = revertRequests[rowID] { spec = retained }
+            else {
+                let wire = ProposalRowRevertRequest(operationID: UUID().uuidString.lowercased(), proposalOperationID: id,
+                    rowID: rowID, expectedRevision: engine.revision())
+                spec = String(decoding: try JSONEncoder().encode(wire), as: UTF8.self)
+                revertRequests[rowID] = spec
+            }
+            isBusy = true
+            let text = try await Task.detached { try engine.revertProposalRow(admission: admission, specJson: spec) }.value
+            guard isCurrent(token, id) else { return }
+            document.consumeNativeHistory(); isBusy = false
+            let outcome = Outcome.decode(text)
+            // A definite stale refusal committed no compensation. A later
+            // explicit attempt needs a fresh key/current revision; preserve
+            // the original key when delivery is uncertain or succeeded.
+            if case .staleRevision = outcome { revertRequests[rowID] = nil }
+            message = outcome.tag == "success" ? nil : Self.description(outcome)
+            refreshStatus()
+            await task?.value
+        } catch { if isCurrent(token, id) { isBusy = false; message = error.localizedDescription; refreshStatus() } }
     }
     func discard() async {
-        guard !isBusy, let document, let record else { return }
+        guard !isBusy, hasProposal, let document, let record else { return }
         let token = request; let id = record.operationID; let engine = document.engine
         guard isCurrent(token, id) else { invalidate(); return }
-        isBusy = true; defer { isBusy = false }
+        isBusy = true
         do {
-            let control = try engine.beginAgentRunScoped(documentId: record.documentID,
-                allowedOperationIds: ["agent.proposal.cancel"], refuseConstrainedMutations: false)
-            defer { control.stop() }
-            guard isCurrent(token, id) else { invalidate(); return }
-            let args = try JSONEncoder().encode(["operation_id": id])
-            let text = try await Task.detached { try engine.invokeAgentControlled(control: control, operationId: "agent.proposal.cancel", argumentsJson: String(decoding: args, as: UTF8.self), expectedRevision: nil, idempotencyKey: nil) }.value
+            let owned = try newControl(["agent.proposal.cancel"]); control = owned
+            defer { owned.stop() }
+            let outcome = try await Self.invoke(engine, owned, "agent.proposal.cancel", .object(["operation_id": .string(id)]))
             guard isCurrent(token, id) else { return }
-            let outcome = Outcome.decode(text)
+            isBusy = false; control = nil
             if case .success = outcome { invalidate() } else { message = Self.description(outcome) }
-        } catch { message = error.localizedDescription }
+        } catch { if isCurrent(token, id) { isBusy = false; message = error.localizedDescription } }
+    }
+    func reprepare() async {
+        guard !isBusy, hasProposal, let document, let context = requestContext else { message = "The original human request is unavailable. Discard and send a fresh request."; return }
+        let token = request; let id = record?.operationID ?? ""
+        guard isCurrent(token, id), context.documentID == record?.documentID, context.incarnation == incarnation,
+              !context.humanRequest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { invalidate(); return }
+        let ids = Set(document.engine.listLayers().map(\.id))
+        guard !context.targetLayerIDs.isEmpty, Set(context.targetLayerIDs).count == context.targetLayerIDs.count,
+              Set(context.targetLayerIDs).isSubset(of: ids) else {
+            message = "Original target layers are deleted or ambiguous. Keep current and clarify the targets in Chat."; return
+        }
+        guard document.chatModel.canReprepareProposal else { message = "Finish or Stop the current Chat run before Re-prepare."; return }
+        await discard() // This explicit button authorizes retiring the old candidate.
+        guard record == nil, !document.engine.documentLifecycleControl().isClosed(),
+              document.engine.documentLifecycleControl().documentId() == context.documentID,
+              document.engine.documentLifecycleControl().incarnationId() == context.incarnation else { return }
+        document.chatModel.reprepareProposal(context)
     }
     private static func description(_ outcome: Outcome) -> String {
         switch outcome {
-        case .staleRevision: "The map changed. Discard this proposal and ask for a fresh preview."
+        case .staleRevision: "The map changed. Review its current status and Re-prepare if affected."
         case .denied(let code, _, let diagnostic): diagnostic ?? code
         case .failed(let message): message
         case .validationError(let errors): errors.map(\.message).joined(separator: "; ")
-        case .cancelled: "Preview stopped. Discard it and ask again."
-        default: "Preview unavailable. Inspect the map and discard this proposal."
+        case .cancelled: "Preview stopped. The retained proposal is unapplied; retry or explicitly Discard."
+        default: "Preview unavailable. Keep current, Re-prepare, or explicitly Discard."
         }
     }
 }

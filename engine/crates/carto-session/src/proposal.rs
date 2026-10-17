@@ -12,6 +12,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 
+mod retry;
+mod source_proof;
+use retry::RetryReceipt;
+pub use retry::{CompletedProposalRetry, ProposalRetryInvocation};
+mod collaboration;
+use collaboration::{AppliedProposalProof, CompensationReceipt, ProposalDependencies};
+pub use collaboration::{
+    ProposalChangeRow, ProposalRetrySpec, ProposalRowRevertSpec, ProposalRowRevertState,
+    ProposalStatus, ProposalValidity,
+};
+
 /// Proposal staging accepts project-only commands. Data edits remain direct tools.
 macro_rules! proposal_steps {
     ($($variant:ident => $id:literal),* $(,)?) => {
@@ -210,6 +221,7 @@ pub struct ProposalSession {
     record: Option<ProposalRecord>,
     previewed: Option<(ProposalPreviewOptions, Vec<u8>)>,
     preview_memory: Option<carto_terrain::TerrainMemoryReservation>,
+    dependencies: Option<ProposalDependencies>,
 }
 #[derive(Default)]
 pub(crate) struct ProposalLedger {
@@ -221,6 +233,10 @@ pub(crate) struct ProposalLedger {
         AgentDocumentControl,
     )>,
     retired: std::collections::BTreeSet<String>,
+    applied: std::collections::BTreeMap<String, AppliedProposalProof>,
+    compensations: Vec<CompensationReceipt>,
+    retries: Vec<RetryReceipt>,
+    retry_busy: Arc<std::sync::atomic::AtomicBool>,
 }
 impl Session {
     fn proposal_data(&self) -> Option<DataVersion> {
@@ -262,6 +278,7 @@ impl Session {
             record: None,
             previewed: None,
             preview_memory: None,
+            dependencies: None,
         };
         Ok((
             fork,
@@ -279,6 +296,13 @@ impl Session {
     fn validate_proposal_begin(
         &self,
         spec: &ProposalSpec,
+    ) -> Result<Option<ProposalRecord>, ProposalError> {
+        self.validate_proposal_candidate(spec, None)
+    }
+    fn validate_proposal_candidate(
+        &self,
+        spec: &ProposalSpec,
+        replacing: Option<&Arc<Mutex<ProposalSession>>>,
     ) -> Result<Option<ProposalRecord>, ProposalError> {
         if spec.operation_id.trim().is_empty()
             || spec.operation_id.chars().count() > crate::changeset::MAX_OPERATION_ID_CHARS
@@ -316,7 +340,12 @@ impl Session {
                 "Proposal steps must be project-only reversible commands; view changes, data writes and external-file steps are unsupported",
             ));
         }
-        if let Some(active) = &self.proposals.active {
+        if let Some(active) = self
+            .proposals
+            .active
+            .as_ref()
+            .filter(|active| replacing.is_none_or(|old| !Arc::ptr_eq(active, old)))
+        {
             let active = active
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -343,7 +372,13 @@ impl Session {
                 "Proposal operation ID was already used",
             ));
         }
-        if self.proposals.retired.contains(&spec.operation_id) {
+        if self.proposals.retired.contains(&spec.operation_id)
+            || self
+                .proposals
+                .compensations
+                .iter()
+                .any(|r| r.spec.operation_id == spec.operation_id)
+        {
             return Err(invalid(
                 "/operation_id",
                 "Proposal operation ID was retired",
@@ -615,6 +650,23 @@ impl Session {
             let mut proposal = expected;
             proposal.state = ProposalState::Applied;
             proposal.committed_revision = record.committed_revision;
+            if let (Some(revision), Some(step_id)) =
+                (record.committed_revision, self.history.undo_step_id())
+            {
+                self.proposals.applied.insert(
+                    operation_id.to_string(),
+                    AppliedProposalProof {
+                        document: self.agent_document_control(),
+                        revision,
+                        step_id,
+                        dependencies: ProposalDependencies::capture(
+                            self,
+                            &record.steps,
+                            self.proposal_data(),
+                        ),
+                    },
+                );
+            }
             self.proposals.active = None;
             self.retain_proposal(spec, proposal, Some(record));
         }
@@ -664,6 +716,7 @@ impl Session {
             .push((spec, record, result, self.agent_document_control()));
         if self.proposals.terminal.len() > 64 {
             let (old, _, _, _) = self.proposals.terminal.remove(0);
+            self.proposals.applied.remove(&old.operation_id);
             self.proposals.retired.insert(old.operation_id);
         }
     }
@@ -836,6 +889,9 @@ struct ProposalSchemas {
     spec: ProposalSpec,
     record: ProposalRecord,
     options: ProposalPreviewOptions,
+    status: ProposalStatus,
+    retry: ProposalRetrySpec,
+    row_revert: ProposalRowRevertSpec,
 }
 pub(crate) fn schema_file_contents() -> String {
     let mut text = serde_json::to_string_pretty(&schemars::schema_for!(ProposalSchemas))
@@ -843,6 +899,10 @@ pub(crate) fn schema_file_contents() -> String {
     text.push('\n');
     text
 }
+#[cfg(test)]
+mod collaboration_tests;
+#[cfg(test)]
+mod linked_source_tests;
 #[cfg(test)]
 mod tests;
 
@@ -896,6 +956,11 @@ impl ProposalBeginInvocation {
             steps: staged.steps,
             committed_revision: None,
         });
+        fork.dependencies = Some(ProposalDependencies::capture(
+            &fork.before,
+            &fork.record.as_ref().expect("staged record").steps,
+            fork.data,
+        ));
         fork.spec = Some(self.spec);
         Ok(CompletedProposalBegin {
             fork,

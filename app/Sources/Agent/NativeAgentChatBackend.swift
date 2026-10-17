@@ -117,6 +117,15 @@ final class NativeAgentChatBackend: AgentChatBackend {
         document?.proposalModel.accept(completion, expectedIncarnation: current.incarnation.uuidString.lowercased())
     }
 
+    func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?) {
+        guard let document, let current, current.incarnation == incarnation,
+              completion.key.runID == runID, case .success(_, let result, _) = completion.outcome,
+              let record = try? JSONDecoder().decode(AgentProposalRecord.self, from: Data(result.jsonText.utf8)) else { return }
+        let context = ProposalRequestContext(humanRequest: humanRequest, runID: runID, documentID: documentID,
+            incarnation: current.incarnation.uuidString.lowercased(), targetLayerIDs: requiredTargets ?? Array(Set(record.steps.compactMap(\.layerID))).sorted())
+        document.proposalModel.accept(completion, expectedIncarnation: current.incarnation.uuidString.lowercased(), context: context)
+    }
+
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool {
         guard let document, let adapter = try? document.nativeAgentHost() else { return false }
         return adapter.router.pendingRequests.contains { $0.operationKey == completion.key.description }
