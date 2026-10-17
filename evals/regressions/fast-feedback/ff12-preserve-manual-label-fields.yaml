@@ -83,10 +83,10 @@
           "equals": {
             "value": {
               "position": [
-                178,
-                -18
+                178.0,
+                -18.0
               ],
-              "rotation_deg": 15,
+              "rotation_deg": 15.0,
               "text": "Manual country name",
               "hidden": true
             }
