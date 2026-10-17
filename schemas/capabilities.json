@@ -11390,6 +11390,7 @@
         "controlled_terrain_jobs_preserve_actual_host_job_and_native_resource_refusals",
         "controlled_terrain_preflight_stop_and_close_retain_real_grants_without_registering_a_job",
         "controlled_source_verification_stop_and_close_refuse_prepared_runtime_invalidation",
+        "controlled_source_verification_reports_unreadable_linked_input_without_quarantining_final",
         "source_verification_capture_retains_originating_run_and_refuses_agent_revision_change",
         "terrain_local_rows_check_generated_lineage_and_current_nested_descriptors_without_connections",
         "terrain_local_worker_authority_is_retained_and_native_explicit_verification_works",
