@@ -99,8 +99,10 @@ struct SharedProviderTests {
         let active = ScriptedProvider(role: .text, repo: "other-document/active")
         try await coordinator.ensureProvider(active, role: .text)
         let lease = try await coordinator.acquireModel(role: .text, priority: .userRequest)
+        let missingRepository = setup.text.store.repoDirectory(repo: selected.text.repo)
+        #expect(!FileManager.default.fileExists(atPath: missingRepository.path))
         let refusal = await #expect(throws: ResourceRefusal.self) { try await setup.management.prepareSelectedProviders(on: coordinator) }
-        #expect(refusal?.reason == .providerUnavailable(.assetsMissing(repo: selected.text.repo, expectedPath: setup.text.snapshot.path)))
+        #expect(refusal?.reason == .providerUnavailable(.assetsMissing(repo: selected.text.repo, expectedPath: missingRepository.path)))
         #expect(active.unloads == 0)
         #expect(await coordinator.snapshot().leases.count == 1)
         #expect(await setup.management.profile() == selected)
