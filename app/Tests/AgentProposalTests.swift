@@ -630,7 +630,8 @@ extension AgentProposalTests {
         #expect(try document.engine.projectJson() == original)
         controller.askAssistant(nil)
         try await settleActivityToolbar(try #require(controller.canvas?.assistantOverlay))
-        let field = try #require(composerFields(try #require(controller.canvas?.assistantOverlay)).first)
+        let assistantOverlay = try #require(controller.canvas?.assistantOverlay)
+        let field = try #require(composerFields(assistantOverlay).first)
         window.makeFirstResponder(field)
         let comparison = proposal.showingAfter
         controller.toggleAssistantComparison(nil); controller.applyAssistantProposal(nil)
@@ -707,7 +708,7 @@ extension AgentProposalTests {
         let revision = document.engine.revision(), project = try document.engine.projectJson()
         let history = document.undoManager?.undoActionName, dirty = document.isDocumentEdited
         let chat = document.chatModel
-        let rows = chat.rows, stage = chat.stage, context = chat.activeSubmissionContext
+        let rows = chat.rows, stage = chat.stage
         let question = chat.question?.question, questionGeneration = chat.questionGeneration
         let busy = chat.busy, stopping = chat.stopping
         #expect(proposal.isCardVisible && proposal.hasComparison && controller.composerPresentation.isPresented)
@@ -727,7 +728,7 @@ extension AgentProposalTests {
         #expect(composer.typingUndo === composerUndo && composerUndo.canUndo)
         #expect(proposal.record?.operationID == id && proposal.hasProposal && proposal.isCardVisible)
         #expect(proposal.beforeImage === beforeImage && proposal.afterImage === afterImage && proposal.hasComparison)
-        #expect(chat.rows == rows && chat.stage == stage && chat.activeSubmissionContext == context)
+        #expect(chat.rows == rows && chat.stage == stage)
         #expect(chat.question?.question == question && chat.questionGeneration == questionGeneration)
         #expect(chat.busy == busy && chat.stopping == stopping)
         #expect(document.engine.revision() == revision && document.undoManager?.undoActionName == history)
@@ -739,7 +740,7 @@ extension AgentProposalTests {
             canvas.keyDown(with: try composerKey(53, "\u{1b}", window: window))
             #expect(!proposal.isCardVisible && proposal.hasProposal && proposal.hasComparison)
             #expect(controller.composerPresentation.isPresented && chat.composer == "Unsent map request")
-            #expect(chat.question?.question == question && chat.activeSubmissionContext == context && chat.stopping == stopping)
+            #expect(chat.question?.question == question && chat.stopping == stopping)
             #expect(document.engine.revision() == revision && document.undoManager?.undoActionName == history)
             #expect(try document.engine.projectJson() == project)
         }

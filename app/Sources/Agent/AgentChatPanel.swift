@@ -7,7 +7,6 @@ struct AgentChatPanel: View {
     @Bindable var model: AgentChatModel
     let document: MapDocument
     @Environment(\.inspectorPresentationContext) private var presentation
-    @FocusState private var composerFocused: Bool
 
     private var sharedComposer: some View {
         let incarnation = document.engine.documentLifecycleControl().incarnationId()
@@ -16,7 +15,7 @@ struct AgentChatPanel: View {
             guard !current.isClosed(), current.incarnationId() == incarnation else { return }
             model.composer = value
         })
-        return CartoComposerField(text: draft, focus: $composerFocused,
+        return CartoComposerField(text: draft,
             placeholder: model.question == nil ? "Ask or revise the goal…" : "Your answer…",
             isBusy: model.busy, canSubmit: model.canSubmitComposer,
             onSubmit: {
@@ -27,7 +26,7 @@ struct AgentChatPanel: View {
                 let current = document.engine.documentLifecycleControl()
                 if !current.isClosed(), current.incarnationId() == incarnation, model.canStop { model.stop() }
             },
-            isInputEnabled: true, allowsBusySubmission: model.question != nil, isStopEnabled: model.canStop)
+            isInputEnabled: true, isStopEnabled: model.canStop)
             .id(incarnation)
     }
 
@@ -37,13 +36,8 @@ struct AgentChatPanel: View {
                 Text("Chat · \(model.documentName)").font(.headline)
                 Text("Map \(model.documentID.prefix(8)) · \(model.modelName)")
                     .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                if let captured = model.activeSubmissionContext {
-                    Text("This run: \(captured.title) · current revision \(document.state.revision)")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Text("\(document.state.selectedLayerIDs.count) selected layer(s) · revision \(document.state.revision)")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                Text("\(document.state.selectedLayerIDs.count) selected layer(s) · revision \(document.state.revision)")
+                    .font(.caption).foregroundStyle(.secondary)
                 Text(model.capabilityScopeText)
                     .font(.caption).foregroundStyle(.secondary)
                 if model.retainedConstraints {

@@ -55,15 +55,8 @@ private final class ProfileTransitionChatBackend: AgentChatBackend {
         return UUID(uuidString: document.engine.documentLifecycleControl().incarnationId())
     }
     func history(conversationID: UUID?) async throws -> AgentChatHistory { AgentChatHistory() }
-    func captureSubmissionContext(source: AgentChatContextSource) throws -> AgentChatSubmissionContext {
-        guard let document else { throw AgentRunnerError.wrongDocument }
-        return try document.captureAgentSubmissionContext(source: source)
-    }
-    func releaseSubmissionContext(_ context: AgentChatSubmissionContext) { document?.releaseAgentSubmissionContext(context) }
-    func prepare(conversationID: UUID?, title: String, context: AgentChatSubmissionContext) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
+    func prepare(conversationID: UUID?, title: String, attachSelection: Bool) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
         guard let document, !document.engine.documentLifecycleControl().isClosed() else { throw AgentRunnerError.wrongDocument }
-        try document.bindAgentSubmissionContext(context)
-        try await document.synchronizeAgentContext()
         return (runner, conversation, profile, nil)
     }
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool { false }

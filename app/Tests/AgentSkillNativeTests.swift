@@ -103,14 +103,9 @@ struct AgentSkillNativeTests {
         let task = Task { try await backend.history(conversationID: conversationID) }
         scope.settle(task); return try await task.value
     }
-    func captureSubmissionContext(source: AgentChatContextSource) throws -> AgentChatSubmissionContext {
+    func prepare(conversationID: UUID?, title: String, attachSelection: Bool) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
         guard !closed else { throw CancellationError() }
-        return try backend.captureSubmissionContext(source: source)
-    }
-    func releaseSubmissionContext(_ context: AgentChatSubmissionContext) { backend.releaseSubmissionContext(context) }
-    func prepare(conversationID: UUID?, title: String, context: AgentChatSubmissionContext) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
-        guard !closed else { throw CancellationError() }
-        let task = Task { try await backend.prepare(conversationID: conversationID, title: title, context: context) }
+        let task = Task { try await backend.prepare(conversationID: conversationID, title: title, attachSelection: attachSelection) }
         scope.settle(task); let prepared = try await task.value
         runner = prepared.0; scope.track(prepared.0, coordinator: coordinator)
         if let store = try session.store(documentID: documentID, parentDocumentID: nil, currentRevision: 0, packagePath: nil) { scope.track(store) }

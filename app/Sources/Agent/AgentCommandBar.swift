@@ -27,7 +27,7 @@ final class AgentComposerPresentation {
 struct AgentCanvasOverlay: View {
     let document: MapDocument
     let presentation: AgentComposerPresentation
-    @FocusState private var focused: Bool
+    @State private var focused = false
     private let suggestions = [
         "Inspect the selected layer",
         "Make the selected layer stand out",
@@ -47,9 +47,10 @@ struct AgentCanvasOverlay: View {
                 VStack(spacing: 8) {
                     if presentation.isPresented, let question = document.chatModel.question {
                         CartoFloatingCard(title: "Waiting for you") {
-                            ScrollView {
-                                AgentQuestionOptions(model: document.chatModel, question: question,
-                                    isPresented: { presentation.isPresented })
+                            // Scroll only when the question does not fit the canvas.
+                            ViewThatFits(in: .vertical) {
+                                questionOptions(question)
+                                ScrollView { questionOptions(question) }
                             }
                         }
                         .frame(maxWidth: 520, maxHeight: max(40, geometry.size.height - 150))
@@ -85,9 +86,12 @@ struct AgentCanvasOverlay: View {
                 let current = presentation.isPresented ? bounds : []
                 if presentation.controlBounds != current { presentation.controlBounds = current }
             }
-            .onChange(of: presentation.focusRequest) { _, _ in focused = true }
-            .onChange(of: presentation.isPresented) { _, shown in if !shown { focused = false } }
         }
+    }
+
+    private func questionOptions(_ question: PendingQuestion) -> some View {
+        AgentQuestionOptions(model: document.chatModel, question: question,
+            isPresented: { presentation.isPresented })
     }
 
     private var boundsReader: some View {
@@ -107,23 +111,24 @@ struct AgentCanvasOverlay: View {
             guard !current.isClosed(), current.incarnationId() == incarnation else { return }
             model.composer = value
         })
+        let activity = AgentActivityPresentation(document: document).detail
         return VStack(alignment: .leading, spacing: 4) {
-            if !model.includesSelection, model.canChangeSubmissionContext {
+            if !model.includesSelection, !model.busy, model.canChangeIncludesSelection {
                 Button("Attach current selection") { if isCurrent(incarnation) { model.includesSelection = true } }
                     .buttonStyle(.plain).font(.caption)
             }
-            CartoComposerField(text: draft, focus: $focused,
+            CartoComposerField(text: draft, isFocused: $focused, focusRequest: presentation.focusRequest,
                 context: contextChip,
                 placeholder: model.question == nil ? "Describe a change to your map…" : "Your answer…",
                 isBusy: model.busy, canSubmit: model.canSubmitComposer,
                 onSubmit: { guard isCurrent(incarnation) else { return }; model.submitComposer() },
-                onRemoveContext: model.canChangeSubmissionContext ? { if isCurrent(incarnation) { model.includesSelection = false } } : nil,
+                onRemoveContext: model.canChangeIncludesSelection ? { if isCurrent(incarnation) { model.includesSelection = false } } : nil,
                 onStop: model.busy ? { if isCurrent(incarnation), model.canStop { model.stop() } } : nil,
-                isInputEnabled: true, allowsBusySubmission: model.question != nil,
+                isInputEnabled: true,
                 isStopEnabled: model.canStop)
-            Text(AgentActivityPresentation(document: document).detail)
+            Text(activity)
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
-                .accessibilityLabel("Assistant activity: \(AgentActivityPresentation(document: document).detail)")
+                .accessibilityLabel("Assistant activity: \(activity)")
         }.id(incarnation)
     }
     private func isCurrent(_ incarnation: String) -> Bool {
@@ -132,9 +137,6 @@ struct AgentCanvasOverlay: View {
     }
     private var contextChip: CartoComposerContext? {
         let model = document.chatModel
-        if let owned = model.activeSubmissionContext {
-            return CartoComposerContext(title: "This run: \(owned.title)", systemImage: "paperclip")
-        }
         guard model.includesSelection else { return nil }
         let state = document.state
         let count = state.selectedLayerIDs.count
@@ -164,15 +166,18 @@ struct AgentQuestionOptions: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(question.question).font(.callout).bold().fixedSize(horizontal: false, vertical: true)
             ForEach(Array(question.options.enumerated()), id: \.offset) { _, option in
-                Button(option) {
-                    guard isPresented(), model.questionGeneration == generation, model.question == question else { return }
-                    model.answer(option)
-                }
+                Button(option) { choose(option) }
                     .disabled(model.stopping || model.question != question)
                     .accessibilityLabel(option)
             }
             Text("Or type an answer below.").font(.caption).foregroundStyle(.secondary)
         }.accessibilityElement(children: .contain)
+    }
+    /// A retained button from a hidden surface or an earlier question never answers.
+    func choose(_ option: String) {
+        guard isPresented(), model.questionGeneration == generation, model.question == question,
+              question.options.contains(option) else { return }
+        model.answer(option)
     }
 }
 

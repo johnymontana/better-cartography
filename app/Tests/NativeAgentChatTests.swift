@@ -30,8 +30,7 @@ struct NativeAgentChatTests {
     }
 
     private func model(document: MapDocument, root: URL, script: [FakeTurn], probe: GenerationProbe? = nil,
-                       settings: AgentChatSettings? = nil, preparationGate: ComposerPreparationGate? = nil,
-                       preparationProbe: ComposerPreparationProbe? = nil,
+                       settings: AgentChatSettings? = nil,
                        skillLibrary: BundledSkillLibrary? = nil) async throws -> AgentChatModel {
         let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "test/chat45", revision: "pinned"), runtime: "fake", weightsBytes: 0)
         let provider = FakeModelProvider(model: FakeLanguageModel(script: script, capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
@@ -49,13 +48,10 @@ struct NativeAgentChatTests {
         let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, session: session,
                                               settings: selectedSettings,
                                               prepareProfile: { coordinator in
-            if let preparationGate { await preparationGate.wait() }
             try await coordinator.ensureProvider(provider, role: .text); return profile
         }, skillLibrary: skillLibrary)
         let scope = try #require(ConversationFixtureScope.current)
-        if let preparationGate { scope.beforeStop { await preparationGate.release() } }
-        let tracked = FixtureBackend(backend: backend, session: session, coordinator: coordinator, scope: scope,
-            preparationProbe: preparationProbe)
+        let tracked = FixtureBackend(backend: backend, session: session, coordinator: coordinator, scope: scope)
         let model = AgentChatModel(backend: tracked)
         scope.beforeStop { await MainActor.run { tracked.closed = true; model.invalidate(closing: true) } }
         scope.whenQuiescent { session.forget() }
@@ -186,7 +182,6 @@ struct NativeAgentChatTests {
         let settings = AgentChatSettings(defaults: defaults)
         settings.mode = .full // Proposal tools are outside the old preview-only fixture scope.
         let layer = try lineFixture(document: document, root: root)
-        let laterSelection = try document.engine.importVector(path: root.appendingPathComponent("river.geojson").path, name: "Unrelated later selection")
         #expect(try document.engine.setSimpleStyle(layerId: layer, style: .init(
             fill: nil, stroke: .init(r: 0, g: 80, b: 180, a: 255), strokeWidth: 1)))
         document.state.refresh(from: document.engine)
@@ -228,19 +223,12 @@ struct NativeAgentChatTests {
             argumentsJson: JSONValue.object(["layer_id": .string(layer)]).jsonText, expectedRevision: nil, idempotencyKey: nil))
         guard case .success(_, let actualStyle, _) = style else { Issue.record("Actual current style read failed"); return }
         chat.composer = "Unrelated latest composer text"
-        document.state.selectedLayerIDs = [laterSelection.id]
-        document.state.selectedFeatureLayerID = laterSelection.id; document.state.selectedFeatureIDs = [0]
-        document.state.selectedLabel = SelectedLabel(layerID: laterSelection.id, featureID: 0)
         await document.proposalModel.reprepare()
-        let attached = try #require(chat.activeSubmissionContext)
-        #expect(attached.source == .proposalTargets([layer]) && attached.selectedLayerIDs == [layer])
-        #expect(attached.selectedFeatureIDs.isEmpty && attached.selectedLabelIDs.isEmpty)
         try await eventually(model: chat) { !chat.busy && document.proposalModel.record?.operationID == "current-width" && document.proposalModel.hasComparison }
         let current = try #require(document.proposalModel.record)
         let context = try #require(document.proposalModel.requestContext)
         #expect(context.humanRequest == goal && context.targetLayerIDs == [layer] && context.runID != oldContext.runID)
         #expect(current.baseRevision == originalRevision + 1 && current.steps.first?.before == actualStyle)
-        #expect(document.state.selectedLayerIDs == [laterSelection.id])
         #expect(chat.rows.contains { $0.kind == .verified && $0.runID == context.runID && $0.text.contains("style.simple.get") })
         #expect(try document.engine.simpleStyle(layerId: layer)?.strokeWidth == 1.4)
         #expect(try document.engine.projectJson() == manualProject, "both fresh runs stage without applying")
@@ -636,12 +624,10 @@ private final class FixtureBackend: AgentChatBackend {
     let session: DocumentConversationSession
     let coordinator: ResourceCoordinator
     let scope: ConversationFixtureScope
-    let preparationProbe: ComposerPreparationProbe?
     var closed = false
     init(backend: NativeAgentChatBackend, session: DocumentConversationSession,
-         coordinator: ResourceCoordinator, scope: ConversationFixtureScope, preparationProbe: ComposerPreparationProbe? = nil) {
+         coordinator: ResourceCoordinator, scope: ConversationFixtureScope) {
         self.backend = backend; self.session = session; self.coordinator = coordinator; self.scope = scope
-        self.preparationProbe = preparationProbe
     }
     var documentID: String { backend.documentID }
     var documentName: String { backend.documentName }
@@ -662,16 +648,11 @@ private final class FixtureBackend: AgentChatBackend {
         scope.settle(task)
         return try await task.value
     }
-    func captureSubmissionContext(source: AgentChatContextSource) throws -> AgentChatSubmissionContext {
-        try backend.captureSubmissionContext(source: source)
-    }
-    func releaseSubmissionContext(_ context: AgentChatSubmissionContext) { backend.releaseSubmissionContext(context) }
-    func prepare(conversationID: UUID?, title: String, context: AgentChatSubmissionContext) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
+    func prepare(conversationID: UUID?, title: String, attachSelection: Bool) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
         guard !closed else { throw CancellationError() }
         let id = documentID
         let task = Task {
-            defer { preparationProbe?.completed.insert(context.requestID) }
-            let prepared = try await backend.prepare(conversationID: conversationID, title: title, context: context)
+            let prepared = try await backend.prepare(conversationID: conversationID, title: title, attachSelection: attachSelection)
             scope.track(prepared.0, coordinator: coordinator)
             try trackStore(id)
             return prepared
@@ -691,25 +672,10 @@ private final class FixtureBackend: AgentChatBackend {
 }
 
 
-/// Holds the real backend's provider-preparation await, without a Session lock,
-/// native edit admission or fabricated publication acknowledgement.
-private actor ComposerPreparationGate {
-    private let entry = AsyncStream<Void>.makeStream()
-    private var continuation: CheckedContinuation<Void, Never>?
-    private var released = false
-    func wait() async {
-        entry.continuation.yield()
-        if !released { await withCheckedContinuation { continuation = $0 } }
-    }
-    func entered() async { var iterator = entry.stream.makeAsyncIterator(); _ = await iterator.next() }
-    func release() { released = true; continuation?.resume(); continuation = nil }
-}
-
 extension NativeAgentChatTests {
-    /// The merged skill loader must use this same immutable submission binding,
-    /// including an explicit opt-out, through SDK preflight and a real question.
-    @Test(arguments: [false, true])
-    func actualBundledSkillAndQuestionKeepComposerContextAndOriginalHistory(attachesSelection: Bool) async throws {
+    /// A composer request reads the bundled skill, asks a real question and,
+    /// after the answer, inspects the live selection the host published.
+    @Test func actualBundledSkillAndQuestionKeepComposerContextAndOriginalHistory() async throws {
         let root = try directory(); let document = MapDocument(); defer { document.close() }
         let first = try lineFixture(document: document, root: root)
         let second = try document.engine.importVector(path: root.appendingPathComponent("river.geojson").path, name: "Later selection")
@@ -731,13 +697,10 @@ extension NativeAgentChatTests {
             .init(steps: [.toolCall(name: "host_selection_get", argumentsJSON: "{}")]),
             .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Read the bundled projection guidance and inspected the submitted selection; no projection edit was requested or made.","outcome":"done"}"#)]),
         ], settings: settings, skillLibrary: library)
-        chat.includesSelection = attachesSelection
         let goal = "Which projection for Iceland?"
         chat.composer = goal; chat.submitComposer()
-        let captured = try #require(chat.activeSubmissionContext)
-        #expect(chat.composer.isEmpty && captured.source == (attachesSelection ? .currentSelection : .noSelection))
+        #expect(chat.composer.isEmpty && chat.busy)
         try await eventually(model: chat) { chat.question != nil }
-        #expect(chat.activeSubmissionContext == captured && document.matchesAgentSubmissionContext(captured))
         #expect(chat.rows.filter { $0.kind == .skill }.count == 1)
         #expect(chat.rows.contains { $0.kind == .skill && $0.text.contains(skill.identity.sha256) })
         document.state.selectedLayerIDs = [second.id]
@@ -750,17 +713,17 @@ extension NativeAgentChatTests {
         let projectAfterManualEdit = try document.engine.projectJson(), revision = document.engine.revision()
         try await document.synchronizeAgentContext()
         chat.composer = "Iceland"; chat.submitComposer()
-        #expect(chat.activeSubmissionContext == captured)
         try await eventually(model: chat) { !chat.busy }
-        #expect(chat.stage == .completed && chat.activeSubmissionContext == nil)
-        #expect(!document.matchesAgentSubmissionContext(captured))
+        #expect(chat.stage == .completed)
         let (store, _) = try ConversationService(rootDirectory: historyRoot).store(for: document.engine.documentId(),
             parentDocumentID: nil, currentRevision: revision, jobs: NoJobOutcomes(), packagePath: nil)
         ConversationFixtureScope.current?.track(store)
         let conversation = try #require(chat.conversationID)
         let events = store.recentEvents(conversationID: conversation)
-        let skillEvent = try #require(events.first { $0.kind == .toolResult && $0.capabilityID == nil
-            && $0.payload.flatMap { try? JSONValue.parse($0.json) }?["tool"] == .string("read_skill") })
+        // The runner records a delivery receipt, then the observed one.
+        let skillEvents = events.filter { $0.kind == .toolResult && $0.capabilityID == nil
+            && $0.payload.flatMap { try? JSONValue.parse($0.json) }?["tool"] == .string("read_skill") }
+        let skillEvent = try #require(skillEvents.last { $0.payload.flatMap { try? JSONValue.parse($0.json) }?["observed_by_model"] == .bool(true) })
         let skillMetadata = try JSONValue.parse(#require(skillEvent.payload).json)
         #expect(skillMetadata["identity"]?["id"] == .string(skill.identity.id))
         #expect(skillMetadata["identity"]?["version"] == .string(skill.identity.version))
@@ -772,15 +735,17 @@ extension NativeAgentChatTests {
             from: Data(#require(selectionEvent.payload).json.utf8)) else {
             Issue.record("The actual skill/question continuation must inspect its original context"); return
         }
-        #expect(result["selected_layer_ids"] == .array(attachesSelection ? [.string(first)] : []))
-        for key in ["selected_feature_ids", "selected_label_ids"] {
-            #expect(result[key] == .array(attachesSelection ? [.array([.string(first), .integer(0)])] : []))
-        }
+        // The host context is the live selection, as on the Assistant tab.
+        #expect(result["selected_layer_ids"] == .array([.string(second.id)]))
+        for key in ["selected_feature_ids", "selected_label_ids"] { #expect(result[key] == .array([])) }
         #expect(result["revision"] == .integer(Int64(revision)))
         let runID = try #require(skillEvent.runID)
         #expect(selectionEvent.runID == runID && skillEvent.operationKey?.runID == runID)
         #expect(events.contains { $0.kind == .userPrompt && $0.runID == runID && $0.text == goal })
-        #expect(events.contains { $0.kind == .questionAnswered && $0.runID == runID && $0.text == "Iceland" })
+        let answer = try #require(events.first { $0.kind == .userPrompt && $0.runID == runID && $0.text == "Iceland" })
+        // The store links the closed question to its answer event, not to a run.
+        #expect(events.contains { $0.kind == .questionAnswered
+            && $0.payload.flatMap { try? JSONValue.parse($0.json) }?["answer_event"] == .string(String(answer.id)) })
         #expect(try document.engine.projectJson() == projectAfterManualEdit && document.engine.revision() == revision)
         #expect(document.state.selectedLayerIDs == [second.id] && document.state.selectedFeatureIDs.isEmpty && document.state.selectedLabel == nil)
         #expect(document.undoManager?.undoActionName == "Manual later name")
@@ -789,113 +754,6 @@ extension NativeAgentChatTests {
         #expect(chat.rows.contains { $0.kind == .skill && $0.operationKey == skillEvent.operationKey?.description })
         #expect(chat.rows.contains { $0.kind == .user && $0.text == goal })
         #expect(try document.engine.projectJson() == projectAfterManualEdit && document.engine.revision() == revision)
-    }
-
-    @Test func composerCapturedSelectionSurvivesActualPreparationWhileRevisionAndViewStayCurrent() async throws {
-        let root = try directory(); let document = MapDocument(); defer { document.close() }
-        let first = try lineFixture(document: document, root: root)
-        let other = try document.engine.importVector(path: root.appendingPathComponent("river.geojson").path, name: "Later selection")
-        document.state.refresh(from: document.engine)
-        document.state.selectedLayerIDs = [first]
-        document.state.selectedFeatureLayerID = first; document.state.selectedFeatureIDs = [0]
-        document.state.selectedLabel = SelectedLabel(layerID: first, featureID: 0)
-        let gate = ComposerPreparationGate()
-        let historyRoot = root.appendingPathComponent("history")
-        let chat = try await model(document: document, root: historyRoot, script: [
-            FakeTurn(steps: [.toolCall(name: "host_selection_get", argumentsJSON: "{}")]),
-            FakeTurn(steps: [.text("Actual captured selection read.")]),
-        ], preparationGate: gate)
-        chat.composer = "Inspect this selection"; chat.submitComposer()
-        let captured = try #require(chat.activeSubmissionContext)
-        #expect(chat.composer.isEmpty && captured.selectedLayerIDs == [first])
-        await gate.entered()
-        #expect(document.matchesAgentSubmissionContext(captured))
-        document.state.selectedLayerIDs = [other.id]
-        document.state.selectedFeatureLayerID = other.id; document.state.selectedFeatureIDs = []
-        document.state.selectedLabel = nil
-        document.undoManager?.beginUndoGrouping()
-        #expect(document.performEngineEdit("Manual later name") { try $0.renameLayer(id: other.id, name: "Manual later name") })
-        document.undoManager?.endUndoGrouping()
-        let revision = document.engine.revision()
-        document.state.extent = ViewExtent(minX: -5, minY: -4, maxX: 8, maxY: 9)
-        document.state.setCanvasSize(NSSize(width: 701, height: 333), engine: document.engine)
-        #expect(chat.activeSubmissionContext == captured)
-        await gate.release()
-        try await eventually(model: chat) { !chat.busy }
-        #expect(chat.stage == .completed && chat.activeSubmissionContext == nil)
-        let (store, _) = try ConversationService(rootDirectory: historyRoot).store(for: document.engine.documentId(),
-            parentDocumentID: nil, currentRevision: revision, jobs: NoJobOutcomes(), packagePath: nil)
-        ConversationFixtureScope.current?.track(store)
-        let event = try #require(store.recentEvents(conversationID: #require(chat.conversationID)).first {
-            $0.kind == .toolResult && $0.capabilityID == "host.selection.get"
-        })
-        let payload = try #require(event.payload)
-        guard case .success(_, let result, _) = try JSONDecoder().decode(Outcome.self, from: Data(payload.json.utf8)) else {
-            Issue.record("Actual SDK selection inspection must succeed"); return
-        }
-        #expect(result["selected_layer_ids"] == .array([.string(first)]))
-        #expect(result["selected_feature_ids"] == .array([.array([.string(first), .integer(0)])]))
-        #expect(result["selected_label_ids"] == .array([.array([.string(first), .integer(0)])]))
-        #expect(result["revision"] == .integer(Int64(revision)))
-        #expect(document.state.selectedLayerIDs == [other.id] && document.engine.revision() == revision)
-        #expect(document.undoManager?.undoActionName == "Manual later name")
-        #expect(!document.matchesAgentSubmissionContext(captured))
-    }
-
-    @Test func stopDuringActualPreparationKeepsBindingUntilReturnAndFreshSendUsesNewSelection() async throws {
-        let root = try directory(); let document = MapDocument(); defer { document.close() }
-        let first = try lineFixture(document: document, root: root)
-        let second = try document.engine.importVector(path: root.appendingPathComponent("river.geojson").path, name: "Second")
-        document.state.refresh(from: document.engine); document.state.selectedLayerIDs = [first]
-        let gate = ComposerPreparationGate()
-        let chat = try await model(document: document, root: root.appendingPathComponent("history"), script: [
-            FakeTurn(steps: [.toolCall(name: "host_selection_get", argumentsJSON: "{}")]),
-            FakeTurn(steps: [.text("New selection inspected after Stop settled.")]),
-        ], preparationGate: gate)
-        chat.composer = "First request"; chat.send(); await gate.entered()
-        let original = try #require(chat.activeSubmissionContext)
-        chat.stop()
-        #expect(chat.busy && chat.stopping && chat.activeSubmissionContext == original)
-        document.state.selectedLayerIDs = [second.id]
-        chat.includesSelection = false
-        #expect(chat.includesSelection, "A busy Stop cannot edit the frozen attached context")
-        chat.composer = "Too early"; chat.send()
-        #expect(chat.activeSubmissionContext == original && chat.composer == "Too early")
-        await gate.release()
-        try await eventually(model: chat) { !chat.busy }
-        #expect(chat.stage == .cancelled && chat.activeSubmissionContext == nil)
-        #expect(!document.matchesAgentSubmissionContext(original))
-        chat.composer = "Inspect the new selection"; chat.send()
-        let fresh = try #require(chat.activeSubmissionContext)
-        #expect(fresh.requestID != original.requestID && fresh.selectedLayerIDs == [second.id])
-        try await eventually(model: chat) { !chat.busy }
-        #expect(chat.stage == .completed && chat.activeSubmissionContext == nil)
-    }
-
-    @Test func actualQuestionAnswerAndExplicitSteerRetainOriginalSubmissionIDs() async throws {
-        for steering in [false, true] {
-            let root = try directory(); let document = MapDocument(); defer { document.close() }
-            let first = try lineFixture(document: document, root: root)
-            let second = try document.engine.importVector(path: root.appendingPathComponent("river.geojson").path, name: "Other")
-            document.state.refresh(from: document.engine); document.state.selectedLayerIDs = [first]
-            let probe = GenerationProbe()
-            let chat = try await model(document: document, root: root.appendingPathComponent("history"), script: [
-                FakeTurn(steps: [.toolCall(name: "ask_user", argumentsJSON: #"{"question":"Which appearance?","options":["Keep it","Change it"]}"#)]),
-                FakeTurn(steps: [.delay(.milliseconds(150)), .toolCall(name: "host_selection_get", argumentsJSON: "{}")]),
-                FakeTurn(steps: [.text("The original attached selection stayed authoritative.")]),
-            ], probe: probe)
-            chat.composer = "Inspect original selection"; chat.send()
-            try await eventually(model: chat) { chat.question != nil }
-            let original = try #require(chat.activeSubmissionContext)
-            document.state.selectedLayerIDs = [second.id]
-            if steering { chat.composer = "Revise the human goal"; chat.steer() }
-            else { chat.composer = "Keep it"; chat.submitComposer() }
-            #expect(chat.activeSubmissionContext == original)
-            try await eventually(model: chat) { !chat.busy }
-            #expect(chat.stage == .completed && chat.activeSubmissionContext == nil)
-            #expect(document.state.selectedLayerIDs == [second.id])
-            #expect(chat.rows.contains { $0.kind == .verified && $0.text.contains("host.selection.get") })
-        }
     }
 
     @Test func composerAndAssistantNativeReturnProduceSameDurableEditAndOneUndo() async throws {
@@ -943,31 +801,6 @@ extension NativeAgentChatTests {
 }
 
 extension NativeAgentChatTests {
-    @Test func staleActualPreparationCannotAcknowledgeOrReleaseANewerHostBinding() async throws {
-        let root = try directory(); let document = MapDocument(); defer { document.close() }
-        let layer = try lineFixture(document: document, root: root)
-        document.state.selectedLayerIDs = [layer]
-        let gate = ComposerPreparationGate(); let probe = GenerationProbe()
-        let chat = try await model(document: document, root: root.appendingPathComponent("history"), script: [
-            FakeTurn(steps: [.text("This stale preparation must never enter generation")]),
-        ], probe: probe, preparationGate: gate)
-        chat.composer = "Inspect captured layer"; chat.send(); await gate.entered()
-        let old = try #require(chat.activeSubmissionContext)
-        document.releaseAgentSubmissionContext(old)
-        let newer = try document.captureAgentSubmissionContext(source: .noSelection)
-        try document.bindAgentSubmissionContext(newer)
-        #expect(document.matchesAgentSubmissionContext(newer) && !document.matchesAgentSubmissionContext(old))
-        await gate.release()
-        try await eventually(model: chat) { !chat.busy }
-        #expect(chat.stage == .cancelled && chat.activeSubmissionContext == nil)
-        #expect(probe.provider?.lastInstructions == nil)
-        #expect(document.matchesAgentSubmissionContext(newer), "Retiring the stale prepare cannot clear the newer actual producer")
-        try await document.synchronizeAgentContext()
-        let payload = try JSONDecoder().decode(HostContextPayload.self, from: Data(try #require(document.engine.hostContextJson()).utf8))
-        #expect(payload.selectedLayerIDs.isEmpty && payload.selectedFeatureIDs.isEmpty && payload.selectedLabelIDs.isEmpty)
-        document.releaseAgentSubmissionContext(newer)
-    }
-
     @Test func optOutUsesActualSDKEmptySelectionWithoutChangingNativeSelectionOrProject() async throws {
         let root = try directory(); let document = MapDocument(); defer { document.close() }
         let layer = try lineFixture(document: document, root: root)
@@ -981,13 +814,13 @@ extension NativeAgentChatTests {
             FakeTurn(steps: [.text("No active selection attached to this request.")]),
         ])
         chat.includesSelection = false; chat.composer = "Inspect this map without attaching my selection"; chat.send()
-        let captured = try #require(chat.activeSubmissionContext)
-        #expect(captured.source == .noSelection && captured.selectedLayerIDs.isEmpty)
+        #expect(chat.busy && !chat.includesSelection)
         try await eventually(model: chat) { !chat.busy }
         let (store, _) = try ConversationService(rootDirectory: historyRoot).store(for: document.engine.documentId(),
             parentDocumentID: nil, currentRevision: revision, jobs: NoJobOutcomes(), packagePath: nil)
         ConversationFixtureScope.current?.track(store)
-        let event = try #require(store.recentEvents(conversationID: #require(chat.conversationID)).first {
+        let conversation = try #require(chat.conversationID)
+        let event = try #require(store.recentEvents(conversationID: conversation).first {
             $0.kind == .toolResult && $0.capabilityID == "host.selection.get"
         })
         guard case .success(_, let result, _) = try JSONDecoder().decode(Outcome.self, from: Data(#require(event.payload).json.utf8)) else {
@@ -1014,70 +847,33 @@ extension NativeAgentChatTests {
         try await eventually(model: chat) { !chat.loadingHistory }
         chat.composer = "Choose appearance"; chat.send()
         try await eventually(model: chat) { chat.question != nil }
-        let captured = try #require(chat.activeSubmissionContext), generation = chat.questionGeneration
+        let generation = chat.questionGeneration
         try await settleActivityToolbar(overlay)
-        let keep = try activityButton("Keep it", in: overlay)
-        let change = try activityButton("Change it", in: overlay)
-        #expect(keep.accessibilityRole() == .button && change.accessibilityRole() == .button)
+        let question = try #require(chat.question)
+        #expect(question.options == ["Keep it", "Change it"])
         let played = probe.provider?.model.turnsPlayed
+        // The canvas card's real option handler, bound to this window's presentation.
+        let options = AgentQuestionOptions(model: chat, question: question,
+            isPresented: { controller.composerPresentation.isPresented })
         controller.askAssistant(nil); try await settleActivityToolbar(overlay)
         let focusedComposer = try #require(composerFields(overlay).first)
         #expect(controller.window?.firstResponder === focusedComposer)
         controller.cancelOperation(nil)
-        let acknowledged = keep.accessibilityPerformPress()
-        print("507 hidden actual option acknowledgement: \(acknowledged)")
-        #expect(chat.questionGeneration == generation && chat.question != nil && chat.activeSubmissionContext == captured)
+        #expect(!controller.composerPresentation.isPresented)
+        options.choose("Keep it")
+        #expect(chat.questionGeneration == generation && chat.question != nil && chat.busy)
         #expect(probe.provider?.model.turnsPlayed == played)
+        options.choose("Not an offered option")
+        #expect(chat.question != nil)
         controller.askAssistant(nil); try await settleActivityToolbar(overlay)
-        let actual = try activityButton("Keep it", in: overlay)
-        let actualAcknowledged = actual.accessibilityPerformPress()
-        print("507 shown-in-unshown-window actual option acknowledgement: \(actualAcknowledged)")
+        options.choose("Keep it")
         try await eventually(model: chat) { !chat.busy }
-        #expect(chat.stage == .completed && chat.question == nil && chat.activeSubmissionContext == nil)
+        #expect(chat.stage == .completed && chat.question == nil)
         #expect(chat.rows.contains { $0.kind == .user && $0.text == "Keep it" })
         #expect(controller.window?.isVisible == false)
     }
 }
 
-
-@MainActor
-private final class ComposerPreparationProbe { var completed: Set<UUID> = [] }
-
-extension NativeAgentChatTests {
-    @Test(arguments: [false, true])
-    func realPreparationReturnAfterCloseOrSameUUIDReplacementCannotRetarget(closing: Bool) async throws {
-        let root = try directory(); let document = MapDocument(); defer { document.close() }
-        let layer = try lineFixture(document: document, root: root)
-        document.state.selectedLayerIDs = [layer]
-        let gate = ComposerPreparationGate(), completion = ComposerPreparationProbe()
-        let probe = GenerationProbe()
-        let chat = try await model(document: document, root: root.appendingPathComponent("history"), script: [
-            FakeTurn(steps: [.text("Old preparation must not start a replacement run")]),
-        ], probe: probe, preparationGate: gate, preparationProbe: completion)
-        #expect(document.installChatPresentationForTesting(chat))
-        chat.composer = "Inspect the original map"; chat.send(); await gate.entered()
-        let original = try #require(chat.activeSubmissionContext)
-        var newer: AgentChatSubmissionContext?
-        if closing { document.close() }
-        else {
-            let project = try document.engine.projectJson()
-            try document.engine.loadProjectJson(json: project); document.changed(); chat.refreshBinding()
-            let current = try document.captureAgentSubmissionContext(source: .noSelection)
-            #expect(current.documentID == original.documentID && current.incarnation != original.incarnation)
-            try document.bindAgentSubmissionContext(current); newer = current
-        }
-        await gate.release()
-        try await eventually { completion.completed.contains(original.requestID) }
-        #expect(probe.provider?.lastInstructions == nil && !chat.busy && chat.activeSubmissionContext == nil)
-        if let newer {
-            #expect(document.matchesAgentSubmissionContext(newer))
-            document.releaseAgentSubmissionContext(original)
-            #expect(document.matchesAgentSubmissionContext(newer))
-            try await document.synchronizeAgentContext()
-            document.releaseAgentSubmissionContext(newer)
-        }
-    }
-}
 
 extension NativeAgentChatTests {
     @Test func focusedComposerEscapeRetainsActualSDKQuestionProposalAndRunBeforeShellDismissal() async throws {
@@ -1123,7 +919,7 @@ extension NativeAgentChatTests {
         field.breakUndoCoalescing(); typing.endUndoGrouping()
         field.setSelectedRange(NSRange(location: 2, length: 4))
         let question = chat.question?.question, generation = chat.questionGeneration
-        let context = try #require(chat.activeSubmissionContext), rows = chat.rows
+        let rows = chat.rows
         let turns = probe.provider?.model.turnsPlayed, stage = chat.stage, busy = chat.busy
         let proposalID = document.proposalModel.record?.operationID
         let beforeImage = document.proposalModel.beforeImage, afterImage = document.proposalModel.afterImage
@@ -1135,7 +931,7 @@ extension NativeAgentChatTests {
         #expect(field.string == "Unsent answer" && chat.composer == "Unsent answer")
         #expect(field.selectedRange() == NSRange(location: 2, length: 4) && typing.canUndo)
         #expect(chat.question?.question == question && chat.questionGeneration == generation)
-        #expect(chat.activeSubmissionContext == context && chat.stage == stage && chat.busy == busy)
+        #expect(chat.stage == stage && chat.busy == busy)
         #expect(chat.canStop && !chat.stopping && chat.rows == rows && probe.provider?.model.turnsPlayed == turns)
         #expect(document.proposalModel.record?.operationID == proposalID && document.proposalModel.isCardVisible)
         #expect(document.proposalModel.beforeImage === beforeImage && document.proposalModel.afterImage === afterImage)
@@ -1148,13 +944,13 @@ extension NativeAgentChatTests {
         #expect(window.firstResponder === canvas)
         canvas.keyDown(with: try composerKey(53, "\u{1b}", window: window))
         #expect(controller.overlay == nil && document.proposalModel.isCardVisible)
-        #expect(chat.question?.question == question && chat.activeSubmissionContext == context && !chat.stopping)
+        #expect(chat.question?.question == question && !chat.stopping)
         controller.askAssistant(nil); try await settleActivityToolbar(overlay)
         #expect(composerFields(overlay).first === field && window.firstResponder === field)
         #expect(field.selectedRange() == NSRange(location: 2, length: 4) && field.typingUndo === typing)
         typing.undo()
         #expect(field.string.isEmpty && chat.composer.isEmpty)
-        #expect(chat.question?.question == question && chat.activeSubmissionContext == context)
+        #expect(chat.question?.question == question && chat.busy)
         #expect(document.proposalModel.record?.operationID == proposalID && document.proposalModel.hasComparison)
         #expect(try document.engine.projectJson() == project)
         #expect(!window.isVisible)

@@ -22,82 +22,31 @@ struct AgentComposerTests {
         #expect(try engine.projectJson() == before)
         #expect(engine.hostContextJson() == nil)
     }
-
-    @Test func captureIsImmutableNativeInputAndNeverPublishesByItself() throws {
-        let (engine, state, first, second, directory) = try fixture()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        state.selectedLayerIDs = [first]
-        state.selectedFeatureLayerID = first; state.selectedFeatureIDs = [0]
-        state.selectedLabel = SelectedLabel(layerID: first, featureID: 0)
-        let before = try engine.projectJson()
-        let captured = try AgentChatSubmissionContext.capture(source: .currentSelection, state: state,
-                                                              lifecycle: engine.documentLifecycleControl())
-        state.selectedLayerIDs = [second]
-        state.selectedFeatureLayerID = second; state.selectedFeatureIDs = []
-        state.selectedLabel = nil
-        #expect(captured.selectedLayerIDs == [first])
-        #expect(captured.selectedFeatureIDs == [.init(layerID: first, featureID: 0)])
-        #expect(captured.selectedLabelIDs == [.init(layerID: first, featureID: 0)])
-        #expect(captured.title.contains("First"))
-        #expect(engine.hostContextJson() == nil && engine.revision() == UInt64(state.revision))
-        #expect(try engine.projectJson() == before)
-        let excluded = try AgentChatSubmissionContext.capture(source: .noSelection, state: state,
-                                                              lifecycle: engine.documentLifecycleControl())
-        #expect(excluded.selectedLayerIDs.isEmpty && excluded.selectedFeatureIDs.isEmpty && excluded.selectedLabelIDs.isEmpty)
-        #expect(excluded.requestID != captured.requestID)
-        #expect(state.selectedLayerIDs == [second])
-        #expect(engine.hostContextJson() == nil)
-    }
-
-    @Test func proposalTargetsUseOnlyOriginalIDsAndRejectAmbiguousInput() throws {
-        let (engine, state, first, second, directory) = try fixture()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        state.selectedLayerIDs = [second]
-        state.selectedFeatureLayerID = second; state.selectedFeatureIDs = [0]
-        state.selectedLabel = SelectedLabel(layerID: second, featureID: 0)
-        let context = try AgentChatSubmissionContext.capture(source: .proposalTargets([first]), state: state,
-                                                             lifecycle: engine.documentLifecycleControl())
-        #expect(context.selectedLayerIDs == [first])
-        #expect(context.selectedFeatureIDs.isEmpty && context.selectedLabelIDs.isEmpty)
-        #expect(context.documentID == engine.documentId())
-        for targets in [[], [first, first], [""]] {
-            do {
-                _ = try AgentChatSubmissionContext.capture(source: .proposalTargets(targets), state: state,
-                                                           lifecycle: engine.documentLifecycleControl())
-                Issue.record("Ambiguous original targets must not become the current selection")
-            } catch { }
-        }
-        #expect(state.selectedLayerIDs == [second] && engine.hostContextJson() == nil)
-    }
-
-    private func fixture() throws -> (Engine, DocumentState, String, String, URL) {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let file = directory.appendingPathComponent("point.geojson")
-        try Data(#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[0,0]}}]}"#.utf8).write(to: file)
-        let engine = Engine()
-        let first = try engine.importVector(path: file.path, name: "First")
-        let second = try engine.importVector(path: file.path, name: "Second")
-        let state = DocumentState(); state.refresh(from: engine)
-        return (engine, state, first.id, second.id, directory)
-    }
 }
 
 extension AgentComposerTests {
-    @Test func sendCapturesBeforeClearAndCaptureFailureKeepsTheDraft() async throws {
+    @Test func removedChipSendsWithoutSelectionAndCannotChangeWhileBusy() async throws {
         let backend = ChatPresentationBackend(); let chat = AgentChatModel(backend: backend)
-        chat.composer = "My original draft"
-        backend.onCapture = { #expect(chat.composer == "My original draft" && !chat.busy) }
+        #expect(chat.includesSelection, "the live selection is attached by default")
+        chat.includesSelection = false
+        chat.composer = "Inspect this map"
+        backend.holdPrepare = true
         chat.submitComposer()
-        let captured = try #require(chat.activeSubmissionContext)
-        #expect(chat.composer.isEmpty && chat.busy && backend.capturedContexts == [captured])
+        #expect(chat.composer.isEmpty && chat.busy)
+        for _ in 0..<1_000 where backend.heldPrepare.isEmpty { await Task.yield() }
+        #expect(backend.preparedAttachSelection == [false])
+        chat.includesSelection = true
+        #expect(!chat.includesSelection && !chat.canChangeIncludesSelection,
+                "a running request keeps the choice it started with")
+        backend.holdPrepare = false
+        backend.heldPrepare.forEach { $0.resume() }; backend.heldPrepare = []
         for _ in 0..<1_000 where chat.busy { await Task.yield() }
-        #expect(chat.activeSubmissionContext == nil && backend.releasedContexts == [captured])
-        chat.composer = "Keep this on capture failure"
-        backend.captureError = CancellationError()
+        #expect(!chat.busy && chat.canChangeIncludesSelection)
+        chat.includesSelection = true
+        chat.composer = "Inspect the selected layer"
         chat.send()
-        #expect(chat.composer == "Keep this on capture failure" && !chat.busy)
-        #expect(backend.capturedContexts.count == 1)
+        for _ in 0..<1_000 where chat.busy { await Task.yield() }
+        #expect(backend.preparedAttachSelection == [false, true])
     }
 
     @Test func actualNativeComposerKeepsCaretTypingUndoAndDraftAcrossEscapeAndRefocus() async throws {
@@ -136,15 +85,15 @@ extension AgentComposerTests {
         manager.undo()
         #expect(field.string.isEmpty && chat.composer.isEmpty)
         #expect(try document.engine.projectJson() == project && !document.isDocumentEdited)
+        manager.groupsByEvent = true // Real key events group by event.
         field.keyDown(with: try composerKey(36, "\r", modifiers: [.shift], window: window))
-        #expect(field.string.contains("\n") && backend.capturedContexts.isEmpty)
+        #expect(field.string.contains("\n") && chat.rows.isEmpty && !chat.busy)
         field.keyDown(with: try composerKey(36, "\r", modifiers: [.command], window: window))
-        #expect(backend.capturedContexts.isEmpty && !chat.busy)
+        #expect(chat.rows.isEmpty && !chat.busy)
         // IME Return belongs to the native marked-text editor, not submission.
         field.setMarkedText("仮", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: 0, length: 0))
-        let before = backend.capturedContexts.count
         field.keyDown(with: try composerKey(36, "\r", window: window))
-        #expect(backend.capturedContexts.count == before && !chat.busy)
+        #expect(chat.rows.isEmpty && !chat.busy)
         field.unmarkText()
         #expect(!window.isVisible)
     }
@@ -159,8 +108,9 @@ extension AgentComposerTests {
         for _ in 0..<4 { overlay.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(25)) }
         let old = try #require(composerFields(overlay).first)
         let oldDelegate = try #require(old.delegate)
+        try document.engine.loadProjectJson(json: try document.engine.projectJson()); document.changed()
+        // The reload normalizes the project; the replacement's own JSON is the baseline.
         let saved = try document.engine.projectJson()
-        try document.engine.loadProjectJson(json: saved); document.changed()
         document.chatModel.composer = "Replacement draft"
         old.string = "Old retained edit"
         oldDelegate.textDidChange?(Notification(name: NSText.didChangeNotification, object: old))
@@ -207,7 +157,7 @@ extension AgentComposerTests {
         field.cancelOperation(nil)
         #expect(controller.composerPresentation.isPresented && controller.overlay == .layers)
         #expect(window.firstResponder === field && !document.chatModel.busy && !document.chatModel.stopping)
-        #expect(document.chatModel.activeSubmissionContext == nil && document.chatModel.question == nil)
+        #expect(document.chatModel.question == nil)
         #expect(document.engine.revision() == revision && !document.proposalModel.hasProposal)
         #expect(try document.engine.projectJson() == project)
         field.unmarkText()

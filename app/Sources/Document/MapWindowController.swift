@@ -161,8 +161,13 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     }
     private func clearRefusal() { transitionRefusal = nil; shell?.showRefusal(nil) }
     private func preparePanelFocusMove() {
-        inspector?.prepareFocusMove()
-        layersContext?.withoutImplicitCommit { if let window { window.makeFirstResponder(window) } }
+        // Either panel may hold the focused unaccepted field; resigning it
+        // under both guards keeps its draft pending instead of committing it.
+        guard let layersContext else { inspector?.prepareFocusMove(); return }
+        layersContext.withoutImplicitCommit {
+            inspector?.prepareFocusMove()
+            if let window { window.makeFirstResponder(window) }
+        }
     }
 
     /// Called from native resize and observed draft registration, using OUTER width.

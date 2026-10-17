@@ -50,9 +50,9 @@ protocol AgentChatBackend: AnyObject, Sendable {
     var nativePreparationInFlight: Bool { get }
     var capabilityScope: AgentCapabilityScope { get }
     func history(conversationID: UUID?) async throws -> AgentChatHistory
-    func captureSubmissionContext(source: AgentChatContextSource) throws -> AgentChatSubmissionContext
-    func releaseSubmissionContext(_ context: AgentChatSubmissionContext)
-    func prepare(conversationID: UUID?, title: String, context: AgentChatSubmissionContext) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?)
+    /// `attachSelection: false` publishes the live view and revision with no
+    /// selection for this request; the map's own selection never changes.
+    func prepare(conversationID: UUID?, title: String, attachSelection: Bool) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?)
     func proposalStaged(_ completion: AgentToolCompletion)
     func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?)
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool
@@ -81,6 +81,8 @@ final class AgentChatModel {
     private(set) var conversations: [ConversationSummary] = []
     private(set) var conversationID: UUID?
     private(set) var recoveryRuns: [RunRecord] = []
+    /// Changes with every new question, so a retained option button cannot
+    /// answer a later question that happens to have the same text.
     private(set) var questionGeneration = UUID()
     private(set) var question: PendingQuestion?
     private(set) var approval: AgentToolCompletion? {
@@ -102,14 +104,14 @@ final class AgentChatModel {
     private(set) var retainedConstraints = false
     var composer = ""
     private var attachesSelection = true
-    private var submissionContext: AgentChatSubmissionContext?
-    /// The immutable original binding, never a fresh read of native selection.
-    var activeSubmissionContext: AgentChatSubmissionContext? { submissionContext }
-    var canChangeSubmissionContext: Bool { !closed && !busy && !transitioning && !hasInFlightEffect && submissionContext == nil }
+    /// The composer's removable selection chip (#507): read once when a
+    /// request starts; it cannot change while a request is in flight.
     var includesSelection: Bool {
         get { attachesSelection }
-        set { if canChangeSubmissionContext { attachesSelection = newValue } }
+        set { if !busy && !transitioning && !hasInFlightEffect { attachesSelection = newValue } }
     }
+    var canChangeIncludesSelection: Bool { !closed && !busy && !transitioning && !hasInFlightEffect }
+    /// Return in the shared composer answers a pending question or sends.
     var canSubmitComposer: Bool {
         question != nil
             ? stage == .waitingForInput && !stopping && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -178,9 +180,9 @@ final class AgentChatModel {
               let details = approvalDetails, details.reasonCode == Self.protectedLayerReason else { return nil }
         return AgentProtectionQuestion(approvalID: id, operationID: approval.operationID, layerIDs: details.targets)
     }
-    var canSend: Bool { !closed && !busy && !loadingHistory && submissionContext == nil && !hasInFlightEffect && !backend.nativePreparationInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canSend: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var canStop: Bool { busy && !stopping }
-    var canResume: Bool { !closed && !busy && !loadingHistory && submissionContext == nil && !hasInFlightEffect && !backend.nativePreparationInFlight }
+    var canResume: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight }
     var canContinueNative: Bool { nativeInput != nil && stage == .waitingForInput && !stopping }
     var canSteer: Bool { busy && runReadyForCorrections && runner != nil && !stopping && !transitioning && !backend.nativePreparationInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -208,7 +210,7 @@ final class AgentChatModel {
         guard !busy, !hasInFlightEffect else { return }
         sessionID = UUID(); historyGeneration = UUID(); currentRunID = nil; streamingRowID = nil
         loadingHistory = false
-        retireSubmissionContext(); detachRunner(); conversationID = nil; rows = []; recoveryRuns = []
+        detachRunner(); conversationID = nil; rows = []; recoveryRuns = []
         runReadyForCorrections = false
         selectedCapabilityScopeName = nil; retainedConstraints = false
         question = nil; approval = nil; nativeInput = nil; unavailable = nil; activity = "New conversation"; stage = .idle
@@ -217,46 +219,27 @@ final class AgentChatModel {
     func send() {
         guard canSend else { return }
         let goal = composer.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Capture before clearing the shared draft or scheduling any await.
-        guard let context = captureSubmission(source: includesSelection ? .currentSelection : .noSelection) else { return }
-        composer = ""; beginAction(goal: goal, recovery: nil, context: context)
+        composer = ""; beginAction(goal: goal, recovery: nil, attachSelection: includesSelection)
     }
 
     func resume(_ run: RunRecord) {
         guard canResume, recoveryRuns.contains(where: { $0.id == run.id }) else { return }
-        guard let context = captureSubmission(source: includesSelection ? .currentSelection : .noSelection) else { return }
-        beginAction(goal: run.goal ?? "Resume interrupted run", recovery: run.id, context: context)
+        beginAction(goal: run.goal ?? "Resume interrupted run", recovery: run.id)
     }
 
-    var canReprepareProposal: Bool { !closed && !busy && !loadingHistory && submissionContext == nil && !hasInFlightEffect && !backend.nativePreparationInFlight }
+    var canReprepareProposal: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight }
     func reprepareProposal(_ context: ProposalRequestContext) {
         guard canReprepareProposal, backend.documentID == context.documentID,
               backend.incarnation?.uuidString.lowercased() == context.incarnation else { return }
         let goal = "Re-prepare this original user request using current reads and ONLY these original layer IDs: \(context.targetLayerIDs.joined(separator: ", ")). If any target is unavailable or ambiguous, ask the user. Stage a fresh unapplied proposal. Original user request: \(context.humanRequest)"
-        guard let submission = captureSubmission(source: .proposalTargets(context.targetLayerIDs)) else { return }
-        beginAction(goal: goal, recovery: nil, context: submission, proposalContext: context)
+        beginAction(goal: goal, recovery: nil, proposalContext: context)
     }
 
-    private func captureSubmission(source: AgentChatContextSource) -> AgentChatSubmissionContext? {
-        do { return try backend.captureSubmissionContext(source: source) }
-        catch { unavailable = Self.errorText(error); return nil }
-    }
-
-    private func retireSubmissionContext(matching expected: AgentChatSubmissionContext? = nil) {
-        guard let owned = submissionContext,
-              expected == nil || (owned.requestID == expected?.requestID && owned.incarnation == expected?.incarnation) else { return }
-        submissionContext = nil
-        backend.releaseSubmissionContext(owned)
-    }
-
-    private func beginAction(goal: String, recovery: UUID?, context: AgentChatSubmissionContext,
+    private func beginAction(goal: String, recovery: UUID?, attachSelection: Bool = true,
                              proposalContext: ProposalRequestContext? = nil) {
         pendingProposalRequest = proposalContext?.humanRequest ?? goal
         pendingProposalTargets = proposalContext?.targetLayerIDs
         refreshBinding()
-        guard !closed, context.documentID == boundDocumentID,
-              context.incarnation == boundIncarnation?.uuidString.lowercased() else { return }
-        submissionContext = context
         historyGeneration = UUID()
         loadingHistory = false
         currentRunID = nil; streamingRowID = nil
@@ -269,14 +252,8 @@ final class AgentChatModel {
         actionTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let (prepared, conversation, profile, history) = try await backend.prepare(conversationID: conversationID, title: goal, context: context)
-                guard session == sessionID else {
-                    prepared.stop(); backend.releaseSubmissionContext(context); return
-                }
-                guard !closed, backend.incarnation == boundIncarnation else {
-                    prepared.stop(); retireSubmissionContext(matching: context)
-                    if !closed { invalidate() }; return
-                }
+                let (prepared, conversation, profile, history) = try await backend.prepare(conversationID: conversationID, title: goal, attachSelection: attachSelection)
+                guard session == sessionID, !closed, backend.incarnation == boundIncarnation else { prepared.stop(); invalidate(); return }
                 conversationID = conversation; modelName = profile.name
                 if runner !== prepared {
                     eventsTask?.cancel(); runner = prepared
@@ -288,16 +265,12 @@ final class AgentChatModel {
                         }
                     }
                 }
-                guard !stopping else {
-                    prepared.stop(); busy = false; stopping = false; stage = .cancelled; activity = "Stopped before inference"
-                    retireSubmissionContext(matching: context); return
-                }
+                guard !stopping else { prepared.stop(); busy = false; stage = .cancelled; activity = "Stopped before inference"; return }
                 if let recovery { _ = try await prepared.resume(interruptedRunID: recovery, profile: profile, explicitlyRequested: true) }
                 else { _ = try await prepared.start(goal: goal, profile: profile, history: history) }
             } catch {
                 guard session == sessionID else { return }
                 busy = false
-                retireSubmissionContext(matching: context)
                 if stopping || error is CancellationError {
                     stopping = false; stage = .cancelled; activity = "Stopped before inference"; unavailable = nil
                     append(.init(kind: .status, text: "Stopped before inference."))
@@ -380,12 +353,9 @@ final class AgentChatModel {
             } catch {
                 guard let self, session == self.sessionID else { return }
                 if transition {
-                    self.transitioning = false
-                    let terminalObserved = self.currentRunID.map { self.endedRunIDs.contains($0) } ?? false
-                    self.busy = !terminalObserved
+                    self.transitioning = false; self.busy = false
                     self.stage = self.stopping || error is CancellationError ? .cancelled : .failed
                     self.stopping = false; self.activity = Self.stageText(self.stage)
-                    if terminalObserved && !self.hasInFlightEffect { self.retireSubmissionContext() }
                 }
                 self.unavailable = error is CancellationError ? nil : Self.errorText(error)
             }
@@ -395,7 +365,7 @@ final class AgentChatModel {
     /// Called on close/replacement, even when the replacement preserves the UUID.
     /// Stop remains core-owned; this prevents stale UI callbacks adopting a new map.
     func invalidate(closing: Bool = false) {
-        runner?.stop(); retireSubmissionContext(); detachRunner(); sessionID = UUID(); closed = closing
+        runner?.stop(); detachRunner(); sessionID = UUID(); closed = closing
         historyGeneration = UUID()
         loadingHistory = false
         busy = false; stopping = false; transitioning = false; currentRunID = nil; question = nil; approval = nil; nativeInput = nil
@@ -500,9 +470,6 @@ final class AgentChatModel {
             stage = summary.stage; activity = transitioning ? "Finishing the previous run for the revised goal" : Self.stageText(summary.stage)
             busy = transitioning; if !transitioning { stopping = false }
             hasInFlightEffect = summary.hasInFlightEffect; question = nil; approval = nil; nativeInput = nil
-            // Steer retains the exact original binding through the old ended /
-            // new preparing handoff. Issued effects retain it until settlement.
-            if !transitioning && !summary.hasInFlightEffect { retireSubmissionContext() }
             append(.init(kind: .status, text: summary.message + (summary.hasInFlightEffect ? " An issued effect is still in flight; inspect its actual result before retrying." : ""), runID: event.runID))
             refreshConversationList()
         }

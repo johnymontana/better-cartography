@@ -61,6 +61,15 @@ struct HostContextPayload: Codable, Equatable, Sendable {
         case canvasSize = "canvas_size"
     }
 
+    /// The same live facts with no attached selection: the composer's
+    /// removable chip (#507) opts a request out without touching the map's
+    /// actual selection.
+    func withoutSelection() -> HostContextPayload {
+        HostContextPayload(documentID: documentID, revision: revision, selectedLayerIDs: [],
+                           selectedFeatureIDs: [], selectedLabelIDs: [],
+                           viewExtent: viewExtent, canvasSize: canvasSize)
+    }
+
     func json() throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -87,8 +96,6 @@ final class HostContextSync {
     private var lastIncarnation: String?
     private var requestSequence: UInt64 = 0
     private var acknowledgedSequence: UInt64 = 0
-    private var acknowledgedGeneration: UInt64?
-    private var selectionBinding: AgentChatSubmissionContext? = nil
     private(set) var lastPushed: HostContextPayload?
 
     init(state: DocumentState, engine: Engine,
@@ -140,50 +147,7 @@ final class HostContextSync {
         running = false
         stopped = true
         needsTrackedPush = false
-        selectionBinding = nil
         lifetime.advance()
-    }
-
-    /// Installing native submission input neither publishes synchronously nor
-    /// holds an engine/policy permit. Preparation must await flush afterwards.
-    func bindSelection(_ context: AgentChatSubmissionContext) throws {
-        guard !stopped else { throw CancellationError() }
-        try context.validate(lifecycle: engine.documentLifecycleControl())
-        guard selectionBinding != context else { return }
-        selectionBinding = context
-        invalidateSelectionPublication()
-    }
-
-    /// Read the one actual producer binding, never an inferred UI owner.
-    func matchesSelection(_ context: AgentChatSubmissionContext) -> Bool {
-        let current = engine.documentLifecycleControl()
-        return !stopped && !current.isClosed() && current.documentId() == context.documentID
-            && current.incarnationId() == context.incarnation && selectionBinding == context
-    }
-
-    /// An old terminal callback cannot retire the context of a newer request.
-    @discardableResult
-    func releaseSelection(requestID: UUID, incarnation: String) -> Bool {
-        guard let current = selectionBinding, current.requestID == requestID,
-              current.incarnation == incarnation else { return false }
-        selectionBinding = nil
-        invalidateSelectionPublication()
-        return true
-    }
-
-    private func invalidateSelectionPublication() {
-        lifetime.advance()
-        acknowledgedGeneration = nil
-        lastPushed = nil
-        lastIncarnation = nil
-        if running { scheduleTrackedPush() }
-    }
-
-    private func effectivePayload(control: DocumentLifecycleControl) throws -> HostContextPayload {
-        let live = Self.payload(state: state, lifecycle: control)
-        guard let selectionBinding else { return live }
-        try selectionBinding.validate(lifecycle: control)
-        return selectionBinding.applyingSelection(to: live)
     }
 
     private func track() {
@@ -193,10 +157,6 @@ final class HostContextSync {
         } onChange: { [weak self] in
             Task { @MainActor in self?.track() }
         }
-        scheduleTrackedPush()
-    }
-
-    private func scheduleTrackedPush() {
         needsTrackedPush = true
         guard trackingTask == nil else { return }
         trackingTask = Task { [weak self] in
@@ -208,54 +168,49 @@ final class HostContextSync {
                 // an older observation across a later explicit flush. One task
                 // and one dirty flag coalesce UI changes while Session is busy.
                 let control = self.engine.documentLifecycleControl()
-                do {
-                    let payload = try self.effectivePayload(control: control)
-                    _ = try await self.push(payload, control: control, force: false)
-                } catch { /* A retired producer cannot acknowledge newer input. */ }
+                let payload = Self.payload(state: self.state, lifecycle: control)
+                _ = try? await self.push(payload, control: control, force: false)
             }
         }
     }
 
     /// Used before preparing an agent turn. Wait for actual publication of the
     /// latest UI selection; an edit/selection during the wait is captured again.
-    func flush() async throws {
-        let generation = lifetime.current()
+    /// `attachSelection: false` publishes the live revision/view with empty
+    /// selection arrays; the document's own selection is never changed.
+    func flush(attachSelection: Bool = true) async throws {
+        func expected(_ control: DocumentLifecycleControl) -> HostContextPayload {
+            let live = Self.payload(state: state, lifecycle: control)
+            return attachSelection ? live : live.withoutSelection()
+        }
         while true {
-            guard !stopped, lifetime.isCurrent(generation) else { throw CancellationError() }
             let control = engine.documentLifecycleControl()
-            let payload = try effectivePayload(control: control)
+            let payload = expected(control)
             _ = try await push(payload, control: control, force: true)
             // Include the actual producer task, so an earlier observation cannot
             // publish behind this completed turn-preparation boundary.
             if let trackingTask { await trackingTask.value }
             let current = engine.documentLifecycleControl()
-            guard !current.isClosed(), lifetime.isCurrent(generation) else { throw CancellationError() }
+            guard !current.isClosed() else { throw CancellationError() }
             if current.incarnationId() == control.incarnationId(),
-               payload == (try effectivePayload(control: current)),
-               lastPushed == payload, acknowledgedGeneration == generation { return }
+               payload == expected(current),
+               lastPushed == payload { return }
         }
     }
 
     @discardableResult
     func push(_ payload: HostContextPayload) async throws -> Bool {
-        let control = engine.documentLifecycleControl()
-        // Explicit callers preserve their legacy payload without a binding.
-        // A bound request always gets fresh live revision/view/canvas facts.
-        let effective: HostContextPayload
-        if selectionBinding == nil { effective = payload }
-        else { effective = try effectivePayload(control: control) }
-        return try await push(effective, control: control, force: false)
+        try await push(payload, control: engine.documentLifecycleControl(), force: false)
     }
 
     private func push(_ payload: HostContextPayload, control: DocumentLifecycleControl,
                       force: Bool) async throws -> Bool {
         guard !stopped, !control.isClosed() else { throw CancellationError() }
         let incarnation = control.incarnationId()
-        let generation = lifetime.current()
-        guard force || payload != lastPushed || incarnation != lastIncarnation
-                || acknowledgedGeneration != generation else { return false }
+        guard force || payload != lastPushed || incarnation != lastIncarnation else { return false }
         requestSequence &+= 1
         let sequence = requestSequence
+        let generation = lifetime.current()
         let lifetime = lifetime
         let engine = engine
         let publish = publish
@@ -277,7 +232,6 @@ final class HostContextSync {
             acknowledgedSequence = sequence
             lastPushed = payload
             lastIncarnation = incarnation
-            acknowledgedGeneration = generation
         }
         return true
     }

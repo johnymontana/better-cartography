@@ -45,10 +45,13 @@ struct CartoContextChip: View {
 }
 
 /// Board 01 / #507. Focus, text and actions remain owned by the calling surface.
+/// `focusRequest` asks the native editor for keyboard focus each time it changes;
+/// `isFocused` reports the editor's actual first-responder state.
 @MainActor
 struct CartoComposerField: View {
     @Binding private var text: String
-    private let focus: FocusState<Bool>.Binding
+    @Binding private var isFocused: Bool
+    private let focusRequest: UInt64
     private let context: CartoComposerContext?
     private let placeholder: String
     private let isBusy: Bool
@@ -57,18 +60,18 @@ struct CartoComposerField: View {
     private let onRemoveContext: (() -> Void)?
     private let onStop: (() -> Void)?
     private let isInputEnabled: Bool?
-    private let allowsBusySubmission: Bool
     private let isStopEnabled: Bool
 
-    init(text: Binding<String>, focus: FocusState<Bool>.Binding,
+    init(text: Binding<String>, isFocused: Binding<Bool> = .constant(false), focusRequest: UInt64 = 0,
          context: CartoComposerContext? = nil,
          placeholder: String = "Describe a change to your map…",
          isBusy: Bool = false, canSubmit: Bool = true,
          onSubmit: @escaping () -> Void, onRemoveContext: (() -> Void)? = nil,
          onStop: (() -> Void)? = nil, isInputEnabled: Bool? = nil,
-         allowsBusySubmission: Bool = false, isStopEnabled: Bool = true) {
+         isStopEnabled: Bool = true) {
         _text = text
-        self.focus = focus
+        _isFocused = isFocused
+        self.focusRequest = focusRequest
         self.context = context
         self.placeholder = placeholder
         self.isBusy = isBusy
@@ -77,7 +80,6 @@ struct CartoComposerField: View {
         self.onRemoveContext = onRemoveContext
         self.onStop = onStop
         self.isInputEnabled = isInputEnabled
-        self.allowsBusySubmission = allowsBusySubmission
         self.isStopEnabled = isStopEnabled
     }
 
@@ -92,9 +94,9 @@ struct CartoComposerField: View {
                     .frame(maxWidth: 160)
                     .layoutPriority(1)
             }
-            CartoComposerEditor(text: $text, focus: focus, placeholder: placeholder,
+            CartoComposerEditor(text: $text, isFocused: $isFocused, focusRequest: focusRequest, placeholder: placeholder,
                 isEnabled: isInputEnabled ?? !isBusy,
-                canSubmit: canSubmit && (!isBusy || allowsBusySubmission), onSubmit: onSubmit)
+                onSubmit: onSubmit)
                 .frame(minHeight: 24, idealHeight: 38, maxHeight: 70)
             if isBusy {
                 if let onStop {
@@ -135,10 +137,10 @@ struct CartoComposerField: View {
 @MainActor
 private struct CartoComposerEditor: NSViewRepresentable {
     @Binding var text: String
-    let focus: FocusState<Bool>.Binding
+    @Binding var isFocused: Bool
+    let focusRequest: UInt64
     let placeholder: String
     let isEnabled: Bool
-    let canSubmit: Bool
     let onSubmit: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -162,7 +164,9 @@ private struct CartoComposerEditor: NSViewRepresentable {
         field.setAccessibilityLabel("Ask Assistant")
         field.setAccessibilityHelp("Return sends or answers; Shift-Return inserts a line. Escape hides the composer and keeps the draft.")
         field.placeholder = placeholder
-        field.submit = { [weak coordinator = context.coordinator] in coordinator?.submit() }
+        field.submit = { [weak coordinator = context.coordinator, weak field] in
+            if let field { coordinator?.submit(field) }
+        }
         field.focusChanged = { [weak coordinator = context.coordinator] value in coordinator?.focusChanged(value) }
         let scroll = NSScrollView()
         scroll.drawsBackground = false
@@ -182,13 +186,24 @@ private struct CartoComposerEditor: NSViewRepresentable {
             field.setSelectedRange(NSRange(location: min(selection.location, (text as NSString).length), length: 0))
             field.typingUndo.removeAllActions()
         }
-        if focus.wrappedValue, field.window?.firstResponder !== field {
+        // A SwiftUI FocusState cannot reach an AppKit text view, so an explicit
+        // request counter moves first responder once per request.
+        if focusRequest != context.coordinator.handledFocusRequest {
+            context.coordinator.handledFocusRequest = focusRequest
+            // Next main-queue turn: becoming first responder reports focus back
+            // through a binding, which must not change during this update.
+            let request = focusRequest
             DispatchQueue.main.async { [weak field, weak coordinator = context.coordinator] in
-                guard let field, coordinator?.mounted == true, coordinator?.parent.focus.wrappedValue == true,
-                      !field.isHiddenOrHasHiddenAncestor else { return }
-                field.window?.makeFirstResponder(field)
+                guard let field, let coordinator else { return }
+                Self.focusField(field, coordinator: coordinator, request: request)
             }
         }
+    }
+    @discardableResult
+    private static func focusField(_ field: NSTextView, coordinator: Coordinator, request: UInt64) -> Bool {
+        guard coordinator.mounted, coordinator.parent.focusRequest == request,
+              let window = field.window, !field.isHiddenOrHasHiddenAncestor else { return false }
+        return window.firstResponder === field || window.makeFirstResponder(field)
     }
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
         coordinator.mounted = false
@@ -197,14 +212,22 @@ private struct CartoComposerEditor: NSViewRepresentable {
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         var mounted = true
         var parent: CartoComposerEditor
-        init(_ parent: CartoComposerEditor) { self.parent = parent }
+        var handledFocusRequest: UInt64
+        init(_ parent: CartoComposerEditor) { self.parent = parent; handledFocusRequest = parent.focusRequest }
         func textDidChange(_ notification: Notification) {
             guard mounted, let field = notification.object as? NSTextView else { return }
             parent.text = field.string
         }
         func undoManager(for view: NSTextView) -> UndoManager? { (view as? AgentComposerTextView)?.typingUndo }
-        func focusChanged(_ value: Bool) { if mounted { parent.focus.wrappedValue = value } }
-        func submit() { if mounted && parent.isEnabled && parent.canSubmit { parent.onSubmit() } }
+        func focusChanged(_ value: Bool) { if mounted, parent.isFocused != value { parent.isFocused = value } }
+        /// Return reads the field's current text, not the last rendered
+        /// `canSubmit`: SwiftUI may not have re-rendered since the last keystroke.
+        /// The model's own send/answer guards decide whether anything runs.
+        func submit(_ field: NSTextView) {
+            guard mounted, parent.isEnabled else { return }
+            if parent.text != field.string { parent.text = field.string }
+            parent.onSubmit()
+        }
     }
 }
 
@@ -232,7 +255,9 @@ final class AgentComposerTextView: NSTextView {
         super.keyDown(with: event)
     }
     override func cancelOperation(_ sender: Any?) {
-        if hasMarkedText() { super.cancelOperation(sender); return }
+        // Escape during IME composition belongs to the input context, which
+        // handles it before this method; never treat it as a hide request.
+        if hasMarkedText() { return }
         window?.windowController?.cancelOperation(sender)
     }
     override func draw(_ dirtyRect: NSRect) {

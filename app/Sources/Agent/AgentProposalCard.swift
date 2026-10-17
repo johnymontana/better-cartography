@@ -81,20 +81,6 @@ struct AgentProposalOverlay: View {
     }
 }
 
-final class AgentProposalHostingView: NSHostingView<AgentProposalOverlay> {
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        guard rootView.model.hasCard else { return nil }
-        let hit = super.hitTest(point)
-        // Empty overlay space always reaches the live map when no comparison
-        // image is present. Actual card controls remain interactive.
-        // `point` is in the superview's (unflipped canvas) coordinates; the
-        // card's frame is in this flipped view's own.
-        let local = convert(point, from: superview)
-        if !rootView.model.hasComparison, !rootView.model.interactionBounds.contains(local) { return nil }
-        return hit
-    }
-}
-
 private struct ProposalInteractionBounds: PreferenceKey {
     static let defaultValue = CGRect.zero
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }

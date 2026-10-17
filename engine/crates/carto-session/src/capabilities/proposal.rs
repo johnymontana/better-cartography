@@ -158,10 +158,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.apply_proposal"],
             ffi: &["Engine.apply_proposal"],
             cli: &["proposal"],
-            native: &[
-                "AgentProposalModel",
-                "MapWindowController.applyAssistantProposal",
-            ],
+            native: &["AgentProposalModel"],
         },
     },
     Capability {

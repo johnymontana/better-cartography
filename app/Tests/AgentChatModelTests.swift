@@ -20,21 +20,15 @@ final class ChatPresentationBackend: AgentChatBackend {
         if holdHistory { return try await withCheckedThrowingContinuation { heldHistory.append($0) } }
         return immediateHistory
     }
-    var capturedContexts: [AgentChatSubmissionContext] = []
-    var releasedContexts: [AgentChatSubmissionContext] = []
-    var captureError: (any Error)?
-    var onCapture: (() -> Void)?
-    func captureSubmissionContext(source: AgentChatContextSource) throws -> AgentChatSubmissionContext {
-        if let captureError { throw captureError }
-        let context = AgentChatSubmissionContext(requestID: UUID(), documentID: documentID,
-            incarnation: incarnation?.uuidString.lowercased() ?? "", source: source,
-            selectedLayerIDs: [], selectedFeatureIDs: [], selectedLabelIDs: [], title: "No selection attached")
-        capturedContexts.append(context); onCapture?(); return context
-    }
-    func releaseSubmissionContext(_ context: AgentChatSubmissionContext) { releasedContexts.append(context) }
+    var preparedAttachSelection: [Bool] = []
+    var holdPrepare = false
+    var heldPrepare: [CheckedContinuation<Void, Never>] = []
     var prepareCalls = 0
-    func prepare(conversationID: UUID?, title: String, context: AgentChatSubmissionContext) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
-        prepareCalls += 1; throw AgentRunnerError.noRun
+    func prepare(conversationID: UUID?, title: String, attachSelection: Bool) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
+        prepareCalls += 1
+        preparedAttachSelection.append(attachSelection)
+        if holdPrepare { await withCheckedContinuation { heldPrepare.append($0) } }
+        throw AgentRunnerError.noRun
     }
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool { nativePending }
     func nativeHandler(_ completion: AgentToolCompletion) throws -> (@Sendable (NativeHostContinuation) async throws -> Outcome)? { nil }

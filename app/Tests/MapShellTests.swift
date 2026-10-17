@@ -865,7 +865,7 @@ extension MapShellTests {
         chat.composer = "Inspect this raster"; chat.send()
         for _ in 0..<200 where chat.busy { try await Task.sleep(for: .milliseconds(10)) }
         #expect(!chat.busy && chat.stage == .failed && chat.unavailable != nil)
-        #expect(chat.activeSubmissionContext == nil && document.terrainEdits.hasPendingEdits)
+        #expect(document.terrainEdits.hasPendingEdits)
         #expect(document.engine.revision() == revision && field.string == "2.2")
         RasterStyleLifecycleTestHooks.afterPrepare = nil; release?.resume(); release = nil
         for _ in 0..<200 where document.terrainEdits.hasPendingEdits { try await Task.sleep(for: .milliseconds(10)) }
