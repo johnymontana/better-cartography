@@ -69,6 +69,17 @@ fn evaluate_all(
                             else { Err(failure("tool_result_mismatch", "the actual tool result did not meet the frozen comparison")) }
                         })
                 },
+                Assertion::VerifiedOutcome { operation_id, turn_index, arguments_subset, require_delivery, pointer, expect } => {
+                    tools.ok_or_else(|| failure("tool_evidence_missing", "no authenticated tool evidence was supplied"))
+                        .and_then(|tools| tools.latest_outcome_with_delivery(operation_id, arguments_subset, *turn_index, *require_delivery)
+                            .map_err(|code| failure(code, "the latest actual attempt has no consistent outcome evidence")))
+                        .and_then(|(outcome, key)| {
+                            operation_key = Some(key.to_owned());
+                            let value = serde_json::to_value(outcome).map_err(|_| failure("tool_outcome_mismatch", "the actual outcome could not be represented"))?;
+                            if expected(value.pointer(pointer), expect) { Ok(None) }
+                            else { Err(failure("tool_outcome_mismatch", "the actual typed outcome did not meet the frozen comparison")) }
+                        })
+                },
                 _ => evaluate(session, assertion, repository, output),
             };
             match answer {
@@ -149,7 +160,7 @@ fn evaluate(
     output: &Path,
 ) -> Result<Option<f64>, Failure> {
     match assertion {
-        Assertion::VerifiedTool { .. } => Err(failure(
+        Assertion::VerifiedTool { .. } | Assertion::VerifiedOutcome { .. } => Err(failure(
             "tool_evidence_missing",
             "tool assertions require authenticated execution evidence",
         )),

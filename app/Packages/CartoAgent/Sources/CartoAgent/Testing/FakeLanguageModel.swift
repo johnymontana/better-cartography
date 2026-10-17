@@ -17,6 +17,8 @@ public struct FakeTurn: Sendable {
         case text(String)
         /// A tool call; the session runs the tool and asks the model again.
         case toolCall(name: String, argumentsJSON: String)
+        /// Explicit mock-only SDK identity, never an engine operation key.
+        case toolCallWithID(name: String, argumentsJSON: String, callID: String)
         case delay(Duration)
     }
 
@@ -90,6 +92,12 @@ public struct FakeExecutor: LanguageModelExecutor {
                 try Task.checkCancellation()
                 await channel.send(.toolCalls(action: .toolCall(
                     id: "fake-call-\(index)-\(call)", name: name, action: .appendArguments(arguments, tokenCount: 1))))
+                call += 1
+            case .toolCallWithID(let name, let json, let callID):
+                let arguments = try await model.resolveToolArguments?(name, json) ?? json
+                try Task.checkCancellation()
+                await channel.send(.toolCalls(action: .toolCall(
+                    id: callID, name: name, action: .appendArguments(arguments, tokenCount: 1))))
                 call += 1
             case .delay(let duration):
                 try await Task.sleep(for: duration)

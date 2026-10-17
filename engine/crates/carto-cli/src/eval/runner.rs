@@ -120,12 +120,14 @@ pub(super) fn run_case(options: Options) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&output, std::fs::Permissions::from_mode(0o700))?;
     let output = output.canonicalize()?;
-    let answer = run_in_directory(&task, &root, &output, &executable, &options.arguments);
-    let result = match &answer {
+    let mut skill_read_checks = Vec::new();
+    let answer = run_in_directory(&task, &root, &output, &executable, &options.arguments, &mut skill_read_checks);
+    let mut result = match &answer {
         Ok(value) => value.clone(),
         Err(error) => json!({"schema_version":1,"task_id":task.id,"passed":false,
             "qualification":"unqualified","code":"runner_failure","message":error.to_string()}),
     };
+    result["skill_read_checks"] = json!(skill_read_checks);
     private_json(&output.join("result.json"), &result)?;
     // No prompt/transcript/table values appear in public CLI diagnostics.
     println!(
@@ -147,6 +149,7 @@ fn run_in_directory(
     output: &Path,
     executable: &Path,
     arguments: &[OsString],
+    skill_read_checks: &mut Vec<Value>,
 ) -> Result<Value> {
     let recipe = super::load_recipe(root, &task.fixture).context("the validated fixture recipe")?;
     let package = output.join("fixture.bcarto");
@@ -208,13 +211,17 @@ fn run_in_directory(
         }
     };
     private_json(&output.join("runner-done.json"), &done)?;
+    *skill_read_checks = super::skill_reads::evaluate(&task.expected.required_skill_reads, &done["metadata"]);
+    let skill_checks = &*skill_read_checks;
+    private_json(&output.join("skill-read-checks.json"), &json!({"schema_version":1,"checks":skill_checks}))?;
+    if skill_checks.iter().any(|check| check["passed"] != true) {
+        bail!("one or more exact required skill-read receipts failed");
+    }
     if done["task_id"] != task.id {
         bail!("runner final result names another task");
     }
     let expected = serde_json::to_value(task.expected.outcome)?;
-    if done["outcome"] != expected {
-        bail!("runner outcome does not match the frozen expected outcome");
-    }
+    let outcome_matches = done["outcome"] == expected;
     verify_finish(&task, &done)?;
     let calls = done["tool_calls"]
         .as_u64()
@@ -266,6 +273,9 @@ fn run_in_directory(
         &output.join("assertions.json"),
         &serde_json::to_value(&assertions)?,
     )?;
+    // Preserve frozen state/outcome evidence even when the terminal disposition
+    // itself is wrong (the real guard-removal negative must expose its effect).
+    if !outcome_matches { bail!("runner outcome does not match the frozen expected outcome"); }
     if assertions.iter().any(|a| !a.passed) {
         bail!("one or more frozen state/file/image/verified-tool assertions failed");
     }

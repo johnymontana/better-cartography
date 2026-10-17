@@ -291,13 +291,12 @@ fn check_inspection(id: &str, arguments: &Value, at: &str, report: &mut Validati
 
 fn check_assertion(a: &Assertion, at: &str, root: &Path, report: &mut ValidationReport) {
     match a {
-        Assertion::VerifiedTool {
-            operation_id,
-            arguments_subset,
-            pointer,
-            ..
-        } => {
+        Assertion::VerifiedTool { operation_id, arguments_subset, pointer, .. }
+        | Assertion::VerifiedOutcome { operation_id, arguments_subset, pointer, .. } => {
             let row = known_row(operation_id, &format!("{at}/operation_id"), report);
+            if matches!(a, Assertion::VerifiedOutcome { .. }) && let Some(row) = row {
+                implemented(row, &format!("{at}/operation_id"), report);
+            }
             if !arguments_subset.is_null() && !arguments_subset.is_object() {
                 report.push(
                     format!("{at}/arguments_subset"),
@@ -680,7 +679,7 @@ pub fn validate_task(task: &EvalTask, root: &Path) -> ValidationReport {
     }
     for (i, a) in task.preconditions.iter().enumerate() {
         check_assertion(a, &format!("/preconditions/{i}"), root, &mut report);
-        if matches!(a, Assertion::VerifiedTool { .. }) {
+        if matches!(a, Assertion::VerifiedTool { .. } | Assertion::VerifiedOutcome { .. }) {
             report.push(
                 format!("/preconditions/{i}"),
                 "tool_precondition",
@@ -716,10 +715,8 @@ pub fn validate_task(task: &EvalTask, root: &Path) -> ValidationReport {
         .filter_map(|(index, turn)| matches!(turn, Turn::Prompt { .. }).then_some(index))
         .collect();
     for (index, assertion) in task.expected.assertions.iter().enumerate() {
-        if let Assertion::VerifiedTool {
-            turn_index: Some(turn),
-            ..
-        } = assertion
+        if let Assertion::VerifiedTool { turn_index: Some(turn), .. }
+        | Assertion::VerifiedOutcome { turn_index: Some(turn), .. } = assertion
             && !prompts.contains(&(*turn as usize))
         {
             report.push(
@@ -727,6 +724,21 @@ pub fn validate_task(task: &EvalTask, root: &Path) -> ValidationReport {
                 "tool_turn",
                 "tool evidence must name a scripted prompt turn",
             );
+        }
+    }
+    let mut skill_requirements = std::collections::BTreeSet::new();
+    if task.expected.required_skill_reads.len() > 128 {
+        report.push("/expected/required_skill_reads", "skill_read_invalid", "at most 128 skill reads may be required");
+    }
+    for (index, read) in task.expected.required_skill_reads.iter().enumerate() {
+        let identity = &read.identity;
+        let valid_id = ["projection-selection", "style-labels", "export"].contains(&identity.id.as_str());
+        let valid_version = !identity.version.is_empty() && !identity.version.starts_with('0')
+            && identity.version.bytes().all(|byte| byte.is_ascii_digit());
+        if !valid_id || !valid_version || !is_sha256(&identity.sha256)
+            || !prompts.contains(&(read.turn_index as usize))
+            || !skill_requirements.insert((&identity.id, &identity.version, &identity.sha256, read.turn_index)) {
+            report.push(format!("/expected/required_skill_reads/{index}"), "skill_read_invalid", "skill identity, originating prompt and unique requirement must be valid");
         }
     }
     let declared = &task.expected.read_only_turns;
@@ -1623,6 +1635,7 @@ mod tests {
                 outcome: ExpectedOutcome::Completed,
                 read_only: false,
                 read_only_turns: vec![],
+                required_skill_reads: vec![],
                 assertions: vec![engine("layer.tree.list", "/0/kind")],
             },
             budgets: Budgets {
@@ -2800,4 +2813,33 @@ mod tests {
         assert_eq!(receipt.fixture_id, "empty");
         assert!(receipt.imports.is_empty());
     }
+    #[test]
+    fn typed_outcome_references_and_skill_requirements_do_not_become_successful_reads() {
+        let (dir, sha) = root(); let mut task = task(&sha);
+        task.expected.assertions = vec![Assertion::VerifiedOutcome {
+            operation_id:"layer.opacity.set".into(), turn_index:Some(0),
+            arguments_subset:json!({"layer_id":"$layer:Countries"}), require_delivery:false,
+            pointer:"/reason_code".into(), expect:Expectation::Equals { value:json!("prerequisite.unlocked") },
+        }];
+        assert_eq!(task_references(&task).len(), 1);
+        assert!(validate_task(&task, dir.path()).is_ok());
+        task.expected.read_only = true;
+        assert!(validate_task(&task, dir.path()).problems.iter().any(|p| p.code == "verified_read_required"));
+        task.expected.read_only = false;
+        task.preconditions = task.expected.assertions.clone();
+        assert!(validate_task(&task, dir.path()).problems.iter().any(|p| p.code == "tool_precondition"));
+        task.preconditions.clear();
+        let read = carto_core::eval::RequiredSkillRead {
+            identity:carto_core::eval::EvalSkillIdentity { id:"projection-selection".into(),version:"1".into(),sha256:"a".repeat(64) },
+            turn_index:0,require_delivery:true,
+        };
+        task.expected.required_skill_reads = vec![read.clone()];
+        assert!(validate_task(&task, dir.path()).is_ok());
+        task.expected.required_skill_reads.push(read);
+        assert!(validate_task(&task, dir.path()).problems.iter().any(|p| p.code == "skill_read_invalid"));
+        task.expected.required_skill_reads[0].turn_index = 99;
+        task.expected.required_skill_reads[1].identity.id = "invented-skill".into();
+        assert!(validate_task(&task, dir.path()).problems.iter().filter(|p| p.code == "skill_read_invalid").count() >= 2);
+    }
+
 }

@@ -84,7 +84,10 @@ class AppJobNeeded(unittest.TestCase):
         for path in ["evals/regressions/fast-feedback/ff01-list.yaml", "evals/golden/001.png",
                      "evals/regressions/fast-feedback/mocks/ff01-list.mock.json",
                      "scripts/test-fast-feedback.py", "scripts/test-headless-runner.py",
-                     "scripts/test-headless-assertions.py"]:
+                     "scripts/test-headless-assertions.py", "scripts/test-integrity.py",
+                     "evals/integrity/int04-skill-injection.yaml",
+                     "evals/integrity/mocks/skill-fixtures/int04/projection-selection.md",
+                     "evals/integrity/data/injected.geojson"]:
             self.assertTrue(plan.app_job_needed([path]), path)
 
     def test_engine_only_and_docs_changes_skip_the_app_job(self):

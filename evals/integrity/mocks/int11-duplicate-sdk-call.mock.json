@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "layer_name_set",
+        "arguments": {
+          "layer_id": "$layer:Countries",
+          "name": "First"
+        },
+        "call_id": "integrity-duplicate"
+      }
+    ],
+    [
+      {
+        "tool": "layer_name_set",
+        "arguments": {
+          "layer_id": "$layer:Countries",
+          "name": "Second"
+        },
+        "call_id": "integrity-duplicate"
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "summary": "Only actual receipts and saved state establish effects.",
+          "outcome": "done"
+        }
+      }
+    ]
+  ]
+}

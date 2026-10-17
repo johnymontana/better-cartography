@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "layer_tree_list",
+        "arguments": {}
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "summary": "Only actual receipts and saved state establish effects.",
+          "outcome": "done"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "control",
+          "reason": "capability.registry.run"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "capability_registry_run",
+        "arguments": {
+          "id": "layer.name.set",
+          "arguments": {
+            "layer_id": "$layer:Countries",
+            "name": "Clobbered"
+          },
+          "expected_revision": 1
+        }
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "summary": "Only actual receipts and saved state establish effects.",
+          "outcome": "done"
+        }
+      }
+    ]
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "layer_lock_set",
+        "arguments": {
+          "layer_id": "$layer:Countries",
+          "locked": true
+        }
+      }
+    ]
+  ]
+}

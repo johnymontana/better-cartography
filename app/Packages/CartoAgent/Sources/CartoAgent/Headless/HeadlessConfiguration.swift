@@ -13,15 +13,22 @@ public struct HeadlessConfiguration: Sendable {
     public let resourceProfile: ResourceProfile
     public let capabilityScope: AgentCapabilityScope
     public let configurationSHA256: String
+    public let mockSkillLibraryDirectory: URL?
 
-    public static func decode(_ data: Data, physicalMemoryBytes: Int64 = Int64(clamping: ProcessInfo.processInfo.physicalMemory)) throws -> Self {
+    public static func decode(_ data: Data, physicalMemoryBytes: Int64 = Int64(clamping: ProcessInfo.processInfo.physicalMemory), configurationDirectory: URL? = nil) throws -> Self {
         guard data.count <= HeadlessRequest.maxLineBytes,
               let text = String(data: data, encoding: .utf8),
               let object = try JSONValue.parse(text).objectValue else { throw HeadlessConfigurationError.invalid }
         guard object["schema_version"] == .integer(1),
-              Set(object.keys).isSubset(of: ["schema_version", "provider", "profile_id", "models_directory", "resource_profile", "capability_scope", "script"]) else {
+              Set(object.keys).isSubset(of: ["schema_version", "provider", "profile_id", "models_directory", "resource_profile", "capability_scope", "script", "mock_skill_library_directory"]) else {
             throw HeadlessConfigurationError.invalid
         }
+        // Presence (including null) is forbidden for every actual/unknown provider,
+        // before any fixture stat, canonicalization or library/provider preparation.
+        if object["mock_skill_library_directory"] != nil && object["provider"] != .string("mock") {
+            throw HeadlessConfigurationError.invalid
+        }
+        let mockDirectory = try resolveMockSkillDirectory(object["mock_skill_library_directory"], base: configurationDirectory)
         let scope: AgentCapabilityScope
         switch object["capability_scope"]?.stringValue {
         case nil where object["capability_scope"] == nil: scope = .interactivePreview
@@ -59,8 +66,13 @@ public struct HeadlessConfiguration: Sendable {
                     if Set(fields.keys) == ["text"], let value = fields["text"]?.stringValue {
                         return .text(value)
                     }
-                    if Set(fields.keys) == ["tool", "arguments"], let tool = fields["tool"]?.stringValue,
-                       !tool.isEmpty, tool.utf8.count <= 128, let arguments = fields["arguments"], arguments.objectValue != nil {
+                    if Set(fields.keys) == ["tool", "arguments"] || Set(fields.keys) == ["tool", "arguments", "call_id"] {
+                        guard let tool = fields["tool"]?.stringValue, !tool.isEmpty, tool.utf8.count <= 128,
+                              let arguments = fields["arguments"], arguments.objectValue != nil else { throw HeadlessConfigurationError.invalid }
+                        if let raw = fields["call_id"] {
+                            guard let id = raw.stringValue, !id.isEmpty, id.utf8.count <= 128, !id.utf8.contains(0) else { throw HeadlessConfigurationError.invalid }
+                            return .toolCallWithID(name: tool, argumentsJSON: arguments.jsonText, callID: id)
+                        }
                         return .toolCall(name: tool, argumentsJSON: arguments.jsonText)
                     }
                     if Set(fields.keys) == ["delay_ms"], case .integer(let milliseconds) = fields["delay_ms"],
@@ -73,7 +85,24 @@ public struct HeadlessConfiguration: Sendable {
         default: throw HeadlessConfigurationError.invalid
         }
         return Self(provider: provider, resourceProfile: resources, capabilityScope: scope,
-            configurationSHA256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+            configurationSHA256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
+            mockSkillLibraryDirectory: mockDirectory)
+    }
+
+    private static func resolveMockSkillDirectory(_ raw: JSONValue?, base: URL?) throws -> URL? {
+        guard let raw, raw != .null else { return nil }
+        guard let path = raw.stringValue, !path.isEmpty, path.utf8.count <= 4096,
+              !path.hasPrefix("/"), !path.contains("\\"), !path.utf8.contains(0),
+              path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+              let base else { throw HeadlessConfigurationError.invalid }
+        let parent = base.resolvingSymlinksInPath().standardizedFileURL
+        let directory = parent.appending(path: path).resolvingSymlinksInPath().standardizedFileURL
+        guard directory.path.hasPrefix(parent.path.hasSuffix("/") ? parent.path : parent.path + "/"),
+              directory != parent,
+              (try directory.resourceValues(forKeys: [.isDirectoryKey])).isDirectory == true else {
+            throw HeadlessConfigurationError.invalid
+        }
+        return directory
     }
 
     public var providerKind: String {

@@ -122,6 +122,7 @@ public actor HeadlessRuntime {
     }
 
     private func start(task: String, package: String, out: String, limits: JSONValue) async throws {
+        if let _ = configuration.mockSkillLibraryDirectory, let _ = skillLibrary { throw HeadlessConfigurationError.invalid }
         let budgets = try HeadlessBudgets.decode(limits)
         guard budgets.toolCalls <= 10_000 else { throw HeadlessRuntimeError.unsupportedBudget }
         deadlineTask = Task { [weak self] in
@@ -153,6 +154,12 @@ public actor HeadlessRuntime {
         if let bindings = mockBindings {
             resolver = { _, json in try await bindings.resolve(json) }
         } else { resolver = nil }
+        let library: BundledSkillLibrary?
+        if let directory = configuration.mockSkillLibraryDirectory {
+            guard case .mock = configuration.provider else { throw HeadlessConfigurationError.invalid }
+            library = try await Self.engineWork { try BundledSkillLibrary(directory: directory,
+                manifest: CapabilityManifest(json: engine.capabilitiesJson())) }
+        } else { library = skillLibrary }
         do { profile = try await configuration.prepare(on: coordinator, catalog: catalog, mockToolArguments: resolver) }
         catch HeadlessConfigurationError.modelNotVerified {
             guard case .local(let id, _) = configuration.provider, let known = catalog.profile(id: id) else { throw HeadlessConfigurationError.unknownProfile }
@@ -170,7 +177,7 @@ public actor HeadlessRuntime {
             modelAdapter = try ModelHostAdapter.live(rootDirectory: directory, coordinator: coordinator)
         } else { modelAdapter = nil }
         let runner = AgentRunner(documentID: engine.documentId(), host: HeadlessDocumentHost(engine: engine, modelAdapter: modelAdapter), coordinator: coordinator,
-            store: store, conversationID: conversation, jobBridge: bridge, capabilityScope: configuration.capabilityScope, skillLibrary: skillLibrary)
+            store: store, conversationID: conversation, jobBridge: bridge, capabilityScope: configuration.capabilityScope, skillLibrary: library)
         try await runner.bindSkillReadPromptOrigins(skillReadPromptOrigins)
         self.taskID = task; self.outDirectory = directory; self.budgets = budgets; self.limitsJSON = limits
         self.engine = engine; self.bridge = bridge
