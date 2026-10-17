@@ -6,6 +6,7 @@ import SwiftUI
 struct AgentChatPanel: View {
     @Bindable var model: AgentChatModel
     let document: MapDocument
+    @Environment(\.inspectorPresentationContext) private var presentation
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -120,7 +121,7 @@ struct AgentChatPanel: View {
                 Text("Local only").font(.caption).foregroundStyle(.secondary)
             }
         }.padding(12).frame(minWidth: 300, idealWidth: 360)
-            .task { model.reload() }
+            .task { if presentation?.claimInitialLoad() != false { model.reload() } }
             .onChange(of: document.state.refreshGeneration) { _, _ in model.refreshBinding() }
     }
 }

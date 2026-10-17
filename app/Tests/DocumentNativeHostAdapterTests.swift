@@ -133,10 +133,16 @@ struct DocumentNativeHostAdapterTests {
     /// Inspect the actual controller hierarchy independently of receipt encoding.
     private func views(_ document: MapDocument) throws -> (NSSplitViewItem, NSSplitViewItem, MapCanvasViewController) {
         let window = try #require(document.windowControllers.first?.window)
-        let shell = try #require(window.contentViewController as? NSSplitViewController)
+        let container = try #require(window.contentViewController as? MapShellContainer)
+        let shell = container.split
         let content = try #require(shell.splitViewItems[1].viewController as? NSSplitViewController)
         let canvas = try #require(content.splitViewItems[0].viewController as? MapCanvasViewController)
         return (shell.splitViewItems[0], content.splitViewItems[1], canvas)
+    }
+
+    private func shellPresentation(_ controller: MapWindowController) -> (Bool, Bool, MapShellOverlay?, MapInspectorTab?) {
+        (controller.shellPreferences.sidebarRequested, controller.shellPreferences.inspectorRequested,
+         controller.overlay, controller.inspector?.selectedTab)
     }
 
     @Test func actualViewReceiptsFollowTargetStateAndReplayDoesNotToggleAgain() async throws {
@@ -145,34 +151,45 @@ struct DocumentNativeHostAdapterTests {
         try first.engine.newProject(name: "Same map")
         try second.engine.newProject(name: "Same map")
         first.makeWindowControllers(); second.makeWindowControllers()
-        let (sidebar, table, canvas) = try views(first)
+        let (_, table, canvas) = try views(first)
         let (otherSidebar, otherTable, otherCanvas) = try views(second)
+        let controller = try #require(first.windowControllers.first as? MapWindowController)
+        let otherController = try #require(second.windowControllers.first as? MapWindowController)
+        let otherPresentation = shellPresentation(otherController)
+        let otherInitial = (otherCanvas.labelsMode, otherSidebar.isCollapsed, otherTable.isCollapsed)
         let project = try first.engine.projectJson(), otherProject = try second.engine.projectJson()
         let revision = first.engine.revision(), undo = first.engine.canUndo()
         let adapter = try first.nativeAgentHost(), wrongAdapter = try second.nativeAgentHost()
         let cases: [(String, String, String, () -> Bool)] = [
             ("host.view.toggle_labels_tool", "labels_tool", "active", { canvas.labelsMode }),
-            ("host.view.toggle_layers_sidebar", "layers_sidebar", "visible", { !sidebar.isCollapsed }),
+            ("host.view.toggle_layers_sidebar", "layers_sidebar", "visible", { controller.isLayersVisible }),
             ("host.view.toggle_attribute_table", "attribute_table", "visible", { !table.isCollapsed }),
         ]
         for (operation, view, field, observed) in cases {
             let initial = observed()
             for attempt in 0..<2 {
                 let before = observed()
+                let beforePresentation = shellPresentation(controller)
                 let request = try staged(adapter, operation: operation, key: "view-\(view)-\(attempt)")
                 let permission = try #require(adapter.router.authorize(requestID: request.id, decision: .perform))
                 #expect(Outcome.decode(await wrongAdapter.complete(permission: permission)).tag == "denied")
                 #expect(observed() == before, "A foreign router cannot consume or act on this permission")
+                #expect(shellPresentation(controller) == beforePresentation)
+                #expect(shellPresentation(otherController) == otherPresentation)
                 let actual = await adapter.complete(permission: permission)
                 let receipt = try JSONValue.parse(actual)
                 #expect(receipt["outcome"] == .string("success"))
                 #expect(observed() != before)
                 #expect(receipt["result"] == .object(["view": .string(view), field: .bool(observed())]))
+                let settledPresentation = shellPresentation(controller)
                 let replay = try adapter.router.invoke(operationID: operation, argumentsJSON: "{}",
                     expectedRevision: request.revision, idempotencyKey: request.operationKey)
                 #expect(replay == actual)
+                #expect(shellPresentation(controller) == settledPresentation)
+                #expect(shellPresentation(otherController) == otherPresentation)
                 #expect(observed() != before, "The duplicate key returns the receipt without a second toggle")
-                #expect(!otherCanvas.labelsMode && !otherSidebar.isCollapsed && otherTable.isCollapsed)
+                #expect(otherCanvas.labelsMode == otherInitial.0 && otherSidebar.isCollapsed == otherInitial.1
+                        && otherTable.isCollapsed == otherInitial.2)
             }
             #expect(observed() == initial)
         }
@@ -188,6 +205,9 @@ struct DocumentNativeHostAdapterTests {
             defer { document.close() }
             document.makeWindowControllers()
             let (sidebar, table, canvas) = try views(document)
+            let initial = (canvas.labelsMode, sidebar.isCollapsed, table.isCollapsed)
+            let controller = try #require(document.windowControllers.first as? MapWindowController)
+            let initialPresentation = shellPresentation(controller)
             let adapter = try document.nativeAgentHost()
             let request = try staged(adapter, operation: operation, key: "view-\(invalidation)")
             let permission = try #require(adapter.router.authorize(requestID: request.id, decision: .perform))
@@ -200,7 +220,8 @@ struct DocumentNativeHostAdapterTests {
             }
             let result = Outcome.decode(await adapter.complete(permission: permission))
             #expect(result.tag == "denied" || result.tag == "stale_revision")
-            #expect(!canvas.labelsMode && !sidebar.isCollapsed && table.isCollapsed)
+            #expect(canvas.labelsMode == initial.0 && sidebar.isCollapsed == initial.1 && table.isCollapsed == initial.2)
+            #expect(shellPresentation(controller) == initialPresentation)
         }
     }
 

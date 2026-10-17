@@ -92,26 +92,13 @@ private struct RuleRow: View {
     /// The edited name, or `nil` when the rename was cancelled.
     let commitRename: (String?) -> Void
 
-    @State private var draft = ""
-    @FocusState private var nameFocused: Bool
-
     var body: some View {
         HStack(spacing: 6) {
             SymbolPreview(layers: rule.layers)
             if isRenaming {
-                TextField("Name", text: $draft)
-                    .focused($nameFocused)
-                    .onSubmit { commitRename(draft) }
-                    .onExitCommand { commitRename(nil) }
-                    .onAppear {
-                        draft = rule.name
-                        // A turn later, once the row has settled, or the
-                        // focus does not stick.
-                        Task { nameFocused = true }
-                    }
-                    .onChange(of: nameFocused) { _, focused in
-                        if !focused { commitRename(draft) }
-                    }
+                CommitTextField(title: "Rule name", text: rule.name) { name in
+                    commitRename(name); return true
+                }
             } else {
                 Text(rule.name.isEmpty ? "Untitled" : rule.name)
                     .lineLimit(1)
@@ -166,7 +153,7 @@ struct RuleDetail: View {
     private func scaleField(_ title: String, value: Binding<Double?>) -> some View {
         HStack(spacing: 2) {
             Text("1 :").foregroundStyle(.secondary)
-            TextField(title, value: value, format: .number.grouping(.never), prompt: Text("any"))
+            InspectorOptionalNumberField(title: title, value: value)
                 .labelsHidden()
                 .multilineTextAlignment(.trailing)
                 .frame(minWidth: 44, maxWidth: 84)

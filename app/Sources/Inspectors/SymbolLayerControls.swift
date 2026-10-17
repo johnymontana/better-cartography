@@ -30,7 +30,7 @@ struct SymbolLayerControls: View {
                 }
             case let .pattern(asset, _, _):
                 LabeledContent("Asset") {
-                    CommitTextField(title: "Asset", text: asset, prompt: "pattern.png") { name in
+                    CommitTextField(title: "Asset", text: asset, prompt: "pattern.png", validate: { !$0.isEmpty }) { name in
                         guard !name.isEmpty else { return false }
                         patternAsset.wrappedValue = name
                         return true
@@ -361,6 +361,7 @@ private struct StrokeControls: View {
             LabeledContent("Dash") {
                 CommitTextField(
                     title: "Dash", text: Self.dashText(stroke.dash), prompt: "Solid",
+                    validate: { Self.dash(from: $0) != nil },
                     commit: { text in
                         guard let dash = Self.dash(from: text) else { return false }
                         stroke.dash = dash
@@ -527,7 +528,7 @@ struct NumberProperty: View {
                 Spacer(minLength: 4)
                 if case let .constant(number) = value {
                     let binding = constant(number)
-                    TextField(title, value: binding, format: .number.precision(.fractionLength(0...2)))
+                    InspectorNumberField(title: title, value: binding)
                         .labelsHidden()
                         .multilineTextAlignment(.trailing)
                         .frame(width: 52)
@@ -643,101 +644,116 @@ private struct SwatchStrip: View {
 /// on on Return or focus loss. SQL DuckDB rejects is still committed (the
 /// field says why) and shows as a render warning.
 struct StyleSQLField: View {
-    /// The property, e.g. "Color", for VoiceOver.
     let title: String
     let kind: StyleSqlKind
     let sql: String
     let prompt: String
     let commit: (String) -> Void
-
     @Environment(\.styleSQLContext) private var context
     @Environment(\.pendingDocumentEdits) private var pendingEdits
+    @Environment(\.inspectorPresentationContext) private var presentation
     @State private var draft: String
     @State private var pendingSave = PendingDocumentEdit()
+    @State private var rawDraft = PendingTerrainEdit()
+    @State private var fieldID = UUID()
 
     init(title: String, kind: StyleSqlKind, sql: String, prompt: String, commit: @escaping (String) -> Void) {
-        self.title = title
-        self.kind = kind
-        self.sql = sql
-        self.prompt = prompt
-        self.commit = commit
+        self.title = title; self.kind = kind; self.sql = sql; self.prompt = prompt; self.commit = commit
         _draft = State(initialValue: sql)
     }
-
     var body: some View {
-        ExpressionField(
-            layerID: context?.layerID ?? "", kind: kind, text: editedDraft, prompt: prompt,
-            accessibilityName: kind == .filter ? title : "\(title) SQL",
-            onCommit: send, onCancel: { pendingSave.cancel(); draft = sql })
-            // An outside change (undo) shows; so does the committed text.
-            .onChange(of: sql) { _, new in pendingSave.cancel(); draft = new }
-            .onDisappear { pendingSave.cancel() }
+        ExpressionField(layerID: context?.layerID ?? "", kind: kind, text: editedDraft, prompt: prompt,
+                        accessibilityName: kind == .filter ? title : "\(title) SQL", onCommit: send, onCancel: cancel)
+            .onChange(of: sql) { _, new in pendingSave.cancel(); rawDraft.clear(); presentation?.setPending(fieldID, false); draft = new }
+            .onDisappear { if presentation?.suppressesImplicitCommit != true { pendingSave.cancel(); rawDraft.clear(); presentation?.setPending(fieldID, false) } }
     }
-
     private var editedDraft: Binding<String> {
         Binding(get: { draft }, set: { value in
-            draft = value
-            pendingSave.cancel()
-            if value != sql { pendingSave.set(in: pendingEdits, phase: .text, action: send) }
+            draft = value; pendingSave.cancel(); rawDraft.clear()
+            presentation?.setPending(fieldID, value != sql)
+            guard value != sql else { return }
+            if let document = presentation?.document {
+                rawDraft.set(in: document.inspectorEdits, validate: {
+                    guard kind == .filter || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        throw InspectorDraftError(title: title)
+                    }
+                }, commit: { commit(draft); presentation?.setPending(fieldID, false) },
+                discard: { presentation?.setPending(fieldID, false) })
+            } else { pendingSave.set(in: pendingEdits, phase: .text, action: send) }
         })
     }
-
     private func send() {
-        pendingSave.cancel()
-        guard draft != sql else { return }
-        // Only a filter may be empty (every feature); an empty expression is
-        // refused by the engine, so the field reverts.
-        if kind != .filter && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            draft = sql
-            return
+        guard presentation?.suppressesImplicitCommit != true else { return }
+        if let presentation {
+            do { try rawDraft.flush() } catch { presentation.document?.presentError(error) }
+        } else {
+            pendingSave.cancel()
+            guard draft != sql else { return }
+            if kind != .filter && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft = sql; return }
+            commit(draft)
         }
-        commit(draft)
+    }
+    private func cancel() {
+        if let presentation { presentation.withoutImplicitCommit { presentation.dismissFocus?() } }
+        else { pendingSave.cancel(); draft = sql }
     }
 }
 
-/// A text field that edits a draft and hands it on only on Return or when it
-/// loses focus, so typing does not commit (and record an undo step) per
-/// keystroke. Escape reverts; `commit` returning `false` (text it cannot
-/// use) reverts too.
+/// Existing field/value owners retain text and typing Undo while the shell changes tabs.
 struct CommitTextField: View {
     let title: String
     let text: String
     var prompt: String?
+    var validate: (String) -> Bool = { _ in true }
     let commit: (String) -> Bool
 
     @State private var draft = ""
+    @State private var appeared = false
+    @State private var error: String?
     @Environment(\.pendingDocumentEdits) private var pendingEdits
+    @Environment(\.inspectorPresentationContext) private var presentation
     @State private var pendingSave = PendingDocumentEdit()
-    @FocusState private var focused: Bool
+    @State private var rawDraft = PendingTerrainEdit()
+    @State private var fieldID = UUID()
 
     var body: some View {
-        TextField(title, text: editedDraft, prompt: prompt.map { Text($0) })
-            .labelsHidden()
-            .font(.body)
-            .lineLimit(1)
-            .focused($focused)
-            .onSubmit(send)
-            .onExitCommand { pendingSave.cancel(); draft = text }
-            .onAppear { draft = text }
-            // An outside change (undo) shows; so does the committed text.
-            .onChange(of: text) { _, new in pendingSave.cancel(); draft = new }
-            .onDisappear { pendingSave.cancel() }
-            .onChange(of: focused) { _, isFocused in
-                if !isFocused { send() }
-            }
+        VStack(alignment: .leading, spacing: 2) {
+            SQLTextView(text: editedDraft, prompt: prompt ?? "", accessibilityName: title,
+                        columns: [], helpers: [], onCommit: send, onCancel: cancel,
+                        singleLine: true)
+            if let error { Text(error).font(.caption).foregroundStyle(.red).accessibilityLabel(error) }
+        }
+        .onAppear { if !appeared { appeared = true; draft = text } }
+        .onChange(of: text) { _, new in pendingSave.cancel(); rawDraft.clear(); presentation?.setPending(fieldID, false); draft = new; error = nil }
+        .onDisappear { if presentation?.suppressesImplicitCommit != true { pendingSave.cancel(); rawDraft.clear(); presentation?.setPending(fieldID, false) } }
     }
-
     private var editedDraft: Binding<String> {
         Binding(get: { draft }, set: { value in
-            draft = value
-            pendingSave.cancel()
-            if value != text { pendingSave.set(in: pendingEdits, phase: .text, action: send) }
+            draft = value; error = nil; pendingSave.cancel(); rawDraft.clear()
+            presentation?.setPending(fieldID, value != text)
+            guard value != text else { return }
+            if let document = presentation?.document {
+                rawDraft.set(in: document.inspectorEdits, validate: {
+                    guard validate(draft) else { throw InspectorDraftError(title: title) }
+                }, commit: {
+                    guard commit(draft) else { throw InspectorDraftError(title: title) }
+                    presentation?.setPending(fieldID, false)
+                }, discard: { presentation?.setPending(fieldID, false) })
+            } else { pendingSave.set(in: pendingEdits, phase: .text, action: send) }
         })
     }
-
     private func send() {
-        pendingSave.cancel()
-        guard draft != text else { return }
-        if !commit(draft) { draft = text }
+        guard presentation?.suppressesImplicitCommit != true else { return }
+        if presentation != nil {
+            do { try rawDraft.flush(); error = nil }
+            catch { self.error = error.localizedDescription }
+        } else {
+            pendingSave.cancel()
+            if draft != text, !commit(draft) { draft = text }
+        }
+    }
+    private func cancel() {
+        if let presentation { presentation.withoutImplicitCommit { presentation.dismissFocus?() } }
+        else { pendingSave.cancel(); draft = text }
     }
 }

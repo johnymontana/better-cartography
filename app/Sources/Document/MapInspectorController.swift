@@ -1,0 +1,193 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoEngine
+import Observation
+import SwiftUI
+
+struct MapHistoryEntry: Identifiable {
+    let id: String
+    let label: String
+    let actor: String
+    let revision: UInt64
+}
+
+/// Presentation of already reconciled receipts; never an Undo authority or disk log.
+@MainActor @Observable
+final class MapHistoryPresentation {
+    private(set) var rows: [MapHistoryEntry] = []
+    func append(_ receipt: NativeHistoryReceipt) {
+        let key = "\(receipt.incarnationId):\(receipt.sequence)"
+        guard !rows.contains(where: { $0.id == key }) else { return }
+        let actor = switch receipt.origin { case .manual: "You"; case .agent: "Assistant"; case .cli: "CLI" }
+        rows.append(.init(id: key, label: receipt.label, actor: actor, revision: receipt.revision))
+        if rows.count > 200 { rows.removeFirst(rows.count - 200) }
+    }
+    func reset() { rows.removeAll() }
+}
+
+/// All four hosting controllers remain alive and attached. A tab changes only
+/// visibility, never the graph that owns a draft, a conversation or typing Undo.
+@MainActor
+final class MapInspectorController: NSViewController {
+    let document: MapDocument
+    private(set) var selectedTab: MapInspectorTab
+    private(set) var hosts: [MapInspectorTab: NSViewController] = [:]
+    private var contexts: [MapInspectorTab: InspectorPresentationContext] = [:]
+    private var priorFocus: [MapInspectorTab: WeakShellResponder] = [:]
+    private var tabs: InspectorTabControl?
+    private var content: NSView?
+    var onSelect: ((MapInspectorTab) -> Void)?
+    var onShowAttributes: (() -> Void)?
+
+    init(document: MapDocument, tab: MapInspectorTab) {
+        self.document = document; selectedTab = tab
+        super.init(nibName: nil, bundle: nil)
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func loadView() {
+        let root = NSVisualEffectView()
+        root.material = .sidebar; root.blendingMode = .withinWindow
+        let tabs = InspectorTabControl(labels: MapInspectorTab.allCases.map(\.title), trackingMode: .selectOne,
+                                       target: self, action: #selector(chooseTab(_:)))
+        tabs.setAccessibilityLabel("Inspector tabs")
+        tabs.beforeChange = { [weak self] in self?.prepareFocusMove() }
+        tabs.translatesAutoresizingMaskIntoConstraints = false
+        let content = NSView(); content.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(tabs); root.addSubview(content)
+        NSLayoutConstraint.activate([
+            tabs.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
+            tabs.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
+            tabs.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            content.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 10),
+            content.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            content.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+        ])
+        self.tabs = tabs; self.content = content; view = root
+        install(.style, root: InspectorStyleContent(document: document))
+        install(.data, root: InspectorDataView(document: document, showAttributes: { [weak self] in self?.onShowAttributes?() }))
+        install(.history, root: InspectorHistoryView(model: document.inspectorHistory, document: document))
+        install(.assistant, root: AgentChatPanel(model: document.chatModel, document: document))
+        select(selectedTab, restoringFocus: false)
+    }
+    private func install<V: View>(_ tab: MapInspectorTab, root: V) {
+        guard let content else { return }
+        let context = InspectorPresentationContext(document: document)
+        context.isPresented = tab == selectedTab
+        context.dismissFocus = { [weak self] in
+            guard let window = self?.view.window else { return }; window.makeFirstResponder(window)
+        }
+        contexts[tab] = context
+        let host = NSHostingController(rootView: root.environment(\.inspectorPresentationContext, context))
+        addChild(host); host.view.frame = content.bounds; host.view.autoresizingMask = [.width, .height]
+        content.addSubview(host.view)
+        hosts[tab] = host
+    }
+    var hasPendingEdits: Bool { contexts.values.contains { $0.hasPendingFields } || document.pendingEdits.hasPendingEdits }
+
+    func refreshDocumentBinding() { contexts.values.forEach { $0.refreshBinding() } }
+    func setPresented(_ visible: Bool) {
+        for (tab, context) in contexts { context.isPresented = visible && tab == selectedTab }
+    }
+    func prepareFocusMove() {
+        guard let context = contexts[selectedTab] else { return }
+        if let responder = view.window?.firstResponder as? NSView,
+           let host = hosts[selectedTab], responder.isDescendant(of: host.view) {
+            priorFocus[selectedTab] = WeakShellResponder(responder)
+        }
+        context.withoutImplicitCommit {
+            guard let window = view.window else { return }; window.makeFirstResponder(window)
+        }
+    }
+    func select(_ tab: MapInspectorTab, restoringFocus: Bool = true) {
+        loadViewIfNeeded()
+        contexts[selectedTab]?.isPresented = false
+        prepareFocusMove()
+        selectedTab = tab
+        for (key, host) in hosts {
+            contexts[key]?.isPresented = key == tab
+            host.view.isHidden = key != tab
+            host.view.setAccessibilityHidden(key != tab)
+        }
+        tabs?.selectedSegment = MapInspectorTab.allCases.firstIndex(of: tab) ?? 0
+        if restoringFocus, let responder = priorFocus[tab]?.value as? NSView,
+           responder.window === view.window, !responder.isHiddenOrHasHiddenAncestor {
+            view.window?.makeFirstResponder(responder)
+        }
+    }
+    @objc private func chooseTab(_ control: NSSegmentedControl) {
+        guard MapInspectorTab.allCases.indices.contains(control.selectedSegment) else { return }
+        let tab = MapInspectorTab.allCases[control.selectedSegment]
+        select(tab); onSelect?(tab)
+    }
+}
+
+@MainActor private final class WeakShellResponder {
+    weak var value: NSResponder?
+    init(_ value: NSResponder) { self.value = value }
+}
+@MainActor private final class InspectorTabControl: NSSegmentedControl {
+    var beforeChange: (() -> Void)?
+    override func mouseDown(with event: NSEvent) { beforeChange?(); super.mouseDown(with: event) }
+    override func keyDown(with event: NSEvent) { beforeChange?(); super.keyDown(with: event) }
+}
+
+/// Retain the edited layer identity while a raw field is unfinished. Selection
+/// elsewhere may change, but it cannot destroy the editor that owns that draft.
+private struct InspectorStyleContent: View {
+    let document: MapDocument
+    @Environment(\.inspectorPresentationContext) private var presentation
+    var body: some View {
+        let selected = presentation?.pendingLayerID ?? document.state.selectedLayerID
+        ScrollView {
+            VStack(spacing: 0) {
+                LayerInspectorView(state: document.state, document: document, selectedLayerID: selected)
+                StyleInspectorView(state: document.state, document: document, selectedLayerID: selected)
+                RasterInspectorView(state: document.state, document: document, selectedLayerID: selected)
+            }
+        }.id(presentation?.incarnation)
+    }
+}
+
+private struct InspectorDataView: View {
+    let document: MapDocument
+    let showAttributes: () -> Void
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if let layer = document.state.layers.first(where: { $0.id == document.state.selectedLayerID }) {
+                    Text(layer.name).font(.headline)
+                    LabeledContent("Kind", value: layer.kind.capitalized)
+                    if layer.kind == "vector" {
+                        Button("Show Attribute Table", action: showAttributes)
+                        ForEach(document.state.schemas.columns[layer.id] ?? [], id: \.name) { column in
+                            LabeledContent(column.name, value: column.dataType).font(.caption)
+                        }
+                    }
+                    TerrainSummaryView(state: document.state, document: document)
+                } else { Text("Select a layer to inspect its data.").foregroundStyle(.secondary) }
+            }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        }.onChange(of: document.state.selectedLayerID, initial: true) { _, id in
+            if let id { document.state.schemas.load(id, engine: document.engine) }
+        }
+    }
+}
+private struct InspectorHistoryView: View {
+    @Bindable var model: MapHistoryPresentation
+    let document: MapDocument
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Document History").font(.headline)
+                if model.rows.isEmpty { Text("No edits observed in this open session.").foregroundStyle(.secondary) }
+                ForEach(model.rows.reversed()) { row in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(row.label)
+                        Text("\(row.actor) · revision \(row.revision)").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}

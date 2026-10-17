@@ -3,15 +3,24 @@ import AppKit
 import CartoEngine
 import SwiftUI
 
+#if DEBUG
+/// Hostless regressions may pause after real metadata preparation, before
+/// native admission. No prepared value or document authority is replaced.
+@MainActor enum RasterStyleLifecycleTestHooks {
+    static var afterPrepare: (@MainActor () async -> Void)?
+}
+#endif
+
 /// The style of the selected raster layer, shown under the layer list in
 /// place of `StyleInspectorView`: single band through a ramp, or RGB with
 /// levels; resampling and nodata. A locked layer's style is shown disabled.
 struct RasterInspectorView: View {
     let state: DocumentState
     let document: MapDocument
+    var selectedLayerID: String?
 
     var body: some View {
-        if let id = state.selectedLayerID,
+        if let id = selectedLayerID ?? state.selectedLayerID,
            let layer = state.layers.first(where: { $0.id == id }),
            layer.kind == "raster" {
             VStack(alignment: .leading, spacing: 0) {
@@ -51,6 +60,8 @@ private struct RasterStyleEditor: View {
     /// `nil` until the first read.
     @State private var style: RasterStyleSpec?
     /// The style as the engine last reported it.
+    @Environment(\.inspectorPresentationContext) private var presentation
+    @State private var ownerIncarnation: String?
     @State private var committed: RasterStyleSpec?
     @State private var debounce: Task<Void, Never>?
     @State private var saving = false
@@ -102,7 +113,7 @@ private struct RasterStyleEditor: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: revision, initial: true) { load() }
         .task { await loadInfo() }
-        .onDisappear { flush() }
+        .onDisappear { if presentation?.suppressesImplicitCommit != true { flush() } }
     }
 
     // MARK: - Mode
@@ -206,8 +217,7 @@ private struct RasterStyleEditor: View {
     }
 
     private func rangeField(_ title: String, value: Double?, set: @escaping (Double?) -> Void) -> some View {
-        TextField(title, value: Binding(get: { value }, set: set),
-                  format: .number.grouping(.never), prompt: Text("data"))
+        InspectorOptionalNumberField(title: title, value: Binding(get: { value }, set: set), prompt: "data")
             .labelsHidden()
             .multilineTextAlignment(.trailing)
             .frame(minWidth: 48, maxWidth: 90)
@@ -266,7 +276,7 @@ private struct RasterStyleEditor: View {
                 Slider(value: Binding(get: { min(max(value, range.lowerBound), range.upperBound) }, set: set),
                        in: range)
                     .accessibilityLabel(title)
-                TextField(title, value: Binding(get: { value }, set: set), format: .number.grouping(.never))
+                InspectorNumberField(title: title, value: Binding(get: { value }, set: set))
                     .labelsHidden()
                     .multilineTextAlignment(.trailing)
                     .frame(width: 52)
@@ -282,9 +292,9 @@ private struct RasterStyleEditor: View {
                 }), in: 0...1)
                 .accessibilityLabel("Gamma")
                 .accessibilityValue(Text(gamma, format: .number.precision(.fractionLength(0...2))))
-                TextField("Gamma", value: Binding(get: { gamma }, set: { new in
+                InspectorNumberField(title: "Gamma", value: Binding(get: { gamma }, set: { new in
                     editRgb { _, _, _, _, l in l.gamma = RasterOptions.clampedGamma(new) }
-                }), format: .number.precision(.fractionLength(0...2)))
+                }))
                     .labelsHidden()
                     .multilineTextAlignment(.trailing)
                     .frame(width: 52)
@@ -346,6 +356,7 @@ private struct RasterStyleEditor: View {
     }
 
     private func scheduleCommit() {
+        guard ownsCurrentDocument else { return }
         debounce?.cancel()
         debounce = Task {
             try? await Task.sleep(for: Self.debounceDelay)
@@ -360,6 +371,7 @@ private struct RasterStyleEditor: View {
     private func flush() {
         debounce?.cancel()
         debounce = nil
+        guard ownsCurrentDocument else { return }
         guard !saving, let committed, let edit = style, edit != committed else { return }
         saving = true
         let engine = document.engine
@@ -370,14 +382,19 @@ private struct RasterStyleEditor: View {
                 let prepared = try await Task.detached(priority: .userInitiated) {
                     try engine.prepareRasterStyle(layerId: id, style: edit)
                 }.value
+                #if DEBUG
+                if let afterPrepare = RasterStyleLifecycleTestHooks.afterPrepare { await afterPrepare() }
+                #endif
+                guard ownsCurrentDocument else { saving = false; return }
                 // Apply and register undo in the same main-actor turn, so
                 // another edit or Undo cannot interleave those operations.
                 document.performEngineEdit("Change Raster Style") { engine in
                     try engine.applyPreparedRasterStyle(layerId: id, prepared: prepared)
                 }
             } catch {
-                document.presentError(error)
+                if ownsCurrentDocument { document.presentError(error) }
             }
+            guard ownsCurrentDocument else { saving = false; return }
             let current = try? engine.rasterStyle(layerId: id)
             self.committed = current
             if let current, current != style { style = current }
@@ -389,6 +406,8 @@ private struct RasterStyleEditor: View {
     /// committed, so a settled edit does not reset a slider still being
     /// dragged; an outside change (undo) drops any edit not yet committed.
     private func load() {
+        if ownerIncarnation == nil { ownerIncarnation = presentation?.incarnation }
+        guard ownsCurrentDocument else { return }
         let current = try? document.engine.rasterStyle(layerId: layerID)
         if committed != nil && current == committed { return }
         if committed == nil {
@@ -401,6 +420,13 @@ private struct RasterStyleEditor: View {
         debounce = nil
         committed = current
         style = current
+    }
+
+    private var ownsCurrentDocument: Bool {
+        guard let presentation else { return true }
+        let lifecycle = document.engine.documentLifecycleControl()
+        return ownerIncarnation == presentation.incarnation && !lifecycle.isClosed()
+            && ownerIncarnation == lifecycle.incarnationId()
     }
 
     /// GDAL opens the file: off the main actor, once per layer (the editor

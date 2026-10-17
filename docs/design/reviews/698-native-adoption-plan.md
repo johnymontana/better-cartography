@@ -134,7 +134,7 @@ they are not completed or waived. #726 must record them and confirm or revise th
 owners. This owner disposition changes the measurement's issue ownership, not its evidence.
 #764 does not gate #726 and does not qualify native focus, accessibility or model behavior.
 
-Native 800×500 measurements: **UNMET, 2026-10-16**. The untouched Debug/ad-hoc runtime
+Historical #764 native measurement attempt: **UNMET at that time, 2026-10-16**. The untouched Debug/ad-hoc runtime
 from source `f773c323c0b64e092ee4faaac6491cb9af5518b8`, tree
 `b23a8741d1901809d14ff03db8fe4afa4240a1b0`, was checked on macOS 27.0.1 (26A434),
 M3 Max/64 GiB. Its launcher SHA-256 was
@@ -150,7 +150,7 @@ checked the public ApplicationServices AXSize path; `AXIsProcessTrusted()` was f
 it refused without prompting or changing permissions. This does not establish why the
 requested size was not observed. **No toolbar, attribute-table or canvas heights at
 800×500 were measured.** Neither source minimums nor concept rectangles replace them.
-Consequently 1100/900 remain provisional production thresholds, pending that native check.
+Consequently 1100/900 remained provisional production thresholds, pending that native check.
 
 Manual completion when the Mac is available: open the named frozen build (or identify a
 new build separately), create a private copy of its bundled Tetons sample, select Lakes,
@@ -159,8 +159,59 @@ actual toolbar/content-layout, table and canvas rectangles through the native vi
 or an already-authorized accessibility client; record those values, source/build and macOS
 here. Check both panel buttons, scrolling, the narrower composer and reachable card actions
 against boards 11–13 in #726's implementation, then confirm or revise the 1100/900 constants.
-The owner accepted boards 11–13. The exact native geometry check remains unmet and is owned by
-#726 before it ships, under the owner disposition above.
+The owner accepted boards 11–13. This was the unmet geometry check transferred to #726,
+under the owner disposition above; its completed result follows.
+
+#### #726 native measurement and threshold disposition
+
+**Completed, 2026-10-16.** The actual visible Debug/ad-hoc app (bundle build 5), source
+`207523a94e4608884f6118764b3ca36d8b7eeddb`, app tree
+`e8cebc9fc17c398b671a131fc415c50d0347b916`, ran on macOS 27.0.1 (26A434).
+Only a private Tetons package and private agent-storage root were used, during an exclusive
+idle-Mac reservation; no inference or permission changes were performed. Launcher SHA-256
+`91e9567379a830bf8d84d7783b202ed0fd9176cc4a404e5be9586f8d54b777b5` and Debug dylib
+SHA-256 `76ec686356b57e185eff18fddb699a450a52880cf85451e1812d4dcb6f41b21e` matched the
+frozen runtime before launch.
+
+In-process AppKit readback after visible layout and independent `CGWindowListCopyWindowInfo`
+agreed on the **800×500 pt outer frame** (PID 29871, window 6685). The following rectangles
+are actual window-coordinate logical points, written as `(x, y, width, height)`:
+
+| Observed native surface | Rectangle |
+|---|---|
+| Content layout and content bounds | `(0, 0, 800, 448)` |
+| Toolbar controls' actual common ancestor, observed class `NSView` | `(0, 448, 800, 52)` |
+| Layers control | `(547, 456, 36, 36)` |
+| Canvas tool control | `(591, 456, 108, 36)` |
+| Show Assistant control | `(707.5, 456, 43.5, 36)` |
+| Inspector control | `(751.5, 456, 40.5, 36)` |
+| Open attribute-table **pane**, including its controls | `(0, 0, 800, 160)` |
+| `NSTableView` document frame, clipped inside the pane | `(0, -76, 957, 147)` |
+| Canvas | `(0, 161, 800, 287)` |
+
+The common-ancestor rectangle is a measured native view, not an estimated union of controls.
+The table's document extent is not its cell viewport; that viewport was not measured.
+Both panels collapsed without drafts at 800 pt. Inspector opened as one temporary overlay;
+its first typed character retained the same focused editor when the pending panel docked.
+Continued typing, caret movement, local typing Undo/Redo, Assistant→Style draft retention,
+invalid Save refusal, valid Save and document Undo/Redo were checked in the running app.
+A separate visible window-server reading verified the wide capture at **1280×800 pt**
+(PID 31792, window 6757), with Layers left and Style · Data · History · Assistant right.
+
+**Retain 1100/900 pt thresholds and the 800×500 pt minimum** for this shell: the measured
+compact canvas/table remain usable, temporary panels fit, and a pending owner remains open.
+Hostless actual-controller tests cover equality at 900/1100, independent sidebar/inspector
+draft owners, both pending at 800, restored widths and two-window isolation; native 900/1100
+geometry was not measured. Composer/activity and later page/workspace surfaces remain with
+their existing owners. These checks do not qualify real-model, VoiceOver or 16 GB behavior.
+
+Original native PNGs, the board 01/11 comparison and SHA-256 index are retained under
+`/tmp/better-cartography-round2-20261016/native-726-final/`; frozen runtime metadata is in
+the adjacent `runtime-726-final/metadata.json`. The PR carries commands, results and the
+click path. Its GitHub image upload channel was unavailable (signed-out browser; no connector
+image-upload API), so the actual local comparison is identified rather than claimed as a
+remote attachment. The earlier `336092b4` runtime/capture is retained separately as historical
+evidence; it is not labeled as the corrected build.
 
 ## Process changes
 

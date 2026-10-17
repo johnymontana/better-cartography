@@ -280,7 +280,7 @@ private struct LengthField: View {
                 let clamped = LabelOptions.length(new, in: range)
                 if clamped != value { commit(clamped) }
             })
-            TextField(title, value: binding, format: .number.precision(.fractionLength(0...2)))
+            InspectorNumberField(title: title, value: binding)
                 .labelsHidden()
                 .multilineTextAlignment(.trailing)
                 .frame(width: 52)
@@ -306,7 +306,8 @@ private struct OptionalLengthField: View {
         HStack(spacing: 4) {
             Text(title)
             Spacer(minLength: 4)
-            CommitTextField(title: title, text: LabelOptions.lengthText(value), prompt: prompt) { text in
+            CommitTextField(title: title, text: LabelOptions.lengthText(value), prompt: prompt,
+                            validate: { LabelOptions.optionalLength(from: $0, in: range) != nil }) { text in
                 guard let parsed = LabelOptions.optionalLength(from: text, in: range) else { return false }
                 if parsed != value { commit(parsed) }
                 return true

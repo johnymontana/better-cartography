@@ -37,6 +37,8 @@ struct StyleEditor: View {
         rules: [], symbolLevels: false, obstacle: .off, generalize: true)
     /// The style as the engine last reported it; `nil` before the first
     /// read, or when it failed.
+    @Environment(\.inspectorPresentationContext) private var presentation
+    @State private var ownerIncarnation: String?
     @State private var committed: StyleRules?
     /// Indexes into `rules.rules` and the selected rule's `layers`.
     @State private var selectedRule: Int?
@@ -85,7 +87,7 @@ struct StyleEditor: View {
                      StyleSQLContext(layerID: layerID, engine: document.engine, schemas: schemas))
         .environment(\.pendingDocumentEdits, document.pendingEdits)
         .onChange(of: revision, initial: true) { load() }
-        .onDisappear { flush() }
+        .onDisappear { if presentation?.suppressesImplicitCommit != true { flush() } }
     }
 
     // MARK: - Header and style-level options
@@ -193,6 +195,7 @@ struct StyleEditor: View {
     /// back to the engine's.
     private func flush() {
         pendingSave.cancel()
+        guard ownsCurrentDocument else { return }
         guard let committed, rules != committed else { return }
         let edit = rules
         document.performEngineEdit("Change Style") { engine in
@@ -207,6 +210,8 @@ struct StyleEditor: View {
     /// committed, so a settled edit does not reset a picker the user is still
     /// dragging; an outside change (undo) drops any edit not yet committed.
     private func load() {
+        if ownerIncarnation == nil { ownerIncarnation = presentation?.incarnation }
+        guard ownsCurrentDocument else { return }
         let current = try? document.engine.styleRules(layerId: layerID)
         if committed != nil && current == committed { return }
         if committed == nil {
@@ -217,6 +222,15 @@ struct StyleEditor: View {
         committed = current
         pendingSave.cancel()
         if let current { show(current) }
+    }
+
+    /// A retained lifecycle callback still owns the prior local rules after
+    /// Revert. It cannot turn them into a command in the replacement document.
+    private var ownsCurrentDocument: Bool {
+        guard let presentation else { return true }
+        let lifecycle = document.engine.documentLifecycleControl()
+        return ownerIncarnation == presentation.incarnation && !lifecycle.isClosed()
+            && ownerIncarnation == lifecycle.incarnationId()
     }
 
     /// Show `style`, keeping the selection where it still exists; at first

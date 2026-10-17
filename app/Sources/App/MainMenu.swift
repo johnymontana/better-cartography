@@ -96,6 +96,12 @@ enum MainMenu {
         let table = m.addItem(withTitle: "Attribute Table",
                               action: #selector(MapWindowController.toggleAttributeTable(_:)), keyEquivalent: "t")
         table.keyEquivalentModifierMask = [.command, .option]
+        m.addItem(.separator())
+        m.addItem(withTitle: "Inspector", action: #selector(MapWindowController.toggleInspector(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Style", action: #selector(MapWindowController.showStyle(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Data", action: #selector(MapWindowController.showData(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "History", action: #selector(MapWindowController.showHistory(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Show Assistant", action: #selector(MapWindowController.showAssistant(_:)), keyEquivalent: "")
         return item("View", m)
     }
 
