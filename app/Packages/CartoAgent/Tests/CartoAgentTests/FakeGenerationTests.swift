@@ -97,7 +97,7 @@ struct FakeGenerationTests {
     @Test func anOpaquePromptWithAnImageNeedsVisionBeforeAnyBaseTurn() async throws {
         let model = FakeLanguageModel(script: [FakeTurn(steps: [.text("unreachable")])], capabilities: [.toolCalling, .guidedGeneration])
         let provider = FakeModelProvider(model: model, identity: Fixtures.textIdentity)
-        let prompt = try Prompt { "Describe this map."; Attachment(image: try Fixtures.image()) }
+        let prompt = try Prompt { "Describe this map."; Attachment(try Fixtures.image()) }
         let handle = provider.generate(GenerationRequest(prompt: prompt))
         let events = await Fixtures.events(handle)
         if case .failed(let failure) = try #require(events.last) {
@@ -116,7 +116,7 @@ struct FakeGenerationTests {
         let model = FakeLanguageModel(script: [FakeTurn(steps: [.text("unreachable")])], capabilities: [.toolCalling, .guidedGeneration, .vision])
         let declared = ProviderCapabilities(toolCalling: true, guidedGeneration: true, vision: false, reasoning: false)
         let counted = CountingTool.Counter()
-        let prompt = try Prompt { "Describe this map."; Attachment(image: try Fixtures.image()) }
+        let prompt = try Prompt { "Describe this map."; Attachment(try Fixtures.image()) }
         let handle = SessionRunner.generate(model: model, declared: declared,
             request: GenerationRequest(prompt: prompt), inputAccounting: .systemSDK(count: { request in
                 #expect(request.transcript.contains(where: \.hasAttachment), "SDK expanded the real Prompt")
