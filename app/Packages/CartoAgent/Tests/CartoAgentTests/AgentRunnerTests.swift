@@ -256,6 +256,42 @@ struct AgentRunnerTests {
         #expect(events.filter { if case .ended = $0.value { true } else { false } }.count == 1)
         #expect(!events.contains { if case .model = $0.value { true } else { false } })
         #expect(await fixture.runner.stage == .cancelled)
+        // Reopened history keeps the turn (#540): the prompt precedes a run.ended
+        // that carries the Stopped status, and nothing was inferred.
+        let record = try #require(fixture.store.run(id))
+        let stored = fixture.store.recentEvents(conversationID: record.conversationID).filter { $0.runID == id }
+        let prompt = try #require(stored.firstIndex { $0.kind == .userPrompt })
+        let ended = try #require(stored.firstIndex { $0.kind == .runEnded })
+        #expect(stored[prompt].text == "List layers")
+        #expect(prompt < ended)
+        #expect(stored[ended].text?.hasPrefix("Stopped") == true, "\(stored[ended].text ?? "nil")")
+        #expect(stored[ended].text?.contains("before inference") == true)
+    }
+
+    @Test func stoppedPreparationPersistsThePromptBeforeAnyManifestRead() async throws {
+        let gate = RunnerManifestGate()
+        defer { gate.release() }
+        let fixture = try await Self.harness([FakeTurn(steps: [.text("Must never run.")])], manifestGate: gate)
+        let stream = fixture.runner.subscribe()
+        let starting = Task { try await fixture.runner.start(goal: "List layers", profile: Self.profile) }
+        ConversationFixtureScope.current?.settle(starting)
+        await gate.entered.wait()
+        // The first manifest read is still blocked, yet the prompt is already durable.
+        let conversation = try #require(fixture.store.conversations().first?.id)
+        let run = try #require(fixture.store.runs(conversationID: conversation).last)
+        let early = fixture.store.recentEvents(conversationID: conversation).filter { $0.runID == run.id }
+        #expect(early.contains { $0.kind == .userPrompt && $0.text == "List layers" })
+        #expect(!early.contains { $0.kind == .runEnded })
+        fixture.runner.stop()
+        gate.release()
+        let id = try await starting.value
+        #expect(id == run.id)
+        let (summary, _) = try await Self.ended(stream)
+        #expect(summary.stage == .cancelled)
+        #expect(fixture.store.run(id)?.state == .cancelled)
+        let prompts = fixture.store.recentEvents(conversationID: conversation).filter { $0.runID == id && $0.kind == .userPrompt }
+        #expect(prompts.count == 1)
+        #expect(fixture.provider.model.turnsPlayed == 0)
     }
 
     @Test func stopDuringTheActualRunBindingFactoryRevokesItsLateControlBeforeInference() async throws {
@@ -347,11 +383,17 @@ struct AgentRunnerTests {
             FakeTurn(steps: [.text("Done successfully.")]),
         ], outcomes: ["layer.tree.list": [.failed(message: "inspection failed")]])
         let stream = fixture.runner.subscribe()
-        _ = try await fixture.runner.start(goal: "List layers", profile: Self.profile)
+        let id = try await fixture.runner.start(goal: "List layers", profile: Self.profile)
         let (summary, _) = try await Self.ended(stream)
         #expect(summary.stage == .failed)
         #expect(summary.toolCompletions.map(\.outcome) == [.failed(message: "inspection failed")])
         #expect(!summary.message.contains("Done successfully"))
+        // Reopened Chat labels this turn Failed from run.ended; its text must be recorded.
+        let record = try #require(fixture.store.run(id))
+        #expect(record.state == .failed)
+        let ended = try #require(fixture.store.recentEvents(conversationID: record.conversationID)
+            .last { $0.runID == id && $0.kind == .runEnded })
+        #expect(ended.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
     }
 
     @Test(arguments: [CompletionKind.done, .blocked, .refused])

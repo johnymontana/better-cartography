@@ -128,7 +128,7 @@ mod tests {
             result["problems"][0]["message"]
                 .as_str()
                 .unwrap()
-                .contains("#324")
+                .contains("#404")
         );
         // A document that is no task never reaches the handler.
         let mut bad = task("empty");

@@ -218,10 +218,25 @@ public actor AgentRunner {
         let reference = profile.text
         let model = ModelIdentity(reference: reference, runtime: "awaiting local provider")
         let id: UUID
+        let userEvent: Int64
         do { id = try store.beginRun(conversationID: conversationID, model: model, goal: goal, baseRevision: revision) }
         catch {
             // Persistence can fail after the actual host control was minted.
             // Revoke that admission before dropping preparation bookkeeping.
+            preparation.stop()
+            lifecycleStage = .failed
+            throw error
+        }
+        do {
+            // The prompt is persisted with the run, before any manifest read or tool
+            // preparation, so a Stop or failure during preparation still leaves the
+            // turn visible after the document is reopened (#540).
+            userEvent = try store.record(ConversationEvent(conversationID: conversationID, runID: id,
+                kind: userAuthoredGoal ? .userPrompt : .agentResponse, revision: revision,
+                text: userAuthoredGoal ? goal : "Resumed existing goal: " + goal))
+        } catch {
+            _ = try? store.endRun(id, state: .failed, finalRevision: revision, transcript: nil,
+                                  terminalStatus: "Run preparation failed: the prompt could not be stored.")
             preparation.stop()
             lifecycleStage = .failed
             throw error
@@ -269,9 +284,7 @@ public actor AgentRunner {
                               transcript: history, profile: profile)
             activeMonitor.withLock { $0 = monitor }
             jobRelay.register(monitor)
-            let event = try store.record(ConversationEvent(conversationID: conversationID, runID: id, kind: userAuthoredGoal ? .userPrompt : .agentResponse,
-                                               revision: revision, text: userAuthoredGoal ? goal : "Resumed existing goal: " + goal))
-            context?.userEventID = userAuthoredGoal ? event : nil
+            context?.userEventID = userAuthoredGoal ? userEvent : nil
             send(.limits(limits), runID: id)
             launch(prompt: goal)
             return id
@@ -298,7 +311,8 @@ public actor AgentRunner {
         let storedState: RunState = stage == .cancelled ? .cancelled : stage == .interrupted ? .interrupted : .failed
         let summary: AgentRunSummary
         do {
-            try store.endRun(id, state: storedState, finalRevision: revision, transcript: nil)
+            try store.endRun(id, state: storedState, finalRevision: revision, transcript: nil,
+                             terminalStatus: message + " The run ended before inference; no map or file changes were made.")
             summary = AgentRunSummary(goal: goal, stage: stage, toolCompletions: [], message: message,
                                       finalRevision: revision, hasInFlightEffect: false, jobs: [], toolCalls: snapshot.calls)
         } catch {

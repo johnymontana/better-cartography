@@ -686,7 +686,7 @@
       },
       "availability": {
         "state": "pending-adapter",
-        "owner": "#324"
+        "owner": "#404"
       },
       "effect": "file_overwrite",
       "prerequisites": [
@@ -695,7 +695,7 @@
       ],
       "cancellable": false,
       "undoable": false,
-      "owner": "#324",
+      "owner": "#404",
       "tests": [],
       "bindings": {
         "session": [],
@@ -871,7 +871,7 @@
       },
       "availability": {
         "state": "pending-adapter",
-        "owner": "#324"
+        "owner": "#404"
       },
       "effect": "file_overwrite",
       "prerequisites": [
@@ -879,7 +879,7 @@
       ],
       "cancellable": false,
       "undoable": false,
-      "owner": "#324",
+      "owner": "#404",
       "tests": [],
       "bindings": {
         "session": [],
@@ -904,13 +904,13 @@
       },
       "availability": {
         "state": "pending-adapter",
-        "owner": "#324"
+        "owner": "#404"
       },
       "effect": "inspect",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
-      "owner": "#324",
+      "owner": "#404",
       "tests": [],
       "bindings": {
         "session": [],
@@ -943,7 +943,7 @@
       },
       "availability": {
         "state": "pending-adapter",
-        "owner": "#324"
+        "owner": "#404"
       },
       "effect": "file_overwrite",
       "prerequisites": [
@@ -951,7 +951,7 @@
       ],
       "cancellable": false,
       "undoable": false,
-      "owner": "#324",
+      "owner": "#404",
       "tests": [],
       "bindings": {
         "session": [],
@@ -1551,7 +1551,7 @@
       },
       "availability": {
         "state": "pending-adapter",
-        "owner": "#324"
+        "owner": "#404"
       },
       "effect": "settings_change",
       "prerequisites": [
@@ -1559,7 +1559,7 @@
       ],
       "cancellable": false,
       "undoable": false,
-      "owner": "#324",
+      "owner": "#404",
       "tests": [],
       "bindings": {
         "session": [],

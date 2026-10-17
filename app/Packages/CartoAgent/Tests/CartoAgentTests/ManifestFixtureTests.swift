@@ -44,7 +44,7 @@ struct ManifestFixtureTests {
         // Rows that are not implemented are tools too, and say so.
         let opening = try #require(catalog.tool(named: "agent_history_export"))
         #expect(!opening.row.isImplemented)
-        #expect(opening.description.contains("Not callable in this build: pending-adapter (#324)"))
+        #expect(opening.description.contains("Not callable in this build: pending-adapter (#404)"))
         let crs = try #require(catalog.tool(named: "projection_crs_set"))
         #expect(crs.row.isImplemented)
         // No control tool name is a row's.
