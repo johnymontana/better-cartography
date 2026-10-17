@@ -186,3 +186,31 @@ func composerKey(_ code: UInt16, _ characters: String, modifiers: NSEvent.Modifi
         windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters,
         isARepeat: false, keyCode: code))
 }
+
+extension AgentComposerTests {
+    @Test func markedNativeComposerEscapeKeepsItsPresentationAndCompactPanel() async throws {
+        _ = NSApplication.shared
+        let document = MapDocument(); defer { document.close() }
+        let defaults = try #require(UserDefaults(suiteName: "507-marked-escape-\(UUID())"))
+        let controller = MapWindowController(document: document, preferences: defaults)
+        document.addWindowController(controller)
+        let window = try #require(controller.window), overlay = try #require(controller.canvas?.assistantOverlay)
+        window.setFrame(NSRect(x: 0, y: 0, width: 800, height: 500), display: false)
+        controller.applyShellLayout(); controller.toggleLayersSidebar(nil); controller.askAssistant(nil)
+        for _ in 0..<4 { overlay.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(25)) }
+        let field = try #require(composerFields(overlay).first)
+        #expect(window.firstResponder === field && controller.overlay == .layers)
+        field.setMarkedText("仮", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: 0, length: 0))
+        #expect(field.hasMarkedText())
+        let project = try document.engine.projectJson(), revision = document.engine.revision()
+        // The real NSTextInputClient handles Escape before its owning window.
+        field.cancelOperation(nil)
+        #expect(controller.composerPresentation.isPresented && controller.overlay == .layers)
+        #expect(window.firstResponder === field && !document.chatModel.busy && !document.chatModel.stopping)
+        #expect(document.chatModel.activeSubmissionContext == nil && document.chatModel.question == nil)
+        #expect(document.engine.revision() == revision && !document.proposalModel.hasProposal)
+        #expect(try document.engine.projectJson() == project)
+        field.unmarkText()
+        #expect(!window.isVisible)
+    }
+}

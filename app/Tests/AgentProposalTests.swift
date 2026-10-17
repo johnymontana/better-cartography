@@ -620,6 +620,10 @@ extension AgentProposalTests {
         let before = proposal.showingAfter
         controller.toggleAssistantComparison(nil)
         #expect(proposal.showingAfter != before && document.engine.revision() == revision)
+        controller.askAssistant(nil)
+        let focusedOverlay = try #require(controller.canvas?.assistantOverlay)
+        try await settleActivityToolbar(focusedOverlay)
+        #expect(window.firstResponder === composerFields(focusedOverlay).first)
         controller.cancelOperation(nil) // hides composer only
         controller.cancelOperation(nil) // hides card only
         #expect(proposal.hasProposal && !proposal.isCardVisible && !controller.composerPresentation.isPresented)

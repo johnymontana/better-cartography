@@ -274,21 +274,26 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     override func cancelOperation(_ sender: Any?) {
         // Field composition/menu/drag gets first refusal via the responder
         // chain. This handler only hides presentation; it owns no cancellation.
-        if let field = window?.firstResponder as? AgentComposerTextView, field.hasMarkedText() { return }
+        guard let window, window.attachedSheet == nil else { return }
+        if let field = window.firstResponder as? AgentComposerTextView, field.hasMarkedText() { return }
         if canvas?.cancelLabelGesture() == true { return }
-        if composerPresentation.isPresented {
+        // Initial visibility does not own Escape. Only this window's focused
+        // composer can dismiss itself ahead of a compact shell overlay.
+        if composerPresentation.isPresented,
+           let field = window.firstResponder as? AgentComposerTextView,
+           let composer = canvas?.assistantOverlay, field.isDescendant(of: composer) {
             composerPresentation.hide()
             preparePanelFocusMove()
             if let previous = composerPreviousResponder as? NSView,
                previous.window === window, !previous.isHiddenOrHasHiddenAncestor {
-                window?.makeFirstResponder(previous)
-            } else { window?.makeFirstResponder(canvas?.view) }
+                window.makeFirstResponder(previous)
+            } else { window.makeFirstResponder(canvas?.view) }
             return
         }
+        if overlay != nil { dismissOverlay(); return }
         if inspector?.document.proposalModel.isCardVisible == true {
             inspector?.document.proposalModel.hideCard(); return
         }
-        if overlay != nil { dismissOverlay() }
     }
 
     @IBAction func askAssistant(_ sender: Any?) {

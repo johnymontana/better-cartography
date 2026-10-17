@@ -934,6 +934,9 @@ extension NativeAgentChatTests {
         let change = try activityButton("Change it", in: overlay)
         #expect(keep.accessibilityRole() == .button && change.accessibilityRole() == .button)
         let played = probe.provider?.model.turnsPlayed
+        controller.askAssistant(nil); try await settleActivityToolbar(overlay)
+        let focusedComposer = try #require(composerFields(overlay).first)
+        #expect(controller.window?.firstResponder === focusedComposer)
         controller.cancelOperation(nil)
         let acknowledged = keep.accessibilityPerformPress()
         print("507 hidden actual option acknowledgement: \(acknowledged)")
@@ -987,5 +990,86 @@ extension NativeAgentChatTests {
             try await document.synchronizeAgentContext()
             document.releaseAgentSubmissionContext(newer)
         }
+    }
+}
+
+extension NativeAgentChatTests {
+    @Test func focusedComposerEscapeRetainsActualSDKQuestionProposalAndRunBeforeShellDismissal() async throws {
+        let root = try directory(), document = MapDocument()
+        defer { document.close() }
+        let layer = try lineFixture(document: document, root: root)
+        let revision = document.engine.revision()
+        let arguments: JSONValue = .object([
+            "operation_id": .string("507-escape-preview"), "title": .string("Emphasize trail"),
+            "rationale": .string("Compare opacity without changing the map."),
+            "base_revision": .number(Double(revision)), "steps": .array([.object([
+                "operation": .string("layer.opacity.set"),
+                "arguments": .object(["layer_id": .string(layer), "opacity": .number(0.5)]),
+            ])]),
+        ])
+        let staged = Outcome.decode(try document.engine.invoke(operationId: "agent.proposal.begin",
+            argumentsJson: arguments.jsonText, expectedRevision: revision, idempotencyKey: nil))
+        #expect(staged.tag == "success")
+        document.proposalModel.accept(AgentToolCompletion(key: .init(runID: UUID(), index: 1),
+            operationID: "agent.proposal.begin", arguments: arguments, expectedRevision: revision, outcome: staged))
+        try await eventually { !document.proposalModel.isBusy && document.proposalModel.hasComparison }
+        let probe = GenerationProbe()
+        let chat = try await model(document: document, root: root.appendingPathComponent("history"), script: [
+            FakeTurn(steps: [.toolCall(name: "ask_user", argumentsJSON: #"{"question":"Which trail?","options":["Keep it","Change it"]}"#)]),
+            FakeTurn(steps: [.text("Escape must never resume this turn.")]),
+        ], probe: probe)
+        #expect(document.installChatPresentationForTesting(chat))
+        let defaults = try #require(UserDefaults(suiteName: "507-focused-escape-\(UUID())"))
+        let controller = MapWindowController(document: document, preferences: defaults)
+        document.addWindowController(controller)
+        let window = try #require(controller.window), overlay = try #require(controller.canvas?.assistantOverlay)
+        window.setFrame(NSRect(x: 0, y: 0, width: 800, height: 500), display: false)
+        controller.applyShellLayout(); controller.toggleLayersSidebar(nil)
+        try await eventually(model: chat) { !chat.loadingHistory }
+        chat.composer = "Choose the trail appearance"; chat.send()
+        try await eventually(model: chat) { chat.question != nil }
+        controller.askAssistant(nil); try await settleActivityToolbar(overlay)
+        let field = try #require(composerFields(overlay).first)
+        #expect(window.firstResponder === field && controller.overlay == .layers)
+        let typing = field.typingUndo; typing.groupsByEvent = false
+        typing.beginUndoGrouping()
+        field.insertText("Unsent answer", replacementRange: NSRange(location: 0, length: field.string.utf16.count))
+        field.breakUndoCoalescing(); typing.endUndoGrouping()
+        field.setSelectedRange(NSRange(location: 2, length: 4))
+        let question = chat.question?.question, generation = chat.questionGeneration
+        let context = try #require(chat.activeSubmissionContext), rows = chat.rows
+        let turns = probe.provider?.model.turnsPlayed, stage = chat.stage, busy = chat.busy
+        let proposalID = document.proposalModel.record?.operationID
+        let beforeImage = document.proposalModel.beforeImage, afterImage = document.proposalModel.afterImage
+        let project = try document.engine.projectJson(), history = document.undoManager?.undoActionName
+        let dirty = document.isDocumentEdited
+        #expect(chat.canStop && document.proposalModel.isCardVisible && document.proposalModel.hasComparison)
+        field.cancelOperation(nil)
+        #expect(!controller.composerPresentation.isPresented && controller.overlay == .layers)
+        #expect(field.string == "Unsent answer" && chat.composer == "Unsent answer")
+        #expect(field.selectedRange() == NSRange(location: 2, length: 4) && typing.canUndo)
+        #expect(chat.question?.question == question && chat.questionGeneration == generation)
+        #expect(chat.activeSubmissionContext == context && chat.stage == stage && chat.busy == busy)
+        #expect(chat.canStop && !chat.stopping && chat.rows == rows && probe.provider?.model.turnsPlayed == turns)
+        #expect(document.proposalModel.record?.operationID == proposalID && document.proposalModel.isCardVisible)
+        #expect(document.proposalModel.beforeImage === beforeImage && document.proposalModel.afterImage === afterImage)
+        #expect(document.proposalModel.hasComparison && document.engine.revision() == revision)
+        #expect(document.undoManager?.undoActionName == history && document.isDocumentEdited == dirty)
+        #expect(try document.engine.projectJson() == project)
+        // The next Escape belongs to the remaining shell overlay, not the
+        // pending question or the still-published proposal underneath it.
+        controller.cancelOperation(nil)
+        #expect(controller.overlay == nil && document.proposalModel.isCardVisible)
+        #expect(chat.question?.question == question && chat.activeSubmissionContext == context && !chat.stopping)
+        controller.askAssistant(nil); try await settleActivityToolbar(overlay)
+        #expect(composerFields(overlay).first === field && window.firstResponder === field)
+        #expect(field.selectedRange() == NSRange(location: 2, length: 4) && field.typingUndo === typing)
+        typing.undo()
+        #expect(field.string.isEmpty && chat.composer.isEmpty)
+        #expect(chat.question?.question == question && chat.activeSubmissionContext == context)
+        #expect(document.proposalModel.record?.operationID == proposalID && document.proposalModel.hasComparison)
+        #expect(try document.engine.projectJson() == project)
+        #expect(!window.isVisible)
+        chat.stop(); try await eventually(model: chat) { !chat.busy }
     }
 }
