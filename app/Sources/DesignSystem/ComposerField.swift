@@ -55,13 +55,17 @@ struct CartoComposerField: View {
     private let onSubmit: () -> Void
     private let onRemoveContext: (() -> Void)?
     private let onStop: (() -> Void)?
+    private let isInputEnabled: Bool?
+    private let allowsBusySubmission: Bool
+    private let isStopEnabled: Bool
 
     init(text: Binding<String>, focus: FocusState<Bool>.Binding,
          context: CartoComposerContext? = nil,
          placeholder: String = "Describe a change to your map…",
          isBusy: Bool = false, canSubmit: Bool = true,
          onSubmit: @escaping () -> Void, onRemoveContext: (() -> Void)? = nil,
-         onStop: (() -> Void)? = nil) {
+         onStop: (() -> Void)? = nil, isInputEnabled: Bool? = nil,
+         allowsBusySubmission: Bool = false, isStopEnabled: Bool = true) {
         _text = text
         self.focus = focus
         self.context = context
@@ -71,6 +75,9 @@ struct CartoComposerField: View {
         self.onSubmit = onSubmit
         self.onRemoveContext = onRemoveContext
         self.onStop = onStop
+        self.isInputEnabled = isInputEnabled
+        self.allowsBusySubmission = allowsBusySubmission
+        self.isStopEnabled = isStopEnabled
     }
 
     var body: some View {
@@ -88,10 +95,10 @@ struct CartoComposerField: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
                 .focused(focus)
-                .disabled(isBusy)
+                .disabled(!(isInputEnabled ?? !isBusy))
                 .accessibilityLabel("Ask assistant")
                 .onSubmit {
-                    if !isBusy && canSubmit { onSubmit() }
+                    if canSubmit && (!isBusy || allowsBusySubmission) { onSubmit() }
                 }
             if isBusy {
                 if let onStop {
@@ -100,6 +107,7 @@ struct CartoComposerField: View {
                             .font(.system(size: 22))
                     }
                     .buttonStyle(.plain)
+                    .disabled(!isStopEnabled)
                     .accessibilityLabel("Stop assistant")
                     .help("Stop the assistant (⌘.)")
                 } else {

@@ -474,6 +474,19 @@ class MapDocument: DraftAwareDocument {
         return admission
     }
 
+    func captureAgentSubmissionContext(source: AgentChatContextSource) throws -> AgentChatSubmissionContext {
+        try AgentChatSubmissionContext.capture(source: source, state: state,
+                                                lifecycle: engine.documentLifecycleControl())
+    }
+
+    func bindAgentSubmissionContext(_ context: AgentChatSubmissionContext) throws {
+        try hostContextSync.bindSelection(context)
+    }
+
+    func releaseAgentSubmissionContext(_ context: AgentChatSubmissionContext) {
+        hostContextSync.releaseSelection(requestID: context.requestID, incarnation: context.incarnation)
+    }
+
     func synchronizeAgentContext() async throws {
         let current = engine.documentLifecycleControl()
         nativeHistory.adopt(current.takeHistoryReceipts(), from: current)

@@ -1,0 +1,1 @@
+Add a floating Assistant composer and guarded keyboard/accessibility paths, sharing the document conversation and capturing truthful selection context without retargeting pending work. Escape preserves the draft; Stop retains its existing physical outcome ownership. (#507)
