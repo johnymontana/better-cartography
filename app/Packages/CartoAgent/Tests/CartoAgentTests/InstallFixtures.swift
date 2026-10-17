@@ -23,7 +23,8 @@ struct InstallFixture {
         source = directory.url.appending(path: "source-\(id)-\(commit.prefix(4))-\(seed)", directoryHint: .isDirectory)
         store = LocalModelStore(rootDirectory: directory.url.appending(path: "Models", directoryHint: .isDirectory))
         var files: [CatalogFile] = []
-        for (index, path) in Self.paths.enumerated() {
+        let paths = Self.paths + (role == .vision ? ["preprocessor_config.json"] : [])
+        for (index, path) in paths.enumerated() {
             let count = path == "model.safetensors" ? 3 << 20 : 100 + index * 37
             // The weights depend on `seed`; the small files do not, so two commits share blobs.
             let fill = path == "model.safetensors" ? seed : UInt8(index + 1)

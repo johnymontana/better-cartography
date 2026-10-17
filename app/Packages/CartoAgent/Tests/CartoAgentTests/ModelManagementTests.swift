@@ -103,6 +103,34 @@ struct ModelManagementTests {
         #expect(try ProfileStore(url: setup.text.store.profileURL).load() == profile)
     }
 
+    @Test func aSelectedVisionProfileWithMissingProcessorRefusesBeforePreparation() async throws {
+        let setup = try Setup()
+        try await setup.installAll()
+        _ = try await setup.management.setProfile(id: "fake-pair")
+        let profileBytes = try Data(contentsOf: setup.text.store.profileURL)
+        let recordURL = setup.vision.store.installRecordURL(repo: setup.vision.entry.repo, commit: setup.vision.entry.commit)
+        let recordBytes = try Data(contentsOf: recordURL)
+        try FileManager.default.removeItem(at: setup.vision.snapshot.appending(path: "preprocessor_config.json"))
+        let statuses = await setup.management.providers()
+        let vision = try #require(statuses.first { $0.role == .vision })
+        #expect(vision.availability == .unavailable(.assetsIncomplete(repo: setup.vision.entry.repo, missing: ["preprocessor_config.json"])))
+        #expect(!setup.vision.store.installState(for: setup.vision.entry).isVerified)
+
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+        do {
+            _ = try await setup.management.prepareSelectedProviders(on: coordinator)
+            Issue.record("An incomplete selected vision profile was prepared")
+        } catch let refusal as ResourceRefusal {
+            #expect(refusal.reason == .providerUnavailable(.assetsIncomplete(repo: setup.vision.entry.repo, missing: ["preprocessor_config.json"])))
+        }
+        let snapshot = await coordinator.snapshot()
+        #expect(snapshot.residentModels.isEmpty && snapshot.leases.isEmpty && snapshot.reservations.isEmpty)
+        #expect(try Data(contentsOf: setup.text.store.profileURL) == profileBytes)
+        #expect(try Data(contentsOf: recordURL) == recordBytes, "inspection never withdraws verification authority")
+        #expect(!setup.vision.exists(setup.vision.snapshot.appending(path: "preprocessor_config.json")))
+        #expect(setup.unloaded.withLock { $0 }.isEmpty)
+    }
+
     @Test func removingTheActiveModelUnloadsItAndKeepsTheProfile() async throws {
         let setup = try Setup()
         try await setup.installAll()

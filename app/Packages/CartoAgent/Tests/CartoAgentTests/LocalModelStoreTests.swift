@@ -7,6 +7,31 @@ struct LocalModelStoreTests {
     static let repo = "org/model-4bit"
     static let commit = String(repeating: "a", count: 40)
 
+    enum PartialSnapshot: CaseIterable, Equatable, Sendable {
+        case tokenizerMetadataOnly, emptyWeightMap, missingVisionProcessor
+
+        var role: ModelRole { self == .missingVisionProcessor ? .vision : .text }
+        var missing: [String] {
+            switch self {
+            case .tokenizerMetadataOnly: ["tokenizer.json"]
+            case .emptyWeightMap: ["*.safetensors"]
+            case .missingVisionProcessor: ["preprocessor_config.json"]
+            }
+        }
+    }
+
+    /// Real incomplete files, never a stubbed store error or inference weights.
+    static func installPartial(_ kind: PartialSnapshot, in root: URL) throws -> URL {
+        switch kind {
+        case .tokenizerMetadataOnly:
+            try install(in: root, files: ["config.json", "tokenizer_config.json", "model.safetensors"])
+        case .emptyWeightMap:
+            try install(in: root, files: ["config.json", "tokenizer.json"], index: [])
+        case .missingVisionProcessor:
+            try install(in: root, files: ["config.json", "tokenizer.json", "model.safetensors"])
+        }
+    }
+
     /// `models--org--model-4bit` with refs/main → commit and a snapshot whose files
     /// are symlinks into blobs/, as the Hugging Face cache writes them.
     static func install(in root: URL, files: [String], index shards: [String]? = nil, ref: String? = commit) throws -> URL {
@@ -43,6 +68,47 @@ struct LocalModelStoreTests {
             try store.installedSnapshot(for: ModelReference(kind: .mlx, repo: Self.repo))
         }
         #expect(!FileManager.default.fileExists(atPath: store.weightsDirectory(repo: Self.repo).path))
+    }
+
+    @Test(arguments: PartialSnapshot.allCases)
+    func partialFilesReportTheExactIncompleteRequirement(kind: PartialSnapshot) throws {
+        let root = try TemporaryDirectory()
+        _ = try Self.installPartial(kind, in: root.url)
+        let store: any ModelStore = LocalModelStore(rootDirectory: root.url)
+        #expect(throws: ProviderError.assetsIncomplete(repo: Self.repo, missing: kind.missing)) {
+            try store.installedSnapshot(for: ModelReference(kind: .mlx, repo: Self.repo), role: kind.role)
+        }
+    }
+
+    @Test func anEmptyIndexWithRealFallbackWeightsIsStructurallyComplete() throws {
+        let root = try TemporaryDirectory()
+        _ = try Self.install(in: root.url, files: ["config.json", "tokenizer.json", "model.safetensors"], index: [])
+        let installed = try LocalModelStore(rootDirectory: root.url)
+            .installedSnapshot(for: ModelReference(kind: .mlx, repo: Self.repo), role: .text)
+        #expect(installed.files.contains("model.safetensors"))
+    }
+
+    @Test func aMalformedIndexIsIncompleteEvenWithFallbackWeights() throws {
+        let root = try TemporaryDirectory()
+        _ = try Self.install(in: root.url, files: ["config.json", "tokenizer.json", "model.safetensors", "model.safetensors.index.json"])
+        let store = LocalModelStore(rootDirectory: root.url)
+        #expect(throws: ProviderError.assetsIncomplete(repo: Self.repo, missing: ["model.safetensors.index.json"])) {
+            try store.installedSnapshot(for: ModelReference(kind: .mlx, repo: Self.repo), role: .text)
+        }
+    }
+
+    @Test func processorCompletenessIsRoleSpecificAndFollowsSymlinkTargets() throws {
+        let root = try TemporaryDirectory()
+        let snapshot = try Self.install(in: root.url, files: ["config.json", "tokenizer.json", "model.safetensors", "preprocessor_config.json"])
+        let store: any ModelStore = LocalModelStore(rootDirectory: root.url)
+        let reference = ModelReference(kind: .mlx, repo: Self.repo)
+        #expect(try store.installedSnapshot(for: reference, role: .vision).files.contains("preprocessor_config.json"))
+        let target = snapshot.appending(path: "preprocessor_config.json").resolvingSymlinksInPath()
+        try FileManager.default.removeItem(at: target)
+        #expect(throws: ProviderError.assetsIncomplete(repo: Self.repo, missing: ["preprocessor_config.json"])) {
+            try store.installedSnapshot(for: reference, role: .vision)
+        }
+        #expect(try store.installedSnapshot(for: reference, role: .text).commit == Self.commit)
     }
 
     @Test func aShardNamedInTheIndexButAbsentIsIncomplete() throws {

@@ -34,23 +34,27 @@ private final class MappingModelFixture {
     let management: ModelManagement
     let controller: ModelManagerController
     let source: URL
-    init(gate: MappingInstallGate? = nil) throws {
+    init(gate: MappingInstallGate? = nil, role: ModelRole = .text) throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("Models608-\(UUID())")
         source = root.appendingPathComponent("source")
         store = LocalModelStore(rootDirectory: root.appendingPathComponent("Models"))
         var files: [CatalogFile] = []
-        for (name, data) in [("config.json", Data("{}".utf8)), ("tokenizer.json", Data("{}".utf8)),
-                             ("model.safetensors", Data(repeating: 0x60, count: 16_384)),
-                             ("README.md", Data("Synthetic adapter fixture, no inference".utf8))] {
+        var contents = [("config.json", Data("{}".utf8)), ("tokenizer.json", Data("{}".utf8)),
+                        ("model.safetensors", Data(repeating: 0x60, count: 16_384)),
+                        ("README.md", Data("Synthetic adapter fixture, no inference".utf8))]
+        if role == .vision { contents.append(("preprocessor_config.json", Data("{}".utf8))) }
+        for (name, data) in contents {
             try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
             try data.write(to: source.appendingPathComponent(name))
             files.append(CatalogFile(path: name,
                 sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(), bytes: Int64(data.count)))
         }
         entry = ModelCatalog.Entry(id: "synthetic-text", reference: .init(kind: .mlx,
-            repo: "adapter608/text", revision: String(repeating: "a", count: 40)), role: .text,
+            repo: "adapter608/text", revision: String(repeating: "a", count: 40)), role: role,
             files: files, totalBytes: files.reduce(0) { $0 + $1.bytes }, licence: .init(spdx: "Apache-2.0", files: ["README.md"]))
-        let profile = ModelProfile(id: "synthetic-profile", name: "Synthetic fixture", text: entry.reference, vision: nil)
+        let profile = ModelProfile(id: "synthetic-profile", name: "Synthetic fixture",
+            text: role == .vision ? ModelProfile.system : entry.reference,
+            vision: role == .vision ? entry.reference : nil)
         let installer = ModelInstaller(store: store, transport: MappingNoNetwork(),
             availableBytes: { _ in gate?.availableBytes() ?? .max })
         management = ModelManagement(store: store,
@@ -97,6 +101,67 @@ private final class MappingModelFixture {
 
 @Suite @MainActor
 struct ModelManagerControllerMappingTests {
+    enum PartialSnapshot: CaseIterable, Equatable, Sendable {
+        case tokenizerMetadataOnly, emptyWeightMap, missingVisionProcessor
+        var role: ModelRole { self == .missingVisionProcessor ? .vision : .text }
+        var missing: [String] {
+            switch self {
+            case .tokenizerMetadataOnly: ["tokenizer.json"]
+            case .emptyWeightMap: ["*.safetensors"]
+            case .missingVisionProcessor: ["preprocessor_config.json"]
+            }
+        }
+    }
+
+    @Test(arguments: PartialSnapshot.allCases)
+    func actualPartialSnapshotShowsAssetsIncompleteAndCannotBeUsed(kind: PartialSnapshot) async throws {
+        let fixture = try MappingModelFixture(role: kind.role); defer { fixture.clean() }
+        try fixture.installUnverified()
+        _ = try await fixture.controller.verify(entryID: fixture.entry.id)
+        let recordURL = fixture.store.installRecordURL(repo: fixture.entry.repo, commit: fixture.entry.commit)
+        let record = try Data(contentsOf: recordURL)
+        let snapshot = fixture.store.snapshotDirectory(repo: fixture.entry.repo, commit: fixture.entry.commit)
+        switch kind {
+        case .tokenizerMetadataOnly:
+            try FileManager.default.removeItem(at: snapshot.appending(path: "tokenizer.json"))
+            try Data("{}".utf8).write(to: snapshot.appending(path: "tokenizer_config.json"))
+        case .emptyWeightMap:
+            try FileManager.default.removeItem(at: snapshot.appending(path: "model.safetensors"))
+            try Data(#"{"weight_map":{}}"#.utf8).write(to: snapshot.appending(path: "model.safetensors.index.json"))
+        case .missingVisionProcessor:
+            try FileManager.default.removeItem(at: snapshot.appending(path: "preprocessor_config.json"))
+        }
+        // The same public runtime query and real controller must agree, even
+        // though the old install record still exists on disk.
+        #expect(throws: ProviderError.assetsIncomplete(repo: fixture.entry.repo, missing: kind.missing)) {
+            try fixture.store.installedSnapshot(for: fixture.entry.reference, role: kind.role)
+        }
+        let model = ModelManagerModel(backend: fixture.controller)
+        await model.refresh()
+        let row = try #require(model.rows.first)
+        #expect(row.state == .assetsIncomplete(missing: kind.missing))
+        #expect(ModelManagerModel.stateText(row.state) == "Assets incomplete")
+        #expect(model.canInstall(row) && !model.canMeasure(row) && !model.canVerify(row))
+        #expect(model.selectedProfile?.selectable == false)
+        #expect(model.selectedProfile?.blockingEntryIDs == [fixture.entry.id])
+        #expect(model.snapshot?.profileChosen == false)
+        #expect(try Data(contentsOf: recordURL) == record, "classification is read-only")
+    }
+
+    @Test(arguments: [ModelRole.text, .vision])
+    func actualAbsentAndCompleteUnverifiedSnapshotsKeepTheirDistinctStates(role: ModelRole) async throws {
+        let fixture = try MappingModelFixture(role: role); defer { fixture.clean() }
+        let model = ModelManagerModel(backend: fixture.controller)
+        await model.refresh()
+        #expect(model.rows.first?.state == .missing)
+        #expect(ModelManagerModel.stateText(try #require(model.rows.first).state) == "Not installed")
+        try fixture.installUnverified()
+        await model.refresh()
+        #expect(model.rows.first?.state == .installedUnverified)
+        #expect(ModelManagerModel.stateText(try #require(model.rows.first).state) == "Not verified")
+        #expect(fixture.store.installRecord(repo: fixture.entry.repo, commit: fixture.entry.commit) == nil)
+    }
+
     @Test func actualCatalogProfilesPreserveRolesBlockingAndRecommendations() throws {
         let catalog = try ModelCatalog.shipped()
         let rows = ModelManagerController.profileRows(catalog: catalog, verified: [], system: .available)

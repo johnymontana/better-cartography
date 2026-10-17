@@ -22,6 +22,18 @@ public protocol ModelStore: Sendable {
     func weightsDirectory(repo: String) -> URL
 }
 
+extension ModelStore {
+    /// The same resolved snapshot with the files required by its explicit role.
+    /// This is a query, not installation or hash verification; existing store
+    /// witnesses remain unchanged and every caller shares the runtime validator.
+    public func installedSnapshot(for reference: ModelReference, role: ModelRole) throws(ProviderError) -> InstalledModel {
+        let installed = try installedSnapshot(for: reference)
+        let missing = LocalModelStore.missingFiles(in: installed.directory, listing: installed.files, role: role)
+        guard missing.isEmpty else { throw .assetsIncomplete(repo: reference.repo, missing: missing) }
+        return installed
+    }
+}
+
 /// A complete snapshot on disk.
 public struct InstalledModel: Sendable, Equatable {
     public var reference: ModelReference

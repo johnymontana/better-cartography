@@ -78,36 +78,44 @@ public struct LocalModelStore: ModelStore {
 
     /// The files an MLX snapshot needs that are absent (a dangling symlink counts
     /// as absent): config.json, a tokenizer, and every weight shard the index
-    /// names, or at least one `.safetensors` file when there is no index.
-    static func missingFiles(in directory: URL, listing: [String]) -> [String] {
+    /// names, or at least one `.safetensors` file when there is no usable index.
+    /// Vision additionally needs its image processor. Tokenizer configuration
+    /// alone carries no vocabulary for the actual local tokenizer loader.
+    static func missingFiles(in directory: URL, listing: [String], role: ModelRole = .text) -> [String] {
         let fileManager = FileManager.default
         func present(_ name: String) -> Bool {
             fileManager.fileExists(atPath: directory.appending(path: name).path)
         }
         var missing: [String] = []
         if !present("config.json") { missing.append("config.json") }
-        if !present("tokenizer.json"), !present("tokenizer_config.json") { missing.append("tokenizer.json") }
+        if !present("tokenizer.json") { missing.append("tokenizer.json") }
+        let hasWeights = listing.contains { $0.hasSuffix(".safetensors") && present($0) }
         let index = "model.safetensors.index.json"
         if present(index) {
             if let data = fileManager.contents(atPath: directory.appending(path: index).path),
                let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let weightMap = object["weight_map"] as? [String: String] {
                 let named = Set(weightMap.values).sorted()
-                let absent = named.filter { !present($0) }
-                // mlx-swift-lm uses the index only when every file it names exists, else the
-                // conventional model*.safetensors. Uploads often carry a stale index from the
-                // unquantized source (Qwen3-VL-4B-Instruct-4bit names two shards and ships one
-                // model.safetensors): with none of the named files present and a conventional
-                // file present, the snapshot is complete. Some named shards present and some
-                // absent is a partial download.
-                let conventional = listing.contains { $0.hasPrefix("model") && $0.hasSuffix(".safetensors") && !named.contains($0) && present($0) }
-                if !(absent.count == named.count && conventional) { missing += absent }
+                if named.isEmpty {
+                    if !hasWeights { missing.append("*.safetensors") }
+                } else {
+                    let absent = named.filter { !present($0) }
+                    // mlx-swift-lm uses the index only when every file it names exists, else the
+                    // conventional model*.safetensors. Uploads often carry a stale index from the
+                    // unquantized source (Qwen3-VL-4B-Instruct-4bit names two shards and ships one
+                    // model.safetensors): with none of the named files present and a conventional
+                    // file present, the snapshot is complete. Some named shards present and some
+                    // absent is a partial download.
+                    let conventional = listing.contains { $0.hasPrefix("model") && $0.hasSuffix(".safetensors") && !named.contains($0) && present($0) }
+                    if !(absent.count == named.count && conventional) { missing += absent }
+                }
             } else {
                 missing.append(index)
             }
-        } else if !listing.contains(where: { $0.hasSuffix(".safetensors") && present($0) }) {
+        } else if !hasWeights {
             missing.append("*.safetensors")
         }
+        if role == .vision, !present("preprocessor_config.json") { missing.append("preprocessor_config.json") }
         return missing
     }
 

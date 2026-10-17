@@ -49,9 +49,9 @@ public struct MLXModelProvider: MeasurableProvider, TokenCountingProvider {
             capabilities: Self.capabilities(for: role),
             // The snapshot `load` uses: `reference.revision` (a pinned commit, #42)
             // rather than `refs/main`, so availability and load agree.
-            weightsLocation: { _ in Self.snapshotDirectory(store: store, reference: reference) },
+            weightsLocation: { _ in Self.snapshotDirectory(store: store, reference: reference, role: role) },
             load: { configuration, progressHandler in
-                let installed = try store.installedSnapshot(for: reference)
+                let installed = try store.installedSnapshot(for: reference, role: role)
                 let local = ModelConfiguration(directory: installed.directory,
                                                extraEOSTokens: configuration.extraEOSTokens)
                 return try await loadModelContainer(
@@ -73,12 +73,12 @@ public struct MLXModelProvider: MeasurableProvider, TokenCountingProvider {
 
     /// The installed snapshot `reference` resolves to, or the store's not-installed
     /// path for its repository.
-    static func snapshotDirectory(store: any ModelStore, reference: ModelReference) -> URL {
-        (try? store.installedSnapshot(for: reference))?.directory ?? store.weightsDirectory(repo: reference.repo)
+    static func snapshotDirectory(store: any ModelStore, reference: ModelReference, role: ModelRole) -> URL {
+        (try? store.installedSnapshot(for: reference, role: role))?.directory ?? store.weightsDirectory(repo: reference.repo)
     }
 
     public var identity: ModelIdentity {
-        let installed = try? store.installedSnapshot(for: reference)
+        let installed = try? store.installedSnapshot(for: reference, role: role)
         return ModelIdentity(reference: reference, resolvedCommit: installed?.commit,
                              runtime: ProviderRuntime.mlxSwiftLM,
                              quantization: installed.flatMap { Self.quantization(in: $0.directory) },
@@ -87,7 +87,7 @@ public struct MLXModelProvider: MeasurableProvider, TokenCountingProvider {
 
     public func availability() async -> ProviderAvailability {
         do {
-            _ = try store.installedSnapshot(for: reference)
+            _ = try store.installedSnapshot(for: reference, role: role)
         } catch {
             switch error {
             case .assetsMissing(let repo, let path): return .unavailable(.assetsMissing(repo: repo, expectedPath: path))
@@ -97,7 +97,7 @@ public struct MLXModelProvider: MeasurableProvider, TokenCountingProvider {
         }
         if state.withLock({ $0.loadTask != nil }) { return .busy }
         return Self.map(await model.availability, repo: reference.repo,
-                        expectedPath: Self.snapshotDirectory(store: store, reference: reference).path)
+                        expectedPath: Self.snapshotDirectory(store: store, reference: reference, role: role).path)
     }
 
     /// `MLXLanguageModel`'s availability in provider terms. `.downloading` cannot
@@ -113,7 +113,7 @@ public struct MLXModelProvider: MeasurableProvider, TokenCountingProvider {
     }
 
     var declared: ProviderCapabilities {
-        let installed = try? store.installedSnapshot(for: reference)
+        let installed = try? store.installedSnapshot(for: reference, role: role)
         return ProviderCapabilities(LanguageModelCapabilities(Self.capabilities(for: role)),
                                     contextTokens: installed.flatMap { Self.contextTokens(in: $0.directory) })
     }
@@ -148,7 +148,7 @@ public struct MLXModelProvider: MeasurableProvider, TokenCountingProvider {
         progress(LoadProgress(stage: .resolvingAssets))
         broadcaster.send(.loading(LoadProgress(stage: .resolvingAssets)))
         do {
-            _ = try store.installedSnapshot(for: reference)
+            _ = try store.installedSnapshot(for: reference, role: role)
         } catch {
             await fail(error)
             throw error
