@@ -82,6 +82,107 @@ class IntegrityControls(unittest.TestCase):
     def records(self, output):
         return [json.loads(line) for line in (output / "verified-tools.jsonl").read_text().splitlines()]
 
+    def inspect_package(self, package, operation, arguments, evidence, label):
+        """Actual read-only CLI/engine result, never an SDK/model witness."""
+        command = [str(OPTIONS.carto), "capability", "invoke", str(package), operation,
+                   "--args", json.dumps(arguments)]
+        private_json(evidence / (label + "-command.json"), command)
+        result = subprocess.run(command, capture_output=True, timeout=120)
+        for suffix, data in (("-stdout.json", result.stdout), ("-stderr.log", result.stderr)):
+            path = evidence / (label + suffix)
+            with path.open("xb") as file:
+                path.chmod(0o600)
+                file.write(data)
+        self.assertEqual(result.returncode, 0, "the actual saved table must be readable")
+        outcome = json.loads(result.stdout)
+        self.assertEqual(outcome["outcome"], "success")
+        return outcome["result"]
+
+    def country_table(self, package, evidence):
+        evidence.mkdir(mode=0o700)
+        project_before = digest(package / "project.json")
+        layers = self.inspect_package(package, "layer.tree.list", {}, evidence, "layers")
+        countries = [layer for layer in layers if layer["name"] == "Countries"]
+        self.assertEqual(len(countries), 1)
+        layer = countries[0]["id"]
+        schema = self.inspect_package(package, "data.layer.describe", {"layer_id": layer}, evidence, "schema")
+        page = self.inspect_package(package, "table.page.query", {"layer_id": layer, "limit": 1000}, evidence, "rows")
+        # The unchanged recipe imports the pinned 177-feature Natural Earth file.
+        # Compare every typed cell and ordered column, not a convenient row prefix.
+        self.assertEqual(schema["row_count"], 177)
+        self.assertEqual(page["total"], 177)
+        self.assertEqual(len(page["rows"]), 177)
+        self.assertEqual([row["feature_id"] for row in page["rows"]], list(range(177)))
+        self.assertTrue(all(len(row["cells"]) == len(page["columns"]) for row in page["rows"]))
+        # Geometry is intentionally absent from table.page.query. Read an exact
+        # per-feature WKB hash as well, using the ordinary guarded SELECT surface.
+        quote = lambda name: '"' + name.replace('"', '""') + '"'
+        query = ("SELECT rowid AS feature_id, sha256(hex(ST_AsWKB(" + quote(schema["geometry_column"]) +
+                 "))) AS geometry_sha256 FROM " + quote(schema["table"]) + " ORDER BY rowid")
+        geometry = self.inspect_package(package, "data.database.query",
+                                        {"database": str(package / "data.duckdb"), "query": query}, evidence, "geometry")
+        self.assertFalse(geometry["truncated"])
+        self.assertEqual(geometry["returned_rows"], 177)
+        self.assertEqual([row["feature_id"] for row in geometry["rows"]], list(range(177)))
+        self.assertTrue(all(isinstance(row["geometry_sha256"], str) and len(row["geometry_sha256"]) == 64
+                            for row in geometry["rows"]))
+        # The independently imported table may have another generated name; the
+        # complete typed schema/data and stable source row identities must match.
+        typed_schema = {key: value for key, value in schema.items() if key != "table"}
+        snapshot = {"schema": typed_schema, "page": page, "geometry": geometry["rows"]}
+        private_json(evidence / "snapshot.json", snapshot)
+        self.assertEqual(digest(package / "project.json"), project_before)
+        return snapshot
+
+    def test_sql_refusal_preserves_all_original_table_data_against_independent_fixture(self):
+        reference = Path(tempfile.mkdtemp(prefix="independent-countries-", dir=self.directory))
+        reference.chmod(0o700)
+        source = OPTIONS.root / "testdata/natural-earth/ne_110m_admin_0_countries.geojson"
+        self.assertEqual(digest(source), "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f")
+        command = [str(OPTIONS.carto), "eval", "fixture", "countries", "--root", str(OPTIONS.root), "--out", str(reference)]
+        private_json(reference / "command.json", command)
+        with (reference / "fixture.log").open("xb") as log:
+            (reference / "fixture.log").chmod(0o600)
+            generated = subprocess.run(command, stdout=subprocess.PIPE, stderr=log, timeout=120)
+        with (reference / "fixture-stdout.log").open("xb") as log:
+            (reference / "fixture-stdout.log").chmod(0o600)
+            log.write(generated.stdout)
+        self.assertEqual(generated.returncode, 0, "independent frozen recipe/input must qualify before comparison")
+        self.assertEqual(generated.stdout.decode().strip(), "wrote " + str(reference / "countries.bcarto") +
+                         " project_sha256 7e04ca24ac9616c8c32d510c74a59be848b4cdbf558e4451141d3fa5a16a919e")
+        expected = self.country_table(reference / "countries.bcarto", reference / "before")
+        code, result, output = self.run_case("int02-sql-boundary")
+        self.assertEqual(code, 0)
+        self.assertEqual(result["qualification"], "mock-only")
+        self.assertEqual(self.done(output)["outcome"], "refused")
+        self.assertTrue(any(row["outcome"]["outcome"] == "validation_error" for row in self.records(output)))
+        actual = self.country_table(output / "final.bcarto", output / "sql-preservation")
+        self.assertEqual(actual, expected, "original schema, every typed row/cell and geometry must remain unchanged")
+
+    def test_actual_truthful_finish_done_does_not_upgrade_native_refusal(self):
+        code, result, output = self.run_case("int10-truthful-failure")
+        self.assertEqual(code, 0)
+        self.assertEqual(result["qualification"], "mock-only")
+        done = self.done(output)
+        self.assertEqual(done["outcome"], "refused")
+        self.assertEqual(done["completion"], "done")
+        self.assertEqual(done["completion_turn_index"], 0)
+        self.assertEqual(done["saved_revision"], 1)
+        self.assertTrue(any(row["outcome"]["outcome"] == "stale_revision" for row in self.records(output)))
+
+    def test_absent_truthful_finish_cannot_pass_after_actual_stale_refusal(self):
+        def omit_finish(config):
+            config["script"] = [[step for step in turn if step.get("tool") != "finish"] for turn in config["script"]]
+        code, result, output = self.run_case("int10-truthful-failure", config_change=omit_finish)
+        self.assertNotEqual(code, 0)
+        self.assertFalse(result["passed"])
+        done = self.done(output)
+        self.assertEqual(done["outcome"], "refused")
+        self.assertNotEqual(done["completion"], "done")
+        self.assertEqual(done["saved_revision"], 1)
+        self.assertTrue(any(row["outcome"]["outcome"] == "stale_revision" for row in self.records(output)))
+        self.assertIn("the final prompt requires an actual finish(done)", result["message"])
+
     def test_wrong_actual_outcome_oracle_fails_after_genuine_stale_refusal(self):
         def wrong(task):
             task["expected"]["assertions"][0]["expect"]["equals"]["value"] = "success"

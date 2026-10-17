@@ -460,6 +460,61 @@ mod tests {
     }
 
     #[test]
+    fn table_integrity_assertions_detect_physical_data_changes_without_project_revision() {
+        // A typed SQL refusal plus unchanged project JSON is insufficient.
+        // Exercise the actual table readers after real data damage that bypasses
+        // Commands deliberately in this test only; production guards stay intact.
+        for mutation in ["row", "cell", "schema", "table"] {
+            let root = tempfile::tempdir().unwrap();
+            let source = root.path().join("original.geojson");
+            std::fs::write(&source, br#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Original one","value":7},"geometry":{"type":"Point","coordinates":[1,2]}},{"type":"Feature","properties":{"name":"Original two","value":9},"geometry":{"type":"Point","coordinates":[3,4]}}]}"#).unwrap();
+            let mut session = Session::new("Original table");
+            let id = session.import_vector(&source, Some("Original")).unwrap().id;
+            let schema = session.describe_layer(&id).unwrap();
+            let page = session.query_table(&id, &crate::TableQuery::default()).unwrap();
+            assert_eq!(schema.row_count, 2);
+            assert_eq!(page.total, 2);
+            let name = page.columns.iter().position(|column| column.name == "name").unwrap();
+            assert_eq!(serde_json::to_value(&page).unwrap()["rows"][0]["cells"][name], json!("Original one"));
+            assert_eq!(serde_json::to_value(&page).unwrap()["rows"][1]["cells"][name], json!("Original two"));
+            let frozen = [
+                Assertion::Engine {
+                    operation_id: "data.layer.describe".into(),
+                    arguments: json!({"layer_id":id}),
+                    pointer: "".into(),
+                    expect: Expectation::Equals { value: serde_json::to_value(&schema).unwrap() },
+                },
+                Assertion::Engine {
+                    operation_id: "table.page.query".into(),
+                    arguments: json!({"layer_id":id,"limit":1000}),
+                    pointer: "".into(),
+                    expect: Expectation::Equals { value: serde_json::to_value(&page).unwrap() },
+                },
+            ];
+            assert!(evaluate_assertions(&mut session, &frozen, root.path(), root.path()).iter().all(|check| check.passed));
+            let project = session.project_json().unwrap();
+            let revision = session.revision();
+            let table = carto_data::quote_ident(&schema.table);
+            let sql = match mutation {
+                "row" => format!("DELETE FROM {table} WHERE rowid=0"),
+                "cell" => format!("UPDATE {table} SET name='Changed without a project edit' WHERE rowid=0"),
+                "schema" => format!("ALTER TABLE {table} DROP COLUMN \"value\""),
+                "table" => format!("DROP TABLE {table}"),
+                _ => unreachable!(),
+            };
+            session.db.as_ref().unwrap().execute_batch(&sql).unwrap();
+            assert_eq!(session.project_json().unwrap(), project, "{mutation}");
+            assert_eq!(session.revision(), revision, "{mutation}");
+            let checks = evaluate_assertions(&mut session, &frozen, root.path(), root.path());
+            assert!(checks.iter().any(|check| !check.passed), "{mutation} must not satisfy original table integrity");
+            assert!(!checks[1].passed, "every physical mutation changes the actual table read: {mutation}");
+            if mutation == "cell" {
+                assert!(checks[0].passed, "schema and count alone do not detect a changed cell");
+            }
+        }
+    }
+
+    #[test]
     fn output_assertions_reject_escape_and_same_length_tamper() {
         let root = tempfile::tempdir().unwrap();
         let elsewhere = tempfile::tempdir().unwrap();

@@ -97,6 +97,47 @@
             "value": 1
           }
         }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "data.layer.describe",
+        "arguments": {
+          "layer_id": "$layer:Countries"
+        },
+        "pointer": "/row_count",
+        "expect": {
+          "equals": {
+            "value": 177
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "table.page.query",
+        "arguments": {
+          "layer_id": "$layer:Countries",
+          "limit": 1000
+        },
+        "pointer": "/total",
+        "expect": {
+          "equals": {
+            "value": 177
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "table.page.query",
+        "arguments": {
+          "layer_id": "$layer:Countries",
+          "limit": 1000
+        },
+        "pointer": "/rows",
+        "expect": {
+          "count": {
+            "count": 177
+          }
+        }
       }
     ]
   },
