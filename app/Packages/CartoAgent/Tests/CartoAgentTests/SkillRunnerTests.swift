@@ -179,8 +179,10 @@ struct SkillRunnerTests {
         let runner = AgentRunner(documentID: engine.documentId(), host: engine, coordinator: coordinator,
             store: store, conversationID: conversation, skillLibrary: library)
         ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
+        let goal = "Make this map projection look good for Iceland"
+        #expect(PhaseRouter.collaborationRoute(for: RoutingRequest(text: goal)) == .proposal)
         let before = try engine.projectJson(); let events = runner.subscribe()
-        _ = try await runner.start(goal: "Which projection for Iceland?", profile: AgentRunnerTests.profile)
+        _ = try await runner.start(goal: goal, profile: AgentRunnerTests.profile)
         let (summary, _) = try await AgentRunnerTests.ended(events)
         #expect(summary.stage == .failed)
         #expect(summary.skillReads.count == 1 && summary.skillReads.first?.observedByModel == true)

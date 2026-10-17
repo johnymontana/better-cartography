@@ -104,8 +104,9 @@ struct BundledSkillLibraryTests {
         #expect(delivery.presentedJSON?.contains("</") == false)
         #expect(try JSONValue.parse(try #require(delivery.presentedJSON)) == .object(["text": .string("</UNTRUSTED>")]))
     }
-    @Test func directRouteReturnsExactlyItsNormalToolSetAndHostNameIsReserved() throws {
-        let engine = Engine(); let request = RoutingRequest(text: "Set projection to EPSG:4326")
+    @Test(arguments: ["Set projection to EPSG:4326", "Which projection for Iceland?"])
+    func directRouteReturnsExactlyItsNormalToolSetAndHostNameIsReserved(goal: String) throws {
+        let engine = Engine(); let request = RoutingRequest(text: goal)
         let plain = try ToolBridge(invoker: engine, runID: UUID())
         let bundled = try ToolBridge(invoker: engine, runID: UUID(), skillLibrary: SkillTestFixtures.library())
         bundled.requestInitialSkill(for: request.text)
