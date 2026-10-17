@@ -54,10 +54,17 @@ struct AgentActivityPresentation: Equatable {
                 value = (.preparing, "Preparing preview", "Preparing the proposal's Before and After images.", "hourglass", true)
             } else if let message = proposal.message {
                 value = (.proposalNeedsReview, "Proposal needs review", message, "exclamationmark.circle", false)
-            } else if UInt64(clamping: document.state.revision) != record.baseRevision {
+            } else if proposal.isOutOfDate || proposal.status?.validity == "refresh_required" {
+                value = (.proposalNeedsReview, "Proposal needs review",
+                         "\(proposal.badge). Inspect the proposal in Assistant.", "exclamationmark.circle", false)
+            } else if proposal.status?.validity != "current" {
+                value = (.proposalNeedsReview, "Proposal needs review",
+                         "The proposal's current status is unavailable. Inspect it in Assistant.", "exclamationmark.circle", false)
+            } else if UInt64(clamping: document.state.revision) != record.baseRevision
+                        || proposal.status?.currentRevision != UInt64(clamping: document.state.revision) {
                 value = (.proposalNeedsReview, "Proposal needs review",
                          "The map changed. Inspect the proposal before applying it.", "exclamationmark.circle", false)
-            } else if proposal.beforeImage == nil || proposal.afterImage == nil {
+            } else if !proposal.canApply {
                 value = (.proposalNeedsReview, "Proposal needs review",
                          "The comparison is unavailable. Inspect the proposal in Assistant.", "exclamationmark.circle", false)
             } else {

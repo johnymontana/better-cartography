@@ -65,6 +65,7 @@ struct AgentProposalTests {
         #expect(preparing.title == "Preparing preview" && preparing.progress == nil && !preparing.canStop)
         let deadline = Date().addingTimeInterval(15)
         while proposal.isBusy, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(proposal.status?.validity == "current" && proposal.canApply)
         #expect(AgentActivityPresentation(document: document).kind == .proposalReady)
         proposal.showingAfter = false; proposal.hideCard()
         let defaults = try #require(UserDefaults(suiteName: "727-proposal-\(UUID())"))
@@ -81,11 +82,46 @@ struct AgentProposalTests {
         let ready = AgentActivityPresentation(document: document)
         #expect(ready.kind == .proposalReady && !ready.canStop && !ready.showsStop)
         let manager = try #require(document.undoManager); manager.beginUndoGrouping()
-        document.performEngineEdit("Manual name") { try $0.renameLayer(id: layer, name: "Manual trail") }
+        document.performEngineEdit("Manual opacity") { try $0.setLayerOpacity(id: layer, opacity: 0.7) }
         manager.endUndoGrouping()
+        #expect(AgentActivityPresentation(document: document).kind != .proposalReady)
+        proposal.refreshStatus(); try await settle(proposal)
+        #expect(proposal.isOutOfDate && !proposal.canApply && !proposal.hasComparison)
         #expect(AgentActivityPresentation(document: document).kind == .proposalNeedsReview)
         await proposal.discard()
+        #expect(!proposal.hasProposal)
         #expect(AgentActivityPresentation(document: document).kind != .proposalReady)
+    }
+
+    @Test func activityWaitsForActualRefreshedComparisonAndNeverCallsAppliedChangesReady() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let manager = try #require(document.undoManager)
+        manager.beginUndoGrouping(); document.importFile(at: directory.appendingPathComponent("trail.geojson")); manager.endUndoGrouping()
+        let other = try #require(document.engine.listLayers().first { $0.id != layer }).id
+        try await stage(document, layer: layer, id: "toolbar-refresh")
+        let proposal = document.proposalModel
+        #expect(proposal.canApply && AgentActivityPresentation(document: document).kind == .proposalReady)
+        manager.beginUndoGrouping()
+        #expect(document.performEngineEdit("Other layer opacity") { try $0.setLayerOpacity(id: other, opacity: 0.2) })
+        manager.endUndoGrouping()
+        let project = try document.engine.projectJson(); let revision = document.engine.revision()
+        let undo = manager.undoActionName; let dirty = document.isDocumentEdited
+        proposal.refreshStatus()
+        let pending = AgentActivityPresentation(document: document)
+        #expect(proposal.isBusy && !proposal.canApply)
+        #expect(pending.title == "Preparing preview" && !pending.canStop && !pending.showsStop)
+        try await settle(proposal)
+        #expect(proposal.record?.operationID != "toolbar-refresh")
+        #expect(proposal.status?.validity == "current" && proposal.status?.currentRevision == revision)
+        #expect(proposal.hasComparison && proposal.canApply)
+        #expect(AgentActivityPresentation(document: document).kind == .proposalReady)
+        #expect(try document.engine.projectJson() == project && document.engine.revision() == revision)
+        #expect(manager.undoActionName == undo && document.isDocumentEdited == dirty)
+        await proposal.apply()
+        #expect(proposal.hasAppliedCard && !proposal.hasProposal)
+        let applied = AgentActivityPresentation(document: document)
+        #expect(applied.kind != .proposalReady && !applied.canStop && !applied.showsStop)
     }
 
     @Test func explicitApplyCreatesOneNativeAssistantUndoAndStaleApplyKeepsManualEdit() async throws {
