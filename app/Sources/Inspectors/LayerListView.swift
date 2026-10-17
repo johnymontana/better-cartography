@@ -18,6 +18,12 @@ struct LayerListView: View {
 
     /// The layer whose name is being edited in place.
     @State private var renamingID: String?
+    @Environment(\.inspectorPresentationContext) private var presentation
+
+    init(state: DocumentState, document: MapDocument, initialRenameID: String? = nil) {
+        self.state = state; self.document = document
+        _renamingID = State(initialValue: initialRenameID)
+    }
 
     var body: some View {
         let nodes = LayerNode.tree(state.layers)
@@ -27,6 +33,11 @@ struct LayerListView: View {
                 isRenaming: renamingID == node.id,
                 outOfScale: outOfScaleHelp(node.id),
                 toggleVisibility: { toggle(node.layer) },
+                setLocked: { locked in
+                    document.performEngineEdit(locked ? "Lock Layer" : "Unlock Layer") { engine in
+                        try engine.setLayerLocked(id: node.id, locked: locked)
+                    }
+                },
                 commitRename: { commitRename(node, $0) },
                 drop: { [document] id, placement in
                     document.dropLayer(id, on: node.id, placement: placement)
@@ -52,6 +63,8 @@ struct LayerListView: View {
             }
         }
         .navigationTitle("Layers")
+        .id(presentation?.incarnation)
+        .onChange(of: presentation?.incarnation) { _, _ in renamingID = nil }
     }
 
     // MARK: - Scale ranges
@@ -208,7 +221,7 @@ struct LayerListView: View {
     }
 
     /// End an inline rename: `name` is the edited text, `nil` to cancel.
-    /// Runs once per rename (Return, Escape or the field losing focus).
+    /// Explicit acceptance uses the existing rename command; shell dismissal retains it.
     private func commitRename(_ node: LayerNode, _ name: String?) {
         guard renamingID == node.id else { return }
         renamingID = nil
@@ -264,6 +277,7 @@ private struct LayerRow: View {
     /// scale range, which dims it; `nil` when the layer is in range.
     let outOfScale: String?
     let toggleVisibility: () -> Void
+    let setLocked: (Bool) -> Void
     /// The edited name, or `nil` when the rename was cancelled.
     let commitRename: (String?) -> Void
     /// Move the layer with this id to where it was dropped on this row.
@@ -271,42 +285,26 @@ private struct LayerRow: View {
 
     @State private var rowHeight: CGFloat = 22
     @State private var dropPlacement: DropPlacement?
-    @State private var draft = ""
-    @FocusState private var nameFocused: Bool
 
     private var layer: LayerSummary { node.layer }
 
     var body: some View {
-        HStack(spacing: 6) {
-            Button(action: toggleVisibility) {
-                Image(systemName: layer.visible ? "eye" : "eye.slash")
-                    .foregroundStyle(layer.visible ? .primary : .tertiary)
-            }
-            .buttonStyle(.plain)
-            .help(layer.visible ? "Hide" : "Show")
+        VStack(spacing: 2) {
             if isRenaming {
-                TextField("Name", text: $draft)
-                    .focused($nameFocused)
-                    .onSubmit { commitRename(draft) }
-                    .onExitCommand { commitRename(nil) }
-                    .onAppear {
-                        draft = layer.name
-                        // A turn later, once the row (and a closing context
-                        // menu) has settled, or the focus does not stick.
-                        Task { nameFocused = true }
-                    }
-                    .onChange(of: nameFocused) { _, focused in
-                        if !focused { commitRename(draft) }
-                    }
+                CommitTextField(title: "Layer name", text: node.layer.name,
+                                validate: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { name in
+                    commitRename(name); return true
+                }
             } else {
-                Text(layer.name)
-                    .lineLimit(1)
-                    .foregroundStyle(layer.visible ? .primary : .secondary)
+                CartoLayerRow(title: layer.name, subtitle: layer.kind, systemImage: "map",
+                    isVisible: Binding(get: { layer.visible }, set: { _ in toggleVisibility() }),
+                    isLocked: Binding(get: { node.isLocked }, set: setLocked),
+                    isSelected: false, isGroup: node.isGroup, lockingEnabled: !node.inLockedGroup)
                     .modifier(OutOfScale(help: outOfScale))
             }
-            Spacer(minLength: 4)
-            badges
-                .modifier(OutOfScale(help: outOfScale))
+            if layer.opacity < 1 || layer.blend != "normal" || layer.minScale != nil || layer.maxScale != nil {
+                HStack { Spacer(); badges }.font(.caption)
+            }
         }
         .contentShape(Rectangle())
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = $0 }

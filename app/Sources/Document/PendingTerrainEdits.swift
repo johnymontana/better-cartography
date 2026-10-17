@@ -1,10 +1,11 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import Foundation
+import Observation
 
 /// Terrain text may be temporarily invalid while the engine retains the last
 /// valid preview. Such a draft must be corrected or discarded before writing.
 /// Unlike the accepted M1 inspector callbacks, these callbacks can fail.
-@MainActor
+@MainActor @Observable
 final class PendingTerrainEdits {
     private struct Entry {
         weak var edit: PendingTerrainEdit?

@@ -41,6 +41,8 @@ class MapDocument: DraftAwareDocument {
     nonisolated private let openingPublication = Mutex<DocumentFileIdentityRegistry.Publication?>(nil)
     @MainActor lazy var state = DocumentState()
     @MainActor lazy var terrainRequests = DocumentRequests()
+    /// Bounded UI presentation of reconciled receipts; never a history authority.
+    @MainActor lazy var inspectorHistory = MapHistoryPresentation()
     /// Pushes the selection and view into the engine as host context (#323).
     @MainActor private lazy var hostContextSync = HostContextSync(state: state, engine: engine)
 
@@ -506,6 +508,7 @@ class MapDocument: DraftAwareDocument {
     }
 
     func nativeHistoryDidReconcile(_ receipt: NativeHistoryReceipt) {
+        inspectorHistory.append(receipt)
         if receipt.document.contains(.tree) || receipt.layers.contains(where: { $0.facets.contains(.data) }) { state.schemas.reset() }
         switch receipt.stackChange {
         case .added:
@@ -525,6 +528,7 @@ class MapDocument: DraftAwareDocument {
 
     func nativeHistoryDidReplace(_ current: DocumentLifecycleControl) {
         proposalModel.refreshBinding()
+        inspectorHistory.reset()
         let removed = nativeUndoTargets.filter { !$0.value.history.sharesHistoryWith(other: current) }
         for (step, target) in removed {
             undoManager?.removeAllActions(withTarget: target)

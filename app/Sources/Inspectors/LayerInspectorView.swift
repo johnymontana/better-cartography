@@ -8,9 +8,10 @@ import SwiftUI
 struct LayerInspectorView: View {
     let state: DocumentState
     let document: MapDocument
+    var selectedLayerID: String?
 
     var body: some View {
-        if let id = state.selectedLayerID,
+        if let id = selectedLayerID ?? state.selectedLayerID,
            let layer = state.layers.first(where: { $0.id == id }) {
             VStack(alignment: .leading, spacing: 0) {
                 Divider()
@@ -42,7 +43,6 @@ private struct LayerPropertiesEditor: View {
     @State private var opacity: Double
     @State private var minScale: Double?
     @State private var maxScale: Double?
-    @FocusState private var focusedScale: ScaleEnd?
 
     private enum ScaleEnd: Hashable {
         case zoomedIn, zoomedOut
@@ -105,22 +105,15 @@ private struct LayerPropertiesEditor: View {
         .onChange(of: layer.opacity) { _, value in opacity = Double(value) * 100 }
         .onChange(of: layer.minScale) { _, value in minScale = value }
         .onChange(of: layer.maxScale) { _, value in maxScale = value }
-        // Leaving a scale field commits the range, like Return does; a turn
-        // later, once the field has written its value to the binding.
-        .onChange(of: focusedScale) { old, _ in
-            if old != nil { Task { commitScaleRange() } }
-        }
     }
 
     private func scaleField(_ title: String, value: Binding<Double?>, end: ScaleEnd) -> some View {
         HStack(spacing: 2) {
             Text("1 :").foregroundStyle(.secondary)
-            TextField(title, value: value, format: .number.grouping(.never), prompt: Text("any"))
+            InspectorOptionalNumberField(title: title, value: value, onCommit: commitScaleRange)
                 .labelsHidden()
                 .multilineTextAlignment(.trailing)
                 .frame(minWidth: 48, maxWidth: 84)
-                .focused($focusedScale, equals: end)
-                .onSubmit(commitScaleRange)
                 .help(title)
                 .accessibilityLabel("Hide beyond, \(title.lowercased())")
         }

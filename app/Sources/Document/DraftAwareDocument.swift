@@ -6,6 +6,8 @@ import AppKit
 /// must neither hide an accepted command nor dirty a successfully saved model.
 class DraftAwareDocument: BCSnapshotAwareDocument {
     @MainActor lazy var pendingEdits = PendingDocumentEdits(pendingState: pendingState)
+    /// Raw inspector fields validate together before legacy value/style owners flush.
+    @MainActor lazy var inspectorEdits = PendingTerrainEdits(pendingState: pendingState)
     @MainActor lazy var terrainEdits = PendingTerrainEdits(pendingState: pendingState)
     private var flushingPendingEdits = false
     nonisolated private let modelChanges = DocumentModelCheckpoints()
@@ -85,7 +87,10 @@ class DraftAwareDocument: BCSnapshotAwareDocument {
         guard !flushingPendingEdits else { throw PendingTerrainEditError.reentrantFlush }
         flushingPendingEdits = true
         defer { flushingPendingEdits = false }
-        try terrainEdits.flush { pendingEdits.flush() }
+        try terrainEdits.flush {
+            try inspectorEdits.flush()
+            pendingEdits.flush()
+        }
         try finishPendingDocumentEditPreflight()
     }
 
@@ -107,6 +112,7 @@ class DraftAwareDocument: BCSnapshotAwareDocument {
     }
 
     func discardPendingDocumentEdits() {
+        inspectorEdits.cancelAll()
         terrainEdits.cancelAll()
         pendingEdits.cancelAll()
     }

@@ -1,10 +1,11 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import Foundation
+import Observation
 import SwiftUI
 
 /// Inspector drafts are not Cocoa Bindings editors. Explicit Save must first
 /// hand text drafts to their controls, then hand complete styles to the engine.
-@MainActor
+@MainActor @Observable
 final class PendingDocumentEdits {
     enum Phase { case text, style }
 

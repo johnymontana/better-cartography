@@ -1,6 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
 import CartoAgent
+import Observation
 import SwiftUI
 
 /// Actual targeted controller state after a supported synchronous native action.
@@ -20,176 +21,411 @@ enum NativeViewReceipt {
 
     var summary: String {
         switch self {
-        case .labelsTool(let active): active ? "Enabled the target map's Labels Tool" : "Disabled the target map's Labels Tool"
-        case .layersSidebar(let visible): visible ? "Showed the target map's Layers sidebar" : "Hid the target map's Layers sidebar"
-        case .attributeTable(let visible): visible ? "Showed the target map's attribute table" : "Hid the target map's attribute table"
+        case .labelsTool(let active): active ? "The target map's Labels Tool is active" : "The target map's Labels Tool is inactive"
+        case .layersSidebar(let visible): visible ? "The target map's Layers sidebar is visible" : "The target map's Layers sidebar is hidden"
+        case .attributeTable(let visible): visible ? "The target map's attribute table is visible" : "The target map's attribute table is hidden"
         }
     }
 }
 
-final class MapWindowController: NSWindowController {
-    /// The canvas, which owns the viewport. The View menu's zoom items are
-    /// forwarded to it from here: the window controller is in the responder
-    /// chain whatever has focus (the layer list, an inspector field), the
-    /// canvas controller only while the canvas has it.
-    private var canvas: MapCanvasViewController?
+/// The document-targeted AppKit shell. Panel roots stay alive while docked,
+/// overlaid or parked; presentation never accepts a document edit.
+@MainActor
+final class MapWindowController: NSWindowController, NSMenuItemValidation {
+    private(set) var canvas: MapCanvasViewController?
     private var toolControl: NSSegmentedControl?
     private static let canvasTools = NSToolbarItem.Identifier("CanvasTools")
-    private static let chatToolbar = NSToolbarItem.Identifier("AgentChat")
+    private static let assistantToolbar = NSToolbarItem.Identifier("ShowAssistant")
+    private static let inspectorToolbar = NSToolbarItem.Identifier("Inspector")
+    private static let layersToolbar = NSToolbarItem.Identifier("Layers")
     private var attributeTable: NSSplitViewItem?
     private var layersSidebar: NSSplitViewItem?
-    private var chatPanel: NSSplitViewItem?
+    private var inspectorItem: NSSplitViewItem?
+    private var center: NSSplitViewController?
+    private var layersHost: NSViewController?
+    private var layersDock: NSViewController?
+    private var inspectorDock: NSViewController?
+    private var shell: MapShellContainer?
+    private var layersContext: InspectorPresentationContext?
+    private(set) var inspector: MapInspectorController?
+    private var preferencesStore = MapShellPreferencesStore(defaults: .standard)
+    private(set) var shellPreferences = MapShellPreferences()
+    private(set) var overlay: MapShellOverlay?
+    private(set) var layoutState = MapShellLayout.State(inspectorDocked: false, sidebarDocked: false)
+    private(set) var transitionRefusal: String?
+    private var applyingLayout = false
+    private var previousSize = NSSize.zero
+    #if DEBUG
+    private var nativeMeasurementWritten = false
+    private var nativeMeasurementScheduled = false
+    #endif
 
-    convenience init(document: MapDocument) {
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered, defer: false)
-        window.minSize = NSSize(width: 800, height: 500)
+    convenience init(document: MapDocument, preferences: UserDefaults = .standard, initialRenameID: String? = nil) {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.minSize = NSSize(width: MapShellLayout.minimumWindowWidth, height: MapShellLayout.minimumWindowHeight)
         window.toolbarStyle = .unified
-        window.center()
         self.init(window: window)
+        preferencesStore = MapShellPreferencesStore(defaults: preferences)
+        shellPreferences = preferencesStore.load()
         shouldCascadeWindows = true
-        windowFrameAutosaveName = "MapWindow"
-
-        let split = NSSplitViewController()
-        let layers = NSHostingController(rootView: SidebarView(document: document))
-        let sidebar = NSSplitViewItem(sidebarWithViewController: layers)
-        sidebar.minimumThickness = 220
-        sidebar.canCollapse = true
-        split.addSplitViewItem(sidebar)
-        self.layersSidebar = sidebar
-        let canvas = MapCanvasViewController(document: document)
-        let content = NSSplitViewController()
-        content.splitView.isVertical = false
-        content.addSplitViewItem(NSSplitViewItem(viewController: canvas))
+        // Isolated hostless tests use an injected defaults suite, and must not
+        // overwrite the owner's saved native window frame.
+        let savesFrame = preferences === UserDefaults.standard
+        windowFrameAutosaveName = savesFrame ? "MapWindow" : ""
+        let shell = MapShellContainer(); shell.loadViewIfNeeded(); self.shell = shell
+        let layersContext = InspectorPresentationContext(document: document)
+        self.layersContext = layersContext
+        let layers = NSHostingController(rootView: LayerListView(state: document.state, document: document, initialRenameID: initialRenameID)
+            .environment(\.inspectorPresentationContext, layersContext))
+        shell.addChild(layers); self.layersHost = layers
+        layersContext.dismissFocus = { [weak window] in if let window { window.makeFirstResponder(window) } }
+        let layersDock = NSViewController(); layersDock.view = NSView(); self.layersDock = layersDock
+        let sidebar = NSSplitViewItem(sidebarWithViewController: layersDock)
+        sidebar.minimumThickness = 220; sidebar.maximumThickness = 380; sidebar.canCollapse = true
+        shell.split.addSplitViewItem(sidebar); layersSidebar = sidebar
+        let canvas = MapCanvasViewController(document: document); self.canvas = canvas
+        let center = NSSplitViewController(); center.splitView.isVertical = false; self.center = center
+        let canvasItem = NSSplitViewItem(viewController: canvas); canvasItem.minimumThickness = 160
+        center.addSplitViewItem(canvasItem)
         let table = NSSplitViewItem(viewController: NSHostingController(rootView: AttributeTableView(document: document)))
-        table.minimumThickness = 160
-        table.canCollapse = true
-        table.isCollapsed = true
-        content.addSplitViewItem(table)
-        split.addSplitViewItem(NSSplitViewItem(viewController: content))
-        self.attributeTable = table
-        let chat = NSSplitViewItem(viewController: NSHostingController(rootView: AgentChatPanel(model: document.chatModel, document: document)))
-        chat.minimumThickness = 300
-        chat.canCollapse = true
-        chat.isCollapsed = true
-        split.addSplitViewItem(chat)
-        self.chatPanel = chat
-        window.contentViewController = split
-        self.canvas = canvas
+        table.minimumThickness = 160; table.canCollapse = true; table.isCollapsed = true
+        center.addSplitViewItem(table); attributeTable = table
+        let content = NSSplitViewItem(viewController: center); content.minimumThickness = 160
+        shell.split.addSplitViewItem(content)
+        let inspector = MapInspectorController(document: document, tab: shellPreferences.tab)
+        shell.addChild(inspector); inspector.loadViewIfNeeded(); self.inspector = inspector
+        let inspectorDock = NSViewController(); inspectorDock.view = NSView(); self.inspectorDock = inspectorDock
+        let trailing = NSSplitViewItem(inspectorWithViewController: inspectorDock)
+        trailing.minimumThickness = 300; trailing.maximumThickness = 480; trailing.canCollapse = true
+        shell.split.addSplitViewItem(trailing); inspectorItem = trailing
+        shell.split.canCollapsePanel = { [weak self] pane in
+            guard let self else { return true }
+            if let view = self.layersDock?.view, view === pane || view.isDescendant(of: pane) {
+                return self.layersContext?.hasPendingFields != true
+            }
+            if let view = self.inspectorDock?.view, view === pane || view.isDescendant(of: pane) {
+                return self.inspector?.hasPendingEdits != true
+            }
+            return true
+        }
+        window.contentViewController = shell
         canvas.onLabelsModeChanged = { [weak self] enabled in self?.toolControl?.selectedSegment = enabled ? 1 : 0 }
+        inspector.onSelect = { [weak self] tab in self?.shellPreferences.tab = tab; self?.savePreferences() }
+        inspector.onShowAttributes = { [weak self] in self?.showAttributeTable() }
+        shell.onLayout = { [weak self] in
+            self?.applyShellLayout()
+            #if DEBUG
+            self?.scheduleRequestedNativeMeasurement()
+            #endif
+        }
+        shell.onCloseOverlay = { [weak self] in self?.dismissOverlay() }
+        shell.onBeforeCloseOverlay = { [weak self] in self?.preparePanelFocusMove() }
+        #if DEBUG
+        NotificationCenter.default.addObserver(self, selector: #selector(measurementWindowBecameMain(_:)), name: NSWindow.didBecomeMainNotification, object: window)
+        #endif
+        NotificationCenter.default.addObserver(self, selector: #selector(windowResized(_:)), name: NSWindow.didResizeNotification, object: window)
+        NotificationCenter.default.addObserver(self, selector: #selector(dividerMoved(_:)), name: NSSplitView.didResizeSubviewsNotification, object: shell.split.splitView)
+        NotificationCenter.default.addObserver(self, selector: #selector(dividerMoved(_:)), name: NSSplitView.didResizeSubviewsNotification, object: center.splitView)
         let toolbar = NSToolbar(identifier: "MapToolbar")
-        toolbar.delegate = self
-        toolbar.displayMode = .iconOnly
-        toolbar.allowsUserCustomization = false
+        toolbar.delegate = self; toolbar.displayMode = .iconOnly; toolbar.allowsUserCustomization = false
         window.toolbar = toolbar
+        if !savesFrame || !window.setFrameUsingName("MapWindow") {
+            window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 1280, height: 800)), display: false)
+            window.center()
+        }
+        applyShellLayout()
+        observePendingPanels()
     }
 
-    // MARK: - View menu
+    private func observePendingPanels() {
+        withObservationTracking {
+            _ = inspector?.hasPendingEdits
+            _ = layersContext?.hasPendingFields
+            _ = layersContext?.document?.state.refreshGeneration
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.layersContext?.refreshBinding(); self?.inspector?.refreshDocumentBinding()
+                self?.applyShellLayout(); self?.observePendingPanels()
+            }
+        }
+    }
+    private func savePreferences() { preferencesStore.save(shellPreferences) }
+    private func refuse(_ panel: String) {
+        transitionRefusal = "Keep the unfinished \(panel) edit open. Correct it and press Return, or save after correcting it."
+        shell?.showRefusal(transitionRefusal)
+    }
+    private func clearRefusal() { transitionRefusal = nil; shell?.showRefusal(nil) }
+    private func preparePanelFocusMove() {
+        inspector?.prepareFocusMove()
+        layersContext?.withoutImplicitCommit { if let window { window.makeFirstResponder(window) } }
+    }
 
+    /// Called from native resize and observed draft registration, using OUTER width.
+    func applyShellLayout() {
+        guard !applyingLayout, let window, let shell, let inspector, let layersHost,
+              let layersDock, let inspectorDock, let sidebar = layersSidebar, let trailing = inspectorItem else { return }
+        applyingLayout = true; defer { applyingLayout = false }
+        let state = MapShellLayout.resolve(windowWidth: window.frame.width,
+            inspectorRequested: shellPreferences.inspectorRequested, sidebarRequested: shellPreferences.sidebarRequested,
+            pendingInspectorEdit: inspector.hasPendingEdits, pendingSidebarEdit: layersContext?.hasPendingFields == true)
+        let size = shell.view.bounds.size
+        let reposition = state != layoutState || previousSize != size
+        shellPreferences = shellPreferences.bounded(contentSize: size)
+        if inspector.hasPendingEdits && overlay == .layers { overlay = nil }
+        if (overlay == .inspector && (state.inspectorDocked || window.frame.width >= MapShellLayout.inspectorCollapseWidth))
+            || (overlay == .layers && (state.sidebarDocked || window.frame.width >= MapShellLayout.sidebarCollapseWidth)) { overlay = nil }
+        let inspectorContainer = state.inspectorDocked ? inspectorDock.view : (overlay == .inspector ? shell.overlayBody : shell.parking)
+        let layersContainer = state.sidebarDocked ? layersDock.view : (overlay == .layers ? shell.overlayBody : shell.parking)
+        let reparenting = inspector.view.superview !== inspectorContainer || layersHost.view.superview !== layersContainer
+        let editingResponder = reparenting ? window.firstResponder as? NSView : nil
+        if inspector.view.superview !== inspectorContainer { inspector.prepareFocusMove() }
+        if layersHost.view.superview !== layersContainer {
+            layersContext?.withoutImplicitCommit {
+                if let responder = window.firstResponder as? NSView, responder.isDescendant(of: layersHost.view) {
+                    window.makeFirstResponder(window)
+                }
+            }
+        }
+        // AppKit divider gestures use these flags too; a toolbar guard alone
+        // cannot protect an editor from native split-item collapse admission.
+        sidebar.canCollapse = layersContext?.hasPendingFields != true
+        trailing.canCollapse = !inspector.hasPendingEdits
+        sidebar.isCollapsed = !state.sidebarDocked
+        trailing.isCollapsed = !state.inspectorDocked
+        layoutState = state; previousSize = size
+        mount(layersHost.view, in: layersContainer)
+        mount(inspector.view, in: inspectorContainer)
+        layersContext?.isPresented = state.sidebarDocked || overlay == .layers
+        inspector.setPresented(state.inspectorDocked || overlay == .inspector)
+        shell.showOverlay(overlay, width: overlay == .layers ? shellPreferences.sidebarWidth : shellPreferences.inspectorWidth)
+        if reposition {
+            shell.split.view.layoutSubtreeIfNeeded()
+            let total = shell.split.splitView.bounds.width
+            let dividers = shell.split.splitView.dividerThickness * 2
+            let sidebarWidth = state.inspectorDocked
+                ? min(shellPreferences.sidebarWidth, max(220, total - dividers - 160 - 300)) : shellPreferences.sidebarWidth
+            let inspectorWidth = state.sidebarDocked
+                ? min(shellPreferences.inspectorWidth, max(300, total - dividers - 160 - sidebarWidth)) : shellPreferences.inspectorWidth
+            if state.sidebarDocked { shell.split.splitView.setPosition(sidebarWidth, ofDividerAt: 0) }
+            if state.inspectorDocked { shell.split.splitView.setPosition(total - inspectorWidth, ofDividerAt: 1) }
+        }
+        // Resigning under the presentation guard prevents implicit commits,
+        // but the first keystroke must keep typing into this exact editor after
+        // overlay-to-dock reparenting. A hidden/retired editor is never restored.
+        if let editingResponder, editingResponder.window === window,
+           !editingResponder.isHiddenOrHasHiddenAncestor {
+            window.makeFirstResponder(editingResponder)
+        }
+    }
+    private func mount(_ panel: NSView, in container: NSView) {
+        if panel.superview !== container { panel.removeFromSuperview(); container.addSubview(panel) }
+        panel.frame = container.bounds; panel.autoresizingMask = [.width, .height]
+    }
+    @objc private func windowResized(_ notification: Notification) { applyShellLayout() }
+    @objc private func dividerMoved(_ notification: Notification) {
+        guard !applyingLayout else { return }
+        if layoutState.sidebarDocked, let width = layersDock?.view.bounds.width, width >= 220 { shellPreferences.sidebarWidth = width }
+        if layoutState.inspectorDocked, let width = inspectorDock?.view.bounds.width, width >= 300 { shellPreferences.inspectorWidth = width }
+        if let table = attributeTable, !table.isCollapsed { shellPreferences.tableHeight = table.viewController.view.bounds.height }
+        savePreferences()
+    }
+
+    // MARK: Document-targeted presentation
+    func showInspector(tab: MapInspectorTab) {
+        clearRefusal(); shellPreferences.tab = tab; shellPreferences.inspectorRequested = true
+        inspector?.select(tab)
+        if window?.frame.width ?? 0 < MapShellLayout.inspectorCollapseWidth,
+           inspector?.hasPendingEdits != true { overlay = .inspector }
+        applyShellLayout(); savePreferences()
+    }
+    @IBAction func showAssistant(_ sender: Any?) { showInspector(tab: .assistant) }
+    @IBAction func toggleAgentChat(_ sender: Any?) { showAssistant(sender) }
+    @IBAction func toggleInspector(_ sender: Any?) {
+        if inspector?.hasPendingEdits == true { refuse("inspector"); return }
+        clearRefusal()
+        if window?.frame.width ?? 0 < MapShellLayout.inspectorCollapseWidth {
+            overlay = overlay == .inspector ? nil : .inspector
+        } else { shellPreferences.inspectorRequested.toggle() }
+        applyShellLayout(); savePreferences()
+    }
+    @IBAction func toggleLayersSidebar(_ sender: Any?) {
+        if layersContext?.hasPendingFields == true { refuse("Layers"); return }
+        if inspector?.hasPendingEdits == true, window?.frame.width ?? 0 < MapShellLayout.inspectorCollapseWidth {
+            refuse("inspector"); return
+        }
+        clearRefusal()
+        if window?.frame.width ?? 0 < MapShellLayout.sidebarCollapseWidth { overlay = overlay == .layers ? nil : .layers }
+        else { shellPreferences.sidebarRequested.toggle() }
+        applyShellLayout(); savePreferences()
+    }
+    func dismissOverlay() {
+        if overlay == .inspector, inspector?.hasPendingEdits == true { refuse("inspector"); return }
+        if overlay == .layers, layersContext?.hasPendingFields == true { refuse("Layers"); return }
+        inspector?.prepareFocusMove()
+        layersContext?.withoutImplicitCommit { if let window { window.makeFirstResponder(window) } }
+        overlay = nil; clearRefusal(); applyShellLayout()
+        window?.makeFirstResponder(canvas?.view)
+    }
+    override func cancelOperation(_ sender: Any?) { if overlay != nil { dismissOverlay() } }
+    @IBAction func showStyle(_ sender: Any?) { showInspector(tab: .style) }
+    @IBAction func showData(_ sender: Any?) { showInspector(tab: .data) }
+    @IBAction func showHistory(_ sender: Any?) { showInspector(tab: .history) }
     @IBAction func toggleLabels(_ sender: Any?) { canvas?.toggleLabels(sender) }
     @objc private func chooseCanvasTool(_ sender: NSSegmentedControl) { canvas?.setLabelsMode(sender.selectedSegment == 1) }
-    @IBAction func toggleLayersSidebar(_ sender: Any?) {
-        guard let layersSidebar else { return }
-        layersSidebar.animator().isCollapsed.toggle()
-    }
-
     @IBAction func toggleAttributeTable(_ sender: Any?) {
         guard let attributeTable else { return }
-        attributeTable.animator().isCollapsed.toggle()
+        attributeTable.isCollapsed.toggle()
+        if !attributeTable.isCollapsed { restoreTableHeight() }
     }
-
-    @IBAction func toggleAgentChat(_ sender: Any?) {
-        chatPanel?.animator().isCollapsed.toggle()
+    private func showAttributeTable() { attributeTable?.isCollapsed = false; restoreTableHeight() }
+    private func restoreTableHeight() {
+        guard let center else { return }
+        center.view.layoutSubtreeIfNeeded()
+        center.splitView.setPosition(max(160, center.splitView.bounds.height - shellPreferences.tableHeight), ofDividerAt: 0)
     }
-
-    /// Explicit-document native dispatch reports absence rather than routing a
-    /// void responder-chain action to another map's window.
+    #if DEBUG
+    @objc private func measurementWindowBecameMain(_ notification: Notification) {
+        guard UserDefaults.standard.bool(forKey: "ShellMeasure800"),
+              UserDefaults.standard.string(forKey: "ShellMeasurementOutput") != nil,
+              !nativeMeasurementWritten, let window else { return }
+        if let document = inspector?.document,
+           let layer = document.state.layers.first(where: { $0.name == "Lakes" && $0.kind == "vector" })
+                ?? document.state.layers.first(where: { $0.kind == "vector" }) {
+            document.state.selectedLayerIDs = [layer.id]
+        }
+        showAttributeTable()
+        window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 800, height: 500)), display: true)
+        scheduleRequestedNativeMeasurement()
+    }
+    private func scheduleRequestedNativeMeasurement() {
+        guard !nativeMeasurementScheduled, !nativeMeasurementWritten,
+              UserDefaults.standard.string(forKey: "ShellMeasurementOutput") != nil else { return }
+        nativeMeasurementScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            self?.nativeMeasurementScheduled = false
+            self?.writeRequestedNativeMeasurement()
+        }
+    }
+    /// Explicit developer launch arguments only. Values come from this visible
+    /// AppKit window after layout, including toolbar control frames individually.
+    private func writeRequestedNativeMeasurement() {
+        guard !nativeMeasurementWritten, let output = UserDefaults.standard.string(forKey: "ShellMeasurementOutput"),
+              let window, window.isVisible, window.windowNumber > 0,
+              window.frame.size == NSSize(width: 800, height: 500), let shell else { return }
+        shell.view.layoutSubtreeIfNeeded()
+        func rectangle(_ value: NSRect) -> [String: Double] {
+            ["x": value.origin.x, "y": value.origin.y, "width": value.width, "height": value.height]
+        }
+        func actualView(_ view: NSView?) -> [String: Any] {
+            guard let view, view.window === window else { return ["attached": false] }
+            return ["attached": true, "visible": !view.isHiddenOrHasHiddenAncestor,
+                    "frameInWindow": rectangle(view.convert(view.bounds, to: nil))]
+        }
+        func tableView(in view: NSView) -> NSTableView? {
+            if let table = view as? NSTableView { return table }
+            for child in view.subviews { if let table = tableView(in: child) { return table } }
+            return nil
+        }
+        let nativeTable = attributeTable.flatMap { tableView(in: $0.viewController.view) }
+        guard nativeTable != nil, attributeTable?.isCollapsed == false else {
+            scheduleRequestedNativeMeasurement(); return
+        }
+        let toolbarViews = window.toolbar?.items.compactMap { $0.view }.filter { $0.window === window } ?? []
+        var ancestor = toolbarViews.first?.superview
+        while let candidate = ancestor, !toolbarViews.allSatisfy({ $0.isDescendant(of: candidate) }) { ancestor = candidate.superview }
+        let controls = window.toolbar?.items.compactMap { item -> [String: Any]? in
+            guard let view = item.view, view.window === window else { return nil }
+            return ["identifier": item.itemIdentifier.rawValue, "label": item.label,
+                    "frameInWindow": rectangle(view.convert(view.bounds, to: nil))]
+        } ?? []
+        let receipt: [String: Any] = [
+            "method": "Visible in-process AppKit NSWindow/NSView readback after layout; logical points",
+            "sourceCommit": UserDefaults.standard.string(forKey: "ShellSourceCommit") ?? "unrecorded",
+            "pid": Int(ProcessInfo.processInfo.processIdentifier), "windowNumber": window.windowNumber,
+            "windowTitle": window.title, "documentID": inspector?.document.engine.documentId() ?? "unknown",
+            "documentPath": inspector?.document.fileURL?.path ?? "unsaved",
+            "executable": Bundle.main.executableURL?.path ?? "unknown",
+            "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown",
+            "macOS": ProcessInfo.processInfo.operatingSystemVersionString,
+            "outerFrameOnScreen": rectangle(window.frame), "contentLayoutRect": rectangle(window.contentLayoutRect),
+            "contentBounds": rectangle(shell.view.bounds), "toolbarControls": controls,
+            "toolbarControlsCommonAncestor": actualView(ancestor),
+            "toolbarControlsCommonAncestorClass": ancestor.map { String(describing: Swift.type(of: $0)) } ?? "none",
+            "nativeAttributeTable": actualView(nativeTable),
+            "toolbarBandNote": "contentLayoutRect excludes the titlebar/toolbar band; individual controls above are measured, not an estimated toolbar union",
+            "canvas": actualView(canvas?.view), "attributeTable": actualView(attributeTable?.viewController.view),
+            "layers": actualView(layersHost?.view), "inspector": actualView(inspector?.view),
+            "attributeTableCollapsed": attributeTable?.isCollapsed ?? true,
+            "inspectorDocked": layoutState.inspectorDocked, "sidebarDocked": layoutState.sidebarDocked,
+            "overlay": overlay.map { $0 == .layers ? "layers" : "inspector" } ?? "none",
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: receipt, options: [.prettyPrinted, .sortedKeys]) else { return }
+        do { try data.write(to: URL(fileURLWithPath: output), options: .atomic); nativeMeasurementWritten = true }
+        catch { NSLog("Shell measurement write failed: %@", error.localizedDescription) }
+    }
+    #endif
+    var isLayersVisible: Bool { layoutState.sidebarDocked || overlay == .layers }
     func performNativeViewAction(_ operationID: String) -> NativeViewReceipt? {
         switch operationID {
         case "host.view.toggle_labels_tool":
-            guard let canvas else { return nil }
-            canvas.toggleLabels(nil)
-            return .labelsTool(active: canvas.labelsMode)
+            guard let canvas else { return nil }; canvas.toggleLabels(nil); return .labelsTool(active: canvas.labelsMode)
         case "host.view.toggle_layers_sidebar":
-            guard let layersSidebar else { return nil }
-            // Native tool completion needs settled controller state. The menu
-            // may animate, but this synchronous host action reads after setting
-            // the actual split item, not an animation proxy's requested value.
-            layersSidebar.isCollapsed.toggle()
-            return .layersSidebar(visible: !layersSidebar.isCollapsed)
+            guard layersSidebar != nil else { return nil }; toggleLayersSidebar(nil); return .layersSidebar(visible: isLayersVisible)
         case "host.view.toggle_attribute_table":
-            guard let attributeTable else { return nil }
-            attributeTable.isCollapsed.toggle()
-            return .attributeTable(visible: !attributeTable.isCollapsed)
+            guard let attributeTable else { return nil }; toggleAttributeTable(nil); return .attributeTable(visible: !attributeTable.isCollapsed)
         default: return nil
         }
     }
-
     @IBAction func zoomToFit(_ sender: Any?) { canvas?.zoomToFit(sender) }
     @IBAction func zoomIn(_ sender: Any?) { canvas?.zoomIn(sender) }
     @IBAction func zoomOut(_ sender: Any?) { canvas?.zoomOut(sender) }
-}
-
-/// The layer list over the inspectors of the selected layer. The inspectors
-/// scroll: they take the height they need, as far as the window leaves the
-/// list at least its minimum, and the list has the rest.
-private struct SidebarView: View {
-    let document: MapDocument
-
-    @State private var inspectorHeight: CGFloat = 0
-
-    var body: some View {
-        VStack(spacing: 0) {
-            LayerListView(state: document.state, document: document)
-                .frame(minHeight: 160)
-            ScrollView {
-                VStack(spacing: 0) {
-                    LayerInspectorView(state: document.state, document: document)
-                    // Each shows itself only for its kind of layer.
-                    StyleInspectorView(state: document.state, document: document)
-                    RasterInspectorView(state: document.state, document: document)
-                    TerrainSummaryView(state: document.state, document: document)
-                }
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { inspectorHeight = $0 }
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(maxHeight: inspectorHeight)
-            .layoutPriority(1)
-        }
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        let tabs: [Selector: MapInspectorTab] = [#selector(showStyle(_:)): .style, #selector(showData(_:)): .data,
+            #selector(showHistory(_:)): .history, #selector(showAssistant(_:)): .assistant]
+        if let tab = item.action.flatMap({ tabs[$0] }) { item.state = inspector?.selectedTab == tab ? .on : .off }
+        else if item.action == #selector(toggleInspector(_:)) { item.state = layoutState.inspectorDocked || overlay == .inspector ? .on : .off }
+        else if item.action == #selector(toggleLayersSidebar(_:)) { item.state = isLayersVisible ? .on : .off }
+        else if item.action == #selector(toggleAttributeTable(_:)) { item.state = attributeTable?.isCollapsed == false ? .on : .off }
+        return true
     }
 }
-
 
 extension MapWindowController: NSToolbarDelegate {
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.canvasTools, .flexibleSpace, Self.chatToolbar]
+        [Self.layersToolbar, Self.canvasTools, .flexibleSpace, Self.assistantToolbar, Self.inspectorToolbar]
     }
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.canvasTools, .flexibleSpace, Self.chatToolbar]
-    }
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarAllowedItemIdentifiers(toolbar) }
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        if identifier == Self.chatToolbar {
-            let item = NSToolbarItem(itemIdentifier: identifier)
-            item.label = "Chat"
-            item.toolTip = "Show this map's collaborative chat"
-            item.image = NSImage(systemSymbolName: "bubble.left.and.bubble.right", accessibilityDescription: "Chat")
-            item.target = self; item.action = #selector(toggleAgentChat(_:))
-            return item
-        }
-        guard identifier == Self.canvasTools else { return nil }
         let item = NSToolbarItem(itemIdentifier: identifier)
-        item.label = "Canvas Tool"
-        let control = NSSegmentedControl(labels: ["Pan", "Labels"], trackingMode: .selectOne,
-                                         target: self, action: #selector(chooseCanvasTool(_:)))
-        control.selectedSegment = canvas?.labelsMode == true ? 1 : 0
-        control.setToolTip("Pan the map. Press L on the canvas to switch tools.", forSegment: 0)
-        control.setToolTip("Select, move, rotate and edit labels. Press L on the canvas to switch tools.", forSegment: 1)
-        control.setAccessibilityLabel("Canvas tool")
-        item.view = control
-        toolControl = control
+        if identifier == Self.canvasTools {
+            item.label = "Canvas Tool"
+            let control = NSSegmentedControl(labels: ["Pan", "Labels"], trackingMode: .selectOne,
+                target: self, action: #selector(chooseCanvasTool(_:)))
+            control.selectedSegment = canvas?.labelsMode == true ? 1 : 0
+            control.setToolTip("Pan the map. Press L on the canvas to switch tools.", forSegment: 0)
+            control.setToolTip("Select, move, rotate and edit labels. Press L on the canvas to switch tools.", forSegment: 1)
+            control.setAccessibilityLabel("Canvas tool"); item.view = control; toolControl = control
+        } else {
+            let title: String; let symbol: String; let action: Selector
+            switch identifier {
+            case Self.layersToolbar: title = "Layers"; symbol = "sidebar.left"; action = #selector(toggleLayersSidebar(_:))
+            case Self.assistantToolbar: title = "Show Assistant"; symbol = "bubble.left.and.bubble.right"; action = #selector(showAssistant(_:))
+            case Self.inspectorToolbar: title = "Inspector"; symbol = "sidebar.right"; action = #selector(toggleInspector(_:))
+            default: return nil
+            }
+            item.label = title; item.toolTip = title
+            let button = ShellPresentationButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: title) ?? NSImage(), target: self, action: action)
+            button.beforeChange = { [weak self] in self?.preparePanelFocusMove() }
+            button.bezelStyle = .texturedRounded; button.setAccessibilityLabel(title); button.toolTip = title
+            item.view = button
+        }
         return item
     }
+}
+
+@MainActor private final class ShellPresentationButton: NSButton {
+    var beforeChange: (() -> Void)?
+    override func mouseDown(with event: NSEvent) { beforeChange?(); super.mouseDown(with: event) }
 }

@@ -209,6 +209,8 @@ struct SQLTextView: NSViewRepresentable {
     let onCommit: () -> Void
     let onCancel: () -> Void
     var commitOnFocusLoss = true
+    var singleLine = false
+    @Environment(\.inspectorPresentationContext) private var presentation
 
     static let maxLines = 6
     static let inset = NSSize(width: 3, height: 3)
@@ -230,7 +232,7 @@ struct SQLTextView: NSViewRepresentable {
         textView.isAutomaticLinkDetectionEnabled = false
         textView.isAutomaticTextCompletionEnabled = false
         textView.smartInsertDeleteEnabled = false
-        textView.font = Self.font
+        textView.font = singleLine ? .systemFont(ofSize: NSFont.systemFontSize) : Self.font
         textView.textColor = .textColor
         textView.drawsBackground = false
         textView.textContainerInset = Self.inset
@@ -249,7 +251,7 @@ struct SQLTextView: NSViewRepresentable {
 
         let scroll = NSScrollView()
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
+        scroll.hasVerticalScroller = !singleLine
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
         scroll.documentView = textView
@@ -297,7 +299,7 @@ struct SQLTextView: NSViewRepresentable {
                                          height: .greatestFiniteMagnitude)
         layout.ensureLayout(for: container)
         let used = layout.usedRect(for: container).height
-        let lines = min(max(used, lineHeight), lineHeight * CGFloat(Self.maxLines))
+        let lines = min(max(used, lineHeight), lineHeight * CGFloat(singleLine ? 1 : Self.maxLines))
         return CGSize(width: width, height: ceil(lines + 2 * Self.inset.height))
     }
 
@@ -310,6 +312,17 @@ struct SQLTextView: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: SQLTextView
+        /// Captured from this mounted field's owner, never refreshed by a new
+        /// parent value. Revert may replace the engine before SwiftUI retires
+        /// the old coordinator or a queued native callback is delivered.
+        private let documentIncarnation: String?
+        private var canDeliver: Bool {
+            guard let documentIncarnation else { return true }
+            guard let presentation = parent.presentation, let document = presentation.document,
+                  presentation.incarnation == documentIncarnation else { return false }
+            let actual = document.engine.documentLifecycleControl()
+            return !actual.isClosed() && actual.incarnationId() == documentIncarnation
+        }
         fileprivate weak var textView: SQLNSTextView?
         weak var scrollView: NSScrollView?
 
@@ -328,14 +341,16 @@ struct SQLTextView: NSViewRepresentable {
 
         init(parent: SQLTextView) {
             self.parent = parent
+            documentIncarnation = parent.presentation?.incarnation
         }
 
         // Focus, commit, revert.
 
         func focusChanged(_ focused: Bool) {
+            guard canDeliver else { return }
             if !focused {
                 closePopover()
-                if parent.commitOnFocusLoss { commit() }
+                if parent.commitOnFocusLoss, parent.presentation?.suppressesImplicitCommit != true { commit() }
             }
             drawBorder(focused: focused)
         }
@@ -364,8 +379,9 @@ struct SQLTextView: NSViewRepresentable {
         }
 
         private func commit() {
-            endTypingUndo()
+            guard canDeliver else { return }
             parent.onCommit()
+            if parent.presentation?.document?.inspectorEdits.hasPendingEdits != true { endTypingUndo() }
         }
 
         private func endTypingUndo() {
@@ -374,10 +390,12 @@ struct SQLTextView: NSViewRepresentable {
         }
 
         func undoManager(for view: NSTextView) -> UndoManager? {
-            editingSinceCommit ? typingUndo : view.window?.undoManager
+            guard canDeliver else { return typingUndo }
+            return (editingSinceCommit || parent.singleLine) ? typingUndo : view.window?.undoManager
         }
 
         func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
+            guard canDeliver else { return false }
             if !editingSinceCommit, !typingUndo.isUndoing, !typingUndo.isRedoing {
                 editingSinceCommit = true
             }
@@ -385,7 +403,7 @@ struct SQLTextView: NSViewRepresentable {
         }
 
         func textDidChange(_ notification: Notification) {
-            guard let textView else { return }
+            guard canDeliver, let textView else { return }
             parent.text = textView.string
             guard !inserting else { return }
             suppressed = false
@@ -393,17 +411,19 @@ struct SQLTextView: NSViewRepresentable {
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
+            guard canDeliver else { return }
             // Moving the caret off the word closes the popover; along it,
             // refilters.
             if popover?.isShown == true { updateCompletion(force: false) }
         }
 
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard canDeliver else { return true }
             let open = popover?.isShown == true && !completion.candidates.isEmpty
             switch selector {
             case #selector(NSResponder.insertNewline(_:)):
                 if open { accept(); return true }
-                if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+                if !parent.singleLine, NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
                     textView.insertNewlineIgnoringFieldEditor(nil)
                     return true
                 }
@@ -432,8 +452,8 @@ struct SQLTextView: NSViewRepresentable {
                     suppressed = true
                     closePopover()
                 } else {
-                    endTypingUndo()
-                    parent.onCancel()
+                    if parent.presentation != nil { parent.onCancel() }
+                    else { endTypingUndo(); parent.onCancel() }
                 }
                 return true
             case #selector(NSResponder.complete(_:)):
@@ -448,7 +468,7 @@ struct SQLTextView: NSViewRepresentable {
         // Completion.
 
         private func updateCompletion(force: Bool) {
-            guard let textView, !suppressed, textView.isEditable else { return closePopover() }
+            guard canDeliver, let textView, !suppressed, textView.isEditable else { return closePopover() }
             let caret = textView.selectedRange()
             guard caret.length == 0,
                   let token = SQLCompletion.token(in: textView.string, caret: caret.location, allowEmpty: force)

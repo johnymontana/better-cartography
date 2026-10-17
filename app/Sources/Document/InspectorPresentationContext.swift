@@ -1,0 +1,86 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import Observation
+import SwiftUI
+
+/// Presentation owns no draft text or Undo. Existing field owners retain both.
+@MainActor @Observable
+final class InspectorPresentationContext {
+    weak var document: MapDocument?
+    private(set) var incarnation: String
+    var isPresented = true
+    private var pendingFields: Set<UUID> = []
+    private var initialLoadClaimed = false
+    var hasPendingFields: Bool { !pendingFields.isEmpty }
+    private(set) var pendingLayerID: String?
+    func setPending(_ id: UUID, _ pending: Bool) {
+        if pending {
+            if pendingFields.isEmpty { pendingLayerID = document?.state.selectedLayerID }
+            pendingFields.insert(id)
+        } else {
+            pendingFields.remove(id)
+            if pendingFields.isEmpty { pendingLayerID = nil }
+        }
+    }
+    func claimInitialLoad() -> Bool {
+        guard !initialLoadClaimed else { return false }; initialLoadClaimed = true; return true
+    }
+    private(set) var moving = false
+    var suppressesImplicitCommit: Bool { moving || !isPresented }
+    var dismissFocus: (() -> Void)?
+
+    init(document: MapDocument) {
+        self.document = document; incarnation = document.engine.documentLifecycleControl().incarnationId()
+    }
+    func refreshBinding() {
+        guard let document else { return }
+        let current = document.engine.documentLifecycleControl().incarnationId()
+        guard current != incarnation else { return }
+        // Read/replacement explicitly retires drafts. Identical formatted values
+        // must not leave the prior incarnation's raw text or typing Undo visible.
+        pendingFields.removeAll(); pendingLayerID = nil; incarnation = current
+    }
+    func withoutImplicitCommit(_ body: () -> Void) {
+        moving = true
+        body()
+        // SwiftUI focus callbacks may arrive after AppKit has resigned focus.
+        Task { @MainActor [weak self] in await Task.yield(); self?.moving = false }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var inspectorPresentationContext: InspectorPresentationContext?
+}
+
+struct InspectorDraftError: LocalizedError {
+    let title: String
+    var errorDescription: String? { "Correct the unfinished \(title) value in the inspector before saving." }
+}
+
+/// A raw number uses the same text owner and document command as other fields.
+/// Keeping the string until validation also retains an unparseable value.
+struct InspectorNumberField: View {
+    let title: String
+    @Binding var value: Double
+    var onCommit: () -> Void = {}
+    var body: some View {
+        CommitTextField(title: title, text: SQLLiteral.number(value), validate: { Double($0)?.isFinite == true }) { text in
+            guard let number = Double(text), number.isFinite else { return false }
+            value = number; onCommit(); return true
+        }
+    }
+}
+
+struct InspectorOptionalNumberField: View {
+    let title: String
+    @Binding var value: Double?
+    var prompt = "any"
+    var onCommit: () -> Void = {}
+    var body: some View {
+        CommitTextField(title: title, text: value.map(SQLLiteral.number) ?? "", prompt: prompt,
+                        validate: { $0.isEmpty || Double($0)?.isFinite == true }) { text in
+            guard text.isEmpty || Double(text)?.isFinite == true else { return false }
+            value = text.isEmpty ? nil : Double(text); onCommit(); return true
+        }
+    }
+}

@@ -9,9 +9,10 @@ import SwiftUI
 struct StyleInspectorView: View {
     let state: DocumentState
     let document: MapDocument
+    var selectedLayerID: String?
 
     var body: some View {
-        if let id = state.selectedLayerID,
+        if let id = selectedLayerID ?? state.selectedLayerID,
            let layer = state.layers.first(where: { $0.id == id }),
            layer.kind == "vector" {
             VStack(alignment: .leading, spacing: 0) {
