@@ -532,8 +532,8 @@ the immutable comparison image. Inspect it before committing a deliberate change
 ```sh
 EVAL_GOLDEN=$(mktemp -d /tmp/carto-001-golden.XXXXXX)
 "$EVAL_CARTO" new "$EVAL_GOLDEN/map.bcarto" --name Empty --crs EPSG:3857
-"$EVAL_CARTO" add "$EVAL_GOLDEN/map.bcarto" \
-  testdata/natural-earth/ne_110m_admin_0_countries.geojson --name Countries
+"$EVAL_CARTO" capability invoke "$EVAL_GOLDEN/map.bcarto" data.file.import \
+  --args '{"path":"testdata/natural-earth/ne_110m_admin_0_countries.geojson","name":"Countries"}'
 EVAL_LAYER=$("$EVAL_CARTO" capability invoke "$EVAL_GOLDEN/map.bcarto" layer.tree.list --args '{}' \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"][0]["id"])')
 "$EVAL_CARTO" style set "$EVAL_GOLDEN/map.bcarto" "$EVAL_LAYER" --json evals/golden/001-style.json
