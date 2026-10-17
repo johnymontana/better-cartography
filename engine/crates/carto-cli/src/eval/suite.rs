@@ -68,22 +68,21 @@ pub(super) fn run(
                 arguments: case.arguments.clone(),
                 output: Some(child.clone()),
                 root: Some(root.clone()),
-            }) {
-                if !child.join("result.json").exists() {
-                    // A pre-inference race (e.g. removed input) remains a failed
-                    // row, with private diagnostics rather than missing evidence.
-                    if !child.exists() {
-                        std::fs::create_dir(&child)?;
-                        std::fs::set_permissions(&child, std::fs::Permissions::from_mode(0o700))?;
-                    }
-                    runner::private_json(
-                        &child.join("result.json"),
-                        &json!({
-                            "schema_version":1,"task_id":case.id,"passed":false,
-                            "qualification":"unqualified","code":"case_failure","message":error.to_string()
-                        }),
-                    )?;
+            }) && !child.join("result.json").exists()
+            {
+                // A pre-inference race (e.g. removed input) remains a failed
+                // row, with private diagnostics rather than missing evidence.
+                if !child.exists() {
+                    std::fs::create_dir(&child)?;
+                    std::fs::set_permissions(&child, std::fs::Permissions::from_mode(0o700))?;
                 }
+                runner::private_json(
+                    &child.join("result.json"),
+                    &json!({
+                        "schema_version":1,"task_id":case.id,"passed":false,
+                        "qualification":"unqualified","code":"case_failure","message":error.to_string()
+                    }),
+                )?;
             }
         }
         rows.push(row(&case.id, &child)?);
