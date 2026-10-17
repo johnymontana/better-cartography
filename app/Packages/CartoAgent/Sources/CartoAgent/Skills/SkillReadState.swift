@@ -27,3 +27,24 @@ protocol SkillReadObserving: Sendable {
     func preparedSkillRead(_ receipt: SkillReadReceipt, text: String) -> Bool
     func failedSkillRead(key: OperationKey, message: String)
 }
+
+/// Trusted adapter bookkeeping, never model input or public receipt metadata.
+/// Capture at SDK admission; a later answer/replay cannot retag an issued key.
+final class SkillReadPromptOrigins: Sendable {
+    private struct State {
+        var current: Int?
+        var keys: [OperationKey: Int] = [:]
+    }
+    private let state = Mutex(State())
+    func beginPrompt(_ index: Int) { state.withLock { $0.current = index } }
+    var currentIndex: Int? { state.withLock { $0.current } }
+    func bind(_ key: OperationKey, to index: Int) -> Bool {
+        state.withLock { value in
+            if let existing = value.keys[key] { return existing == index }
+            guard value.keys.count < 128 else { return false }
+            value.keys[key] = index
+            return true
+        }
+    }
+    func index(for key: OperationKey) -> Int? { state.withLock { $0.keys[key] } }
+}

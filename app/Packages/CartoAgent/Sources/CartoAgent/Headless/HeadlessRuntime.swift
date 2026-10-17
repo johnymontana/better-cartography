@@ -47,7 +47,7 @@ public actor HeadlessRuntime {
     private var skillReads: [JSONValue] = []
     private var skillIdentities: [SkillIdentity] = []
     private var recordedSkillKeys: Set<OperationKey> = []
-    private var skillPromptIndices: [UUID: Int] = [:]
+    private let skillReadPromptOrigins = SkillReadPromptOrigins()
     private var generationMeasurements: [JSONValue] = []
     private var measuredGenerations: Set<GenerationHandle.ID> = []
     private var generationStarted = false
@@ -171,6 +171,7 @@ public actor HeadlessRuntime {
         } else { modelAdapter = nil }
         let runner = AgentRunner(documentID: engine.documentId(), host: HeadlessDocumentHost(engine: engine, modelAdapter: modelAdapter), coordinator: coordinator,
             store: store, conversationID: conversation, jobBridge: bridge, capabilityScope: configuration.capabilityScope, skillLibrary: skillLibrary)
+        try await runner.bindSkillReadPromptOrigins(skillReadPromptOrigins)
         self.taskID = task; self.outDirectory = directory; self.budgets = budgets; self.limitsJSON = limits
         self.engine = engine; self.bridge = bridge
         self.runner = runner; self.profile = profile
@@ -203,6 +204,7 @@ public actor HeadlessRuntime {
             guard pendingApproval == nil else { throw HeadlessRuntimeError.unexpectedMessage }
             if prerequisiteUnavailable { try acknowledgeTurn(); return }
             activePromptIndex = index
+            skillReadPromptOrigins.beginPrompt(index)
             if waitingForQuestion {
                 waitingForQuestion = false
                 try await runner.answer(text)
@@ -240,9 +242,6 @@ public actor HeadlessRuntime {
 
     private func receive(_ event: AgentRunEvent) async throws {
         guard !done else { return }
-        if skillPromptIndices[event.runID] == nil, let index = activePromptIndex {
-            skillPromptIndices[event.runID] = index
-        }
         switch event.value {
         case .verified(let completion):
             guard completion.key.runID == event.runID, let index = activePromptIndex else {
@@ -297,7 +296,7 @@ public actor HeadlessRuntime {
                 }
                 for receipt in summary.skillReads {
                     guard receipt.key.runID == event.runID, event.documentID == engine?.documentId(),
-                          let index = skillPromptIndices[event.runID],
+                          let index = skillReadPromptOrigins.index(for: receipt.key),
                           skillReads.count < 128, recordedSkillKeys.insert(receipt.key).inserted else {
                         throw HeadlessRuntimeError.artifactWriteFailed
                     }

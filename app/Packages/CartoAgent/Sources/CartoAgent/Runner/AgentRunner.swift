@@ -19,6 +19,7 @@ public actor AgentRunner {
     private nonisolated let stopGeneration = Mutex<UInt64>(0)
     private let host: any AgentRunHost
     private let skillLibrary: BundledSkillLibrary?
+    private var skillReadPromptOrigins: SkillReadPromptOrigins?
     private let capabilityScope: AgentCapabilityScope
     private let coordinator: ResourceCoordinator
     private let store: ConversationStore
@@ -102,6 +103,13 @@ public actor AgentRunner {
         self.jobRelay = AgentJobRelay(bridge: jobBridge)
         events = broadcaster.stream(bufferingPolicy: .bufferingNewest(256))
         jobRelay.setUpdated { [weak self] id in await self?.jobUpdated(runID: id) }
+    }
+
+    /// Installed by the actual headless adapter before any run. Native callers
+    /// need no prompt-index bookkeeping and keep the public initializer unchanged.
+    func bindSkillReadPromptOrigins(_ origins: SkillReadPromptOrigins) throws {
+        guard context == nil, !starting else { throw AgentRunnerError.busy }
+        skillReadPromptOrigins = origins
     }
 
     deinit {
@@ -221,7 +229,8 @@ public actor AgentRunner {
         let broadcaster = broadcaster
         let skillLibrary = skillLibrary
         let monitor = AgentRunMonitor(host: binding, scope: effectiveScope, documentID: documentID, runID: id, limits: limits,
-                                      store: store, conversationID: conversationID, initialRevision: revision) { value, knownRevision in
+                                      store: store, conversationID: conversationID, initialRevision: revision,
+                                      skillReadPromptOrigins: skillReadPromptOrigins) { value, knownRevision in
                 broadcaster.send(AgentRunEvent(runID: id, documentID: documentID, revision: knownRevision, value: value))
         }
         // Publish the initial stage before transferring admission to the monitor,

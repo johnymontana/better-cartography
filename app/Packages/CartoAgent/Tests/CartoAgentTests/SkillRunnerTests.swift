@@ -67,6 +67,9 @@ struct SkillRunnerTests {
             let reached = await Task.detached { entered.wait(timeout: .now() + 10) == .success }.value
             try #require(reached)
             let tool = try #require(bridge.generationTools(phase: .documentData, request: .init(text: "Which projection?")).last as? ReadSkillTool)
+            let call = Transcript.ToolCall(id: "held-read", toolName: "read_skill",
+                arguments: try GeneratedContent(json: #"{"id":"projection-selection"}"#))
+            try monitor.admit(call)
             let read = Task { try await tool.call(arguments: .init(id: "projection-selection")) }
             if replace { try engine.openPackage(path: package.path) }
             else { monitor.stop(reason: "Stopped by the actual owner") }
@@ -79,10 +82,58 @@ struct SkillRunnerTests {
         }
     }
 
-    @Test func exactOutputAndOriginalKeyAreRequiredBeforeObservation() async throws {
+    @Test func exactOriginalAdmissionArgumentsOutputAndKeyAreRequiredBeforeObservation() async throws {
         let directory = try TemporaryDirectory(); let engine = Engine()
         let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), engine.documentId())
         let conversation = try store.createConversation(title: "Exact correlation")
+        let run = try store.beginRun(conversationID: conversation, model: Fixtures.textIdentity, goal: "Which projection?", baseRevision: 0)
+        let emitted = Mutex<[SkillReadReceipt]>([])
+        let monitor = AgentRunMonitor(host: try engine.beginRun(documentID: engine.documentId()), scope: .full,
+            documentID: engine.documentId(), runID: run, limits: .init(), store: store,
+            conversationID: conversation, initialRevision: engine.revision(), emit: { value, _ in
+                if case .skillRead(let receipt) = value { emitted.withLock { $0.append(receipt) } }
+            })
+        try monitor.prepareMetadata()
+        let bridge = try ToolBridge(invoker: monitor, runID: run, skillLibrary: SkillTestFixtures.library())
+        bridge.requestInitialSkill(for: "Which projection?")
+        let tool = try #require(bridge.generationTools(phase: .documentData, request: .init(text: "Which projection?")).last as? ReadSkillTool)
+        let call = Transcript.ToolCall(id: "local-read", toolName: "read_skill", arguments: try GeneratedContent(json: #"{"id":"projection-selection"}"#))
+        try monitor.admit(call)
+        let actual = try await tool.call(arguments: .init(id: "projection-selection"))
+        func output(_ text: String, for sdkCall: Transcript.ToolCall) -> Transcript.ToolOutput {
+            .init(id: sdkCall.id, toolName: sdkCall.toolName, segments: [.text(.init(id: "skill-output", content: text))])
+        }
+        let unadmitted = Transcript.ToolCall(id: "unadmitted-B", toolName: "read_skill", arguments: call.arguments)
+        monitor.correlate(unadmitted, output: output(actual, for: unadmitted))
+        monitor.correlate(call, output: output(actual, for: unadmitted))
+        let admittedB = Transcript.ToolCall(id: "admitted-B", toolName: "read_skill", arguments: call.arguments)
+        try monitor.admit(admittedB)
+        monitor.correlate(admittedB, output: output(actual, for: admittedB))
+        let changedArguments = Transcript.ToolCall(id: call.id, toolName: call.toolName,
+            arguments: try GeneratedContent(json: #"{"id":"export"}"#))
+        monitor.correlate(changedArguments, output: output(actual, for: changedArguments))
+        monitor.correlate(call, output: output(actual + "changed", for: call))
+        let foreign = OperationKey(runID: UUID(), index: 1).description
+        monitor.correlate(call, output: output(actual.replacingOccurrences(of: OperationKey(runID: run, index: 1).description, with: foreign), for: call))
+        #expect(monitor.snapshot.skillReads.count == 1 && monitor.snapshot.skillReads.allSatisfy { !$0.observedByModel })
+        #expect(!monitor.skillBoundaryPending && !monitor.consumeSkillBoundary())
+        #expect(emitted.withLock { $0.isEmpty })
+        #expect(store.recentEvents(conversationID: conversation).allSatisfy {
+            $0.payload.flatMap { try? JSONValue.parse($0.json) }?["observed_by_model"] != .bool(true)
+        })
+        monitor.correlate(call, output: output(actual, for: call))
+        monitor.correlate(call, output: output(actual, for: call))
+        #expect(monitor.snapshot.skillReads.first?.observedByModel == true)
+        #expect(emitted.withLock { $0.count } == 1)
+        #expect(monitor.consumeSkillBoundary() && !monitor.consumeSkillBoundary())
+        #expect(monitor.snapshot.completions.isEmpty && monitor.snapshot.inFlight.isEmpty)
+        try store.endRun(run, state: .completed, finalRevision: engine.revision(), transcript: nil)
+    }
+
+    @Test func ambiguousIdenticalAdmissionsAreRefusedWithoutGuessing() async throws {
+        let directory = try TemporaryDirectory(); let engine = Engine()
+        let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), engine.documentId())
+        let conversation = try store.createConversation(title: "Ambiguous local read")
         let run = try store.beginRun(conversationID: conversation, model: Fixtures.textIdentity, goal: "Which projection?", baseRevision: 0)
         let monitor = AgentRunMonitor(host: try engine.beginRun(documentID: engine.documentId()), scope: .full,
             documentID: engine.documentId(), runID: run, limits: .init(), store: store,
@@ -91,22 +142,15 @@ struct SkillRunnerTests {
         let bridge = try ToolBridge(invoker: monitor, runID: run, skillLibrary: SkillTestFixtures.library())
         bridge.requestInitialSkill(for: "Which projection?")
         let tool = try #require(bridge.generationTools(phase: .documentData, request: .init(text: "Which projection?")).last as? ReadSkillTool)
-        let call = Transcript.ToolCall(id: "local-read", toolName: "read_skill", arguments: try GeneratedContent(json: #"{"id":"projection-selection"}"#))
-        try monitor.admit(call)
-        let actual = try await tool.call(arguments: .init(id: "projection-selection"))
-        func output(_ text: String) -> Transcript.ToolOutput {
-            .init(id: call.id, toolName: call.toolName, segments: [.text(.init(id: "skill-output", content: text))])
+        for id in ["A", "B"] {
+            try monitor.admit(Transcript.ToolCall(id: id, toolName: "read_skill",
+                arguments: try GeneratedContent(json: #"{"id":"projection-selection"}"#)))
         }
-        monitor.correlate(call, output: output(actual + "changed"))
-        #expect(monitor.snapshot.skillReads.allSatisfy { !$0.observedByModel })
-        let foreign = OperationKey(runID: UUID(), index: 1).description
-        monitor.correlate(call, output: output(actual.replacingOccurrences(of: OperationKey(runID: run, index: 1).description, with: foreign)))
-        #expect(!monitor.skillBoundaryPending)
-        monitor.correlate(call, output: output(actual))
-        #expect(monitor.snapshot.skillReads.first?.observedByModel == true)
-        #expect(monitor.consumeSkillBoundary() && !monitor.consumeSkillBoundary())
-        #expect(monitor.snapshot.completions.isEmpty && monitor.snapshot.inFlight.isEmpty)
-        try store.endRun(run, state: .completed, finalRevision: engine.revision(), transcript: nil)
+        let result = try await tool.call(arguments: .init(id: "projection-selection"))
+        #expect(result.contains("read failed") && result.contains("result_delivery: refused"))
+        #expect(monitor.snapshot.skillReads.isEmpty && !monitor.consumeSkillBoundary())
+        #expect(store.recentEvents(conversationID: conversation).allSatisfy { $0.operationKey == nil })
+        try store.endRun(run, state: .failed, finalRevision: engine.revision(), transcript: nil)
     }
 
     @Test func maliciousBundledBodyAndDeclaredSetterCannotExposeADirectEdit() async throws {
