@@ -2259,9 +2259,12 @@ fn document_lines(s: &Session) -> Vec<String> {
         ),
         format!("revision {}", info.revision),
         format!("schema_version {}", info.schema_version),
-        format!("name {}", info.name),
-        format!("crs {}", info.crs),
     ];
+    if let Some(from) = info.migrated_from_schema {
+        lines.push(format!("migrated_from_schema {from}"));
+    }
+    lines.push(format!("name {}", info.name));
+    lines.push(format!("crs {}", info.crs));
     for layer in info.layers {
         let id = layer.id.to_string();
         let name = names.get(&id).map(String::as_str).unwrap_or_default();
@@ -2297,6 +2300,27 @@ mod document_card_tests {
         assert!(
             json.starts_with(r#"{"revision":1,"origin":"cli","kind":"apply""#),
             "{json}"
+        );
+    }
+
+    #[test]
+    fn the_document_card_names_a_migrated_source() {
+        let directory = tempfile::tempdir().unwrap();
+        let package = directory.path().join("Legacy.bcarto");
+        Session::new("Legacy").save_package(&package).unwrap();
+        let file = package.join("project.json");
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        json["schema_version"] = 4.into();
+        for key in ["document_id", "parent_document_id", "revision"] {
+            json.as_object_mut().unwrap().remove(key);
+        }
+        std::fs::write(&file, json.to_string()).unwrap();
+        let s = open_cli_session(&package).unwrap();
+        let lines = document_lines(&s);
+        assert_eq!(
+            lines[3..6],
+            ["schema_version 5", "migrated_from_schema 4", "name Legacy"]
         );
     }
 }

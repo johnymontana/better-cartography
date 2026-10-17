@@ -3110,7 +3110,7 @@
       "arguments": [],
       "result": {
         "type": "object",
-        "shape": "DocumentInfo: document_id, parent_document_id, revision, schema_version, name, crs, layers [{id, revision}] in drawing order."
+        "shape": "DocumentInfo: document_id, parent_document_id, revision, schema_version, migrated_from_schema (when the read source was older), name, crs, layers [{id, revision}] in drawing order."
       },
       "availability": {
         "state": "implemented"

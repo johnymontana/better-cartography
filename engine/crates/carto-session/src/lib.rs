@@ -1564,6 +1564,15 @@ pub struct Session {
     /// operations that may already have replaced a table.
     data_revision: u64,
     package_dir: Option<PathBuf>,
+    /// `Some(n)` when the source this session read had schema `n`, older
+    /// than the current one, and this session has not itself written the
+    /// package since: the document id and revision were assigned on load
+    /// and are not on disk (#521). An AppKit in-place save does not clear
+    /// it; the next read of the package reports the current schema.
+    migrated_from_schema: Option<u32>,
+    /// The open document a migrated reload of its own package borrowed its
+    /// identity from ([`inherit_legacy_identity`](Self::inherit_legacy_identity)).
+    inherited_identity_from: Option<carto_core::DocumentId>,
     // NSDocument owns package I/O but still supplies a root for derived tile caches.
     tile_cache_directory: Option<PathBuf>,
     /// The canvas scene, reused across frames while only the view moves.
@@ -1649,6 +1658,8 @@ impl Session {
             db: None,
             data_revision: 0,
             package_dir: None,
+            migrated_from_schema: None,
+            inherited_identity_from: None,
             tile_cache_directory: None,
             scene: SceneCache::new(),
             assets: Assets::new(),
@@ -1743,6 +1754,9 @@ impl Session {
         destination: Option<&Path>,
     ) -> Result<(), SessionError> {
         self.terrain_render_status();
+        // A migrated reload of this package keeps this document's identity;
+        // a refusal leaves jobs and the live document untouched.
+        self.inherit_legacy_identity(&mut replacement)?;
         // Candidate loading/validation happens before this call. Refusal keeps
         // the old document and admission active; successful retirement forbids
         // an already-prepared export from registering against the old session.
@@ -1953,6 +1967,7 @@ impl Session {
     /// undo history is cleared.
     pub fn load_project_json(&mut self, json: &str) -> Result<(), SessionError> {
         let mut project = Project::from_json(json)?;
+        let migrated = package_io::source_schema_version(json)?;
         let epoch = self.agent_epoch.clone();
         if epoch.is_invalidated() {
             return Err(SessionError::Other("Document incarnation is closed".into()));
@@ -2011,6 +2026,7 @@ impl Session {
         epoch.finish_invalidation();
         self.changesets.document_replaced();
         drop(displaced);
+        self.migrated_from_schema = migrated;
         self.scene.invalidate();
         self.sync_job_journal();
         Ok(())

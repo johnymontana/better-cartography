@@ -258,6 +258,8 @@ impl Session {
             return false;
         }
         self.package_dir = Some(absolute_directory);
+        // The package on disk now carries this session's identity.
+        self.migrated_from_schema = None;
         true
     }
     /// Take on the identity a Save As wrote
@@ -272,7 +274,12 @@ impl Session {
         {
             return false;
         }
-        self.set_document_identity(copy.document_id)
+        let adopted = self.set_document_identity(copy.document_id);
+        if adopted {
+            // Save As wrote the copy's identity; nothing here was migrated.
+            self.migrated_from_schema = None;
+        }
+        adopted
     }
 }
 impl PackageContents {
@@ -551,6 +558,7 @@ pub struct PreparedPackageRead {
     working: Arc<tempfile::TempDir>,
     original: PathBuf,
     diagnostics: Vec<String>,
+    migrated_from_schema: Option<u32>,
 }
 impl PreparedPackageRead {
     pub fn open(directory: &Path) -> Result<Self, SessionError> {
@@ -567,6 +575,7 @@ impl PreparedPackageRead {
         )?;
         let text = std::str::from_utf8(&bytes).map_err(|_| fail("project.json is not UTF-8"))?;
         let project = Project::from_json(text)?;
+        let migrated_from_schema = source_schema_version(text)?;
         let store = TerrainAssetStore::new();
         let mut diagnostics = Vec::new();
         for file in inventory(&project)? {
@@ -644,6 +653,7 @@ impl PreparedPackageRead {
             working,
             original,
             diagnostics,
+            migrated_from_schema,
         })
     }
     pub fn diagnostics(&self) -> &[String] {
@@ -663,8 +673,23 @@ impl PreparedPackageRead {
         }
         session.package_working = Some(self.working);
         session.package_dir = Some(self.original);
+        session.migrated_from_schema = self.migrated_from_schema;
         Ok(session)
     }
+}
+
+/// The schema a project JSON source was written in, when older than the
+/// current one: [`Project::from_json`] migrated it and assigned the document
+/// id and revision, which are not on disk (#521). Call it on text
+/// `Project::from_json` accepted; that stays the single migration gate.
+pub(crate) fn source_schema_version(json: &str) -> Result<Option<u32>, SessionError> {
+    #[derive(serde::Deserialize)]
+    struct SourceVersion {
+        schema_version: u32,
+    }
+    let SourceVersion { schema_version } =
+        serde_json::from_str(json).map_err(|e| fail(e.to_string()))?;
+    Ok((schema_version < carto_core::SCHEMA_VERSION).then_some(schema_version))
 }
 fn contains_vectors(layers: &[Layer]) -> bool {
     layers.iter().any(|l| match &l.kind {

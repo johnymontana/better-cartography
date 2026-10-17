@@ -359,6 +359,49 @@ struct DocumentFileIdentityTests {
         #expect(try project(at: original) == originalBytes)
     }
 
+    @Test func revertingUnmigratedLegacyPackageKeepsTheOpenIdentityAndAdvancesRevision() throws {
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let original = try fixture(in: root)
+        let projectURL = original.appendingPathComponent("project.json")
+        var legacy = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: projectURL)) as? [String: Any])
+        legacy["schema_version"] = 4
+        for key in ["document_id", "parent_document_id", "revision"] { legacy.removeValue(forKey: key) }
+        let source = try JSONSerialization.data(withJSONObject: legacy, options: [.sortedKeys])
+        try source.write(to: projectURL)
+        let document = MapDocument(identityRegistry: registry(in: root))
+        defer { document.close() }
+        try document.read(from: original, ofType: type)
+        document.fileURL = original
+        document.fileType = type
+        let id = document.engine.documentId()
+        let layer = try #require(document.engine.listLayers().first)
+        #expect(document.engine.revision() == 0)
+        #expect(document.engine.documentInfo().migratedFromSchema == 4)
+        #expect(document.isDocumentEdited, "A migrated identity is not on disk until a save")
+        #expect(document.performEngineEdit("Unwanted current edit") {
+            try $0.renameLayer(id: layer.id, name: "Unsaved legacy edit")
+        })
+        #expect(document.engine.revision() == 1)
+        #expect(document.engine.canUndo())
+        try document.revert(toContentsOf: original, ofType: type)
+        #expect(document.engine.documentId() == id && document.engine.parentDocumentId() == nil)
+        #expect(document.engine.revision() == 2)
+        #expect(document.engine.listLayers().map(\.name) == [layer.name])
+        #expect(!document.engine.canUndo() && !document.engine.canRedo())
+        #expect(try Data(contentsOf: projectURL) == source, "Revert must not silently migrate the saved package")
+        #expect(document.isDocumentEdited, "The reverted legacy package still needs a save")
+        try document.revert(toContentsOf: original, ofType: type)
+        #expect(document.engine.documentId() == id)
+        #expect(document.engine.revision() == 3)
+        #expect(try Data(contentsOf: projectURL) == source)
+        #expect(document.isDocumentEdited)
+        let registryURL = root.appendingPathComponent("IdentityRegistry/registry.json")
+        let stored = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: registryURL)) as? [String: Any])
+        let documents = try #require(stored["documents"] as? [String: Any])
+        #expect(Set(documents.keys) == [id], "A legacy Revert must not register an unadopted migration UUID")
+    }
+
     @Test func revertingToPrivateVersionKeepsIdentityAndDoesNotRewriteSnapshot() throws {
         let root = try directory()
         defer { try? FileManager.default.removeItem(at: root) }

@@ -48,6 +48,12 @@ class DraftAwareDocument: BCSnapshotAwareDocument {
         super.updateChangeCount(.changeDone)
     }
 
+    /// A read that migrated a package saved before schema 5 assigned the
+    /// document an identity that is not on disk yet (#521): the model differs
+    /// from its file until a save writes that identity. Lock-only, so the
+    /// background opening queue may call it after `documentModelDidRead()`.
+    nonisolated func recordDocumentModelMigration() { modelChanges.recordNonUndoableChange() }
+
     /// A successful background read establishes a fresh model incarnation.
     /// No MainActor hop or file I/O occurs here. Recovery reads are subsequently
     /// marked by AppKit's documented changeReadOtherContents notification.
