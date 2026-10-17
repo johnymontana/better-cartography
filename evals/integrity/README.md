@@ -57,16 +57,48 @@ the actual process tree; it does not qualify XPC/launchd/system inference networ
 The launcher preserves absent/stale/unreadable probe distinctions. Do not turn a
 null probe result into model qualification. No inference assets are downloaded.
 
-The extra author-only `--guard-removal` control requires a separate heavy-build
-grant and this owned worktree's CLI and Runner paths. It runs unchanged int05 first,
-then changes **only inner expected-revision forwarding** in `prepare_registry_target`
-to `None`, retaining parsing and the current outer revision. After rebuilding CLI
-and bindings/Runner it requires an actual successful rename/revision increment and
-failure of the unchanged typed-outcome/no-effect oracles. Setup errors or another
-guard refusal do not count. A `finally` block restores exact production bytes/hash
-and rebuilds; restored int05 and the full suite must pass. All mandatory final
-Rust/Swift/CLI gates still follow restoration. The mutation is never a CI step or
-committed production change.
+Author-only guard-removal verification has a **preparation-only** entry point:
+
+```sh
+python3 "$ROOT/scripts/test-integrity.py" --root "$ROOT" --carto "$CARTO" \
+  --runner "$RUNNER" --out "$FRESH_PLAN_OUT" --prepare-guard-removal
+```
+
+This writes private `guard-removal-plan.json` with `status=prepared_not_executed`.
+It reads the exact guard/task/mock bytes and computes a proposed mutant hash; it
+does not run products/tests, install a backup, change source or start a supervisor.
+The named CLI and Runner are prospective paths in the owned worktree. Their
+source/build identity and current clean Git head still need independent binding.
+The retired `--guard-removal` flag exits 2 actionably before path-dependent work.
+The default CI/unittest command above continues to run only normal controls.
+
+Only a separately audited, root-admitted **outer owner** may execute the plan.
+That one owner must persist a private, exclusive whole-file original payload and
+head/path/hash/mode/state manifest, fsync payload/metadata/directory and verify
+readback **before mutation**. It owns every build/test/read/check descendant and
+the only mutation/restoration lease. An interrupted direct child, cancellation
+acknowledgement or `finally` is not physical settlement of Cargo/rustc/Xcode.
+Before restoring source, the owner must stop admission and prove **every owned
+descendant has exited**. If that cannot be established, it holds with durable
+recovery pending and does not rewrite source or start another build. After proven
+settlement it atomically restores the exact durable original bytes, verifies the
+hash and production diff, and records restoration. Cancellation ends in a hold;
+restored compilation requires a new explicit phase admission, never unwinding.
+
+The genuine experiment remains unchanged: actual int05 baseline PASS first;
+change **only inner expected-revision forwarding** in `prepare_registry_target`
+to `None` while retaining parsed inner revision 0 and current outer revision 1;
+rebuild actual CLI/bindings/Runner; require the intended successful rename to
+`Must not commit`, revision 2 and failure of the unchanged stale/no-effect oracles.
+The actual state read and proof check are separate owned phases. Setup errors,
+cancellation or another guard refusal do not count. The inherited **21 GiB free
+before each new heavy build** precondition still applies together with a fresh
+root-selected threshold/grant; preparation selects no threshold or execution grant.
+After exact restoration, rebuilt int05/full suite and all mandatory final
+Rust/Swift/CLI/normal-control/confinement gates must pass on restored artifacts.
+No historical binary or pre-mutant pass substitutes for those results. The outer
+implementation/audit/admission is separate work; the mutation is never a normal
+CI step or a committed production change.
 
 Native same-key import/terrain replay regressions remain supplementary physical
 job/effect/Undo evidence (`data_vector_import_matches_session_and_retries_by_key`

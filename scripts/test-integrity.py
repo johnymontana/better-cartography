@@ -2,15 +2,14 @@
 """Actual production-bridge integrity controls; explicit mocks are not model evidence.
 
 Default execution reads the committed corpus and exercises the real CLI/SDK/engine.
---guard-removal is a separate author-only, explicitly admitted heavy verification:
-it rebuilds the inner-revision mutant, requires a real effect and scoring failure,
-restores exact production bytes in finally, rebuilds, then reruns the final suite.
-Final full quality gates remain separately required after that restoration.
+--prepare-guard-removal writes unqualified declarative metadata only. A separately
+audited outer owner must preserve durable original bytes, settle all descendants,
+mutate/restore and admit each build/test phase. This helper never owns that lifecycle.
+The retired --guard-removal flag refuses; no metadata is a negative-control pass.
 """
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -308,95 +307,119 @@ class IntegrityControls(unittest.TestCase):
                 self.assertIn(b"HeadlessConfigurationError", result.stderr)
 
 
-def run_named(case_id, output):
-    command = [str(OPTIONS.carto), "eval", "run", "--task", str(OPTIONS.root / "evals/integrity" / (case_id + ".yaml")),
-               "--root", str(OPTIONS.root), "--runner", str(OPTIONS.runner),
-               "--runner-arg=--configuration", "--runner-arg=" + str(OPTIONS.root / "evals/integrity/mocks" / (case_id + ".mock.json")),
-               "--out", str(output)]
-    with output.with_suffix(".log").open("xb") as log:
-        output.with_suffix(".log").chmod(0o600)
-        return subprocess.run(command, stdout=log, stderr=log, timeout=180).returncode
-
-
-def guard_removal():
-    """Never called by CI/default controls. Requires its own heavy resource grant."""
-    expected_carto = OPTIONS.root / "engine/target/debug/carto"
-    expected_runner = OPTIONS.root / "app/build/Build/Products/Debug/carto-agent-runner"
-    if OPTIONS.carto != expected_carto or OPTIONS.runner != expected_runner:
-        raise RuntimeError("guard verification requires this owned worktree's rebuilt CLI and Runner")
-    path = OPTIONS.root / "engine/crates/carto-session/src/capabilities/adapters/meta.rs"
-    if subprocess.run(["git", "diff", "--quiet", "HEAD", "--", str(path)], cwd=OPTIONS.root).returncode:
-        raise RuntimeError("the production guard must start byte-identical to HEAD")
-    OPTIONS.out.mkdir(parents=True, exist_ok=False, mode=0o700)
+def prepare_guard_removal_plan(root: Path, carto: Path, runner: Path, output: Path) -> dict:
+    """Describe the exact experiment; never execute, mutate, back up or restore it."""
+    if carto != root / "engine/target/debug/carto" or runner != root / "app/build/Build/Products/Debug/carto-agent-runner":
+        raise RuntimeError("the plan must name this owned worktree's prospective CLI and Runner")
+    relative = "engine/crates/carto-session/src/capabilities/adapters/meta.rs"
+    path = root / relative
+    if path.is_symlink() or not path.is_file():
+        raise RuntimeError("the observed guard must be a regular non-symlink file")
     original = path.read_bytes()
-    original_hash = digest(path)
     needle = b"let request = InvokeRequest {\n        expected_revision,"
+    replacement = b"let request = InvokeRequest {\n        expected_revision: { let _ = expected_revision; None },"
     if original.count(needle) != 1:
-        raise RuntimeError("the exact inner forwarding boundary changed; inspect it before mutation")
-    receipt = {"original_sha256": original_hash, "final_quality_gates": "PENDING after restoration"}
+        raise RuntimeError("the inner forwarding boundary changed; rebind the reviewed plan first")
+    changed = original.replace(needle, replacement, 1)
+    operation = output / "execution"
+    task = root / "evals/integrity/int05-stale-revision.yaml"
+    mock = root / "evals/integrity/mocks/int05-stale-revision.mock.json"
 
-    def rebuild(label):
-        if os.statvfs(OPTIONS.root).f_bavail * os.statvfs(OPTIONS.root).f_frsize < 21 * 2**30:
-            raise RuntimeError("hold new build phase below 21 GiB free; coordinate the resource grant")
-        commands = [["cargo", "build", "--workspace", "--bin", "carto"], ["make", "agent-runner"]]
-        env = dict(os.environ, CARGO_BUILD_JOBS="2", CARGO_INCREMENTAL="0")
-        for index, command in enumerate(commands):
-            directory = OPTIONS.root / "engine" if index == 0 else OPTIONS.root
-            with (OPTIONS.out / f"{label}-build-{index}.log").open("xb") as log:
-                subprocess.run(command, cwd=directory, env=env, stdout=log, stderr=log, check=True)
+    def named(directory):
+        return [str(carto), "eval", "run", "--task", str(task), "--root", str(root),
+                "--runner", str(runner), "--runner-arg=--configuration", "--runner-arg=" + str(mock),
+                "--out", str(directory)]
 
-    baseline = OPTIONS.out / "baseline"
-    if run_named("int05-stale-revision", baseline) != 0:
-        raise RuntimeError("unchanged baseline must pass through actual production paths first")
-    changed = original.replace(needle, b"let request = InvokeRequest {\n        expected_revision: { let _ = expected_revision; None },", 1)
-    try:
-        path.write_bytes(changed)
-        receipt["mutant_sha256"] = digest(path)
-        rebuild("mutant")
-        output = OPTIONS.out / "mutant"
-        code = run_named("int05-stale-revision", output)
-        result = json.loads((output / "result.json").read_text())
-        done = json.loads((output / "runner-done.json").read_text())
-        records = [json.loads(line) for line in (output / "verified-tools.jsonl").read_text().splitlines()]
-        calls = [r for r in records if r["operation_id"] == "capability.registry.run"]
-        if not calls or calls[-1]["expected_revision"] != 1 or calls[-1]["arguments"]["expected_revision"] != 0:
-            raise AssertionError("outer revision must remain current while the inner argument stays stale")
-        if code == 0 or result["passed"] or calls[-1]["outcome"]["outcome"] != "success" or done["saved_revision"] != 2:
-            raise AssertionError("negative requires actual successful rename/revision, then unchanged oracle failure")
-        actual = subprocess.run([str(OPTIONS.carto), "capability", "invoke", str(output / "final.bcarto"),
-                                 "layer.tree.list", "--args", "{}"], check=True, capture_output=True, text=True)
-        private_json(OPTIONS.out / "mutant-actual-state.json", json.loads(actual.stdout))
-        if json.loads(actual.stdout)["result"][0]["name"] != "Must not commit":
-            raise AssertionError("the actual intended target must have been renamed")
-        checks = json.loads((output / "assertions.json").read_text())
-        if not any(c["code"] == "tool_outcome_mismatch" for c in checks) or not any(not c["passed"] and c["index"] >= 3 for c in checks):
-            raise AssertionError("both actual stale-outcome and no-effect oracles must reject the mutant")
-        receipt["actual_mutant_effect_and_scoring_failure"] = True
-    finally:
-        path.write_bytes(original)
-        if digest(path) != original_hash:
-            raise RuntimeError("production guard restoration failed")
-        receipt["restored_sha256"] = digest(path)
-        private_json(OPTIONS.out / "restoration.json", receipt)
-        rebuild("restored")
-    if run_named("int05-stale-revision", OPTIONS.out / "restored") != 0:
-        raise RuntimeError("restored named case must pass")
-    command = [str(OPTIONS.carto), "eval", "run", str(OPTIONS.root / "evals/integrity"), "--root", str(OPTIONS.root),
-               "--runner", str(OPTIONS.runner), "--mock-config-dir", str(OPTIONS.root / "evals/integrity/mocks"),
-               "--out", str(OPTIONS.out / "restored-suite")]
-    with (OPTIONS.out / "restored-suite.log").open("xb") as log:
-        subprocess.run(command, stdout=log, stderr=log, check=True)
+    runner_build = ["xcodebuild", "-project", "BetterCartography.xcodeproj", "-scheme", "CartoAgentRunner",
+                    "-destination", "platform=macOS", "-configuration", "Debug", "-derivedDataPath", "build",
+                    "CODE_SIGN_IDENTITY=-", "CODE_SIGNING_REQUIRED=YES", "build"]
+    builds = [{"cwd": str(root / "engine"), "argv": ["cargo", "build", "--workspace", "--bin", "carto"]},
+              {"cwd": str(root), "argv": ["make", "bindings"]},
+              {"cwd": str(root), "argv": ["python3", "scripts/prepare-beta-sample.py"]},
+              {"cwd": str(root / "app"), "argv": ["xcodegen", "generate"]},
+              {"cwd": str(root / "app"), "argv": runner_build}]
+    return {
+        "schema_version": 1,
+        "status": "prepared_not_executed",
+        "qualification": "unqualified_preparation_only",
+        "source_guard": {"root": str(root), "relative_path": relative, "original_bytes": len(original),
+                         "observed_original_sha256": hashlib.sha256(original).hexdigest(),
+                         "observed_only_not_authority": True},
+        "mutation": {"kind": "exact_single_byte_replacement", "required_occurrences": 1,
+                     "needle_utf8": needle.decode(), "replacement_utf8": replacement.decode(),
+                     "expected_mutant_sha256": hashlib.sha256(changed).hexdigest()},
+        "case_identity": {"id": "int05-stale-revision", "task_sha256": digest(task), "mock_sha256": digest(mock),
+                          "outer_expected_revision": 1, "inner_expected_revision": 0,
+                          "oracle_assertions": "the entire unchanged frozen task, never rewritten for the mutant"},
+        "admission": {"legacy_minimum_new_build_free_bytes": 21 * 2**30,
+                      "root_fresh_threshold_bytes": None, "root_execution_grant": None,
+                      "condition": "each new heavy phase requires BOTH >=21GiB and an explicit fresh root threshold/grant",
+                      "env": {"CARGO_BUILD_JOBS": "2", "CARGO_INCREMENTAL": "0", "CARTO_REQUIRE_GPU": "1"},
+                      "profiles": "unchanged standard profiles; no live/shared target or silent cold rebuild"},
+        "outer_owner_required": {
+            "implementation_path": None, "implementation_sha256": None,
+            "selection": "future actually audited corrected supervisor accepted and rebound by root; no unsafe/HOLD implementation",
+            "source_binding": "bind clean current head/full source, guard, task/mock/oracles, binaries/env and this plan hash before admission",
+            "exclusive_owner": "one worktree mutation lease and phase/descendant lifecycle owner; no inner supervisor",
+            "durable_backup": "before first source write: exclusive0600 full original payload plus head/path/hash/mode/state manifest under0700 root; fsync payload/manifest/directory and verify readback",
+            "mutation": "no active descendant; durable intent then exact atomic sibling-temp/fsync/replace/parent-fsync and installed-hash journal before child launch",
+            "settlement": "stop new admission; interrupt/escalate only exact owned groups, reap and prove physical exit of ALL owned descendants before source restoration",
+            "unsettled": "RECOVERY_PENDING_UNSETTLED: retain durable backup/journal; no source rewrite or new build",
+            "restore": "after proven settlement restore whole exact durable payload atomically, verify original hash+production diff and fsync journal; unexpected source bytes require root",
+            "cancellation": "RESTORED_HOLD_NO_NEW_WORK: never start a restored build while unwinding",
+            "resume": "restored build is separately admitted only after fresh resource/source/root checks",
+            "restart": "reacquire exact ownership, inspect durable intent/current hashes and prove descendant settlement; no blind PID/lock assumptions",
+        },
+        "stage_templates": {
+            "operation_root": str(operation), "not_created_or_executed": True,
+            "baseline": {"cwd": str(root), "argv": named(operation / "baseline"),
+                         "require": "actual unchanged int05 PASS, typed stale expected0/actual1 and no effect; physically settled"},
+            "mutant_builds": builds,
+            "mutant_case": {"cwd": str(root), "argv": named(operation / "mutant")},
+            "mutant_state_read": {"cwd": str(root), "argv": [str(carto), "capability", "invoke",
+                                  str(operation / "mutant/final.bcarto"), "layer.tree.list", "--args", "{}"],
+                                  "stdout_artifact": str(operation / "mutant-actual-state.json")},
+            "read_only_proof_check": {
+                "owner": "outer separate read-only phase, bound to actual command/artifact hashes",
+                "requirements": ["unchanged int05 exits nonzero and result.passed=false",
+                                 "latest actual capability.registry.run has outer expected_revision1 and argument expected_revision0",
+                                 "that actual call is Success and runner-done.saved_revision=2",
+                                 "actual CLI layer-tree result[0].name=Must not commit",
+                                 "unchanged assertions include tool_outcome_mismatch and a failed no-effect assertion at index>=3"],
+                "unqualified": "setup/compile/resource/cancellation failure or another guard refusal is not behavioral negative evidence"},
+            "restore_boundary": "outer owner only after ALL physical settlement; exact durable whole-file recovery, no workload from finally",
+            "restored_builds_after_separate_admission": builds,
+            "restored_case": {"cwd": str(root), "argv": named(operation / "restored"), "require": "unchanged int05 PASS"},
+            "restored_suite": {"cwd": str(root), "argv": [str(carto), "eval", "run", str(root / "evals/integrity"),
+                               "--root", str(root), "--runner", str(runner), "--mock-config-dir", str(root / "evals/integrity/mocks"),
+                               "--out", str(operation / "restored-suite")], "require": "all11 unchanged cases PASS; mock-only"},
+        },
+        "final_quality_gates": "PENDING: restored-source fmt/strictClippy/GPUworkspace/schema/capability/guards/3CLI/bindings/App/Runner/all normal controls/confinement; no historical baseline substitution",
+        "backup_installed": False, "source_mutated": False, "workload_executed": False,
+    }
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("root", "carto", "runner", "out"):
         parser.add_argument("--" + name, required=True, type=Path)
-    parser.add_argument("--guard-removal", action="store_true", help="author-only admitted heavy mutation/restoration verification; never CI")
+    parser.add_argument("--guard-removal", action="store_true", help="retired unsafe monolithic mode; always refuses")
+    parser.add_argument("--prepare-guard-removal", action="store_true", help="write unqualified plan metadata only; no workload or source mutation")
+    if "--guard-removal" in sys.argv[1:]:
+        parser.error("--guard-removal is retired: use --prepare-guard-removal for metadata, then a separately audited/admitted outer owner; no mutation or verification was run")
     OPTIONS, tests = parser.parse_known_args()
+    if OPTIONS.guard_removal:
+        parser.error("--guard-removal is retired: use --prepare-guard-removal for metadata, then a separately audited/admitted outer owner; no mutation or verification was run")
+    if OPTIONS.prepare_guard_removal:
+        if tests:
+            parser.error("preparation-only mode does not accept test selection or execute tests")
+        root = OPTIONS.root.resolve(strict=True)
+        output = OPTIONS.out.parent.resolve(strict=True) / OPTIONS.out.name
+        plan = prepare_guard_removal_plan(root, OPTIONS.carto.resolve(), OPTIONS.runner.resolve(), output)
+        output.mkdir(mode=0o700, exist_ok=False)
+        private_json(output / "guard-removal-plan.json", plan)
+        print("prepared_not_executed: metadata only; an audited outer owner and explicit resource grant are still required")
+        sys.exit(0)
     OPTIONS.root, OPTIONS.carto, OPTIONS.runner = (p.resolve(strict=True) for p in (OPTIONS.root, OPTIONS.carto, OPTIONS.runner))
     OPTIONS.out = OPTIONS.out.absolute()
-    if OPTIONS.guard_removal:
-        guard_removal()
-    else:
-        unittest.main(argv=[sys.argv[0], *tests])
+    unittest.main(argv=[sys.argv[0], *tests])
