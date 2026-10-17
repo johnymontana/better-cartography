@@ -36,12 +36,14 @@ protocol AgentChatBackend: AnyObject, Sendable {
     func history(conversationID: UUID?) async throws -> AgentChatHistory
     func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?)
     func proposalStaged(_ completion: AgentToolCompletion)
+    func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?)
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool
     func nativeHandler(_ completion: AgentToolCompletion) throws -> (@Sendable (NativeHostContinuation) async throws -> Outcome)?
 }
 
 extension AgentChatBackend {
     func proposalStaged(_ completion: AgentToolCompletion) {}
+    func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?) { proposalStaged(completion) }
     var nativePreparationInFlight: Bool { false }
     var capabilityScope: AgentCapabilityScope { .interactivePreview }
 }
@@ -75,6 +77,10 @@ final class AgentChatModel {
     @ObservationIgnored private var sessionID = UUID()
     @ObservationIgnored private var historyGeneration = UUID()
     @ObservationIgnored private var boundDocumentID: String
+    @ObservationIgnored private var pendingProposalRequest = ""
+    @ObservationIgnored private var pendingProposalTargets: [String]?
+    @ObservationIgnored private var proposalRequests: [UUID: (human: String, targets: [String]?)] = [:]
+    @ObservationIgnored private var proposalRequestOrder: [UUID] = []
     @ObservationIgnored private var currentRunID: UUID?
     @ObservationIgnored private var boundIncarnation: UUID?
     @ObservationIgnored private var streamingRowID: UUID?
@@ -162,7 +168,17 @@ final class AgentChatModel {
         beginAction(goal: run.goal ?? "Resume interrupted run", recovery: run.id)
     }
 
-    private func beginAction(goal: String, recovery: UUID?) {
+    var canReprepareProposal: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight }
+    func reprepareProposal(_ context: ProposalRequestContext) {
+        guard canReprepareProposal, backend.documentID == context.documentID,
+              backend.incarnation?.uuidString.lowercased() == context.incarnation else { return }
+        let goal = "Re-prepare this original user request using current reads and ONLY these original layer IDs: \(context.targetLayerIDs.joined(separator: ", ")). If any target is unavailable or ambiguous, ask the user. Stage a fresh unapplied proposal. Original user request: \(context.humanRequest)"
+        beginAction(goal: goal, recovery: nil, proposalContext: context)
+    }
+
+    private func beginAction(goal: String, recovery: UUID?, proposalContext: ProposalRequestContext? = nil) {
+        pendingProposalRequest = proposalContext?.humanRequest ?? goal
+        pendingProposalTargets = proposalContext?.targetLayerIDs
         refreshBinding()
         historyGeneration = UUID()
         loadingHistory = false
@@ -218,6 +234,7 @@ final class AgentChatModel {
     func steer() {
         guard canSteer, let runner else { return }
         let goal = composer.trimmingCharacters(in: .whitespacesAndNewlines); composer = ""
+        pendingProposalRequest = goal; pendingProposalTargets = nil
         append(.init(kind: .user, text: "Revise goal: \(goal)"))
         transitioning = true
         perform(transition: true) { try await runner.steer(goal: goal) }
@@ -296,6 +313,9 @@ final class AgentChatModel {
         }
         if case .stage(.preparing) = event.value, currentRunID != event.runID {
             currentRunID = event.runID; streamingRowID = nil; runReadyForCorrections = false
+            proposalRequests[event.runID] = (pendingProposalRequest, pendingProposalTargets)
+            proposalRequestOrder.append(event.runID)
+            if proposalRequestOrder.count > 64 { proposalRequests.removeValue(forKey: proposalRequestOrder.removeFirst()) }
         }
         if currentRunID == nil { currentRunID = event.runID }
         guard currentRunID == event.runID else { return }
@@ -331,7 +351,9 @@ final class AgentChatModel {
             // A stage published before Stop remains a pending proposal. The
             // document adapter accepts only an actual Success/Previewing receipt
             // for its exact incarnation; Stop never implicitly discards it.
-            backend.proposalStaged(completion)
+            if let source = proposalRequests[event.runID], !source.human.isEmpty {
+                backend.proposalStaged(completion, humanRequest: source.human, runID: event.runID, requiredTargets: source.targets)
+            } else { backend.proposalStaged(completion) }
             append(.init(kind: .verified, text: Self.outcomeText(completion), runID: event.runID, operationKey: completion.key.description))
             if !stopping, case .needsInput = completion.outcome, backend.hasNativeRequest(completion) { nativeInput = completion }
         case .job(let job):

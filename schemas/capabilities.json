@@ -1137,6 +1137,53 @@
       }
     },
     {
+      "id": "agent.proposal.check",
+      "version": 1,
+      "domain": "agent",
+      "kind": "inspect",
+      "summary": "Inspect object/dependency validity and immutable engine change-row IDs. Missing write coverage conflicts; this never rewrites a base or publishes a replacement.",
+      "arguments": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Opaque exact proposal/retry key."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "proposal.schema.json#/$defs/ProposalStatus"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#330",
+      "tests": [
+        "proposal_validity_tracks_objects_dependencies_and_aba"
+      ],
+      "bindings": {
+        "session": [
+          "Session.check_proposal"
+        ],
+        "ffi": [
+          "Engine.invoke"
+        ],
+        "cli": [
+          "proposal"
+        ],
+        "native": [
+          "AgentProposalModel"
+        ]
+      }
+    },
+    {
       "id": "agent.proposal.get",
       "version": 1,
       "domain": "agent",
@@ -1248,6 +1295,145 @@
           "proposal"
         ],
         "native": []
+      }
+    },
+    {
+      "id": "agent.proposal.retry",
+      "version": 1,
+      "domain": "agent",
+      "kind": "action",
+      "summary": "Replace a proved unrelated-edit proposal with a fresh immutable current-base shadow and actual Before/After rendering. No live project mutation. Affected edits require explicit Re-prepare.",
+      "arguments": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Opaque exact proposal/retry key."
+        },
+        {
+          "name": "replacement_operation_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Fresh immutable replacement key."
+        },
+        {
+          "name": "base_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Exact current base."
+        },
+        {
+          "name": "preview",
+          "type": "json",
+          "schema": "proposal.schema.json#/$defs/ProposalPreviewOptions",
+          "unit": "none",
+          "required": true,
+          "doc": "Actual comparison dimensions and extent."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "proposal.schema.json#/$defs/ProposalRecord"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "settings_change",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#330",
+      "tests": [
+        "proposal_retry_renders_current_base_without_relabeling"
+      ],
+      "bindings": {
+        "session": [
+          "Session.retry_proposal",
+          "Session.capture_proposal_retry",
+          "Session.finish_proposal_retry"
+        ],
+        "ffi": [
+          "Engine.invoke"
+        ],
+        "cli": [
+          "proposal"
+        ],
+        "native": [
+          "AgentProposalModel"
+        ]
+      }
+    },
+    {
+      "id": "agent.proposal.revert",
+      "version": 1,
+      "domain": "agent",
+      "kind": "action",
+      "summary": "Explicit native-host-only one-row compensation using the actual applied engine row and native History receipt. Later overlapping/unknown writes refuse; never overwrites newer manual work.",
+      "arguments": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Opaque exact proposal/retry key."
+        },
+        {
+          "name": "proposal_operation_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact applied proposal ID."
+        },
+        {
+          "name": "row_id",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "Actual zero-based engine StepRecord index."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Exact current revision."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "changeset.schema.json#/$defs/ChangeSetRecord"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#330",
+      "tests": [
+        "proposal_row_compensation_preserves_manual_edits_and_native_history"
+      ],
+      "bindings": {
+        "session": [
+          "Session.revert_proposal_row"
+        ],
+        "ffi": [
+          "Engine.revert_proposal_row"
+        ],
+        "cli": [
+          "proposal"
+        ],
+        "native": [
+          "AgentProposalModel"
+        ]
       }
     },
     {

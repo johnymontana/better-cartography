@@ -29,6 +29,32 @@ fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         )),
     })
 }
+fn check(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.str("operation_id")?;
+    Ok(match s.check_proposal(&id) {
+        Ok(status) => Reply::value(
+            result_json(&status)?,
+            "Proposal validity and actual engine change rows",
+        ),
+        Err(error) => Reply::Outcome(error.into_outcome()),
+    })
+}
+fn retry(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let spec = crate::ProposalRetrySpec {
+        operation_id: a.str("operation_id")?,
+        replacement_operation_id: a.str("replacement_operation_id")?,
+        base_revision: a.get("base_revision")?,
+        preview: a.get("preview")?,
+    };
+    Ok(Reply::Outcome(match s.retry_proposal(spec) {
+        Ok(record) => Outcome::Success {
+            revision: s.revision(),
+            result: result_json(&record)?,
+            summary: "Current-base replacement staged and rendered; not applied".into(),
+        },
+        Err(error) => error.into_outcome(),
+    }))
+}
 fn cancel(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let id = a.str("operation_id")?;
     Ok(Reply::Outcome(match s.cancel_proposal(&id) {
@@ -55,6 +81,8 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("agent.proposal.begin", begin),
     ("agent.proposal.get", get),
+    ("agent.proposal.check", check),
+    ("agent.proposal.retry", retry),
     ("agent.proposal.cancel", cancel),
     ("agent.proposal.preview", preview),
 ];

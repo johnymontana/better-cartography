@@ -919,6 +919,7 @@ const SAFE_ACTIONS: &[&str] = &[
     // #501: bounded shadow publication/discard; never grants model Apply.
     "agent.proposal.begin",
     "agent.proposal.cancel",
+    "agent.proposal.retry",
     "agent.changeset.begin",
     "agent.changeset.cancel",
     "agent.changeset.commit",

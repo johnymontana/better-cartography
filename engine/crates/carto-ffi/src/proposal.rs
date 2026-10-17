@@ -3,6 +3,28 @@ use crate::{Engine, EngineError, NativeEditAdmission};
 use std::sync::Arc;
 #[uniffi::export]
 impl Engine {
+    /// Native-host-only typed row compensation. No model/JSON admission exists.
+    pub fn revert_proposal_row(
+        &self,
+        admission: Arc<NativeEditAdmission>,
+        spec_json: String,
+    ) -> Result<String, EngineError> {
+        let spec: carto_session::ProposalRowRevertSpec = serde_json::from_str(&spec_json)
+            .map_err(|error| EngineError::Failed(error.to_string()))?;
+        self.with(|s| {
+            let prior = s.change_origin();
+            s.set_change_origin(carto_session::ChangeOrigin::Agent);
+            let result = s.with_native_edit(&admission.document, &admission.commit, |s| {
+                Ok(match s.revert_proposal_row(spec) {
+                    Ok(result) => result.into_outcome(),
+                    Err(error) => error.into_outcome(),
+                })
+            });
+            self.queue_events(s);
+            s.set_change_origin(prior);
+            Ok(result?.to_json())
+        })
+    }
     pub fn apply_proposal(
         &self,
         admission: Arc<NativeEditAdmission>,
@@ -143,5 +165,118 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(&refused).unwrap()["outcome"],
             "unavailable"
         );
+    }
+    #[test]
+    fn native_row_compensation_requires_exact_proof_and_emits_one_agent_receipt() {
+        let engine = Engine::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trail.geojson");
+        std::fs::write(&path,r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[0,0],[1,1]]}}]}"#).unwrap();
+        let layer = engine
+            .import_vector(path.to_string_lossy().into_owned(), Some("Trail".into()))
+            .unwrap();
+        let owner = engine.document_lifecycle_control();
+        let args = json!({"operation_id":"row-proof","title":"Fade trail","rationale":"Compare","base_revision":engine.revision(),"steps":[{"operation":"layer.opacity.set","arguments":{"layer_id":layer.id,"opacity":0.5}}]});
+        engine
+            .invoke("agent.proposal.begin".into(), args.to_string(), None, None)
+            .unwrap();
+        engine
+            .invoke(
+                "agent.proposal.preview".into(),
+                json!({"operation_id":"row-proof","width":32,"height":24}).to_string(),
+                None,
+                None,
+            )
+            .unwrap();
+        let apply = owner.begin_native_edit().unwrap();
+        let applied: serde_json::Value = serde_json::from_str(
+            &engine
+                .apply_proposal(apply.clone(), "row-proof".into())
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(applied["outcome"], "success");
+        apply.finish();
+        let receipts = owner.take_history_receipts();
+        if let Some(last) = receipts.last() {
+            owner.acknowledge_history_receipts(last.sequence);
+        }
+        let before = engine.project_json().unwrap();
+        let revision = engine.revision();
+        let spec = json!({"operation_id":"compensate","proposal_operation_id":"row-proof","row_id":0,"expected_revision":revision}).to_string();
+        let other = Engine::new();
+        let foreign = other
+            .document_lifecycle_control()
+            .begin_native_edit()
+            .unwrap();
+        assert!(
+            engine
+                .revert_proposal_row(foreign.clone(), spec.clone())
+                .is_err()
+        );
+        foreign.finish();
+        let revoked = owner.begin_native_edit().unwrap();
+        revoked.finish();
+        assert!(engine.revert_proposal_row(revoked, spec.clone()).is_err());
+        let refused = engine
+            .invoke("agent.proposal.revert".into(), spec.clone(), None, None)
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&refused).unwrap()["outcome"],
+            "unavailable"
+        );
+        let wrapper = engine.invoke("capability.registry.run".into(), json!({"id":"agent.proposal.revert","arguments":serde_json::from_str::<serde_json::Value>(&spec).unwrap()}).to_string(), None, None).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&wrapper).unwrap()["outcome"],
+            "unavailable"
+        );
+        assert_eq!(engine.project_json().unwrap(), before);
+        let native = owner.begin_native_edit().unwrap();
+        assert!(engine.revert_proposal_row(native.clone(), json!({"operation_id":"bad","proposal_operation_id":"row-proof","row_id":0,"expected_revision":revision,"inverse":{}}).to_string()).is_err());
+        let result = engine
+            .revert_proposal_row(native.clone(), spec.clone())
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&result).unwrap()["outcome"],
+            "success"
+        );
+        let retry = engine.revert_proposal_row(native.clone(), spec).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&retry).unwrap()["outcome"],
+            "success"
+        );
+        native.finish();
+        assert_eq!(engine.revision(), revision + 1);
+        let receipts = owner.take_history_receipts();
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0].origin, crate::ChangeOrigin::Agent);
+        assert_eq!(receipts[0].label, "Assistant: Revert proposal change");
+        let step = receipts[0].step_id.clone().unwrap();
+        let undo = owner.begin_native_edit().unwrap();
+        engine.undo_native_step(undo.clone(), step.clone()).unwrap();
+        undo.finish();
+        assert_eq!(engine.list_layers()[0].opacity, 0.5);
+        let status: serde_json::Value = serde_json::from_str(
+            &engine
+                .invoke(
+                    "agent.proposal.check".into(),
+                    json!({"operation_id":"row-proof"}).to_string(),
+                    None,
+                    None,
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(status["result"]["rows"][0]["revert_state"], "conflict");
+        let redo = owner.begin_native_edit().unwrap();
+        engine.redo_native_step(redo.clone(), step).unwrap();
+        redo.finish();
+        assert_eq!(engine.list_layers()[0].opacity, 1.0);
+        let stale = owner.begin_native_edit().unwrap();
+        engine
+            .load_project_json(engine.project_json().unwrap())
+            .unwrap();
+        assert!(engine.revert_proposal_row(stale.clone(), json!({"operation_id":"later","proposal_operation_id":"row-proof","row_id":0,"expected_revision":engine.revision()}).to_string()).is_err());
+        stale.finish();
     }
 }

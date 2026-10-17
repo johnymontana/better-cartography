@@ -78,6 +78,8 @@ public struct ManifestTool: Tool, Sendable {
             if let refusal = observer?.beforeInvocation(operationID: row.id, argumentsJSON: json,
                                                         expectedRevision: expectedRevision, key: key) {
                 outcome = refusal
+            } else if let refusal = turn.collaborationRefusal(row: row, argumentsJSON: json) {
+                outcome = refusal
             } else {
                 do {
                     outcome = Outcome.decode(try invoker.invoke(operationID: row.id, argumentsJSON: json,

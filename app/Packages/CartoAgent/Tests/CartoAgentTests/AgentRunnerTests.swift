@@ -71,6 +71,21 @@ struct AgentRunnerTests {
         #expect((await fixture.coordinator.snapshot()).reservations.filter { if case .kvCache = $0.request.kind { true } else { false } }.isEmpty)
     }
 
+    @Test func broadHumanGoalKeepsProposalRouteAcrossActualSDKPhaseSwitch() async throws {
+        let fixture = try await Self.harness([
+            FakeTurn(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"style_labels","reason":"Set the stroke width to 2"}"#)]),
+            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Inspected only; a proposal has not been prepared.","outcome":"blocked"}"#)]),
+        ])
+        let stream = fixture.runner.subscribe()
+        _ = try await fixture.runner.start(goal: "Make this map easier to read", profile: Self.profile)
+        let (summary, _) = try await Self.ended(stream)
+        #expect(summary.toolCompletions.map(\.operationID) == ["layer.tree.list"])
+        #expect(summary.completion == .blocked)
+        #expect(fixture.host.calls.allSatisfy { $0.operationID == "layer.tree.list" })
+        #expect(fixture.host.currentRevision() == 0)
+    }
+
     @Test func initialGoalRoutingPresentsSimpleStyleToolsInThePreview() async throws {
         // This checks actual SDK/tool routing, with an explicitly scripted outcome;
         // native style/Undo/save qualification is the separate #45/#504 test.
@@ -650,7 +665,7 @@ struct AgentRunnerTests {
             FakeTurn(steps: [.delay(.seconds(30)), .text("Never claim a completion after Stop.")]),
         ])
         let events = fixture.runner.subscribe()
-        let id = try await fixture.runner.start(goal: "Change CRS", profile: Self.profile)
+        let id = try await fixture.runner.start(goal: "Set CRS to EPSG:4326", profile: Self.profile)
         _ = try await Self.wait(events) { if case .verified(let completion) = $0.value { completion.outcome.tag == "success" } else { false } }
         let terminal = fixture.runner.subscribe()
         fixture.runner.stop()
@@ -894,7 +909,7 @@ struct AgentRunnerTests {
         #expect(fixture.host.calls.count == 1)
         // A new explicit user action captures the current Stop generation.
         let explicit = fixture.runner.subscribe()
-        _ = try await fixture.runner.start(goal: "Change projection now", profile: Self.profile)
+        _ = try await fixture.runner.start(goal: "Set projection to EPSG:3857 now", profile: Self.profile)
         let (newSummary, _) = try await Self.ended(explicit)
         #expect(newSummary.stage == .completed)
         #expect(fixture.provider.model.turnsPlayed == 3)
@@ -1019,7 +1034,7 @@ struct AgentRunnerTests {
             FakeTurn(steps: [.text("Must fail.")]),
         ])
         let stream = fixture.runner.subscribe()
-        _ = try await fixture.runner.start(goal: "Run capability registry", profile: Self.profile, phase: .control,
+        _ = try await fixture.runner.start(goal: "Inspect layers with capability registry", profile: Self.profile, phase: .control,
                                            limits: AgentRunLimits(repairsPerOperation: 0))
         let (summary, _) = try await Self.ended(stream)
         #expect(summary.stage == .failed)

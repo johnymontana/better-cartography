@@ -23,7 +23,7 @@
 //! [`Committed`] entry the session turns into change events (#496). A no-op,
 //! a read, a failed transaction and a rejected command change nothing.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -33,12 +33,16 @@ use crate::display_list::BlendMode;
 use crate::project::{LabelOverride, Layer, LayerId, LayerKind, Project, View};
 use crate::style::{RasterStyle, VectorStyle};
 
+mod writes;
+pub use writes::{WRITE_JOURNAL_LIMIT, WriteTarget};
 mod control;
 pub use control::{CommitControl, CommitPermit, RevisionClock, RevisionVersion};
 mod native;
 pub use native::{HistoryOrigin, NativeEditLease, NativeHistoryControl, NativeHistoryReceipt};
 #[cfg(test)]
 mod cancel_tests;
+#[cfg(test)]
+mod provenance_tests;
 
 #[derive(Debug, Error)]
 pub enum CommandError {
@@ -170,6 +174,12 @@ impl ChangeSet {
 }
 
 pub trait Command: std::fmt::Debug + Send {
+    /// Actual atomic writes, retained for Apply/Undo/Redo even for net-zero groups.
+    /// Unknown commands conservatively cover the facets they report.
+    fn write_targets(&self) -> Vec<WriteTarget> {
+        WriteTarget::from_changes(&self.changes())
+    }
+
     fn label(&self) -> String;
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError>;
     fn revert(&mut self, project: &mut Project) -> Result<(), CommandError>;
@@ -241,10 +251,25 @@ pub struct Committed {
 /// lifecycle gate and publishes only owned metadata moves in the final section.
 pub struct PreparedExternalChange(PreparedCommit);
 
+#[derive(Debug, Clone)]
+struct WriteCommit {
+    revision: u64,
+    writes: Vec<WriteTarget>,
+    step_id: Option<uuid::Uuid>,
+}
+
 struct PreparedCommit {
     record: Committed,
     layer_revisions: BTreeMap<LayerId, u64>,
     native: Arc<native::PreparedNativeReceipt>,
+    write_journal: VecDeque<WriteCommit>,
+}
+
+/// Displaced metadata owners. Keep this alive until the caller's publication
+/// gate is released; its variable-sized contents are never destroyed in a gate.
+pub struct RetiredHistoryMetadata {
+    _layer_revisions: BTreeMap<LayerId, u64>,
+    _write_journal: VecDeque<WriteCommit>,
 }
 
 #[derive(Debug)]
@@ -255,6 +280,7 @@ struct Transaction {
     commands: Vec<Box<dyn Command>>,
     /// The union of the commands' [`Command::changes`].
     changes: ChangeSet,
+    writes: Vec<WriteTarget>,
 }
 
 impl Transaction {
@@ -265,11 +291,13 @@ impl Transaction {
             operation_id,
             commands: Vec::new(),
             changes: ChangeSet::default(),
+            writes: Vec::new(),
         }
     }
 
     fn push(&mut self, cmd: Box<dyn Command>) {
         self.changes.merge(cmd.changes());
+        self.writes.extend(cmd.write_targets());
         self.commands.push(cmd);
     }
 }
@@ -288,6 +316,7 @@ pub struct History {
     layer_revisions: BTreeMap<LayerId, u64>,
     /// Commits not yet taken by [`take_committed`](Self::take_committed).
     committed: Vec<Committed>,
+    write_journal: VecDeque<WriteCommit>,
     /// Installed only for one host-bound agent invocation. Native and CLI edits
     /// keep ordinary history behavior; this is never serialized into a project.
     commit_control: Option<CommitControl>,
@@ -359,7 +388,12 @@ impl History {
             .as_ref()
             .filter(|t| !t.commands.is_empty())
             .map(|t| self.commit_record(project, CommitKind::Apply, t, false));
-        let prepared = record.map(|record| self.prepare_record(record));
+        let writes = self
+            .open
+            .as_ref()
+            .map(|t| t.writes.clone())
+            .unwrap_or_default();
+        let prepared = record.map(|record| self.prepare_record_with_writes(record, writes));
         let control = self.commit_control.clone();
         let native_control = self.native_history.clone();
         let mut native = native_control.admit(self.native_ordering_origin())?;
@@ -394,7 +428,7 @@ impl History {
         // This helper is used only for actual integrity revisions. A failing
         // traverse has already removed its step; a failing Apply adds none.
         let record = self.commit_record(project, kind, t, true);
-        let prepared = self.prepare_record(record);
+        let prepared = self.prepare_record_with_writes(record, t.writes.clone());
         let native_control = self.native_history.clone();
         let mut native = native_control.integrity_publication();
         let displaced = self.publish_record(project, prepared, &mut native);
@@ -441,6 +475,24 @@ impl History {
     }
 
     fn prepare_record(&mut self, record: Committed) -> PreparedCommit {
+        let writes = WriteTarget::from_changes(&record.changes);
+        self.prepare_record_with_writes(record, writes)
+    }
+
+    fn prepare_record_with_writes(
+        &mut self,
+        record: Committed,
+        writes: Vec<WriteTarget>,
+    ) -> PreparedCommit {
+        let mut write_journal = self.write_journal.clone();
+        write_journal.push_back(WriteCommit {
+            revision: record.revision,
+            writes: WriteTarget::canonical(writes),
+            step_id: record.history.step_id,
+        });
+        if write_journal.len() > WRITE_JOURNAL_LIMIT {
+            write_journal.pop_front();
+        }
         let mut layer_revisions = self.layer_revisions.clone();
         for id in record.changes.layers.keys() {
             layer_revisions.insert(*id, record.revision);
@@ -453,6 +505,7 @@ impl History {
             record,
             layer_revisions,
             native,
+            write_journal,
         }
     }
 
@@ -461,9 +514,15 @@ impl History {
         project: &mut Project,
         prepared: PreparedCommit,
         native: &mut native::NativePublication<'_>,
-    ) -> BTreeMap<LayerId, u64> {
+    ) -> RetiredHistoryMetadata {
         project.revision = prepared.record.revision;
-        let displaced = std::mem::replace(&mut self.layer_revisions, prepared.layer_revisions);
+        let displaced = RetiredHistoryMetadata {
+            _layer_revisions: std::mem::replace(
+                &mut self.layer_revisions,
+                prepared.layer_revisions,
+            ),
+            _write_journal: std::mem::replace(&mut self.write_journal, prepared.write_journal),
+        };
         self.committed.push(prepared.record);
         // This is the actual publication point, before observer delivery. Only
         // two integers move under the revision clock's own tiny metadata lock.
@@ -638,7 +697,7 @@ impl History {
             let mut t = Transaction::new(cmd.label(), None);
             t.push(cmd);
             let record = self.commit_record(project, CommitKind::Apply, &t, false);
-            let prepared = self.prepare_record(record);
+            let prepared = self.prepare_record_with_writes(record, t.writes.clone());
             let control = self.commit_control.clone();
             let native_control = self.native_history.clone();
             let admission = (|| {
@@ -739,7 +798,7 @@ impl History {
             return result.map(|_| None);
         }
         let record = self.commit_record(project, kind, &t, false);
-        let prepared = self.prepare_record(record);
+        let prepared = self.prepare_record_with_writes(record, t.writes.clone());
         let label = t.label.clone();
         let control = self.commit_control.clone();
         let native_control = self.native_history.clone();
@@ -828,10 +887,64 @@ impl History {
         &mut self,
         project: &mut Project,
         prepared: PreparedExternalChange,
-    ) -> BTreeMap<LayerId, u64> {
+    ) -> RetiredHistoryMetadata {
         let native_control = self.native_history.clone();
         let mut native = native_control.integrity_publication();
         self.publish_record(project, prepared.0, &mut native)
+    }
+
+    /// Union of actual later writes, including Undo/Redo and external changes.
+    /// Missing bounded coverage is unknown; draining events never erases it.
+    pub fn writes_since(&self, after_revision: u64) -> Option<Vec<WriteTarget>> {
+        self.later_writes(after_revision, None)
+    }
+
+    /// Inspection of an owned compensating receipt may disregard that exact
+    /// step's Undo/Redo. Mutation guards always use unfiltered writes_since.
+    pub fn writes_since_except_step(
+        &self,
+        after_revision: u64,
+        except_step_id: uuid::Uuid,
+    ) -> Option<Vec<WriteTarget>> {
+        self.later_writes(after_revision, Some(except_step_id))
+    }
+    fn later_writes(
+        &self,
+        after_revision: u64,
+        except: Option<uuid::Uuid>,
+    ) -> Option<Vec<WriteTarget>> {
+        let latest = self
+            .write_journal
+            .back()
+            .map_or(self.revision_baseline, |entry| entry.revision);
+        if after_revision > latest || after_revision < self.revision_baseline {
+            return None;
+        }
+        if after_revision == latest {
+            return Some(Vec::new());
+        }
+        if self
+            .write_journal
+            .front()
+            .is_none_or(|entry| entry.revision > after_revision.saturating_add(1))
+        {
+            return None;
+        }
+        let mut targets: Vec<_> = self
+            .write_journal
+            .iter()
+            .filter(|entry| {
+                entry.revision > after_revision && (except.is_none() || entry.step_id != except)
+            })
+            .flat_map(|entry| entry.writes.iter().cloned())
+            .collect();
+        targets.sort();
+        targets.dedup();
+        Some(targets)
+    }
+    /// A receipt UUID must still name this History's actual applied step.
+    pub fn has_applied_step(&self, step_id: uuid::Uuid) -> bool {
+        self.undo.iter().any(|step| step.id == step_id)
     }
 
     /// The commits since the last call, in commit order.
@@ -1044,6 +1157,12 @@ impl SetLayerVisibility {
 }
 
 impl Command for SetLayerVisibility {
+    fn write_targets(&self) -> Vec<WriteTarget> {
+        vec![WriteTarget {
+            layer_id: Some(self.id),
+            path: "/visible".into(),
+        }]
+    }
     fn changes(&self) -> ChangeSet {
         ChangeSet::layer(self.id, ChangeFacet::Tree)
     }
@@ -1092,6 +1211,12 @@ impl RenameLayer {
 }
 
 impl Command for RenameLayer {
+    fn write_targets(&self) -> Vec<WriteTarget> {
+        vec![WriteTarget {
+            layer_id: Some(self.id),
+            path: "/name".into(),
+        }]
+    }
     fn changes(&self) -> ChangeSet {
         ChangeSet::layer(self.id, ChangeFacet::Tree)
     }
@@ -1229,6 +1354,12 @@ impl SetStyle {
 }
 
 impl Command for SetStyle {
+    fn write_targets(&self) -> Vec<WriteTarget> {
+        vec![WriteTarget {
+            layer_id: Some(self.id),
+            path: "/style".into(),
+        }]
+    }
     fn changes(&self) -> ChangeSet {
         ChangeSet::layer(self.id, ChangeFacet::Style)
     }
@@ -1285,6 +1416,12 @@ impl SetRasterStyle {
 }
 
 impl Command for SetRasterStyle {
+    fn write_targets(&self) -> Vec<WriteTarget> {
+        vec![WriteTarget {
+            layer_id: Some(self.id),
+            path: "/raster_style".into(),
+        }]
+    }
     fn changes(&self) -> ChangeSet {
         ChangeSet::layer(self.id, ChangeFacet::Style)
     }
@@ -1350,6 +1487,12 @@ impl SetLabelOverride {
 }
 
 impl Command for SetLabelOverride {
+    fn write_targets(&self) -> Vec<WriteTarget> {
+        vec![WriteTarget {
+            layer_id: Some(self.layer),
+            path: format!("/labels/{}", self.feature_id),
+        }]
+    }
     fn changes(&self) -> ChangeSet {
         ChangeSet::layer(self.layer, ChangeFacet::Labels)
     }
@@ -1399,6 +1542,12 @@ impl ClearLabelOverrides {
 }
 
 impl Command for ClearLabelOverrides {
+    fn write_targets(&self) -> Vec<WriteTarget> {
+        vec![WriteTarget {
+            layer_id: Some(self.layer),
+            path: "/labels".into(),
+        }]
+    }
     fn changes(&self) -> ChangeSet {
         ChangeSet::layer(self.layer, ChangeFacet::Labels)
     }
@@ -1675,6 +1824,7 @@ macro_rules! layer_field_command {
         }
 
         impl Command for $name {
+            fn write_targets(&self) -> Vec<WriteTarget> { vec![WriteTarget { layer_id: Some(self.id), path: concat!("/", stringify!($field)).into() }] }
             fn changes(&self) -> ChangeSet {
                 ChangeSet::layer(self.id, ChangeFacet::Tree)
             }
@@ -1743,6 +1893,12 @@ impl SetLayerScaleRange {
 }
 
 impl Command for SetLayerScaleRange {
+    fn write_targets(&self) -> Vec<WriteTarget> {
+        vec![WriteTarget {
+            layer_id: Some(self.id),
+            path: "/scale_range".into(),
+        }]
+    }
     fn changes(&self) -> ChangeSet {
         ChangeSet::layer(self.id, ChangeFacet::Tree)
     }

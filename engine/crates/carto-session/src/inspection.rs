@@ -14,6 +14,7 @@ pub enum PreparedInvocation {
     Preview(Box<PreviewInvocation>),
     ProposalPreview(Box<crate::ProposalPreviewInvocation>),
     ProposalBegin(Box<crate::ProposalBeginInvocation>),
+    ProposalRetry(Box<crate::ProposalRetryInvocation>),
     Output(Box<crate::OutputInvocation>),
     Extent(Box<crate::ExtentInvocation>),
 }
@@ -155,6 +156,19 @@ impl Session {
                 },
                 Err(e) => PreparedInvocation::Complete(
                     Outcome::problem("/", "proposal", e.to_string()).into(),
+                ),
+            };
+        }
+        if row.id == "agent.proposal.retry" {
+            return match serde_json::from_value::<crate::ProposalRetrySpec>(
+                serde_json::Value::Object(arguments.values().clone()),
+            ) {
+                Ok(spec) => match self.capture_proposal_retry(spec) {
+                    Ok(work) => PreparedInvocation::ProposalRetry(Box::new(work)),
+                    Err(error) => PreparedInvocation::Complete(error.into_outcome().into()),
+                },
+                Err(error) => PreparedInvocation::Complete(
+                    Outcome::problem("/", "proposal", error.to_string()).into(),
                 ),
             };
         }

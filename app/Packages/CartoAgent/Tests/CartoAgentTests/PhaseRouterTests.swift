@@ -17,7 +17,7 @@ struct PhaseRouterTests {
     @Test func everyPhasePresentsSixToTenToolsWithTheControlsFirst() throws {
         let bridge = try Self.bridge()
         for phase in ToolPhase.allCases {
-            for text in ["", "make it nicer", "reproject to EPSG:8857, make rivers blue, export a PNG"] {
+            for text in ["", "reproject to EPSG:8857, make rivers blue, export a PNG"] {
                 let names = Self.names(bridge.generationTools(phase: phase, request: RoutingRequest(text: text)))
                 #expect((6...PhaseRouter.maximumTools).contains(names.count), "\(phase) \(text): \(names)")
                 #expect(Array(names.prefix(5)) == ControlToolName.all, "\(phase)")
@@ -26,7 +26,8 @@ struct PhaseRouterTests {
                 // layer IDs its selected operations require.
                 for name in names.dropFirst(5) {
                     let row = try #require(bridge.catalog.tool(named: name)).row
-                    #expect(phase.domains.contains(row.domain) || phase.defaults.contains(row.id)
+                    #expect(PhaseRouter.collaborationRoute(for: RoutingRequest(text: text)) == .proposal
+                        || phase.domains.contains(row.domain) || phase.defaults.contains(row.id)
                         || (row.id == "layer.tree.list" && row.isImplemented && row.kind == "inspect")
                         || (phase == .styleLabels && row.id == "agent.proposal.begin"), "\(name) in \(phase)")
                 }

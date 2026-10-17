@@ -22,15 +22,34 @@ pub struct ProposalArgs {
     decision: Decision,
     #[arg(long)]
     expected_revision: Option<u64>,
+    #[arg(long, requires = "revert_operation_id", value_parser = clap::value_parser!(u32).range(0..64))]
+    revert_step: Option<u32>,
+    #[arg(long, requires = "revert_step")]
+    revert_operation_id: Option<String>,
 }
 pub fn run(args: ProposalArgs, events: bool) -> Result<()> {
+    anyhow::ensure!(
+        args.revert_step.is_some() == args.revert_operation_id.is_some(),
+        "Both revert flags are required together"
+    );
+    anyhow::ensure!(
+        args.revert_step.is_none() || matches!(args.decision, Decision::Apply),
+        "Row compensation requires --decision apply"
+    );
+    anyhow::ensure!(
+        args.revert_step.is_none_or(|index| index < 64),
+        "Engine row index must be 0..63"
+    );
     let mut text = args.spec;
     if text == "-" {
         text.clear();
         std::io::stdin().read_to_string(&mut text)?;
+    } else if !text.trim_start().starts_with('{') {
+        text = std::fs::read_to_string(&text).context("read proposal spec file")?;
     }
     let spec: ProposalSpec = serde_json::from_str(&text).context("proposal spec")?;
     let mut s = crate::open_cli_session(&args.package)?;
+    let mut compensation_refused = false;
     let execute = (|| -> Result<serde_json::Value> {
         if let Some(expected) = args.expected_revision
             && expected != s.revision()
@@ -73,8 +92,39 @@ pub fn run(args: ProposalArgs, events: bool) -> Result<()> {
                 ) {
                     return Err(carto_session::ProposalError::Outcome(result.into_outcome()).into());
                 }
+                let applied = result.into_outcome();
                 if s.revision() != revision {
                     crate::save_cli_session(&mut s, &args.package, events)?;
+                }
+                if let (Some(row_id), Some(operation_id)) =
+                    (args.revert_step, args.revert_operation_id.as_ref())
+                {
+                    // Apply is durably saved first. A refused compensation must
+                    // truthfully leave/report that saved state, never claim Undo.
+                    let before_revert = s.revision();
+                    let prior = s.change_origin();
+                    s.set_change_origin(carto_session::ChangeOrigin::Agent);
+                    let reverted = s.revert_proposal_row(carto_session::ProposalRowRevertSpec {
+                        operation_id: operation_id.clone(),
+                        proposal_operation_id: spec.operation_id.clone(),
+                        row_id,
+                        expected_revision: before_revert,
+                    });
+                    s.set_change_origin(prior);
+                    let reverted = match reverted {
+                        Ok(result) => result.into_outcome(),
+                        Err(error) => error.into_outcome(),
+                    };
+                    compensation_refused = !matches!(
+                        reverted,
+                        Outcome::Success { .. } | Outcome::Unchanged { .. }
+                    );
+                    if s.revision() != before_revert {
+                        crate::save_cli_session(&mut s, &args.package, events)?;
+                    }
+                    return Ok(
+                        serde_json::json!({"proposal":s.proposal(&spec.operation_id), "apply":applied, "revert":reverted}),
+                    );
                 }
             }
         }
@@ -83,6 +133,10 @@ pub fn run(args: ProposalArgs, events: bool) -> Result<()> {
     match execute {
         Ok(record) => {
             println!("{record}");
+            anyhow::ensure!(
+                !compensation_refused,
+                "Apply was saved; row compensation refused. See the actual outcomes above"
+            );
             Ok(())
         }
         Err(error) => {
@@ -133,6 +187,8 @@ mod tests {
                     after: dir.path().join("after.png"),
                     decision,
                     expected_revision: Some(spec.base_revision),
+                    revert_step: None,
+                    revert_operation_id: None,
                 },
                 false,
             )
@@ -146,5 +202,60 @@ mod tests {
         }
         let reopened = Session::open_package(&package).unwrap();
         assert_eq!(reopened.layer(&id).unwrap().opacity, 0.5);
+    }
+    #[test]
+    fn cli_row_compensation_saves_actual_apply_then_compensation_or_refusal() {
+        for row in [0, 63] {
+            let dir = tempfile::tempdir().unwrap();
+            let source = dir.path().join("trail.geojson");
+            std::fs::write(&source,r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[0,0],[1,1]]}}]}"#).unwrap();
+            let package = dir.path().join("map.bcarto");
+            let mut session = Session::new("CLI compensation");
+            let id = session.import_vector(&source, Some("Trail")).unwrap().id;
+            session.save_package(&package).unwrap();
+            let revision = session.revision();
+            let spec = ProposalSpec {
+                operation_id: "cli-applied".into(),
+                title: "Fade trail".into(),
+                rationale: "Compare".into(),
+                base_revision: revision,
+                steps: vec![ChangeStep {
+                    operation: "layer.opacity.set".into(),
+                    arguments: json!({"layer_id":id,"opacity":0.5}),
+                }],
+            };
+            let file = dir.path().join("proposal.json");
+            std::fs::write(&file, serde_json::to_vec(&spec).unwrap()).unwrap();
+            let result = run(
+                ProposalArgs {
+                    package: package.clone(),
+                    spec: file.to_string_lossy().into_owned(),
+                    before: dir.path().join("before.png"),
+                    after: dir.path().join("after.png"),
+                    decision: Decision::Apply,
+                    expected_revision: Some(revision),
+                    revert_step: Some(row),
+                    revert_operation_id: Some("compensation".into()),
+                },
+                false,
+            );
+            assert_eq!(result.is_ok(), row == 0);
+            let reopened = Session::open_package(&package).unwrap();
+            assert_eq!(
+                reopened.layer(&id).unwrap().opacity,
+                if row == 0 { 1.0 } else { 0.5 }
+            );
+            assert_eq!(reopened.revision(), revision + if row == 0 { 2 } else { 1 });
+            assert!(
+                std::fs::read(dir.path().join("before.png"))
+                    .unwrap()
+                    .starts_with(b"\x89PNG")
+            );
+            assert!(
+                std::fs::read(dir.path().join("after.png"))
+                    .unwrap()
+                    .starts_with(b"\x89PNG")
+            );
+        }
     }
 }

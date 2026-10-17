@@ -58,11 +58,11 @@ final class MapCanvasViewController: NSViewController {
         let v = MapCanvasView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), device: CanvasGPU.device)
         v.delegate = renderer
         v.onProposalEscape = { [weak self] in
-            guard let self, document.proposalModel.hasProposal, document.proposalModel.isCardVisible else { return false }
+            guard let self, document.proposalModel.hasCard, document.proposalModel.isCardVisible else { return false }
             document.proposalModel.hideCard(); return true
         }
         v.onProposalApply = { [weak self] in
-            guard let self, document.proposalModel.hasProposal, document.proposalModel.isCardVisible else { return false }
+            guard let self, document.proposalModel.hasComparison, document.proposalModel.isCardVisible else { return false }
             Task { await self.document.proposalModel.apply() }; return true
         }
         let overlay = LabelOverlayView(frame: v.bounds)
@@ -82,19 +82,19 @@ final class MapCanvasViewController: NSViewController {
         let editor = CanvasLabelEditor(document: document, overlay: overlay)
         labelEditor = editor
         v.onLabelMouseDown = { [weak self, weak editor] point, clicks in
-            guard self?.document.proposalModel.hasProposal == false else { editor?.suspend(); return }
+            guard self?.document.proposalModel.hasComparison == false else { editor?.suspend(); return }
             editor?.mouseDown(at: point, clickCount: clicks)
         }
         v.onLabelMouseDragged = { [weak self, weak editor] point, shift in
-            guard self?.document.proposalModel.hasProposal == false else { editor?.suspend(); return }
+            guard self?.document.proposalModel.hasComparison == false else { editor?.suspend(); return }
             editor?.mouseDragged(to: point, shift: shift)
         }
         v.onLabelMouseUp = { [weak self, weak editor] point, shift in
-            guard self?.document.proposalModel.hasProposal == false else { editor?.suspend(); return }
+            guard self?.document.proposalModel.hasComparison == false else { editor?.suspend(); return }
             editor?.mouseUp(at: point, shift: shift)
         }
         v.labelContextMenu = { [weak self, weak editor] point in
-            guard self?.document.proposalModel.hasProposal == false else { return nil }
+            guard self?.document.proposalModel.hasComparison == false else { return nil }
             return editor?.contextMenu(at: point)
         }
         v.onClearLabelSelection = { [weak editor] in editor?.clearSelection() }
@@ -179,7 +179,7 @@ final class MapCanvasViewController: NSViewController {
 
     private func observeProposalState() {
         withObservationTracking {
-            _ = document.proposalModel.hasProposal
+            _ = document.proposalModel.hasComparison
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
@@ -213,7 +213,7 @@ final class MapCanvasViewController: NSViewController {
     @IBAction func toggleLabels(_ sender: Any?) { setLabelsMode(!labelsMode) }
 
     func setLabelsMode(_ enabled: Bool) {
-        guard !document.proposalModel.hasProposal else { return }
+        guard !document.proposalModel.hasComparison else { return }
         loadViewIfNeeded()
         canvas?.finishPendingGesture()
         if gestureActive { commitExtent() }
@@ -241,7 +241,7 @@ final class MapCanvasViewController: NSViewController {
     }
 
     private func pan(dx: CGFloat, dy: CGFloat) {
-        guard !document.proposalModel.hasProposal else { resetComparisonViewport(); return }
+        guard !document.proposalModel.hasComparison else { resetComparisonViewport(); return }
         let shown = shownExtent
         let s = unitsPerPoint(shown)
         gestureActive = true
@@ -251,7 +251,7 @@ final class MapCanvasViewController: NSViewController {
     }
 
     private func magnify(by delta: CGFloat, at point: CGPoint) {
-        guard !document.proposalModel.hasProposal else { resetComparisonViewport(); return }
+        guard !document.proposalModel.hasComparison else { resetComparisonViewport(); return }
         gestureActive = true
         zoom(factor: 1.0 / (1.0 + Double(delta)), at: point)
     }
@@ -259,7 +259,7 @@ final class MapCanvasViewController: NSViewController {
     /// Scale the shown extent by `factor` around `point` (points from the top
     /// left), which stays under the cursor.
     private func zoom(factor: Double, at point: CGPoint) {
-        guard !document.proposalModel.hasProposal else { resetComparisonViewport(); return }
+        guard !document.proposalModel.hasComparison else { resetComparisonViewport(); return }
         let shown = shownExtent
         let s = unitsPerPoint(shown)
         let ax = shown.minX + Double(point.x) * s
@@ -273,7 +273,7 @@ final class MapCanvasViewController: NSViewController {
     /// frame asks for the scene of it, which the render thread builds.
     private func commitExtent(actionName: String = "Change View") {
         gestureActive = false
-        guard !document.proposalModel.hasProposal else { resetComparisonViewport(); return }
+        guard !document.proposalModel.hasComparison else { resetComparisonViewport(); return }
         if extent != committedExtent {
             do {
                 let admission = try document.beginNativeEngineEdit()
@@ -298,7 +298,7 @@ final class MapCanvasViewController: NSViewController {
     }
 
     @IBAction func zoomToFit(_ sender: Any?) {
-        guard !document.proposalModel.hasProposal else { resetComparisonViewport(); return }
+        guard !document.proposalModel.hasComparison else { resetComparisonViewport(); return }
         do {
             let admission = try document.beginNativeEngineEdit()
             defer { admission.finish() }

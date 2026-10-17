@@ -35,6 +35,19 @@ impl Engine {
                     })
                 });
             }
+            PreparedInvocation::ProposalRetry(work) => {
+                let completed = match work.run() {
+                    Ok(completed) => completed,
+                    Err(error) => return Ok(error.into_outcome().into()),
+                };
+                return self.with(|s| Ok(match s.finish_proposal_retry(completed) {
+                    Ok(record) => carto_session::Outcome::Success {
+                        revision: s.revision(), result: serde_json::to_value(record)?,
+                        summary: "Current-base replacement staged and rendered; explicit native Apply is still required.".into(),
+                    }.into(),
+                    Err(error) => error.into_outcome().into(),
+                }));
+            }
             PreparedInvocation::ProposalPreview(work) => {
                 let completed = match work.run() {
                     Ok(completed) => completed,
