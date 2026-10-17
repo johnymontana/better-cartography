@@ -266,10 +266,15 @@ extension PhaseRouter {
         let text = request.text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         let readPrefixes = ["what ", "how ", "describe ", "list ", "inspect ", "explain ", "show me "]
         if readPrefixes.contains(where: text.hasPrefix) { return .direct }
+        // Quoted arguments are names/values, not design intent. Match whole
+        // descriptive words so a layer such as Betterton cannot match better.
+        let unquoted = text.replacingOccurrences(of: #""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`|“[^”]*”|‘[^’]*’"#,
+            with: " ", options: .regularExpression)
+        let descriptive = " " + unquoted.split { !$0.isLetter && !$0.isNumber }.joined(separator: " ") + " "
         let subjective = ["easier to read", "more readable", "improve", "better", "beautify", "polish", "clean up", "redesign", "looks good", "look good", "more professional", "design a", "restyle", "simplify the map", "nicer", "stand out", "clearer"]
-        if subjective.contains(where: text.contains) { return .proposal }
+        if subjective.contains(where: { descriptive.contains(" " + $0 + " ") }) { return .proposal }
         if text.isEmpty || !request.requestedOperationIDs.isEmpty { return .direct }
-        let words = PhaseRanking.words(of: text)
+        let words = PhaseRanking.words(of: unquoted)
         let bounded: Set<String> = ["set", "rename", "hide", "show", "add", "import", "export", "download", "save", "undo", "redo", "lock", "unlock", "delete", "remove", "move", "group", "ungroup", "clear", "read", "describe", "list", "inspect", "copy", "reproject", "thinner", "thicker", "width", "opacity", "stroke", "fill"]
         if !words.isDisjoint(with: bounded.union(ToolPhase.colourWords)) || text.contains("_set") || text.contains(".set") { return .direct }
         return .proposal

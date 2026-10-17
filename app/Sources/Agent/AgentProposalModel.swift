@@ -99,7 +99,7 @@ final class AgentProposalModel {
     var badge: String {
         if hasAppliedCard { return "Applied — review changes" }
         if isOutOfDate { return "Out of date" }
-        if status?.validity == "refresh_required" { return "Updating preview" }
+        if status?.validity == "refresh_required" { return isBusy ? "Updating preview" : "Preview needs refresh" }
         return "Previewing — not applied"
     }
     func refreshBinding() {

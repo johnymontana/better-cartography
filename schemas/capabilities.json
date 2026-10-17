@@ -1353,7 +1353,9 @@
       ],
       "bindings": {
         "session": [
-          "Session.retry_proposal"
+          "Session.retry_proposal",
+          "Session.capture_proposal_retry",
+          "Session.finish_proposal_retry"
         ],
         "ffi": [
           "Engine.invoke"

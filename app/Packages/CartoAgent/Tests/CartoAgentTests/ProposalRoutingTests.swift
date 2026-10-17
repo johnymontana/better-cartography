@@ -6,12 +6,32 @@ import Testing
 
 struct ProposalRoutingTests {
     @Test func explicitCompoundValuesStayDirectAndSubjectiveDesignStages() {
-        for text in ["Set Countries blue and Trail stroke width to 2 pt", "Rename Countries to Land and set opacity to 0.5", "List the layers", "Describe this DEM source", "Make the river stroke thinner"] {
+        for text in ["Set Countries blue and Trail stroke width to 2 pt", "Rename Countries to Land and set opacity to 0.5", "List the layers", "Describe this DEM source", "Make the river stroke thinner", "Rename Betterton to Alpine", "Hide 'Better labels'", "Hide “Polish rivers”", "Rename Trail to \"Make it nicer\""] {
             #expect(PhaseRouter.collaborationRoute(for: .init(text: text)) == .direct, "\(text)")
         }
-        for text in ["Make this visitor map easier to read", "Improve the terrain colors", "Make the map nicer", "Make this trail stand out for print", "Restyle this map"] {
+        for text in ["Make this visitor map easier to read", "Improve the terrain colors", "Make the map nicer", "Make this trail stand out for print", "Restyle this map", "Make 'Better labels' stand out"] {
             #expect(PhaseRouter.collaborationRoute(for: .init(text: text)) == .proposal, "\(text)")
         }
+        #expect(PhaseRouter.collaborationRoute(for: .init(text: "Make this trail stand out", requestedOperationIDs: ["style.simple.set"])) == .proposal,
+            "an operation hint cannot relax actual broad intent")
+        #expect(PhaseRouter.collaborationRoute(for: .init(text: "Set Countries stroke color to '#E11D48', stroke width to 3 points, and layer opacity to 70 percent. Keep its fill unchanged. Then report all three resulting values.")) == .direct,
+            "the exact FF04 numeric compound request stays direct")
+    }
+    @Test func literalNamesKeepActualRenameAndHideOnTheDirectBridge() throws {
+        let (engine, layer, directory) = try BridgeFixtures.engineWithSquare()
+        _ = directory
+        try engine.renameLayer(id: layer.id, name: "Betterton")
+        let rename = try ToolBridge(invoker: engine, runID: UUID())
+        _ = rename.generationTools(phase: .documentData, request: .init(text: "Rename Betterton to Alpine"))
+        let tool = try #require(rename.catalog.tool(named: "layer_name_set"))
+        #expect(tool.invoke(argumentsJSON: JSONValue.object(["layer_id": .string(layer.id), "name": .string("Alpine")]).jsonText).outcome.tag == "success")
+        #expect(!rename.turn.requiresProposal && engine.listLayers().first?.name == "Alpine")
+        try engine.renameLayer(id: layer.id, name: "Better labels")
+        let hide = try ToolBridge(invoker: engine, runID: UUID())
+        _ = hide.generationTools(phase: .documentData, request: .init(text: "Hide 'Better labels'"))
+        let visibility = try #require(hide.catalog.tool(named: "layer_visibility_set"))
+        #expect(visibility.invoke(argumentsJSON: JSONValue.object(["layer_id": .string(layer.id), "visible": .bool(false)]).jsonText).outcome.tag == "success")
+        #expect(!hide.turn.requiresProposal && engine.listLayers().first?.visible == false)
     }
     @Test func switchDiscoveryAndDirectCatalogCannotBypassTheTrustedGoal() throws {
         let (engine, layer, directory) = try BridgeFixtures.engineWithSquare()

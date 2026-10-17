@@ -248,7 +248,11 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#330",
         tests: &["proposal_retry_renders_current_base_without_relabeling"],
         bindings: Bindings {
-            session: &["Session.retry_proposal"],
+            session: &[
+                "Session.retry_proposal",
+                "Session.capture_proposal_retry",
+                "Session.finish_proposal_retry",
+            ],
             ffi: &["Engine.invoke"],
             cli: &["proposal"],
             native: &["AgentProposalModel"],
