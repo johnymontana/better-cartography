@@ -119,7 +119,8 @@ struct FakeGenerationTests {
         let prompt = try Prompt { "Describe this map."; Attachment(try Fixtures.image()) }
         let handle = SessionRunner.generate(model: model, declared: declared,
             request: GenerationRequest(prompt: prompt), inputAccounting: .systemSDK(count: { request in
-                #expect(request.transcript.contains(where: \.hasAttachment), "SDK expanded the real Prompt")
+                let hasExpandedAttachment = request.transcript.contains(where: \.hasAttachment)
+                #expect(hasExpandedAttachment, "SDK expanded the real Prompt")
                 counted.increment()
                 return 1
             }))
