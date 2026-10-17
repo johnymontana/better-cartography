@@ -44,10 +44,25 @@ targets:
     type: tool
     platform: macOS
     sources:
-      - path: ../skills
-        type: folder
-        buildPhase: resources
       - path: Headless
+    # A command-line tool has no Resources copy phase. Ship the fixed catalog
+    # beside this product so Bundle.main resolves it without a CWD fallback.
+    postBuildScripts:
+      - name: Bundle fixed assistant playbooks
+        script: |
+          set -eu
+          mkdir -p "${TARGET_BUILD_DIR}/skills"
+          for skill in projection-selection style-labels export; do
+            cp "${SRCROOT}/../skills/${skill}.md" "${TARGET_BUILD_DIR}/skills/${skill}.md"
+          done
+        inputFiles:
+          - $(SRCROOT)/../skills/projection-selection.md
+          - $(SRCROOT)/../skills/style-labels.md
+          - $(SRCROOT)/../skills/export.md
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/skills/projection-selection.md
+          - $(TARGET_BUILD_DIR)/skills/style-labels.md
+          - $(TARGET_BUILD_DIR)/skills/export.md
     dependencies:
       - package: CartoEngine
         product: CartoEngine
