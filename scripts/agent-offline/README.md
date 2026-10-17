@@ -46,11 +46,30 @@ run is qualified only when confinement is, the child exits 0, and the log's
 `probe.done`. An `exec` run qualifies on confinement and exit status, and on its probe log
 too when it writes one under `--log-dir`.
 
+Log lookup matches the exact child PID and requires a file modification time at or
+after the launch boundary captured immediately before starting confinement. An older
+same-PID log is rejected as `stale`; a matching file that cannot be inspected is
+`unreadable`. Neither is treated as optional evidence for `exec`. Only genuinely absent
+logs produce `probe_log_verified: null` for `exec`; absence fails a `probe` run.
+Malformed JSON, invalid records or UTF-8, and read failures produce
+`probe_log_verified: false`. A malformed line remains a failure even when the other
+lines contain valid denial and completion records. The summary hashes the exact bytes
+it inspected, and reports a bounded reason without copying malformed log contents.
+
 Printed lines: `AGENT_LAUNCHED` (`pid`, `confinement_verified`, `receipt`) once the
 same-PID check is done, then `AGENT_DONE` (`pid`, `confinement_verified`, `probe_log`,
-`probe_log_verified`, `receipt`) after the child exits. Exit status 1 when anything is
-unqualified. There is no retry, termination or GUI input; quit a stuck app with its
-native UI.
+`probe_log_verified`, `probe_log_error`, `receipt`) after the child exits, including
+stale or malformed evidence. `probe_log_error` is null for valid or optional absent
+evidence, otherwise `missing`, `stale`, `unreadable`, `unqualified`, `invalid_utf8`,
+`malformed_json_line:N` or `invalid_record_line:N`. Exit status 1 when anything is
+unqualified, including child or confinement failure despite a valid log. There is no
+retry, termination or GUI input; quit a stuck app with its native UI.
+
+`sandbox-exec` confines the launched process tree. It does not confine separately
+launchd-spawned XPC/system services, including system-model inference services or
+`nsurlsessiond`. A denied connection from the checked PID is process-scoped evidence;
+it does not establish system-wide network denial or real-model quality. Local-only
+inference remains mandatory independently of this launcher.
 
 ## Receipt
 
@@ -61,10 +80,13 @@ The M2 files: `deny-network.sb`, `positive-control.json`, `launch-plan.json`,
 - `build.json`: `bundle_id`, `version` and `build` from `Info.plist`, `git_head` and
   `git_dirty` of the checkout holding the launcher.
 - `probe-log.json`: `path`, `sha256`, `lines`, `loopback` (`errno`, `networkDenied`),
-  `done`, `qualified`.
+  `done`, `qualified`, `error`. The digest is null if the log could not be read.
+  Stale or uninspectable lookup candidates are not read or summarized; their rejection
+  is reported in `AGENT_DONE` instead.
 
 `launch-plan.json` has the M2 keys, the three added by #518 (`arguments`, `environment`,
 `confine_sha256`), and `command` and `log_dir`.
 
-For evidence, copy the receipt to `docs/qa/agent-offline/<run-name>/` and the probe log to
-`docs/qa/agent-providers/<nn>-<issue>-<name>.jsonl`, writing home paths as `~`.
+Record actual commands, terminal outcomes, receipt locations and qualification limits
+in the pull request. Keep temporary run artifacts outside the repository; do not add a
+per-issue evidence document.
