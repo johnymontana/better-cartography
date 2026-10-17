@@ -358,6 +358,19 @@ public actor ModelManagement {
                 throw ResourceRefusal(reason: .providerUnavailable(.unverified(repo: reference.repo)), choices: [.retry])
             }
             try refuseIfBusy(entry.id)
+            // Preserve the actionable structural failure before the coarser
+            // installation state can collapse a partial snapshot to missing.
+            do {
+                _ = try store.installedSnapshot(for: reference, role: entry.role)
+            } catch {
+                switch error {
+                case .assetsMissing(let repo, let path):
+                    throw ResourceRefusal(reason: .providerUnavailable(.assetsMissing(repo: repo, expectedPath: path)), choices: [.retry])
+                case .assetsIncomplete(let repo, let missing):
+                    throw ResourceRefusal(reason: .providerUnavailable(.assetsIncomplete(repo: repo, missing: missing)), choices: [.retry])
+                default: throw error
+                }
+            }
             switch store.installState(for: entry) {
             case .verified: break
             case .missing:

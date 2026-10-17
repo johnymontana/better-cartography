@@ -26,6 +26,8 @@ struct VerifiedTimings: Equatable, Sendable {
 
 enum ModelRowState: Equatable, Sendable {
     case missing
+    /// A snapshot exists but cannot be used by its catalog role.
+    case assetsIncomplete(missing: [String])
     /// Bytes kept from an interrupted or cancelled install; Install resumes from them.
     case staged(bytesDone: Int64, bytesTotal: Int64)
     /// A running install. `elapsedMs` is measured from its first download event.
@@ -218,7 +220,7 @@ final class ModelManagerModel {
     func canInstall(_ row: ModelRow) -> Bool {
         guard live[row.id] == nil, !busy.contains(row.id) else { return false }
         switch row.state {
-        case .missing, .staged, .installedUnverified: return true
+        case .missing, .assetsIncomplete, .staged, .installedUnverified: return true
         case .installing, .verified: return false
         }
     }
@@ -535,6 +537,7 @@ final class ModelManagerModel {
     static func stateText(_ state: ModelRowState) -> String {
         switch state {
         case .missing: "Not installed"
+        case .assetsIncomplete: "Assets incomplete"
         case .staged(let done, let total): "Paused: \(sizeText(done)) of \(sizeText(total)) kept"
         case .installing(let done, let total, _): "Installing: \(sizeText(done)) of \(sizeText(total))"
         case .installedUnverified: "Not verified"

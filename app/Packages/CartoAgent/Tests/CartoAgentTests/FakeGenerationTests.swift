@@ -94,6 +94,49 @@ struct FakeGenerationTests {
         await #expect(throws: ProviderError.capabilityMismatch(required: "vision")) { try await handle.result() }
     }
 
+    @Test func anOpaquePromptWithAnImageNeedsVisionBeforeAnyBaseTurn() async throws {
+        let model = FakeLanguageModel(script: [FakeTurn(steps: [.text("unreachable")])], capabilities: [.toolCalling, .guidedGeneration])
+        let provider = FakeModelProvider(model: model, identity: Fixtures.textIdentity)
+        let prompt = try Prompt { "Describe this map."; Attachment(try Fixtures.image()) }
+        let handle = provider.generate(GenerationRequest(prompt: prompt))
+        let events = await Fixtures.events(handle)
+        if case .failed(let failure) = try #require(events.last) {
+            #expect(failure == .capabilityMismatch(required: "vision"))
+        } else {
+            Issue.record("The image prompt did not produce the typed vision refusal")
+        }
+        await #expect(throws: ProviderError.capabilityMismatch(required: "vision")) { try await handle.result() }
+        #expect(model.turnsPlayed == 0 && handle.committedToolCalls.isEmpty)
+        #expect(!events.contains { if case .partialText = $0 { true } else { false } })
+    }
+
+    @Test func expandedOpaquePromptRefusesTheHostVisionMismatchBeforeAccountingOrBaseExecution() async throws {
+        // The base advertises vision so the real SDK can expand the opaque
+        // Prompt. Only our captured host declaration must stop its executor.
+        let model = FakeLanguageModel(script: [FakeTurn(steps: [.text("unreachable")])], capabilities: [.toolCalling, .guidedGeneration, .vision])
+        let declared = ProviderCapabilities(toolCalling: true, guidedGeneration: true, vision: false, reasoning: false)
+        let counted = CountingTool.Counter()
+        let prompt = try Prompt { "Describe this map."; Attachment(try Fixtures.image()) }
+        let handle = SessionRunner.generate(model: model, declared: declared,
+            request: GenerationRequest(prompt: prompt), inputAccounting: .systemSDK(count: { request in
+                let hasExpandedAttachment = request.transcript.contains(where: \.hasAttachment)
+                #expect(hasExpandedAttachment, "SDK expanded the real Prompt")
+                counted.increment()
+                return 1
+            }))
+        let events = await Fixtures.events(handle)
+        if case .failed(let failure) = try #require(events.last) {
+            #expect(failure == .capabilityMismatch(required: "vision"))
+        } else {
+            Issue.record("The owned expanded-prompt guard did not refuse; accounting=\(counted.count), base turns=\(model.turnsPlayed)")
+        }
+        await #expect(throws: ProviderError.capabilityMismatch(required: "vision")) { try await handle.result() }
+        #expect(counted.count == 0, "refuse before the actual accounting callback")
+        #expect(model.turnsPlayed == 0 && handle.committedToolCalls.isEmpty)
+        #expect(!events.contains { if case .partialText = $0 { true } else { false } })
+        #expect(!events.contains { if case .toolCalled = $0 { true } else { false } })
+    }
+
     @Test func aFakeProviderNeverReportsMeasurements() async {
         let report = await Fixtures.textProvider([]).capabilityReport()
         #expect(report.measured == nil)

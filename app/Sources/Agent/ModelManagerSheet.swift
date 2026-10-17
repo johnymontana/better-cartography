@@ -86,6 +86,10 @@ struct ModelManagerSheet: View {
     private func stateCell(_ row: ModelRow) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(ModelManagerModel.stateText(row.state))
+            if case .assetsIncomplete(let missing) = row.state {
+                Text(missing.prefix(3).map { String($0.prefix(80)) }.joined(separator: ", "))
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
             if let fraction = ModelManagerModel.progress(row.state) {
                 ProgressView(value: fraction).controlSize(.small)
             }
@@ -213,7 +217,10 @@ final class ModelManagerController: ModelManagerBackend {
                             licenceSPDX: entry.licence.spdx, licenceFiles: entry.licence.files,
                             state: state(of: status))
         }
-        let verified = Set(statuses.filter { $0.state.isVerified }.map(\.entry.id))
+        let verified = Set(rows.compactMap { row -> String? in
+            if case .verified = row.state { return row.id }
+            return nil
+        })
         let system = Self.system(await SystemModelProvider().availability())
         let profiles = Self.profileRows(catalog: catalog, verified: verified, system: system)
         let chosen = (try? ProfileStore(url: store.profileURL).load()) != nil
@@ -239,15 +246,26 @@ final class ModelManagerController: ModelManagerBackend {
     }
 
     private func state(of status: ModelManagement.CatalogStatus) -> ModelRowState {
+        let mapped: ModelRowState
         switch status.state {
-        case .missing: return .missing
+        case .missing: mapped = .missing
         case .installing(let progress):
             return handles[status.entry.id] != nil
                 ? .installing(bytesDone: progress.bytesDone, bytesTotal: progress.bytesTotal, elapsedMs: nil)
                 : .staged(bytesDone: progress.bytesDone, bytesTotal: progress.bytesTotal)
-        case .installedUnverified: return .installedUnverified
-        case .verified(let record): return .verified(timings(record))
+        case .installedUnverified: mapped = .installedUnverified
+        case .verified(let record): mapped = .verified(timings(record))
         }
+        do {
+            _ = try store.installedSnapshot(for: status.entry.reference, role: status.entry.role)
+        } catch {
+            switch error {
+            case .assetsIncomplete(_, let missing): return .assetsIncomplete(missing: missing)
+            case .assetsMissing: return .missing
+            default: break
+            }
+        }
+        return mapped
     }
 
     /// Download and verification from the record; the rest from a Measure run, if any.

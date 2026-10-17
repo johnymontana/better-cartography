@@ -293,7 +293,7 @@ enum SessionRunner {
                          inputAccounting: RequestInputAccounting = .unqualified) -> GenerationHandle {
         let ledger = RequestBudgetLedger(configured: request.contextBudget, declaredContextTokens: declared.contextTokens,
                                          declaredMaxOutputTokens: declared.maxOutputTokens)
-        let checkedModel = BudgetedLanguageModel(base: model, ledger: ledger, accounting: inputAccounting)
+        let checkedModel = BudgetedLanguageModel(base: model, ledger: ledger, accounting: inputAccounting, declared: declared)
         return GenerationHandle.start(declaredToolNames: Set(request.tools.map(\.name))) { handle in
             defer { handle.recordRequestBudgets(ledger.measurements) }
             try preflight(declared: declared, request: request)

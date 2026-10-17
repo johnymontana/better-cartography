@@ -140,12 +140,13 @@ extension LocalModelStore {
     public func installState(for entry: ModelCatalog.Entry) -> InstallState {
         let fileManager = FileManager.default
         let snapshot = snapshotDirectory(repo: entry.repo, commit: entry.commit)
-        if let record = installRecord(repo: entry.repo, commit: entry.commit), record.entryID == entry.id,
+        let installed = try? installedSnapshot(for: entry.reference, role: entry.role)
+        if installed != nil, let record = installRecord(repo: entry.repo, commit: entry.commit), record.entryID == entry.id,
            Set(record.files) == Set(entry.files),
            entry.files.allSatisfy({ fileManager.fileExists(atPath: snapshot.appending(path: $0.path).path) }) {
             return .verified(record)
         }
-        if let installed = try? installedSnapshot(for: entry.reference) {
+        if let installed {
             return .installedUnverified(installed)
         }
         let staged = stagedBytes(repo: entry.repo, commit: entry.commit)

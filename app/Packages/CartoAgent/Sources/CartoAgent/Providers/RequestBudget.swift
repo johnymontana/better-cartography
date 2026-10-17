@@ -176,6 +176,9 @@ struct BudgetedLanguageModel<Base: FoundationModels.LanguageModel>: FoundationMo
     let base: Base
     let ledger: RequestBudgetLedger
     let accounting: RequestInputAccounting
+    /// The host's declaration is captured with this generation, not supplied
+    /// by prompt content or inferred from its textual representation.
+    let declared: ProviderCapabilities
 
     var capabilities: LanguageModelCapabilities { base.capabilities }
     var executorConfiguration: Base.Executor.Configuration { base.executorConfiguration }
@@ -189,6 +192,11 @@ struct BudgetedLanguageModel<Base: FoundationModels.LanguageModel>: FoundationMo
 
         func respond(to request: LanguageModelExecutorGenerationRequest, model: Model,
                      streamingInto channel: LanguageModelExecutorGenerationChannel) async throws {
+            // Prompt is opaque until the SDK expands it into this transcript.
+            // Check before counting/preparing input or entering the base executor.
+            if !model.declared.vision, request.transcript.contains(where: \.hasAttachment) {
+                throw ProviderError.capabilityMismatch(required: "vision")
+            }
             var request = request
             let reserve = model.ledger.configured.reservedOutputTokens
             guard model.ledger.configured.contextTokens > 0, reserve >= 0,

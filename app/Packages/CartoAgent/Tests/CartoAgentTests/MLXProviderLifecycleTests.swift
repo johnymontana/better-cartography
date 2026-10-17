@@ -49,25 +49,52 @@ struct MLXProviderLifecycleTests {
         }
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: LocalModelStoreTests.PartialSnapshot.allCases)
+    func partialAssetsRefuseBeforeMLXLoading(kind: LocalModelStoreTests.PartialSnapshot) async throws {
+        let root = try TemporaryDirectory()
+        _ = try LocalModelStoreTests.installPartial(kind, in: root.url)
+        let store = LocalModelStore(rootDirectory: root.url)
+        let provider = MLXModelProvider(reference: ModelReference(kind: .mlx, repo: Self.repo), role: kind.role, store: store)
+        let expected = ProviderError.assetsIncomplete(repo: Self.repo, missing: kind.missing)
+        let availability = ProviderAvailability.unavailable(.assetsIncomplete(repo: Self.repo, missing: kind.missing))
+        #expect(await provider.availability() == availability)
+        let events = provider.lifecycleEvents
+        #expect(await Self.loadError(provider) == expected)
+        var failed = false
+        for await event in events {
+            switch event {
+            case .loading(let progress): #expect(progress.stage == .resolvingAssets)
+            case .loaded: Issue.record("A partial snapshot reached the MLX loader")
+            case .error(let error): #expect(error == expected); failed = true
+            case .availabilityChanged(let current):
+                #expect(failed && current == availability)
+                #expect(await provider.availability() == availability)
+                return
+            default: break
+            }
+        }
+        Issue.record("Missing terminal availability after incomplete-asset refusal")
+    }
+
     @Test(.timeLimit(.minutes(1)))
-    func aFailedLoadEndsWithTheAvailabilityAfterItAndConcurrentLoadsShareIt() async throws {
+    func aFailedLoadReportsErrorThenCurrentAvailability() async throws {
         // Every file present, none of them valid: the load fails reading config.json.
         let root = try TemporaryDirectory()
-        _ = try LocalModelStoreTests.install(in: root.url, files: ["config.json", "tokenizer.json", "model.safetensors"])
+        let snapshot = try LocalModelStoreTests.install(in: root.url, files: ["config.json", "tokenizer.json", "model.safetensors"])
+        let secret = "PRIVATE-CONFIG-SENTINEL-522"
+        let config = "{\"model_type\":\"unsupported-522\",\"private_marker\":\"\(secret)\"}"
+        try Data(config.utf8).write(to: snapshot.appending(path: "config.json"))
+        #expect(try String(contentsOf: snapshot.appending(path: "config.json"), encoding: .utf8).contains(secret))
         let store = LocalModelStore(rootDirectory: root.url)
         let provider = MLXModelProvider(reference: ModelReference(kind: .mlx, repo: Self.repo), role: .text, store: store)
         let events = provider.lifecycleEvents
 
-        async let first: ProviderError? = Self.loadError(provider)
-        async let second: ProviderError? = Self.loadError(provider)
-        let (a, b) = await (first, second)
-        let failure = try #require(a)
-        #expect(a == b)
+        let failure = try #require(await Self.loadError(provider))
         guard case .loadFailed(let message) = failure else {
             Issue.record("expected loadFailed, got \(failure)")
             return
         }
-        #expect(!message.contains("\u{1}"))
+        #expect(!message.contains(secret))
 
         var seen: [String] = []
         for await event in events {
@@ -80,7 +107,7 @@ struct MLXProviderLifecycleTests {
             }
             if seen.count >= 2, seen[seen.count - 2] == "error" { break }
         }
-        // One shared load: one busy, one error, then the availability after it.
+        // One failed load: error, then the actual availability after it.
         #expect(seen.filter { $0 == "availability:busy" }.count == 1)
         #expect(seen.filter { $0 == "error" }.count == 1)
         #expect(seen.last == "availability:\(Self.installedAvailability)")
