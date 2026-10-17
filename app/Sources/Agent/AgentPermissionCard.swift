@@ -80,11 +80,16 @@ struct AgentPermissionOverlay: View {
 /// Passes every click to the map except those on a visible permission card.
 final class AgentPermissionHostingView: NSHostingView<AgentPermissionOverlay> {
     override func hitTest(_ point: NSPoint) -> NSView? {
+        takesClick(at: point) ? super.hitTest(point) : nil
+    }
+
+    /// Whether a click at `point`, in the superview's coordinates as AppKit
+    /// passes it to `hitTest` (the map canvas, which is not flipped), is on
+    /// the visible card, whose frame is in this flipped view's own space.
+    func takesClick(at point: NSPoint) -> Bool {
         let chat = rootView.chat
-        guard chat.protectionQuestion != nil, chat.isPermissionQuestionVisible else { return nil }
-        let local = isFlipped ? point : NSPoint(x: point.x, y: bounds.height - point.y)
-        guard chat.permissionCardBounds.contains(local) else { return nil }
-        return super.hitTest(point)
+        guard chat.protectionQuestion != nil, chat.isPermissionQuestionVisible else { return false }
+        return chat.permissionCardBounds.contains(convert(point, from: superview))
     }
 }
 

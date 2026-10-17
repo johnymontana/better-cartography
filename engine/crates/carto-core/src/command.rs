@@ -984,6 +984,19 @@ impl History {
         self.redo.last().map(|t| t.label.as_str())
     }
 
+    /// What [`undo`](Self::undo) would change: the last step's
+    /// [`ChangeSet`]. The policy asks before an assistant undo reaches a
+    /// layer the user protected (#508).
+    pub fn undo_changes(&self) -> Option<&ChangeSet> {
+        self.undo.last().map(|t| &t.changes)
+    }
+
+    /// What [`redo`](Self::redo) would change; see
+    /// [`undo_changes`](Self::undo_changes).
+    pub fn redo_changes(&self) -> Option<&ChangeSet> {
+        self.redo.last().map(|t| &t.changes)
+    }
+
     /// Whether the last [`execute`](Self::execute), [`undo`](Self::undo),
     /// [`redo`](Self::redo) or failed [`transaction`](Self::transaction)
     /// ran a command that [touches data](Command::touches_data), whether or
@@ -1874,7 +1887,10 @@ layer_field_command! {
 
 layer_field_command! {
     /// Protect a layer from the assistant or allow its changes again (see
-    /// [`Layer::assistant_protected`]).
+    /// [`Layer::assistant_protected`]). It is a layer write: like any edit of
+    /// the layer it bumps the layer's revision, so approvals pending at the
+    /// old revision and proposals or change-sets that read the layer go out
+    /// of date (#508).
     SetLayerAssistantProtection { assistant_protected: bool }, |protected| {
         if *protected {
             "Protect layer from assistant".into()

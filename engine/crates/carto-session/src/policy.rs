@@ -281,7 +281,8 @@ fn layer_ids_of(row: &Capability, arguments: &Value, out: &mut Vec<String>) {
 }
 
 /// The layers protected from the assistant that a call of `row` would
-/// change (#508): sorted, without repeats. Only document edits
+/// change (#508), named in its arguments or implied by it
+/// ([`implicit_layer_ids`]): sorted, without repeats. Only document edits
 /// (`reversible_edit`, `staged_destructive_edit`) and [`STEPPED_ROWS`] (whose
 /// steps are such edits) are asked about; a read, a host-mediated flow or a
 /// session setting (selecting a layer, toggling a comparison, cancelling a
@@ -296,6 +297,7 @@ fn protected_layer_targets(session: &Session, row: &Capability, arguments: &Valu
     }
     let mut ids = Vec::new();
     layer_ids_of(row, arguments, &mut ids);
+    implicit_layer_ids(session, row, arguments, &mut ids);
     let mut out: Vec<String> = ids
         .into_iter()
         .filter(|id| {
@@ -306,6 +308,66 @@ fn protected_layer_targets(session: &Session, row: &Capability, arguments: &Valu
     out.sort();
     out.dedup();
     out
+}
+
+/// The layers a call changes without naming them in a layer-id argument
+/// (#508): an undo or redo changes what the step it traverses changed (every
+/// layer when that step does not say), and a change-set revert writes its
+/// steps' layers back. A commit writes its steps' layers; it asks only about
+/// a layer whose protection may have been taken since `begin` (its holder
+/// changed after the change-set was prepared), since `begin` already asked
+/// about a layer protected then.
+fn implicit_layer_ids(
+    session: &Session,
+    row: &Capability,
+    arguments: &Value,
+    out: &mut Vec<String>,
+) {
+    fn every_layer(layers: &[carto_core::Layer], out: &mut Vec<String>) {
+        for layer in layers {
+            out.push(layer.id.to_string());
+            if let Some(children) = layer.children() {
+                every_layer(children, out);
+            }
+        }
+    }
+    let changes = match row.id {
+        "document.history.undo" => session.history.undo_changes(),
+        "document.history.redo" => session.history.redo_changes(),
+        "agent.changeset.commit" | "agent.changeset.revert" => {
+            let Some(record) = arguments
+                .get("operation_id")
+                .and_then(Value::as_str)
+                .and_then(|id| session.change_set(id))
+            else {
+                return;
+            };
+            for layer in record.steps.iter().filter_map(|s| s.layer_id.as_deref()) {
+                let protected_since_begin = || {
+                    layer
+                        .parse()
+                        .ok()
+                        .and_then(|id| session.assistant_protection_holder(id))
+                        .is_some_and(|holder| {
+                            session.history.layer_revision(holder.id) > record.prepared_revision
+                        })
+                };
+                if row.id == "agent.changeset.revert" || protected_since_begin() {
+                    out.push(layer.to_string());
+                }
+            }
+            return;
+        }
+        _ => return,
+    };
+    let Some(changes) = changes else { return };
+    out.extend(changes.layers.keys().map(ToString::to_string));
+    if changes
+        .document
+        .contains(&carto_core::command::ChangeFacet::Tree)
+    {
+        every_layer(&session.project.layers, out);
+    }
 }
 
 /// The first given argument of `row` of type `wanted`, as a string.

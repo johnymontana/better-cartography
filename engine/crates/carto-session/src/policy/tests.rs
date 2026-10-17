@@ -1490,6 +1490,75 @@ fn protected_layer_edit_asks_once_and_the_protection_holds() {
     );
 }
 
+/// #508: rows that change a protected layer without naming it ask too: an
+/// undo or redo of a step on it, a change-set commit after the user protected
+/// a step's layer since `begin`, and a revert of a change-set on it.
+#[test]
+fn undo_commit_and_revert_reaching_a_protected_layer_ask() {
+    let (mut s, _dir, layer, other) = two_layers();
+    let asks = |s: &mut Session, r: &InvokeRequest| -> Option<Vec<String>> {
+        match s.policy_check(r) {
+            Ok(Decision::NeedsApproval {
+                reason_code,
+                targets,
+                ..
+            }) if reason_code == PROTECTED_LAYER_REASON => Some(targets),
+            Ok(Decision::Allow) => None,
+            other => panic!("{}: {other:?}", r.operation_id),
+        }
+    };
+    let undo = request("document.history.undo", json!({}));
+    let redo = request("document.history.redo", json!({}));
+    // The user protects the layer and edits it by hand: an assistant undo
+    // of that edit asks, and so does a redo of it; Edit › Undo does not.
+    assert!(s.set_layer_assistant_protected(&layer, true).unwrap());
+    assert!(s.set_layer_opacity(&layer, 0.5).unwrap());
+    assert_eq!(asks(&mut s, &undo), Some(vec![layer.clone()]));
+    let revision = s.revision();
+    staged(&mut s, &undo);
+    assert_eq!(s.revision(), revision, "a staged undo ran");
+    assert!(s.undo().unwrap().is_some());
+    assert_eq!(asks(&mut s, &redo), Some(vec![layer.clone()]));
+    assert!(s.redo().unwrap().is_some());
+    // An undo of a step on another layer runs as asked.
+    assert!(s.set_layer_opacity(&other, 0.5).unwrap());
+    assert_eq!(asks(&mut s, &undo), None);
+    assert!(s.undo().unwrap().is_some());
+    // Protection taken between begin and commit: the commit asks.
+    let begin = request(
+        "agent.changeset.begin",
+        json!({"operation_id": "fade-other", "label": "Fade",
+               "steps": [{"operation": "layer.opacity.set",
+                          "arguments": {"layer_id": other, "opacity": 0.25}}]}),
+    );
+    assert!(matches!(run(&mut s, begin), Outcome::Success { .. }));
+    let commit = request(
+        "agent.changeset.commit",
+        json!({"operation_id": "fade-other"}),
+    );
+    assert_eq!(asks(&mut s, &commit), None, "nothing protected yet");
+    assert!(s.set_layer_assistant_protected(&other, true).unwrap());
+    assert_eq!(asks(&mut s, &commit), Some(vec![other.clone()]));
+    let revision = s.revision();
+    let id = staged(&mut s, &commit);
+    assert_eq!(s.revision(), revision, "a staged commit ran");
+    s.grant_approval(&id).unwrap();
+    let outcome = run(&mut s, with_approval(commit, &id));
+    assert!(
+        matches!(outcome, Outcome::Success { .. }),
+        "{}",
+        outcome.to_json()
+    );
+    // Reverting it writes the protected layer back: it asks as well.
+    let revert = request(
+        "agent.changeset.revert",
+        json!({"operation_id": "fade-other"}),
+    );
+    assert_eq!(asks(&mut s, &revert), Some(vec![other.clone()]));
+    assert!(s.set_layer_assistant_protected(&other, false).unwrap());
+    assert_eq!(asks(&mut s, &revert), None);
+}
+
 /// #508: approvals are session memory; reopening keeps the protection and
 /// resumes nothing.
 #[test]

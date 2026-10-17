@@ -85,7 +85,9 @@ final class AgentProposalHostingView: NSHostingView<AgentProposalOverlay> {
         let hit = super.hitTest(point)
         // Empty overlay space always reaches the live map when no comparison
         // image is present. Actual card controls remain interactive.
-        let local = isFlipped ? point : NSPoint(x: point.x, y: bounds.height - point.y)
+        // `point` is in the superview's (unflipped canvas) coordinates; the
+        // card's frame is in this flipped view's own.
+        let local = convert(point, from: superview)
         if !rootView.model.hasComparison, !rootView.model.interactionBounds.contains(local) { return nil }
         return hit
     }
