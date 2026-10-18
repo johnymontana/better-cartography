@@ -343,10 +343,11 @@ struct ResourceCoordinatorTests {
     }
 
     /// #731: the Qwen3-30B-A3B pair's weights (the catalog's total_bytes for its text
-    /// and vision entries, ≈16.0 + 2.9 GiB) stay resident together on memory-higher, with
-    /// its 3.5 GiB KV reservation beside them inside the declared budget. memory-16gb
-    /// refuses the 30B text model before loading anything (#509).
-    @Test func theThirtyBPairIsAdmittedOnHigherAndRefusedOnSixteenGB() async throws {
+    /// and vision entries, ≈16.0 + 2.9 GiB) stay resident together on memory-48gb, with
+    /// its 3.5 GiB KV reservation beside them inside the declared budget. memory-higher
+    /// (up to 36 GiB installed) and memory-16gb refuse the 30B text model with
+    /// budgetExceeded before loading anything, instead of overcommitting the machine.
+    @Test func theThirtyBPairIsAdmittedOnFortyEightGBAndRefusedBelow() async throws {
         let catalog = try ModelCatalog.shipped()
         let profile = try #require(catalog.profile(id: "qwen3-30b-pair"))
         let textEntry = try #require(catalog.entry(repo: profile.text.repo))
@@ -355,34 +356,36 @@ struct ResourceCoordinatorTests {
         let limits = try #require(profile.runLimits)
         #expect(textEntry.id == "qwen3-30b-a3b-instruct-2507-4bit" && textEntry.reference == profile.text)
         #expect(limits.kvCacheBytes == 3_758_096_384 && limits.contextTokens == 32_768)
-        #expect(textEntry.totalBytes > ResourceProfile.sixteenGB.weightsBudgetBytes)
 
-        let higher = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+        let large = ResourceCoordinator(profile: Coordination.fortyEightGB, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let text = ScriptedProvider(role: .text, weightsBytes: textEntry.totalBytes, reference: profile.text)
         let vision = ScriptedProvider(role: .vision, weightsBytes: visionEntry.totalBytes, reference: visionReference)
-        await higher.register(text, role: .text)
-        await higher.register(vision, role: .vision)
+        await large.register(text, role: .text)
+        await large.register(vision, role: .vision)
         for role in [ModelRole.text, .vision] {
-            await higher.release(try await higher.acquireModel(role: role, priority: .userRequest))
+            await large.release(try await large.acquireModel(role: role, priority: .userRequest))
         }
-        let kv = try await higher.reserve(ReservationRequest(kind: .kvCache(.text), bytes: limits.kvCacheBytes,
-                                                             priority: .userRequest, label: "kv"))
-        let resident = await higher.snapshot()
+        let kv = try await large.reserve(ReservationRequest(kind: .kvCache(.text), bytes: limits.kvCacheBytes,
+                                                            priority: .userRequest, label: "kv"))
+        let resident = await large.snapshot()
         #expect(Set(resident.residentModels.keys) == [.text, .vision])
         #expect(text.unloads == 0 && vision.unloads == 0)
         #expect(resident.declaredBytes == textEntry.totalBytes + visionEntry.totalBytes + limits.kvCacheBytes)
-        #expect(resident.declaredBytes <= ResourceProfile.higher.declaredBudgetBytes)
-        await higher.release(kv)
+        #expect(resident.declaredBytes <= ResourceProfile.fortyEightGB.declaredBudgetBytes)
+        await large.release(kv)
 
-        let sixteen = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
-        let small = ScriptedProvider(role: .text, weightsBytes: textEntry.totalBytes, reference: profile.text)
-        await sixteen.register(small, role: .text)
-        let refusal = await #expect(throws: ResourceRefusal.self) {
-            try await sixteen.acquireModel(role: .text, priority: .userRequest)
+        for smaller in [Coordination.higher, Coordination.sixteenGB] {
+            #expect(textEntry.totalBytes > smaller.weightsBudgetBytes)
+            let coordinator = ResourceCoordinator(profile: smaller, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+            let refused = ScriptedProvider(role: .text, weightsBytes: textEntry.totalBytes, reference: profile.text)
+            await coordinator.register(refused, role: .text)
+            let refusal = await #expect(throws: ResourceRefusal.self) {
+                try await coordinator.acquireModel(role: .text, priority: .userRequest)
+            }
+            #expect(refusal?.reason == .budgetExceeded(declared: 0, requested: textEntry.totalBytes,
+                                                       budget: smaller.weightsBudgetBytes), "\(smaller.id)")
+            #expect(refused.loads == 0)
         }
-        #expect(refusal?.reason == .budgetExceeded(declared: 0, requested: textEntry.totalBytes,
-                                                   budget: ResourceProfile.sixteenGB.weightsBudgetBytes))
-        #expect(small.loads == 0)
     }
 
     @Test func loadingReservesWeightsAndEvictionReleasesThem() async throws {
@@ -611,18 +614,33 @@ struct ResourceCoordinatorTests {
     // MARK: - Profiles
 
     @Test func profileSelectionBoundary() {
+        #expect(ResourceProfile.builtIn.map(\.id) == ["memory-16gb", "memory-higher", "memory-48gb"])
         #expect(ResourceProfile.select(physicalMemoryBytes: 17_179_869_184).id == "memory-16gb")
         #expect(ResourceProfile.select(physicalMemoryBytes: 8 << 30).id == "memory-16gb")
         #expect(ResourceProfile.select(physicalMemoryBytes: 17_179_869_185).id == "memory-higher")
-        #expect(ResourceProfile.select(physicalMemoryBytes: 64 << 30) == .higher)
-        #expect(ResourceProfile.sixteenGB.residentModelLimit == 1 && ResourceProfile.higher.residentModelLimit == 2)
-        // #731: memory-higher's built-in budgets hold the Qwen3-30B-A3B pair; 16 GB is unchanged.
-        #expect(ResourceProfile.higher.weightsBudgetBytes == 24 << 30 && ResourceProfile.higher.kvCacheBudgetBytes == 4 << 30
-                && ResourceProfile.higher.declaredBudgetBytes == 32 << 30)
+        #expect(ResourceProfile.select(physicalMemoryBytes: 24 << 30) == .higher)
+        #expect(ResourceProfile.select(physicalMemoryBytes: 32 << 30) == .higher)
+        #expect(ResourceProfile.select(physicalMemoryBytes: 36 << 30) == .higher)
+        #expect(ResourceProfile.select(physicalMemoryBytes: (36 << 30) + 1) == .fortyEightGB)
+        #expect(ResourceProfile.select(physicalMemoryBytes: 48 << 30) == .fortyEightGB)
+        #expect(ResourceProfile.select(physicalMemoryBytes: 64 << 30) == .fortyEightGB)
+        #expect(ResourceProfile.select(physicalMemoryBytes: 128 << 30) == .fortyEightGB)
+        #expect(ResourceProfile.sixteenGB.residentModelLimit == 1 && ResourceProfile.higher.residentModelLimit == 2
+                && ResourceProfile.fortyEightGB.residentModelLimit == 2)
+        // #731: only memory-48gb's budgets hold the Qwen3-30B-A3B pair; the others are unchanged.
         #expect(ResourceProfile.sixteenGB.weightsBudgetBytes == 4 << 30 && ResourceProfile.sixteenGB.kvCacheBudgetBytes == 1 << 30
                 && ResourceProfile.sixteenGB.declaredBudgetBytes == 6 << 30)
+        #expect(ResourceProfile.higher.physicalMemoryUpperBound == 36 << 30)
+        #expect(ResourceProfile.higher.weightsBudgetBytes == 12 << 30 && ResourceProfile.higher.kvCacheBudgetBytes == 4 << 30
+                && ResourceProfile.higher.declaredBudgetBytes == 20 << 30)
+        #expect(ResourceProfile.fortyEightGB.physicalMemoryUpperBound == nil)
+        #expect(ResourceProfile.fortyEightGB.weightsBudgetBytes == 24 << 30 && ResourceProfile.fortyEightGB.kvCacheBudgetBytes == 4 << 30
+                && ResourceProfile.fortyEightGB.declaredBudgetBytes == 32 << 30)
         #expect(ResourceProfile.forProcess(physicalMemoryBytes: 64 << 30, override: "memory-16gb") == .sixteenGB)
-        #expect(ResourceProfile.forProcess(physicalMemoryBytes: 64 << 30, override: "nonsense") == .higher)
+        #expect(ResourceProfile.forProcess(physicalMemoryBytes: 64 << 30, override: "memory-higher") == .higher)
+        #expect(ResourceProfile.forProcess(physicalMemoryBytes: 32 << 30, override: "memory-48gb") == .fortyEightGB)
+        #expect(ResourceProfile.forProcess(physicalMemoryBytes: 64 << 30, override: "nonsense") == .fortyEightGB)
+        #expect(ResourceProfile.forProcess(physicalMemoryBytes: 32 << 30, override: "nonsense") == .higher)
         #expect(ResourceProfile.forProcess(physicalMemoryBytes: 16 << 30, override: nil) == .sixteenGB)
     }
 
@@ -640,7 +658,8 @@ struct ResourceCoordinatorTests {
         #expect(try store.load() == stored)
         // A stored profile replaces the built-in one of the same id only.
         #expect(ResourceProfile.forProcess(physicalMemoryBytes: 8 << 30, override: nil, store: store) == stored)
-        #expect(ResourceProfile.forProcess(physicalMemoryBytes: 64 << 30, override: nil, store: store) == .higher)
+        #expect(ResourceProfile.forProcess(physicalMemoryBytes: 64 << 30, override: nil, store: store) == .fortyEightGB)
+        #expect(ResourceProfile.forProcess(physicalMemoryBytes: 32 << 30, override: nil, store: store) == .higher)
         // The value types alone round-trip too.
         let decoder = JSONDecoder()
         let encoder = JSONEncoder()

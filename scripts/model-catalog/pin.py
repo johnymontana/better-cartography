@@ -122,10 +122,10 @@ PROFILES = [
         "evidence": None,
         # Owner decision (#731): the same 32k context budget as the 4B pair. The MoE
         # has 48 layers x 4 KV heads x 128 dims, so fp16 K+V is 96 KiB/token and a full
-        # 32768-token window is ~3 GiB; the 3.5 GiB reservation covers it, within
-        # memory-higher's 4 GiB KV budget. Its ~17.2 GB of weights plus the vision
-        # model need memory-higher's 24 GiB weights budget; memory-16gb (4 GiB
-        # weights, 1 GiB KV) refuses it (#509).
+        # 32768-token window is ~3 GiB; the 3.5 GiB reservation covers it. Its ~17.2 GB
+        # of weights plus the vision model need the memory-48gb resource profile (more
+        # than 36 GiB installed: 24 GiB weights, 4 GiB KV, 32 GiB declared);
+        # memory-higher (12 GiB weights) and memory-16gb refuse it with budgetExceeded.
         "run_limits": {
             "tool_calls": 20,
             "repairs_per_operation": 2,

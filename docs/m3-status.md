@@ -221,7 +221,7 @@ LICENSE/NOTICE files; no gating or click-through.
 
 | Role | Repo | Licence | Weights | Commit (HF) | Notes |
 |---|---|---|---|---|---|
-| Text/tool, `qwen3-30b-pair` | `mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit` | Apache-2.0 | 17.2 GB | `e9675aa3ca5f900ccef55267914466d55ab325fa` | Same Instruct-2507 generation, MoE with ~3B active parameters; paired with the vision default; memory-higher only (16 GB cannot hold it, #509) |
+| Text/tool, `qwen3-30b-pair` | `mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit` | Apache-2.0 | 17.2 GB | `e9675aa3ca5f900ccef55267914466d55ab325fa` | Same Instruct-2507 generation, MoE with ~3B active parameters; paired with the vision default; needs the `memory-48gb` resource profile (more than 36 GiB installed); `memory-higher` and `memory-16gb` refuse it with budgetExceeded (#509) |
 
 `SystemLanguageModel` stays an optional secondary profile: availability-gated (device
 eligibility, Apple Intelligence, model ready), small context, image input to be measured in
