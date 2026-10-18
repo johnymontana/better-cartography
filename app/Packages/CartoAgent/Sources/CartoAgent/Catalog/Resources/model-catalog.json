@@ -177,6 +177,15 @@
       "id": "qwen3-4b-pair",
       "name": "Qwen3 4B text + Qwen3-VL 4B vision",
       "recommended": false,
+      "run_limits": {
+        "active_seconds": 120,
+        "context_tokens": 32768,
+        "kv_cache_bytes": 3758096384,
+        "repairs_per_operation": 2,
+        "reserved_output_tokens": 2048,
+        "tool_calls": 20,
+        "visual_critiques": 3
+      },
       "text": {
         "kind": "mlx",
         "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",

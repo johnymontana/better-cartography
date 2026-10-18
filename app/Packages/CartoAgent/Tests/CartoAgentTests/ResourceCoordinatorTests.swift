@@ -317,6 +317,31 @@ struct ResourceCoordinatorTests {
         #expect(await coordinator.snapshot().declaredBytes == 0)
     }
 
+    /// #731: the shipping pair reserves 3.5 GiB of KV cache per generation, the most
+    /// the built-in memory-higher profile's 4 GiB KV budget admits (a full 32768-token
+    /// fp16 window would be ~4.5 GiB). A second concurrent generation's reservation
+    /// does not fit beside it. The built-in memory-16gb profile's 1 GiB KV budget
+    /// refuses it (16 GB qualification is #509's unmet gate).
+    @Test func theShippingPairKVReservationAgainstTheBuiltInProfiles() async throws {
+        let limits = try #require(ModelCatalog.shipped().profile(id: ModelProfile.defaultID)?.runLimits)
+        #expect(limits.kvCacheBytes == 3_758_096_384)
+        let request = ReservationRequest(kind: .kvCache(.text), bytes: limits.kvCacheBytes, priority: .userRequest, label: "kv")
+        let higher = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+        let granted = try await higher.reserve(request)
+        #expect(await higher.snapshot().declaredBytes == limits.kvCacheBytes)
+        let second = await #expect(throws: ResourceRefusal.self) { try await higher.reserve(request) }
+        #expect(second?.reason == .budgetExceeded(declared: limits.kvCacheBytes, requested: limits.kvCacheBytes,
+                                                  budget: ResourceProfile.higher.kvCacheBudgetBytes))
+        await higher.release(granted)
+        let vision = try await higher.reserve(ReservationRequest(kind: .kvCache(.vision), bytes: limits.kvCacheBytes,
+                                                                 priority: .userRequest, label: "critique"))
+        await higher.release(vision)
+        let sixteen = ResourceCoordinator(profile: .sixteenGB, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+        let refusal = await #expect(throws: ResourceRefusal.self) { try await sixteen.reserve(request) }
+        #expect(refusal?.reason == .budgetExceeded(declared: 0, requested: limits.kvCacheBytes,
+                                                   budget: ResourceProfile.sixteenGB.kvCacheBudgetBytes))
+    }
+
     @Test func loadingReservesWeightsAndEvictionReleasesThem() async throws {
         let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)

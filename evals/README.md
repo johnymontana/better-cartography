@@ -474,8 +474,8 @@ For an actual owner run, first ensure both catalog-pinned `qwen3-4b-pair` snapsh
 are already installed and verified in the existing local Models directory. Do not
 change profiles, model files/permissions, context or output reserve to make a case
 pass. Missing verified prerequisites are reported as such; this path never installs
-or downloads inference assets. With the unchanged 4096/512 configuration, write a
-private host configuration and run the same cases serially:
+or downloads inference assets. With the profile's unchanged catalog run limits
+(32768/2048, #731), write a private host configuration and run the same cases serially:
 
 ```sh
 umask 077

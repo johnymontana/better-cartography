@@ -131,6 +131,9 @@ public struct ModelCatalog: Codable, Sendable, Equatable {
             if profile.recommended, profile.evidence?.isEmpty ?? true {
                 problems.append("profile \(profile.id): recommended without evidence")
             }
+            if let limits = profile.runLimits, !limits.isValid {
+                problems.append("profile \(profile.id): run_limits are invalid")
+            }
         }
         return problems
     }

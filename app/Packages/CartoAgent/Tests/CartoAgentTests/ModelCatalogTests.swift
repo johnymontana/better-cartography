@@ -48,6 +48,21 @@ struct ModelCatalogTests {
         #expect(catalog.profiles.allSatisfy { !$0.recommended && $0.evidence == nil })
     }
 
+    /// Owner decision on #731: the shipping pair's context budget is 32k tokens (the
+    /// model declares 262144), not the runner's 4096-token fallback. The synthesized
+    /// decoding requires every field, so `shipped()` succeeding means the resource
+    /// spells them all out. Apple's system model keeps the fallback.
+    @Test func theShippingPairDeclaresA32kContextBudget() throws {
+        let catalog = try ModelCatalog.shipped()
+        let limits = try #require(catalog.profile(id: ModelProfile.defaultID)?.runLimits)
+        #expect(limits == AgentRunLimits(toolCalls: 20, repairsPerOperation: 2, visualCritiques: 3, activeSeconds: 120,
+                                         kvCacheBytes: 3_758_096_384, contextTokens: 32_768, reservedOutputTokens: 2048))
+        #expect(limits.isValid)
+        let declared = try #require(catalog.entries.first { $0.repo == Self.text }?.contextTokens)
+        #expect(limits.contextTokens <= declared)
+        #expect(catalog.profile(id: ModelProfile.systemID)?.runLimits == nil)
+    }
+
     @Test func anExplicitSystemProfileRequiresNoInstalledVisionOrWeights() async throws {
         let catalog = try ModelCatalog.shipped()
         let system = try #require(catalog.profile(id: ModelProfile.systemID))
@@ -70,7 +85,7 @@ struct ModelCatalogTests {
         catalog.entries[1].id = catalog.entries[0].id
         catalog.entries[1].totalBytes += 1
         catalog.profiles.append(ModelProfile(id: "bad", name: "Bad", text: ModelReference(kind: .mlx, repo: "x/y"), vision: nil,
-                                             recommended: true))
+                                             recommended: true, runLimits: AgentRunLimits(contextTokens: 512, reservedOutputTokens: 512)))
         let problems = catalog.validate().joined(separator: "\n")
         #expect(problems.contains("revision is not a 40-hex commit"))
         #expect(problems.contains("sha256 is not 64 lowercase hex"))
@@ -78,6 +93,7 @@ struct ModelCatalogTests {
         #expect(problems.contains("total_bytes is not the sum"))
         #expect(problems.contains("x/y is not a catalog entry"))
         #expect(problems.contains("recommended without evidence"))
+        #expect(problems.contains("profile bad: run_limits are invalid"))
         #expect(problems.contains("is not pinned to the entry's commit"))
     }
 
