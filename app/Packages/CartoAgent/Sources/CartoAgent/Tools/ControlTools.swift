@@ -240,7 +240,10 @@ public struct SwitchPhaseTool: Tool, Sendable {
         let domain = turn.requiresProposal ? ranking.proposalTools(for: phase, request: request, limit: PhaseRouter.maximumDomainTools, labelOverlap: turn.requiresLabelOverlap) : ranking.domainTools(for: phase, request: request)
         let names = skillState?.pendingID != nil ? SkillReadState.toolNames : ControlToolName.all + domain.map(\.name)
         state.record(PhaseSwitch(phase: phase, reason: reason, request: request, toolNames: names))
-        return "phase \(phase.rawValue) is active from the next turn; tools: " + names.joined(separator: ", ")
+        // A pending skill read lists only read_skill beside the controls (#731): say so,
+        // or a small model loops on switch_phase/inspect for the tools it expected.
+        let pending = skillState?.pendingID.map { "; first call read_skill with id \($0), then the phase's tools are listed" } ?? ""
+        return "phase \(phase.rawValue) is active from the next turn; tools: " + names.joined(separator: ", ") + pending
             }()
     }
 }

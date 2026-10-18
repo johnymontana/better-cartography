@@ -223,6 +223,39 @@ struct SkillRunnerTests {
         #expect(prompts.contains { $0.contains("Continue the original goal: " + goal) && $0.contains("current list") })
     }
 
+    /// #731: a switch_phase while a skill read is pending says the turn lists only
+    /// read_skill and the relaunch asks for it, instead of a generic continuation the
+    /// 4B looped on.
+    @Test func aPhaseSwitchDuringAPendingSkillReadAsksForTheRead() async throws {
+        let directory = try TemporaryDirectory(); let engine = Engine()
+        let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), engine.documentId())
+        let conversation = try store.createConversation(title: "Pending skill")
+        let provider = Fixtures.textProvider([
+            .init(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"style_labels","reason":"To edit town label size"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"style-labels"}"#)]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Read the playbook; no label was changed.","outcome":"blocked"}"#)]),
+        ])
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource())
+        await coordinator.register(provider, role: .text)
+        let runner = AgentRunner(documentID: engine.documentId(), host: engine, coordinator: coordinator,
+            store: store, conversationID: conversation, skillLibrary: try SkillTestFixtures.library())
+        ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
+        let events = runner.subscribe()
+        let run = try await runner.start(goal: "Make the town labels larger", profile: AgentRunnerTests.profile)
+        let (summary, _) = try await AgentRunnerTests.ended(events)
+        #expect(summary.skillReads.count == 1)
+        let transcript = try #require(store.run(run)?.transcript)
+        let texts = transcript.flatMap { entry -> [String] in
+            switch entry {
+            case .prompt(let prompt): return prompt.segments.compactMap { if case .text(let t) = $0 { t.content } else { nil } }
+            case .toolOutput(let output): return output.segments.compactMap { if case .text(let t) = $0 { t.content } else { nil } }
+            default: return []
+            }
+        }
+        #expect(texts.contains { $0.contains("first call read_skill with id style-labels") })
+        #expect(texts.contains { $0.hasPrefix("Call read_skill with id style-labels now") })
+    }
+
     @Test func anActualFinishBeforeReadCreatesNoSkillUse() async throws {
         let directory = try TemporaryDirectory(); let engine = Engine()
         let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), engine.documentId())

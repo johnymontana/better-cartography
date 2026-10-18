@@ -902,7 +902,9 @@ public actor AgentRunner {
         if let switched = current.bridge.controls.pendingPhaseSwitch {
             current.phase = switched.phase
             context = current
-            launch(prompt: "Continue the current goal in the requested tool phase, preserving verified effects.")
+            let skill = current.bridge.skillState?.pendingID
+            launch(prompt: skill.map { "Call read_skill with id \($0) now; then continue the current goal in the requested tool phase, preserving verified effects." }
+                ?? "Continue the current goal in the requested tool phase, preserving verified effects.")
             return
         }
         if current.monitor.consumeSkillBoundary() {
