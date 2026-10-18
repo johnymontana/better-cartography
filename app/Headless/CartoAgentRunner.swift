@@ -12,20 +12,22 @@ import Foundation
             let arguments = Array(CommandLine.arguments.dropFirst())
             guard arguments.count == 2, arguments[0] == "--configuration",
                   arguments[1].hasPrefix("/") else { throw EntryError.configurationArgument }
-            let file = try FileHandle(forReadingFrom: URL(fileURLWithPath: arguments[1]))
+            let configurationURL = URL(fileURLWithPath: arguments[1]).resolvingSymlinksInPath().standardizedFileURL
+            let file = try FileHandle(forReadingFrom: configurationURL)
             defer { try? file.close() }
             let data = try file.read(upToCount: HeadlessRequest.maxLineBytes + 1) ?? Data()
-            let configuration = try HeadlessConfiguration.decode(data)
+            let configuration = try HeadlessConfiguration.decode(data, configurationDirectory: configurationURL.deletingLastPathComponent())
             let coordinator = ResourceCoordinator(profile: configuration.resourceProfile,
                 pressure: SystemMemoryPressureSource())
             try coordinator.installNativeResources()
-            guard let resources = Bundle.main.url(forResource: "skills", withExtension: nil) else {
-                throw EntryError.missingBundledSkills
+            let library: BundledSkillLibrary?
+            if configuration.mockSkillLibraryDirectory != nil { library = nil }
+            else {
+                guard let resources = Bundle.main.url(forResource: "skills", withExtension: nil) else { throw EntryError.missingBundledSkills }
+                do { library = try BundledSkillLibrary(directory: resources,
+                    manifest: CapabilityManifest(json: Engine().capabilitiesJson())) }
+                catch { throw EntryError.invalidBundledSkills }
             }
-            let library: BundledSkillLibrary
-            do { library = try BundledSkillLibrary(directory: resources,
-                manifest: CapabilityManifest(json: Engine().capabilitiesJson())) }
-            catch { throw EntryError.invalidBundledSkills }
             let runtime = HeadlessRuntime(configuration: configuration,
                 output: HeadlessOutput(file: .standardOutput), catalog: try ModelCatalog.shipped(),
                 coordinator: coordinator, skillLibrary: library)

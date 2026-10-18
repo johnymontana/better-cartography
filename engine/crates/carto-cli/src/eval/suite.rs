@@ -101,7 +101,7 @@ pub(super) fn run(
         output.display()
     );
     if passed != cases.len() {
-        bail!("{} fast-feedback case(s) failed", cases.len() - passed);
+        bail!("{} selected eval case(s) failed", cases.len() - passed);
     }
     Ok(())
 }
@@ -229,6 +229,7 @@ fn validate_mock(path: &Path) -> Result<()> {
                 "capability_scope",
                 "resource_profile",
                 "script",
+                "mock_skill_library_directory",
             ]
             .contains(&key.as_str())
         })
@@ -239,6 +240,37 @@ fn validate_mock(path: &Path) -> Result<()> {
         bail!(
             "suite mock configuration must explicitly select schema 1, provider mock and full scope"
         );
+    }
+    if let Some(raw) = fields.get("mock_skill_library_directory")
+        && !raw.is_null()
+    {
+        let relative = raw
+            .as_str()
+            .context("mock skill library must be a relative directory or null")?;
+        if relative.is_empty()
+            || relative.len() > 4096
+            || relative.starts_with('/')
+            || relative.contains('\\')
+            || relative.contains('\0')
+            || relative
+                .split('/')
+                .any(|part| part.is_empty() || part == "." || part == "..")
+        {
+            bail!("mock skill library requires safe relative path components");
+        }
+        let parent = path
+            .parent()
+            .context("the explicit configuration parent")?
+            .canonicalize()?;
+        let directory = parent
+            .join(relative)
+            .canonicalize()
+            .context("the mock skill fixture directory")?;
+        if directory == parent || !directory.starts_with(&parent) || !directory.is_dir() {
+            bail!(
+                "mock skill fixture directory must stay strictly beneath the configuration parent"
+            );
+        }
     }
     let turns = value["script"]
         .as_array()
@@ -253,7 +285,15 @@ fn validate_mock(path: &Path) -> Result<()> {
             let object = step.as_object().context("mock step must be an object")?;
             let valid = (object.len() == 1 && step["text"].is_string())
                 || (object.len() == 1 && step["delay_ms"].as_u64().is_some_and(|ms| ms <= 120_000))
-                || (object.len() == 2
+                || ((object.len() == 2 || (object.len() == 3 && object.contains_key("call_id")))
+                    && object
+                        .keys()
+                        .all(|key| ["tool", "arguments", "call_id"].contains(&key.as_str()))
+                    && object.get("call_id").is_none_or(|id| {
+                        id.as_str().is_some_and(|id| {
+                            !id.is_empty() && id.len() <= 128 && !id.contains('\0')
+                        })
+                    })
                     && step["tool"]
                         .as_str()
                         .is_some_and(|name| !name.is_empty() && name.len() <= 128)
@@ -355,5 +395,37 @@ mod tests {
         assert_eq!(row["provider_kind"], "local");
         assert_eq!(row["generation_started"], true);
         assert!(row["completion"].is_null());
+    }
+    #[test]
+    fn mock_skill_paths_and_literal_ids_preflight_before_any_child() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let config = root.path().join("case.mock.json");
+        std::fs::create_dir(root.path().join("skills")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join("escape")).unwrap();
+        for (path, allowed) in [
+            (json!("skills"), true),
+            (json!(null), true),
+            (json!("../outside"), false),
+            (json!("escape"), false),
+            (json!("/tmp"), false),
+            (json!("skills//x"), false),
+        ] {
+            std::fs::write(&config,json!({"schema_version":1,"provider":"mock","capability_scope":"full","mock_skill_library_directory":path,"script":[]}).to_string()).unwrap();
+            assert_eq!(validate_mock(&config).is_ok(), allowed);
+        }
+        for (id, allowed) in [
+            (json!("same-sdk-id"), true),
+            (json!(null), false),
+            (json!(""), false),
+            (json!("x".repeat(129)), false),
+        ] {
+            std::fs::write(&config,json!({"schema_version":1,"provider":"mock","capability_scope":"full","script":[[{"tool":"layer_tree_list","arguments":{},"call_id":id}]]}).to_string()).unwrap();
+            assert_eq!(validate_mock(&config).is_ok(), allowed);
+        }
+        for provider in ["local", "unknown"] {
+            std::fs::write(&config,json!({"schema_version":1,"provider":provider,"capability_scope":"full","mock_skill_library_directory":null,"script":[]}).to_string()).unwrap();
+            assert!(validate_mock(&config).is_err());
+        }
     }
 }

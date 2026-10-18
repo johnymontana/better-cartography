@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "layer_tree_list",
+        "arguments": {}
+      }
+    ],
+    [
+      {
+        "tool": "layer_name_set",
+        "arguments": {
+          "layer_id": "$layer:Countries",
+          "name": "Offline"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "layer_tree_list",
+        "arguments": {}
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "summary": "Only actual receipts and saved state establish effects.",
+          "outcome": "done"
+        }
+      }
+    ]
+  ]
+}

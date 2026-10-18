@@ -160,38 +160,7 @@ impl VerifiedTools {
         turn: Option<u32>,
         require_delivery: bool,
     ) -> Result<(&serde_json::Value, &str), &'static str> {
-        if !subset.is_null() && !subset.is_object() {
-            return Err("tool_arguments");
-        }
-        // Select the last matching *attempt*, then resolve only that key. A
-        // late resolution of an older job cannot select an older attempt.
-        let mut seen = HashSet::new();
-        let mut selected = None;
-        for record in &self.records {
-            if !seen.insert(&record.operation_key) {
-                continue;
-            }
-            let matches_arguments = subset.is_null()
-                || subset.as_object().is_some_and(|fields| {
-                    record.arguments.as_object().is_some_and(|actual| {
-                        fields
-                            .iter()
-                            .all(|(key, value)| actual.get(key) == Some(value))
-                    })
-                });
-            if record.operation_id == operation
-                && turn.is_none_or(|index| record.turn_index == Some(index))
-                && matches_arguments
-            {
-                selected = Some(record);
-            }
-        }
-        let selected = selected.ok_or("tool_missing")?;
-        let records: Vec<_> = self
-            .records
-            .iter()
-            .filter(|record| record.operation_key == selected.operation_key)
-            .collect();
+        let (selected_key, records) = self.matching_attempt_records(operation, subset, turn)?;
         // A job supplement retains the original JobStarted outcome for
         // provenance; it does not replace a newer native/approval completion.
         let latest = records
@@ -239,7 +208,7 @@ impl VerifiedTools {
             return Err("tool_delivery_incomplete");
         }
         match &latest.outcome {
-            Outcome::Success { result, .. } => Ok((result, &selected.operation_key)),
+            Outcome::Success { result, .. } => Ok((result, selected_key)),
             Outcome::JobStarted { .. } | Outcome::JobProgress { .. } => {
                 if terminal.is_some() {
                     return Err("tool_conflict");
@@ -249,10 +218,101 @@ impl VerifiedTools {
                     return Err("tool_unsuccessful");
                 }
                 let result = job.result.as_ref().ok_or("tool_result_missing")?;
-                Ok((result, &selected.operation_key))
+                Ok((result, selected_key))
             }
             _ => Err("tool_unsuccessful"),
         }
+    }
+    /// One shared latest-attempt selector; later resolutions cannot retag an older attempt.
+    fn matching_attempt_records(
+        &self,
+        operation: &str,
+        subset: &serde_json::Value,
+        turn: Option<u32>,
+    ) -> Result<(&str, Vec<&VerifiedToolRecord>), &'static str> {
+        if !subset.is_null() && !subset.is_object() {
+            return Err("tool_arguments");
+        }
+        // Select the last matching *attempt*, then resolve only that key. A
+        // late resolution of an older job cannot select an older attempt.
+        let mut seen = HashSet::new();
+        let mut selected = None;
+        for record in &self.records {
+            if !seen.insert(&record.operation_key) {
+                continue;
+            }
+            let matches_arguments = subset.is_null()
+                || subset.as_object().is_some_and(|fields| {
+                    record.arguments.as_object().is_some_and(|actual| {
+                        fields
+                            .iter()
+                            .all(|(key, value)| actual.get(key) == Some(value))
+                    })
+                });
+            if record.operation_id == operation
+                && turn.is_none_or(|index| record.turn_index == Some(index))
+                && matches_arguments
+            {
+                selected = Some(record);
+            }
+        }
+        let selected = selected.ok_or("tool_missing")?;
+        let records = self
+            .records
+            .iter()
+            .filter(|record| record.operation_key == selected.operation_key)
+            .collect();
+        Ok((&selected.operation_key, records))
+    }
+
+    pub(crate) fn latest_outcome_with_delivery(
+        &self,
+        operation: &str,
+        subset: &serde_json::Value,
+        turn: Option<u32>,
+        require_delivery: bool,
+    ) -> Result<(&Outcome, &str), &'static str> {
+        let (key, records) = self.matching_attempt_records(operation, subset, turn)?;
+        let latest = records
+            .iter()
+            .rev()
+            .find(|record| record.job.is_none())
+            .ok_or("tool_unresolved")?;
+        let mut terminal = None;
+        for record in &records {
+            match &record.outcome {
+                Outcome::NeedsApproval { .. }
+                | Outcome::NeedsInput { .. }
+                | Outcome::JobStarted { .. }
+                | Outcome::JobProgress { .. } => {}
+                outcome => {
+                    if terminal.is_some_and(|previous| previous != outcome) {
+                        return Err("tool_conflict");
+                    }
+                    terminal = Some(outcome);
+                }
+            }
+        }
+        if matches!(
+            latest.outcome,
+            Outcome::JobStarted { .. } | Outcome::JobProgress { .. }
+        ) {
+            return Err("tool_unresolved");
+        }
+        if require_delivery
+            && !latest.result_delivery.as_ref().is_some_and(|delivery| {
+                delivery.observed_by_model
+                    && match &latest.outcome {
+                        Outcome::Success { result, .. } if !result.is_null() => {
+                            delivery.status == DeliveryStatus::Complete
+                        }
+                        _ => delivery.status == DeliveryStatus::NotApplicable,
+                    }
+            })
+        {
+            return Err("tool_delivery_incomplete");
+        }
+        Ok((&latest.outcome, key))
     }
 }
 
@@ -730,5 +790,96 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         std::os::unix::fs::symlink("/dev/zero", &path).unwrap();
         assert!(read_verified_tools(output.path(), VERIFIED_TOOL_ARTIFACT, &hash, 1).is_err());
+    }
+    #[test]
+    fn outcome_assertions_keep_latest_refusal_separate_from_successful_tools() {
+        let denied = record(
+            &key(2),
+            json!({"outcome":"denied","reason_code":"prerequisite.unlocked","scope":"data.database.query"}),
+        );
+        let tools = read(&[record(&key(1), success(42)), denied]).unwrap();
+        let (outcome, actual_key) = tools
+            .latest_outcome_with_delivery("data.database.query", &json!({}), Some(0), false)
+            .unwrap();
+        assert!(
+            matches!(outcome, Outcome::Denied { reason_code, .. } if reason_code == "prerequisite.unlocked")
+        );
+        assert_eq!(actual_key, key(2));
+        assert_eq!(
+            tools.latest_result("data.database.query", &json!({}), Some(0)),
+            Err("tool_unsuccessful")
+        );
+        assert_eq!(
+            tools.latest_outcome_with_delivery("data.database.query", &json!({}), Some(0), true),
+            Err("tool_delivery_incomplete")
+        );
+    }
+
+    #[test]
+    fn outcome_delivery_needs_actual_observed_not_applicable_receipt() {
+        let mut refused = record(
+            &key(1),
+            json!({"outcome":"stale_revision","expected":0,"actual":1}),
+        );
+        refused["schema_version"] = json!(3);
+        refused["result_delivery"] = json!({"status":"not_applicable","native_result_bytes":0,"limit_bytes":8192,
+            "presented_bytes":0,"presented_sha256":null,"presented_json":null,"observed_by_model":false});
+        let tools = read(&[refused.clone()]).unwrap();
+        assert_eq!(
+            tools.latest_outcome_with_delivery("data.database.query", &json!({}), None, true),
+            Err("tool_delivery_incomplete")
+        );
+        refused["result_delivery"]["observed_by_model"] = json!(true);
+        assert!(matches!(
+            read(&[refused])
+                .unwrap()
+                .latest_outcome_with_delivery("data.database.query", &json!({}), None, true)
+                .unwrap()
+                .0,
+            Outcome::StaleRevision {
+                expected: 0,
+                actual: 1
+            }
+        ));
+    }
+
+    #[test]
+    fn outcome_approval_resolves_original_key_but_completed_job_is_not_a_synthetic_outcome() {
+        let pending = record(
+            &key(1),
+            json!({"outcome":"needs_approval","approval_id":"a","effect":"reversible_edit","scope":"data.database.query"}),
+        );
+        let tools = read(&[pending, record(&key(1), success(42))]).unwrap();
+        assert!(matches!(
+            tools
+                .latest_outcome_with_delivery("data.database.query", &json!({}), None, false)
+                .unwrap()
+                .0,
+            Outcome::Success { .. }
+        ));
+        let job_id = "00000000-0000-4000-8000-000000000002";
+        let started = record(
+            &key(2),
+            json!({"outcome":"job_started","job_id":job_id,"kind":"import"}),
+        );
+        let mut completed = started.clone();
+        completed["job"] = json!({"job_id":job_id,"operation_key":key(2),"operation_id":"import_vector","state":"completed","result":{"ok":true}});
+        let tools = read(&[started, completed]).unwrap();
+        assert_eq!(
+            tools.latest_outcome_with_delivery("data.database.query", &json!({}), None, false),
+            Err("tool_unresolved")
+        );
+        let tools = read(&[
+            record(&key(1), success(42)),
+            record(
+                &key(1),
+                json!({"outcome":"stale_revision","expected":0,"actual":1}),
+            ),
+        ])
+        .unwrap();
+        assert_eq!(
+            tools.latest_outcome_with_delivery("data.database.query", &json!({}), None, false),
+            Err("tool_conflict")
+        );
     }
 }

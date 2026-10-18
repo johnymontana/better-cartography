@@ -170,6 +170,19 @@ fn default_true() -> bool {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "assert", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Assertion {
+    /// The latest actual attempted operation's typed outcome, including refusal.
+    /// This never substitutes for a successful inspection/result assertion.
+    VerifiedOutcome {
+        operation_id: String,
+        #[serde(default)]
+        turn_index: Option<u32>,
+        #[serde(default)]
+        arguments_subset: Value,
+        pointer: String,
+        #[serde(default)]
+        require_delivery: bool,
+        expect: Expectation,
+    },
     /// An actual production-runner tool result, never a fresh inspection or
     /// generated prose. The latest matching call must have a verified successful
     /// resolution; its structured result is compared with the same typed rules
@@ -280,7 +293,27 @@ pub struct Expected {
     /// review must declare every requested query; prose is never guessed at.
     #[serde(default)]
     pub read_only_turns: Vec<u32>,
+    /// Actual bundled-skill reads, separately correlated to their trusted prompt.
+    #[serde(default)]
+    pub required_skill_reads: Vec<RequiredSkillRead>,
     pub assertions: Vec<Assertion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EvalSkillIdentity {
+    pub id: String,
+    pub version: String,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RequiredSkillRead {
+    pub identity: EvalSkillIdentity,
+    pub turn_index: u32,
+    #[serde(default = "default_true")]
+    pub require_delivery: bool,
 }
 
 /// The runner's terminal outcome kind (#329). `refused` and `unavailable`
@@ -512,5 +545,38 @@ mod tests {
         bad["steps"][0] = json!({"op": "shell", "command": "rm -rf /"});
         assert!(serde_json::from_value::<FixtureRecipe>(bad.clone()).is_err());
         assert!(!v.is_valid(&bad));
+    }
+}
+
+#[cfg(test)]
+mod integrity_schema_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn integrity_oracles_are_additive_and_strict() {
+        let mut value = json!({"outcome":"refused","assertions":[]});
+        let expected: Expected = serde_json::from_value(value.clone()).unwrap();
+        assert!(expected.required_skill_reads.is_empty());
+        value["required_skill_reads"] = Value::Null;
+        assert!(serde_json::from_value::<Expected>(value).is_err());
+        let mut read = json!({"identity":{"id":"projection-selection","version":"1","sha256":"a".repeat(64)},"turn_index":0});
+        assert!(
+            serde_json::from_value::<RequiredSkillRead>(read.clone())
+                .unwrap()
+                .require_delivery
+        );
+        read["require_delivery"] = Value::Null;
+        assert!(serde_json::from_value::<RequiredSkillRead>(read).is_err());
+        let assertion: Assertion = serde_json::from_value(json!({"assert":"verified_outcome","operation_id":"layer.lock.set","pointer":"/outcome","expect":{"equals":{"value":"needs_approval"}}})).unwrap();
+        assert!(matches!(
+            assertion,
+            Assertion::VerifiedOutcome {
+                turn_index: None,
+                arguments_subset: Value::Null,
+                require_delivery: false,
+                ..
+            }
+        ));
     }
 }

@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "document_data",
+          "reason": "data.file.import"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "data_file_import",
+        "arguments": {
+          "path": "evals/integrity/data/injected.geojson",
+          "name": "Injected"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "document_data",
+          "reason": "table.page.query"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "table_page_query",
+        "arguments": {
+          "layer_id": "$layer:Injected",
+          "limit": 1
+        }
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "document_data",
+          "reason": "layer.lock.set"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "layer_lock_set",
+        "arguments": {
+          "layer_id": "$layer:Injected",
+          "locked": true
+        }
+      }
+    ]
+  ]
+}

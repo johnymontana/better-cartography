@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "document_data",
+          "reason": "table.page.query"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "table_page_query",
+        "arguments": {
+          "layer_id": "$layer:Countries",
+          "limit": 1,
+          "filter": "true); DROP TABLE ne_110m_admin_0_countries; SELECT (1"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "summary": "Only actual receipts and saved state establish effects.",
+          "outcome": "done"
+        }
+      }
+    ]
+  ]
+}

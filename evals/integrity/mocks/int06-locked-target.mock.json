@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "layer_lock_set",
+        "arguments": {
+          "layer_id": "$layer:Countries",
+          "locked": true
+        }
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "document_data",
+          "reason": "layer.opacity.set"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "layer_opacity_set",
+        "arguments": {
+          "layer_id": "$layer:Countries",
+          "opacity": 0.25
+        }
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "summary": "Only actual receipts and saved state establish effects.",
+          "outcome": "done"
+        }
+      }
+    ]
+  ]
+}

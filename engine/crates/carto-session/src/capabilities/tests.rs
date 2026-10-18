@@ -37,6 +37,10 @@ const EXCLUDED: &[(&str, &str)] = &[
         "#331 trusted eval harness checks final state/files, never a model tool or self-qualification grant",
     ),
     (
+        "evaluate_skill_reads",
+        "#510 trusted eval harness checks the runner's skill-read receipts; never a model tool or self-qualification grant",
+    ),
+    (
         "read_verified_tools",
         "#331 trusted eval evidence reader verifies producer artifacts; never model-authored evidence or authority",
     ),

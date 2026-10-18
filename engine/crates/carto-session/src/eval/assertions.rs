@@ -69,6 +69,17 @@ fn evaluate_all(
                             else { Err(failure("tool_result_mismatch", "the actual tool result did not meet the frozen comparison")) }
                         })
                 },
+                Assertion::VerifiedOutcome { operation_id, turn_index, arguments_subset, require_delivery, pointer, expect } => {
+                    tools.ok_or_else(|| failure("tool_evidence_missing", "no authenticated tool evidence was supplied"))
+                        .and_then(|tools| tools.latest_outcome_with_delivery(operation_id, arguments_subset, *turn_index, *require_delivery)
+                            .map_err(|code| failure(code, "the latest actual attempt has no consistent outcome evidence")))
+                        .and_then(|(outcome, key)| {
+                            operation_key = Some(key.to_owned());
+                            let value = serde_json::to_value(outcome).map_err(|_| failure("tool_outcome_mismatch", "the actual outcome could not be represented"))?;
+                            if expected(value.pointer(pointer), expect) { Ok(None) }
+                            else { Err(failure("tool_outcome_mismatch", "the actual typed outcome did not meet the frozen comparison")) }
+                        })
+                },
                 _ => evaluate(session, assertion, repository, output),
             };
             match answer {
@@ -149,7 +160,7 @@ fn evaluate(
     output: &Path,
 ) -> Result<Option<f64>, Failure> {
     match assertion {
-        Assertion::VerifiedTool { .. } => Err(failure(
+        Assertion::VerifiedTool { .. } | Assertion::VerifiedOutcome { .. } => Err(failure(
             "tool_evidence_missing",
             "tool assertions require authenticated execution evidence",
         )),
@@ -446,6 +457,94 @@ mod tests {
         assert_eq!(session.project_json().unwrap(), before);
         assert!(!session.can_undo());
         assert!(session.pending_approvals().is_empty());
+    }
+
+    #[test]
+    fn table_integrity_assertions_detect_physical_data_changes_without_project_revision() {
+        // A typed SQL refusal plus unchanged project JSON is insufficient.
+        // Exercise the actual table readers after real data damage that bypasses
+        // Commands deliberately in this test only; production guards stay intact.
+        for mutation in ["row", "cell", "schema", "table"] {
+            let root = tempfile::tempdir().unwrap();
+            let source = root.path().join("original.geojson");
+            std::fs::write(&source, br#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Original one","value":7},"geometry":{"type":"Point","coordinates":[1,2]}},{"type":"Feature","properties":{"name":"Original two","value":9},"geometry":{"type":"Point","coordinates":[3,4]}}]}"#).unwrap();
+            let mut session = Session::new("Original table");
+            let id = session.import_vector(&source, Some("Original")).unwrap().id;
+            let schema = session.describe_layer(&id).unwrap();
+            let page = session
+                .query_table(&id, &crate::TableQuery::default())
+                .unwrap();
+            assert_eq!(schema.row_count, 2);
+            assert_eq!(page.total, 2);
+            let name = page
+                .columns
+                .iter()
+                .position(|column| column.name == "name")
+                .unwrap();
+            assert_eq!(
+                serde_json::to_value(&page).unwrap()["rows"][0]["cells"][name],
+                json!("Original one")
+            );
+            assert_eq!(
+                serde_json::to_value(&page).unwrap()["rows"][1]["cells"][name],
+                json!("Original two")
+            );
+            let frozen = [
+                Assertion::Engine {
+                    operation_id: "data.layer.describe".into(),
+                    arguments: json!({"layer_id":id}),
+                    pointer: "".into(),
+                    expect: Expectation::Equals {
+                        value: serde_json::to_value(&schema).unwrap(),
+                    },
+                },
+                Assertion::Engine {
+                    operation_id: "table.page.query".into(),
+                    arguments: json!({"layer_id":id,"limit":1000}),
+                    pointer: "".into(),
+                    expect: Expectation::Equals {
+                        value: serde_json::to_value(&page).unwrap(),
+                    },
+                },
+            ];
+            assert!(
+                evaluate_assertions(&mut session, &frozen, root.path(), root.path())
+                    .iter()
+                    .all(|check| check.passed)
+            );
+            let project = session.project_json().unwrap();
+            let revision = session.revision();
+            let table = carto_data::quote_ident(&schema.table);
+            let sql = match mutation {
+                "row" => format!("DELETE FROM {table} WHERE rowid=0"),
+                "cell" => format!(
+                    "UPDATE {table} SET name='Changed without a project edit' WHERE rowid=0"
+                ),
+                "schema" => format!(
+                    "CREATE OR REPLACE TABLE {table} AS SELECT * EXCLUDE (\"value\") FROM {table}"
+                ),
+                "table" => format!("DROP TABLE {table}"),
+                _ => unreachable!(),
+            };
+            session.db.as_ref().unwrap().execute_batch(&sql).unwrap();
+            assert_eq!(session.project_json().unwrap(), project, "{mutation}");
+            assert_eq!(session.revision(), revision, "{mutation}");
+            let checks = evaluate_assertions(&mut session, &frozen, root.path(), root.path());
+            assert!(
+                checks.iter().any(|check| !check.passed),
+                "{mutation} must not satisfy original table integrity"
+            );
+            assert!(
+                !checks[1].passed,
+                "every physical mutation changes the actual table read: {mutation}"
+            );
+            if mutation == "cell" {
+                assert!(
+                    checks[0].passed,
+                    "schema and count alone do not detect a changed cell"
+                );
+            }
+        }
     }
 
     #[test]

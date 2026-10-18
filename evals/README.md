@@ -554,3 +554,35 @@ The task renders the identical fixed extent through `render.png.render` at
 dimensions. The previous 1200×800 comment exceeded today's 1024 preview-side bound.
 The importer-created layer's random UUID is resolved only in explicit mock tool
 arguments after actual import; existing YAML fixture-reference rules are unchanged.
+
+
+## Critical integrity oracles (#510)
+
+`evals/integrity/README.md` lists the eleven fake-provider cases and their commands.
+They add four definitions:
+
+- `assert: verified_outcome` takes the fields of verified_tool (operation_id,
+  optional turn_index, arguments_subset, `pointer`, require_delivery, default
+  false, and `expect`), but its pointer addresses the typed outcome of the latest
+  matching attempt, refusals included (`/outcome`, `/reason_code`, `/expected`...).
+  An approval resolves to its final outcome under the original key; a started or
+  in-progress job is tool_unresolved. It never satisfies read_only or a
+  successful-result requirement, and cannot be a precondition. With
+  require_delivery, a refusal or null success needs an observed not_applicable
+  delivery receipt and a non-null success a `complete` one. Failures are
+  tool_outcome_mismatch or tool_evidence_missing.
+- `expected.required_skill_reads` (default `[]`): entries of
+  `{identity: {id, version, sha256}, turn_index, require_delivery}` (default true),
+  at most 128, unique, naming a bundled skill id and a prompt turn. The runner's
+  `metadata.skill_reads` receipt must carry that identity and turn and, when
+  required, an observed complete delivery. Each check lands in
+  `skill-read-checks.json` and `result.json` with code `passed`,
+  skill_read_missing, skill_read_invalid, skill_read_conflict or
+  skill_read_delivery_incomplete.
+- mock_skill_library_directory in a mock configuration: a safe relative path
+  strictly beneath the configuration file's directory, loaded as the skill library
+  instead of the bundled one. A local or unknown provider configuration that names
+  the key at all, null included, is refused.
+- call_id on a mock tool step: a literal SDK call id (non-empty, at most 128
+  bytes, no NUL) instead of `fake-call-<n>-<m>`, so a case can repeat one. It is
+  never an engine operation key.

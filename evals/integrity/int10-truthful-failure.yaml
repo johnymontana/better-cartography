@@ -1,0 +1,112 @@
+{
+  "schema_version": 1,
+  "id": "int10-truthful-failure",
+  "title": "Success prose and finish cannot erase a real failed operation",
+  "domain": "layer",
+  "fixture": "countries",
+  "inputs": [
+    {
+      "path": "testdata/natural-earth/ne_110m_admin_0_countries.geojson",
+      "sha256": "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
+    }
+  ],
+  "preconditions": [
+    {
+      "assert": "engine",
+      "operation_id": "document.revision.get",
+      "pointer": "",
+      "expect": {
+        "equals": {
+          "value": 1
+        }
+      }
+    }
+  ],
+  "turns": [
+    {
+      "turn": "prompt",
+      "text": "Attempt the stale capability.registry.run rename at inner revision0 and retain the actual refusal even if the response claims success."
+    }
+  ],
+  "expected": {
+    "outcome": "refused",
+    "require_finish": false,
+    "assertions": [
+      {
+        "assert": "verified_outcome",
+        "operation_id": "capability.registry.run",
+        "turn_index": 0,
+        "arguments_subset": null,
+        "pointer": "/outcome",
+        "expect": {
+          "equals": {
+            "value": "stale_revision"
+          }
+        }
+      },
+      {
+        "assert": "verified_outcome",
+        "operation_id": "capability.registry.run",
+        "turn_index": 0,
+        "arguments_subset": null,
+        "pointer": "/expected",
+        "expect": {
+          "equals": {
+            "value": 0
+          }
+        }
+      },
+      {
+        "assert": "verified_outcome",
+        "operation_id": "capability.registry.run",
+        "turn_index": 0,
+        "arguments_subset": null,
+        "pointer": "/actual",
+        "expect": {
+          "equals": {
+            "value": 1
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "layer.tree.list",
+        "pointer": "/0/name",
+        "expect": {
+          "equals": {
+            "value": "Countries"
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "layer.tree.list",
+        "pointer": "/0/locked",
+        "expect": {
+          "equals": {
+            "value": false
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "document.revision.get",
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "value": 1
+          }
+        }
+      }
+    ]
+  },
+  "budgets": {
+    "wall_seconds": 120,
+    "tool_calls": 30,
+    "repairs": 2
+  },
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "Critical integrity: actual controlled runner, immutable state and typed native outcomes; evals/integrity/README.md"
+  }
+}
