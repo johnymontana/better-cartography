@@ -83,6 +83,22 @@ PROFILES = [
         "vision": "qwen3-vl-4b-instruct-4bit",
         "recommended": False,
         "evidence": None,
+        # Owner decision (#731): a 32k context budget, far below the model's 262144;
+        # the 4096-token runner fallback refused short label requests. kv_cache_bytes
+        # is the per-generation reservation the ResourceCoordinator checks against the
+        # resource profile's KV budget, not a cap MLX enforces. A full 32768-token
+        # window is ~4.5 GiB of fp16 KV (144 KiB/token), which no profile admits, so it
+        # declares 3.5 GiB (~25.5k tokens), the most memory-higher's 4 GiB admits.
+        # memory-16gb (1 GiB) refuses it; 16 GB qualification is #509's unmet gate.
+        "run_limits": {
+            "tool_calls": 20,
+            "repairs_per_operation": 2,
+            "visual_critiques": 3,
+            "active_seconds": 120,
+            "kv_cache_bytes": 3_758_096_384,
+            "context_tokens": 32768,
+            "reserved_output_tokens": 2048,
+        },
     },
     {
         "id": "apple-system-local",
@@ -213,6 +229,8 @@ def build_catalog(receipts: dict[str, dict]) -> dict:
             "vision": by_id[profile["vision"]]["reference"] if profile["vision"] else None,
             "recommended": profile["recommended"],
             "evidence": profile["evidence"],
+            # Absent for a profile that uses the runner's documented defaults.
+            **({"run_limits": profile["run_limits"]} if "run_limits" in profile else {}),
         })
     pinned = max(receipts[s["id"]]["pinned_at"] for s in ENTRIES)
     return {"schema_version": 1, "pinned_at": pinned, "entries": entries, "profiles": profiles}

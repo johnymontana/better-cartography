@@ -110,7 +110,9 @@ quality or the performance gate. Refused continuations retain earlier actual
 effects and their tool outputs without replaying them. Explicit infrastructure
 models remain unqualified and cannot supply a production fit witness.
 
-The shipped defaults remain 4,096 context tokens and a 512-token output reserve.
+The shipping `qwen3-4b-pair` profile declares 32,768 context tokens and a 2,048-token
+output reserve in the catalog (#731); profiles without catalog limits keep the runner
+defaults of 4,096 and 512.
 A larger physical model window, a smaller requested answer or repeated SDK usage
 snapshots do not raise the configured budget. Record each actual request and its
 selected input when comparing the feedback attempts; do not infer request fit from

@@ -103,6 +103,32 @@ struct ModelManagementTests {
         #expect(try ProfileStore(url: setup.text.store.profileURL).load() == profile)
     }
 
+    /// #731: `profile.json` is a snapshot taken at selection. For the same pinned
+    /// pairing the catalog's run limits win, whether the saved copy has none or older
+    /// ones; a stored pairing the catalog no longer pins keeps its own.
+    @Test func aStoredSelectionReadsTheCatalogRunLimitsForTheSamePairing() async throws {
+        let text = try InstallFixture()
+        let limits = AgentRunLimits(kvCacheBytes: 3_758_096_384, contextTokens: 32_768, reservedOutputTokens: 2048)
+        let shipped = ModelProfile(id: "pair", name: "Pair", text: text.entry.reference, vision: nil, runLimits: limits)
+        let catalog = ModelCatalog(pinnedAt: "2026-10-17", entries: [text.entry], profiles: [shipped])
+        let management = ModelManagement(store: text.store, catalog: catalog,
+            installer: ModelInstaller(store: text.store, transport: text.transport()), unload: { _ in })
+        var legacy = shipped
+        legacy.runLimits = nil
+        try ProfileStore(url: text.store.profileURL).save(legacy)
+        #expect(await management.profile().runLimits == limits)
+        #expect(try ProfileStore(url: text.store.profileURL).load()?.runLimits == nil, "reading never rewrites the choice")
+        var older = shipped
+        older.runLimits = AgentRunLimits(toolCalls: 7, activeSeconds: 60, contextTokens: 8192, reservedOutputTokens: 1024)
+        try ProfileStore(url: text.store.profileURL).save(older)
+        #expect(await management.profile().runLimits == limits, "the catalog's limits replace a saved copy's")
+        #expect(try ProfileStore(url: text.store.profileURL).load()?.runLimits == older.runLimits)
+        var other = older
+        other.text.revision = String(repeating: "e", count: 40)
+        try ProfileStore(url: text.store.profileURL).save(other)
+        #expect(await management.profile().runLimits == older.runLimits)
+    }
+
     @Test func aSelectedVisionProfileWithMissingProcessorRefusesBeforePreparation() async throws {
         let setup = try Setup()
         try await setup.installAll()

@@ -86,6 +86,42 @@ import Testing
         #expect(refused.measurement?.actualRequests.first?.status == .refused)
     }
 
+    /// #731: short Tetons label requests measured 3615-3747 prepared input tokens and
+    /// were refused at the 4096/512 fallback. The shipping profile's 32768/2048 limits
+    /// admit a 3700-token tool-aware input, which the fallback still refuses.
+    @Test func theShippingProfileLimitsAdmitAMeasuredShortLabelRequest() async throws {
+        let (directory, tokenizer) = try await fixture()
+        _ = directory
+        let shipped = try #require(ModelCatalog.shipped().profile(id: ModelProfile.defaultID)?.runLimits)
+        let budget = ContextBudget(contextTokens: shipped.contextTokens, reservedOutputTokens: shipped.reservedOutputTokens)
+        // Grow the protected instructions until the selected prepared input is 3700 tokens.
+        var request = GenerationRequest(instructions: "~", prompt: Prompt("Make the town labels larger."),
+                                        tools: [CountingTool()], contextBudget: budget)
+        let base = await run(BudgetControlModel(tokenizer: tokenizer), request: request)
+        _ = try await base.result()
+        let baseTokens = try #require(base.measurement?.actualRequests.first?.preparedInputs.first(where: \.selected)?.tokens)
+        let padding = 3700 - baseTokens
+        #expect(padding > 0)
+        // Each "~" is one vocabulary token in the fixture tokenizer.
+        request.instructions = String(repeating: "~", count: 1 + padding)
+        let model = BudgetControlModel(tokenizer: tokenizer)
+        let admitted = await run(model, request: request)
+        _ = try await admitted.result()
+        let actual = try #require(admitted.measurement?.actualRequests.first)
+        #expect(actual.preparedInputs.first(where: \.selected)?.tokens == 3700)
+        #expect(actual.status == .admitted)
+        #expect(actual.configuredContextTokens == 32_768)
+        #expect(actual.reservedOutputTokens == 2048)
+        #expect(model.trace.forwards == 1)
+
+        request.contextBudget = .agentDefault
+        let fallbackModel = BudgetControlModel(tokenizer: tokenizer)
+        let refused = await run(fallbackModel, request: request)
+        await #expect(throws: ProviderError.self) { try await refused.result() }
+        #expect(fallbackModel.trace.forwards == 0)
+        #expect(refused.measurement?.actualRequests.first?.status == .refused)
+    }
+
     @Test func internalSDKContinuationOverflowRetainsExactlyOneActualCommandAndItsReceipt() async throws {
         let (directory, tokenizer) = try await fixture()
         _ = directory

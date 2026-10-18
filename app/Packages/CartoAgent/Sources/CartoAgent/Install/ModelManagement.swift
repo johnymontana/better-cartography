@@ -279,9 +279,26 @@ public actor ModelManagement {
 
     /// The selected profile, or the catalog's default candidate when none was chosen.
     public func profile() -> ModelProfile {
-        if let stored = try? ProfileStore(url: store.profileURL).load() { return stored }
+        if let stored = try? storedProfile() { return stored }
         return catalog.profile(id: ModelProfile.defaultID) ?? catalog.profiles.first
             ?? ModelProfile(id: "system", name: "System model", text: ModelProfile.system, vision: nil)
+    }
+
+    /// The saved choice, with run limits merged by one rule: when this build's catalog
+    /// declares run limits for a profile with the saved id and exactly the saved pinned
+    /// text and vision references, the catalog's limits win and replace whatever the
+    /// saved copy holds (absent or older). Otherwise the saved copy's limits, or their
+    /// absence, are kept. `profile.json` is a snapshot taken at selection, so without
+    /// this a choice saved before the catalog set limits (#731's 32k context) would
+    /// keep the runner fallback. Only the limits are merged: the references stay
+    /// exactly what was chosen and verified, and the saved file is not rewritten.
+    private func storedProfile() throws -> ModelProfile? {
+        guard var stored = try ProfileStore(url: store.profileURL).load() else { return nil }
+        if let shipped = catalog.profile(id: stored.id), shipped.text == stored.text, shipped.vision == stored.vision,
+           let limits = shipped.runLimits {
+            stored.runLimits = limits
+        }
+        return stored
     }
 
     /// Select a catalog profile. Every MLX model it names must be verified at its pinned
@@ -350,7 +367,7 @@ public actor ModelManagement {
     /// The default candidate is for discovery only: inference needs an explicit saved
     /// choice. An unreadable saved choice fails rather than selecting that candidate.
     public func prepareSelectedProviders(on coordinator: ResourceCoordinator) async throws -> ModelProfile {
-        guard let selected = try ProfileStore(url: store.profileURL).load() else {
+        guard let selected = try storedProfile() else {
             throw ProviderPreparationError.noSelectedProfile
         }
         for (_, reference) in selected.references where reference.kind == .mlx {
