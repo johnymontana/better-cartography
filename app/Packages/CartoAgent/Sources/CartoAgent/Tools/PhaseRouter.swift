@@ -150,15 +150,46 @@ public struct PhaseRanking: Sendable {
         // the native host runs check/preview itself, so those two slots go to
         // current-value inspections.
         let fixed = ["agent.proposal.begin", "layer.tree.list"]
+        // The current-value reads of the step rows the request points at come first
+        // (#731): "deeper blue fill" needs style.simple.get, "labels larger" the style
+        // and its overrides, whichever phase the request first plans.
+        let currentValues = Self.currentValueReads(for: request.text, hinted: hintedRows(in: request.text).map(\.id)
+            + citedRows(in: request.text).map(\.id))
+            .compactMap { id -> ManifestTool? in
+                guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
+                      tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }
+                return tool
+            }
         let inspections = domainTools(for: phase, request: request, limit: catalog.manifest.rows.count)
             .filter { $0.row.isImplemented && $0.row.kind == "inspect" && !fixed.contains($0.row.id) }
         // A cited current-value/source inspection can occupy the remaining
         // slot. Switching phases never exposes a direct mutation or wrapper.
-        let tools = fixed.compactMap { catalog.tool(named: CapabilityManifest.toolName(for: $0)) } + inspections
+        var tools = fixed.compactMap { catalog.tool(named: CapabilityManifest.toolName(for: $0)) }
+        for tool in currentValues + inspections where !tools.contains(where: { $0.name == tool.name }) { tools.append(tool) }
         return Array(tools.prefix(max(0, limit)))
     }
 
-    /// Lower-case words of at least three letters.
+    /// The read-only rows that show the current value a hinted or cited step row
+    /// would change, in a stable order. Routing only; the engine still refuses any
+    /// direct mutation on the proposal route.
+    static func currentValueReads(for text: String, hinted: [String]) -> [String] {
+        let words = Self.words(of: text)
+        var reads: [String] = []
+        func add(_ id: String) { if !reads.contains(id) { reads.append(id) } }
+        for id in hinted {
+            switch id {
+            case "style.simple.set": add("style.simple.get")
+            case "layer.style.set", "layer.style.set_patch": add("layer.style.get")
+            case "label.override.set", "label.override.remove", "label.override.list", "label.layer_overrides.remove":
+                add("layer.style.get"); add("label.override.list")
+            default: break
+            }
+        }
+        if !words.isDisjoint(with: ["label", "labels", "font", "halo", "text"]) { add("layer.style.get"); add("label.override.list") }
+        return reads
+    }
+
+    /// Lower-case words of at least three letters.    /// Lower-case words of at least three letters.
     static func words(of text: String) -> Set<String> {
         Set(text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count >= 3 })
     }

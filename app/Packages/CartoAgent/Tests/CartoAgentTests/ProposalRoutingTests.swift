@@ -85,7 +85,20 @@ struct ProposalRoutingTests {
         #expect(names.contains("agent_proposal_begin") && names.contains("layer_tree_list"))
         #expect(!names.contains("agent_proposal_check") && !names.contains("agent_proposal_preview"))
         #expect(names.contains("label_override_list"), "\(names)")
-        #expect(names.contains("layer_style_get") || names.contains("style_simple_get"), "\(names)")
+        #expect(names.contains("layer_style_get"), "\(names)")
+        // The first turn plans the control phase ("stand" hints the proposal row),
+        // yet the read of the value a fill change would replace is listed.
+        let lakes = "Make the Lakes layer stand out with a deeper blue fill."
+        #expect(PhaseRouter.collaborationRoute(for: RoutingRequest(text: lakes)) == .proposal)
+        for phase in [ToolPhase.control, .styleLabels, .documentData] {
+            let listed = bridge.generationTools(phase: phase, request: .init(text: lakes)).map(\.name)
+            #expect(listed.contains("style_simple_get") && listed.contains("agent_proposal_begin") && listed.contains("layer_tree_list"),
+                    "\(phase): \(listed)")
+            #expect(listed.allSatisfy { name in
+                guard let row = bridge.catalog.tool(named: name)?.row else { return ControlToolName.all.contains(name) }
+                return row.kind == "inspect" || row.id == "agent.proposal.begin"
+            })
+        }
     }
 
     @Test func operationIntentUsesActualCatalogCitationsRatherThanURLsUnknownNamesOrHints() throws {

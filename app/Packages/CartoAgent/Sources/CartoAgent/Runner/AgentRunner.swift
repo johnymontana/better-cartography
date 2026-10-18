@@ -89,6 +89,7 @@ public actor AgentRunner {
         var finishing = false
         var hasResponseText = false
         var finishNudged = false
+        var undeclaredRecovered = false
     }
 
     public init(documentID: String, host: any AgentRunHost, coordinator: ResourceCoordinator,
@@ -682,6 +683,16 @@ public actor AgentRunner {
         context = current
     }
 
+    /// The trusted catalog tool name of an undeclared-tool rejection, or nil. The
+    /// provider names only host catalog identifiers (GenerationRequest.catalogToolNames);
+    /// `unknown` is never one.
+    static func undeclaredCatalogTool(_ detail: String) -> String? {
+        let prefix = "toolCallRejected: undeclared_tool tool="
+        guard detail.hasPrefix(prefix) else { return nil }
+        let name = String(detail.dropFirst(prefix.count))
+        return name.isEmpty || name == "unknown" ? nil : name
+    }
+
     /// Only on the latched overlap route (#47), so other requests pay nothing.
     static let labelOverlapInstruction = """
 
@@ -911,6 +922,17 @@ public actor AgentRunner {
             // The host ends the turn at a staged proposal (#731): the engine's
             // record, not model narration, says what awaits the user.
             await finish(stage: .completed, message: "Proposal \"\(staged.title)\" is staged for review at base revision \(staged.baseRevision). Nothing has been applied; choose Apply or Discard in Assistant.")
+            return
+        }
+        if case .generationFailed(let detail)? = generationError, !current.undeclaredRecovered,
+           let name = Self.undeclaredCatalogTool(detail), current.limits.activeSeconds - snapshot.activeSeconds >= 10 {
+            // One bounded recovery (#731): the model called a trusted catalog tool its
+            // turn did not list. Nothing ran; say which tools are callable and relaunch.
+            current.undeclaredRecovered = true
+            context = current
+            let skill = current.bridge.skillState?.pendingID
+            launch(prompt: skill.map { "\(name) was not called: it is not in your current tool list. Call read_skill with id \($0) first, then continue the original goal: \(current.goal)" }
+                ?? "\(name) was not called: it is not in your current tool list. Call one of your listed tools, or switch_phase with phase style_labels, document_data, terrain, output or control and the needed dotted id as the reason. Continue the original goal: \(current.goal)")
             return
         }
         if let generationError {

@@ -802,6 +802,15 @@ struct AgentRunnerTests {
         #expect(fixture.store.run(id)?.state == .completed)
     }
 
+    /// #731: only a trusted catalog name from the provider's rejection drives the one
+    /// recovery relaunch; `unknown` (a non-catalog or private name) never does.
+    @Test func undeclaredRecoveryOnlyNamesTrustedCatalogTools() {
+        #expect(AgentRunner.undeclaredCatalogTool("toolCallRejected: undeclared_tool tool=style_simple_get") == "style_simple_get")
+        #expect(AgentRunner.undeclaredCatalogTool("toolCallRejected: undeclared_tool tool=unknown") == nil)
+        #expect(AgentRunner.undeclaredCatalogTool("toolCallRejected: malformed_syntax tool=layer_tree_list") == nil)
+        #expect(AgentRunner.undeclaredCatalogTool("runner.turn_boundary") == nil)
+    }
+
     @Test func aRejectedOrUnstagedBeginDoesNotEndTheTurn() async throws {
         var discarded = Self.stagedRecord
         if case .object(var fields) = discarded { fields["state"] = .string("discarded"); discarded = .object(fields) }
