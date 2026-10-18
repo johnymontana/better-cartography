@@ -128,6 +128,53 @@ fn proposal_apply_equals_preview_and_is_one_undo() {
     actual.as_object_mut().unwrap().remove("revision");
     assert_eq!(actual, old);
 }
+/// The label-size call shape the style-labels skill and the layer.style.get summary
+/// teach (#731): one layer.style.set_patch step at the label layer's size.
+#[test]
+fn label_size_patch_proposal_stages_and_applies_as_one_undo() {
+    let _serial = proposal_test_guard();
+    let (mut s, _dir, id) = fixture();
+    let mut style: Value = serde_json::from_str(&s.style_json(&id).unwrap()).unwrap();
+    style["rules"][0]["symbol"]["layers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type":"label","text":"'Trail'","size":9}));
+    s.set_style_json(&id, &style.to_string()).unwrap();
+    let index = style["rules"][0]["symbol"]["layers"]
+        .as_array()
+        .unwrap()
+        .len()
+        - 1;
+    s.take_change_events();
+    let before = s.style_json(&id).unwrap();
+    let revision = s.revision();
+    let request = ProposalSpec {
+        operation_id: "proposal-town-labels-1".into(),
+        title: "Larger labels".into(),
+        rationale: "Label size 9 pt to 12 pt; positions unchanged.".into(),
+        base_revision: revision,
+        steps: vec![ChangeStep {
+            operation: "layer.style.set_patch".into(),
+            arguments: json!({"layer_id":id,"patch":[{"op":"replace","path":format!("/rules/0/symbol/layers/{index}/size"),"value":12}]}),
+        }],
+    };
+    let record = s.begin_proposal(request.clone()).unwrap();
+    assert_eq!(record.state, ProposalState::Previewing);
+    assert_eq!(s.revision(), revision);
+    assert_eq!(s.style_json(&id).unwrap(), before);
+    s.preview_proposal(&request.operation_id, options())
+        .unwrap();
+    assert!(matches!(
+        s.apply_proposal(&request.operation_id).unwrap(),
+        ChangeSetOutcome::Committed(_)
+    ));
+    assert_eq!(s.revision(), revision + 1);
+    assert_eq!(s.undo_label(), Some("Assistant: Larger labels"));
+    let after: Value = serde_json::from_str(&s.style_json(&id).unwrap()).unwrap();
+    assert_eq!(after["rules"][0]["symbol"]["layers"][index]["size"], 12.0);
+    s.undo().unwrap();
+    assert_eq!(s.style_json(&id).unwrap(), before);
+}
 #[test]
 fn proposal_stale_unsupported_and_replaced_refuse_without_mutation() {
     let _serial = proposal_test_guard();

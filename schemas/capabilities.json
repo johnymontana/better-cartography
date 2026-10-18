@@ -975,7 +975,7 @@
           "type": "string",
           "unit": "none",
           "required": true,
-          "doc": "Opaque exact proposal/retry key."
+          "doc": "A new unique key you choose for this proposal, e.g. proposal-1; reuse it only to refer to or retry the same proposal."
         }
       ],
       "result": {
@@ -1016,14 +1016,14 @@
       "version": 1,
       "domain": "agent",
       "kind": "action",
-      "summary": "Stage a broad subjective request as one shadow proposal, never a live edit. Supported steps are existing project-only layer/style/label/Terrain v1 change-set commands; view.extent.set, data.column.add/set, data.join.apply and external-file steps are refused. Preset expansion that creates fresh node IDs requires terrain.pipeline.set with explicit IDs. Use preview, then explicit native Apply or Discard.",
+      "summary": "Stage a broad subjective request as one shadow proposal, never a live edit. Supported steps are existing project-only layer/style/label/Terrain v1 change-set commands; view.extent.set, data.column.add/set, data.join.apply and external-file steps are refused. Preset expansion that creates fresh node IDs requires terrain.pipeline.set with explicit IDs. Use preview, then explicit native Apply or Discard. Each step's arguments are exactly that operation's direct-tool arguments, e.g. {\"operation\":\"style.simple.set\",\"arguments\":{\"layer_id\":\"<id from layer.tree.list>\",\"fill\":\"#1d4e89\"}}. Inspect the current value first, call begin once, then finish: the user Applies or Discards in the app.",
       "arguments": [
         {
           "name": "operation_id",
           "type": "string",
           "unit": "none",
           "required": true,
-          "doc": "Opaque exact proposal/retry key."
+          "doc": "A new unique key you choose for this proposal, e.g. proposal-1; reuse it only to refer to or retry the same proposal."
         },
         {
           "name": "title",
@@ -1102,7 +1102,7 @@
           "type": "string",
           "unit": "none",
           "required": true,
-          "doc": "Opaque exact proposal/retry key."
+          "doc": "A new unique key you choose for this proposal, e.g. proposal-1; reuse it only to refer to or retry the same proposal."
         },
         {
           "name": "preview_id",
@@ -1175,7 +1175,7 @@
           "type": "string",
           "unit": "none",
           "required": true,
-          "doc": "Opaque exact proposal/retry key."
+          "doc": "A new unique key you choose for this proposal, e.g. proposal-1; reuse it only to refer to or retry the same proposal."
         }
       ],
       "result": {
@@ -1221,7 +1221,7 @@
           "type": "string",
           "unit": "none",
           "required": true,
-          "doc": "Opaque exact proposal/retry key."
+          "doc": "A new unique key you choose for this proposal, e.g. proposal-1; reuse it only to refer to or retry the same proposal."
         }
       ],
       "result": {
@@ -1268,7 +1268,7 @@
           "type": "string",
           "unit": "none",
           "required": true,
-          "doc": "Opaque exact proposal/retry key."
+          "doc": "A new unique key you choose for this proposal, e.g. proposal-1; reuse it only to refer to or retry the same proposal."
         }
       ],
       "result": {
@@ -1307,14 +1307,14 @@
       "version": 1,
       "domain": "agent",
       "kind": "inspect",
-      "summary": "Render Before/After through shared immutable display-list IR including Final terrain; 1..1024 pixels per side. Document unchanged. Bulk images are for native/CLI display, never model prose.",
+      "summary": "The native app calls this itself after begin; the model normally does not. Render Before/After through shared immutable display-list IR including Final terrain; 1..1024 pixels per side. Document unchanged. Bulk images are for native/CLI display, never model prose.",
       "arguments": [
         {
           "name": "operation_id",
           "type": "string",
           "unit": "none",
           "required": true,
-          "doc": "Opaque exact proposal/retry key."
+          "doc": "A new unique key you choose for this proposal, e.g. proposal-1; reuse it only to refer to or retry the same proposal."
         },
         {
           "name": "width",
@@ -1382,7 +1382,7 @@
           "type": "string",
           "unit": "none",
           "required": true,
-          "doc": "Opaque exact proposal/retry key."
+          "doc": "A new unique key you choose for this proposal, e.g. proposal-1; reuse it only to refer to or retry the same proposal."
         },
         {
           "name": "replacement_operation_id",
@@ -1453,7 +1453,7 @@
           "type": "string",
           "unit": "none",
           "required": true,
-          "doc": "Opaque exact proposal/retry key."
+          "doc": "A new unique key you choose for this proposal, e.g. proposal-1; reuse it only to refer to or retry the same proposal."
         },
         {
           "name": "proposal_operation_id",
@@ -5806,7 +5806,7 @@
       "version": 1,
       "domain": "label",
       "kind": "inspect",
-      "summary": "A vector layer's label overrides (placed, turned, hidden or reworded by hand), in feature-id order.",
+      "summary": "A vector layer's label overrides (placed, turned, hidden or reworded by hand), in feature-id order. Overrides are per feature (position, rotation, hidden, text) and have no size; layer-wide label size is a layer.style.set_patch step at /rules/0/symbol/layers/<label index>/size.",
       "arguments": [
         {
           "name": "layer_id",
@@ -5916,7 +5916,7 @@
       "version": 1,
       "domain": "label",
       "kind": "action",
-      "summary": "Set one feature's label override (position in the layer CRS, rotation, hidden, text), replacing any it had. Automated edits honor live preserve_manual_labels and restrict_region constraints (policy.constraint); inspect agent.constraint.list to revise the request. Native manual edits remain available. Before/after values and affected feature IDs are the change-set step /labels/<feature_id> diff surface.",
+      "summary": "One feature's manual placement/hiding/rewording; it cannot change size or colour. Set one feature's label override (position in the layer CRS, rotation, hidden, text), replacing any it had. Automated edits honor live preserve_manual_labels and restrict_region constraints (policy.constraint); inspect agent.constraint.list to revise the request. Native manual edits remain available. Before/after values and affected feature IDs are the change-set step /labels/<feature_id> diff surface.",
       "arguments": [
         {
           "name": "layer_id",
@@ -6437,7 +6437,7 @@
       "version": 1,
       "domain": "layer",
       "kind": "inspect",
-      "summary": "A layer's style as JSON (a vector style; a raster layer's raster style through the same JSON surface) or typed rules.",
+      "summary": "A layer's style as JSON (a vector style; a raster layer's raster style through the same JSON surface) or typed rules. Edit one value with layer.style.set_patch at its JSON pointer (label size: /rules/0/symbol/layers/<index of the layer whose type is \"label\">/size); send the whole edited document back with layer.style.set; for fill/stroke/width prefer style.simple.set.",
       "arguments": [
         {
           "name": "layer_id",
@@ -6490,7 +6490,7 @@
       "version": 1,
       "domain": "layer",
       "kind": "action",
-      "summary": "Replace a vector layer's whole style with validated JSON or typed rules: rules, filters, symbol layers (each tagged with its \"type\"), labels, SQL properties. A raster layer's style is style.raster.set's. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff.",
+      "summary": "Only for replacing the whole style: `style` is the complete document layer.style.get returns ({rules:[...]}), never single fields. For one field use style.simple.set or layer.style.set_patch. Replace a vector layer's whole style with validated JSON or typed rules: rules, filters, symbol layers (each tagged with its \"type\"), labels, SQL properties. A raster layer's style is style.raster.set's. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff.",
       "arguments": [
         {
           "name": "layer_id",
@@ -6557,7 +6557,7 @@
       "version": 1,
       "domain": "layer",
       "kind": "action",
-      "summary": "Edit part of a vector layer's style: replace, add or remove values at JSON pointers into layer.style.get's document, in order; the result is validated as layer.style.set validates a style, and every value the patch does not touch is kept. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff.",
+      "summary": "Edit part of a vector layer's style: replace, add or remove values at JSON pointers into layer.style.get's document, in order; the result is validated as layer.style.set validates a style, and every value the patch does not touch is kept. Label size example: [{\"op\":\"replace\",\"path\":\"/rules/0/symbol/layers/1/size\",\"value\":12}] where layer 1 is the symbol layer whose type is \"label\". Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff.",
       "arguments": [
         {
           "name": "layer_id",
@@ -8203,7 +8203,7 @@
       "version": 1,
       "domain": "style",
       "kind": "inspect",
-      "summary": "Fill, stroke and stroke width of a vector layer's first rule; null when any of them is SQL.",
+      "summary": "Fill, stroke and stroke width of a vector layer's first rule; null when any of them is SQL. Change these with style.simple.set, directly or as an agent.proposal.begin step, with the same {layer_id, fill, stroke, width} arguments.",
       "arguments": [
         {
           "name": "layer_id",
@@ -8251,7 +8251,7 @@
       "version": 1,
       "domain": "style",
       "kind": "action",
-      "summary": "Set the fill colour, stroke colour and stroke width of a vector layer's first rule. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff.",
+      "summary": "The one-call way to change a layer's fill colour, stroke colour or stroke width without the whole style; sets them on a vector layer's first rule. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff. Also valid as an agent.proposal.begin step with exactly these arguments.",
       "arguments": [
         {
           "name": "layer_id",

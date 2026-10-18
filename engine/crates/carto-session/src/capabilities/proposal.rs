@@ -4,7 +4,7 @@ const ID: Parameter = arg(
     "operation_id",
     ValueType::String,
     Unit::None,
-    "Opaque exact proposal/retry key.",
+    "A new unique key you choose for this proposal, e.g. proposal-1; reuse it only to refer to or retry the same proposal.",
 );
 const RECORD: ValueType = ValueType::Json {
     schema: "proposal.schema.json#/$defs/ProposalRecord",
@@ -69,7 +69,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Agent,
         kind: Kind::Action,
-        summary: "Stage a broad subjective request as one shadow proposal, never a live edit. Supported steps are existing project-only layer/style/label/Terrain v1 change-set commands; view.extent.set, data.column.add/set, data.join.apply and external-file steps are refused. Preset expansion that creates fresh node IDs requires terrain.pipeline.set with explicit IDs. Use preview, then explicit native Apply or Discard.",
+        summary: "Stage a broad subjective request as one shadow proposal, never a live edit. Supported steps are existing project-only layer/style/label/Terrain v1 change-set commands; view.extent.set, data.column.add/set, data.join.apply and external-file steps are refused. Preset expansion that creates fresh node IDs requires terrain.pipeline.set with explicit IDs. Use preview, then explicit native Apply or Discard. Each step's arguments are exactly that operation's direct-tool arguments, e.g. {\"operation\":\"style.simple.set\",\"arguments\":{\"layer_id\":\"<id from layer.tree.list>\",\"fill\":\"#1d4e89\"}}. Inspect the current value first, call begin once, then finish: the user Applies or Discards in the app.",
         arguments: &[
             ID,
             arg(
@@ -124,7 +124,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Agent,
         kind: Kind::Inspect,
-        summary: "Render Before/After through shared immutable display-list IR including Final terrain; 1..1024 pixels per side. Document unchanged. Bulk images are for native/CLI display, never model prose.",
+        summary: "The native app calls this itself after begin; the model normally does not. Render Before/After through shared immutable display-list IR including Final terrain; 1..1024 pixels per side. Document unchanged. Bulk images are for native/CLI display, never model prose.",
         arguments: &[
             ID,
             arg("width", ValueType::Integer, Unit::Pixels, "Width 1..1024."),

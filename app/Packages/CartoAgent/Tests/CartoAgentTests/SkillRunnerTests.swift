@@ -191,6 +191,38 @@ struct SkillRunnerTests {
         #expect(summary.skillReads.first?.delivery.presentedJSON?.contains("</") == false)
     }
 
+    /// #731: the boundary relaunch after a skill read restates the goal and the rule that
+    /// only listed tools are callable, where the 30B reached for a tool the skill named.
+    @Test func skillBoundaryRelaunchRestatesTheGoalAndTheCurrentListRule() async throws {
+        let directory = try TemporaryDirectory(); let engine = Engine()
+        let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), engine.documentId())
+        let conversation = try store.createConversation(title: "Town labels")
+        let goal = "Make the town labels larger"
+        #expect(SkillReadState.hint(for: goal) == "style-labels")
+        let provider = Fixtures.textProvider([
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"style-labels"}"#)]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Read the playbook; no label was changed.","outcome":"blocked"}"#)]),
+        ])
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource())
+        await coordinator.register(provider, role: .text)
+        let runner = AgentRunner(documentID: engine.documentId(), host: engine, coordinator: coordinator,
+            store: store, conversationID: conversation, skillLibrary: try SkillTestFixtures.library())
+        ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
+        let events = runner.subscribe()
+        let run = try await runner.start(goal: goal, profile: AgentRunnerTests.profile)
+        let (summary, _) = try await AgentRunnerTests.ended(events)
+        #expect(summary.skillReads.count == 1 && summary.skillReads.first?.identity.id == "style-labels")
+        #expect(summary.skillReads.first?.identity.version == "2")
+        let transcript = try #require(store.run(run)?.transcript)
+        let prompts = transcript.compactMap { entry -> String? in
+            guard case .prompt(let prompt) = entry else { return nil }
+            return prompt.segments.compactMap { segment -> String? in
+                if case .text(let text) = segment { text.content } else { nil }
+            }.joined(separator: "\n")
+        }
+        #expect(prompts.contains { $0.contains("Continue the original goal: " + goal) && $0.contains("current list") })
+    }
+
     @Test func anActualFinishBeforeReadCreatesNoSkillUse() async throws {
         let directory = try TemporaryDirectory(); let engine = Engine()
         let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(directory), engine.documentId())

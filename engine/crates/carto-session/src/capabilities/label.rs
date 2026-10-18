@@ -61,7 +61,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Label,
         kind: Kind::Inspect,
-        summary: "A vector layer's label overrides (placed, turned, hidden or reworded by hand), in feature-id order.",
+        summary: "A vector layer's label overrides (placed, turned, hidden or reworded by hand), in feature-id order. Overrides are per feature (position, rotation, hidden, text) and have no size; layer-wide label size is a layer.style.set_patch step at /rules/0/symbol/layers/<label index>/size.",
         arguments: &[LAYER],
         result: ValueType::Object {
             doc: "An array of {feature_id, override}.",
@@ -89,7 +89,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Label,
         kind: Kind::Action,
-        summary: "Set one feature's label override (position in the layer CRS, rotation, hidden, text), replacing any it had. Automated edits honor live preserve_manual_labels and restrict_region constraints (policy.constraint); inspect agent.constraint.list to revise the request. Native manual edits remain available. Before/after values and affected feature IDs are the change-set step /labels/<feature_id> diff surface.",
+        summary: "One feature's manual placement/hiding/rewording; it cannot change size or colour. Set one feature's label override (position in the layer CRS, rotation, hidden, text), replacing any it had. Automated edits honor live preserve_manual_labels and restrict_region constraints (policy.constraint); inspect agent.constraint.list to revise the request. Native manual edits remain available. Before/after values and affected feature IDs are the change-set step /labels/<feature_id> diff surface.",
         arguments: &[
             LAYER,
             arg(

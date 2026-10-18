@@ -64,6 +64,7 @@ proposal_steps! {
 #[schemars(deny_unknown_fields)]
 struct ProposalStep {
     operation: ProposalOperation,
+    /// The direct tool's arguments for `operation`, e.g. {"layer_id":"...","fill":"#1d4e89"} for style.simple.set; never a {style:{...}} wrapper unless the operation is layer.style.set.
     arguments: serde_json::Value,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

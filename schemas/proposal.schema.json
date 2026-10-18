@@ -70,7 +70,9 @@
         "operation": {
           "$ref": "#/$defs/ProposalOperation"
         },
-        "arguments": true
+        "arguments": {
+          "description": "The direct tool's arguments for `operation`, e.g. {\"layer_id\":\"...\",\"fill\":\"#1d4e89\"} for style.simple.set; never a {style:{...}} wrapper unless the operation is layer.style.set."
+        }
       },
       "additionalProperties": false,
       "required": [
