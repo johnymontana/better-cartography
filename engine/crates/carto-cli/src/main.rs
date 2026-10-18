@@ -18,6 +18,7 @@ mod capability;
 mod changeset;
 mod eval;
 mod jobs;
+mod label_tidy;
 mod proposal;
 mod terrain;
 
@@ -1015,6 +1016,8 @@ enum StyleAction {
 
 #[derive(Subcommand, Debug, PartialEq)]
 enum LabelAction {
+    /// Measure and stage a bounded label repair in one Session.
+    Tidy(label_tidy::LabelTidyArgs),
     /// Print a layer's label overrides, one feature per line: its id, then
     /// the fields it sets.
     List {
@@ -1820,6 +1823,9 @@ fn main() -> Result<()> {
                 println!("the style of layer {layer} is unchanged");
             }
         }
+        Command::Label {
+            action: LabelAction::Tidy(args),
+        } => label_tidy::run(args, events)?,
         Command::Label {
             action: LabelAction::List { package, layer },
         } => {

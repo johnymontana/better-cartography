@@ -14,6 +14,34 @@ impl Engine {
     ) -> Result<InvokeTransport, EngineError> {
         let preview = match prepared {
             PreparedInvocation::Complete(outcome) => return Ok(outcome),
+            PreparedInvocation::LabelPreview(work) => {
+                let completed = match work.run() {
+                    Ok(value) => value,
+                    Err(error) => return Ok(error.into_outcome().into()),
+                };
+                let result = self.with(|s| Ok(s.finish_label_preview(completed)))?;
+                return Ok(match result {
+                    Ok(preview) => InvokeTransport::from(preview),
+                    Err(error) => error.into_outcome().into(),
+                });
+            }
+            PreparedInvocation::LabelOverlap(work) => {
+                let completed = match work.run() {
+                    Ok(value) => value,
+                    Err(error) => return Ok(error.into_outcome().into()),
+                };
+                return self.with(|s| {
+                    Ok(match s.finish_label_overlap(completed) {
+                        Ok(report) => carto_session::Outcome::Success {
+                            revision: s.revision(),
+                            result: serde_json::to_value(report)?,
+                            summary: "Measured label repair; a proposal_ready result awaits the user's Apply or Discard.".into(),
+                        }
+                        .into(),
+                        Err(error) => error.into_outcome().into(),
+                    })
+                });
+            }
             PreparedInvocation::DatabaseQuery(query) => {
                 let completed = query.run();
                 return self.with(|session| Ok(session.finish_database_query(completed)));
