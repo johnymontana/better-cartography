@@ -18,6 +18,25 @@ fn begin(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         Err(error) => error.into_outcome(),
     }))
 }
+fn begin_labels(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let request = crate::LabelOverlapRequest {
+        operation_id: a.str("operation_id")?,
+        preview_id: a.str("preview_id")?,
+        layer_ids: a.get("layer_ids")?,
+        max_iterations: a.opt::<u8>("max_iterations")?.unwrap_or(3),
+    };
+    let result = (|| {
+        let completed = s.capture_label_overlap(request)?.run()?;
+        s.finish_label_overlap(completed)
+    })();
+    Ok(match result {
+        Ok(report) => Reply::value(
+            result_json(&report)?,
+            "Measured label repair; a proposal_ready result awaits the user's Apply or Discard.",
+        ),
+        Err(error) => Reply::Outcome(error.into_outcome()),
+    })
+}
 fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let id = a.str("operation_id")?;
     Ok(match s.proposal(&id) {
@@ -80,6 +99,7 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
 }
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("agent.proposal.begin", begin),
+    ("agent.proposal.begin_labels", begin_labels),
     ("agent.proposal.get", get),
     ("agent.proposal.check", check),
     ("agent.proposal.retry", retry),

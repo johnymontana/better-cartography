@@ -148,7 +148,7 @@ fn label_placed_and_anchor_need_a_drawn_frame() {
     let direct = result_json(&s.placed_labels()).unwrap();
     assert_eq!(direct, json!([]));
     assert_inspect_matches(&mut s, "label.placed.list", json!({}), direct);
-    assert_reads_every_argument(&mut s, "label.placed.list", json!({}));
+    assert_reads_every_argument(&mut s, "label.placed.list", json!({"preview_id":null}));
     let args = json!({"layer_id": a, "x": 10.0, "y": 20.0});
     assert_eq!(
         invoke(&mut s, "label.anchor.get", args.clone()),

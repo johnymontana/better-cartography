@@ -10,6 +10,8 @@ use crate::{AgentRunControl, InvokeRequest, InvokeTransport, Outcome, Session, S
 
 pub enum PreparedInvocation {
     Complete(InvokeTransport),
+    LabelPreview(Box<crate::LabelPreviewWork>),
+    LabelOverlap(Box<crate::LabelOverlapWork>),
     DatabaseQuery(Box<crate::DatabaseQueryInvocation>),
     Preview(Box<PreviewInvocation>),
     ProposalPreview(Box<crate::ProposalPreviewInvocation>),
@@ -135,6 +137,32 @@ impl Session {
             return match crate::capabilities::prepare_registry_target(&mut arguments) {
                 Ok(inner) => self.prepare_invocation_in(inner, registry),
                 Err(outcome) => PreparedInvocation::Complete(outcome.into()),
+            };
+        }
+        if row.id == "label.preview.render" {
+            return match serde_json::from_value::<crate::LabelPreviewOptions>(
+                serde_json::Value::Object(arguments.values().clone()),
+            ) {
+                Ok(options) => match self.capture_label_preview(options) {
+                    Ok(work) => PreparedInvocation::LabelPreview(Box::new(work)),
+                    Err(error) => PreparedInvocation::Complete(error.into_outcome().into()),
+                },
+                Err(error) => PreparedInvocation::Complete(
+                    Outcome::problem("/", "label_preview", error.to_string()).into(),
+                ),
+            };
+        }
+        if row.id == "agent.proposal.begin_labels" {
+            return match serde_json::from_value::<crate::LabelOverlapRequest>(
+                serde_json::Value::Object(arguments.values().clone()),
+            ) {
+                Ok(request) => match self.capture_label_overlap(request) {
+                    Ok(work) => PreparedInvocation::LabelOverlap(Box::new(work)),
+                    Err(error) => PreparedInvocation::Complete(error.into_outcome().into()),
+                },
+                Err(error) => PreparedInvocation::Complete(
+                    Outcome::problem("/", "label_overlap", error.to_string()).into(),
+                ),
             };
         }
         if row.id == "agent.proposal.begin" {
