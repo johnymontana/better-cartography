@@ -223,8 +223,9 @@ struct Target {
     source: MapPreviewSource,
     control: MapExportControl,
     agent: Option<AgentRunControl>,
-    _cancel: Option<crate::agent_control::AgentReadCancellationLease>,
-    _read: crate::terrain::TerrainReadLease,
+    // Worker-only: released when a preview is cached (`release_worker_leases`).
+    cancel: Option<crate::agent_control::AgentReadCancellationLease>,
+    read: Option<crate::terrain::TerrainReadLease>,
 }
 impl Target {
     fn capture(
@@ -250,9 +251,15 @@ impl Target {
             source,
             control,
             agent,
-            _cancel: cancel,
-            _read: read,
+            cancel,
+            read: Some(read),
         })
+    }
+    /// A cached preview is only checked, never rendered again: give back its
+    /// read registration and Stop slot. `check` still refuses Stop, close,
+    /// replacement, revision and source changes.
+    fn release_worker_leases(&mut self) {
+        drop((self.cancel.take(), self.read.take()));
     }
     fn check(&self, session: &Session, operation: &str) -> Result<(), ProposalError> {
         if self.document.is_closed()
@@ -411,10 +418,11 @@ impl Session {
     ) -> Result<LabelPreview, ProposalError> {
         let CompletedLabelPreview {
             fork,
-            target,
+            mut target,
             rendered,
         } = completed;
         target.check(self, "label.preview.render")?;
+        target.release_worker_leases();
         fork.check(self)?;
         let record = rendered.record.clone();
         let next = Arc::new(CachedPreview { rendered, target });

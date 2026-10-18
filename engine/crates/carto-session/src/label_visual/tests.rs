@@ -346,6 +346,22 @@ fn label_overlap_stale_preview_is_refused() {
     record.preview_id = "not-a-preview".into();
     let error = repair(&mut s, request(&[&id], &record, "unknown")).unwrap_err();
     assert!(is_denied(&error, "label.preview_unavailable"));
+    // The frozen fork re-renders the base; a different PNG (sources whose
+    // bytes moved without a revision) refuses the repair and stages nothing.
+    let (mut s, _dir, id, ids) = fixture(2);
+    pin_pairs(&mut s, &id, &ids, 1);
+    let record = preview(&mut s);
+    let cached = s.label_visual.preview.as_mut().unwrap();
+    Arc::get_mut(cached).unwrap().rendered.record.png_sha256 = "0".repeat(64);
+    let before = model(&s);
+    let error = repair(&mut s, request(&[&id], &record, "moved")).unwrap_err();
+    let outcome = error.into_outcome().to_json();
+    assert!(
+        outcome.contains("validation_error") && outcome.contains("Preview source changed"),
+        "{outcome}"
+    );
+    assert!(s.proposal("moved").is_none());
+    assert_eq!(model(&s), before);
     // A worker held across an edit, Stop, Close or Replace never publishes.
     for boundary in ["revision", "stop", "close", "replace"] {
         let (mut s, _dir, id, ids) = fixture(2);

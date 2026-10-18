@@ -89,7 +89,8 @@ struct ProposalRoutingTests {
         let (engine, layer, directory) = try BridgeFixtures.engineWithSquare()
         _ = directory
         let bridge = try ToolBridge(invoker: engine, runID: UUID())
-        let fixed = ["layer_tree_list", "label_preview_render", "label_placed_list", "agent_proposal_begin_labels", "agent_proposal_check"]
+        // Three repair tools keep each 4096-token request of a 4B model in budget (#47).
+        let fixed = ["layer_tree_list", "label_preview_render", "agent_proposal_begin_labels"]
         let tools = bridge.generationTools(phase: .styleLabels, request: .init(text: "Fix overlapping labels"))
         #expect(tools.map(\.name) == ControlToolName.all + fixed)
         #expect(bridge.turn.requiresProposal && bridge.turn.requiresLabelOverlap)
@@ -100,7 +101,7 @@ struct ProposalRoutingTests {
         #expect(bridge.generationTools(for: next).map(\.name) == next.toolNames)
         _ = switcher.switchPhase(to: "style_labels", reason: "Inspect agent.proposal.preview")
         let comparison = try #require(bridge.controls.takePhaseSwitch())
-        #expect(comparison.toolNames == ControlToolName.all + Array(fixed.prefix(4)) + ["agent_proposal_preview"])
+        #expect(comparison.toolNames == ControlToolName.all + fixed + ["agent_proposal_preview"])
         #expect(bridge.generationTools(for: comparison).map(\.name) == comparison.toolNames)
         let before = try engine.projectJson()
         for (id, arguments) in [
@@ -130,15 +131,24 @@ struct ProposalRoutingTests {
         #expect(bridge.turn.requiresLabelOverlap)
     }
 
-    @Test func overlapHostGoalKeepsRealStyleSkillPreflightAheadOfDomainTools() throws {
+    /// The whole style skill pushed a real Qwen3-4B overlap request past its
+    /// 4096-token budget, so the latched overlap route skips that preflight.
+    /// Other label goals keep it.
+    @Test func overlapHostGoalSkipsStyleSkillPreflightButOtherLabelGoalsKeepIt() throws {
+        let goal = "Fix overlapping labels"
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())
-        bridge.requestInitialSkill(for: "Fix overlapping labels")
-        let tools = bridge.generationTools(phase: .styleLabels, request: .init(text: "Fix overlapping labels"))
-        #expect(tools.map(\.name) == SkillReadState.toolNames)
+        // AgentRunner latches the route before it requests the initial skill.
+        bridge.turn.requireProposal(for: .init(text: goal), ranking: bridge.router.ranking)
+        bridge.requestInitialSkill(for: goal)
+        let tools = bridge.generationTools(phase: .styleLabels, request: .init(text: goal))
+        #expect(tools.map(\.name) == ControlToolName.all + ["layer_tree_list", "label_preview_render", "agent_proposal_begin_labels"])
         #expect(bridge.turn.requiresLabelOverlap && bridge.turn.requiresProposal)
-        #expect(!tools.contains { $0.name == "agent_proposal_begin_labels" || $0.name == "label_override_set" })
-        // The full native SDK test performs and observes the actual read_skill
-        // boundary; this test never clears that boundary manually.
+        #expect(!tools.contains { $0.name == SkillToolName.read || $0.name == "label_override_set" })
+        let labels = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())
+        let other = "Make the town labels bigger"
+        labels.turn.requireProposal(for: .init(text: other), ranking: labels.router.ranking)
+        labels.requestInitialSkill(for: other)
+        #expect(labels.generationTools(phase: .styleLabels, request: .init(text: other)).map(\.name) == SkillReadState.toolNames)
     }
 
 }

@@ -212,6 +212,7 @@ pub(super) fn run(input: OverlapInput) -> Result<Finished, ProposalError> {
         ));
     }
     let initial = best.collisions.len();
+    let initially_placed: BTreeSet<LabelRef> = best.labels.iter().map(reference).collect();
     let preserved = best
         .labels
         .iter()
@@ -297,6 +298,15 @@ pub(super) fn run(input: OverlapInput) -> Result<Finished, ProposalError> {
     };
     let proposal = if improved {
         let hidden = values.values().filter(|value| value.hidden).count();
+        // Collisions are the objective; say so when a move cost other labels
+        // their room rather than presenting the result as a pure improvement.
+        let placed: BTreeSet<LabelRef> = best.labels.iter().map(reference).collect();
+        let displaced = initially_placed
+            .iter()
+            .filter(|label| {
+                !placed.contains(*label) && !values.get(*label).is_some_and(|v| v.hidden)
+            })
+            .count();
         let moved = values.len() - hidden;
         let steps = values
             .into_iter()
@@ -314,11 +324,16 @@ pub(super) fn run(input: OverlapInput) -> Result<Finished, ProposalError> {
             operation_id: request.operation_id.clone(),
             title: "Reduce overlapping labels".into(),
             rationale: format!(
-                "Measured collision pairs: {initial} → {remaining}. Moved {moved}, hid {hidden}. {preserved} label(s) preserved{}.",
+                "Measured collision pairs: {initial} → {remaining}. Moved {moved}, hid {hidden}. {preserved} label(s) preserved{}{}.",
                 if remaining == 0 {
                     ""
                 } else {
                     "; remaining collisions require review"
+                },
+                if displaced == 0 {
+                    String::new()
+                } else {
+                    format!("; {displaced} other label(s) lost their place")
                 }
             ),
             base_revision: target.revision,

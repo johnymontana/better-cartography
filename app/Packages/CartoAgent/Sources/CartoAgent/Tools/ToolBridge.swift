@@ -45,6 +45,9 @@ public struct ToolBridge: Sendable {
     }
 
     func requestInitialSkill(for trustedGoal: String) {
+        // The latched overlap route has fixed engine-enforced tools; the whole
+        // style skill would push its 4096-token request over budget (#47).
+        guard !turn.requiresLabelOverlap else { return }
         if let id = SkillReadState.hint(for: trustedGoal) { skillState?.request(id) }
     }
     var skillHint: String {

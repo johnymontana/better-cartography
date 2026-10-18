@@ -143,8 +143,7 @@ public struct PhaseRanking: Sendable {
         if labelOverlap || PhaseRouter.isLabelOverlapRequest(request) {
             // A comparison inspection replaces one slot, never adds a sixth.
             let comparison = request.requestedOperationIDs.contains("agent.proposal.preview") || citedRows(in: request.text).contains { $0.id == "agent.proposal.preview" }
-            let ids = ["layer.tree.list", "label.preview.render", "label.placed.list", "agent.proposal.begin_labels",
-                       comparison ? "agent.proposal.preview" : "agent.proposal.check"]
+            let ids = ["layer.tree.list", "label.preview.render", "agent.proposal.begin_labels"] + (comparison ? ["agent.proposal.preview"] : [])
             return Array(ids.compactMap { catalog.tool(named: CapabilityManifest.toolName(for: $0)) }.prefix(max(0, limit)))
         }
         let fixed = ["agent.proposal.begin", "agent.proposal.check", "agent.proposal.preview", "layer.tree.list"]
