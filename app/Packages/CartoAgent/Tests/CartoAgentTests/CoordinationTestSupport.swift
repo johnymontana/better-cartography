@@ -313,6 +313,12 @@ enum Coordination {
         return profile
     }
 
+    static var fortyEightGB: ResourceProfile {
+        var profile = ResourceProfile.fortyEightGB
+        profile.targets.schedulingResponse = .milliseconds(300)
+        return profile
+    }
+
     static func request() -> GenerationRequest {
         GenerationRequest(prompt: Prompt("hello"))
     }

@@ -168,9 +168,101 @@
       },
       "role": "vision",
       "total_bytes": 3108058648
+    },
+    {
+      "context_tokens": 262144,
+      "files": [
+        {
+          "bytes": 1009,
+          "path": "README.md",
+          "sha256": "807bed75bf79c5da3e91010127c67338f1fccc35865115fed282635af6d88aab"
+        },
+        {
+          "bytes": 707,
+          "path": "added_tokens.json",
+          "sha256": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680"
+        },
+        {
+          "bytes": 4040,
+          "path": "chat_template.jinja",
+          "sha256": "40c21f34cf67d8c760ef72f8ad3ae5afad514299d4b06e91dd9a8d705af7b541"
+        },
+        {
+          "bytes": 10866,
+          "path": "config.json",
+          "sha256": "e1caf81b25b71686af871f1147290a81cbcb81283b638f98957293990e031417"
+        },
+        {
+          "bytes": 239,
+          "path": "generation_config.json",
+          "sha256": "19d306dd769db12a9d710b44cf7f83b635efbe5166b84fb4358a08fb7d88bb53"
+        },
+        {
+          "bytes": 5321473414,
+          "path": "model-00001-of-00004.safetensors",
+          "sha256": "70919a0f0b7d86c3100e30dfc2c72eb29909b841f9414b9c5ae3e8673ec9ff8c"
+        },
+        {
+          "bytes": 5366644780,
+          "path": "model-00002-of-00004.safetensors",
+          "sha256": "1a0387973b19b0bac1201358d1f56989deaf595da34f307ec29777fa6f8469b8"
+        },
+        {
+          "bytes": 5276887419,
+          "path": "model-00003-of-00004.safetensors",
+          "sha256": "d1a627729b2791dba7db5cda5dd0d24ea4c44c5131981c258598d5d0c80e0df3"
+        },
+        {
+          "bytes": 1216066381,
+          "path": "model-00004-of-00004.safetensors",
+          "sha256": "b02f0e9f626bd2f5bb41e057216c9d6f594ddeac91cc3f2161cc935d050a12c6"
+        },
+        {
+          "bytes": 119598,
+          "path": "model.safetensors.index.json",
+          "sha256": "c100efb419233c6be585014ebd9f5a8c2a4fe9de63be6271172f0f70f1c315ea"
+        },
+        {
+          "bytes": 613,
+          "path": "special_tokens_map.json",
+          "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd"
+        },
+        {
+          "bytes": 11422654,
+          "path": "tokenizer.json",
+          "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+        },
+        {
+          "bytes": 5404,
+          "path": "tokenizer_config.json",
+          "sha256": "355f2b4e5bad7b01f11ef6cb68ebc176f61b95c3276092ea225b1bea0e01e95c"
+        },
+        {
+          "bytes": 2776833,
+          "path": "vocab.json",
+          "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+        }
+      ],
+      "id": "qwen3-30b-a3b-instruct-2507-4bit",
+      "licence": {
+        "files": [
+          "README.md"
+        ],
+        "spdx": "Apache-2.0"
+      },
+      "notes": "Text and tool calling; non-thinking Instruct-2507, mixture of experts (qwen3_moe, 128 experts, 8 active per token, ~3B active parameters). Owner decision (#731) after the 4B could not form valid proposal calls; licence declared in the model card (upstream LICENSE: https://huggingface.co/Qwen/Qwen3-30B-A3B-Instruct-2507/blob/main/LICENSE).",
+      "quantization": "4bit-g64",
+      "ram_estimate_bytes": null,
+      "reference": {
+        "kind": "mlx",
+        "repo": "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit",
+        "revision": "e9675aa3ca5f900ccef55267914466d55ab325fa"
+      },
+      "role": "text",
+      "total_bytes": 17195413957
     }
   ],
-  "pinned_at": "2026-10-13",
+  "pinned_at": "2026-10-18",
   "profiles": [
     {
       "evidence": null,
@@ -190,6 +282,31 @@
         "kind": "mlx",
         "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
         "revision": "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
+      },
+      "vision": {
+        "kind": "mlx",
+        "repo": "mlx-community/Qwen3-VL-4B-Instruct-4bit",
+        "revision": "2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b"
+      }
+    },
+    {
+      "evidence": null,
+      "id": "qwen3-30b-pair",
+      "name": "Qwen3 30B-A3B text + Qwen3-VL 4B vision",
+      "recommended": false,
+      "run_limits": {
+        "active_seconds": 120,
+        "context_tokens": 32768,
+        "kv_cache_bytes": 3758096384,
+        "repairs_per_operation": 2,
+        "reserved_output_tokens": 2048,
+        "tool_calls": 20,
+        "visual_critiques": 3
+      },
+      "text": {
+        "kind": "mlx",
+        "repo": "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit",
+        "revision": "e9675aa3ca5f900ccef55267914466d55ab325fa"
       },
       "vision": {
         "kind": "mlx",

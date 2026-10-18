@@ -16,5 +16,14 @@
     "NOTICE": {
       "sha256": "df61e97cc35bea621a316d9564331c16e1e55107e20b39253e61d6f4882947ce"
     }
+  },
+  "qwen3-30b-a3b-instruct-2507-4bit": {
+    "LICENSE": {
+      "source": "https://huggingface.co/Qwen/Qwen3-30B-A3B-Instruct-2507/raw/0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe/LICENSE",
+      "sha256": "05cab46843576551502bfdf712f84e93e6e9590d9997306ed4f6635ef82811d9"
+    },
+    "NOTICE": {
+      "sha256": "e7692652ca319f324528355094270bac2e64efd60d6a300d8024f5043c3e382d"
+    }
   }
 }

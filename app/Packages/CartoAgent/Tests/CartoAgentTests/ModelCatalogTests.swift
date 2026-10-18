@@ -6,6 +6,7 @@ import Testing
 struct ModelCatalogTests {
     static let text = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
     static let vision = "mlx-community/Qwen3-VL-4B-Instruct-4bit"
+    static let thirtyB = "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit"
 
     /// The repository checkout, from this file's path.
     static var repositoryRoot: URL {
@@ -23,11 +24,12 @@ struct ModelCatalogTests {
         #expect(catalog.schemaVersion == 1)
     }
 
-    /// Exactly #499's shipped pair, pinned at the commits docs/m3-status.md records.
-    @Test func theCatalogHoldsExactlyTheShippedPairAtTheRecordedCommits() throws {
+    /// #499's shipped pair plus #731's Qwen3-30B-A3B text model, pinned at the commits
+    /// docs/m3-status.md records.
+    @Test func theCatalogHoldsTheShippedPairAndTheThirtyBAtTheRecordedCommits() throws {
         let catalog = try ModelCatalog.shipped()
-        #expect(catalog.entries.map(\.repo) == [Self.text, Self.vision])
-        #expect(catalog.entries.map(\.role) == [.text, .vision])
+        #expect(catalog.entries.map(\.repo) == [Self.text, Self.vision, Self.thirtyB])
+        #expect(catalog.entries.map(\.role) == [.text, .vision, .text])
         let status = try String(contentsOf: Self.repositoryRoot.appending(path: "docs/m3-status.md"), encoding: .utf8)
         for entry in catalog.entries {
             let rows = status.split(separator: "\n").filter { $0.contains("`\(entry.repo)`") && $0.contains("|") }
@@ -36,7 +38,8 @@ struct ModelCatalogTests {
             #expect(entry.licence.spdx == "Apache-2.0")
             // The weights, the configs, the tokenizer and the chat template are pinned.
             let paths = Set(entry.files.map(\.path))
-            #expect(paths.isSuperset(of: ["config.json", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja", "model.safetensors"]))
+            #expect(paths.isSuperset(of: ["config.json", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja"]))
+            #expect(paths.contains("model.safetensors") || paths.contains("model.safetensors.index.json"))
         }
     }
 
@@ -61,6 +64,22 @@ struct ModelCatalogTests {
         let declared = try #require(catalog.entries.first { $0.repo == Self.text }?.contextTokens)
         #expect(limits.contextTokens <= declared)
         #expect(catalog.profile(id: ModelProfile.systemID)?.runLimits == nil)
+    }
+
+    /// #731: the second text profile pairs the 30B with the shipped vision model, keeps
+    /// the same 32k budget, is not recommended and does not become the default.
+    @Test func theThirtyBPairIsASecondNonDefaultProfile() throws {
+        let catalog = try ModelCatalog.shipped()
+        let profile = try #require(catalog.profile(id: "qwen3-30b-pair"))
+        #expect(profile.text.repo == Self.thirtyB && profile.vision?.repo == Self.vision)
+        #expect(!profile.recommended && profile.evidence == nil)
+        #expect(profile.runLimits == AgentRunLimits(toolCalls: 20, repairsPerOperation: 2, visualCritiques: 3, activeSeconds: 120,
+                                                    kvCacheBytes: 3_758_096_384, contextTokens: 32_768, reservedOutputTokens: 2048))
+        let entry = try #require(catalog.entry(repo: Self.thirtyB))
+        #expect(entry.id == "qwen3-30b-a3b-instruct-2507-4bit" && entry.quantization == "4bit-g64")
+        #expect(entry.contextTokens == 262_144)
+        #expect(entry.files.filter { $0.path.hasSuffix(".safetensors") }.count == 4)
+        #expect(ModelProfile.defaultID == "qwen3-4b-pair")
     }
 
     @Test func anExplicitSystemProfileRequiresNoInstalledVisionOrWeights() async throws {

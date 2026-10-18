@@ -29,9 +29,12 @@ class ModelCatalogTests(unittest.TestCase):
         result = subprocess.run([sys.executable, str(PIN), "--check"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_exactly_the_shipped_pair(self):
+    def test_exactly_the_shipped_pair_and_the_30b_text_model(self):
         self.assertEqual([e["reference"]["repo"] for e in self.catalog["entries"]],
-                         ["mlx-community/Qwen3-4B-Instruct-2507-4bit", "mlx-community/Qwen3-VL-4B-Instruct-4bit"])
+                         ["mlx-community/Qwen3-4B-Instruct-2507-4bit", "mlx-community/Qwen3-VL-4B-Instruct-4bit",
+                          "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit"])
+        self.assertEqual([p["id"] for p in self.catalog["profiles"]],
+                         ["qwen3-4b-pair", "qwen3-30b-pair", "apple-system-local"])
         self.assertTrue(all(not p["recommended"] and p["evidence"] is None for p in self.catalog["profiles"]))
 
     def test_every_file_is_pinned_by_the_tree_of_its_commit(self):

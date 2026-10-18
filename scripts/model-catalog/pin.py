@@ -48,7 +48,8 @@ DEFAULT_MODELS = Path.home() / "Library/Application Support/Better Cartography/M
 # mlx-swift-lm's own download patterns, plus the model card (licence metadata).
 FILE_PATTERNS = ["*.safetensors", "*.json", "*.jinja", "README.md"]
 
-# The #499 disposition (docs/m3-status.md "Model profiles"): exactly the shipped pair.
+# The #499 disposition (docs/m3-status.md "Model profiles"): the shipped pair, plus the
+# Qwen3-30B-A3B text model the owner added as a second, non-default profile (#731).
 ENTRIES = [
     {
         "id": "qwen3-4b-instruct-2507-4bit",
@@ -71,6 +72,18 @@ ENTRIES = [
                  "Ships a stale model.safetensors.index.json naming two shards; the snapshot "
                  "has one model.safetensors (LocalModelStore.missingFiles accepts this).",
     },
+    {
+        "id": "qwen3-30b-a3b-instruct-2507-4bit",
+        "repo": "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit",
+        "commit": "e9675aa3ca5f900ccef55267914466d55ab325fa",
+        "role": "text",
+        "licence": {"spdx": "Apache-2.0", "files": ["README.md"]},
+        "notes": "Text and tool calling; non-thinking Instruct-2507, mixture of experts "
+                 "(qwen3_moe, 128 experts, 8 active per token, ~3B active parameters). "
+                 "Owner decision (#731) after the 4B could not form valid proposal calls; "
+                 "licence declared in the model card (upstream LICENSE: "
+                 "https://huggingface.co/Qwen/Qwen3-30B-A3B-Instruct-2507/blob/main/LICENSE).",
+    },
 ]
 
 # Candidate profiles: one record per text/vision pairing. None is recommended until #509
@@ -90,6 +103,29 @@ PROFILES = [
         # window is ~4.5 GiB of fp16 KV (144 KiB/token), which no profile admits, so it
         # declares 3.5 GiB (~25.5k tokens), the most memory-higher's 4 GiB admits.
         # memory-16gb (1 GiB) refuses it; 16 GB qualification is #509's unmet gate.
+        "run_limits": {
+            "tool_calls": 20,
+            "repairs_per_operation": 2,
+            "visual_critiques": 3,
+            "active_seconds": 120,
+            "kv_cache_bytes": 3_758_096_384,
+            "context_tokens": 32768,
+            "reserved_output_tokens": 2048,
+        },
+    },
+    {
+        "id": "qwen3-30b-pair",
+        "name": "Qwen3 30B-A3B text + Qwen3-VL 4B vision",
+        "text": "qwen3-30b-a3b-instruct-2507-4bit",
+        "vision": "qwen3-vl-4b-instruct-4bit",
+        "recommended": False,
+        "evidence": None,
+        # Owner decision (#731): the same 32k context budget as the 4B pair. The MoE
+        # has 48 layers x 4 KV heads x 128 dims, so fp16 K+V is 96 KiB/token and a full
+        # 32768-token window is ~3 GiB; the 3.5 GiB reservation covers it. Its ~17.2 GB
+        # of weights plus the vision model need the memory-48gb resource profile (more
+        # than 36 GiB installed: 24 GiB weights, 4 GiB KV, 32 GiB declared);
+        # memory-higher (12 GiB weights) and memory-16gb refuse it with budgetExceeded.
         "run_limits": {
             "tool_calls": 20,
             "repairs_per_operation": 2,

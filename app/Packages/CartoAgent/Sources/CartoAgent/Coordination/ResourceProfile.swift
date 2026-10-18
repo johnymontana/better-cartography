@@ -42,17 +42,17 @@ public struct RunBudgets: Codable, Sendable, Equatable {
 }
 
 /// A resource profile: what the coordinator may keep resident and declare, plus the
-/// stored targets and run budgets. Two ship; #509 records measured values for named
+/// stored targets and run budgets. Three ship; #509 records measured values for named
 /// hardware (stored through `ResourceProfileStore`), the built-in byte budgets below are
 /// conservative starting points, not measurements.
 public struct ResourceProfile: Codable, Sendable, Equatable, Identifiable {
-    /// "memory-16gb" or "memory-higher".
+    /// "memory-16gb", "memory-higher" or "memory-48gb".
     public var id: String
     /// The profile-selection key only (installed RAM at or below it picks this profile);
     /// never read as available memory.
     public var physicalMemoryUpperBound: Int64?
     /// Models resident at once: 1 on memory-16gb (text and vision serialized, #499), 2
-    /// on memory-higher.
+    /// on memory-higher and memory-48gb.
     public var residentModelLimit: Int
     /// Declared model weights resident at once.
     public var weightsBudgetBytes: Int64
@@ -92,18 +92,31 @@ public struct ResourceProfile: Codable, Sendable, Equatable, Identifiable {
         id: "memory-16gb", physicalMemoryUpperBound: 17_179_869_184, residentModelLimit: 1,
         weightsBudgetBytes: 4 * gibibyte, kvCacheBudgetBytes: 1 * gibibyte, declaredBudgetBytes: 6 * gibibyte)
 
-    /// More than 16 GB: text and vision may both stay resident.
+    /// More than 16 GB and at most 36 GiB: text and vision may both stay resident. The
+    /// #499 pair fits; the Qwen3-30B-A3B pair (#731: ≈16.0 GiB text + ≈2.9 GiB vision
+    /// + a 3.5 GiB KV reservation) does not, and is refused with `budgetExceeded`
+    /// rather than loaded onto a machine it would thrash.
     public static let higher = ResourceProfile(
-        id: "memory-higher", physicalMemoryUpperBound: nil, residentModelLimit: 2,
+        id: "memory-higher", physicalMemoryUpperBound: 36 * gibibyte, residentModelLimit: 2,
         weightsBudgetBytes: 12 * gibibyte, kvCacheBudgetBytes: 4 * gibibyte, declaredBudgetBytes: 20 * gibibyte)
 
-    public static let builtIn: [ResourceProfile] = [sixteenGB, higher]
+    /// More than 36 GiB (48 GB Macs and up): the Qwen3-30B-A3B pair (#731) stays
+    /// resident together, with one 3.5 GiB KV reservation and export/preview work
+    /// beside it inside the declared budget. Conservative starting points, not
+    /// measurements; #509 records measured per-machine budgets.
+    public static let fortyEightGB = ResourceProfile(
+        id: "memory-48gb", physicalMemoryUpperBound: nil, residentModelLimit: 2,
+        weightsBudgetBytes: 24 * gibibyte, kvCacheBudgetBytes: 4 * gibibyte, declaredBudgetBytes: 32 * gibibyte)
+
+    public static let builtIn: [ResourceProfile] = [sixteenGB, higher, fortyEightGB]
 
     /// The built-in profile for this much installed memory: at or below 16 GiB is
-    /// `sixteenGB`, anything above is `higher`.
+    /// `sixteenGB`, at or below 36 GiB is `higher`, anything above is `fortyEightGB`.
     public static func select(physicalMemoryBytes: Int64) -> ResourceProfile {
-        if let bound = sixteenGB.physicalMemoryUpperBound, physicalMemoryBytes <= bound { return sixteenGB }
-        return higher
+        for profile in builtIn {
+            if let bound = profile.physicalMemoryUpperBound, physicalMemoryBytes <= bound { return profile }
+        }
+        return fortyEightGB
     }
 
     /// The profile for this process: `-AgentResourceProfile <id>` (a built-in id, to

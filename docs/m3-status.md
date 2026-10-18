@@ -217,6 +217,12 @@ LICENSE/NOTICE files; no gating or click-through.
 | `mlx-community/Qwen3-4B-4bit` | `4dcb3d101c2a062e5c1d4bb173588c54ea6c4d25` | 2025-04-28 | spike baseline, thinking |
 | `mlx-community/Qwen3-8B-4bit` | `545dc4251c05440727734bcd94334791f6ab0192` | 2025-04-28 | 4.6 GB higher-memory profile, recorded separately in #509 |
 
+**Second text profile, not the default (owner decision, #731, 2026-10-18):**
+
+| Role | Repo | Licence | Weights | Commit (HF) | Notes |
+|---|---|---|---|---|---|
+| Text/tool, `qwen3-30b-pair` | `mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit` | Apache-2.0 | 17.2 GB | `e9675aa3ca5f900ccef55267914466d55ab325fa` | Same Instruct-2507 generation, MoE with ~3B active parameters; paired with the vision default; needs the `memory-48gb` resource profile (more than 36 GiB installed); `memory-higher` and `memory-16gb` refuse it with budgetExceeded (#509) |
+
 `SystemLanguageModel` stays an optional secondary profile: availability-gated (device
 eligibility, Apple Intelligence, model ready), small context, image input to be measured in
 #41, never the only qualified profile.
