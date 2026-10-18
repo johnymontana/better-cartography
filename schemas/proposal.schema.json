@@ -65,49 +65,421 @@
       ]
     },
     "ProposalStep": {
+      "description": "One step: an operation and exactly that operation's direct-tool arguments, e.g. {\"operation\":\"style.simple.set\",\"arguments\":{\"layer_id\":\"<id>\",\"fill\":\"#1d4e89\"}}.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "const": "style.simple.set"
+            },
+            "arguments": {
+              "description": "The one-call way to change a layer's fill colour, stroke colour or stroke width without the whole style; sets them on a vector layer's first rule. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff. Also valid as an agent.proposal.begin step with exactly these arguments.",
+              "type": "object",
+              "properties": {
+                "layer_id": {
+                  "description": "The layer's id, as layer.tree.list reports it.",
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                  "x-unit": "none"
+                },
+                "fill": {
+                  "description": "Fill colour.",
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+                  "x-unit": "none"
+                },
+                "stroke": {
+                  "description": "Stroke colour.",
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+                  "x-unit": "none"
+                },
+                "width": {
+                  "description": "Stroke width.",
+                  "type": "number",
+                  "x-unit": "points"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "layer_id"
+              ]
+            }
+          },
+          "required": [
+            "operation",
+            "arguments"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "const": "layer.opacity.set"
+            },
+            "arguments": {
+              "description": "Set a layer's opacity; a group's applies to the group drawn as a whole.",
+              "type": "object",
+              "properties": {
+                "layer_id": {
+                  "description": "The layer's id, as layer.tree.list reports it.",
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                  "x-unit": "none"
+                },
+                "opacity": {
+                  "description": "0 transparent to 1 opaque.",
+                  "type": "number",
+                  "x-unit": "fraction",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "layer_id",
+                "opacity"
+              ]
+            }
+          },
+          "required": [
+            "operation",
+            "arguments"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "const": "layer.visibility.set"
+            },
+            "arguments": {
+              "description": "Show or hide a layer or group (works on locked layers).",
+              "type": "object",
+              "properties": {
+                "layer_id": {
+                  "description": "The layer's id, as layer.tree.list reports it.",
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                  "x-unit": "none"
+                },
+                "visible": {
+                  "description": "Whether the layer is drawn.",
+                  "type": "boolean",
+                  "x-unit": "none"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "layer_id",
+                "visible"
+              ]
+            }
+          },
+          "required": [
+            "operation",
+            "arguments"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "const": "layer.name.set"
+            },
+            "arguments": {
+              "description": "Rename a layer or group.",
+              "type": "object",
+              "properties": {
+                "layer_id": {
+                  "description": "The layer's id, as layer.tree.list reports it.",
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                  "x-unit": "none"
+                },
+                "name": {
+                  "description": "The new name; leading and trailing spaces are dropped.",
+                  "type": "string",
+                  "x-unit": "none"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "layer_id",
+                "name"
+              ]
+            }
+          },
+          "required": [
+            "operation",
+            "arguments"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "const": "layer.blend.set"
+            },
+            "arguments": {
+              "description": "Set how a layer or group composites onto what is below it.",
+              "type": "object",
+              "properties": {
+                "layer_id": {
+                  "description": "The layer's id, as layer.tree.list reports it.",
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                  "x-unit": "none"
+                },
+                "blend": {
+                  "description": "A blend mode of layer.blend.list.",
+                  "type": "string",
+                  "enum": [
+                    "normal",
+                    "multiply",
+                    "screen",
+                    "overlay",
+                    "darken",
+                    "lighten",
+                    "soft_light",
+                    "hard_light"
+                  ],
+                  "x-unit": "none"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "layer_id",
+                "blend"
+              ]
+            }
+          },
+          "required": [
+            "operation",
+            "arguments"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "const": "style.preset.apply"
+            },
+            "arguments": {
+              "description": "Give a vector layer a preset's style. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff.",
+              "type": "object",
+              "properties": {
+                "layer_id": {
+                  "description": "The layer's id, as layer.tree.list reports it.",
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                  "x-unit": "none"
+                },
+                "preset_id": {
+                  "description": "A preset id of style.preset.list.",
+                  "type": "string",
+                  "x-unit": "none"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "layer_id",
+                "preset_id"
+              ]
+            }
+          },
+          "required": [
+            "operation",
+            "arguments"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "const": "label.override.remove"
+            },
+            "arguments": {
+              "description": "Put one feature's label back to automatic placement. Live manual-label/region constraints refuse automated changes with policy.constraint; native manual edits remain available. Change-set /labels/<feature_id> records preserve the before/after diff.",
+              "type": "object",
+              "properties": {
+                "layer_id": {
+                  "description": "The layer's id, as layer.tree.list reports it.",
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                  "x-unit": "none"
+                },
+                "feature_id": {
+                  "description": "The feature.",
+                  "type": "integer",
+                  "x-unit": "none"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "layer_id",
+                "feature_id"
+              ]
+            }
+          },
+          "required": [
+            "operation",
+            "arguments"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "const": "label.layer_overrides.remove"
+            },
+            "arguments": {
+              "description": "Put every label of a layer back to automatic placement, atomically. Live manual-label/region constraints refuse the whole automated change with policy.constraint if any existing override is protected. Change-set /labels records preserve affected feature IDs and before/after values.",
+              "type": "object",
+              "properties": {
+                "layer_id": {
+                  "description": "The layer's id, as layer.tree.list reports it.",
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                  "x-unit": "none"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "layer_id"
+              ]
+            }
+          },
+          "required": [
+            "operation",
+            "arguments"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "const": "layer.style.set_patch"
+            },
+            "arguments": {
+              "description": "Edit part of a vector layer's style: replace, add or remove values at JSON pointers into layer.style.get's document, in order; the result is validated as layer.style.set validates a style, and every value the patch does not touch is kept. Label size example: [{\"op\":\"replace\",\"path\":\"/rules/0/symbol/layers/1/size\",\"value\":12}] where layer 1 is the symbol layer whose type is \"label\". Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff.",
+              "type": "object",
+              "properties": {
+                "layer_id": {
+                  "description": "The layer's id, as layer.tree.list reports it.",
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                  "x-unit": "none"
+                },
+                "patch": {
+                  "description": "Operations {op: replace|add|remove, path: \"/rules/0/symbol/layers/1/width\", value}; add at an array index inserts, \"-\" appends.",
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/style-patch.StylePatchOp"
+                  },
+                  "x-unit": "none"
+                }
+              },
+              "required": [
+                "layer_id",
+                "patch"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "operation",
+            "arguments"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "enum": [
+                "layer.scale_range.set",
+                "layer.style.set",
+                "label.override.set",
+                "terrain.scale.set",
+                "terrain.pipeline.set",
+                "terrain.node.set",
+                "terrain.node.set_parameter",
+                "terrain.node.set_port",
+                "terrain.node.add",
+                "terrain.node.remove",
+                "terrain.node.move",
+                "terrain.node.set_enabled",
+                "terrain.output.set",
+                "terrain.preset.apply",
+                "terrain.builtin_preset.apply",
+                "style.raster.set"
+              ]
+            },
+            "arguments": {
+              "description": "That operation's arguments exactly as its direct tool takes them; layer.style.set needs a complete style with rules (not style.simple.get's flat shape); prefer style.simple.set for fill/stroke/width.",
+              "type": "object"
+            }
+          },
+          "required": [
+            "operation",
+            "arguments"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "style-patch.StylePatchOp": {
+      "description": "One operation of a style patch.",
       "type": "object",
       "properties": {
-        "operation": {
-          "$ref": "#/$defs/ProposalOperation"
+        "op": {
+          "$ref": "#/$defs/style-patch.StylePatchKind"
         },
-        "arguments": {
-          "description": "The direct tool's arguments for `operation`, e.g. {\"layer_id\":\"...\",\"fill\":\"#1d4e89\"} for style.simple.set; never a {style:{...}} wrapper unless the operation is layer.style.set."
+        "path": {
+          "description": "An RFC 6901 JSON pointer into the style document, such as\n`/rules/0/symbol/layers/1/width`; `\"\"` is the whole document.",
+          "type": "string"
+        },
+        "value": {
+          "description": "The new value, for `replace` and `add` (`null` is a value); absent\nfor `remove`."
         }
       },
       "additionalProperties": false,
       "required": [
-        "operation",
-        "arguments"
+        "op",
+        "path"
       ]
     },
-    "ProposalOperation": {
+    "style-patch.StylePatchKind": {
+      "description": "What one operation does at its `path`: `replace` sets the value there,\nwhich must exist; `add` sets a member of an existing object (adding or\nreplacing it) or inserts into an existing array at an index (`-`\nappends); `remove` removes the member or array item there, which must\nexist.",
       "type": "string",
       "enum": [
-        "layer.opacity.set",
-        "layer.blend.set",
-        "layer.visibility.set",
-        "layer.name.set",
-        "layer.scale_range.set",
-        "layer.style.set",
-        "label.override.set",
-        "label.override.remove",
-        "terrain.scale.set",
-        "terrain.pipeline.set",
-        "terrain.node.set",
-        "terrain.node.set_parameter",
-        "terrain.node.set_port",
-        "terrain.node.add",
-        "terrain.node.remove",
-        "terrain.node.move",
-        "terrain.node.set_enabled",
-        "terrain.output.set",
-        "terrain.preset.apply",
-        "terrain.builtin_preset.apply",
-        "style.simple.set",
-        "style.raster.set",
-        "style.preset.apply",
-        "label.layer_overrides.remove",
-        "layer.style.set_patch"
+        "replace",
+        "add",
+        "remove"
+      ]
+    },
+    "style-patch": {
+      "title": "StylePatchSchemas",
+      "description": "The `$defs` of `schemas/style-patch.schema.json`.",
+      "type": "object",
+      "properties": {
+        "op": {
+          "$ref": "#/$defs/style-patch.StylePatchOp"
+        }
+      },
+      "required": [
+        "op"
       ]
     },
     "ProposalRecord": {

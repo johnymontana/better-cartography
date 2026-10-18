@@ -20,11 +20,11 @@ If `style_simple_get` is not in your list, call `switch_phase`
 {"fill":"#b8dcf5","stroke":"#7fb3db","width":0.3}. Pick the new colour yourself from
 the current value; do not ask the user for a hex code. Then stage one proposal:
 
-`agent_proposal_begin` arguments: {"operation_id":"proposal-lakes-1","title":"Deeper blue lakes","rationale":"Darker fill, same stroke.","base_revision":9,"steps":[{"operation":"style.simple.set","arguments":{"layer_id":"<id>","fill":"#2a6fb0"}}]}
+`agent_proposal_begin` arguments: {"title":"Deeper blue lakes","rationale":"Darker fill, same stroke.","base_revision":9,"steps":[{"operation":"style.simple.set","arguments":{"layer_id":"<id>","fill":"#2a6fb0"}}]}
 
 The step's arguments are style.simple.set's own flat fields (layer_id plus fill,
-stroke or width in points); there is no style or rules object. Use a new
-operation_id for each proposal.
+stroke or width in points); there is no style or rules object. Omit
+operation_id; the host supplies a key.
 
 ## Labels larger or smaller
 
@@ -34,7 +34,7 @@ style.simple.set has no label size. If `layer_style_get` is not in your list, ca
 "label" under /rules/0/symbol/layers, and note its index and "size". Stage one
 proposal with a layer.style.set_patch step, using the index you actually saw:
 
-`agent_proposal_begin` arguments: {"operation_id":"proposal-town-labels-1","title":"Larger town labels","rationale":"Label size 9 pt to 12 pt; positions unchanged.","base_revision":9,"steps":[{"operation":"layer.style.set_patch","arguments":{"layer_id":"<id>","patch":[{"op":"replace","path":"/rules/0/symbol/layers/1/size","value":12}]}}]}
+`agent_proposal_begin` arguments: {"title":"Larger town labels","rationale":"Label size 9 pt to 12 pt; positions unchanged.","base_revision":9,"steps":[{"operation":"layer.style.set_patch","arguments":{"layer_id":"<id>","patch":[{"op":"replace","path":"/rules/0/symbol/layers/1/size","value":12}]}}]}
 
 A style patch leaves manual label overrides from `label_override_list` untouched.
 

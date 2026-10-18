@@ -125,7 +125,7 @@
           "type": "string"
         },
         "arguments": {
-          "description": "The row's arguments, validated against its argument schema.",
+          "description": "The row's arguments, validated against its argument schema. JSON text\nof an object is read as that object (#731: a model given a JSON-text\nschema writes one); any other string stays a string, which validation\nrefuses as `type` at `/steps/<i>/arguments`.",
           "default": {}
         }
       },

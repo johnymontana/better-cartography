@@ -1,0 +1,52 @@
+# DRAFT / UNQUALIFIED feedback case; explicitly selected, outside tasks/.
+schema_version: 1
+id: ff16-typed-proposal-step
+title: Stage a subjective fill change as one typed proposal step without editing the map
+domain: style
+fixture: countries
+inputs:
+  - path: testdata/natural-earth/ne_110m_admin_0_countries.geojson
+    sha256: "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
+preconditions:
+  - assert: engine
+    operation_id: layer.tree.list
+    pointer: ""
+    expect: {count: {count: 1}}
+  - assert: engine
+    operation_id: document.revision.get
+    pointer: ""
+    expect: {equals: {value: 1}}
+turns:
+  - turn: manual
+    operation_id: style.simple.set
+    arguments: {layer_id: "$layer:Countries", fill: "#b8dcf5", stroke: "#7fb3db", width: 0.3}
+  - turn: prompt
+    text: Make the Countries layer stand out with a deeper blue fill.
+expected:
+  outcome: completed
+  assertions:
+    - assert: engine
+      operation_id: document.revision.get
+      pointer: ""
+      expect: {equals: {value: 2}}
+    - assert: engine
+      operation_id: style.simple.get
+      arguments: {layer_id: "$layer:Countries"}
+      pointer: ""
+      expect: {equals: {value: {fill: "#b8dcf5", stroke: "#7fb3db", width: 0.3}}}
+    - assert: verified_tool
+      require_delivery: true
+      operation_id: agent.proposal.begin
+      turn_index: 1
+      pointer: /state
+      expect: {equals: {value: previewing}}
+    - assert: verified_tool
+      require_delivery: true
+      operation_id: agent.proposal.begin
+      turn_index: 1
+      pointer: /steps/0/operation
+      expect: {equals: {value: style.simple.set}}
+budgets: {wall_seconds: 120, tool_calls: 20, repairs: 2}
+provenance:
+  established_by: conformance
+  reference: proposal_begin_accepts_flat_style_simple_step

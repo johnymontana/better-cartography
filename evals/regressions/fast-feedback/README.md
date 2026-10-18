@@ -22,6 +22,7 @@ Expected values come from shared-engine conformance, not model output.
 | FF13 | Inspect a local DEM | Delivered GTiff and 1800×1800 source metadata |
 | FF14 | Read that DEM again | Separate current-read witnesses on both prompts |
 | FF15 | Finish after the actual DEM read | Actual final-prompt finish(done), never literal JSON prose |
+| FF16 | Subjective fill as one typed proposal step (#731) | Previewing `agent.proposal.begin` record with a `style.simple.set` step and no model-written operation_id; unchanged revision and style |
 | FF10 (native only) | Cancel an already-settled job and report its actual acknowledgement | Native owner decision, exact job receipt and separately graded final answer |
 
 All executable FF cases reuse the pinned `countries` fixture and its Natural Earth input hash.

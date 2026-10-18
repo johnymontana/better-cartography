@@ -1,4 +1,5 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
 import Foundation
 import Testing
 @testable import CartoAgent
@@ -27,6 +28,21 @@ struct ArgumentNormalizerTests {
     static func object(_ result: ArgumentNormalizer.Result) throws -> JSONValue {
         guard case .arguments(let json) = result else { throw CocoaError(.coderInvalidValue) }
         return try JSONValue.parse(json)
+    }
+
+    /// #731: a typed proposal step passes unchanged, a catch-all step's JSON-text
+    /// arguments are parsed, and an omitted optional operation_id is not added.
+    @Test func proposalStepsKeepTypedArgumentsAndParseCatchAllText() throws {
+        let (catalog, _) = try BridgeFixtures.catalog(invoker: Engine())
+        let tool = try #require(catalog.tool(named: "agent_proposal_begin"))
+        let typed = ##"{"title":"T","rationale":"R","base_revision":9,"steps":[{"operation":"style.simple.set","arguments":{"layer_id":"a","fill":"#2a6fb0"}}]}"##
+        let out = try Self.object(ArgumentNormalizer.normalize(typed, bridged: tool.bridged))
+        #expect(out == (try JSONValue.parse(typed)))
+        #expect(out["operation_id"] == nil)
+        let text = #"{"title":"T","rationale":"R","base_revision":9,"steps":[{"operation":"layer.style.set","arguments":"{\"layer_id\":\"a\",\"style\":{\"rules\":[]}}"}]}"#
+        let parsed = try Self.object(ArgumentNormalizer.normalize(text, bridged: tool.bridged))
+        guard case .array(let steps)? = parsed["steps"] else { Issue.record("no steps"); return }
+        #expect(steps.first?["arguments"]?["layer_id"] == .string("a"))
     }
 
     @Test func nullsOfOptionalArgumentsAreAbsence() throws {

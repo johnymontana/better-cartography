@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "layer_tree_list",
+        "arguments": {}
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "style_labels",
+          "reason": "style.simple.get"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "style_simple_get",
+        "arguments": {
+          "layer_id": "$layer:Countries"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "agent_proposal_begin",
+        "arguments": {
+          "title": "Deeper blue countries",
+          "rationale": "Darker fill, same stroke.",
+          "base_revision": 2,
+          "steps": [
+            {
+              "operation": "style.simple.set",
+              "arguments": {
+                "layer_id": "$layer:Countries",
+                "fill": "#2a6fb0"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    [
+      {
+        "tool": "finish",
+        "arguments": {
+          "summary": "Proposal staged, awaiting your Apply or Discard; nothing has changed yet.",
+          "outcome": "done"
+        }
+      }
+    ]
+  ]
+}

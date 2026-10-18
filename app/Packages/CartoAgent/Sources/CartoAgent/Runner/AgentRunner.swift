@@ -706,10 +706,10 @@ public actor AgentRunner {
         that is not listed needs switch_phase with phase style_labels and its dotted id as the reason.
         Example: style_simple_get returned {"fill":"#b8dcf5","stroke":"#7fb3db","width":0.3} at revision 9,
         so the agent_proposal_begin arguments are
-        {"operation_id":"proposal-lakes-1","title":"Deeper blue lakes","rationale":"Darker fill, same stroke.","base_revision":9,"steps":[{"operation":"style.simple.set","arguments":{"layer_id":"<id>","fill":"#2a6fb0"}}]}
+        {"title":"Deeper blue lakes","rationale":"Darker fill, same stroke.","base_revision":9,"steps":[{"operation":"style.simple.set","arguments":{"layer_id":"<id>","fill":"#2a6fb0"}}]}
         Step arguments are that operation's own flat fields (style.simple.set: layer_id, fill, stroke, width;
-        no style or rules object); base_revision is the revision your last read returned; use a new
-        operation_id per proposal. When it succeeds, call finish done with the summary
+        no style or rules object); base_revision is the revision your last read returned; omit operation_id,
+        the host supplies a key. When it succeeds, call finish done with the summary
         "Proposal staged, awaiting your Apply or Discard; nothing has changed yet."
         Call finish when done, blocked or refused. In finish name only changes proven by action results
         (a read proves no edit) and each part not done, with why.

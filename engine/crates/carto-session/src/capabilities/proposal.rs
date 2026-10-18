@@ -69,9 +69,14 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Agent,
         kind: Kind::Action,
-        summary: "Stage a broad subjective request as one shadow proposal, never a live edit. Supported steps are existing project-only layer/style/label/Terrain v1 change-set commands; view.extent.set, data.column.add/set, data.join.apply and external-file steps are refused. Preset expansion that creates fresh node IDs requires terrain.pipeline.set with explicit IDs. Use preview, then explicit native Apply or Discard. Each step's arguments are exactly that operation's direct-tool arguments, e.g. {\"operation\":\"style.simple.set\",\"arguments\":{\"layer_id\":\"<id from layer.tree.list>\",\"fill\":\"#1d4e89\"}}. Inspect the current value first, call begin once, then finish: the user Applies or Discards in the app.",
+        summary: "Stage a broad subjective request as one shadow proposal, never a live edit. Supported steps are existing project-only layer/style/label/Terrain v1 change-set commands; view.extent.set, data.column.add/set, data.join.apply and external-file steps are refused. Preset expansion that creates fresh node IDs requires terrain.pipeline.set with explicit IDs. Use preview, then explicit native Apply or Discard. Each step's arguments are exactly that operation's direct-tool arguments, e.g. {\"operation\":\"style.simple.set\",\"arguments\":{\"layer_id\":\"<id from layer.tree.list>\",\"fill\":\"#1d4e89\"}}. Omit operation_id; the host supplies a key. Inspect the current value first, call begin once, then finish: the user Applies or Discards in the app.",
         arguments: &[
-            ID,
+            opt(
+                "operation_id",
+                ValueType::String,
+                Unit::None,
+                "Usually omit: the host's per-call key is used. If given, a new unique key, 1..128 chars.",
+            ),
             arg(
                 "title",
                 ValueType::String,
@@ -98,7 +103,7 @@ pub(super) const ROWS: &[Capability] = &[
                     },
                 },
                 Unit::None,
-                "1..64 supported non-overlapping reversible project steps.",
+                "1..64 supported non-overlapping reversible project steps, each {\"operation\": <step row>, \"arguments\": <that row's arguments object>}, e.g. {\"operation\":\"style.simple.set\",\"arguments\":{\"layer_id\":\"<id>\",\"fill\":\"#2a6fb0\"}}.",
             ),
         ],
         result: RECORD,

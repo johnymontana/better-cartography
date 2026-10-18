@@ -166,10 +166,7 @@ impl Session {
             };
         }
         if row.id == "agent.proposal.begin" {
-            let spec = serde_json::from_value::<crate::ProposalSpec>(serde_json::Value::Object(
-                arguments.values().clone(),
-            ));
-            return match spec {
+            return match crate::proposal::spec_from_arguments(&arguments) {
                 Ok(spec) => match self.capture_proposal_begin(spec) {
                     Ok(Ok(work)) => PreparedInvocation::ProposalBegin(Box::new(work)),
                     Ok(Err(record)) => PreparedInvocation::Complete(
@@ -182,9 +179,7 @@ impl Session {
                     ),
                     Err(e) => PreparedInvocation::Complete(e.into_outcome().into()),
                 },
-                Err(e) => PreparedInvocation::Complete(
-                    Outcome::problem("/", "proposal", e.to_string()).into(),
-                ),
+                Err(outcome) => PreparedInvocation::Complete(outcome.into()),
             };
         }
         if row.id == "agent.proposal.retry" {

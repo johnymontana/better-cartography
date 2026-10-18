@@ -167,13 +167,29 @@ pub struct ChangeSetSpec {
 pub struct ChangeStep {
     /// A manifest row id of [`STEP_ROWS`], e.g. `layer.opacity.set`.
     pub operation: String,
-    /// The row's arguments, validated against its argument schema.
-    #[serde(default = "empty_object")]
+    /// The row's arguments, validated against its argument schema. JSON text
+    /// of an object is read as that object (#731: a model given a JSON-text
+    /// schema writes one); any other string stays a string, which validation
+    /// refuses as `type` at `/steps/<i>/arguments`.
+    #[serde(default = "empty_object", deserialize_with = "object_or_json_text")]
     pub arguments: Value,
 }
 
 fn empty_object() -> Value {
     Value::Object(Map::new())
+}
+
+fn object_or_json_text<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Value, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(match value {
+        Value::String(text) => match serde_json::from_str::<Value>(&text) {
+            Ok(object @ Value::Object(_)) => object,
+            _ => Value::String(text),
+        },
+        other => other,
+    })
 }
 
 /// State the agent read to decide the steps: a change to it since `begin`

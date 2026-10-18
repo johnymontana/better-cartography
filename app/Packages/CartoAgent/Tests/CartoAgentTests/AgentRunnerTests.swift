@@ -753,13 +753,14 @@ struct AgentRunnerTests {
         #expect(instructions.contains("Current goal: Make the Lakes layer stand out"))
         #expect(instructions.components(separatedBy: "awaiting your Apply or Discard").count - 1 == 1)
         #expect(instructions.components(separatedBy: "Apply or Discard").count - 1 == 1)
-        let line = try #require(instructions.split(separator: "\n").first { $0.hasPrefix(#"{"operation_id":"#) })
+        let line = try #require(instructions.split(separator: "\n").first { $0.hasPrefix(#"{"title":"#) })
         let call = try JSONValue.parse(String(line))
         guard case .array(let steps) = call["steps"], case .object(let arguments) = steps.first?["arguments"] else {
             Issue.record("the proposal exemplar's step arguments are not an object"); return
         }
         #expect(Set(arguments.keys) == ["layer_id", "fill"])
         #expect(steps.first?["operation"] == .string("style.simple.set"))
+        #expect(call["operation_id"] == nil, "the host supplies the proposal key")
         let template = AgentRunner.instructions(documentID: "", revision: 0, skillHint: "", goal: "", constraints: "", priorFacts: "")
         #expect(template.count <= 2900, "static instruction text is \(template.count) characters")
     }
