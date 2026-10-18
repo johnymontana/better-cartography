@@ -146,7 +146,10 @@ public struct PhaseRanking: Sendable {
             let ids = ["layer.tree.list", "label.preview.render", "agent.proposal.begin_labels"] + (comparison ? ["agent.proposal.preview"] : [])
             return Array(ids.compactMap { catalog.tool(named: CapabilityManifest.toolName(for: $0)) }.prefix(max(0, limit)))
         }
-        let fixed = ["agent.proposal.begin", "agent.proposal.check", "agent.proposal.preview", "layer.tree.list"]
+        // No model turn follows a staged proposal (#731: the host ends it there), and
+        // the native host runs check/preview itself, so those two slots go to
+        // current-value inspections.
+        let fixed = ["agent.proposal.begin", "layer.tree.list"]
         let inspections = domainTools(for: phase, request: request, limit: catalog.manifest.rows.count)
             .filter { $0.row.isImplemented && $0.row.kind == "inspect" && !fixed.contains($0.row.id) }
         // A cited current-value/source inspection can occupy the remaining

@@ -72,6 +72,22 @@ struct ProposalRoutingTests {
         #expect(bridge.turn.requiresProposal)
     }
 
+    /// #731: no model turn follows a staged proposal and the native host runs
+    /// check/preview itself, so their two slots carry current-value reads.
+    @Test func proposalRouteSpendsFreedSlotsOnCurrentValueReads() throws {
+        let (engine, _, directory) = try BridgeFixtures.engineWithSquare()
+        _ = directory
+        let bridge = try ToolBridge(invoker: engine, runID: UUID())
+        let goal = "Make the town labels larger"
+        #expect(PhaseRouter.collaborationRoute(for: RoutingRequest(text: goal)) == .proposal)
+        let names = bridge.generationTools(phase: .styleLabels, request: .init(text: goal)).map(\.name)
+        #expect(names.count <= PhaseRouter.maximumTools)
+        #expect(names.contains("agent_proposal_begin") && names.contains("layer_tree_list"))
+        #expect(!names.contains("agent_proposal_check") && !names.contains("agent_proposal_preview"))
+        #expect(names.contains("label_override_list"), "\(names)")
+        #expect(names.contains("layer_style_get") || names.contains("style_simple_get"), "\(names)")
+    }
+
     @Test func operationIntentUsesActualCatalogCitationsRatherThanURLsUnknownNamesOrHints() throws {
         for goal in ["Run terrain.benchmark.run with the specified arguments", "Use terrain_benchmark_run", "Call `terrain.benchmark.run`"] {
             let bridge = try ToolBridge(invoker: Engine(), runID: UUID())

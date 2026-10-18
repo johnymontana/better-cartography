@@ -94,5 +94,18 @@ struct ObservedInputContractTests {
             #expect(failures == [expected])
             await #expect(throws: expected) { try await handle.result() }
         }
+        // #731: the runner's request names the trusted catalog, so a catalog tool the
+        // turn did not list is named; a name outside the catalog stays unknown.
+        let request = GenerationRequest(prompt: Prompt("x"), tools: [], catalogToolNames: ["layer_style_get"])
+        for (name, shown) in [("layer_style_get", "layer_style_get"), ("not_a_catalog_tool", "unknown")] {
+            let rejected = RejectedToolCall(reason: .undeclaredTool, format: .json, toolName: name,
+                rawText: "private", detail: "private")
+            let handle = GenerationHandle.start(declaredToolNames: Set(request.tools.map(\.name)).union(request.catalogToolNames)) { _ in
+                throw RejectedToolCallError(rejected)
+            }
+            await #expect(throws: ProviderError.generationFailed("toolCallRejected: undeclared_tool tool=\(shown)")) {
+                try await handle.result()
+            }
+        }
     }
 }

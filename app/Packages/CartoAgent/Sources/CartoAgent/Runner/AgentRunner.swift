@@ -88,6 +88,7 @@ public actor AgentRunner {
         var awaitingJobs = false
         var finishing = false
         var hasResponseText = false
+        var finishNudged = false
     }
 
     public init(documentID: String, host: any AgentRunHost, coordinator: ResourceCoordinator,
@@ -395,7 +396,8 @@ public actor AgentRunner {
             let request = GenerationRequest(instructions: "Inspect this preview locally. Describe visible evidence and uncertainty. Do not claim that you changed the map.",
                 prompt: prompt, options: GenerationOptions(maximumResponseTokens: current.limits.reservedOutputTokens),
                 contextBudget: ContextBudget(contextTokens: current.limits.contextTokens,
-                                             reservedOutputTokens: current.limits.reservedOutputTokens))
+                                             reservedOutputTokens: current.limits.reservedOutputTokens),
+                catalogToolNames: Set(current.bridge.catalog.names + ControlToolName.all + [SkillToolName.read]))
             current.monitor.beginCompute()
             let timer = Task {
                 do { try await Task.sleep(for: .seconds(max(0, current.limits.activeSeconds - current.monitor.snapshot.activeSeconds))) }
@@ -709,8 +711,9 @@ public actor AgentRunner {
         {"title":"Deeper blue lakes","rationale":"Darker fill, same stroke.","base_revision":9,"steps":[{"operation":"style.simple.set","arguments":{"layer_id":"<id>","fill":"#2a6fb0"}}]}
         Step arguments are that operation's own flat fields (style.simple.set: layer_id, fill, stroke, width;
         no style or rules object); base_revision is the revision your last read returned; omit operation_id,
-        the host supplies a key. When it succeeds, call finish done with the summary
-        "Proposal staged, awaiting your Apply or Discard; nothing has changed yet."
+        the host supplies a key. The host ends the turn as soon as a proposal is staged and tells the user it
+        awaits Apply or Discard; do not describe that yourself. A direct edit is applied immediately; never say
+        it awaits Apply or Discard.
         Call finish when done, blocked or refused. In finish name only changes proven by action results
         (a read proves no edit) and each part not done, with why.
         Use a listed tool directly; a missing tool needs switch_phase, not discovery. Say once when a
@@ -761,13 +764,15 @@ public actor AgentRunner {
                 goal: current.goal, constraints: constraints, priorFacts: priorFacts)
             let controls = current.bridge.controls
             let profile = GenerationProfile(willCall: { call in
-                if controls.pendingQuestion != nil || controls.completion != nil || controls.pendingPhaseSwitch != nil {
+                if controls.pendingQuestion != nil || controls.completion != nil || controls.pendingPhaseSwitch != nil
+                    || monitor.snapshot.stagedProposal != nil {
                     throw ProviderError.generationFailed("runner.turn_boundary")
                 }
                 try monitor.admit(call)
             }, didOutput: { call, output in
                 monitor.correlate(call, output: output)
-                if controls.pendingQuestion != nil || controls.completion != nil || controls.pendingPhaseSwitch != nil || monitor.snapshot.pending != nil || monitor.skillBoundaryPending {
+                if controls.pendingQuestion != nil || controls.completion != nil || controls.pendingPhaseSwitch != nil || monitor.snapshot.pending != nil || monitor.skillBoundaryPending
+                    || monitor.snapshot.stagedProposal != nil {
                     throw ProviderError.generationFailed("runner.turn_boundary")
                 }
             })
@@ -788,7 +793,8 @@ public actor AgentRunner {
                 prompt: Prompt(prompt), tools: tools,
                 options: GenerationOptions(maximumResponseTokens: current.limits.reservedOutputTokens), profile: profile,
                 contextBudget: ContextBudget(contextTokens: current.limits.contextTokens,
-                                             reservedOutputTokens: current.limits.reservedOutputTokens))
+                                             reservedOutputTokens: current.limits.reservedOutputTokens),
+                catalogToolNames: Set(current.bridge.catalog.names + ControlToolName.all + [SkillToolName.read]))
             monitor.beginCompute()
             let remaining = max(0, current.limits.activeSeconds - monitor.snapshot.activeSeconds)
             let timer = Task {
@@ -901,6 +907,12 @@ public actor AgentRunner {
         let completionSummary = completion?.summary.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let noAnswer = !current.hasResponseText && completionSummary.isEmpty
         let noAnswerMessage = "The model returned no answer or explanation. The request is incomplete; try a shorter request or ask for one part at a time."
+        if let staged = snapshot.stagedProposal {
+            // The host ends the turn at a staged proposal (#731): the engine's
+            // record, not model narration, says what awaits the user.
+            await finish(stage: .completed, message: "Proposal \"\(staged.title)\" is staged for review at base revision \(staged.baseRevision). Nothing has been applied; choose Apply or Discard in Assistant.")
+            return
+        }
         if let generationError {
             // FoundationModels can report an empty response as a parsing failure.
             // Retain the real error and give the same factual recovery as a clean
@@ -933,6 +945,16 @@ public actor AgentRunner {
                 ? (noAnswer ? noAnswerMessage : "The requested work could not complete.") : completionSummary)
         } else if noAnswer {
             await finish(stage: .failed, message: noAnswerMessage)
+        } else if completion == nil, current.hasResponseText, !current.monitor.actionResults(in: snapshot).isEmpty {
+            // Prose after a verified action, with no finish call (#731): one
+            // bounded nudge, then a status that calls the prose unverified.
+            if !current.finishNudged, current.limits.activeSeconds - snapshot.activeSeconds >= 10 {
+                current.finishNudged = true
+                context = current
+                launch(prompt: "Your reply ended without calling finish. Call finish now: outcome done only for changes shown in actual tool results, otherwise blocked, with a one-paragraph summary. Do not repeat edits.")
+                return
+            }
+            await finish(stage: .completed, message: "The assistant ended without calling finish; its text is an unverified summary.")
         } else {
             await finish(stage: .completed, message: "The turn finished. Model text does not establish that every requested part was completed.")
         }
@@ -985,7 +1007,8 @@ public actor AgentRunner {
                                       jobs: finalSnapshot.jobs, toolCalls: finalSnapshot.calls,
                                       completion: completion?.outcome, finishSummary: finishSummary,
                                       presentationObservedKeys: finalSnapshot.presentationObservedKeys,
-                                      resultDeliveries: finalSnapshot.resultDeliveries, skillReads: finalSnapshot.skillReads)
+                                      resultDeliveries: finalSnapshot.resultDeliveries, skillReads: finalSnapshot.skillReads,
+                                      stagedProposal: terminalStage == .completed ? finalSnapshot.stagedProposal : nil)
         jobRelay.retireIfQuiescent(current.monitor)
         self.lifecycleStage = terminalStage
         lastSummary = summary

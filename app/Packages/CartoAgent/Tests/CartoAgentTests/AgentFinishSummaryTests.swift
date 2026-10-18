@@ -42,6 +42,40 @@ struct AgentFinishSummaryTests {
         #expect(reopened.effects(runID: run).isEmpty, "A generated answer cannot create an engine effect")
     }
 
+    /// #731: prose after a verified edit, with no finish call, gets one nudge; the
+    /// model then calls finish (or the status says its text is unverified).
+    @Test func proseAfterSuccessfulEditIsNudgedOnceThenFinishes() async throws {
+        let renamed: [String: [Outcome]] = ["layer.name.set": [.success(revision: 1, result: .bool(true), summary: "Layer renamed")]]
+        let fixture = try await AgentRunnerTests.harness([
+            FakeTurn(steps: [.toolCall(name: "layer_name_set", argumentsJSON: #"{"layer_id":"layer","name":"Streams"}"#)]),
+            FakeTurn(steps: [.text("Renamed. The native preview is awaiting Apply or Discard.")]),
+            Self.finish("Renamed Rivers to Streams at revision 1."),
+        ], outcomes: renamed)
+        let events = fixture.runner.subscribe()
+        let run = try await fixture.runner.start(goal: "Rename the Rivers layer to Streams.", profile: AgentRunnerTests.profile)
+        let (summary, _) = try await AgentRunnerTests.ended(events)
+        #expect(summary.stage == .completed && summary.completion == .done)
+        #expect(fixture.provider.model.turnsPlayed == 3)
+        let transcript = try #require(fixture.store.run(run)?.transcript)
+        #expect(transcript.contains { entry in
+            guard case .prompt(let prompt) = entry else { return false }
+            return prompt.segments.contains { if case .text(let t) = $0 { t.content.contains("ended without calling finish") } else { false } }
+        })
+
+        let unfinished = try await AgentRunnerTests.harness([
+            FakeTurn(steps: [.toolCall(name: "layer_name_set", argumentsJSON: #"{"layer_id":"layer","name":"Streams"}"#)]),
+            FakeTurn(steps: [.text("Renamed. The native preview is awaiting Apply or Discard.")]),
+            FakeTurn(steps: [.text("Done, renamed.")]),
+        ], outcomes: renamed)
+        let stream = unfinished.runner.subscribe()
+        _ = try await unfinished.runner.start(goal: "Rename the Rivers layer to Streams.", profile: AgentRunnerTests.profile)
+        let (ended, _) = try await AgentRunnerTests.ended(stream)
+        #expect(ended.stage == .completed && ended.completion == nil && ended.finishSummary == nil)
+        #expect(ended.message.contains("ended without calling finish"))
+        #expect(ended.message.contains("layer.name.set: Layer renamed"))
+        #expect(unfinished.provider.model.turnsPlayed == 3, "one nudge, never a second")
+    }
+
     @Test(arguments: ["", " \n\t "], [CompletionKind.done, .blocked, .refused])
     func emptyFinishDoesNotCreateAnEmptyResponse(text: String, outcome: CompletionKind) async throws {
         let fixture = try await AgentRunnerTests.harness([Self.finish(text, outcome: outcome)])

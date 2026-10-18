@@ -383,6 +383,7 @@ public actor HeadlessRuntime {
         else if summary?.toolCompletions.last?.outcome.tag == "unavailable" { outcome = "unavailable" }
         else if summary?.completion == .refused || summary?.toolCompletions.last?.outcome.tag == "denied" { outcome = "refused" }
         else if summary?.completion == .blocked { outcome = "proposal" }
+        else if summary?.stage == .completed, summary?.stagedProposal != nil { outcome = "proposal" }
         else if summary?.stage == .completed { outcome = "completed" }
         else { outcome = "refused" }
         try output.send(HeadlessMessage(type: "done", fields: [

@@ -54,9 +54,9 @@ not ask to change. An override has no size or colour.
 
 ## Ending
 
-A staged proposal changes nothing until the user chooses Apply. After it succeeds,
-call `finish` with outcome done and a summary such as "Proposal staged: <what>. Awaiting
-your Apply or Discard; the map is unchanged."
+A staged proposal changes nothing until the user chooses Apply; the host ends the
+turn there and tells the user. A direct edit is applied at once; call `finish` with
+outcome done and the verified change.
 A validation_error names the wrong field at its path; fix exactly that field once,
 then stop and report. Locks, constraints and refusals stay authoritative; never clear an
 override or use a wrapper to get around one. A skill read alone changes nothing.

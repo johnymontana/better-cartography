@@ -128,6 +128,18 @@ struct AgentChatModelTests {
         #expect(model.rows.first?.runID == run)
     }
 
+    /// #731: a host-ended staged proposal shows the engine's canonical status and no
+    /// model-authored generated row.
+    @Test func hostEndedStagedProposalShowsOnlyTheCanonicalStatus() async throws {
+        let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
+        let message = #"Proposal "Deeper blue lakes" is staged for review at base revision 9. Nothing has been applied; choose Apply or Discard in Assistant."#
+        model.consume(.init(runID: run, documentID: backend.documentID, revision: 9,
+            value: .ended(.init(goal: "Make the Lakes layer stand out", stage: .completed, toolCompletions: [],
+                                message: message, finalRevision: 9))))
+        #expect(model.rows.filter { $0.kind == .generated }.isEmpty)
+        #expect(model.rows.filter { $0.kind == .status }.map(\.text) == [message])
+    }
+
     @Test func completedTurnTextIsUnchanged() async throws {
         let fixture = try ReopenedChatStore(); defer { fixture.remove() }
         let run = try fixture.beginRun("Inspect")

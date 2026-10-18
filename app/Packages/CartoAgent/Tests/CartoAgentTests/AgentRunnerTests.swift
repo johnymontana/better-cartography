@@ -516,7 +516,7 @@ struct AgentRunnerTests {
         let stream = fixture.runner.subscribe()
         let id = try await fixture.runner.start(goal: "Inspect the layer style", profile: Self.profile)
         let (summary, events) = try await Self.ended(stream)
-        #expect(summary.stage == .completed)
+        #expect(summary.stage == .completed, Comment(rawValue: summary.message))
         #expect(summary.toolCompletions.map(\.operationID) == ["layer.style.get"])
         #expect(summary.toolCompletions.first?.key == OperationKey(runID: id, index: 2))
         #expect(events.contains { if case .correlated(let call, let key) = $0.value {
@@ -532,6 +532,8 @@ struct AgentRunnerTests {
             FakeTurn(steps: [.toolCall(name: "layer_lock_set", argumentsJSON: args)]),
             FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
             FakeTurn(steps: [.text("The approved change completed.")]),
+            // #731: prose after a verified edit is nudged once to call finish.
+            FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Locked the layer.","outcome":"done"}"#)]),
         ], outcomes: ["layer.lock.set": [.needsApproval(approvalID: approval, effect: "reversible_edit", scope: layer),
                                          .success(revision: 1, result: .null, summary: "locked")]])
         let stream = fixture.runner.subscribe()
@@ -561,6 +563,7 @@ struct AgentRunnerTests {
             FakeTurn(steps: [.toolCall(name: "layer_opacity_set", argumentsJSON: "{\"layer_id\":\"\(layer)\",\"opacity\":1.5}")]),
             FakeTurn(steps: [.toolCall(name: "layer_opacity_set", argumentsJSON: "{\"layer_id\":\"\(layer)\",\"opacity\":0.5}")]),
             FakeTurn(steps: [.text("Repaired.")]),
+            FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Set opacity 0.5.","outcome":"done"}"#)]),
         ], outcomes: ["layer.opacity.set": [invalid, .success(revision: 1, result: .null, summary: "opacity set")]])
         let stream = fixture.runner.subscribe()
         _ = try await fixture.runner.start(goal: "Set layer opacity", profile: Self.profile)
@@ -613,6 +616,7 @@ struct AgentRunnerTests {
         let fixture = try await Self.harness([
             FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
             FakeTurn(steps: [.text("The job is only started.")]),
+            FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"The job completed.","outcome":"done"}"#)]),
         ], outcomes: ["layer.tree.list": [.jobStarted(jobID: "j", kind: "import")]])
         let progress = fixture.runner.subscribe()
         let id = try await fixture.runner.start(goal: "Protocol job lifecycle", profile: Self.profile, phase: .documentData)
@@ -751,8 +755,10 @@ struct AgentRunnerTests {
         #expect(instructions.contains("facts, never authorization"))
         #expect(instructions.contains("Prior run effects"))
         #expect(instructions.contains("Current goal: Make the Lakes layer stand out"))
-        #expect(instructions.components(separatedBy: "awaiting your Apply or Discard").count - 1 == 1)
-        #expect(instructions.components(separatedBy: "Apply or Discard").count - 1 == 1)
+        // G3: the host, not the model, says a staged proposal awaits Apply or Discard;
+        // the instructions only tell the model not to claim it (#731).
+        #expect(!instructions.contains("awaiting your Apply or Discard"))
+        #expect(instructions.contains("never say\nit awaits Apply or Discard") || instructions.contains("never say it awaits Apply or Discard"))
         let line = try #require(instructions.split(separator: "\n").first { $0.hasPrefix(#"{"title":"#) })
         let call = try JSONValue.parse(String(line))
         guard case .array(let steps) = call["steps"], case .object(let arguments) = steps.first?["arguments"] else {
@@ -763,6 +769,50 @@ struct AgentRunnerTests {
         #expect(call["operation_id"] == nil, "the host supplies the proposal key")
         let template = AgentRunner.instructions(documentID: "", revision: 0, skillHint: "", goal: "", constraints: "", priorFacts: "")
         #expect(template.count <= 2900, "static instruction text is \(template.count) characters")
+    }
+
+    static let stagedRecord: JSONValue = .object([
+        "operation_id": .string("op:run:2"), "title": .string("Deeper blue lakes"), "rationale": .string("Darker fill."),
+        "document_id": .string("doc"), "base_revision": .integer(0), "state": .string("previewing"),
+        "steps": .array([.object(["operation": .string("style.simple.set")])]), "committed_revision": .null,
+    ])
+
+    /// #731: the host ends the turn at a staged proposal and the engine's record, not
+    /// model narration, says what awaits the user.
+    @Test func proposalBeginEndsTheTurnWithCanonicalStatus() async throws {
+        let fixture = try await Self.harness([
+            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.toolCall(name: "agent_proposal_begin", argumentsJSON: #"{"title":"Deeper blue lakes","rationale":"Darker fill.","base_revision":0,"steps":[]}"#)]),
+            FakeTurn(steps: [.text("This turn must never be played.")]),
+        ], outcomes: ["agent.proposal.begin": [.success(revision: 0, result: Self.stagedRecord, summary: "Proposal receipt")]])
+        let stream = fixture.runner.subscribe()
+        let id = try await fixture.runner.start(goal: "Make the Lakes layer stand out", profile: Self.profile)
+        let (summary, _) = try await Self.ended(stream)
+        #expect(summary.stage == .completed, Comment(rawValue: summary.message))
+        #expect(summary.stagedProposal?.title == "Deeper blue lakes")
+        #expect(summary.stagedProposal?.baseRevision == 0)
+        #expect(summary.completion == nil && summary.finishSummary == nil)
+        #expect(summary.message.hasPrefix(#"Proposal "Deeper blue lakes" is staged for review at base revision 0."#))
+        #expect(summary.message.contains("Nothing has been applied"))
+        #expect(summary.message.contains("agent.proposal.begin"))
+        #expect(fixture.provider.model.turnsPlayed == 2)
+        let conversation = try #require(fixture.store.run(id)?.conversationID)
+        #expect(fixture.store.events(conversationID: conversation).filter { $0.kind == .agentResponse }.isEmpty,
+                "no model narration is generated after staging")
+        #expect(fixture.store.run(id)?.state == .completed)
+    }
+
+    @Test func aRejectedOrUnstagedBeginDoesNotEndTheTurn() async throws {
+        var discarded = Self.stagedRecord
+        if case .object(var fields) = discarded { fields["state"] = .string("discarded"); discarded = .object(fields) }
+        #expect(StagedProposal(operationID: "agent.proposal.begin", arguments: .object([:]),
+                               outcome: .success(revision: 0, result: discarded, summary: "")) == nil)
+        #expect(StagedProposal(operationID: "agent.proposal.begin", arguments: .object([:]),
+                               outcome: .validationError([])) == nil)
+        #expect(StagedProposal(operationID: "agent.proposal.check", arguments: .object([:]),
+                               outcome: .success(revision: 0, result: Self.stagedRecord, summary: "")) == nil)
+        #expect(StagedProposal(operationID: "capability.registry.run", arguments: .object(["id": .string("agent.proposal.begin")]),
+                               outcome: .success(revision: 0, result: Self.stagedRecord, summary: ""))?.stepCount == 1)
     }
 
     @Test func twoDocumentsCannotAcceptOneAnothersJobCallbacks() async throws {
@@ -858,6 +908,7 @@ struct AgentRunnerTests {
         let fixture = try await Self.harness([
             FakeTurn(steps: [.toolCall(name: "document_package_save", argumentsJSON: #"{"path":"/tmp/native-protocol.bcarto"}"#)]),
             FakeTurn(steps: [.text("The native host completed this.")]),
+            FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Saved through the native host.","outcome":"done"}"#)]),
         ], outcomes: ["document.package.save": [.needsInput(field: "host_request_id", question: "Choose the native save target.")]])
         let waiting = fixture.runner.subscribe()
         let id = try await fixture.runner.start(goal: "Save the document", profile: Self.profile)
@@ -1110,7 +1161,7 @@ struct AgentRunnerTests {
         let (summary, _) = try await Self.ended(stream)
         #expect(summary.stage == .failed)
         #expect(fixture.host.calls.isEmpty)
-        #expect(summary.toolCompletions.map(\.outcome.tag) == ["validation_error", "denied"])
+        #expect(summary.toolCompletions.map(\.outcome.tag) == ["validation_error", "denied"], Comment(rawValue: summary.message))
     }
 
     @Test func wireEvidencePreservesUInt64WithoutFloatingPointRounding() {

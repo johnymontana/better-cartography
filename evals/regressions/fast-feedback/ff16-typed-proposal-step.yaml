@@ -23,7 +23,8 @@ turns:
   - turn: prompt
     text: Make the Countries layer stand out with a deeper blue fill.
 expected:
-  outcome: completed
+  # The host ends the turn at the staged proposal (#731); the mock's finish turn is never played.
+  outcome: proposal
   assertions:
     - assert: engine
       operation_id: document.revision.get

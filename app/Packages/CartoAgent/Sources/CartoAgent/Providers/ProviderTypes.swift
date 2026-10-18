@@ -183,11 +183,16 @@ public struct GenerationRequest: Sendable {
     /// Configured input ceiling and output reserve, distinct from a model's
     /// physical context window. Providers enforce this on every SDK request.
     public var contextBudget: ContextBudget
+    /// Every tool name of the host's trusted catalog (#731), so a rejected call to a
+    /// catalog tool that is not in this turn's list can be named in the failure. Host
+    /// identifiers only, never model text; any other name stays `unknown`.
+    public var catalogToolNames: Set<String>
 
     public init(transcript: Transcript? = nil, instructions: String? = nil, prompt: Prompt,
                 tools: [any Tool] = [], options: GenerationOptions = GenerationOptions(),
                 schema: GenerationSchema? = nil, profile: GenerationProfile? = nil,
-                contextBudget: ContextBudget = .agentDefault) {
+                contextBudget: ContextBudget = .agentDefault, catalogToolNames: Set<String> = []) {
+        self.catalogToolNames = catalogToolNames
         self.transcript = transcript
         self.instructions = instructions
         self.prompt = prompt
