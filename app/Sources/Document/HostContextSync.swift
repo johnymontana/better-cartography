@@ -61,6 +61,15 @@ struct HostContextPayload: Codable, Equatable, Sendable {
         case canvasSize = "canvas_size"
     }
 
+    /// The same live facts with no attached selection: the composer's
+    /// removable chip (#507) opts a request out without touching the map's
+    /// actual selection.
+    func withoutSelection() -> HostContextPayload {
+        HostContextPayload(documentID: documentID, revision: revision, selectedLayerIDs: [],
+                           selectedFeatureIDs: [], selectedLabelIDs: [],
+                           viewExtent: viewExtent, canvasSize: canvasSize)
+    }
+
     func json() throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -88,6 +97,10 @@ final class HostContextSync {
     private var requestSequence: UInt64 = 0
     private var acknowledgedSequence: UInt64 = 0
     private(set) var lastPushed: HostContextPayload?
+    /// Set by `flush(attachSelection: false)` and kept until the next request
+    /// attaches the selection, so the tracked producer cannot republish the
+    /// user's selection mid-run (a run's own edit or a pan bumps the payload).
+    private(set) var selectionDetached = false
 
     init(state: DocumentState, engine: Engine,
          publish: @escaping Publisher = { engine, control, json, revision in
@@ -159,7 +172,7 @@ final class HostContextSync {
                 // an older observation across a later explicit flush. One task
                 // and one dirty flag coalesce UI changes while Session is busy.
                 let control = self.engine.documentLifecycleControl()
-                let payload = Self.payload(state: self.state, lifecycle: control)
+                let payload = self.published(Self.payload(state: self.state, lifecycle: control))
                 _ = try? await self.push(payload, control: control, force: false)
             }
         }
@@ -167,10 +180,17 @@ final class HostContextSync {
 
     /// Used before preparing an agent turn. Wait for actual publication of the
     /// latest UI selection; an edit/selection during the wait is captured again.
-    func flush() async throws {
+    /// `attachSelection: false` publishes the live revision/view with empty
+    /// selection arrays, and keeps doing so for later tracked pushes until a
+    /// request attaches the selection; the document's own selection never changes.
+    func flush(attachSelection: Bool = true) async throws {
+        selectionDetached = !attachSelection
+        func expected(_ control: DocumentLifecycleControl) -> HostContextPayload {
+            published(Self.payload(state: state, lifecycle: control))
+        }
         while true {
             let control = engine.documentLifecycleControl()
-            let payload = Self.payload(state: state, lifecycle: control)
+            let payload = expected(control)
             _ = try await push(payload, control: control, force: true)
             // Include the actual producer task, so an earlier observation cannot
             // publish behind this completed turn-preparation boundary.
@@ -178,9 +198,17 @@ final class HostContextSync {
             let current = engine.documentLifecycleControl()
             guard !current.isClosed() else { throw CancellationError() }
             if current.incarnationId() == control.incarnationId(),
-               payload == Self.payload(state: state, lifecycle: current),
+               payload == expected(current),
                lastPushed == payload { return }
         }
+    }
+
+    /// The agent's own `host.selection.set` is not the user's selection: once it
+    /// sets one, later tracked pushes publish the live selection again.
+    func agentSetSelection() { selectionDetached = false }
+
+    private func published(_ live: HostContextPayload) -> HostContextPayload {
+        selectionDetached ? live.withoutSelection() : live
     }
 
     @discardableResult

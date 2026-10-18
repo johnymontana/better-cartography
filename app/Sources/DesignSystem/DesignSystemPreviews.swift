@@ -15,7 +15,6 @@ struct CartoDesignSystemPreview: View {
     @State private var comparison = CartoComparison.after
     @State private var visible = true
     @State private var locked = false
-    @FocusState private var focused: Bool
 
     static let changes = [
         CartoProposalChange(id: "color", label: "Route color", before: "Teal", after: "Warm red",
@@ -53,7 +52,7 @@ struct CartoDesignSystemPreview: View {
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
                 card
             }
-            CartoComposerField(text: $text, focus: $focused,
+            CartoComposerField(text: $text,
                                context: .init(title: "High Route", systemImage: "point.topleft.down.to.point.bottomright.curvepath"),
                                placeholder: state == .preparing ? "Working on it…" : "Refine the proposal…",
                                isBusy: state == .preparing, canSubmit: !text.isEmpty,

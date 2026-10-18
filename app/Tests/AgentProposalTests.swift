@@ -604,3 +604,146 @@ extension AgentProposalTests {
         await document.proposalModel.discard()
     }
 }
+
+extension AgentProposalTests {
+    @Test func guardedMenuApplyCompareAndEscapeKeepActualProposalAndOneNativeUndo() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        try await stage(document, layer: layer, id: "507-shortcuts")
+        let defaults = try #require(UserDefaults(suiteName: "507-proposal-\(UUID())"))
+        let controller = MapWindowController(document: document, preferences: defaults)
+        document.addWindowController(controller)
+        let window = try #require(controller.window)
+        window.makeFirstResponder(controller.canvas?.view)
+        let proposal = document.proposalModel
+        let original = try document.engine.projectJson(), revision = document.engine.revision()
+        let before = proposal.showingAfter
+        controller.toggleAssistantComparison(nil)
+        #expect(proposal.showingAfter != before && document.engine.revision() == revision)
+        controller.askAssistant(nil)
+        let focusedOverlay = try #require(controller.canvas?.assistantOverlay)
+        try await settleActivityToolbar(focusedOverlay)
+        #expect(window.firstResponder === composerFields(focusedOverlay).first)
+        controller.cancelOperation(nil) // hides composer only
+        controller.cancelOperation(nil) // hides card only
+        #expect(proposal.hasProposal && !proposal.isCardVisible && !controller.composerPresentation.isPresented)
+        #expect(try document.engine.projectJson() == original)
+        controller.askAssistant(nil)
+        try await settleActivityToolbar(try #require(controller.canvas?.assistantOverlay))
+        let assistantOverlay = try #require(controller.canvas?.assistantOverlay)
+        let field = try #require(composerFields(assistantOverlay).first)
+        window.makeFirstResponder(field)
+        let comparison = proposal.showingAfter
+        controller.toggleAssistantComparison(nil); controller.applyAssistantProposal(nil)
+        #expect(proposal.showingAfter == comparison && document.engine.revision() == revision && proposal.hasProposal)
+        // No Cmd-Return handler remains on the canvas/card to bypass this text owner.
+        field.keyDown(with: try composerKey(36, "\r", modifiers: [.command], window: window))
+        #expect(document.engine.revision() == revision && proposal.hasProposal)
+        window.makeFirstResponder(controller.canvas?.view)
+        controller.applyAssistantProposal(nil)
+        let deadline = ContinuousClock.now + .seconds(15)
+        while (proposal.isBusy || !proposal.hasAppliedCard), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(proposal.hasAppliedCard && document.engine.revision() == revision + 1)
+        #expect(document.engine.listLayers().first { $0.id == layer }?.opacity == 0.5)
+        document.undoManager?.undo()
+        #expect(document.engine.listLayers().first { $0.id == layer }?.opacity == 1)
+        #expect(document.engine.revision() == revision + 2)
+        #expect(window.isVisible == false)
+    }
+}
+
+extension AgentProposalTests {
+    @Test(arguments: [false, true], [false, true])
+    func actualCanvasEscapeKeepsProposalUnderEachCompactPanelOrItsPendingRefusal(showingInspector: Bool, pendingDraft: Bool) async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        document.state.selectedLayerIDs = [layer]
+        try await stage(document, layer: layer, id: "507-canvas-escape")
+        let defaults = try #require(UserDefaults(suiteName: "507-canvas-escape-\(UUID())"))
+        let controller = MapWindowController(document: document, preferences: defaults,
+            initialRenameID: showingInspector ? nil : layer)
+        document.addWindowController(controller)
+        let window = try #require(controller.window)
+        let canvas = try #require(controller.canvas?.view as? MapCanvasView)
+        let assistant = try #require(controller.canvas?.assistantOverlay)
+        let shell = try #require(window.contentViewController as? MapShellContainer)
+        window.setFrame(NSRect(x: 0, y: 0, width: 800, height: 500), display: false)
+        controller.applyShellLayout()
+        if showingInspector { controller.showInspector(tab: .style) }
+        else { controller.toggleLayersSidebar(nil) }
+        let target: MapShellOverlay = showingInspector ? .inspector : .layers
+        controller.askAssistant(nil); try await settleActivityToolbar(assistant)
+        let composer = try #require(composerFields(assistant).first)
+        #expect(window.firstResponder === composer && controller.overlay == target)
+        let composerUndo = composer.typingUndo; composerUndo.groupsByEvent = false
+        composerUndo.beginUndoGrouping()
+        composer.insertText("Unsent map request", replacementRange: NSRange(location: 0, length: composer.string.utf16.count))
+        composer.breakUndoCoalescing(); composerUndo.endUndoGrouping()
+        composer.setSelectedRange(NSRange(location: 3, length: 4))
+        var rawField: NSTextView?
+        var rawValue: String?, rawSelection: NSRange?, rawUndo: UndoManager?
+        if pendingDraft {
+            func fields(_ view: NSView) -> [NSTextView] {
+                (view as? NSTextView).map { [$0] } ?? view.subviews.flatMap(fields)
+            }
+            let label = showingInspector ? "Zoomed in" : "Layer name"
+            let field = try #require(fields(shell.view).first { $0.accessibilityLabel() == label })
+            #expect(window.makeFirstResponder(field))
+            let undo = try #require(field.undoManager); undo.groupsByEvent = false
+            undo.beginUndoGrouping()
+            field.insertText(showingInspector ? "-" : "Unaccepted Layers draft",
+                replacementRange: NSRange(location: 0, length: field.string.utf16.count))
+            field.breakUndoCoalescing(); undo.endUndoGrouping()
+            field.setSelectedRange(NSRange(location: 1, length: 0))
+            rawField = field; rawValue = field.string; rawSelection = field.selectedRange(); rawUndo = undo
+            #expect(document.inspectorEdits.hasPendingEdits && undo.canUndo)
+            // Existing focus-move guards retain the raw owner; do not yield to
+            // observation/reparenting before the real canvas Escape admission.
+            controller.askAssistant(nil)
+        }
+        #expect(window.makeFirstResponder(canvas))
+        #expect(window.firstResponder === canvas && controller.overlay == target)
+        let proposal = document.proposalModel
+        let id = proposal.record?.operationID, beforeImage = proposal.beforeImage, afterImage = proposal.afterImage
+        let revision = document.engine.revision(), project = try document.engine.projectJson()
+        let history = document.undoManager?.undoActionName, dirty = document.isDocumentEdited
+        let chat = document.chatModel
+        let rows = chat.rows, stage = chat.stage
+        let question = chat.question?.question, questionGeneration = chat.questionGeneration
+        let busy = chat.busy, stopping = chat.stopping
+        #expect(proposal.isCardVisible && proposal.hasComparison && controller.composerPresentation.isPresented)
+        canvas.keyDown(with: try composerKey(53, "\u{1b}", window: window))
+        if pendingDraft {
+            #expect(controller.overlay == target && controller.transitionRefusal != nil)
+            #expect(document.inspectorEdits.hasPendingEdits)
+            let field = try #require(rawField), undo = try #require(rawUndo)
+            #expect(field.string == rawValue && field.selectedRange() == rawSelection)
+            #expect(field.undoManager === undo && undo.canUndo)
+        } else {
+            #expect(controller.overlay == nil && controller.transitionRefusal == nil)
+        }
+        #expect(window.firstResponder === canvas && controller.composerPresentation.isPresented)
+        #expect(composer.string == "Unsent map request" && chat.composer == "Unsent map request")
+        #expect(composer.selectedRange() == NSRange(location: 3, length: 4))
+        #expect(composer.typingUndo === composerUndo && composerUndo.canUndo)
+        #expect(proposal.record?.operationID == id && proposal.hasProposal && proposal.isCardVisible)
+        #expect(proposal.beforeImage === beforeImage && proposal.afterImage === afterImage && proposal.hasComparison)
+        #expect(chat.rows == rows && chat.stage == stage)
+        #expect(chat.question?.question == question && chat.questionGeneration == questionGeneration)
+        #expect(chat.busy == busy && chat.stopping == stopping)
+        #expect(document.engine.revision() == revision && document.undoManager?.undoActionName == history)
+        #expect(document.isDocumentEdited == dirty && document.undoManager?.groupingLevel == 0)
+        #expect(try document.engine.projectJson() == project)
+        if !pendingDraft {
+            // With no shell transient left, the same actual canvas delivery
+            // retains the existing card-only hide, without discarding its slot.
+            canvas.keyDown(with: try composerKey(53, "\u{1b}", window: window))
+            #expect(!proposal.isCardVisible && proposal.hasProposal && proposal.hasComparison)
+            #expect(controller.composerPresentation.isPresented && chat.composer == "Unsent map request")
+            #expect(chat.question?.question == question && chat.stopping == stopping)
+            #expect(document.engine.revision() == revision && document.undoManager?.undoActionName == history)
+            #expect(try document.engine.projectJson() == project)
+        }
+        #expect(!window.isVisible)
+    }
+}

@@ -268,6 +268,7 @@ final class DocumentNativeHostAdapter {
                 let text = try await issuance.setHostContext(json:payload.json())
                 guard case .success = Outcome.decode(text) else { return .engineOutcome(text) }
                 guard current(document,request) else { return .denied(reason:"host.document_closed_or_changed") }
+                document.agentSetHostSelection()
                 document.state.selectedLayerIDs=layers;document.state.selectedFeatureIDs=featureLayer == nil ? [] : featureIDs;document.state.selectedFeatureLayerID=featureLayer
                 return .engineOutcome(text)
             default: return .denied(reason:"host.native_adapter_unavailable")

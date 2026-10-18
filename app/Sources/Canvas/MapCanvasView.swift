@@ -92,11 +92,11 @@ final class MapCanvasView: MTKView {
         } else { super.rightMouseDown(with: event) }
     }
 
+    var onCancelLabelGesture: (() -> Bool)?
     var onProposalEscape: (() -> Bool)?
-    var onProposalApply: (() -> Bool)?
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53, onCancelLabelGesture?() == true { return }
         if event.keyCode == 53, onProposalEscape?() == true { return }
-        if event.keyCode == 36, event.modifierFlags.contains(.command), onProposalApply?() == true { return }
         if event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
            event.charactersIgnoringModifiers?.lowercased() == "l" {
             onToggleLabels?()

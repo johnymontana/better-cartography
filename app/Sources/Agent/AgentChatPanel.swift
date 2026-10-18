@@ -8,6 +8,28 @@ struct AgentChatPanel: View {
     let document: MapDocument
     @Environment(\.inspectorPresentationContext) private var presentation
 
+    private var sharedComposer: some View {
+        let incarnation = document.engine.documentLifecycleControl().incarnationId()
+        let draft = Binding(get: { model.composer }, set: { value in
+            let current = document.engine.documentLifecycleControl()
+            guard !current.isClosed(), current.incarnationId() == incarnation else { return }
+            model.composer = value
+        })
+        return CartoComposerField(text: draft,
+            placeholder: model.question == nil ? "Ask or revise the goal…" : "Your answer…",
+            isBusy: model.busy, canSubmit: model.canSubmitComposer,
+            onSubmit: {
+                let current = document.engine.documentLifecycleControl()
+                guard !current.isClosed(), current.incarnationId() == incarnation else { return }
+                model.submitComposer()
+            }, onStop: {
+                let current = document.engine.documentLifecycleControl()
+                if !current.isClosed(), current.incarnationId() == incarnation, model.canStop { model.stop() }
+            },
+            isInputEnabled: true, isStopEnabled: model.canStop)
+            .id(incarnation)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
@@ -72,13 +94,8 @@ struct AgentChatPanel: View {
                 }
             }
             if let question = model.question {
-                VStack(alignment: .leading) {
-                    Text(question.question).font(.callout).bold()
-                    ForEach(Array(question.options.enumerated()), id: \.offset) { _, option in
-                        Button(option) { model.answer(option) }
-                    }
-                    Text("Or type an answer below.").font(.caption).foregroundStyle(.secondary)
-                }
+                AgentQuestionOptions(model: model, question: question,
+                    isPresented: { presentation?.isPresented != false })
             }
             if let approval = model.approval {
                 VStack(alignment: .leading) {
@@ -117,14 +134,12 @@ struct AgentChatPanel: View {
                 Spacer()
                 Button("Stop") { model.stop() }.disabled(!model.canStop).accessibilityHint("Stops this map's run immediately; actual issued results remain visible.")
             }
-            TextField(model.question == nil ? "Ask or revise the goal…" : "Your answer…", text: $model.composer, axis: .vertical)
-                .lineLimit(2...5).textFieldStyle(.roundedBorder).accessibilityLabel("Chat message")
-                .onSubmit { if model.question != nil { model.answer() } else if model.canSend { model.send() } }
+            sharedComposer
             HStack {
                 if model.question != nil {
-                    Button("Answer") { model.answer() }.disabled(model.composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Answer") { model.submitComposer() }.disabled(model.composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 } else {
-                    Button("Send") { model.send() }.disabled(!model.canSend)
+                    Button("Send") { model.submitComposer() }.disabled(!model.canSend)
                     if model.busy { Button("Revise Goal") { model.steer() }.disabled(!model.canSteer) }
                 }
                 Spacer()

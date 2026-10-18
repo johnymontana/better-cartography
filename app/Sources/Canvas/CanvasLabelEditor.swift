@@ -11,6 +11,7 @@ final class CanvasLabelEditor: NSObject {
     private var labels: [PlacedLabel] = []
     private var selectedID: LabelID?
     private var selectedOverride = LabelOverride(position: nil, rotationDeg: nil, hidden: false, text: nil)
+    var hasActiveGesture: Bool { drag != nil }
     private var drag: Drag?
     var enabled = false {
         didSet { if !enabled { clearSelection() }; suspend() }

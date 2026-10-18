@@ -12,6 +12,9 @@ import MetalKit
 /// when the new scene is ready.
 final class MapCanvasViewController: NSViewController {
     private let document: MapDocument
+    private let composerPresentation: AgentComposerPresentation
+    private(set) var assistantOverlay: AgentCanvasOverlayHostingView?
+    var beforeComposerFocusMove: (() -> Void)?
     private let renderer: MapCanvasRenderer
     private var canvas: MapCanvasView?
     private var observing = false
@@ -42,8 +45,9 @@ final class MapCanvasViewController: NSViewController {
         }
     }
 
-    init(document: MapDocument) {
+    init(document: MapDocument, composerPresentation: AgentComposerPresentation? = nil) {
         self.document = document
+        self.composerPresentation = composerPresentation ?? AgentComposerPresentation()
         self.extent = document.state.extent
         self.committedExtent = document.state.extent
         self.renderer = MapCanvasRenderer(
@@ -57,19 +61,25 @@ final class MapCanvasViewController: NSViewController {
     override func loadView() {
         let v = MapCanvasView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), device: CanvasGPU.device)
         v.delegate = renderer
+        v.onCancelLabelGesture = { [weak self] in self?.cancelLabelGesture() == true }
         v.onProposalEscape = { [weak self] in
             guard let self else { return false }
-            // Escape hides the permission question first; it never answers it (D2, #508).
+            // A mounted canvas shares its actual window's shell/editor Escape
+            // priority. Only a standalone canvas uses the card-only fallback.
             let chat = document.chatModel
-            if chat.protectionQuestion != nil, chat.isPermissionQuestionVisible {
+            let permissionVisible = chat.protectionQuestion != nil && chat.isPermissionQuestionVisible
+            if let window = view.window, let owner = window.windowController as? MapWindowController {
+                guard owner.canvas === self else { return false }
+                guard window.attachedSheet != nil || owner.overlay != nil || permissionVisible
+                        || document.proposalModel.isCardVisible else { return false }
+                owner.cancelOperation(nil); return true
+            }
+            // Escape hides the permission question first; it never answers it (D2, #508).
+            if permissionVisible {
                 chat.hidePermissionQuestion(); return true
             }
             guard document.proposalModel.hasCard, document.proposalModel.isCardVisible else { return false }
             document.proposalModel.hideCard(); return true
-        }
-        v.onProposalApply = { [weak self] in
-            guard let self, document.proposalModel.hasComparison, document.proposalModel.isCardVisible else { return false }
-            Task { await self.document.proposalModel.apply() }; return true
         }
         let overlay = LabelOverlayView(frame: v.bounds)
         overlay.autoresizingMask = [.width, .height]
@@ -121,15 +131,21 @@ final class MapCanvasViewController: NSViewController {
         v.onPan = { [weak self] dx, dy in self?.pan(dx: dx, dy: dy) }
         v.onMagnify = { [weak self] delta, point in self?.magnify(by: delta, at: point) }
         v.onGestureEnd = { [weak self] in self?.commitExtent() }
-        let proposalOverlay = AgentProposalHostingView(rootView: AgentProposalOverlay(model: document.proposalModel))
-        proposalOverlay.frame = v.bounds
-        proposalOverlay.autoresizingMask = [.width, .height]
-        v.addSubview(proposalOverlay)
+        let assistantOverlay = AgentCanvasOverlayHostingView(rootView: AgentCanvasOverlay(document: document, presentation: composerPresentation))
+        assistantOverlay.frame = v.bounds
+        assistantOverlay.autoresizingMask = [.width, .height]
+        assistantOverlay.beforeFocusMove = { [weak self] in self?.beforeComposerFocusMove?() }
+        // Keep existing resource recovery and its real Retry control above
+        // the new composer, rather than cover it with an invisible hit layer.
+        v.addSubview(assistantOverlay, positioned: .below, relativeTo: resourceStatus)
+        self.assistantOverlay = assistantOverlay
+        // The #508 permission card sits at the top right, above the composer
+        // and proposal card and below resource recovery.
         let permissionOverlay = AgentPermissionHostingView(
             rootView: AgentPermissionOverlay(document: document, chat: document.chatModel))
         permissionOverlay.frame = v.bounds
         permissionOverlay.autoresizingMask = [.width, .height]
-        v.addSubview(permissionOverlay)
+        v.addSubview(permissionOverlay, positioned: .below, relativeTo: resourceStatus)
         canvas = v
         view = v
         observeProposalState()
@@ -162,6 +178,12 @@ final class MapCanvasViewController: NSViewController {
         // depends on the canvas size.
         document.state.setCanvasSize(view.bounds.size, engine: document.engine)
         redraw()
+    }
+
+    var hasActiveLabelGesture: Bool { labelEditor?.hasActiveGesture == true }
+    func cancelLabelGesture() -> Bool {
+        guard labelEditor?.hasActiveGesture == true else { return false }
+        labelEditor?.suspend(); return true
     }
 
     /// Follow the engine after every refresh of the document state.

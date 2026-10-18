@@ -1270,6 +1270,19 @@ fn menu_actions_have_rows() {
             ]
             .contains(&s.as_str())
         })
+        // #507: human-only focus, comparison, Apply and Stop shortcuts. None
+        // grants a model operation or relaxes policy. Apply only forwards to
+        // AgentProposalModel.apply, which the HostOnly proposal row already
+        // cites as its native binding.
+        .filter(|s| {
+            ![
+                "MapWindowController.askAssistant",
+                "MapWindowController.applyAssistantProposal",
+                "MapWindowController.toggleAssistantComparison",
+                "MapWindowController.stopAssistant",
+            ]
+            .contains(&s.as_str())
+        })
         .collect();
     assert!(
         missing.is_empty(),

@@ -6,6 +6,7 @@ import SwiftUI
 /// the live canvas and manual editing available (boards 01/08, COLLAB-003/005).
 struct AgentProposalOverlay: View {
     @Bindable var model: AgentProposalModel
+    var bottomInset: CGFloat = 0
     var body: some View {
         if model.hasCard {
             ZStack(alignment: .bottomTrailing) {
@@ -64,32 +65,19 @@ struct AgentProposalOverlay: View {
                                     }
                                     Spacer()
                                     Button("Apply") { Task { await model.apply() } }.buttonStyle(.borderedProminent)
-                                        .keyboardShortcut(.return, modifiers: .command).disabled(!model.canApply)
+                                        .disabled(!model.canApply)
                                 } else {
                                     Button("Refresh status") { model.refreshStatus() }.disabled(model.isBusy)
                                 }
                             }
                         }.onExitCommand { model.hideCard() }
                     }
-                }.padding(12)
+                }.padding(12).padding(.bottom, bottomInset)
                     .background(GeometryReader { proxy in Color.clear.preference(key: ProposalInteractionBounds.self, value: proxy.frame(in: .named("proposalOverlay"))) })
-            }.coordinateSpace(name: "proposalOverlay")
+            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .coordinateSpace(name: "proposalOverlay")
                 .onPreferenceChange(ProposalInteractionBounds.self) { model.interactionBounds = $0 }
         }
-    }
-}
-
-final class AgentProposalHostingView: NSHostingView<AgentProposalOverlay> {
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        guard rootView.model.hasCard else { return nil }
-        let hit = super.hitTest(point)
-        // Empty overlay space always reaches the live map when no comparison
-        // image is present. Actual card controls remain interactive.
-        // `point` is in the superview's (unflipped canvas) coordinates; the
-        // card's frame is in this flipped view's own.
-        let local = convert(point, from: superview)
-        if !rootView.model.hasComparison, !rootView.model.interactionBounds.contains(local) { return nil }
-        return hit
     }
 }
 

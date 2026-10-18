@@ -20,9 +20,15 @@ final class ChatPresentationBackend: AgentChatBackend {
         if holdHistory { return try await withCheckedThrowingContinuation { heldHistory.append($0) } }
         return immediateHistory
     }
+    var preparedAttachSelection: [Bool] = []
+    var holdPrepare = false
+    var heldPrepare: [CheckedContinuation<Void, Never>] = []
     var prepareCalls = 0
-    func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
-        prepareCalls += 1; throw AgentRunnerError.noRun
+    func prepare(conversationID: UUID?, title: String, attachSelection: Bool) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
+        prepareCalls += 1
+        preparedAttachSelection.append(attachSelection)
+        if holdPrepare { await withCheckedContinuation { heldPrepare.append($0) } }
+        throw AgentRunnerError.noRun
     }
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool { nativePending }
     func nativeHandler(_ completion: AgentToolCompletion) throws -> (@Sendable (NativeHostContinuation) async throws -> Outcome)? { nil }

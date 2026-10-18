@@ -50,7 +50,9 @@ protocol AgentChatBackend: AnyObject, Sendable {
     var nativePreparationInFlight: Bool { get }
     var capabilityScope: AgentCapabilityScope { get }
     func history(conversationID: UUID?) async throws -> AgentChatHistory
-    func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?)
+    /// `attachSelection: false` publishes the live view and revision with no
+    /// selection for this request; the map's own selection never changes.
+    func prepare(conversationID: UUID?, title: String, attachSelection: Bool) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?)
     func proposalStaged(_ completion: AgentToolCompletion)
     func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?)
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool
@@ -79,6 +81,9 @@ final class AgentChatModel {
     private(set) var conversations: [ConversationSummary] = []
     private(set) var conversationID: UUID?
     private(set) var recoveryRuns: [RunRecord] = []
+    /// Changes with every new question, so a retained option button cannot
+    /// answer a later question that happens to have the same text.
+    private(set) var questionGeneration = UUID()
     private(set) var question: PendingQuestion?
     private(set) var approval: AgentToolCompletion? {
         didSet { if approval == nil { approvalDetails = nil } }
@@ -98,6 +103,24 @@ final class AgentChatModel {
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
     var composer = ""
+    private var attachesSelection = true
+    /// The composer's removable selection chip (#507): read once when a
+    /// request starts; it cannot change while a request is in flight.
+    var includesSelection: Bool {
+        get { attachesSelection }
+        set { if !busy && !transitioning && !hasInFlightEffect { attachesSelection = newValue } }
+    }
+    var canChangeIncludesSelection: Bool { !closed && !busy && !transitioning && !hasInFlightEffect }
+    /// Return in the shared composer answers a pending question or sends.
+    var canSubmitComposer: Bool {
+        question != nil
+            ? stage == .waitingForInput && !stopping && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            : canSend
+    }
+    func submitComposer() {
+        if question != nil { answer() }
+        else if canSend { send() }
+    }
     @ObservationIgnored private let backend: any AgentChatBackend
     @ObservationIgnored private var runner: AgentRunner?
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
@@ -196,7 +219,7 @@ final class AgentChatModel {
     func send() {
         guard canSend else { return }
         let goal = composer.trimmingCharacters(in: .whitespacesAndNewlines)
-        composer = ""; beginAction(goal: goal, recovery: nil)
+        composer = ""; beginAction(goal: goal, recovery: nil, attachSelection: includesSelection)
     }
 
     func resume(_ run: RunRecord) {
@@ -212,7 +235,8 @@ final class AgentChatModel {
         beginAction(goal: goal, recovery: nil, proposalContext: context)
     }
 
-    private func beginAction(goal: String, recovery: UUID?, proposalContext: ProposalRequestContext? = nil) {
+    private func beginAction(goal: String, recovery: UUID?, attachSelection: Bool = true,
+                             proposalContext: ProposalRequestContext? = nil) {
         pendingProposalRequest = proposalContext?.humanRequest ?? goal
         pendingProposalTargets = proposalContext?.targetLayerIDs
         refreshBinding()
@@ -228,7 +252,7 @@ final class AgentChatModel {
         actionTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let (prepared, conversation, profile, history) = try await backend.prepare(conversationID: conversationID, title: goal)
+                let (prepared, conversation, profile, history) = try await backend.prepare(conversationID: conversationID, title: goal, attachSelection: attachSelection)
                 guard session == sessionID, !closed, backend.incarnation == boundIncarnation else { prepared.stop(); invalidate(); return }
                 conversationID = conversation; modelName = profile.name
                 if runner !== prepared {
@@ -422,7 +446,7 @@ final class AgentChatModel {
             activity = "\(job.label): \(job.state)"
             if let progress = job.progress { activity += " · \(progress.stage): \(progress.done)\(progress.total.map { " of \($0)" } ?? "")" }
         case .compacted: append(.init(kind: .status, text: "Earlier context summarized; recorded changes remain in history.", runID: event.runID))
-        case .question(let pending): if !stopping, nativeInput == nil { question = pending }
+        case .question(let pending): if !stopping, nativeInput == nil { questionGeneration = UUID(); question = pending }
         case .approval(let completion):
             if !stopping {
                 approval = completion

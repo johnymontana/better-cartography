@@ -70,7 +70,7 @@ final class NativeAgentChatBackend: AgentChatBackend {
         }
     }
 
-    func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
+    func prepare(conversationID: UUID?, title: String, attachSelection: Bool) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
         // Snapshot the host preference before suspending. Settings changes affect
         // the next request, never the authority of an already preparing/running one.
         let scope = capabilityScope
@@ -113,7 +113,7 @@ final class NativeAgentChatBackend: AgentChatBackend {
         guard !nativePreparationInFlight else { throw Self.nativePreparationError() }
         // Existing native host-context producer supplies actual current selection/view.
         // No model-authored source/event_id is interpreted as a user constraint.
-        try await document.synchronizeAgentContext()
+        try await document.synchronizeAgentContext(attachSelection: attachSelection)
         guard let synchronizedIdentity = acceptedIdentity, synchronizedIdentity.id == id,
               synchronizedIdentity.incarnation == incarnation else { throw AgentRunnerError.wrongDocument }
         guard !nativePreparationInFlight else { throw Self.nativePreparationError() }

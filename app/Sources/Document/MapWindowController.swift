@@ -35,6 +35,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     private(set) var canvas: MapCanvasViewController?
     private var toolControl: NSSegmentedControl?
     private var activityHost: AgentActivityToolbarHost?
+    let composerPresentation = AgentComposerPresentation()
+    private weak var composerPreviousResponder: NSResponder?
     private static let canvasTools = NSToolbarItem.Identifier("CanvasTools")
     private static let assistantToolbar = NSToolbarItem.Identifier("ShowAssistant")
     private static let inspectorToolbar = NSToolbarItem.Identifier("Inspector")
@@ -85,7 +87,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         let sidebar = NSSplitViewItem(sidebarWithViewController: layersDock)
         sidebar.minimumThickness = 220; sidebar.maximumThickness = 380; sidebar.canCollapse = true
         shell.split.addSplitViewItem(sidebar); layersSidebar = sidebar
-        let canvas = MapCanvasViewController(document: document); self.canvas = canvas
+        let canvas = MapCanvasViewController(document: document, composerPresentation: composerPresentation); self.canvas = canvas
+        canvas.beforeComposerFocusMove = { [weak self] in self?.preparePanelFocusMove() }
         let center = NSSplitViewController(); center.splitView.isVertical = false; self.center = center
         let canvasItem = NSSplitViewItem(viewController: canvas); canvasItem.minimumThickness = 160
         center.addSplitViewItem(canvasItem)
@@ -158,8 +161,13 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     }
     private func clearRefusal() { transitionRefusal = nil; shell?.showRefusal(nil) }
     private func preparePanelFocusMove() {
-        inspector?.prepareFocusMove()
-        layersContext?.withoutImplicitCommit { if let window { window.makeFirstResponder(window) } }
+        // Either panel may hold the focused unaccepted field; resigning it
+        // under both guards keeps its draft pending instead of committing it.
+        guard let layersContext else { inspector?.prepareFocusMove(); return }
+        layersContext.withoutImplicitCommit {
+            inspector?.prepareFocusMove()
+            if let window { window.makeFirstResponder(window) }
+        }
     }
 
     /// Called from native resize and observed draft registration, using OUTER width.
@@ -268,7 +276,72 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         overlay = nil; clearRefusal(); applyShellLayout()
         window?.makeFirstResponder(canvas?.view)
     }
-    override func cancelOperation(_ sender: Any?) { if overlay != nil { dismissOverlay() } }
+    override func cancelOperation(_ sender: Any?) {
+        // Field composition/menu/drag gets first refusal via the responder
+        // chain. This handler only hides presentation; it owns no cancellation.
+        guard let window, window.attachedSheet == nil else { return }
+        if let field = window.firstResponder as? AgentComposerTextView, field.hasMarkedText() { return }
+        if canvas?.cancelLabelGesture() == true { return }
+        // Initial visibility does not own Escape. Only this window's focused
+        // composer can dismiss itself ahead of a compact shell overlay.
+        if composerPresentation.isPresented,
+           let field = window.firstResponder as? AgentComposerTextView,
+           let composer = canvas?.assistantOverlay, field.isDescendant(of: composer) {
+            composerPresentation.hide()
+            preparePanelFocusMove()
+            if let previous = composerPreviousResponder as? NSView,
+               previous.window === window, !previous.isHiddenOrHasHiddenAncestor {
+                window.makeFirstResponder(previous)
+            } else { window.makeFirstResponder(canvas?.view) }
+            return
+        }
+        // The permission question hides after a focused composer and before
+        // a compact shell overlay and the proposal card; Escape never
+        // answers it (D2, #508). The toolbar pill shows it again.
+        if let chat = inspector?.document.chatModel, chat.protectionQuestion != nil, chat.isPermissionQuestionVisible {
+            chat.hidePermissionQuestion(); return
+        }
+        if overlay != nil { dismissOverlay(); return }
+        if inspector?.document.proposalModel.isCardVisible == true {
+            inspector?.document.proposalModel.hideCard(); return
+        }
+    }
+
+    @IBAction func askAssistant(_ sender: Any?) {
+        guard let document = inspector?.document, window?.attachedSheet == nil,
+              !document.engine.documentLifecycleControl().isClosed() else { return }
+        if let responder = window?.firstResponder {
+            let inComposer: Bool
+            if let field = responder as? NSView, let overlay = canvas?.assistantOverlay {
+                inComposer = field.isDescendant(of: overlay)
+            } else { inComposer = false }
+            if !inComposer { composerPreviousResponder = responder }
+        }
+        preparePanelFocusMove()
+        composerPresentation.showAndFocus()
+    }
+    @IBAction func stopAssistant(_ sender: Any?) {
+        guard let model = inspector?.document.chatModel, model.canStop else { return }
+        model.stop()
+    }
+    /// Extra responder eligibility never substitutes for the proposal's own
+    /// source/revision/admission checks or accepts pending text.
+    var acceptsAssistantProposalShortcut: Bool {
+        guard let window, window.attachedSheet == nil,
+              inspector?.hasPendingEdits != true, layersContext?.hasPendingFields != true,
+              canvas?.hasActiveLabelGesture != true else { return false }
+        if window.firstResponder is NSText { return false }
+        return true
+    }
+    @IBAction func applyAssistantProposal(_ sender: Any?) {
+        guard acceptsAssistantProposalShortcut, let model = inspector?.document.proposalModel, model.canApply else { return }
+        Task { await model.apply() }
+    }
+    @IBAction func toggleAssistantComparison(_ sender: Any?) {
+        guard acceptsAssistantProposalShortcut, let model = inspector?.document.proposalModel,
+              model.hasComparison, !model.isBusy else { return }
+        model.showingAfter.toggle()
+    }
     @IBAction func showStyle(_ sender: Any?) { showInspector(tab: .style) }
     @IBAction func showData(_ sender: Any?) { showInspector(tab: .data) }
     @IBAction func showHistory(_ sender: Any?) { showInspector(tab: .history) }
@@ -382,6 +455,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     @IBAction func zoomIn(_ sender: Any?) { canvas?.zoomIn(sender) }
     @IBAction func zoomOut(_ sender: Any?) { canvas?.zoomOut(sender) }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(askAssistant(_:)) { return window?.attachedSheet == nil && inspector?.document.engine.documentLifecycleControl().isClosed() == false }
+        if item.action == #selector(stopAssistant(_:)) { return inspector?.document.chatModel.canStop == true }
+        if item.action == #selector(applyAssistantProposal(_:)) { return acceptsAssistantProposalShortcut && inspector?.document.proposalModel.canApply == true }
+        if item.action == #selector(toggleAssistantComparison(_:)) { return acceptsAssistantProposalShortcut && inspector?.document.proposalModel.hasComparison == true && inspector?.document.proposalModel.isBusy == false }
         let tabs: [Selector: MapInspectorTab] = [#selector(showStyle(_:)): .style, #selector(showData(_:)): .data,
             #selector(showHistory(_:)): .history, #selector(showAssistant(_:)): .assistant]
         if let tab = item.action.flatMap({ tabs[$0] }) { item.state = inspector?.selectedTab == tab ? .on : .off }

@@ -818,3 +818,187 @@ struct MapShellTests {
         decisions.append(shouldClose)
     }
 }
+
+extension MapShellTests {
+    @Test func composerFocusAndEscapePreserveActualInvalidRawFieldAndTypingUndo() async throws {
+        let (document, _, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let defaults = try #require(UserDefaults(suiteName: "507-raw-\(UUID())"))
+        let controller = MapWindowController(document: document, preferences: defaults); document.addWindowController(controller)
+        controller.showInspector(tab: .style)
+        let style = try #require(controller.inspector?.hosts[.style])
+        try await settle(style.view)
+        let field = try #require(texts(style.view).first { $0.accessibilityLabel() == "Zoomed in" })
+        #expect(field.window?.makeFirstResponder(field) == true)
+        type("-", into: field)
+        let value = field.string, selection = field.selectedRange(), undo = field.undoManager
+        let before = try document.engine.projectJson(), revision = document.engine.revision()
+        #expect(document.inspectorEdits.hasPendingEdits && controller.inspector?.hasPendingEdits == true)
+        controller.askAssistant(nil)
+        try await settle(try #require(controller.canvas?.assistantOverlay))
+        controller.cancelOperation(nil)
+        #expect(field.string == value && field.selectedRange() == selection && field.undoManager === undo)
+        #expect(document.inspectorEdits.hasPendingEdits && document.engine.revision() == revision)
+        #expect(try document.engine.projectJson() == before)
+        #expect(!controller.composerPresentation.isPresented && controller.window?.isVisible == false)
+    }
+
+    @Test func composerFocusCannotDropAcceptedRasterPreparationAndSendRefusesBeforeProviders() async throws {
+        let (document, _, directory, _, controller, view) = try await rasterFixture(fieldName: "Gamma")
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let field = try #require(texts(view).first { $0.accessibilityLabel() == "Gamma" })
+        var prepared = false
+        var release: CheckedContinuation<Void, Never>?
+        RasterStyleLifecycleTestHooks.afterPrepare = {
+            prepared = true
+            await withCheckedContinuation { release = $0 }
+        }
+        defer { RasterStyleLifecycleTestHooks.afterPrepare = nil; release?.resume() }
+        type("2.2", into: field)
+        _ = field.delegate?.textView?(field, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        for _ in 0..<200 where !prepared { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(prepared && document.terrainEdits.hasPendingEdits)
+        let revision = document.engine.revision()
+        controller.askAssistant(nil); try await settle(view); controller.cancelOperation(nil)
+        #expect(document.terrainEdits.hasPendingEdits && document.engine.revision() == revision)
+        let chat = document.chatModel
+        chat.composer = "Inspect this raster"; chat.send()
+        for _ in 0..<200 where chat.busy { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!chat.busy && chat.stage == .failed && chat.unavailable != nil)
+        #expect(document.terrainEdits.hasPendingEdits)
+        #expect(document.engine.revision() == revision && field.string == "2.2")
+        RasterStyleLifecycleTestHooks.afterPrepare = nil; release?.resume(); release = nil
+        for _ in 0..<200 where document.terrainEdits.hasPendingEdits { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!document.terrainEdits.hasPendingEdits && document.engine.revision() == revision + 1)
+        #expect(controller.window?.isVisible == false)
+    }
+
+    @Test func nativeKeyboardMapHasOneOwnerAndReservesFutureCandidates() throws {
+        _ = NSApplication.shared
+        func entries(_ menu: NSMenu) -> [NSMenuItem] {
+            menu.items.flatMap { [$0] + ($0.submenu.map(entries) ?? []) }
+        }
+        let items = entries(MainMenu.build())
+        let expected: [(Selector, String)] = [
+            (#selector(MapWindowController.askAssistant(_:)), "k"),
+            (#selector(MapWindowController.applyAssistantProposal(_:)), "\r"),
+            (#selector(MapWindowController.toggleAssistantComparison(_:)), "'"),
+            (#selector(MapWindowController.stopAssistant(_:)), "."),
+        ]
+        for (action, key) in expected {
+            let matches = items.filter { $0.action == action }
+            #expect(matches.count == 1 && matches.first?.keyEquivalent == key)
+            #expect(matches.first?.keyEquivalentModifierMask == [.command])
+        }
+        let reserved: [(String, NSEvent.ModifierFlags)] = [
+            ("d", [.command, .shift]), ("g", [.command, .shift]),
+            ("a", [.command, .option]), ("r", [.command]),
+        ]
+        for (key, modifiers) in reserved {
+            #expect(!items.contains { $0.keyEquivalent.lowercased() == key && $0.keyEquivalentModifierMask == modifiers })
+        }
+        #expect(items.contains { $0.keyEquivalent == "l" && $0.keyEquivalentModifierMask == [.command, .control] })
+        #expect(items.contains { $0.keyEquivalent == "t" && $0.keyEquivalentModifierMask == [.command, .option] })
+        #expect(items.contains { $0.keyEquivalent == "0" && $0.keyEquivalentModifierMask == [.command] })
+    }
+}
+
+extension MapShellTests {
+    @Test(arguments: [false, true])
+    func unfocusedInitialComposerLeavesCompactEscapeToEachShellOverlay(showingInspector: Bool) async throws {
+        _ = NSApplication.shared
+        let first = MapDocument(), second = MapDocument()
+        defer { first.close(); second.close() }
+        let defaults = try #require(UserDefaults(suiteName: "507-escape-panels-\(UUID())"))
+        let one = MapWindowController(document: first, preferences: defaults)
+        let two = MapWindowController(document: second, preferences: defaults)
+        first.addWindowController(one); second.addWindowController(two)
+        let firstWindow = try #require(one.window), secondWindow = try #require(two.window)
+        for controller in [one, two] {
+            controller.window?.setFrame(NSRect(x: 0, y: 0, width: 800, height: 500), display: false)
+            controller.applyShellLayout()
+        }
+        if showingInspector {
+            one.showInspector(tab: .style); two.toggleLayersSidebar(nil)
+        } else {
+            one.toggleLayersSidebar(nil); two.showInspector(tab: .style)
+        }
+        let target: MapShellOverlay = showingInspector ? .inspector : .layers
+        #expect(one.overlay == target && one.composerPresentation.isPresented)
+        #expect(one.composerPresentation.focusRequest == 0)
+        #expect(firstWindow.makeFirstResponder(try #require(one.canvas?.view)))
+        two.askAssistant(nil)
+        let secondComposer = try #require(two.canvas?.assistantOverlay)
+        try await settle(secondComposer)
+        let secondField = try #require(composerFields(secondComposer).first)
+        #expect(secondWindow.firstResponder === secondField)
+        type("Other map draft", into: secondField)
+        secondField.setSelectedRange(NSRange(location: 6, length: 3))
+        let otherOverlay = two.overlay, otherTab = two.inspector?.selectedTab
+        let otherUndo = secondField.typingUndo
+        let project = try first.engine.projectJson(), revision = first.engine.revision()
+        let otherProject = try second.engine.projectJson()
+        first.chatModel.composer = "Unfocused map draft"
+        one.cancelOperation(nil)
+        #expect(one.overlay == nil && one.transitionRefusal == nil)
+        #expect(one.composerPresentation.isPresented && one.composerPresentation.focusRequest == 0)
+        #expect(first.chatModel.composer == "Unfocused map draft")
+        #expect(two.overlay == otherOverlay && two.inspector?.selectedTab == otherTab)
+        #expect(two.composerPresentation.isPresented && secondWindow.firstResponder === secondField)
+        #expect(secondField.string == "Other map draft" && second.chatModel.composer == "Other map draft")
+        #expect(secondField.selectedRange() == NSRange(location: 6, length: 3))
+        #expect(secondField.typingUndo === otherUndo && otherUndo.canUndo)
+        #expect(try first.engine.projectJson() == project)
+        #expect(first.engine.revision() == revision && !first.chatModel.busy && !second.chatModel.busy)
+        #expect(try second.engine.projectJson() == otherProject)
+        #expect(!firstWindow.isVisible && !secondWindow.isVisible)
+    }
+
+    @Test(arguments: [false, true])
+    func unfocusedComposerPreservesEachRealPendingPanelEscapeRefusal(showingInspector: Bool) async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let defaults = try #require(UserDefaults(suiteName: "507-escape-drafts-\(UUID())"))
+        let controller = MapWindowController(document: document, preferences: defaults,
+            initialRenameID: showingInspector ? nil : layer)
+        document.addWindowController(controller)
+        let window = try #require(controller.window)
+        let shell = try #require(window.contentViewController as? MapShellContainer)
+        window.setFrame(NSRect(x: 0, y: 0, width: 800, height: 500), display: false)
+        controller.applyShellLayout()
+        if showingInspector { controller.showInspector(tab: .style) }
+        else { controller.toggleLayersSidebar(nil) }
+        try await settle(shell.view)
+        let target: MapShellOverlay = showingInspector ? .inspector : .layers
+        #expect(controller.overlay == target && controller.composerPresentation.isPresented)
+        let label = showingInspector ? "Zoomed in" : "Layer name"
+        let field = try #require(texts(shell.view).first { $0.accessibilityLabel() == label })
+        #expect(window.makeFirstResponder(field))
+        let project = try document.engine.projectJson(), revision = document.engine.revision()
+        let history = document.undoManager?.undoActionName
+        type(showingInspector ? "-" : "Unaccepted Layers name", into: field)
+        let value = field.string, selection = field.selectedRange()
+        let localUndo = try #require(field.undoManager)
+        #expect(document.inspectorEdits.hasPendingEdits && localUndo.canUndo)
+        // Before the observation task reparents the panel into its retained
+        // dock, Escape must synchronously consult the actual raw-field owner.
+        #expect(controller.overlay == target)
+        controller.cancelOperation(nil)
+        #expect(controller.overlay == target && controller.transitionRefusal != nil)
+        #expect(controller.composerPresentation.isPresented && controller.composerPresentation.focusRequest == 0)
+        #expect(window.firstResponder === field && field.string == value && field.selectedRange() == selection)
+        #expect(field.undoManager === localUndo && localUndo.canUndo)
+        #expect(document.inspectorEdits.hasPendingEdits && document.engine.revision() == revision)
+        #expect(document.undoManager?.undoActionName == history)
+        #expect(try document.engine.projectJson() == project)
+        try await settle(shell.view)
+        #expect(controller.overlay == nil)
+        #expect(showingInspector ? controller.layoutState.inspectorDocked : controller.layoutState.sidebarDocked)
+        controller.cancelOperation(nil)
+        #expect(controller.composerPresentation.isPresented && window.firstResponder === field)
+        #expect(field.string == value && field.selectedRange() == selection && localUndo.canUndo)
+        #expect(document.inspectorEdits.hasPendingEdits && document.engine.revision() == revision)
+        #expect(try document.engine.projectJson() == project)
+        #expect(!window.isVisible)
+    }
+}

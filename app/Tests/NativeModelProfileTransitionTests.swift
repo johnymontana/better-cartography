@@ -55,7 +55,7 @@ private final class ProfileTransitionChatBackend: AgentChatBackend {
         return UUID(uuidString: document.engine.documentLifecycleControl().incarnationId())
     }
     func history(conversationID: UUID?) async throws -> AgentChatHistory { AgentChatHistory() }
-    func prepare(conversationID: UUID?, title: String) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
+    func prepare(conversationID: UUID?, title: String, attachSelection: Bool) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
         guard let document, !document.engine.documentLifecycleControl().isClosed() else { throw AgentRunnerError.wrongDocument }
         return (runner, conversation, profile, nil)
     }
