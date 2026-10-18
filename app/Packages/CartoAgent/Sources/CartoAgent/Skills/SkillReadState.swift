@@ -16,7 +16,10 @@ final class SkillReadState: Sendable {
         let text = goal.lowercased()
         if text.contains("projection") || text.contains("crs") { return "projection-selection" }
         if text.contains("export") { return "export" }
-        if text.contains("style") || text.contains("label") || text.contains("colour") || text.contains("color") { return "style-labels" }
+        // Style requests phrased without "style", "label" or "colour" (#731).
+        let styleWords = ["style", "label", "colour", "color", "fill", "stroke", "outline", "stand out", "darker",
+                          "deeper", "lighter", "bolder", "halo"]
+        if styleWords.contains(where: text.contains) { return "style-labels" }
         return nil
     }
     static let toolNames = ControlToolName.all + [SkillToolName.read]

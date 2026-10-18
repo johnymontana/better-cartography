@@ -747,14 +747,15 @@ struct AgentRunnerTests {
         let instructions = try #require(fixture.provider.lastInstructions)
         #expect(instructions.contains(#""operation":"style.simple.set""#))
         #expect(instructions.contains("base_revision"))
-        #expect(instructions.contains("writing its JSON as text does not call it"))
+        #expect(instructions.contains("a call written as text does nothing"))
         #expect(instructions.contains("facts, never authorization"))
         #expect(instructions.contains("Prior run effects"))
         #expect(instructions.contains("Current goal: Make the Lakes layer stand out"))
         #expect(instructions.components(separatedBy: "awaiting your Apply or Discard").count - 1 == 1)
         #expect(instructions.components(separatedBy: "Apply or Discard").count - 1 == 1)
-        let line = try #require(instructions.split(separator: "\n").first { $0.hasPrefix("agent_proposal_begin {") })
-        let call = try JSONValue.parse(String(line.dropFirst("agent_proposal_begin ".count)))
+        let prefix = "call agent_proposal_begin with "
+        let line = try #require(instructions.split(separator: "\n").first { $0.hasPrefix(prefix + "{") })
+        let call = try JSONValue.parse(String(line.dropFirst(prefix.count)))
         guard case .array(let steps) = call["steps"], case .object(let arguments) = steps.first?["arguments"] else {
             Issue.record("the proposal exemplar's step arguments are not an object"); return
         }

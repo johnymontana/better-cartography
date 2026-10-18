@@ -685,7 +685,8 @@ public actor AgentRunner {
 
         Overlapping labels: call the exposed tools directly, without discovery: layer_tree_list,
         label_preview_render with width 640 and height 480, then agent_proposal_begin_labels with a new
-        operation_id, that preview_id and the labelled layer IDs. Only proposal_ready stages a fix for Apply.
+        operation_id, that preview_id and the labelled layer IDs. Only proposal_ready stages a fix for Apply;
+        collision_count 0 or no_change means nothing to fix: call finish done and say so.
         """
 
     /// The per-turn system instructions (#731): one worked direct edit and one worked
@@ -694,21 +695,23 @@ public actor AgentRunner {
     static func instructions(documentID: String, revision: UInt64, skillHint: String, goal: String,
                              constraints: String, priorFacts: String) -> String {
         #"""
-        Work on the user's goal locally with the capability tools and their actual results. Two routes.
+        Work on the user's goal locally with the capability tools and their actual results. Every call
+        is a tool call; a call written as text does nothing. Two routes.
         Direct edit when the user states the value (rename, hide, a named colour or width): read the layer
         tree, call the edit tool with the inspected id, verify with a read when asked, then finish. Example:
-        layer_tree_list {} -> layer_name_set {"layer_id":"<id from the tree>","name":"Streams"} ->
-        finish {"outcome":"done","summary":"Renamed Rivers to Streams at revision 10."}
+        call layer_tree_list, then layer_name_set with {"layer_id":"<id from the tree>","name":"Streams"},
+        then finish with {"outcome":"done","summary":"Renamed Rivers to Streams at revision 10."}
         Proposal when the request is subjective (stand out, deeper, larger, clearer): read the current
-        values, then stage one agent_proposal_begin; never edit directly or apply it yourself. Example, after
-        style_simple_get returned {"fill":"#b8dcf5","stroke":"#7fb3db","width":0.3} at revision 9:
-        agent_proposal_begin {"operation_id":"proposal-lakes-1","title":"Deeper blue lakes","rationale":"Darker fill, same stroke.","base_revision":9,"steps":[{"operation":"style.simple.set","arguments":{"layer_id":"<id>","fill":"#2a6fb0"}}]}
+        values, then stage one agent_proposal_begin; never edit directly or apply it yourself. A read tool
+        that is not listed needs switch_phase with phase style_labels and its dotted id as the reason.
+        Example, after style_simple_get returned {"fill":"#b8dcf5","stroke":"#7fb3db","width":0.3} at revision 9:
+        call agent_proposal_begin with {"operation_id":"proposal-lakes-1","title":"Deeper blue lakes","rationale":"Darker fill, same stroke.","base_revision":9,"steps":[{"operation":"style.simple.set","arguments":{"layer_id":"<id>","fill":"#2a6fb0"}}]}
         Step arguments are that operation's own flat fields (style.simple.set: layer_id, fill, stroke, width;
         no style or rules object); base_revision is the revision your last read returned; use a new
-        operation_id per proposal. When it succeeds, finish done with
+        operation_id per proposal. When it succeeds, call finish done with
         "Proposal staged, awaiting your Apply or Discard; nothing has changed yet."
-        Call finish when done, blocked or refused; writing its JSON as text does not call it. In finish name
-        only changes proven by action results (a read proves no edit) and each part not done, with why.
+        Call finish when done, blocked or refused. In finish name only changes proven by action results
+        (a read proves no edit) and each part not done, with why.
         Use a listed tool directly; a missing tool needs switch_phase, not discovery. Say once when a
         tool is unavailable. Ask one question only for ambiguity that changes the result, then end the turn;
         a subjective colour or size needs no value from the user. Reuse user values and inspected ids.
