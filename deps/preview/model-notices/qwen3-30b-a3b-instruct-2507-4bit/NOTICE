@@ -1,0 +1,31 @@
+Qwen3-30B-A3B-Instruct-2507, 4-bit MLX conversion
+=================================================
+
+This bundle redistributes the model weights and files of
+
+  mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit
+  https://huggingface.co/mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit
+  at commit e9675aa3ca5f900ccef55267914466d55ab325fa
+
+a 4-bit quantized conversion to the MLX format, published by the mlx-community
+organisation on Hugging Face, of the upstream model
+
+  Qwen/Qwen3-30B-A3B-Instruct-2507
+  https://huggingface.co/Qwen/Qwen3-30B-A3B-Instruct-2507
+  at commit 0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe
+
+Copyright 2025 Alibaba Cloud.
+
+Licensed under the Apache License, Version 2.0 (the "License"). The accompanying
+LICENSE file is the upstream LICENSE file, byte for byte:
+
+  https://huggingface.co/Qwen/Qwen3-30B-A3B-Instruct-2507/raw/0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe/LICENSE
+
+The conversion's model card (README.md, included among the model files) declares the
+same licence. The files are unmodified by Better Cartography; each one's SHA-256 is
+pinned in the app's model catalog and listed in this bundle's model-bundle.json and
+SHA256SUMS.
+
+Distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
+express or implied. See the License for the specific language governing permissions
+and limitations under the License.
