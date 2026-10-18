@@ -39,7 +39,8 @@ struct CartoDesignSystemPreview: View {
                                   isVisible: $visible, isLocked: $locked,
                                   hasProposal: state == .proposal, isSelected: true)
                     CartoLayerRow(title: "Peak Labels", subtitle: "Manual labels", systemImage: "mountain.2",
-                                  isVisible: .constant(true), isLocked: .constant(true))
+                                  isVisible: .constant(true), isLocked: .constant(false),
+                                  isAssistantProtected: true)
                     CartoLayerRow(title: "Contours", subtitle: "Derived · 50 m", systemImage: "circle",
                                   isVisible: .constant(true), isLocked: .constant(false),
                                   hasProposal: state == .proposal, isBusy: state == .preparing)

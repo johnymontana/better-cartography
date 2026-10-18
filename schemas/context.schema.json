@@ -406,6 +406,10 @@
           "description": "Locked itself; a layer in a locked group is listed under `locks`.",
           "type": "boolean"
         },
+        "assistant_protected": {
+          "description": "The assistant asks the user before changing it. Effective: itself or\na group it is in.",
+          "type": "boolean"
+        },
         "opacity": {
           "type": "number",
           "format": "float"
@@ -435,6 +439,7 @@
         "depth",
         "visible",
         "locked",
+        "assistant_protected",
         "opacity",
         "revision",
         "selected"

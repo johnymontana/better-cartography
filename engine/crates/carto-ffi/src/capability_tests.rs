@@ -410,6 +410,11 @@ const EXCLUDED: &[(&str, &str)] = &[
          user operation, like the excluded Session.set_job_admission",
     ),
     (
+        "Engine.set_layer_assistant_protected",
+        "#508: the user's own control over what the assistant may change without asking; \
+         deliberately not an agent operation, so the assistant can never lift a protection",
+    ),
+    (
         "Engine.release_job",
         "app plumbing: the resource coordinator lets a job it held start (#325) when the running \
          work ends or pressure eases; an agent never releases a hold",

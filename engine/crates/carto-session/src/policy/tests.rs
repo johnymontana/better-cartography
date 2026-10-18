@@ -1331,3 +1331,264 @@ fn user_event_replay_tracking_is_bounded_without_reviving_older_events() {
         "reload cannot revive the active event"
     );
 }
+
+/// #508: an assistant edit of a layer the user protected stops at one
+/// question; Allow Once runs exactly that call and the protection holds.
+#[test]
+fn protected_layer_edit_asks_once_and_the_protection_holds() {
+    let (mut s, _dir, layer, other) = two_layers();
+    assert!(s.set_layer_assistant_protected(&layer, true).unwrap());
+    s.take_change_events();
+    let opacity = request(
+        "layer.opacity.set",
+        json!({"layer_id": layer, "opacity": 0.5}),
+    );
+    let Ok(Decision::NeedsApproval {
+        reason_code,
+        effect,
+        targets,
+        ..
+    }) = s.policy_check(&opacity)
+    else {
+        panic!("a protected layer's edit was allowed");
+    };
+    assert_eq!(reason_code, PROTECTED_LAYER_REASON);
+    assert_eq!(reason_code, "policy.protected_layer");
+    assert_eq!(effect, Effect::ReversibleEdit);
+    assert_eq!(targets, vec![layer.clone()]);
+    let opacity_of = |s: &Session| {
+        s.list_layers()
+            .into_iter()
+            .find(|l| l.id == layer)
+            .unwrap()
+            .opacity
+    };
+    // Staged: nothing ran.
+    let revision = s.revision();
+    let id = staged(&mut s, &opacity);
+    assert_eq!(opacity_of(&s), 1.0);
+    assert_eq!(s.revision(), revision);
+    let pending = s.pending_approvals();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].reason_code, "policy.protected_layer");
+    assert_eq!(pending[0].targets, vec![layer.clone()]);
+    assert!(
+        pending[0].summary.contains("protected from the assistant"),
+        "{}",
+        pending[0].summary
+    );
+    // Allow Once: that exact call runs, once; the protection stays on.
+    s.grant_approval(&id).unwrap();
+    let outcome = run(&mut s, with_approval(opacity.clone(), &id));
+    assert!(
+        matches!(outcome, Outcome::Success { .. }),
+        "{}",
+        outcome.to_json()
+    );
+    assert_eq!(opacity_of(&s), 0.5);
+    let summary = s.list_layers().into_iter().find(|l| l.id == layer).unwrap();
+    assert!(summary.assistant_protected);
+    assert_eq!(s.undo().unwrap().as_deref(), Some("Change opacity"));
+    assert!(s.redo().unwrap().is_some());
+    assert_eq!(
+        run(&mut s, with_approval(opacity.clone(), &id)),
+        denied("policy.approval_unknown", "layer.opacity.set")
+    );
+    // The next request asks again.
+    let again = request(
+        "layer.opacity.set",
+        json!({"layer_id": layer, "opacity": 0.25}),
+    );
+    staged(&mut s, &again);
+    assert_eq!(opacity_of(&s), 0.5);
+    // Reads, session settings such as cancelling a render, and an
+    // unprotected layer are not asked about.
+    assert_eq!(
+        s.policy_check(&request("layer.tree.list", json!({}))),
+        Ok(Decision::Allow)
+    );
+    assert!(
+        !matches!(
+            s.policy_check(&request(
+                "terrain.render.cancel",
+                json!({"layer_id": layer})
+            )),
+            Ok(Decision::NeedsApproval { .. })
+        ),
+        "a session setting naming the layer changes no layer"
+    );
+    assert_eq!(
+        s.policy_check(&request(
+            "layer.opacity.set",
+            json!({"layer_id": other, "opacity": 0.5})
+        )),
+        Ok(Decision::Allow)
+    );
+    // A layer the edit only reads is not asked about: framing the view to
+    // the protected layer's features changes the view, not the layer.
+    assert_eq!(
+        s.policy_check(&request(
+            "view.extent.set_to_features",
+            json!({"layer_id": layer, "feature_ids": [1]})
+        )),
+        Ok(Decision::Allow)
+    );
+    // The user's own edits are unaffected.
+    assert!(s.set_layer_opacity(&layer, 0.75).unwrap());
+    assert_eq!(opacity_of(&s), 0.75);
+    // A row that already asks keeps its own reason.
+    let lock = request("layer.lock.set", json!({"layer_id": layer, "locked": true}));
+    let Ok(Decision::NeedsApproval { reason_code, .. }) = s.policy_check(&lock) else {
+        panic!("a lock change was allowed");
+    };
+    assert_eq!(reason_code, "policy.protection_change");
+    // A change-set step on the protected layer asks at begin; the same step
+    // on an unprotected layer does not.
+    let begin = |target: &str| {
+        request(
+            "agent.changeset.begin",
+            json!({"operation_id": format!("fade-{target}"), "label": "Fade",
+                   "steps": [{"operation": "layer.opacity.set",
+                              "arguments": {"layer_id": target, "opacity": 0.5}}]}),
+        )
+    };
+    let Ok(Decision::NeedsApproval {
+        reason_code,
+        targets,
+        ..
+    }) = s.policy_check(&begin(&layer))
+    else {
+        panic!("a change-set on a protected layer was allowed");
+    };
+    assert_eq!(reason_code, "policy.protected_layer");
+    assert_eq!(targets, vec![layer.clone()]);
+    assert_eq!(s.policy_check(&begin(&other)), Ok(Decision::Allow));
+    // A layer in a protected group is protected by the group.
+    assert!(s.set_layer_assistant_protected(&layer, false).unwrap());
+    let group = s.group_layers(&[&other], "Water").unwrap().id;
+    assert!(s.set_layer_assistant_protected(&group, true).unwrap());
+    let Ok(Decision::NeedsApproval {
+        reason_code,
+        targets,
+        ..
+    }) = s.policy_check(&request(
+        "layer.opacity.set",
+        json!({"layer_id": other, "opacity": 0.5}),
+    ))
+    else {
+        panic!("a protected group's child was not asked about");
+    };
+    assert_eq!(reason_code, "policy.protected_layer");
+    assert_eq!(targets, vec![other.clone()]);
+    assert_eq!(
+        s.policy_check(&request(
+            "layer.opacity.set",
+            json!({"layer_id": layer, "opacity": 0.5})
+        )),
+        Ok(Decision::Allow),
+        "allowed again"
+    );
+}
+
+/// #508: rows that change a protected layer without naming it ask too: an
+/// undo or redo of a step on it, a change-set commit after the user protected
+/// a step's layer since `begin`, and a revert of a change-set on it.
+#[test]
+fn undo_commit_and_revert_reaching_a_protected_layer_ask() {
+    let (mut s, _dir, layer, other) = two_layers();
+    let asks = |s: &mut Session, r: &InvokeRequest| -> Option<Vec<String>> {
+        match s.policy_check(r) {
+            Ok(Decision::NeedsApproval {
+                reason_code,
+                targets,
+                ..
+            }) if reason_code == PROTECTED_LAYER_REASON => Some(targets),
+            Ok(Decision::Allow) => None,
+            other => panic!("{}: {other:?}", r.operation_id),
+        }
+    };
+    let undo = request("document.history.undo", json!({}));
+    let redo = request("document.history.redo", json!({}));
+    // The user protects the layer and edits it by hand: an assistant undo
+    // of that edit asks, and so does a redo of it; Edit › Undo does not.
+    assert!(s.set_layer_assistant_protected(&layer, true).unwrap());
+    assert!(s.set_layer_opacity(&layer, 0.5).unwrap());
+    assert_eq!(asks(&mut s, &undo), Some(vec![layer.clone()]));
+    let revision = s.revision();
+    staged(&mut s, &undo);
+    assert_eq!(s.revision(), revision, "a staged undo ran");
+    assert!(s.undo().unwrap().is_some());
+    assert_eq!(asks(&mut s, &redo), Some(vec![layer.clone()]));
+    assert!(s.redo().unwrap().is_some());
+    // An undo of a step on another layer runs as asked.
+    assert!(s.set_layer_opacity(&other, 0.5).unwrap());
+    assert_eq!(asks(&mut s, &undo), None);
+    assert!(s.undo().unwrap().is_some());
+    // Protection taken between begin and commit: the commit asks.
+    let begin = request(
+        "agent.changeset.begin",
+        json!({"operation_id": "fade-other", "label": "Fade",
+               "steps": [{"operation": "layer.opacity.set",
+                          "arguments": {"layer_id": other, "opacity": 0.25}}]}),
+    );
+    assert!(matches!(run(&mut s, begin), Outcome::Success { .. }));
+    let commit = request(
+        "agent.changeset.commit",
+        json!({"operation_id": "fade-other"}),
+    );
+    assert_eq!(asks(&mut s, &commit), None, "nothing protected yet");
+    assert!(s.set_layer_assistant_protected(&other, true).unwrap());
+    assert_eq!(asks(&mut s, &commit), Some(vec![other.clone()]));
+    let revision = s.revision();
+    let id = staged(&mut s, &commit);
+    assert_eq!(s.revision(), revision, "a staged commit ran");
+    s.grant_approval(&id).unwrap();
+    let outcome = run(&mut s, with_approval(commit, &id));
+    assert!(
+        matches!(outcome, Outcome::Success { .. }),
+        "{}",
+        outcome.to_json()
+    );
+    // Reverting it writes the protected layer back: it asks as well.
+    let revert = request(
+        "agent.changeset.revert",
+        json!({"operation_id": "fade-other"}),
+    );
+    assert_eq!(asks(&mut s, &revert), Some(vec![other.clone()]));
+    assert!(s.set_layer_assistant_protected(&other, false).unwrap());
+    assert_eq!(asks(&mut s, &revert), None);
+}
+
+/// #508: approvals are session memory; reopening keeps the protection and
+/// resumes nothing.
+#[test]
+fn reopening_purges_pending_protection_approvals_and_keeps_the_flag() {
+    let (mut s, _dir, layer) = session_with_layer();
+    assert!(s.set_layer_assistant_protected(&layer, true).unwrap());
+    let opacity = request(
+        "layer.opacity.set",
+        json!({"layer_id": layer, "opacity": 0.5}),
+    );
+    let id = staged(&mut s, &opacity);
+    assert_eq!(s.pending_approvals().len(), 1);
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("Protected.bcarto");
+    s.save_package(&path).unwrap();
+    let mut reopened = Session::open_package(&path).unwrap();
+    assert!(reopened.pending_approvals().is_empty());
+    let summary = &reopened.list_layers()[0];
+    assert!(summary.assistant_protected);
+    assert_eq!(summary.opacity, 1.0);
+    assert!(reopened.grant_approval(&id).is_err());
+    assert!(!reopened.can_undo());
+    assert_eq!(
+        reopened.invoke(with_approval(opacity.clone(), &id)),
+        denied("policy.approval_unknown", "layer.opacity.set")
+    );
+    assert_eq!(reopened.list_layers()[0].opacity, 1.0);
+    // It still asks after reopening.
+    assert!(matches!(
+        reopened.invoke(opacity),
+        Outcome::NeedsApproval { .. }
+    ));
+}

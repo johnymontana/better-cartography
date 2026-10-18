@@ -31,8 +31,11 @@ struct AgentActivityPresentation: Equatable {
                      "An issued effect is still in flight; inspect its actual result before retrying.", "exclamationmark.circle", false)
         } else if model.question != nil || model.approval != nil || model.nativeInput != nil
                     || model.stage == .waitingForInput || model.stage == .waitingForApproval {
+            let protection = model.protectionQuestionText(layers: document.state.layers.map { ($0.id, $0.name) })
+                .map { "Needs your permission: " + $0 }
             let detail = model.question?.question
                 ?? model.nativeInput.map(AgentChatModel.outcomeText)
+                ?? protection
                 ?? model.approval.map(AgentChatModel.outcomeText)
                 ?? model.activity
             value = (.waitingForYou, "Waiting for you", detail, "person.crop.circle.badge.questionmark", false)

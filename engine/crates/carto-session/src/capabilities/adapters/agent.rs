@@ -631,6 +631,53 @@ mod tests {
         assert!(at("## Jobs") < at("## Layers"));
     }
 
+    /// #508: the model is told which layers are protected from it, a child
+    /// of a protected group included, and a staged protection question is
+    /// required context with its summary.
+    #[test]
+    fn card_lists_layers_protected_from_the_assistant_and_their_question() {
+        let (mut s, _dir, ids) = session(&["Towns", "Rivers", "Lakes"]);
+        s.set_layer_locked(&ids[0], true).unwrap();
+        s.set_layer_assistant_protected(&ids[0], true).unwrap();
+        let group = s.group_layers(&[ids[1].clone()], "Water").unwrap().id;
+        s.set_layer_assistant_protected(&group, true).unwrap();
+        s.take_change_events();
+        let snap = s.context_snapshot();
+        let card = |id: &str| snap.layers.iter().find(|l| l.id == id).unwrap();
+        assert!(card(&ids[0]).assistant_protected && card(&ids[0]).locked);
+        assert!(card(&ids[1]).assistant_protected, "in a protected group");
+        assert!(!card(&ids[1]).locked);
+        assert!(!card(&ids[2]).assistant_protected);
+        let text = s.project_card(16_000).text;
+        let line = |id: &str| {
+            text.lines()
+                .find(|l| l.contains(&format!("({id}) vector r")))
+                .unwrap_or_else(|| panic!("{id} missing:\n{text}"))
+                .to_string()
+        };
+        assert!(
+            line(&ids[0]).ends_with(", locked, protected from assistant"),
+            "{text}"
+        );
+        assert!(
+            line(&ids[1]).ends_with(", protected from assistant"),
+            "{text}"
+        );
+        assert!(!line(&ids[2]).contains("protected"), "{text}");
+        let opacity = InvokeRequest::new(
+            "layer.opacity.set",
+            json!({"layer_id": ids[1], "opacity": 0.5}),
+        );
+        assert!(matches!(s.invoke(opacity), Outcome::NeedsApproval { .. }));
+        let text = s.project_card(16_000).text;
+        assert!(text.contains("## Pending approvals (1)"), "{text}");
+        assert!(
+            text.contains("layer.opacity.set at revision")
+                && text.contains("protected from the assistant"),
+            "{text}"
+        );
+    }
+
     #[test]
     fn card_keeps_current_pending_approval_when_required_context_exceeds_budget() {
         let mut session = Session::new("Approval context");

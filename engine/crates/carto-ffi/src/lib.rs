@@ -94,6 +94,9 @@ pub struct LayerSummary {
     /// Whether this layer itself is locked; anything in a locked group is
     /// locked too.
     pub locked: bool,
+    /// Whether this layer itself is protected from the assistant (it asks
+    /// before changing it); anything in a protected group is protected too.
+    pub assistant_protected: bool,
     /// Scale range as scale denominators (the N of 1 : N): the layer draws
     /// between 1 : `min_scale` (zoomed in) and 1 : `max_scale` (zoomed out).
     pub min_scale: Option<f64>,
@@ -113,6 +116,7 @@ impl From<carto_session::LayerSummary> for LayerSummary {
             opacity: l.opacity,
             blend: l.blend,
             locked: l.locked,
+            assistant_protected: l.assistant_protected,
             min_scale: l.min_scale,
             max_scale: l.max_scale,
         }
@@ -1408,6 +1412,16 @@ impl Engine {
     /// Lock or unlock a layer; works on locked layers too.
     pub fn set_layer_locked(&self, id: String, locked: bool) -> Result<bool, EngineError> {
         self.with(|s| s.set_layer_locked(&id, locked))
+    }
+
+    /// Protect a layer from the assistant, or allow its changes again; works
+    /// on locked layers too. The user's own edits are unaffected.
+    pub fn set_layer_assistant_protected(
+        &self,
+        id: String,
+        protected: bool,
+    ) -> Result<bool, EngineError> {
+        self.with(|s| s.set_layer_assistant_protected(&id, protected))
     }
 }
 
@@ -2726,6 +2740,16 @@ mod tests {
                 .unwrap()
         );
         assert!(engine.set_layer_locked(group.id.clone(), true).unwrap());
+        assert!(
+            engine
+                .set_layer_assistant_protected(group.id.clone(), true)
+                .unwrap()
+        );
+        assert!(
+            !engine
+                .set_layer_assistant_protected(group.id.clone(), true)
+                .unwrap()
+        );
         let err = engine
             .rename_layer(LAYER.into(), "Land".into())
             .unwrap_err();
@@ -2737,8 +2761,11 @@ mod tests {
         let names: Vec<_> = rows.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(names, ["Rivers", "Base", "Countries"]);
         assert_eq!((rows[1].blend.as_str(), rows[1].locked), ("multiply", true));
+        assert!(rows[1].assistant_protected);
+        assert!(!rows[2].assistant_protected, "the flag is the group's own");
 
         for label in [
+            "Protect layer from assistant",
             "Lock layer",
             "Change blend mode",
             "Move layer",

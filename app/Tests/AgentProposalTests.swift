@@ -421,6 +421,81 @@ extension AgentProposalTests {
         model.refreshStatus(); try await settle(model)
         #expect(model.status?.rows.first?.revertState == "reverted")
     }
+    /// #508 / D2: Escape hides the permission question first, then the proposal
+    /// card; neither answers anything or changes the map.
+    @Test func escapeHidesThePermissionQuestionBeforeTheProposalCard() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        try await stage(document, layer: layer, id: "escape-card")
+        let backend = ChatPresentationBackend()
+        let lifecycle = document.engine.documentLifecycleControl()
+        backend.documentID = lifecycle.documentId()
+        backend.incarnation = UUID(uuidString: lifecycle.incarnationId())
+        backend.approvalDetails = .init(reasonCode: "policy.protected_layer", targets: [layer], summary: "")
+        let chat = AgentChatModel(backend: backend)
+        #expect(document.installChatPresentationForTesting(chat))
+        let run = UUID()
+        chat.consume(.init(runID: run, documentID: chat.documentID, revision: 0, value: .stage(.waitingForApproval)))
+        chat.consume(.init(runID: run, documentID: chat.documentID, revision: 0, value: .approval(AgentToolCompletion(
+            key: .init(runID: run, index: 1), operationID: "layer.opacity.set", arguments: .object([:]), expectedRevision: nil,
+            outcome: .needsApproval(approvalID: "a1", effect: "reversible_edit", scope: "layer.opacity.set")))))
+        let controller = MapCanvasViewController(document: document)
+        controller.loadViewIfNeeded()
+        let canvas = try #require(controller.view as? MapCanvasView)
+        #expect(canvas.subviews.contains { $0 is AgentPermissionHostingView })
+        let model = document.proposalModel
+        let before = try document.engine.projectJson()
+        #expect(chat.protectionQuestion != nil && chat.isPermissionQuestionVisible && model.isCardVisible)
+        #expect(canvas.onProposalEscape?() == true)
+        #expect(!chat.isPermissionQuestionVisible && chat.protectionQuestion != nil && model.isCardVisible)
+        #expect(chat.stage == .waitingForApproval, "Escape never denies")
+        #expect(canvas.onProposalEscape?() == true)
+        #expect(!model.isCardVisible && model.hasProposal)
+        #expect(try document.engine.projectJson() == before)
+        await model.discard()
+    }
+    /// #508: the floating permission card takes the clicks on it, through the
+    /// unflipped canvas's own hit-testing, and nowhere else (not its mirror image).
+    @Test func permissionCardTakesClicksOnlyWhereItIsDrawn() throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let backend = ChatPresentationBackend()
+        let lifecycle = document.engine.documentLifecycleControl()
+        backend.documentID = lifecycle.documentId()
+        backend.incarnation = UUID(uuidString: lifecycle.incarnationId())
+        backend.approvalDetails = .init(reasonCode: "policy.protected_layer", targets: [layer], summary: "")
+        let chat = AgentChatModel(backend: backend)
+        #expect(document.installChatPresentationForTesting(chat))
+        let run = UUID()
+        chat.consume(.init(runID: run, documentID: chat.documentID, revision: 0, value: .stage(.waitingForApproval)))
+        chat.consume(.init(runID: run, documentID: chat.documentID, revision: 0, value: .approval(AgentToolCompletion(
+            key: .init(runID: run, index: 1), operationID: "layer.opacity.set", arguments: .object([:]), expectedRevision: nil,
+            outcome: .needsApproval(approvalID: "a1", effect: "reversible_edit", scope: "layer.opacity.set")))))
+        let controller = MapCanvasViewController(document: document)
+        controller.loadViewIfNeeded()
+        let canvas = try #require(controller.view as? MapCanvasView)
+        #expect(!canvas.isFlipped)
+        let overlay = try #require(canvas.subviews.first { $0 is AgentPermissionHostingView } as? AgentPermissionHostingView)
+        #expect(overlay.isFlipped)
+        // The hostless bundle runs no SwiftUI layout pass, so the card's frame
+        // is set as its preference reports it: 120 × 60 at the top right with
+        // 12 pt padding, in the overlay's own top-left-origin space.
+        let card = CGRect(x: overlay.bounds.width - 132, y: 12, width: 120, height: 60)
+        chat.permissionCardBounds = card
+        // The card sits at the top right: in the canvas's unflipped space, the
+        // coordinates AppKit hit-tests in, its centre is near the top edge.
+        let onCard = canvas.convert(NSPoint(x: card.midX, y: card.midY), from: overlay)
+        #expect(onCard.y > canvas.bounds.midY, "the card is drawn at the top")
+        #expect(overlay.takesClick(at: onCard), "a click on the card reaches it")
+        let mirrored = NSPoint(x: onCard.x, y: canvas.bounds.height - onCard.y)
+        #expect(!overlay.takesClick(at: mirrored))
+        #expect(canvas.hitTest(mirrored) === canvas, "the mirrored spot reaches the map")
+        #expect(canvas.hitTest(NSPoint(x: canvas.bounds.midX, y: canvas.bounds.midY)) === canvas)
+        // Hidden, the card takes no clicks at all.
+        chat.hidePermissionQuestion()
+        #expect(!overlay.takesClick(at: onCard))
+        #expect(canvas.hitTest(onCard) === canvas)
+    }
     @Test func affectedEditShowsOutOfDateAndMissingHumanContextCannotReprepare() async throws {
         let (document, layer, directory) = try fixture()
         defer { document.close(); try? FileManager.default.removeItem(at: directory) }

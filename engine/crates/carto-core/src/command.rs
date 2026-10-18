@@ -984,6 +984,19 @@ impl History {
         self.redo.last().map(|t| t.label.as_str())
     }
 
+    /// What [`undo`](Self::undo) would change: the last step's
+    /// [`ChangeSet`]. The policy asks before an assistant undo reaches a
+    /// layer the user protected (#508).
+    pub fn undo_changes(&self) -> Option<&ChangeSet> {
+        self.undo.last().map(|t| &t.changes)
+    }
+
+    /// What [`redo`](Self::redo) would change; see
+    /// [`undo_changes`](Self::undo_changes).
+    pub fn redo_changes(&self) -> Option<&ChangeSet> {
+        self.redo.last().map(|t| &t.changes)
+    }
+
     /// Whether the last [`execute`](Self::execute), [`undo`](Self::undo),
     /// [`redo`](Self::redo) or failed [`transaction`](Self::transaction)
     /// ran a command that [touches data](Command::touches_data), whether or
@@ -1869,6 +1882,21 @@ layer_field_command! {
     /// Lock or unlock a layer (see [`Layer::locked`]).
     SetLayerLocked { locked: bool }, |locked| {
         if *locked { "Lock layer".into() } else { "Unlock layer".into() }
+    }
+}
+
+layer_field_command! {
+    /// Protect a layer from the assistant or allow its changes again (see
+    /// [`Layer::assistant_protected`]). It is a layer write: like any edit of
+    /// the layer it bumps the layer's revision, so approvals pending at the
+    /// old revision and proposals or change-sets that read the layer go out
+    /// of date (#508).
+    SetLayerAssistantProtection { assistant_protected: bool }, |protected| {
+        if *protected {
+            "Protect layer from assistant".into()
+        } else {
+            "Allow assistant changes".into()
+        }
     }
 }
 
@@ -3232,6 +3260,35 @@ mod tests {
             h.execute(&mut p, Box::new(SetLayerOpacity::new(LayerId::new(), 0.5))),
             Err(CommandError::LayerNotFound(_))
         ));
+    }
+
+    #[test]
+    fn assistant_protection_command_applies_reverts_and_labels() {
+        let mut p = nested();
+        let mut h = History::new();
+        let c = id(&p, "C");
+        let protect = SetLayerAssistantProtection::new(c, true);
+        assert_eq!(
+            protect.write_targets(),
+            vec![WriteTarget {
+                layer_id: Some(c),
+                path: "/assistant_protected".into()
+            }]
+        );
+        h.execute(&mut p, Box::new(protect)).unwrap();
+        assert!(p.layer(c).unwrap().assistant_protected);
+        assert!(!p.layer(c).unwrap().locked, "protection is not a lock");
+        assert_eq!(
+            h.undo(&mut p).unwrap().unwrap(),
+            "Protect layer from assistant"
+        );
+        assert!(!p.layer(c).unwrap().assistant_protected);
+        h.redo(&mut p).unwrap();
+        assert!(p.layer(c).unwrap().assistant_protected);
+        assert_eq!(
+            SetLayerAssistantProtection::new(c, false).label(),
+            "Allow assistant changes"
+        );
     }
 
     /// The issue's acceptance case at the model level: 20 layers reordered,

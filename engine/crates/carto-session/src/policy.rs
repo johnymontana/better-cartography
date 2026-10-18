@@ -23,6 +23,14 @@
 //! than cancel, retry, toggle, the selection or an agent change-set are
 //! staged for approval.
 //!
+//! A row the rules allow still asks when the call would change a layer the
+//! user protected from the assistant (#508, `Layer::assistant_protected`,
+//! a protected group's children included): a document edit with a layer-id
+//! argument naming one, or an `agent.proposal.begin`/`agent.changeset.begin`
+//! whose steps name one, is staged with `policy.protected_layer`
+//! ([`PROTECTED_LAYER_REASON`]). Granting it lets that one call run; the
+//! protection stays on. The user's own edits never pass through here.
+//!
 //! # Approval
 //!
 //! A call that needs approval ends in `needs_approval` with an id that is
@@ -65,7 +73,9 @@ use sha2::{Digest, Sha256};
 
 use crate::Session;
 use crate::capabilities::registry::{self, Registry};
-use crate::capabilities::{Capability, EFFECT_OF_TARGET, Effect, Prerequisite, Unit, ValueType};
+use crate::capabilities::{
+    Capability, EFFECT_OF_TARGET, Effect, Kind, Prerequisite, Unit, ValueType,
+};
 use crate::invoke::{InvokeRequest, Outcome};
 
 /// Rows that change what is protected: locking or unlocking a layer and the
@@ -75,6 +85,28 @@ use crate::invoke::{InvokeRequest, Outcome};
 /// `capabilities::validate()` refuses one without it; this list keeps their
 /// reason code `policy.protection_change`.
 pub const PROTECTION_ROWS: &[&str] = &["layer.lock.set", "host.terrain_authoring.set"];
+
+/// The reason code of a call staged because it would change a layer
+/// protected from the assistant (#508): the layer itself or a group it is
+/// in has [`Layer::assistant_protected`]. Staged, granted and used once like
+/// any approval; the grant never changes the protection.
+///
+/// [`Layer::assistant_protected`]: carto_core::Layer::assistant_protected
+pub const PROTECTED_LAYER_REASON: &str = "policy.protected_layer";
+
+/// Rows whose `steps` argument holds other rows' calls: their layer targets
+/// are the steps' layer-id arguments.
+const STEPPED_ROWS: &[&str] = &["agent.proposal.begin", "agent.changeset.begin"];
+
+/// Layer-id arguments an edit only reads (`*` for any row): the source of
+/// derived contours or classes, the lake polygons a terrain flattens, the
+/// features a view is framed to. A protected layer named there is not
+/// changed by the call, so it is not asked about.
+const READ_ONLY_LAYER_ARGUMENTS: &[(&str, &str)] = &[
+    ("*", "source_layer_id"),
+    ("*", "polygon_layer"),
+    ("view.extent.set_to_features", "layer_id"),
+];
 
 /// At most this many calls wait for approval; staging another drops the
 /// oldest.
@@ -201,6 +233,143 @@ pub fn targets_of(row: &Capability, arguments: &Value) -> Vec<String> {
     out
 }
 
+fn is_layer_id(value: &ValueType) -> bool {
+    match value {
+        ValueType::LayerId => true,
+        ValueType::Array { of } => is_layer_id(of),
+        _ => false,
+    }
+}
+
+/// The layer ids a call of `row` with `arguments` would change, as strings:
+/// its layer-id arguments (and arrays of them) other than
+/// [`READ_ONLY_LAYER_ARGUMENTS`] and, for [`STEPPED_ROWS`], each step's.
+fn layer_ids_of(row: &Capability, arguments: &Value, out: &mut Vec<String>) {
+    fn collect(value: &Value, out: &mut Vec<String>) {
+        match value {
+            Value::String(s) => out.push(s.clone()),
+            Value::Array(items) => items.iter().for_each(|v| collect(v, out)),
+            _ => {}
+        }
+    }
+    for p in row.arguments {
+        let read_only = READ_ONLY_LAYER_ARGUMENTS
+            .iter()
+            .any(|(r, name)| (*r == "*" || *r == row.id) && *name == p.name);
+        if is_layer_id(&p.value)
+            && !read_only
+            && let Some(v) = arguments.get(p.name)
+        {
+            collect(v, out);
+        }
+    }
+    if STEPPED_ROWS.contains(&row.id)
+        && let Some(steps) = arguments.get("steps").and_then(Value::as_array)
+    {
+        for step in steps {
+            let step_row = step
+                .get("operation")
+                .and_then(Value::as_str)
+                .and_then(crate::capabilities::find);
+            if let (Some(step_row), Some(step_arguments)) = (step_row, step.get("arguments"))
+                && !STEPPED_ROWS.contains(&step_row.id)
+            {
+                layer_ids_of(step_row, step_arguments, out);
+            }
+        }
+    }
+}
+
+/// The layers protected from the assistant that a call of `row` would
+/// change (#508), named in its arguments or implied by it
+/// ([`implicit_layer_ids`]): sorted, without repeats. Only document edits
+/// (`reversible_edit`, `staged_destructive_edit`) and [`STEPPED_ROWS`] (whose
+/// steps are such edits) are asked about; a read, a host-mediated flow or a
+/// session setting (selecting a layer, toggling a comparison, cancelling a
+/// render) changes no layer.
+fn protected_layer_targets(session: &Session, row: &Capability, arguments: &Value) -> Vec<String> {
+    let edits = matches!(
+        row.effect,
+        Effect::ReversibleEdit | Effect::StagedDestructiveEdit
+    ) || STEPPED_ROWS.contains(&row.id);
+    if row.kind == Kind::Inspect || !edits {
+        return Vec::new();
+    }
+    let mut ids = Vec::new();
+    layer_ids_of(row, arguments, &mut ids);
+    implicit_layer_ids(session, row, arguments, &mut ids);
+    let mut out: Vec<String> = ids
+        .into_iter()
+        .filter(|id| {
+            id.parse()
+                .is_ok_and(|id| session.assistant_protection_holder(id).is_some())
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The layers a call changes without naming them in a layer-id argument
+/// (#508): an undo or redo changes what the step it traverses changed (every
+/// layer when that step does not say), and a change-set revert writes its
+/// steps' layers back. A commit writes its steps' layers; it asks only about
+/// a layer whose protection may have been taken since `begin` (its holder
+/// changed after the change-set was prepared), since `begin` already asked
+/// about a layer protected then.
+fn implicit_layer_ids(
+    session: &Session,
+    row: &Capability,
+    arguments: &Value,
+    out: &mut Vec<String>,
+) {
+    fn every_layer(layers: &[carto_core::Layer], out: &mut Vec<String>) {
+        for layer in layers {
+            out.push(layer.id.to_string());
+            if let Some(children) = layer.children() {
+                every_layer(children, out);
+            }
+        }
+    }
+    let changes = match row.id {
+        "document.history.undo" => session.history.undo_changes(),
+        "document.history.redo" => session.history.redo_changes(),
+        "agent.changeset.commit" | "agent.changeset.revert" => {
+            let Some(record) = arguments
+                .get("operation_id")
+                .and_then(Value::as_str)
+                .and_then(|id| session.change_set(id))
+            else {
+                return;
+            };
+            for layer in record.steps.iter().filter_map(|s| s.layer_id.as_deref()) {
+                let protected_since_begin = || {
+                    layer
+                        .parse()
+                        .ok()
+                        .and_then(|id| session.assistant_protection_holder(id))
+                        .is_some_and(|holder| {
+                            session.history.layer_revision(holder.id) > record.prepared_revision
+                        })
+                };
+                if row.id == "agent.changeset.revert" || protected_since_begin() {
+                    out.push(layer.to_string());
+                }
+            }
+            return;
+        }
+        _ => return,
+    };
+    let Some(changes) = changes else { return };
+    out.extend(changes.layers.keys().map(ToString::to_string));
+    if changes
+        .document
+        .contains(&carto_core::command::ChangeFacet::Tree)
+    {
+        every_layer(&session.project.layers, out);
+    }
+}
+
 /// The first given argument of `row` of type `wanted`, as a string.
 fn first_of(row: &Capability, arguments: &Value, wanted: ValueType) -> Option<String> {
     row.arguments
@@ -242,6 +411,10 @@ pub enum Rule {
 ///   `policy.settings_change`;
 /// - any other row needing user consent: `policy.user_consent`;
 /// - `inspect`, `reversible_edit` and the rest: allowed.
+///
+/// That is the row's rule; a call the rule allows still asks with
+/// [`PROTECTED_LAYER_REASON`] when it would change a layer protected from
+/// the assistant (decided per call, since it depends on the project).
 ///
 /// `capability.registry.run` is never classed by its own row: [`gate`]
 /// defers it to the row it dispatches.
@@ -686,8 +859,13 @@ fn decide(
             },
         };
     }
-    let Rule::Approve { reason_code } = rule_for(row) else {
-        return Decision::Allow;
+    // A row that already needs approval keeps its own reason; one the rules
+    // allow still asks when it would change a protected layer (#508).
+    let protected = protected_layer_targets(session, row, arguments);
+    let reason_code = match rule_for(row) {
+        Rule::Approve { reason_code } => reason_code,
+        Rule::Allow if !protected.is_empty() => PROTECTED_LAYER_REASON,
+        Rule::Allow => return Decision::Allow,
     };
     let bytes = estimated_bytes(row, arguments);
     if session
@@ -708,7 +886,28 @@ fn decide(
             _ => None,
         }
     };
-    let summary = if binding.targets.is_empty() {
+    let targets = if reason_code == PROTECTED_LAYER_REASON {
+        protected.clone()
+    } else {
+        binding.targets.clone()
+    };
+    let summary = if reason_code == PROTECTED_LAYER_REASON {
+        let names: Vec<String> = protected
+            .iter()
+            .map(|id| {
+                id.parse()
+                    .ok()
+                    .and_then(|id| session.project.layer(id))
+                    .map_or_else(|| id.clone(), |l| format!("“{}” ({id})", l.name))
+            })
+            .collect();
+        format!(
+            "{} on {}: protected from the assistant; {}",
+            row.id,
+            names.join(", "),
+            row.summary
+        )
+    } else if binding.targets.is_empty() {
         format!("{}: {}", row.id, row.summary)
     } else {
         format!(
@@ -722,7 +921,7 @@ fn decide(
         approval_id: id.clone(),
         effect: row.effect,
         reason_code: reason_code.into(),
-        targets: binding.targets.clone(),
+        targets: targets.clone(),
         destination: destination.clone(),
         estimated_bytes: bytes,
     };
@@ -734,7 +933,7 @@ fn decide(
         operation_id: row.id.to_string(),
         effect: row.effect,
         reason_code: reason_code.to_string(),
-        targets: binding.targets.clone(),
+        targets,
         destination: destination.clone(),
         estimated_bytes: bytes,
         revision,

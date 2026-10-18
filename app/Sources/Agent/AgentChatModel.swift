@@ -26,6 +26,22 @@ struct AgentChatHistory: Sendable {
     var runs: [RunRecord] = []
 }
 
+/// The engine's staged record of one pending approval (`Engine.pendingApprovalsJson`):
+/// why it asks and which targets it names. Presentation only; the engine decides.
+struct AgentApprovalDetails: Equatable, Sendable {
+    let reasonCode: String
+    let targets: [String]
+    let summary: String
+}
+
+/// A pending approval the engine staged because the call would change a layer the
+/// user protected from the assistant (#508, `policy.protected_layer`).
+struct AgentProtectionQuestion: Equatable {
+    let approvalID: String
+    let operationID: String
+    let layerIDs: [String]
+}
+
 @MainActor
 protocol AgentChatBackend: AnyObject, Sendable {
     var documentID: String { get }
@@ -39,6 +55,8 @@ protocol AgentChatBackend: AnyObject, Sendable {
     func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?)
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool
     func nativeHandler(_ completion: AgentToolCompletion) throws -> (@Sendable (NativeHostContinuation) async throws -> Outcome)?
+    /// The engine's staged record of `approvalID`, when it is still pending.
+    func approvalDetails(approvalID: String) -> AgentApprovalDetails?
 }
 
 extension AgentChatBackend {
@@ -46,6 +64,7 @@ extension AgentChatBackend {
     func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?) { proposalStaged(completion) }
     var nativePreparationInFlight: Bool { false }
     var capabilityScope: AgentCapabilityScope { .interactivePreview }
+    func approvalDetails(approvalID: String) -> AgentApprovalDetails? { nil }
 }
 
 @MainActor @Observable
@@ -61,7 +80,16 @@ final class AgentChatModel {
     private(set) var conversationID: UUID?
     private(set) var recoveryRuns: [RunRecord] = []
     private(set) var question: PendingQuestion?
-    private(set) var approval: AgentToolCompletion?
+    private(set) var approval: AgentToolCompletion? {
+        didSet { if approval == nil { approvalDetails = nil } }
+    }
+    /// The engine's record of `approval`, read when it was staged.
+    private(set) var approvalDetails: AgentApprovalDetails?
+    /// Escape hides the floating permission card without answering it (D2); the
+    /// approval stays pending and the toolbar pill shows it again.
+    private(set) var isPermissionQuestionVisible = true
+    /// The floating card's frame in its overlay, for hit-testing only.
+    @ObservationIgnored var permissionCardBounds: CGRect = .zero
     private(set) var nativeInput: AgentToolCompletion?
     private(set) var busy = false
     private(set) var stopping = false
@@ -120,6 +148,14 @@ final class AgentChatModel {
         return retainedConstraints
             ? "Ask about the map and its recorded facts. Native editing, Save and chronological Undo remain in their ordinary menus."
             : "Change layer names, visibility, opacity, blend, scale range, fill or stroke. Use the File menu to save and Edit > Undo for chronological undo. Label editing, SQL styles, data/terrain edits and agent export are unavailable in this preview."
+    }
+    static let protectedLayerReason = "policy.protected_layer"
+    /// The focused Allow Once / Keep Protected question, when the pending approval
+    /// was staged because the call would change a protected layer.
+    var protectionQuestion: AgentProtectionQuestion? {
+        guard let approval, case .needsApproval(let id, _, _) = approval.outcome,
+              let details = approvalDetails, details.reasonCode == Self.protectedLayerReason else { return nil }
+        return AgentProtectionQuestion(approvalID: id, operationID: approval.operationID, layerIDs: details.targets)
     }
     var canSend: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var canStop: Bool { busy && !stopping }
@@ -255,6 +291,27 @@ final class AgentChatModel {
         approval = nil
         perform { try await runner.denyApproval() }
     }
+    static let keptProtectedMessage = "Kept protected; the assistant did not change the layer."
+    /// Keep Protected (#508): decline the staged call; nothing runs and the protection stays.
+    func keepProtected() {
+        guard !stopping, stage == .waitingForApproval, protectionQuestion != nil, let runner else { return }
+        approval = nil
+        perform { try await runner.denyApproval(message: Self.keptProtectedMessage) }
+    }
+    /// Escape: hide the floating card only. Nothing is denied or allowed.
+    func hidePermissionQuestion() { isPermissionQuestionVisible = false }
+    func showPermissionQuestion() { isPermissionQuestionVisible = true }
+    /// The question's text, naming the protected layers (their ids when a name is unknown).
+    static func protectionQuestionText(layerNames: [String]) -> String {
+        let quoted = layerNames.map { "“\($0)”" }
+        switch quoted.count {
+        case 0: return "This request would change a layer protected from the assistant. Allow it once?"
+        case 1: return "\(quoted[0]) is protected from the assistant. Allow this request to change it once?"
+        default:
+            let list = quoted.dropLast().joined(separator: ", ") + " and " + (quoted.last ?? "")
+            return "\(list) are protected from the assistant. Allow this request to change them once?"
+        }
+    }
     func continueNative() {
         guard canContinueNative, let pending = nativeInput, let runner else { return }
         do {
@@ -366,7 +423,14 @@ final class AgentChatModel {
             if let progress = job.progress { activity += " · \(progress.stage): \(progress.done)\(progress.total.map { " of \($0)" } ?? "")" }
         case .compacted: append(.init(kind: .status, text: "Earlier context summarized; recorded changes remain in history.", runID: event.runID))
         case .question(let pending): if !stopping, nativeInput == nil { question = pending }
-        case .approval(let completion): if !stopping { approval = completion }
+        case .approval(let completion):
+            if !stopping {
+                approval = completion
+                if case .needsApproval(let id, _, _) = completion.outcome {
+                    approvalDetails = backend.approvalDetails(approvalID: id)
+                } else { approvalDetails = nil }
+                isPermissionQuestionVisible = true
+            }
         case .limits:
             // The runner publishes limits after its actual Context is installed.
             // A cached runner from an older turn cannot revise backend preflight.

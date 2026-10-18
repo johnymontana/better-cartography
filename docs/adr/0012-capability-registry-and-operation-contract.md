@@ -245,7 +245,15 @@ policy. Rules by class (`policy::rule_for`): `inspect`, `host_mediated` and
 (destination the `Path` argument); `settings_change` runs as asked when its verb is
 `cancel`, `retry` or `toggle` or its object is `selection`, else
 `policy.settings_change`; any other row needing `UserConsent` is
-`policy.user_consent`. `capability.registry.run` is classified by the row it
+`policy.user_consent`. A call those rules allow is still staged with
+`policy.protected_layer` (#508) when it is a document edit (`reversible_edit` or
+`staged_destructive_edit`) and a `LayerId` argument it writes (not a source it only
+reads), or a step of `agent.proposal.begin` or `agent.changeset.begin`, names a
+layer the user protected from the assistant
+(`Layer::assistant_protected`, or a protected group's child); it is granted and used
+once like any approval, the grant never changes the protection, and scope grants and
+the #556 trusted-host exact-request authorizations still cover it as the user's own
+exact authorization. `capability.registry.run` is classified by the row it
 dispatches, inside that dispatch. A call that needs approval ends in
 `needs_approval` and is staged (at most 32, oldest dropped); its `approval_id` is
 the lowercase hex SHA-256 (64 characters) of `operation_id`, the canonical

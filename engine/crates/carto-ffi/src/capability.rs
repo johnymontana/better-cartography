@@ -667,6 +667,57 @@ mod tests {
         assert_eq!(bad["errors"][0]["code"], "invalid_json");
     }
 
+    /// #508: an assistant edit of a protected layer crosses the FFI as an
+    /// ordinary staged approval with `policy.protected_layer`; one grant runs
+    /// it once and the protection stays on.
+    #[test]
+    fn protected_layer_approvals_cross_the_ffi() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("square.geojson");
+        std::fs::write(
+            &path,
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
+            "geometry":{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1],[0,0]]]}}]}"#,
+        )
+        .unwrap();
+        let engine = Engine::new();
+        let layer = engine
+            .import_vector(path.to_string_lossy().into(), Some("Towns".into()))
+            .unwrap();
+        assert!(
+            engine
+                .set_layer_assistant_protected(layer.id.clone(), true)
+                .unwrap()
+        );
+        let request = json!({
+            "operation_id": "layer.opacity.set",
+            "arguments": {"layer_id": layer.id, "opacity": 0.5},
+        });
+        let staged = outcome(&engine.invoke_request(request.to_string()).unwrap());
+        assert_eq!(staged["outcome"], "needs_approval", "{staged}");
+        let id = staged["approval_id"].as_str().unwrap().to_string();
+        let pending: Value = serde_json::from_str(&engine.pending_approvals_json()).unwrap();
+        assert_eq!(pending[0]["approval_id"], id.as_str());
+        assert_eq!(pending[0]["reason_code"], "policy.protected_layer");
+        assert_eq!(pending[0]["targets"], json!([layer.id]));
+        assert!(
+            pending[0]["summary"].as_str().unwrap().contains("“Towns”"),
+            "{pending}"
+        );
+        assert_eq!(engine.list_layers()[0].opacity, 1.0, "nothing ran");
+        engine.grant_approval(id.clone()).unwrap();
+        let mut approved = request.clone();
+        approved["approval_id"] = json!(id);
+        let done = outcome(&engine.invoke_request(approved.to_string()).unwrap());
+        assert_eq!(done["outcome"], "success", "{done}");
+        let row = &engine.list_layers()[0];
+        assert_eq!(row.opacity, 0.5);
+        assert!(row.assistant_protected, "Allow Once keeps the protection");
+        let again = outcome(&engine.invoke_request(approved.to_string()).unwrap());
+        assert_eq!(again["reason_code"], "policy.approval_unknown");
+        assert!(!engine.revoke_approval("unknown".into()));
+    }
+
     #[test]
     fn trusted_host_authorizations_cross_ffi_without_a_model_bypass() {
         let engine = Engine::new();
