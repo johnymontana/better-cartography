@@ -27,6 +27,7 @@ public final class TurnContext: Sendable {
     struct State {
         var lastKnownRevision: UInt64
         var proposalRequired = false
+        var labelOverlapRequired = false
         var index = 0
         var calls: [(key: String, operationID: String)] = []
     }
@@ -34,12 +35,18 @@ public final class TurnContext: Sendable {
     /// Only host request routing may tighten this latch. Phase-switch text and
     /// discovery never loosen it for an already admitted run.
     func requireProposal(for request: RoutingRequest, ranking: PhaseRanking) {
-        if ranking.collaborationRoute(for: request) == .proposal { state.withLock { $0.proposalRequired = true } }
+        if ranking.collaborationRoute(for: request) == .proposal {
+            state.withLock {
+                $0.proposalRequired = true
+                if PhaseRouter.isLabelOverlapRequest(request) { $0.labelOverlapRequired = true }
+            }
+        }
     }
+    var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
         guard requiresProposal else { return nil }
-        if row.kind == "inspect" || ["agent.proposal.begin", "agent.proposal.cancel", "agent.proposal.retry"].contains(row.id) { return nil }
+        if row.kind == "inspect" || ["agent.proposal.begin", "agent.proposal.begin_labels", "agent.proposal.cancel", "agent.proposal.retry"].contains(row.id) { return nil }
         // A generic dispatcher is still an action. It cannot hide changeset or
         // direct writes behind discovery/phase changes; ordinary inspections
         // remain exposed individually and retain their engine policy checks.

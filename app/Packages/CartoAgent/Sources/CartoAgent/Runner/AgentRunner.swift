@@ -716,6 +716,8 @@ public actor AgentRunner {
                 rationale and supported change-set steps. Do not execute those edits directly or apply the
                 proposal yourself. Finish with a truthful summary that the native preview is awaiting Apply
                 or Discard. The native host renders its comparison; do not request bulk preview images.
+                For overlapping labels use label.preview.render, label.placed.list, then agent.proposal.begin_labels;
+                only proposal_ready stages a fix for the user's Apply.
                 Inspect relevant read-only facts before asking a question when useful.
                 Ask only about ambiguity that materially affects the result. End after ask_user.
                 Respect policy refusals and wait for explicit approvals. Never repeat a completed external effect.

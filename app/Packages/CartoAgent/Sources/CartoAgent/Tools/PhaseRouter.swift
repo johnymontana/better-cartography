@@ -58,6 +58,9 @@ public struct PhaseRanking: Sendable {
             .replacingOccurrences(of: #"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s]+"#, with: " ", options: .regularExpression)
         var actual = request
         actual.requestedOperationIDs = Set(citedRows(in: citationText).map(\.id))
+        if request.requestedOperationIDs.contains("agent.proposal.begin_labels"), catalog.manifest.row(id: "agent.proposal.begin_labels") != nil {
+            actual.requestedOperationIDs.insert("agent.proposal.begin_labels")
+        }
         return PhaseRouter.collaborationRoute(for: actual)
     }
 
@@ -136,7 +139,14 @@ public struct PhaseRanking: Sendable {
         return selected.compactMap { catalog.tool(named: CapabilityManifest.toolName(for: $0)) }
     }
 
-    func proposalTools(for phase: ToolPhase, request: RoutingRequest, limit: Int) -> [ManifestTool] {
+    func proposalTools(for phase: ToolPhase, request: RoutingRequest, limit: Int, labelOverlap: Bool = false) -> [ManifestTool] {
+        if labelOverlap || PhaseRouter.isLabelOverlapRequest(request) {
+            // A comparison inspection replaces one slot, never adds a sixth.
+            let comparison = request.requestedOperationIDs.contains("agent.proposal.preview") || citedRows(in: request.text).contains { $0.id == "agent.proposal.preview" }
+            let ids = ["layer.tree.list", "label.preview.render", "label.placed.list", "agent.proposal.begin_labels",
+                       comparison ? "agent.proposal.preview" : "agent.proposal.check"]
+            return Array(ids.compactMap { catalog.tool(named: CapabilityManifest.toolName(for: $0)) }.prefix(max(0, limit)))
+        }
         let fixed = ["agent.proposal.begin", "agent.proposal.check", "agent.proposal.preview", "layer.tree.list"]
         let inspections = domainTools(for: phase, request: request, limit: catalog.manifest.rows.count)
             .filter { $0.row.isImplemented && $0.row.kind == "inspect" && !fixed.contains($0.row.id) }
@@ -277,6 +287,20 @@ public struct PhaseRouter: Sendable {
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
 extension PhaseRouter {
+    /// Trusted goal intent only; quoted names and URLs are never repair commands.
+    static func isLabelOverlapRequest(_ request: RoutingRequest) -> Bool {
+        if request.requestedOperationIDs.contains("agent.proposal.begin_labels") { return true }
+        let unquoted = request.text.lowercased()
+            .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s]+"#, with: " ", options: .regularExpression)
+        let words = Set(literalIntentWords(unquoted))
+        return (!words.isDisjoint(with: ["label", "labels"]) && !words.isDisjoint(with: ["overlap", "overlapping"]) && !words.isDisjoint(with: ["fix", "tidy", "reduce"]))
+            || PhaseRanking.literalTokens(of: unquoted).contains("agent.proposal.begin_labels")
+    }
+    private static func literalIntentWords(_ text: String) -> [String] {
+        text.replacingOccurrences(of: #"`[^`]*`"#, with: " ", options: .regularExpression)
+            .split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    }
     public static func collaborationRoute(for request: RoutingRequest) -> CollaborationRoute {
         let text = request.text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         let readPrefixes = ["what ", "which ", "how ", "describe ", "list ", "inspect ", "explain ", "show me "]
@@ -287,6 +311,7 @@ extension PhaseRouter {
         let descriptive = " " + unquoted.split { !$0.isLetter && !$0.isNumber }.joined(separator: " ") + " "
         let subjective = ["easier to read", "more readable", "improve", "better", "beautify", "polish", "clean up", "redesign", "looks good", "look good", "more professional", "design a", "restyle", "simplify the map", "nicer", "stand out", "clearer"]
         if subjective.contains(where: { descriptive.contains(" " + $0 + " ") }) { return .proposal }
+        if isLabelOverlapRequest(request) { return .proposal }
         if readPrefixes.contains(where: text.hasPrefix) { return .direct }
         if text.isEmpty || !request.requestedOperationIDs.isEmpty { return .direct }
         // Identifier segments are not natural-language action words. Only the

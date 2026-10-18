@@ -78,7 +78,7 @@ public struct ToolBridge: Sendable {
         if skillState?.pendingID != nil, let skillTool { return router.controlTools + [skillTool as any Tool] }
         guard turn.requiresProposal else { return router.tools(for: phase, request: request) }
         return router.controlTools + router.ranking.proposalTools(for: phase, request: request,
-            limit: PhaseRouter.maximumTools - router.controlTools.count).map { $0 as any Tool }
+            limit: PhaseRouter.maximumTools - router.controlTools.count, labelOverlap: turn.requiresLabelOverlap).map { $0 as any Tool }
     }
 
     /// The next turn's tools: a pending `switch_phase` wins (taken, so it applies once),

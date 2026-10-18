@@ -85,4 +85,60 @@ struct ProposalRoutingTests {
             #expect(bridge.turn.requiresProposal, "\(goal): only actual textual catalog citations clarify intent")
         }
     }
+    @Test func overlapToolsStayBoundedAndStagedAcrossSwitchAndWrapperAttempts() throws {
+        let (engine, layer, directory) = try BridgeFixtures.engineWithSquare()
+        _ = directory
+        let bridge = try ToolBridge(invoker: engine, runID: UUID())
+        let fixed = ["layer_tree_list", "label_preview_render", "label_placed_list", "agent_proposal_begin_labels", "agent_proposal_check"]
+        let tools = bridge.generationTools(phase: .styleLabels, request: .init(text: "Fix overlapping labels"))
+        #expect(tools.map(\.name) == ControlToolName.all + fixed)
+        #expect(bridge.turn.requiresProposal && bridge.turn.requiresLabelOverlap)
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn)
+        _ = switcher.switchPhase(to: "document_data", reason: "Set layer opacity directly")
+        let next = try #require(bridge.controls.takePhaseSwitch())
+        #expect(next.toolNames == ControlToolName.all + fixed)
+        #expect(bridge.generationTools(for: next).map(\.name) == next.toolNames)
+        _ = switcher.switchPhase(to: "style_labels", reason: "Inspect agent.proposal.preview")
+        let comparison = try #require(bridge.controls.takePhaseSwitch())
+        #expect(comparison.toolNames == ControlToolName.all + Array(fixed.prefix(4)) + ["agent_proposal_preview"])
+        #expect(bridge.generationTools(for: comparison).map(\.name) == comparison.toolNames)
+        let before = try engine.projectJson()
+        for (id, arguments) in [
+            ("label.override.set", #"{"layer_id":"\#(layer.id)","feature_id":0,"override":{"hidden":true}}"#),
+            ("capability.registry.run", #"{"id":"layer.opacity.set","arguments":{"layer_id":"\#(layer.id)","opacity":0.3}}"#),
+            ("agent.proposal.apply", #"{"operation_id":"not-model-authority"}"#)
+        ] {
+            if let tool = bridge.catalog.tool(named: CapabilityManifest.toolName(for: id)) {
+                #expect(tool.invoke(argumentsJSON: arguments).outcome.tag == "denied", "\(id)")
+            } else { #expect(id == "agent.proposal.apply", "Only host Apply is absent from model catalog") }
+        }
+        #expect(try engine.projectJson() == before)
+        let malformed = try #require(bridge.catalog.tool(named: "agent_proposal_begin_labels"))
+        #expect(malformed.invoke(argumentsJSON: "{}").outcome.tag == "validation_error",
+            "Only the exact staged operation reaches real schema validation")
+    }
+    @Test func overlapIntentIgnoresQuotedLayerNamesAndKeepsPreciseEditsDirect() throws {
+        for goal in ["Fix overlapping labels", "Tidy label overlap", "Reduce overlapping labels", "Call `agent.proposal.begin_labels`"] {
+            #expect(PhaseRouter.collaborationRoute(for: .init(text: goal)) == .proposal)
+        }
+        for goal in ["Rename 'Fix overlapping labels' to Labels", "Hide “overlapping labels”", "Set 'Fix labels overlap' opacity to 0.5"] {
+            #expect(PhaseRouter.collaborationRoute(for: .init(text: goal)) == .direct)
+        }
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        #expect(bridge.generationTools(phase: .terrain, request: .init(text: "Requested repair", requestedOperationIDs: ["agent.proposal.begin_labels"]))
+            .map(\.name).contains("agent_proposal_begin_labels"))
+        #expect(bridge.turn.requiresLabelOverlap)
+    }
+
+    @Test func overlapHostGoalKeepsRealStyleSkillPreflightAheadOfDomainTools() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())
+        bridge.requestInitialSkill(for: "Fix overlapping labels")
+        let tools = bridge.generationTools(phase: .styleLabels, request: .init(text: "Fix overlapping labels"))
+        #expect(tools.map(\.name) == SkillReadState.toolNames)
+        #expect(bridge.turn.requiresLabelOverlap && bridge.turn.requiresProposal)
+        #expect(!tools.contains { $0.name == "agent_proposal_begin_labels" || $0.name == "label_override_set" })
+        // The full native SDK test performs and observes the actual read_skill
+        // boundary; this test never clears that boundary manually.
+    }
+
 }

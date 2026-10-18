@@ -1,7 +1,7 @@
 ---
 id: style-labels
 version: "1"
-tools: ["layer.tree.list", "layer.style.get", "style.simple.get", "label.override.list", "style.simple.set", "label.override.set", "agent.proposal.begin"]
+tools: ["layer.tree.list", "layer.style.get", "style.simple.get", "label.override.list", "style.simple.set", "label.override.set", "agent.proposal.begin", "label.preview.render", "label.placed.list", "agent.proposal.begin_labels"]
 ---
 # Styles and labels
 
@@ -21,6 +21,10 @@ Inspect existing fields and preserve manual text, position, rotation and hidden
 state except where the human explicitly requests a supported change. Typed locks,
 constraints and lineage remain authoritative; refusal is not permission to clear
 an override or use a wrapper. Report unsupported label repair honestly.
+
+For overlapping labels: `label_preview_render`, `label_placed_list` with its
+preview_id, then `agent_proposal_begin_labels` with real layer IDs. Locked or
+protected labels never move; report remaining_collisions and stop_reason.
 
 SQL expressions use the existing validated SQL tool schema, never another
 expression language. Ask for material ambiguity, finish with actual results and

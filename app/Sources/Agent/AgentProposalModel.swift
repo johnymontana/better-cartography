@@ -26,6 +26,30 @@ struct AgentProposalRecord: Decodable, Sendable, Equatable {
     }
 }
 
+/// The proposal a staging completion carries. A label repair (#47) carries one
+/// only when it reports proposal_ready with label.override.set steps on the
+/// layers it was asked to repair; no_change and unresolved reports stage nothing.
+enum AgentStagedProposal {
+    static func decode(_ completion: AgentToolCompletion) -> AgentProposalRecord? {
+        guard case .success(_, let result, _) = completion.outcome else { return nil }
+        let decoder = JSONDecoder()
+        if completion.operationID == "agent.proposal.begin_labels" {
+            struct Report: Decodable { let state: String; let proposal: AgentProposalRecord? }
+            let arguments = completion.arguments.objectValue
+            guard let report = try? decoder.decode(Report.self, from: Data(result.jsonText.utf8)),
+                  report.state == "proposal_ready", let record = report.proposal, record.state == "previewing",
+                  record.operationID == arguments?["operation_id"]?.stringValue,
+                  let targets = arguments?["layer_ids"]?.arrayValue?.compactMap(\.stringValue),
+                  !record.steps.isEmpty,
+                  record.steps.allSatisfy({ $0.operation == "label.override.set" && $0.layerID.map(targets.contains) == true })
+            else { return nil }
+            return record
+        }
+        guard ["agent.proposal.begin", "agent.proposal.cancel"].contains(completion.operationID) else { return nil }
+        return try? decoder.decode(AgentProposalRecord.self, from: Data(result.jsonText.utf8))
+    }
+}
+
 struct ProposalRequestContext: Sendable, Equatable {
     let humanRequest: String
     let runID: UUID
@@ -124,8 +148,7 @@ final class AgentProposalModel {
         isCardVisible = false; isBusy = false; message = nil; requiredTargetsMismatch = false; revertRequests = [:]
     }
     func accept(_ completion: AgentToolCompletion, expectedIncarnation: String? = nil, context: ProposalRequestContext? = nil) {
-        guard case .success(_, let result, _) = completion.outcome,
-              let document, let next = try? JSONDecoder().decode(AgentProposalRecord.self, from: Data(result.jsonText.utf8)) else { return }
+        guard let document, let next = AgentStagedProposal.decode(completion) else { return }
         let lifecycle = document.engine.documentLifecycleControl()
         guard !lifecycle.isClosed(), lifecycle.documentId() == next.documentID,
               expectedIncarnation == nil || expectedIncarnation == lifecycle.incarnationId() else { return }
@@ -134,7 +157,7 @@ final class AgentProposalModel {
                   next.documentID == record?.documentID, lifecycle.incarnationId() == incarnation else { return }
             invalidate(); return
         }
-        guard completion.operationID == "agent.proposal.begin", next.state == "previewing" else { return }
+        guard ["agent.proposal.begin", "agent.proposal.begin_labels"].contains(completion.operationID), next.state == "previewing" else { return }
         control?.stop(); control = nil; task?.cancel(); task = nil; request = UUID()
         // The retired task cannot clear busy after its request token changes.
         // Reset that presentation ownership before starting the accepted refresh.
