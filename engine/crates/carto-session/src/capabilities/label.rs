@@ -177,7 +177,7 @@ pub(super) const ROWS: &[Capability] = &[
                     schema: "project.schema.json#/$defs/LabelOverride",
                 },
                 Unit::None,
-                "Position, rotation (degrees), hidden and text; every field unset removes it. One feature only; an override has no size or colour (layer-wide label size is a layer.style.set_patch step).",
+                "Position, rotation (degrees), hidden and text; every field unset removes it. One feature only; an override has no size or colour (layer-wide label size, colour or halo is label.simple.set).",
             ),
         ],
         result: ValueType::Boolean,

@@ -103,7 +103,7 @@ pub(super) const ROWS: &[Capability] = &[
                     },
                 },
                 Unit::None,
-                "1..64 supported non-overlapping reversible project steps, each {\"operation\": <step row>, \"arguments\": <exactly that row's direct-tool arguments>}, e.g. {\"operation\":\"style.simple.set\",\"arguments\":{\"layer_id\":\"<id from layer.tree.list>\",\"fill\":\"#2a6fb0\"}}; label size is a layer.style.set_patch step at /rules/0/symbol/layers/<label index>/size. Read the current value first; the user Applies or Discards in the app.",
+                "1..64 supported non-overlapping reversible project steps, each {\"operation\": <step row>, \"arguments\": <exactly that row's direct-tool arguments>}, e.g. {\"operation\":\"style.simple.set\",\"arguments\":{\"layer_id\":\"<id from layer.tree.list>\",\"fill\":\"#2a6fb0\"}}; layer-wide label size, colour or halo is a label.simple.set step; layer.style.set_patch is the general path for any other style value. Read the current value first; the user Applies or Discards in the app.",
             ),
         ],
         result: RECORD,

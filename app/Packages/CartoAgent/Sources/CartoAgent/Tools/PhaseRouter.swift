@@ -192,7 +192,7 @@ public struct PhaseRanking: Sendable {
         return reads
     }
 
-    /// Lower-case words of at least three letters.    /// Lower-case words of at least three letters.
+    /// Lower-case words of at least three letters.
     static func words(of text: String) -> Set<String> {
         Set(text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count >= 3 })
     }

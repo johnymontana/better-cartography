@@ -730,14 +730,18 @@ fn push_problems(
                     .collect()
             };
             // `"type"` first, so a type-tagged union reads as it always did;
-            // another member is the tag only where it singles out at most
-            // one branch.
+            // another member is the tag only where there are branches to
+            // choose between and it singles out at most one of them. With a
+            // single candidate (an `Option<T>` whose `null` was left out) an
+            // enum member such as a stroke's `cap` is a value, not a tag, and
+            // its own problem is the precise one.
             let key = keys
                 .iter()
                 .find(|key| {
-                    candidates
-                        .iter()
-                        .any(|branch| branch.iter().any(|b| about(key, b)))
+                    (key.as_str() == "type" || candidates.len() >= 2)
+                        && candidates
+                            .iter()
+                            .any(|branch| branch.iter().any(|b| about(key, b)))
                         && matching_for(key).len() <= 1
                 })
                 .cloned()
