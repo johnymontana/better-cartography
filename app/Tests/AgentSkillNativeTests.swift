@@ -76,6 +76,85 @@ struct AgentSkillNativeTests {
             text: "Skill projection-selection v1 was read", payload: forged.payload)
         #expect(AgentChatModel.historyRow(modelProse)?.kind == .generated)
     }
+    /// #47: a real engine begin_labels report shows the ordinary proposal card,
+    /// and Apply makes one native Undo step; a no_change report shows nothing.
+    @Test func labelOverlapProposalReportShowsCardAndAppliesAsOneUndo() async throws {
+        let scope = try #require(ConversationFixtureScope.current)
+        let root = FileManager.default.temporaryDirectory.appending(path: "NativeLabels-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true); scope.own(root)
+        let source = root.appending(path: "labels.geojson")
+        try #"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[10,20]}},{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[20,20]}}]}"#.write(to: source, atomically: true, encoding: .utf8)
+        let document = MapDocument(); defer { document.close() }
+        let engine = document.engine
+        let manager = try #require(document.undoManager); manager.groupsByEvent = false
+        manager.beginUndoGrouping(); document.importFile(at: source); manager.endUndoGrouping()
+        let layer = try #require(engine.listLayers().first).id
+        let features = try engine.queryTable(layerId: layer, query: TableQuery(offset: 0, limit: 10, sort: nil, filter: nil)).rows.map(\.featureId)
+        try #require(features.count == 2)
+        manager.beginUndoGrouping()
+        // A refused edit would present a modal error sheet; record it instead.
+        try #require(document.performEngineEdit("Pin overlapping labels", onError: { Issue.record($0) }) { engine in
+            _ = try engine.setCrs(crs: "EPSG:4326")
+            _ = try engine.setStyle(layerId: layer, json: #"{"rules":[{"name":"default","symbol":{"layers":[{"type":"label","text":"X","size":12}]}}]}"#)
+            try engine.setViewExtent(extent: ViewExtent(minX: 0, minY: 0, maxX: 100, maxY: 75))
+            for feature in features {
+                _ = try engine.setLabelOverride(layerId: layer, featureId: feature,
+                    labelOverride: LabelOverride(position: MapPoint(x: 20, y: 20), rotationDeg: nil, hidden: false, text: nil))
+            }
+            return true
+        })
+        manager.endUndoGrouping()
+        let control = try engine.beginAgentRun(documentId: engine.documentId()); defer { control.stop() }
+        func invoke(_ id: String, _ arguments: JSONValue) throws -> Outcome {
+            Outcome.decode(try engine.invokeAgentControlled(control: control, operationId: id, argumentsJson: arguments.jsonText,
+                expectedRevision: engine.revision(), idempotencyKey: nil))
+        }
+        func previewID() throws -> String {
+            guard case .success(_, let result, _) = try invoke("label.preview.render", .object(["width": .number(640), "height": .number(480)])) else {
+                Issue.record("No label preview"); return ""
+            }
+            #expect(result["png_base64"] == nil, "The preview record carries no image bytes")
+            return try #require(result["preview"]?["preview_id"]?.stringValue)
+        }
+        let before = try engine.projectJson(); let revision = engine.revision(); let oldUndo = manager.undoActionName
+        let arguments: JSONValue = .object(["operation_id": .string("native-label-repair"), "preview_id": .string(try previewID()),
+            "layer_ids": .array([.string(layer)])])
+        let run = UUID()
+        let staged = AgentToolCompletion(key: .init(runID: run, index: 1), operationID: "agent.proposal.begin_labels", arguments: arguments,
+            expectedRevision: revision, outcome: try invoke("agent.proposal.begin_labels", arguments))
+        let record = try #require(AgentStagedProposal.decode(staged))
+        let model = document.proposalModel
+        model.accept(staged)
+        try await eventually { !model.isBusy }
+        #expect(model.isCardVisible && model.canApply)
+        #expect(model.record?.title == "Reduce overlapping labels" && model.record == record)
+        #expect(model.record?.rationale.hasPrefix("Measured collision pairs: 1 → 0.") == true)
+        #expect(model.beforeImage != nil && model.afterImage != nil)
+        #expect(try engine.projectJson() == before && engine.revision() == revision && manager.undoActionName == oldUndo)
+        await model.apply()
+        #expect(engine.revision() == revision + 1)
+        #expect(manager.undoActionName == "Assistant: Reduce overlapping labels")
+        let after = try engine.projectJson()
+        manager.undo(); #expect(try modelIgnoringRevision(engine) == modelIgnoringRevision(before))
+        manager.redo(); #expect(try modelIgnoringRevision(engine) == modelIgnoringRevision(after))
+        // Nothing overlaps now: the engine reports no_change and no card appears.
+        let clear: JSONValue = .object(["operation_id": .string("native-label-clear"), "preview_id": .string(try previewID()),
+            "layer_ids": .array([.string(layer)])])
+        let noChange = AgentToolCompletion(key: .init(runID: run, index: 2), operationID: "agent.proposal.begin_labels", arguments: clear,
+            expectedRevision: engine.revision(), outcome: try invoke("agent.proposal.begin_labels", clear))
+        guard case .success(_, let report, _) = noChange.outcome else { Issue.record("No label report"); return }
+        #expect(report["state"]?.stringValue == "no_change" && report["proposal"] == .null)
+        #expect(AgentStagedProposal.decode(noChange) == nil)
+        model.accept(noChange)
+        #expect(!model.hasProposal && !model.canApply)
+        #expect(try modelIgnoringRevision(engine) == modelIgnoringRevision(after))
+    }
+
+    private func modelIgnoringRevision(_ engine: Engine) throws -> JSONValue { try modelIgnoringRevision(engine.projectJson()) }
+    private func modelIgnoringRevision(_ json: String) throws -> JSONValue {
+        var object = try #require(JSONValue.parse(json).objectValue); object.removeValue(forKey: "revision"); return .object(object)
+    }
+
     private func eventually(_ predicate: @MainActor () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(20)
         while !predicate(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }

@@ -1,0 +1,1 @@
+The Assistant fixes overlapping labels: ask “fix overlapping labels” and it measures the current view, moves or hides up to three colliding pinned labels that no layer lock, Protect from Assistant or keep-my-labels constraint protects, and offers the result as a Before/After proposal you Apply as one Undo step; `carto label tidy` runs the same loop from the command line (#47).

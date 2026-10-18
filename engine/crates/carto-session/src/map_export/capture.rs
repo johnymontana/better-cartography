@@ -625,3 +625,13 @@ impl MapExportJob {
         &self.scene.warnings
     }
 }
+
+impl MapExportJob {
+    /// The actual immutable Final IR consumed by the CPU preview writer.
+    pub(crate) fn display_list(&self) -> &DisplayList {
+        &self.scene
+    }
+    pub(crate) fn label_preview_layout(&self) -> super::ExportLayout {
+        self.layout
+    }
+}

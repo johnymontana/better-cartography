@@ -211,12 +211,12 @@ fn stage(
 }
 /// Opaque shadow state, independent caches, history and terrain lifecycle.
 pub struct ProposalSession {
-    before: Session,
-    after: Session,
+    pub(crate) before: Session,
+    pub(crate) after: Session,
     document: AgentDocumentControl,
     source: MapPreviewSource,
     data: Option<DataVersion>,
-    control: MapExportControl,
+    pub(crate) control: MapExportControl,
     spec: Option<ProposalSpec>,
     record: Option<ProposalRecord>,
     previewed: Option<(ProposalPreviewOptions, Vec<u8>)>,
@@ -245,7 +245,10 @@ impl Session {
             revision: self.data_revision,
         })
     }
-    fn proposal_shadow(&self) -> Session {
+    pub(crate) fn proposal_slot_empty(&self) -> bool {
+        self.proposals.active.is_none()
+    }
+    pub(crate) fn proposal_shadow(&self) -> Session {
         let mut shadow = Session::new(self.project.name.clone());
         shadow.project = self.project.clone();
         shadow.history = History::new_at(self.revision());
@@ -258,7 +261,7 @@ impl Session {
         shadow
     }
     /// Freeze a base into independent project/history/data/render ownership.
-    fn capture_proposal_fork(
+    pub(crate) fn capture_proposal_fork(
         &self,
         base_revision: u64,
     ) -> Result<(ProposalSession, Option<carto_data::DatabaseReadCapture>), SessionError> {
@@ -795,7 +798,7 @@ impl Session {
     }
 }
 impl ProposalSession {
-    fn freeze(
+    pub(crate) fn freeze(
         mut self,
         database: Option<carto_data::DatabaseReadCapture>,
     ) -> Result<Self, SessionError> {
@@ -816,7 +819,7 @@ impl ProposalSession {
         }
         Ok(self)
     }
-    fn check(&self, live: &Session) -> Result<(), ProposalError> {
+    pub(crate) fn check(&self, live: &Session) -> Result<(), ProposalError> {
         if self.document.is_closed() || !self.document.same_document(&live.agent_document_control())
         {
             return Err(denied("host.document_closed_or_replaced"));
@@ -967,5 +970,35 @@ impl ProposalBeginInvocation {
             agent: self.agent,
             _cancel: self._cancel,
         })
+    }
+}
+
+impl ProposalSession {
+    /// Stage the label search's final values as an ordinary proposal on a
+    /// fresh shadow of the frozen base; the search's trial history is dropped.
+    pub(crate) fn stage_label_result(
+        mut self,
+        spec: ProposalSpec,
+        agent: Option<AgentRunControl>,
+    ) -> Result<CompletedProposalBegin, ProposalError> {
+        let mut after = self.before.proposal_shadow();
+        if let Some(db) = &self.before.db {
+            after.data.set(db.try_clone()?);
+            after.db = Some(db.try_clone()?);
+        }
+        self.after = after;
+        ProposalBeginInvocation {
+            fork: self,
+            database: None,
+            spec,
+            agent,
+            _cancel: None,
+        }
+        .run()
+    }
+}
+impl CompletedProposalBegin {
+    pub(crate) fn record(&self) -> &ProposalRecord {
+        self.fork.record.as_ref().expect("staged record")
     }
 }

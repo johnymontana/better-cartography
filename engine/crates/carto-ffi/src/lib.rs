@@ -3452,3 +3452,6 @@ mod tests {
 mod capability;
 
 mod proposal;
+
+#[cfg(test)]
+mod label_visual_tests;

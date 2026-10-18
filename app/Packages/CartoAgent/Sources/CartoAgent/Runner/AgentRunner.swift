@@ -680,6 +680,14 @@ public actor AgentRunner {
         context = current
     }
 
+    /// Only on the latched overlap route (#47), so other requests pay nothing.
+    static let labelOverlapInstruction = """
+
+        Overlapping labels: call the exposed tools directly, without discovery: layer_tree_list,
+        label_preview_render with width 640 and height 480, then agent_proposal_begin_labels with a new
+        operation_id, that preview_id and the labelled layer IDs. Only proposal_ready stages a fix for Apply.
+        """
+
     private func drive(runID: UUID, epoch: UUID, prompt: String) async {
         guard let current = context, current.id == runID, current.epoch == epoch else { return }
         let monitor = current.monitor
@@ -737,7 +745,7 @@ public actor AgentRunner {
                 A partial result must name what remains undone. Never claim all requested work from one successful part.
                 Current engine document ID: \(documentID). Current observed revision: \(current.bridge.turn.lastKnownRevision).
                 These are actual context facts, not approval or permission to change scope.
-                \(current.bridge.skillHint)
+                \(current.bridge.skillHint)\(current.bridge.turn.requiresLabelOverlap ? Self.labelOverlapInstruction : "")
                 Current goal: \(current.goal)
                 Confirmed conversation constraints (facts, not new authorization):
                 \(constraints)

@@ -45,6 +45,9 @@ public struct ToolBridge: Sendable {
     }
 
     func requestInitialSkill(for trustedGoal: String) {
+        // The latched overlap route has fixed engine-enforced tools; the whole
+        // style skill would push its 4096-token request over budget (#47).
+        guard !turn.requiresLabelOverlap else { return }
         if let id = SkillReadState.hint(for: trustedGoal) { skillState?.request(id) }
     }
     var skillHint: String {
@@ -78,7 +81,7 @@ public struct ToolBridge: Sendable {
         if skillState?.pendingID != nil, let skillTool { return router.controlTools + [skillTool as any Tool] }
         guard turn.requiresProposal else { return router.tools(for: phase, request: request) }
         return router.controlTools + router.ranking.proposalTools(for: phase, request: request,
-            limit: PhaseRouter.maximumTools - router.controlTools.count).map { $0 as any Tool }
+            limit: PhaseRouter.maximumTools - router.controlTools.count, labelOverlap: turn.requiresLabelOverlap).map { $0 as any Tool }
     }
 
     /// The next turn's tools: a pending `switch_phase` wins (taken, so it applies once),

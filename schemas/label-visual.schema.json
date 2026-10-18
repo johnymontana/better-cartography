@@ -1,0 +1,607 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LabelVisualSchemas",
+  "type": "object",
+  "properties": {
+    "side": {
+      "$ref": "#/$defs/LabelPreviewSide"
+    },
+    "preview_id": {
+      "$ref": "#/$defs/LabelPreviewId"
+    },
+    "extent": {
+      "$ref": "#/$defs/LabelPreviewExtent"
+    },
+    "preview_result": {
+      "$ref": "#/$defs/LabelPreviewReply"
+    },
+    "options": {
+      "$ref": "#/$defs/LabelPreviewOptions"
+    },
+    "preview": {
+      "$ref": "#/$defs/LabelPreviewRecord"
+    },
+    "diagnostics": {
+      "$ref": "#/$defs/LabelPlacementDiagnostics"
+    },
+    "request": {
+      "$ref": "#/$defs/LabelOverlapRequest"
+    },
+    "report": {
+      "$ref": "#/$defs/LabelOverlapReport"
+    },
+    "placed_result": {
+      "$ref": "#/$defs/PlacedResult"
+    }
+  },
+  "required": [
+    "side",
+    "preview_id",
+    "extent",
+    "preview_result",
+    "options",
+    "preview",
+    "diagnostics",
+    "request",
+    "report",
+    "placed_result"
+  ],
+  "$defs": {
+    "LabelPreviewSide": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 1,
+      "maximum": 1024
+    },
+    "LabelPreviewId": {
+      "description": "Optional exact current CPU/Final label preview identity.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "LabelPreviewExtent": {
+      "description": "Optional fitted map extent of the CPU/Final label preview.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Bbox"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Bbox": {
+      "description": "Axis-aligned bounding box in the units of whatever CRS it belongs to.",
+      "type": "object",
+      "properties": {
+        "min_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_y": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "min_x",
+        "min_y",
+        "max_x",
+        "max_y"
+      ]
+    },
+    "LabelPreviewReply": {
+      "description": "`label.preview.render`'s result: the record only, never image bytes.",
+      "type": "object",
+      "properties": {
+        "preview": {
+          "$ref": "#/$defs/LabelPreviewRecord"
+        }
+      },
+      "required": [
+        "preview"
+      ]
+    },
+    "LabelPreviewRecord": {
+      "type": "object",
+      "properties": {
+        "preview_id": {
+          "type": "string"
+        },
+        "document_id": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "extent": {
+          "$ref": "#/$defs/Bbox"
+        },
+        "crs": {
+          "type": "string"
+        },
+        "pixel_to_map": {
+          "description": "Affine pixel → map CRS: `[a, b, c, d, e, f]` with\n`x = a·px + c·py + e`, `y = b·px + d·py + f`.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 6,
+          "maxItems": 6
+        },
+        "png_sha256": {
+          "type": "string"
+        },
+        "placed_count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "collision_count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "preserved_count": {
+          "description": "Rendered labels the repair may not change.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "preview_id",
+        "document_id",
+        "revision",
+        "width",
+        "height",
+        "extent",
+        "crs",
+        "pixel_to_map",
+        "png_sha256",
+        "placed_count",
+        "collision_count",
+        "preserved_count",
+        "warnings"
+      ]
+    },
+    "LabelPreviewOptions": {
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "maximum": 1024
+        },
+        "height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "maximum": 1024
+        },
+        "extent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bbox"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "width",
+        "height"
+      ]
+    },
+    "LabelPlacementDiagnostics": {
+      "type": "object",
+      "properties": {
+        "preview": {
+          "$ref": "#/$defs/LabelPreviewRecord"
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlacedLabel"
+          }
+        },
+        "collisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LabelCollision"
+          }
+        }
+      },
+      "required": [
+        "preview",
+        "labels",
+        "collisions"
+      ]
+    },
+    "PlacedLabel": {
+      "description": "A label drawn on the last canvas frame, as [`Session::placed_labels`]\nlists it, for hit testing and the label tool.",
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "feature_id": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "text": {
+          "description": "As drawn: the override's text when it has one.",
+          "type": "string"
+        },
+        "quad": {
+          "description": "The box around the drawn glyphs, turned with the text, in canvas\npoints: top left, top right, bottom right, bottom left (clockwise\nfrom the top left of the text).",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "float"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "anchor": {
+          "description": "The centre of the first baseline, in canvas points: where an\noverride's position puts it.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "float"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "rotation_deg": {
+          "description": "Degrees clockwise from horizontal of the baseline (from the first\nglyph to the last, for text along a line).",
+          "type": "number",
+          "format": "float"
+        },
+        "overridden": {
+          "description": "The feature has a label override.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "layer_id",
+        "feature_id",
+        "text",
+        "quad",
+        "anchor",
+        "rotation_deg",
+        "overridden"
+      ]
+    },
+    "LabelCollision": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "$ref": "#/$defs/LabelRef"
+        },
+        "b": {
+          "$ref": "#/$defs/LabelRef"
+        }
+      },
+      "required": [
+        "a",
+        "b"
+      ]
+    },
+    "LabelRef": {
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "feature_id": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "feature_id"
+      ]
+    },
+    "LabelOverlapRequest": {
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "type": "string"
+        },
+        "preview_id": {
+          "type": "string"
+        },
+        "layer_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "max_iterations": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 1,
+          "maximum": 3,
+          "default": 3
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "operation_id",
+        "preview_id",
+        "layer_ids"
+      ]
+    },
+    "LabelOverlapReport": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/LabelOverlapState"
+        },
+        "preview": {
+          "$ref": "#/$defs/LabelPreviewRecord"
+        },
+        "proposal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProposalRecord"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "iterations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LabelOverlapIteration"
+          }
+        },
+        "remaining_collisions": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "preserved_count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "stop_reason": {
+          "$ref": "#/$defs/LabelOverlapStop"
+        }
+      },
+      "required": [
+        "state",
+        "preview",
+        "iterations",
+        "remaining_collisions",
+        "preserved_count",
+        "stop_reason"
+      ]
+    },
+    "LabelOverlapState": {
+      "type": "string",
+      "enum": [
+        "proposal_ready",
+        "no_change",
+        "unresolved"
+      ]
+    },
+    "ProposalRecord": {
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "rationale": {
+          "type": "string"
+        },
+        "document_id": {
+          "type": "string"
+        },
+        "base_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "state": {
+          "$ref": "#/$defs/ProposalState"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StepRecord"
+          }
+        },
+        "committed_revision": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "operation_id",
+        "title",
+        "rationale",
+        "document_id",
+        "base_revision",
+        "state",
+        "steps"
+      ]
+    },
+    "ProposalState": {
+      "type": "string",
+      "enum": [
+        "previewing",
+        "applied",
+        "discarded"
+      ]
+    },
+    "StepRecord": {
+      "description": "One step as prepared, and as committed.",
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string"
+        },
+        "arguments": {
+          "description": "The validated arguments."
+        },
+        "layer_id": {
+          "description": "The layer it writes; `None` for the view.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "layer_revision": {
+          "description": "That layer's revision at `begin`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "path": {
+          "description": "What it writes: `/opacity`, `/blend`, `/visible`, `/name`,\n`/scale_range`, `/style`, `/labels/<feature id>`, `/view/extent`,\n`/columns/<name>` (one column) or `/columns` (joined columns).",
+          "type": "string"
+        },
+        "before": {
+          "description": "The value there at `begin`."
+        },
+        "after": {
+          "description": "The value there after the commit (or found after a failure)."
+        },
+        "column_snapshot": {
+          "description": "The session-owned snapshot of old column values for a committed\n`data.column.set` (#595). It is retained until ledger eviction or\nsession close or document replacement; after replacement the identifier\nis historical metadata, never authority to restore the old table.\nClients cannot choose or mutate this table.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "noop": {
+          "description": "The step changes nothing (the value is already the one asked for).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "operation",
+        "arguments",
+        "path",
+        "before",
+        "noop"
+      ]
+    },
+    "LabelOverlapIteration": {
+      "type": "object",
+      "properties": {
+        "iteration": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "target": {
+          "$ref": "#/$defs/LabelRef"
+        },
+        "collisions_before": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "collisions_after": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "state_sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "iteration",
+        "target",
+        "collisions_before",
+        "collisions_after",
+        "hidden",
+        "state_sha256"
+      ]
+    },
+    "LabelOverlapStop": {
+      "type": "string",
+      "enum": [
+        "resolved",
+        "no_collisions",
+        "no_eligible_label",
+        "no_improvement",
+        "iteration_bound",
+        "oscillation"
+      ]
+    },
+    "PlacedResult": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlacedLabel"
+          }
+        },
+        {
+          "$ref": "#/$defs/LabelPlacementDiagnostics"
+        }
+      ]
+    }
+  }
+}

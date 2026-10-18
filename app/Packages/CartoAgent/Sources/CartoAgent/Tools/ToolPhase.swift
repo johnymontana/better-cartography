@@ -95,6 +95,7 @@ public enum ToolPhase: String, CaseIterable, Codable, Sendable {
         "stroke": ["style.simple.set"], "label": ["label.override.set"], "labels": ["label.override.list"],
         "preset": ["style.preset.apply"],
         "proposal": ["agent.proposal.begin"], "stand": ["agent.proposal.begin"],
+        "overlap": ["agent.proposal.begin_labels"], "overlapping": ["agent.proposal.begin_labels"],
         "export": ["export.raster.run"], "png": ["export.raster.run"], "tiff": ["export.raster.run"],
         "geotiff": ["export.raster.run"], "jpeg": ["export.raster.run"], "svg": ["export.svg.run"],
         "cancel": ["job.registry.cancel"],

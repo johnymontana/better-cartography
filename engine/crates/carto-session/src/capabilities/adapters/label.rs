@@ -80,7 +80,16 @@ fn remove_all(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionErr
 }
 
 /// Empty before the first canvas frame, as `Session::placed_labels` is.
-fn placed(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
+fn placed(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    if let Some(id) = args.opt::<Option<String>>("preview_id")?.flatten() {
+        return Ok(match s.label_placement_diagnostics(&id) {
+            Ok(diagnostics) => Reply::value(
+                result_json(&diagnostics)?,
+                "Measured CPU/Final preview diagnostics; not the Metal canvas",
+            ),
+            Err(error) => Reply::Outcome(error.into_outcome()),
+        });
+    }
     let labels = s.placed_labels();
     let summary = if s.canvas_frame_drawn() {
         format!("{} label(s) on the last canvas frame", labels.len())
@@ -181,7 +190,23 @@ fn query(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&hits)?, summary))
 }
 
+fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let options = crate::LabelPreviewOptions {
+        width: a.get("width")?,
+        height: a.get("height")?,
+        extent: a.opt::<Option<Bbox>>("extent")?.flatten(),
+    };
+    let result = (|| {
+        let completed = s.capture_label_preview(options)?.run()?;
+        s.finish_label_preview(completed)
+    })();
+    Ok(match result {
+        Ok(preview) => Reply::Transport(preview.into()),
+        Err(error) => Reply::Outcome(error.into_outcome()),
+    })
+}
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("label.preview.render", preview),
     ("label.anchor.get", anchor),
     ("label.layer_overrides.remove", remove_all),
     ("label.override.list", list),

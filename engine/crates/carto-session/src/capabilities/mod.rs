@@ -924,9 +924,13 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 9] {
+pub fn files() -> [(&'static str, String); 10] {
     [
         ("capabilities.json", to_file_contents()),
+        (
+            "label-visual.schema.json",
+            crate::label_visual::schema_file_contents(),
+        ),
         (
             "output.schema.json",
             adapters::output::schema_file_contents(),

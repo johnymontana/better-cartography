@@ -1091,6 +1091,79 @@
       }
     },
     {
+      "id": "agent.proposal.begin_labels",
+      "version": 1,
+      "domain": "agent",
+      "kind": "action",
+      "summary": "Stage one measured repair of overlapping labels: at most three candidate re-renders that move or hide colliding pinned labels on the given layers. Labels on locked layers, on layers protected from the Assistant, or protected by live preserve_manual_labels/restrict_region constraints are never changed; labels that do not collide are never touched. proposal_ready stages an ordinary proposal for native Apply (one Undo step); no_change/unresolved stage nothing.",
+      "arguments": [
+        {
+          "name": "operation_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Opaque exact proposal/retry key."
+        },
+        {
+          "name": "preview_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact current label.preview.render identity."
+        },
+        {
+          "name": "layer_ids",
+          "type": "array",
+          "of": {
+            "type": "layer_id"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "1..16 unique target vector layer IDs."
+        },
+        {
+          "name": "max_iterations",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "1..3 actual candidate rerenders; default 3."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "label-visual.schema.json#/$defs/LabelOverlapReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "settings_change",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#47",
+      "tests": [
+        "label_overlap_reduces_collisions_and_applies_as_one_undo_step",
+        "label_overlap_iteration_bound_is_three_candidate_renders",
+        "label_overlap_stale_preview_is_refused",
+        "label_overlap_respects_locks_and_preserve_manual_labels"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_label_overlap",
+          "Session.finish_label_overlap"
+        ],
+        "ffi": [
+          "Engine.invoke"
+        ],
+        "cli": [
+          "label tidy"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "agent.proposal.cancel",
       "version": 1,
       "domain": "agent",
@@ -5913,19 +5986,27 @@
       "version": 1,
       "domain": "label",
       "kind": "inspect",
-      "summary": "The labels the last canvas frame drew, with their boxes in canvas points; empty before the first frame.",
-      "arguments": [],
+      "summary": "Without preview_id, the labels the last canvas frame drew, in canvas points (needs a drawn canvas frame; empty before the first). With the preview_id of label.preview.render, that preview's measured labels and glyph collision pairs in preview pixels; refused once the document revision moved. Measured glyph boxes, not a look at the image.",
+      "arguments": [
+        {
+          "name": "preview_id",
+          "type": "json",
+          "schema": "label-visual.schema.json#/$defs/LabelPreviewId",
+          "unit": "none",
+          "required": false,
+          "doc": "Optional exact CPU/Final preview identity; omitted/null keeps the legacy last-canvas array."
+        }
+      ],
       "result": {
-        "type": "object",
-        "shape": "An array of PlacedLabel: layer_id, feature_id, text, box."
+        "type": "json",
+        "schema": "label-visual.schema.json#/$defs/PlacedResult"
       },
       "availability": {
         "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [
-        "open_document",
-        "metal_device"
+        "open_document"
       ],
       "cancellable": false,
       "undoable": false,
@@ -5936,7 +6017,8 @@
       ],
       "bindings": {
         "session": [
-          "Session.placed_labels"
+          "Session.placed_labels",
+          "Session.label_placement_diagnostics"
         ],
         "ffi": [
           "Engine.placed_labels"
@@ -5947,6 +6029,70 @@
         "native": [
           "CanvasLabelEditor"
         ]
+      }
+    },
+    {
+      "id": "label.preview.render",
+      "version": 1,
+      "domain": "label",
+      "kind": "inspect",
+      "summary": "Render one CPU/Final preview of the current view (or an extent) at 1..1024 px, bound to the document revision, and measure glyph-level label collisions. Returns the preview record (preview_id, revision, extent, pixel_to_map, png_sha256, counts); no image bytes. Document and history unchanged.",
+      "arguments": [
+        {
+          "name": "width",
+          "type": "json",
+          "schema": "label-visual.schema.json#/$defs/LabelPreviewSide",
+          "unit": "pixels",
+          "required": true,
+          "doc": "Required 1..1024 pixels."
+        },
+        {
+          "name": "height",
+          "type": "json",
+          "schema": "label-visual.schema.json#/$defs/LabelPreviewSide",
+          "unit": "pixels",
+          "required": true,
+          "doc": "Required 1..1024 pixels."
+        },
+        {
+          "name": "extent",
+          "type": "json",
+          "schema": "label-visual.schema.json#/$defs/LabelPreviewExtent",
+          "unit": "map_units",
+          "required": false,
+          "doc": "Optional fitted map extent."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "label-visual.schema.json#/$defs/LabelPreviewReply"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#47",
+      "tests": [
+        "label_preview_is_revision_bound_and_leaves_history_unchanged"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_label_preview",
+          "Session.finish_label_preview"
+        ],
+        "ffi": [
+          "Engine.invoke"
+        ],
+        "cli": [
+          "label tidy",
+          "capability invoke"
+        ],
+        "native": []
       }
     },
     {

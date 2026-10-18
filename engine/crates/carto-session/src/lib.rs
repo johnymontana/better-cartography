@@ -407,7 +407,7 @@ pub fn style_sql_helpers() -> Vec<String> {
 
 /// A label drawn on the last canvas frame, as [`Session::placed_labels`]
 /// lists it, for hit testing and the label tool.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PlacedLabel {
     pub layer_id: String,
     pub feature_id: i64,
@@ -1623,6 +1623,7 @@ pub struct Session {
     /// Prepared and recent agent change-sets (#44): in memory only.
     changesets: changeset::ChangeSetLedger,
     proposals: proposal::ProposalLedger,
+    label_visual: label_visual::LabelVisualLedger,
     #[cfg(test)]
     terrain_inspection_test_control: Option<carto_terrain::TerrainReadControl>,
     #[cfg(test)]
@@ -1688,6 +1689,7 @@ impl Session {
             job_journal_root: None,
             changesets: changeset::ChangeSetLedger::default(),
             proposals: proposal::ProposalLedger::default(),
+            label_visual: Default::default(),
             #[cfg(test)]
             terrain_inspection_test_control: None,
             #[cfg(test)]
@@ -2030,6 +2032,7 @@ impl Session {
             std::mem::replace(&mut self.context, context),
             std::mem::replace(&mut self.approvals, approvals),
             std::mem::take(&mut self.proposals),
+            std::mem::take(&mut self.label_visual),
             changesets.map(|ledger| std::mem::replace(&mut self.changesets, ledger)),
         );
         epoch.mark_invalidated();
@@ -4835,8 +4838,11 @@ fn scene_labels(list: &DisplayList) -> Vec<SceneLabel> {
 }
 
 fn scene_label(t: &TextItem) -> Option<SceneLabel> {
-    let feature = t.feature?;
     let quads = carto_render::text_quads(t);
+    scene_label_from_quads(t, &quads)
+}
+fn scene_label_from_quads(t: &TextItem, quads: &[[[f32; 2]; 4]]) -> Option<SceneLabel> {
+    let feature = t.feature?;
     let (first, last) = (quads.first()?, quads.last()?);
     // Along the baseline: straight text is level; text on a path runs from
     // the top left of its first glyph to the top right of its last.
@@ -11538,6 +11544,13 @@ mod import_job_tests {
     }
 }
 
+pub mod label_visual;
+pub use label_visual::{
+    CompletedLabelOverlap, CompletedLabelPreview, LabelCollision, LabelOverlapIteration,
+    LabelOverlapReport, LabelOverlapRequest, LabelOverlapState, LabelOverlapStop, LabelOverlapWork,
+    LabelPlacementDiagnostics, LabelPreview, LabelPreviewOptions, LabelPreviewRecord,
+    LabelPreviewWork, LabelRef,
+};
 mod proposal;
 pub use proposal::{
     CompletedProposalBegin, CompletedProposalPreview, CompletedProposalRetry, PROPOSAL_STEP_ROWS,

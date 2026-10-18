@@ -686,6 +686,7 @@ impl Session {
         let publication = epoch.publication();
         let displaced_epoch = std::mem::replace(&mut self.agent_epoch, next_epoch);
         let displaced_proposals = std::mem::take(&mut self.proposals);
+        let displaced_labels = std::mem::take(&mut self.label_visual);
         epoch.mark_invalidated();
         self.history
             .native_history_control()
@@ -694,7 +695,7 @@ impl Session {
         epoch.finish_invalidation();
         // Shadow databases, render grants and terrain owners can be expensive
         // to release. Only their owner move belongs inside publication.
-        drop((displaced_epoch, displaced_proposals));
+        drop((displaced_epoch, displaced_proposals, displaced_labels));
     }
 
     /// The actual dispatcher, with scoped History and commandless-state guards.
@@ -879,6 +880,7 @@ impl Session {
             return false;
         }
         self.proposals = Default::default();
+        self.label_visual = Default::default();
         self.close_terrain_authoring();
         true
     }
@@ -998,6 +1000,8 @@ const SAFE_ACTIONS: &[&str] = &[
     "view.extent.set",
     "view.extent.set_to_data",
     "view.extent.set_to_features",
+    // #47: deterministic shadow-only label repair; ordinary native Apply only.
+    "agent.proposal.begin_labels",
 ];
 
 /// External job completion needs its own staged/owned publication contract;

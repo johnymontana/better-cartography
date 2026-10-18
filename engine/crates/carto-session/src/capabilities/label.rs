@@ -5,6 +5,58 @@ use super::prelude::*;
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "label.preview.render",
+        version: 1,
+        domain: Domain::Label,
+        kind: Kind::Inspect,
+        summary: "Render one CPU/Final preview of the current view (or an extent) at 1..1024 px, bound to the document revision, and measure glyph-level label collisions. Returns the preview record (preview_id, revision, extent, pixel_to_map, png_sha256, counts); no image bytes. Document and history unchanged.",
+        arguments: &[
+            arg(
+                "width",
+                ValueType::Json {
+                    schema: "label-visual.schema.json#/$defs/LabelPreviewSide",
+                },
+                Unit::Pixels,
+                "Required 1..1024 pixels.",
+            ),
+            arg(
+                "height",
+                ValueType::Json {
+                    schema: "label-visual.schema.json#/$defs/LabelPreviewSide",
+                },
+                Unit::Pixels,
+                "Required 1..1024 pixels.",
+            ),
+            opt(
+                "extent",
+                ValueType::Json {
+                    schema: "label-visual.schema.json#/$defs/LabelPreviewExtent",
+                },
+                Unit::MapUnits,
+                "Optional fitted map extent.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "label-visual.schema.json#/$defs/LabelPreviewReply",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#47",
+        tests: &["label_preview_is_revision_bound_and_leaves_history_unchanged"],
+        bindings: Bindings {
+            session: &[
+                "Session.capture_label_preview",
+                "Session.finish_label_preview",
+            ],
+            ffi: &["Engine.invoke"],
+            cli: &["label tidy", "capability invoke"],
+            native: &[],
+        },
+    },
+    Capability {
         id: "label.override.list",
         version: 1,
         domain: Domain::Label,
@@ -158,14 +210,21 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Label,
         kind: Kind::Inspect,
-        summary: "The labels the last canvas frame drew, with their boxes in canvas points; empty before the first frame.",
-        arguments: &[],
-        result: ValueType::Object {
-            doc: "An array of PlacedLabel: layer_id, feature_id, text, box.",
+        summary: "Without preview_id, the labels the last canvas frame drew, in canvas points (needs a drawn canvas frame; empty before the first). With the preview_id of label.preview.render, that preview's measured labels and glyph collision pairs in preview pixels; refused once the document revision moved. Measured glyph boxes, not a look at the image.",
+        arguments: &[opt(
+            "preview_id",
+            ValueType::Json {
+                schema: "label-visual.schema.json#/$defs/LabelPreviewId",
+            },
+            Unit::None,
+            "Optional exact CPU/Final preview identity; omitted/null keeps the legacy last-canvas array.",
+        )],
+        result: ValueType::Json {
+            schema: "label-visual.schema.json#/$defs/PlacedResult",
         },
         availability: Availability::Implemented,
         effect: Effect::Inspect,
-        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::MetalDevice],
+        prerequisites: &[Prerequisite::OpenDocument],
         cancellable: false,
         undoable: false,
         owner: "#327",
@@ -174,7 +233,10 @@ pub(super) const ROWS: &[Capability] = &[
             "placed_labels_and_anchors_come_from_the_last_canvas_frame",
         ],
         bindings: Bindings {
-            session: &["Session.placed_labels"],
+            session: &[
+                "Session.placed_labels",
+                "Session.label_placement_diagnostics",
+            ],
             ffi: &["Engine.placed_labels"],
             cli: &["capability invoke"],
             native: &["CanvasLabelEditor"],

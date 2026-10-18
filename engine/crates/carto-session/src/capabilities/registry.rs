@@ -378,6 +378,9 @@ fn schema_file(file: &str) -> Option<Value> {
         "context.schema.json" => {
             return serde_json::from_str(&super::context_schema_file_contents()).ok();
         }
+        "label-visual.schema.json" => {
+            return serde_json::from_str(&crate::label_visual::schema_file_contents()).ok();
+        }
         "proposal.schema.json" => {
             return serde_json::from_str(&crate::proposal::schema_file_contents()).ok();
         }

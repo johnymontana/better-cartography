@@ -11,6 +11,60 @@ const RECORD: ValueType = ValueType::Json {
 };
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "agent.proposal.begin_labels",
+        version: 1,
+        domain: Domain::Agent,
+        kind: Kind::Action,
+        summary: "Stage one measured repair of overlapping labels: at most three candidate re-renders that move or hide colliding pinned labels on the given layers. Labels on locked layers, on layers protected from the Assistant, or protected by live preserve_manual_labels/restrict_region constraints are never changed; labels that do not collide are never touched. proposal_ready stages an ordinary proposal for native Apply (one Undo step); no_change/unresolved stage nothing.",
+        arguments: &[
+            ID,
+            arg(
+                "preview_id",
+                ValueType::String,
+                Unit::None,
+                "Exact current label.preview.render identity.",
+            ),
+            arg(
+                "layer_ids",
+                ValueType::Array {
+                    of: &ValueType::LayerId,
+                },
+                Unit::None,
+                "1..16 unique target vector layer IDs.",
+            ),
+            opt(
+                "max_iterations",
+                ValueType::Integer,
+                Unit::None,
+                "1..3 actual candidate rerenders; default 3.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "label-visual.schema.json#/$defs/LabelOverlapReport",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::SettingsChange,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#47",
+        tests: &[
+            "label_overlap_reduces_collisions_and_applies_as_one_undo_step",
+            "label_overlap_iteration_bound_is_three_candidate_renders",
+            "label_overlap_stale_preview_is_refused",
+            "label_overlap_respects_locks_and_preserve_manual_labels",
+        ],
+        bindings: Bindings {
+            session: &[
+                "Session.capture_label_overlap",
+                "Session.finish_label_overlap",
+            ],
+            ffi: &["Engine.invoke"],
+            cli: &["label tidy"],
+            native: &[],
+        },
+    },
+    Capability {
         id: "agent.proposal.begin",
         version: 1,
         domain: Domain::Agent,
