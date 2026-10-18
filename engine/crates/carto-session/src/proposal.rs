@@ -58,6 +58,7 @@ proposal_steps! {
     StylePresetApply => "style.preset.apply",
     LabelLayerOverridesRemove => "label.layer_overrides.remove",
     LayerStyleSetPatch => "layer.style.set_patch",
+    LabelSimpleSet => "label.simple.set",
 }
 /// Step rows whose arguments `proposal.schema.json` spells out (#731), so a model
 /// sees `{layer_id, fill, ...}` for a `style.simple.set` step rather than any
@@ -73,6 +74,7 @@ pub const SPELLED_STEP_ROWS: &[&str] = &[
     "label.override.remove",
     "label.layer_overrides.remove",
     "layer.style.set_patch",
+    "label.simple.set",
 ];
 /// One proposal step: an `operation`-tagged union with one branch per
 /// [`SPELLED_STEP_ROWS`] row, whose `arguments` are that row's argument schema,

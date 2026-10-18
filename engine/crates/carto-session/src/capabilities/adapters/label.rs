@@ -27,6 +27,28 @@ fn list(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(rows, summary))
 }
 
+fn simple_get(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    let simple = s.simple_label(&id)?;
+    let summary = if simple.is_some() {
+        "The first label layer's size, colour and halo width"
+    } else {
+        "The first rule has no label layer, or its size, colour or halo width is SQL"
+    };
+    Ok(Reply::value(result_json(&simple)?, summary))
+}
+
+fn simple_set(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = args.layer_id("layer_id")?;
+    let simple = crate::changeset::simple_label_arguments(args)?;
+    let command = s.prepare_simple_label(&id, &simple)?;
+    Ok(changed(
+        s.execute_command(command)?,
+        "Labels changed",
+        "Labels unchanged",
+    ))
+}
+
 fn set(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let id = args.layer_id("layer_id")?;
     let feature_id: i64 = args.get("feature_id")?;
@@ -213,6 +235,8 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("label.override.remove", remove),
     ("label.override.set", set),
     ("label.placed.list", placed),
+    ("label.simple.get", simple_get),
+    ("label.simple.set", simple_set),
     ("view.feature.query", query),
 ];
 

@@ -4,6 +4,7 @@
   "capability_scope": "full",
   "script": [
     [{"tool": "projection_crs_set", "arguments": {"crs": "EPSG:4326"}}],
-    [{"text": "The verified CRS change completed."}]
+    [{"text": "The verified CRS change completed."}],
+    [{"tool": "finish", "arguments": {"summary": "Reprojected the document to EPSG:4326.", "outcome": "done"}}]
   ]
 }

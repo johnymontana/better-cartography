@@ -913,6 +913,39 @@ fn style_and_label_step_rows_commit_and_revert() {
     ));
     assert_eq!(s.revision(), start + 1, "the revert is one undo step");
     assert_eq!(s.label_overrides(&a).unwrap(), labels, "all three are back");
+    // label.simple.set (#731): a layer whose first rule carries a label; the
+    // step is a /style step and its manual overrides stay as they are.
+    let mut labelled: Value = serde_json::from_str(&style).unwrap();
+    labelled["rules"][0]["symbol"]["layers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type": "label", "text": {"sql": "name"}, "size": 9}));
+    s.set_style_json(&a, &labelled.to_string()).unwrap();
+    let labelled = s.style_json(&a).unwrap();
+    let record = s
+        .begin_change_set(spec(
+            "op-label-size",
+            vec![("label.simple.set", json!({"layer_id": a, "size": 12}))],
+        ))
+        .unwrap();
+    assert_eq!(record.steps[0].path, "/style");
+    let start = s.revision();
+    assert!(matches!(
+        s.commit_change_set("op-label-size").unwrap(),
+        ChangeSetOutcome::Committed(_)
+    ));
+    assert_eq!(s.revision(), start + 1, "one undo step");
+    assert_eq!(s.simple_label(&a).unwrap().unwrap().size, Some(12.0));
+    assert_eq!(
+        s.label_overrides(&a).unwrap(),
+        labels,
+        "manual overrides kept"
+    );
+    assert!(matches!(
+        s.revert_change_set("op-label-size").unwrap(),
+        ChangeSetOutcome::Committed(_)
+    ));
+    assert_eq!(s.style_json(&a).unwrap(), labelled, "reverted");
     // A raster style.
     let dir = tempfile::tempdir().unwrap();
     let (mut r, id) = raster_session(dir.path());

@@ -354,6 +354,76 @@ fn changeset_step_arguments_accept_json_text() {
         "{errors:?}"
     );
 }
+/// #731: a label.simple.set step stages, applies as one Undo step and keeps
+/// the layer's manual overrides; a wrong field is named at its pointer; a live
+/// restrict_region constraint refuses the layer-wide change.
+#[test]
+fn label_simple_step_proposal_stages_applies_and_refuses_precisely() {
+    let _serial = proposal_test_guard();
+    let (mut s, _dir, id) = fixture();
+    let mut style: Value = serde_json::from_str(&s.style_json(&id).unwrap()).unwrap();
+    style["rules"][0]["symbol"]["layers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type":"label","text":"'Trail'","size":9}));
+    s.set_style_json(&id, &style.to_string()).unwrap();
+    s.take_change_events();
+    let before = s.style_json(&id).unwrap();
+    let base = s.revision();
+    let step = |arguments: Value| -> Value {
+        json!({"title":"Larger labels","rationale":"Label size 9 pt to 12 pt.","base_revision":base,
+            "steps":[{"operation":"label.simple.set","arguments":arguments}]})
+    };
+    let Outcome::ValidationError { errors } = begin_with_key(
+        &mut s,
+        step(json!({"layer_id":id,"text_size":12})),
+        Some("op:run:20"),
+    ) else {
+        panic!("an unknown label field is refused")
+    };
+    assert_eq!(
+        errors
+            .iter()
+            .map(|p| (p.code.as_str(), p.path.as_str()))
+            .collect::<Vec<_>>(),
+        [("unknown_field", "/steps/0/arguments/text_size")]
+    );
+    let Outcome::Success { result, .. } = begin_with_key(
+        &mut s,
+        step(json!({"layer_id":id,"size":12})),
+        Some("op:run:21"),
+    ) else {
+        panic!("a label.simple.set step stages")
+    };
+    assert_eq!(result["state"], "previewing");
+    assert_eq!(s.style_json(&id).unwrap(), before);
+    s.preview_proposal("op:run:21", options()).unwrap();
+    assert!(matches!(
+        s.apply_proposal("op:run:21").unwrap(),
+        ChangeSetOutcome::Committed(_)
+    ));
+    assert_eq!(s.revision(), base + 1);
+    assert_eq!(s.undo_label(), Some("Assistant: Larger labels"));
+    assert_eq!(s.simple_label(&id).unwrap().unwrap().size, Some(12.0));
+    s.undo().unwrap();
+    assert_eq!(s.style_json(&id).unwrap(), before);
+    let constraint = serde_json::from_value(json!({"id":"","kind":"restrict_region","text":"Keep edits inside region","value":null,"scope":{"document_id":s.document_id().to_string(),"layer_ids":[id],"region":{"min_x":0,"min_y":0,"max_x":1,"max_y":1},"stale_layer_ids":[]},"provenance":{"source":"user_explicit","event_id":1,"stated_at_revision":s.revision()},"lifetime":{"kind":"document","expires_at_revision":null},"active":true})).unwrap();
+    s.add_constraint(constraint).unwrap();
+    let revision = s.revision();
+    let refused = begin_with_key(
+        &mut s,
+        json!({"title":"Larger labels","rationale":"Label size 9 pt to 12 pt.","base_revision":revision,
+            "steps":[{"operation":"label.simple.set","arguments":{"layer_id":id,"size":12}}]}),
+        Some("op:run:22"),
+    );
+    assert!(
+        matches!(&refused, Outcome::Denied { reason_code, .. } if reason_code == "policy.constraint"),
+        "{}",
+        refused.to_json()
+    );
+    assert_eq!(s.style_json(&id).unwrap(), before);
+}
+
 #[test]
 fn proposal_stale_unsupported_and_replaced_refuse_without_mutation() {
     let _serial = proposal_test_guard();

@@ -25,12 +25,14 @@ pub(super) fn inverse(step: &StepRecord) -> Result<Vec<(&'static str, Value)>, S
                 "a column-set inverse requires its retained column snapshot".into(),
             ));
         }
-        "layer.style.set" | "style.simple.set" | "style.preset.apply" | "layer.style.set_patch" => {
-            (
-                "layer.style.set",
-                json!({"layer_id":layer_id,"style":before}),
-            )
-        }
+        "layer.style.set"
+        | "style.simple.set"
+        | "style.preset.apply"
+        | "layer.style.set_patch"
+        | "label.simple.set" => (
+            "layer.style.set",
+            json!({"layer_id":layer_id,"style":before}),
+        ),
         "style.raster.set" => (
             "style.raster.set",
             json!({"layer_id":layer_id,"style":before}),

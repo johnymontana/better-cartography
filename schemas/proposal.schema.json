@@ -406,6 +406,51 @@
           "type": "object",
           "properties": {
             "operation": {
+              "const": "label.simple.set"
+            },
+            "arguments": {
+              "description": "Make a layer's labels larger, smaller, recoloured or haloed in one call: a constant size, colour or halo on the first rule's first label layer. Text, placement and manual overrides are kept. Refuses when that rule has no label. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact.",
+              "type": "object",
+              "properties": {
+                "layer_id": {
+                  "description": "The layer's id, as layer.tree.list reports it.",
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                  "x-unit": "none"
+                },
+                "size": {
+                  "description": "Font size; above 0. Also an agent.proposal.begin step's arguments with layer_id.",
+                  "type": "number",
+                  "x-unit": "points"
+                },
+                "color": {
+                  "description": "Text colour.",
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
+                  "x-unit": "none"
+                },
+                "halo_width": {
+                  "description": "Halo width; 0 or more. A label without a halo gets a white one.",
+                  "type": "number",
+                  "x-unit": "points"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "layer_id"
+              ]
+            }
+          },
+          "required": [
+            "operation",
+            "arguments"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
               "type": "string",
               "enum": [
                 "layer.scale_range.set",

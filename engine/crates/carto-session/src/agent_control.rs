@@ -949,6 +949,7 @@ const SAFE_ACTIONS: &[&str] = &[
     "label.layer_overrides.remove",
     "label.override.remove",
     "label.override.set",
+    "label.simple.set",
     "layer.blend.set",
     "layer.lock.set",
     "layer.name.set",

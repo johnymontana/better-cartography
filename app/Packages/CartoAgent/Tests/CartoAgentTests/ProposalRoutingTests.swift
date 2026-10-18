@@ -85,6 +85,7 @@ struct ProposalRoutingTests {
         #expect(names.contains("agent_proposal_begin") && names.contains("layer_tree_list"))
         #expect(!names.contains("agent_proposal_check") && !names.contains("agent_proposal_preview"))
         #expect(names.contains("label_override_list"), "\(names)")
+        #expect(names.contains("label_simple_get"), "\(names)")
         #expect(names.contains("layer_style_get"), "\(names)")
         // The first turn plans the control phase ("stand" hints the proposal row),
         // yet the read of the value a fill change would replace is listed.

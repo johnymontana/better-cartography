@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "read_skill",
+        "arguments": {
+          "id": "style-labels"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "layer_tree_list",
+        "arguments": {}
+      }
+    ],
+    [
+      {
+        "tool": "label_simple_get",
+        "arguments": {
+          "layer_id": "$layer:Countries"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "agent_proposal_begin",
+        "arguments": {
+          "title": "Larger country labels",
+          "rationale": "Label size 9 pt to 12 pt; positions unchanged.",
+          "base_revision": 2,
+          "steps": [
+            {
+              "operation": "label.simple.set",
+              "arguments": {
+                "layer_id": "$layer:Countries",
+                "size": 12
+              }
+            }
+          ]
+        }
+      }
+    ]
+  ]
+}

@@ -40,7 +40,7 @@ struct SimpleStyleCandidatesTests {
                      "Change the stroke cap to butt.", "Replace the whole style with a new fill."] {
             let tools = bridge.generationTools(phase: .styleLabels, request: RoutingRequest(text: text))
             let full = try #require(tools.compactMap { $0 as? ManifestTool }.first { $0.name == "layer_style_set" },
-                                    "Precise advanced style request: \(text)")
+                                    "Precise advanced style request: \(text) \(tools.map(\.name))")
             #expect(full.bridged.jsonTextProperties.isEmpty)
             #expect(try SchemaBridgeTests.encoded(full.parameters)["$defs"]?.objectValue?.isEmpty == false)
         }

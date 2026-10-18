@@ -179,13 +179,16 @@ public struct PhaseRanking: Sendable {
         for id in hinted {
             switch id {
             case "style.simple.set": add("style.simple.get")
+            case "label.simple.set", "label.simple.get": add("label.simple.get")
             case "layer.style.set", "layer.style.set_patch": add("layer.style.get")
             case "label.override.set", "label.override.remove", "label.override.list", "label.layer_overrides.remove":
                 add("layer.style.get"); add("label.override.list")
             default: break
             }
         }
-        if !words.isDisjoint(with: ["label", "labels", "font", "halo", "text"]) { add("layer.style.get"); add("label.override.list") }
+        if !words.isDisjoint(with: ["label", "labels", "font", "halo", "text"]) {
+            add("label.simple.get"); add("layer.style.get"); add("label.override.list")
+        }
         return reads
     }
 
