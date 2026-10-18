@@ -342,6 +342,49 @@ struct ResourceCoordinatorTests {
                                                    budget: ResourceProfile.sixteenGB.kvCacheBudgetBytes))
     }
 
+    /// #731: the Qwen3-30B-A3B pair's weights (the catalog's total_bytes for its text
+    /// and vision entries, ≈16.0 + 2.9 GiB) stay resident together on memory-higher, with
+    /// its 3.5 GiB KV reservation beside them inside the declared budget. memory-16gb
+    /// refuses the 30B text model before loading anything (#509).
+    @Test func theThirtyBPairIsAdmittedOnHigherAndRefusedOnSixteenGB() async throws {
+        let catalog = try ModelCatalog.shipped()
+        let profile = try #require(catalog.profile(id: "qwen3-30b-pair"))
+        let textEntry = try #require(catalog.entry(repo: profile.text.repo))
+        let visionReference = try #require(profile.vision)
+        let visionEntry = try #require(catalog.entry(repo: visionReference.repo))
+        let limits = try #require(profile.runLimits)
+        #expect(textEntry.id == "qwen3-30b-a3b-instruct-2507-4bit" && textEntry.reference == profile.text)
+        #expect(limits.kvCacheBytes == 3_758_096_384 && limits.contextTokens == 32_768)
+        #expect(textEntry.totalBytes > ResourceProfile.sixteenGB.weightsBudgetBytes)
+
+        let higher = ResourceCoordinator(profile: Coordination.higher, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+        let text = ScriptedProvider(role: .text, weightsBytes: textEntry.totalBytes, reference: profile.text)
+        let vision = ScriptedProvider(role: .vision, weightsBytes: visionEntry.totalBytes, reference: visionReference)
+        await higher.register(text, role: .text)
+        await higher.register(vision, role: .vision)
+        for role in [ModelRole.text, .vision] {
+            await higher.release(try await higher.acquireModel(role: role, priority: .userRequest))
+        }
+        let kv = try await higher.reserve(ReservationRequest(kind: .kvCache(.text), bytes: limits.kvCacheBytes,
+                                                             priority: .userRequest, label: "kv"))
+        let resident = await higher.snapshot()
+        #expect(Set(resident.residentModels.keys) == [.text, .vision])
+        #expect(text.unloads == 0 && vision.unloads == 0)
+        #expect(resident.declaredBytes == textEntry.totalBytes + visionEntry.totalBytes + limits.kvCacheBytes)
+        #expect(resident.declaredBytes <= ResourceProfile.higher.declaredBudgetBytes)
+        await higher.release(kv)
+
+        let sixteen = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
+        let small = ScriptedProvider(role: .text, weightsBytes: textEntry.totalBytes, reference: profile.text)
+        await sixteen.register(small, role: .text)
+        let refusal = await #expect(throws: ResourceRefusal.self) {
+            try await sixteen.acquireModel(role: .text, priority: .userRequest)
+        }
+        #expect(refusal?.reason == .budgetExceeded(declared: 0, requested: textEntry.totalBytes,
+                                                   budget: ResourceProfile.sixteenGB.weightsBudgetBytes))
+        #expect(small.loads == 0)
+    }
+
     @Test func loadingReservesWeightsAndEvictionReleasesThem() async throws {
         let coordinator = ResourceCoordinator(profile: Coordination.sixteenGB, pressure: FakeMemoryPressureSource(), thermal: FakeThermalStateSource())
         let recorder = EventRecorder(coordinator)
@@ -573,6 +616,11 @@ struct ResourceCoordinatorTests {
         #expect(ResourceProfile.select(physicalMemoryBytes: 17_179_869_185).id == "memory-higher")
         #expect(ResourceProfile.select(physicalMemoryBytes: 64 << 30) == .higher)
         #expect(ResourceProfile.sixteenGB.residentModelLimit == 1 && ResourceProfile.higher.residentModelLimit == 2)
+        // #731: memory-higher's built-in budgets hold the Qwen3-30B-A3B pair; 16 GB is unchanged.
+        #expect(ResourceProfile.higher.weightsBudgetBytes == 24 << 30 && ResourceProfile.higher.kvCacheBudgetBytes == 4 << 30
+                && ResourceProfile.higher.declaredBudgetBytes == 32 << 30)
+        #expect(ResourceProfile.sixteenGB.weightsBudgetBytes == 4 << 30 && ResourceProfile.sixteenGB.kvCacheBudgetBytes == 1 << 30
+                && ResourceProfile.sixteenGB.declaredBudgetBytes == 6 << 30)
         #expect(ResourceProfile.forProcess(physicalMemoryBytes: 64 << 30, override: "memory-16gb") == .sixteenGB)
         #expect(ResourceProfile.forProcess(physicalMemoryBytes: 64 << 30, override: "nonsense") == .higher)
         #expect(ResourceProfile.forProcess(physicalMemoryBytes: 16 << 30, override: nil) == .sixteenGB)

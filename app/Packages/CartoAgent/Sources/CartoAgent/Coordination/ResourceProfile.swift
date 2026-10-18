@@ -92,10 +92,14 @@ public struct ResourceProfile: Codable, Sendable, Equatable, Identifiable {
         id: "memory-16gb", physicalMemoryUpperBound: 17_179_869_184, residentModelLimit: 1,
         weightsBudgetBytes: 4 * gibibyte, kvCacheBudgetBytes: 1 * gibibyte, declaredBudgetBytes: 6 * gibibyte)
 
-    /// More than 16 GB: text and vision may both stay resident.
+    /// More than 16 GB: text and vision may both stay resident. The weights budget
+    /// admits the Qwen3-30B-A3B pair (#731: ≈16.0 GiB text + ≈2.9 GiB vision) resident
+    /// together; the declared budget leaves room beside it for one 3.5 GiB KV
+    /// reservation and export/preview work. A 32 GB machine selects this profile too and
+    /// would be over-committed by that pair; #509 records measured per-machine budgets.
     public static let higher = ResourceProfile(
         id: "memory-higher", physicalMemoryUpperBound: nil, residentModelLimit: 2,
-        weightsBudgetBytes: 12 * gibibyte, kvCacheBudgetBytes: 4 * gibibyte, declaredBudgetBytes: 20 * gibibyte)
+        weightsBudgetBytes: 24 * gibibyte, kvCacheBudgetBytes: 4 * gibibyte, declaredBudgetBytes: 32 * gibibyte)
 
     public static let builtIn: [ResourceProfile] = [sixteenGB, higher]
 

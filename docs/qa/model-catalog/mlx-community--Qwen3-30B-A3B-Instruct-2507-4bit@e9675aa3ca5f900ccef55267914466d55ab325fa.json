@@ -1,0 +1,420 @@
+{
+  "commit": "e9675aa3ca5f900ccef55267914466d55ab325fa",
+  "config": {
+    "max_position_embeddings": 262144,
+    "quantization": {
+      "bits": 4,
+      "group_size": 64,
+      "model.layers.0.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.1.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.10.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.11.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.12.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.13.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.14.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.15.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.16.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.17.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.18.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.19.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.2.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.20.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.21.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.22.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.23.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.24.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.25.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.26.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.27.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.28.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.29.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.3.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.30.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.31.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.32.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.33.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.34.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.35.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.36.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.37.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.38.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.39.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.4.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.40.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.41.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.42.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.43.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.44.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.45.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.46.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.47.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.5.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.6.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.7.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.8.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      },
+      "model.layers.9.mlp.gate": {
+        "bits": 8,
+        "group_size": 64
+      }
+    }
+  },
+  "files": [
+    {
+      "bytes": 1009,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "README.md",
+      "sha256": "807bed75bf79c5da3e91010127c67338f1fccc35865115fed282635af6d88aab"
+    },
+    {
+      "bytes": 707,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "added_tokens.json",
+      "sha256": "c0284b582e14987fbd3d5a2cb2bd139084371ed9acbae488829a1c900833c680"
+    },
+    {
+      "bytes": 4040,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "chat_template.jinja",
+      "sha256": "40c21f34cf67d8c760ef72f8ad3ae5afad514299d4b06e91dd9a8d705af7b541"
+    },
+    {
+      "bytes": 10866,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "config.json",
+      "sha256": "e1caf81b25b71686af871f1147290a81cbcb81283b638f98957293990e031417"
+    },
+    {
+      "bytes": 239,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "generation_config.json",
+      "sha256": "19d306dd769db12a9d710b44cf7f83b635efbe5166b84fb4358a08fb7d88bb53"
+    },
+    {
+      "bytes": 5321473414,
+      "checked": "lfs.oid; local blob hashed and equal",
+      "path": "model-00001-of-00004.safetensors",
+      "sha256": "70919a0f0b7d86c3100e30dfc2c72eb29909b841f9414b9c5ae3e8673ec9ff8c"
+    },
+    {
+      "bytes": 5366644780,
+      "checked": "lfs.oid; local blob hashed and equal",
+      "path": "model-00002-of-00004.safetensors",
+      "sha256": "1a0387973b19b0bac1201358d1f56989deaf595da34f307ec29777fa6f8469b8"
+    },
+    {
+      "bytes": 5276887419,
+      "checked": "lfs.oid; local blob hashed and equal",
+      "path": "model-00003-of-00004.safetensors",
+      "sha256": "d1a627729b2791dba7db5cda5dd0d24ea4c44c5131981c258598d5d0c80e0df3"
+    },
+    {
+      "bytes": 1216066381,
+      "checked": "lfs.oid; local blob hashed and equal",
+      "path": "model-00004-of-00004.safetensors",
+      "sha256": "b02f0e9f626bd2f5bb41e057216c9d6f594ddeac91cc3f2161cc935d050a12c6"
+    },
+    {
+      "bytes": 119598,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "model.safetensors.index.json",
+      "sha256": "c100efb419233c6be585014ebd9f5a8c2a4fe9de63be6271172f0f70f1c315ea"
+    },
+    {
+      "bytes": 613,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "special_tokens_map.json",
+      "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd"
+    },
+    {
+      "bytes": 11422654,
+      "checked": "lfs.oid; local blob hashed and equal",
+      "path": "tokenizer.json",
+      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+    },
+    {
+      "bytes": 5404,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "tokenizer_config.json",
+      "sha256": "355f2b4e5bad7b01f11ef6cb68ebc176f61b95c3276092ea225b1bea0e01e95c"
+    },
+    {
+      "bytes": 2776833,
+      "checked": "git blob id equal to tree oid (local snapshot); sha256 computed",
+      "path": "vocab.json",
+      "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+    }
+  ],
+  "pinned_at": "2026-10-18",
+  "repo": "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit",
+  "schema_version": 1,
+  "tree": [
+    {
+      "oid": "52373fe24473b1aa44333d318f578ae6bf04b49b",
+      "path": ".gitattributes",
+      "size": 1570,
+      "type": "file"
+    },
+    {
+      "oid": "dc0f464de04d9d257a7ed3d4cf34609105d9f869",
+      "path": "README.md",
+      "size": 1009,
+      "type": "file"
+    },
+    {
+      "oid": "b54f9135e44c1e81047e8d05cb027af8bc039eed",
+      "path": "added_tokens.json",
+      "size": 707,
+      "type": "file"
+    },
+    {
+      "oid": "a18870ad4ba26ac6c43758fc506c1bb6ff206bb4",
+      "path": "chat_template.jinja",
+      "size": 4040,
+      "type": "file"
+    },
+    {
+      "oid": "8e25802c4d7397793cc0c13d1cf8a2ea56399e7c",
+      "path": "config.json",
+      "size": 10866,
+      "type": "file"
+    },
+    {
+      "oid": "a6d85d282d6ae2661cc6146ef840d1706371b91c",
+      "path": "generation_config.json",
+      "size": 239,
+      "type": "file"
+    },
+    {
+      "oid": "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7",
+      "path": "merges.txt",
+      "size": 1671853,
+      "type": "file"
+    },
+    {
+      "lfs": {
+        "oid": "70919a0f0b7d86c3100e30dfc2c72eb29909b841f9414b9c5ae3e8673ec9ff8c",
+        "pointerSize": 135,
+        "size": 5321473414
+      },
+      "oid": "e02e8c2a604ed3d9ddbae348bb4be8e0af60949e",
+      "path": "model-00001-of-00004.safetensors",
+      "size": 5321473414,
+      "type": "file",
+      "xetHash": "095b9fd850fc6a588363df5c181e6be2c9a53b2c5ef22b3289535ba6ad5c3045"
+    },
+    {
+      "lfs": {
+        "oid": "1a0387973b19b0bac1201358d1f56989deaf595da34f307ec29777fa6f8469b8",
+        "pointerSize": 135,
+        "size": 5366644780
+      },
+      "oid": "12b9e3559c4e07d9bdb84f58838a86cfddc98afb",
+      "path": "model-00002-of-00004.safetensors",
+      "size": 5366644780,
+      "type": "file",
+      "xetHash": "fe181bb09687cae40129030f1b33a2be41407e30765eda3dcbd98c06082485ff"
+    },
+    {
+      "lfs": {
+        "oid": "d1a627729b2791dba7db5cda5dd0d24ea4c44c5131981c258598d5d0c80e0df3",
+        "pointerSize": 135,
+        "size": 5276887419
+      },
+      "oid": "f8a75bd5657f25c2d4d7b64b03169038e58ebe52",
+      "path": "model-00003-of-00004.safetensors",
+      "size": 5276887419,
+      "type": "file",
+      "xetHash": "e48a551cace424dd30c7bca5fc8e8d50d1bd491c9bacac6c6962d4df7ed03593"
+    },
+    {
+      "lfs": {
+        "oid": "b02f0e9f626bd2f5bb41e057216c9d6f594ddeac91cc3f2161cc935d050a12c6",
+        "pointerSize": 135,
+        "size": 1216066381
+      },
+      "oid": "d5715af1ac361e1becdc152ea52001839aac18e1",
+      "path": "model-00004-of-00004.safetensors",
+      "size": 1216066381,
+      "type": "file",
+      "xetHash": "d8a03acd52ecf9d68ac2e910670b119a28d4f4b742802427924a492f581ae5e5"
+    },
+    {
+      "oid": "ae751718aa10529e1d9b20462884ace56189e304",
+      "path": "model.safetensors.index.json",
+      "size": 119598,
+      "type": "file"
+    },
+    {
+      "oid": "ac23c0aaa2434523c494330aeb79c58395378103",
+      "path": "special_tokens_map.json",
+      "size": 613,
+      "type": "file"
+    },
+    {
+      "lfs": {
+        "oid": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+        "pointerSize": 133,
+        "size": 11422654
+      },
+      "oid": "cd71f61a15a522601badb3dc960d800d9cb3766c",
+      "path": "tokenizer.json",
+      "size": 11422654,
+      "type": "file",
+      "xetHash": "6aec39639a0a2d1ca966356b8c2b8426a484f80ff80731f44fa8482040713bdf"
+    },
+    {
+      "oid": "1d4fba2de0e94e8f97e08927cfb7d084160c2880",
+      "path": "tokenizer_config.json",
+      "size": 5404,
+      "type": "file"
+    },
+    {
+      "oid": "4783fe10ac3adce15ac8f358ef5462739852c569",
+      "path": "vocab.json",
+      "size": 2776833,
+      "type": "file"
+    }
+  ],
+  "tree_url": "https://huggingface.co/api/models/mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit/tree/e9675aa3ca5f900ccef55267914466d55ab325fa?recursive=1"
+}

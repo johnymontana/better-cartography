@@ -1,0 +1,1 @@
+A second local-model profile, Qwen3 30B-A3B text + Qwen3-VL 4B vision (`qwen3-30b-pair`), is available in the Assistant's Models… window. It is not the default and needs 17.2 GB of weights; the 64 GB-class resource profile's budgets were raised to hold it (24 GiB weights, 32 GiB declared). Macs with 16 GB or less cannot run it (#509). Refs #731.
