@@ -8,7 +8,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Style,
         kind: Kind::Inspect,
-        summary: "Fill, stroke and stroke width of a vector layer's first rule; null when any of them is SQL. Change these with style.simple.set, directly or as an agent.proposal.begin step, with the same {layer_id, fill, stroke, width} arguments.",
+        summary: "Fill, stroke and stroke width of a vector layer's first rule; null when any of them is SQL.",
         arguments: &[LAYER],
         result: ValueType::Object {
             doc: "SimpleStyle: fill, stroke (colors), width (points).",
@@ -36,10 +36,15 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Style,
         kind: Kind::Action,
-        summary: "The one-call way to change a layer's fill colour, stroke colour or stroke width without the whole style; sets them on a vector layer's first rule. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff. Also valid as an agent.proposal.begin step with exactly these arguments.",
+        summary: "Set the fill colour, stroke colour and stroke width of a vector layer's first rule. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff.",
         arguments: &[
             LAYER,
-            opt("fill", ValueType::Color, Unit::None, "Fill colour."),
+            opt(
+                "fill",
+                ValueType::Color,
+                Unit::None,
+                "Fill colour. The one-call way to change fill, stroke or width without the whole style; these flat fields are also an agent.proposal.begin step's arguments.",
+            ),
             opt("stroke", ValueType::Color, Unit::None, "Stroke colour."),
             opt("width", ValueType::Number, Unit::Points, "Stroke width."),
         ],

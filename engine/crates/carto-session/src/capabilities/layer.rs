@@ -455,7 +455,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Layer,
         kind: Kind::Inspect,
-        summary: "A layer's style as JSON (a vector style; a raster layer's raster style through the same JSON surface) or typed rules. Edit one value with layer.style.set_patch at its JSON pointer (label size: /rules/0/symbol/layers/<index of the layer whose type is \"label\">/size); send the whole edited document back with layer.style.set; for fill/stroke/width prefer style.simple.set.",
+        summary: "A layer's style as JSON (a vector style; a raster layer's raster style through the same JSON surface) or typed rules.",
         arguments: &[LAYER],
         result: ValueType::Json {
             schema: "style.schema.json",
@@ -484,7 +484,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Layer,
         kind: Kind::Action,
-        summary: "Only for replacing the whole style: `style` is the complete document layer.style.get returns ({rules:[...]}), never single fields. For one field use style.simple.set or layer.style.set_patch. Replace a vector layer's whole style with validated JSON or typed rules: rules, filters, symbol layers (each tagged with its \"type\"), labels, SQL properties. A raster layer's style is style.raster.set's. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff.",
+        summary: "Replace a vector layer's whole style with validated JSON or typed rules: rules, filters, symbol layers (each tagged with its \"type\"), labels, SQL properties. A raster layer's style is style.raster.set's. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff.",
         arguments: &[
             LAYER,
             arg(
@@ -493,7 +493,7 @@ pub(super) const ROWS: &[Capability] = &[
                     schema: "style.schema.json",
                 },
                 Unit::None,
-                "The complete vector style (schemas/style.schema.json).",
+                "The complete vector style (schemas/style.schema.json), {rules:[...]} as layer.style.get returns it, never single fields; for fill/stroke/width use style.simple.set, for one value layer.style.set_patch.",
             ),
         ],
         result: ValueType::Boolean,
@@ -533,7 +533,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Layer,
         kind: Kind::Action,
-        summary: "Edit part of a vector layer's style: replace, add or remove values at JSON pointers into layer.style.get's document, in order; the result is validated as layer.style.set validates a style, and every value the patch does not touch is kept. Label size example: [{\"op\":\"replace\",\"path\":\"/rules/0/symbol/layers/1/size\",\"value\":12}] where layer 1 is the symbol layer whose type is \"label\". Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff.",
+        summary: "Edit part of a vector layer's style: replace, add or remove values at JSON pointers into layer.style.get's document, in order; the result is validated as layer.style.set validates a style, and every value the patch does not touch is kept. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff.",
         arguments: &[
             LAYER,
             arg(
@@ -544,7 +544,7 @@ pub(super) const ROWS: &[Capability] = &[
                     },
                 },
                 Unit::None,
-                "Operations {op: replace|add|remove, path: \"/rules/0/symbol/layers/1/width\", value}; add at an array index inserts, \"-\" appends.",
+                "Operations {op: replace|add|remove, path: \"/rules/0/symbol/layers/1/width\", value}; add at an array index inserts, \"-\" appends. Label size: replace /rules/0/symbol/layers/<index of the layer whose type is \"label\">/size.",
             ),
         ],
         result: ValueType::Boolean,
