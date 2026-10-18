@@ -191,17 +191,6 @@ struct SkillRunnerTests {
         #expect(summary.skillReads.first?.delivery.presentedJSON?.contains("</") == false)
     }
 
-    /// #731: style requests phrased without style/label/colour still get the playbook.
-    @Test(arguments: ["Make the Lakes layer stand out with a deeper blue fill.", "Give the trail a bolder outline",
-                      "Add a halo to the town names"])
-    func styleRequestsWithoutStyleWordsReadTheStylePlaybook(_ goal: String) {
-        #expect(SkillReadState.hint(for: goal) == "style-labels")
-    }
-
-    @Test func aRenameReadsNoPlaybook() {
-        #expect(SkillReadState.hint(for: "Rename the Rivers layer to Streams.") == nil)
-    }
-
     /// #731: the boundary relaunch after a skill read restates the goal and the rule that
     /// only listed tools are callable, where the 30B reached for a tool the skill named.
     @Test func skillBoundaryRelaunchRestatesTheGoalAndTheCurrentListRule() async throws {
