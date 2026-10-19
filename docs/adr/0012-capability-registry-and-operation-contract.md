@@ -1432,6 +1432,17 @@ reported by `data.layer.describe`).
   `/path_or_url`), and remote PMTiles inspection is only reachable through
   `tile.pmtiles.import`, which asks first; the user's own `carto tiles info` and
   `Engine.tiles_info` still read URLs.
+
+  Amended 2026-10-18 (#616): the narrowing stands. Remote inspection is the separate
+  inspect row `tile.pmtiles_url.describe` (argument `url`, a `ValueType::Url`, so anything
+  but `http(s)://` is `validation_error` `format` at `/url` before the policy runs). It
+  declares `Prerequisite::Network`, so `policy::rule_for` gives it `policy.download` with
+  the URL as the approval's destination and no byte estimate; it commits nothing and runs
+  inline without a job, bounded by GDAL's HTTP timeouts. The local row
+  `tile.pmtiles.describe` is unchanged, and "arguments are exactly the manifest's" holds
+  again for both rows. A remote variant of a local inspect or import row is named
+  `<domain>.<object>_url.<verb>`, takes a `url` argument and needs the network; the local
+  row stays a `local_path` row.
 - `data.database.import`/`query` and `carto import`/`sql` share
   `carto_session::{import_into_database, query_database, default_table_name}`; a query
   of a database file that does not exist is refused and makes no file (`carto sql` made
