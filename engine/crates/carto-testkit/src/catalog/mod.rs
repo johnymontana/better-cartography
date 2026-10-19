@@ -26,7 +26,7 @@
 //!   manifest. [`fixtures::read`] refuses bytes that do not match.
 //! - [`conformance`]: the scenarios every provider adapter runs, returning
 //!   typed [`Violation`](conformance::Violation)s.
-//! - [`bench`]: [`StageTimer`](bench::StageTimer) separates catalog,
+//! - [`bench`](mod@bench): [`StageTimer`](bench::StageTimer) separates catalog,
 //!   search, network, decode, import and render time and bytes.
 //!
 //! # The seam for `carto-catalog` (#51)
@@ -37,12 +37,19 @@
 //!
 //! | Harness | Product (#51) |
 //! |---|---|
-//! | [`Case`](conformance::Case) | `PlanRequest` plus the frozen `Area` |
-//! | [`PlanFacts`](conformance::PlanFacts) | `AcquisitionPlan` (`area` → `aoi`, `estimates.download_bytes` → `download`, `requested_detail`, `licence.status`, `stages`) |
+//! | [`Case`](conformance::Case) | `PlanRequest` plus the frozen `Area`, planned against a test descriptor: a clone of the real one with `detail = Some(case.requested_detail)` and `licence.status = case.licence` (#51's `PlanRequest` has neither) |
+//! | [`PlanFacts`](conformance::PlanFacts) | `AcquisitionPlan` (`area` → `aoi` with `crs`, `axis_order`, `bounds` and `polygon_wkt: None`, `estimates.download_bytes` → `download`, `requested_detail`, `licence.status`, `stages`) |
 //! | [`Estimate`](conformance::Estimate) | `Estimate<u64>` (`value: None` + `reason` → `Unknown`) |
-//! | [`RunFacts`](conformance::RunFacts) | `SourceSnapshot` before commit (`delivered_detail`, `resolved_assets` → `asset_identities`, `completeness`) |
+//! | [`RunFacts`](conformance::RunFacts) | `SourceSnapshot` before commit (`delivered_detail`, `None` when unknown; `resolved_assets` → `asset_identities`; `completeness`) |
 //! | [`Completeness`](conformance::Completeness) | `Completeness` plus job outcomes (cancelled, throttled, auth required) |
-//! | [`CommitFacts`](conformance::CommitFacts) | the document transaction and its `SourceSnapshot` as provenance |
+//! | [`CommitFacts`](conformance::CommitFacts) | the document transaction and its `SourceSnapshot` as provenance, stored names accepted (`provider_id`, `requested_area`, `resolved_assets`; see [`PROVENANCE_ALIASES`](conformance::PROVENANCE_ALIASES)) |
+//!
+//! A provider whose product fixes its detail (Natural Earth's `1:10m`)
+//! overrides [`ConformanceSubject::fixed_detail`](conformance::ConformanceSubject::fixed_detail),
+//! so the harness requests that detail and accepts it delivered. The
+//! design's explicit "keep completed subset" publication is not covered by
+//! the `commit(run, control)` seam; the suite checks the default, which
+//! publishes nothing that is not complete.
 //!
 //! A provider adapter (#339, #340, #353 …) writes that mapping in its own
 //! tests, implementing [`ConformanceSubject`](conformance::ConformanceSubject)

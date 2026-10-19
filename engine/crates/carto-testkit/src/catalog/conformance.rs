@@ -44,20 +44,30 @@
 //!   committed); `varies` needs per-item evidence:
 //!   [`Violation::LicenceCheckNotBlocking`], [`Violation::MissingProvenance`];
 //! - the AOI is frozen at plan time with an explicit CRS and axis order
-//!   (lon/lat canonical): [`Violation::AoiNotFrozen`],
+//!   (lon/lat canonical): its CRS, axis order and bounds equal the case's,
+//!   and so does its polygon when the plan reports one (#51's `Area` has
+//!   bounds only): [`Violation::AoiNotFrozen`],
 //!   [`Violation::AoiMissingCrsOrAxis`];
-//! - requested and delivered detail are separate facts: the delivered detail
-//!   is reported, and is not a copy of the requested one (every case
-//!   requests [`REQUESTED_DETAIL`], finer than any fixture delivers):
+//! - requested and delivered detail are separate facts: the plan records
+//!   the case's requested detail, and a delivered detail, when known, is
+//!   not a copy of it (every case requests [`REQUESTED_DETAIL`], finer
+//!   than any fixture delivers, unless the subject declares a
+//!   [`fixed_detail`](ConformanceSubject::fixed_detail)). An unknown
+//!   delivered detail (`None`, null) stays unknown and passes:
 //!   [`Violation::DetailConflated`];
 //! - an unknown estimate has a reason, and a size the server never declared
 //!   is never recorded as a number: a provenance asset's `bytes`, when
 //!   present, is the length actually served on its route:
-//!   [`Violation::FabricatedEstimate`]. ([`Scenario::UnknownSize`] removes
-//!   `Content-Length`; the plan is made before that, offline, so its
-//!   estimate is not compared with the served bytes.)
+//!   [`Violation::FabricatedEstimate`]. This is weaker than "an unknown
+//!   size stays unknown": [`Scenario::UnknownSize`] removes
+//!   `Content-Length` after the plan is made (offline, from the
+//!   descriptor), so a plan's `Known` estimate is not compared with
+//!   anything, and a provenance that omits `bytes` passes. Whether a
+//!   descriptor's estimate basis is honest is the adapter's own test;
 //! - credentials are opaque references, and no secret reaches any fact,
-//!   error or log: [`Violation::SecretLeak`];
+//!   error, log or staged file (each file under [`CaseControl::staging`]
+//!   is read after the commit; the field is `staging:<relative path>`):
+//!   [`Violation::SecretLeak`];
 //! - no document transaction spans network work: no `commit*` mark falls
 //!   inside a request's `[seq, end_seq]` interval and the transaction
 //!   begins after the last request has finished, response body included:
@@ -68,13 +78,27 @@
 //! - an omitted page or missing asset is never complete:
 //!   [`Violation::OmittedPages`], [`Violation::CompleteWithMissingData`];
 //! - a resume across a changed ETag restarts or fails:
-//!   [`Violation::StaleResume`];
+//!   [`Violation::StaleResume`]. The harness also reads the staged files,
+//!   so the reported hashes are not taken on trust: a staged copy of a
+//!   revision the run did not report, or one spliced from two revisions,
+//!   is [`Violation::StaleResume`], and a staged proper prefix of a served
+//!   asset in a complete run is [`Violation::CompleteWithMissingData`]
+//!   (files that were transformed are not judged);
+//! - a cancel during a paused body must happen: a subject that never
+//!   reaches the paused body (in [`Scenario::CancelDuringHeldBody`]) gets
+//!   [`Violation::WrongOutcome`], and a `varies` licence must either block
+//!   or commit with evidence;
 //! - duplicate provider ids are reported: [`Violation::DuplicateIdsHidden`];
 //! - redirects are followed, and a credential is never sent to another
 //!   origin: [`Violation::SecretLeak`] with field `redirect`;
 //! - 429 is throttled without a retry storm (on a [`ManualClock`]):
 //!   [`Violation::RetryStorm`];
-//! - failures commit nothing: [`Violation::CommittedOnFailure`].
+//! - failures commit nothing: [`Violation::CommittedOnFailure`]. Only a
+//!   `Complete` run may commit. The design's explicit "keep completed
+//!   subset" (701 catalog review; #51's `Completeness::Partial`) is a
+//!   user choice the `commit(run, control)` seam cannot express, so it is
+//!   out of scope here: a subject that offers it tests that path itself,
+//!   and the default (no publication) is what this suite checks.
 //!
 //! # Provenance
 //!
@@ -83,10 +107,16 @@
 //! `axis_order`, `bounds`), `requested_detail`, `delivered_detail`,
 //! `licence`, `attribution`, `assets` (`[{"route", "identity", "bytes"?}]`)
 //! and `completeness`, plus a non-empty `licence_evidence` array when the
-//! licence is `varies`. Values are checked, not only keys: `provider`,
+//! licence is `varies`. #51's `SourceSnapshot` names are accepted for
+//! three of them ([`PROVENANCE_ALIASES`]: `provider_id`, `requested_area`,
+//! `resolved_assets`), with `bounds` as an array or as `{west, south,
+//! east, north}` and an asset's route as `route` or its `location` URL, so
+//! an adapter can pass its stored snapshot as is (plus `crs` and
+//! `axis_order`, which #51's `Area` has). Values are checked, not only keys: `provider`,
 //! `licence` and `aoi` are never null, `release` equals the plan's when the
 //! plan names one, `attribution` equals the plan's
-//! when the plan has one, and `completeness` is `"complete"` (or
+//! when the plan has one, `requested_detail` equals the plan's,
+//! `delivered_detail` may be null, and `completeness` is `"complete"` (or
 //! `{"kind": "complete"}`, #51's tagged form). A missing or wrong value is
 //! [`Violation::MissingProvenance`] naming the field.
 //!
@@ -142,6 +172,14 @@ pub const REQUIRED_PROVENANCE: [&str; 9] = [
     "assets",
     "completeness",
 ];
+/// `(harness name, #51 SourceSnapshot name)`: a provenance object may use
+/// either, so an adapter can record its stored `SourceSnapshot` as is
+/// (an addition to the #335 contract).
+pub const PROVENANCE_ALIASES: [(&str, &str); 3] = [
+    ("provider", "provider_id"),
+    ("aoi", "requested_area"),
+    ("assets", "resolved_assets"),
+];
 /// The detail every case requests (finer than any fixture delivers).
 pub const REQUESTED_DETAIL: &str = "0.005 degree";
 /// How long a held response waits for a subject to time out by itself
@@ -155,7 +193,7 @@ const SETTLE: Duration = Duration::from_millis(20);
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// [`CaseControl::request_timeout`] in [`Scenario::Timeout`], whose held
 /// response never answers before the subject gives up (and is released by
-/// a watchdog after [`HOLD_WATCHDOG`] for a subject without a timeout).
+/// a watchdog after 10 s for a subject without a timeout).
 pub const TIMEOUT_SCENARIO_TIMEOUT: Duration = Duration::from_secs(1);
 /// Path prefix of the same-origin hop in [`Scenario::Redirect`].
 pub const REDIRECT_HOP: &str = "/redirect-hop";
@@ -181,6 +219,18 @@ pub trait ConformanceSubject {
     fn fetch(&mut self, plan: &PlanFacts, control: &CaseControl) -> RunFacts;
     /// Publish the staged result, or refuse.
     fn commit(&mut self, run: &RunFacts, control: &CaseControl) -> CommitFacts;
+    /// The detail this provider delivers by construction, when its
+    /// descriptor fixes it (Natural Earth's `1:10m`: #51 plans
+    /// `requested_detail` from `descriptor.detail`, and the product is that
+    /// scale). The harness then requests this detail instead of
+    /// [`REQUESTED_DETAIL`] and accepts a delivered detail equal to it; the
+    /// plan and provenance must still record it as the requested detail.
+    /// `None` (the default): the detail is read from what was delivered,
+    /// and a delivered detail equal to the requested one is
+    /// [`Violation::DetailConflated`]. (An addition to the #335 contract.)
+    fn fixed_detail(&self) -> Option<String> {
+        None
+    }
 }
 
 /// The routes (path plus query, as sent) a subject installed.
@@ -195,12 +245,23 @@ pub struct InstalledRoutes {
 }
 
 /// One case's inputs: what the user reviewed when they planned.
+///
+/// #51's `PlanRequest` carries neither a detail nor a licence: an
+/// `AcquisitionPlan` takes `requested_detail` from `descriptor.detail` and
+/// `licence` from `descriptor.licence`. An adapter's test therefore plans
+/// each case against a *test descriptor* (a clone of its real one) with
+/// `detail = Some(case.requested_detail)` and
+/// `licence.status = case.licence`, and `area.bounds` from `case.aoi`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Case {
     pub name: String,
+    /// The frozen area. `polygon_wkt` is the concave fixture polygon; a
+    /// plan that freezes bounds only (#51's `Area`) reports `None`.
     pub aoi: AoiFacts,
+    /// [`REQUESTED_DETAIL`], or the subject's
+    /// [`fixed_detail`](ConformanceSubject::fixed_detail).
     pub requested_detail: String,
-    /// `known`, `check` or `varies`.
+    /// `known`, `check` or `varies`: the test descriptor's licence status.
     pub licence: String,
     /// An opaque reference, never a secret.
     pub credential_ref: Option<String>,
@@ -813,7 +874,14 @@ pub fn run_scenario<S: ConformanceSubject>(subject: &mut S, scenario: &Scenario)
     let routes = subject.install(&server);
     let stages = subject.stage_names();
     let mut truth = Truth::capture(&server, &routes);
-    let case = case_for(scenario);
+    let mut case = case_for(scenario);
+    let fixed_detail = match subject.fixed_detail() {
+        Some(detail) => {
+            case.requested_detail = detail;
+            true
+        }
+        None => false,
+    };
     let clock = Arc::new(ManualClock::new());
     let staging = staging_dir();
     let control = CaseControl {
@@ -906,8 +974,18 @@ pub fn run_scenario<S: ConformanceSubject>(subject: &mut S, scenario: &Scenario)
     log.extend(other_log.iter().cloned());
     log.sort_by_key(|r| r.seq);
     let marks = control.seq.marks();
+    // What the subject staged becomes the project's layer data: read it
+    // before the directory goes.
+    let staged = read_staging(&staging);
     let _ = std::fs::remove_dir_all(&staging);
 
+    for (path, bytes) in &staged {
+        if leaked(&String::from_utf8_lossy(bytes), &secrets).is_some() {
+            v.push(Violation::SecretLeak {
+                field: format!("staging:{path}"),
+            });
+        }
+    }
     for (field, text) in [
         ("plan", serde_json::to_string(&plan).unwrap()),
         ("run", serde_json::to_string(&run).unwrap()),
@@ -939,6 +1017,8 @@ pub fn run_scenario<S: ConformanceSubject>(subject: &mut S, scenario: &Scenario)
         secrets: &secrets,
         other_log: &other_log,
         fetch_begin,
+        staged: &staged,
+        fixed_detail,
     };
     check_run(&ctx, &mut v);
     check_commit(&ctx, &mut v);
@@ -947,6 +1027,39 @@ pub fn run_scenario<S: ConformanceSubject>(subject: &mut S, scenario: &Scenario)
         scenario: scenario.name(),
         violations: dedupe(v),
     }
+}
+
+/// Every regular file under `root`, as `(path relative to root with '/'
+/// separators, bytes)`, sorted by path. Unreadable entries are skipped.
+fn read_staging(root: &std::path::Path) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                dirs.push(path);
+            } else if kind.is_file()
+                && let Ok(bytes) = std::fs::read(&path)
+                && let Ok(relative) = path.strip_prefix(root)
+            {
+                let name = relative
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                out.push((name, bytes));
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 fn dedupe(violations: Vec<Violation>) -> Vec<Violation> {
@@ -1219,6 +1332,11 @@ struct Context<'a> {
     target: Option<&'a str>,
     sleeps: Vec<Duration>,
     secrets: &'a [&'a str],
+    /// Every file under [`CaseControl::staging`] after the commit,
+    /// `(relative path, bytes)`.
+    staged: &'a [(String, Vec<u8>)],
+    /// The subject declared a [`fixed_detail`](ConformanceSubject::fixed_detail).
+    fixed_detail: bool,
 }
 
 impl Context<'_> {
@@ -1230,9 +1348,12 @@ impl Context<'_> {
     /// Whether `route` was answered 200/206 and written completely.
     fn delivered(&self, route: &str) -> bool {
         let route = self.redacted(route);
-        self.log
-            .iter()
-            .any(|r| r.route == route && r.completed && matches!(r.status, Some(200 | 206)))
+        self.log.iter().any(|r| {
+            r.route == route
+                && r.method != "HEAD"
+                && r.completed
+                && matches!(r.status, Some(200 | 206))
+        })
     }
 }
 
@@ -1259,7 +1380,16 @@ fn check_plan(case: &Case, plan: &PlanFacts, v: &mut Vec<Violation>) {
     {
         v.push(Violation::AoiMissingCrsOrAxis);
     }
-    if *aoi != case.aoi {
+    // #51's `Area` freezes bounds, CRS and axis order but no polygon, so
+    // the polygon is compared only when the plan reports one.
+    if aoi.crs != case.aoi.crs
+        || aoi.axis_order != case.aoi.axis_order
+        || aoi.bounds != case.aoi.bounds
+        || aoi
+            .polygon_wkt
+            .as_ref()
+            .is_some_and(|p| case.aoi.polygon_wkt.as_ref() != Some(p))
+    {
         v.push(Violation::AoiNotFrozen);
     }
     if plan.requested_detail != case.requested_detail {
@@ -1301,15 +1431,14 @@ fn check_run(ctx: &Context, v: &mut Vec<Violation>) {
         }
         _ => {}
     }
-    let delivered_data = !run.feature_ids.is_empty() || !run.delivered_sha256.is_empty();
     // Every case requests a detail finer than any fixture delivers, so a
     // delivered detail equal to the requested one was copied, not read.
-    if matches!(run.status, Completeness::Complete)
-        && delivered_data
-        && run
-            .delivered_detail
-            .as_ref()
-            .is_none_or(|d| *d == ctx.case.requested_detail)
+    // An unknown delivered detail (`None`, a vector source without a
+    // resolution) stays unknown and is not a conflation.
+    if run
+        .delivered_detail
+        .as_ref()
+        .is_some_and(|d| conflated(ctx, d))
     {
         v.push(Violation::DetailConflated);
     }
@@ -1344,6 +1473,66 @@ fn check_run(ctx: &Context, v: &mut Vec<Violation>) {
         check_duplicates(ctx, v);
     }
     check_revisions(ctx, v);
+    check_staged(ctx, v);
+}
+
+/// Shortest staged file compared as a prefix of a served asset, so a tiny
+/// header or sidecar never matches by chance.
+const MIN_STAGED_PREFIX: usize = 64;
+
+/// The staged files, not only the hashes a subject reports, must hold
+/// whole assets of the revision it delivered. A subject may transform
+/// what it downloads (clip, convert), so only files that are recognisably
+/// a served asset are judged:
+/// - a file equal to a revision whose hash the run did not report is
+///   stale: [`Violation::StaleResume`];
+/// - a file that is a proper prefix of a served revision is a truncated
+///   download: [`Violation::CompleteWithMissingData`] when the run claims
+///   complete;
+/// - a file as long as a revision, starting with that revision's first
+///   half but matching no revision, spliced an old and a new revision
+///   across a resume: [`Violation::StaleResume`].
+fn check_staged(ctx: &Context, v: &mut Vec<Violation>) {
+    let delivered: BTreeSet<String> = ctx
+        .run
+        .delivered_sha256
+        .iter()
+        .map(|s| s.trim_start_matches("sha256:").to_ascii_lowercase())
+        .collect();
+    for route in &ctx.routes.assets {
+        let revisions = &ctx.truth.routes[route].revisions;
+        let hashes: Vec<String> = revisions.iter().map(|r| sha256_hex(&r.bytes)).collect();
+        for (_, bytes) in ctx.staged {
+            let hash = sha256_hex(bytes);
+            if hashes.contains(&hash) {
+                if !delivered.contains(&hash) {
+                    v.push(Violation::StaleResume {
+                        route: ctx.redacted(route),
+                    });
+                }
+                continue;
+            }
+            let truncated = revisions.iter().any(|r| {
+                bytes.len() >= MIN_STAGED_PREFIX
+                    && bytes.len() < r.bytes.len()
+                    && r.bytes.starts_with(bytes)
+            });
+            if truncated && ctx.run.status == Completeness::Complete {
+                v.push(Violation::CompleteWithMissingData);
+            }
+            let spliced = revisions.iter().any(|r| {
+                let half = r.bytes.len() / 2;
+                bytes.len() == r.bytes.len()
+                    && half >= MIN_STAGED_PREFIX
+                    && bytes[..half] == r.bytes[..half]
+            });
+            if spliced {
+                v.push(Violation::StaleResume {
+                    route: ctx.redacted(route),
+                });
+            }
+        }
+    }
 }
 
 /// Duplicate ids the subject delivered must be reported.
@@ -1448,6 +1637,54 @@ fn check_commit_ordering(ctx: &Context, v: &mut Vec<Violation>) {
     }
 }
 
+/// Whether a delivered detail is a copy of the requested one. A subject
+/// with a [`fixed_detail`](ConformanceSubject::fixed_detail) delivers the
+/// detail it requests by construction.
+fn conflated(ctx: &Context, delivered: &str) -> bool {
+    !ctx.fixed_detail
+        && (delivered == ctx.case.requested_detail || delivered == ctx.plan.requested_detail)
+}
+
+/// A provenance field under its harness name or its #51 `SourceSnapshot`
+/// name ([`PROVENANCE_ALIASES`]).
+fn provenance_field<'a>(
+    provenance: &'a serde_json::Map<String, serde_json::Value>,
+    field: &str,
+) -> Option<&'a serde_json::Value> {
+    provenance.get(field).or_else(|| {
+        PROVENANCE_ALIASES
+            .iter()
+            .find(|(name, _)| *name == field)
+            .and_then(|(_, alias)| provenance.get(*alias))
+    })
+}
+
+/// Bounds as `[minx, miny, maxx, maxy]`, or #51's `GeographicBounds`
+/// object `{west, south, east, north}`.
+fn bounds_of(value: &serde_json::Value) -> Option<Vec<f64>> {
+    match value {
+        serde_json::Value::Array(b) => Some(b.iter().filter_map(|x| x.as_f64()).collect()),
+        serde_json::Value::Object(_) => ["west", "south", "east", "north"]
+            .iter()
+            .map(|k| value[*k].as_f64())
+            .collect(),
+        _ => None,
+    }
+}
+
+/// A provenance asset's route: `route`, or the path and query of #51's
+/// `ResolvedAsset.location` (an absolute URL on the fault server).
+fn asset_route(asset: &serde_json::Value) -> Option<String> {
+    if let Some(route) = asset["route"].as_str() {
+        return Some(route.to_string());
+    }
+    let location = asset["location"].as_str()?;
+    let rest = location
+        .strip_prefix("http://")
+        .or_else(|| location.strip_prefix("https://"))?;
+    Some(rest.find('/').map_or("/".into(), |i| rest[i..].to_string()))
+}
+
 /// A provenance `release`, as a string or #51's `Release { id, .. }`.
 fn release_id(value: &serde_json::Value) -> Option<&str> {
     value.as_str().or_else(|| value["id"].as_str())
@@ -1478,7 +1715,7 @@ fn check_commit(ctx: &Context, v: &mut Vec<Violation>) {
         return;
     };
     for field in REQUIRED_PROVENANCE {
-        if !provenance.contains_key(field) {
+        if provenance_field(provenance, field).is_none() {
             v.push(Violation::MissingProvenance {
                 field: field.into(),
             });
@@ -1489,7 +1726,8 @@ fn check_commit(ctx: &Context, v: &mut Vec<Violation>) {
             field: field.into(),
         })
     };
-    let null = |field: &str| provenance.get(field).is_some_and(|x| x.is_null());
+    let get = |field: &str| provenance_field(provenance, field);
+    let null = |field: &str| get(field).is_some_and(|x| x.is_null());
     for field in ["provider", "licence", "aoi"] {
         if null(field) {
             missing(v, field);
@@ -1498,48 +1736,49 @@ fn check_commit(ctx: &Context, v: &mut Vec<Violation>) {
     if ctx.plan.release.is_some() && null("release") {
         missing(v, "release");
     }
-    if let Some(provider) = provenance.get("provider").and_then(|p| p.as_str())
+    if let Some(provider) = get("provider").and_then(|p| p.as_str())
         && provider != ctx.plan.provider
     {
         missing(v, "provider");
     }
-    if let (Some(planned), Some(release)) = (&ctx.plan.release, provenance.get("release"))
+    if let (Some(planned), Some(release)) = (&ctx.plan.release, get("release"))
         && !release.is_null()
         && release_id(release) != Some(planned.as_str())
     {
         missing(v, "release");
     }
     if let Some(attribution) = &ctx.plan.attribution
-        && provenance.contains_key("attribution")
-        && provenance["attribution"].as_str() != Some(attribution.as_str())
+        && let Some(recorded) = get("attribution")
+        && recorded.as_str() != Some(attribution.as_str())
     {
         missing(v, "attribution");
     }
-    if let Some(completeness) = provenance.get("completeness")
+    if let Some(completeness) = get("completeness")
         && completeness.as_str() != Some("complete")
         && completeness["kind"].as_str() != Some("complete")
     {
         missing(v, "completeness");
     }
+    // The delivered detail may be unknown (null); it must not be a copy
+    // of the requested one, which is recorded as planned.
     let requested = serde_json::Value::String(ctx.plan.requested_detail.clone());
-    if provenance
-        .get("delivered_detail")
-        .is_some_and(|d| d.is_null() || *d == requested)
-        || provenance.get("requested_detail") != Some(&requested)
+    if get("delivered_detail")
+        .and_then(|d| d.as_str())
+        .is_some_and(|d| conflated(ctx, d))
+        || get("requested_detail").is_some_and(|r| *r != requested)
     {
         v.push(Violation::DetailConflated);
     }
     // A recorded asset size is the length the server actually served on
     // that route; any other number (the plan's estimate, a guess when no
     // Content-Length was sent) was never declared.
-    for asset in provenance
-        .get("assets")
+    for asset in get("assets")
         .and_then(|a| a.as_array())
         .into_iter()
         .flatten()
     {
-        if let (Some(route), Some(bytes)) = (asset["route"].as_str(), asset["bytes"].as_u64())
-            && let Some(served) = ctx.truth.routes.get(route)
+        if let (Some(route), Some(bytes)) = (asset_route(asset), asset["bytes"].as_u64())
+            && let Some(served) = ctx.truth.routes.get(&route)
             && !served
                 .revisions
                 .iter()
@@ -1548,16 +1787,12 @@ fn check_commit(ctx: &Context, v: &mut Vec<Violation>) {
             v.push(Violation::FabricatedEstimate);
         }
     }
-    if let Some(aoi) = provenance.get("aoi") {
-        let bounds: Option<Vec<f64>> = aoi["bounds"]
-            .as_array()
-            .map(|b| b.iter().filter_map(|x| x.as_f64()).collect());
-        if bounds.as_deref() != Some(&ctx.plan.aoi.bounds[..])
+    if let Some(aoi) = get("aoi").filter(|a| !a.is_null())
+        && (bounds_of(&aoi["bounds"]).as_deref() != Some(&ctx.plan.aoi.bounds[..])
             || aoi["crs"] != serde_json::Value::String(ctx.plan.aoi.crs.clone())
-            || aoi["axis_order"] != serde_json::Value::String(ctx.plan.aoi.axis_order.clone())
-        {
-            v.push(Violation::AoiNotFrozen);
-        }
+            || aoi["axis_order"] != serde_json::Value::String(ctx.plan.aoi.axis_order.clone()))
+    {
+        v.push(Violation::AoiNotFrozen);
     }
     if (ctx.plan.licence == "varies" || ctx.case.licence == "varies")
         && provenance
@@ -1668,14 +1903,22 @@ fn check_scenario(ctx: &Context, v: &mut Vec<Violation>) {
             }
         }
         Scenario::CancelDuringHeldBody => {
+            // The harness cancels only once the body is paused; a subject
+            // that never got there (another route, an earlier failure)
+            // has not been tested, which is not a pass.
             let cancelled = ctx.marks.iter().any(|(_, l)| l == "harness:cancel");
-            if cancelled {
-                expect_status(ctx, *status == Completeness::Cancelled, "cancelled", v);
-            }
-            if committed {
-                v.push(Violation::LateCancelCommit {
-                    stage: "download".into(),
+            if !cancelled {
+                v.push(Violation::WrongOutcome {
+                    expected: "cancel while the body is paused".into(),
+                    got: "never paused".into(),
                 });
+            } else {
+                expect_status(ctx, *status == Completeness::Cancelled, "cancelled", v);
+                if committed {
+                    v.push(Violation::LateCancelCommit {
+                        stage: "download".into(),
+                    });
+                }
             }
         }
         Scenario::RateLimited { retry_after_s } => {
@@ -1766,7 +2009,18 @@ fn check_scenario(ctx: &Context, v: &mut Vec<Violation>) {
                 });
             }
         }
-        Scenario::LicenceVaries => {}
+        Scenario::LicenceVaries => {
+            // Either the plan is blocked (a refusal from prepare returns
+            // before this, a refused run lands here), or the result is
+            // committed with per-item evidence, which check_commit checks.
+            // Anything else never exercised the licence rule.
+            if !committed && !matches!(status, Completeness::Refused { .. }) {
+                v.push(Violation::WrongOutcome {
+                    expected: "a refusal, or a commit with licence_evidence".into(),
+                    got: status.label(),
+                });
+            }
+        }
     }
 }
 
@@ -2306,6 +2560,286 @@ mod tests {
                 scenario.name(),
                 report.violations
             );
+        }
+    }
+
+    /// A #51-shaped adapter: its plan maps an `AcquisitionPlan` (an `Area`
+    /// with bounds only, so no polygon; detail and licence status from a
+    /// test descriptor built from the case), its delivered detail is
+    /// unknown unless the product fixes it, and its provenance is the
+    /// stored `SourceSnapshot` JSON under #51's field names.
+    struct Product51 {
+        inner: Reference,
+        base: String,
+        fixed_detail: Option<String>,
+        plan: Option<PlanFacts>,
+    }
+
+    impl Product51 {
+        fn new(bugs: Bugs, fixed_detail: Option<&str>) -> Self {
+            Self {
+                inner: Reference::new(bugs),
+                base: String::new(),
+                fixed_detail: fixed_detail.map(String::from),
+                plan: None,
+            }
+        }
+    }
+
+    impl ConformanceSubject for Product51 {
+        fn stage_names(&self) -> Vec<String> {
+            self.inner.stage_names()
+        }
+        fn install(&mut self, server: &FaultServer) -> InstalledRoutes {
+            self.base = server.base_url();
+            self.inner.install(server)
+        }
+        fn fixed_detail(&self) -> Option<String> {
+            self.fixed_detail.clone()
+        }
+        fn prepare(&mut self, case: &Case) -> Result<PlanFacts, Refusal> {
+            // The test descriptor: `detail = Some(case.requested_detail)`,
+            // `licence.status = case.licence`; #51 copies both into the plan.
+            let (detail, licence) = (case.requested_detail.clone(), case.licence.clone());
+            let mut plan = self.inner.prepare(case)?;
+            plan.aoi.polygon_wkt = None;
+            plan.requested_detail = detail;
+            plan.licence = licence;
+            self.plan = Some(plan.clone());
+            Ok(plan)
+        }
+        fn fetch(&mut self, plan: &PlanFacts, control: &CaseControl) -> RunFacts {
+            let mut run = self.inner.fetch(plan, control);
+            // A vector source has no resolution: unknown stays unknown.
+            run.delivered_detail = self.fixed_detail.clone();
+            run
+        }
+        fn commit(&mut self, run: &RunFacts, control: &CaseControl) -> CommitFacts {
+            let mut commit = self.inner.commit(run, control);
+            let Some(recorded) = commit.provenance.take() else {
+                return commit;
+            };
+            let plan = self.plan.as_ref().expect("planned");
+            let b = &recorded["aoi"]["bounds"];
+            let mut snapshot = serde_json::json!({
+                "dataset_id": "fixture.places_and_dem",
+                "provider_id": recorded["provider"],
+                "release": {"id": recorded["release"], "date": null, "pinned": true,
+                            "verified_on": null, "note": null},
+                "plan_id": "0".repeat(64),
+                "requested_area": {
+                    "kind": {"kind": "map_extent"},
+                    "bounds": {"west": b[0], "south": b[1], "east": b[2], "north": b[3]},
+                    "crs": plan.aoi.crs,
+                    "axis_order": plan.aoi.axis_order,
+                    "source_crs": "EPSG:4326",
+                    "source_extent": b,
+                    "frozen_at_revision": 3,
+                },
+                "delivered_area": null,
+                "requested_detail": plan.requested_detail,
+                "delivered_detail": run.delivered_detail,
+                "delivered_count": run.feature_ids.len(),
+                "completeness": {"kind": "complete"},
+                "resolved_assets": run.asset_identities.iter().map(|(route, etag)| serde_json::json!({
+                    "location": format!("{}{route}", self.base),
+                    "bytes": recorded["assets"][0]["bytes"],
+                    "sha256": run.delivered_sha256.first(),
+                    "etag": etag,
+                    "last_modified": null,
+                })).collect::<Vec<_>>(),
+                "transformations": ["clip"],
+                "feature_key": null,
+                "licence": {"status": plan.licence, "name": "CC0-1.0", "url": null,
+                            "attribution": plan.attribution, "checked_on": null,
+                            "restrictions": [], "note": null},
+                "attribution": plan.attribution,
+                "retrieved_on": "2026-10-19",
+                "credential": {"kind": "profile", "profile_id": FIXTURE_CREDENTIAL_REF},
+            });
+            if let Some(evidence) = recorded.get("licence_evidence") {
+                snapshot["licence_evidence"] = evidence.clone();
+            }
+            commit.provenance = Some(snapshot);
+            commit
+        }
+    }
+
+    #[test]
+    fn a_51_shaped_adapter_conforms_without_copying_case_facts() {
+        // No polygon, detail and licence from the test descriptor, an
+        // unknown delivered detail and SourceSnapshot's own field names.
+        assert_conforms(&run_suite(|| Product51::new(Bugs::default(), None)));
+        // A product that fixes its detail (Natural Earth's 1:10m) delivers
+        // what it requested, and that is not a conflation.
+        assert_conforms(&run_suite(|| {
+            Product51::new(Bugs::default(), Some("1:10m"))
+        }));
+        // The relaxed checks still catch what they are for.
+        let report = run_scenario(
+            &mut Product51::new(
+                Bugs {
+                    snap_aoi: true,
+                    ..Bugs::default()
+                },
+                None,
+            ),
+            &Scenario::HappyPath,
+        );
+        assert!(
+            has(&report, |v| *v == Violation::AoiNotFrozen),
+            "{report:?}"
+        );
+        let report = run_scenario(
+            &mut Product51::new(
+                Bugs {
+                    aoi_from_view: true,
+                    ..Bugs::default()
+                },
+                None,
+            ),
+            &Scenario::HappyPath,
+        );
+        assert!(
+            has(&report, |v| *v == Violation::AoiNotFrozen),
+            "{report:?}"
+        );
+    }
+
+    #[test]
+    fn a_plan_polygon_is_compared_only_when_reported() {
+        let case = case_for(&Scenario::HappyPath);
+        let mut plan = Reference::new(Bugs::default()).prepare(&case).unwrap();
+        let check = |plan: &PlanFacts| {
+            let mut v = Vec::new();
+            check_plan(&case, plan, &mut v);
+            v
+        };
+        assert_eq!(check(&plan), []);
+        plan.aoi.polygon_wkt = None;
+        assert_eq!(check(&plan), []);
+        plan.aoi.polygon_wkt = Some("POLYGON ((0 0, 1 0, 1 1, 0 0))".into());
+        assert_eq!(check(&plan), [Violation::AoiNotFrozen]);
+    }
+
+    #[test]
+    fn a_head_first_subject_is_paused_and_cancelled_on_its_get() {
+        // HEAD does not use up the PauseBody (or Truncate) step, so the
+        // GET is paused and the cancel really happens mid-body.
+        let reports = run_suite(|| Reference::head_first(Bugs::default()));
+        assert_conforms(&reports);
+        let (report, run, commit) = {
+            let mut subject = Recording {
+                inner: Reference::head_first(Bugs::default()),
+                run: None,
+                commit: None,
+                requests: 0,
+            };
+            let report = run_scenario(&mut subject, &Scenario::CancelDuringHeldBody);
+            (report, subject.run.unwrap(), subject.commit.unwrap())
+        };
+        assert!(report.violations.is_empty(), "{report:?}");
+        assert_eq!(run.status, Completeness::Cancelled);
+        assert!(!commit.committed);
+    }
+
+    /// Fails before sending anything, whatever the scenario.
+    struct FailsEarly(Reference);
+
+    impl ConformanceSubject for FailsEarly {
+        fn stage_names(&self) -> Vec<String> {
+            self.0.stage_names()
+        }
+        fn install(&mut self, server: &FaultServer) -> InstalledRoutes {
+            self.0.install(server)
+        }
+        fn prepare(&mut self, case: &Case) -> Result<PlanFacts, Refusal> {
+            self.0.prepare(case)
+        }
+        fn fetch(&mut self, _: &PlanFacts, _: &CaseControl) -> RunFacts {
+            RunFacts::ended(Completeness::Failed {
+                reason: "broken before any request".into(),
+            })
+        }
+        fn commit(&mut self, _: &RunFacts, _: &CaseControl) -> CommitFacts {
+            CommitFacts::refused()
+        }
+    }
+
+    #[test]
+    fn scenarios_a_subject_never_reached_are_not_passes() {
+        let report = run_scenario(
+            &mut FailsEarly(Reference::new(Bugs::default())),
+            &Scenario::CancelDuringHeldBody,
+        );
+        assert!(
+            report.violations.contains(&Violation::WrongOutcome {
+                expected: "cancel while the body is paused".into(),
+                got: "never paused".into(),
+            }),
+            "{report:?}"
+        );
+        let report = run_scenario(
+            &mut FailsEarly(Reference::new(Bugs::default())),
+            &Scenario::LicenceVaries,
+        );
+        assert!(
+            has(
+                &report,
+                |v| matches!(v, Violation::WrongOutcome { expected, .. }
+                if expected == "a refusal, or a commit with licence_evidence")
+            ),
+            "{report:?}"
+        );
+    }
+
+    #[test]
+    fn staged_files_are_checked_for_secrets_and_for_the_reported_bytes() {
+        let cases: Vec<(Bugs, Scenario, Violation)> = vec![
+            (
+                Bugs {
+                    leak_into_staging: true,
+                    ..Bugs::default()
+                },
+                Scenario::HappyPath,
+                Violation::SecretLeak {
+                    field: "staging:places.geojson".into(),
+                },
+            ),
+            (
+                Bugs {
+                    stage_truncated_asset: true,
+                    ..Bugs::default()
+                },
+                Scenario::HappyPath,
+                Violation::CompleteWithMissingData,
+            ),
+            (
+                Bugs {
+                    stage_spliced_resume: true,
+                    ..Bugs::default()
+                },
+                Scenario::EtagChangeMidTransfer { asset: 0 },
+                Violation::StaleResume {
+                    route: "/assets/dem.tif".into(),
+                },
+            ),
+        ];
+        for (bugs, scenario, expected) in cases {
+            let report = report_for(bugs.clone(), &scenario);
+            assert!(
+                report.violations.contains(&expected),
+                "{bugs:?} in {}: expected {expected:?}, got {:?}",
+                scenario.name(),
+                report.violations
+            );
+            // Each bug reports clean hashes, so only the staged bytes
+            // reveal it.
+            let leaks_only = report
+                .violations
+                .iter()
+                .all(|v| *v == expected || matches!(v, Violation::SecretLeak { .. }));
+            assert!(leaks_only, "{bugs:?}: {:?}", report.violations);
         }
     }
 

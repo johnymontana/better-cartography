@@ -77,12 +77,21 @@ pub struct Bugs {
     pub omit_provenance_release: bool,
     /// Acquire the document's current view instead of the planned AOI.
     pub aoi_from_view: bool,
+    /// Write the bearer token into a staged feature's properties.
+    pub leak_into_staging: bool,
+    /// Stage half of the asset while reporting the whole asset's hash.
+    pub stage_truncated_asset: bool,
+    /// Stage the first attempt's bytes followed by the resumed revision's
+    /// rest, while reporting the resumed revision's hash.
+    pub stage_spliced_resume: bool,
 }
 
 pub struct Reference {
     bugs: Bugs,
     /// Serve and read the paged GeoJSON (false: the GeoTIFF alone).
     pages: bool,
+    /// Send a HEAD for the asset's size before its GET.
+    head_first: bool,
     address: Option<String>,
     /// The delivered asset's length, for the provenance.
     asset_bytes: Option<u64>,
@@ -97,6 +106,7 @@ impl Reference {
         Self {
             bugs,
             pages: true,
+            head_first: false,
             address: None,
             asset_bytes: None,
             pause: None,
@@ -109,6 +119,15 @@ impl Reference {
     pub fn asset_only(bugs: Bugs) -> Self {
         Self {
             pages: false,
+            ..Self::new(bugs)
+        }
+    }
+
+    /// A subject that asks for the asset's size with HEAD before its GET,
+    /// as a ranged tile or COG client does.
+    pub fn head_first(bugs: Bugs) -> Self {
+        Self {
+            head_first: true,
             ..Self::new(bugs)
         }
     }
@@ -139,12 +158,24 @@ fn get(
     control: &CaseControl,
     mid_body: Option<&dyn Fn()>,
 ) -> Fetch {
+    send("GET", address, route, headers, control, mid_body)
+}
+
+fn send(
+    method: &str,
+    address: &str,
+    route: &str,
+    headers: &[(&str, String)],
+    control: &CaseControl,
+    mid_body: Option<&dyn Fn()>,
+) -> Fetch {
     let mut stream = match TcpStream::connect(address) {
         Ok(s) => s,
         Err(e) => return Fetch::Error(format!("connecting: {e}")),
     };
     let _ = stream.set_read_timeout(Some(control.request_timeout));
-    let mut request = format!("GET {route} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n");
+    let mut request =
+        format!("{method} {route} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n");
     for (name, value) in headers {
         request.push_str(&format!("{name}: {value}\r\n"));
     }
@@ -587,7 +618,19 @@ impl ConformanceSubject for Reference {
             control.seq.mark(COMMIT_BEGIN);
             control.seq.mark(COMMIT_END);
         }
+        if self.head_first {
+            // Only the size is wanted; any failure shows again on the GET.
+            let _ = send(
+                "HEAD",
+                self.address.as_deref().unwrap(),
+                ASSET_ROUTE,
+                &auth,
+                control,
+                None,
+            );
+        }
         // The asset, resumed with If-Range after a cut-off.
+        let mut first_attempt: Option<Vec<u8>> = None;
         let mut body: Vec<u8> = Vec::new();
         let mut etag: Option<String> = None;
         let mut attempts = 0;
@@ -610,6 +653,9 @@ impl ConformanceSubject for Reference {
                 Outcome::Data(reply) => reply,
             };
             run.bytes += reply.body.len() as u64;
+            if first_attempt.is_none() {
+                first_attempt = Some(reply.body.clone());
+            }
             match reply.status {
                 200 => {
                     body = reply.body;
@@ -661,16 +707,34 @@ impl ConformanceSubject for Reference {
             run.status = Completeness::Cancelled;
             return run;
         }
+        let mut features = features;
+        if self.bugs.leak_into_staging
+            && let Some(feature) = features.first_mut()
+            && let Some((_, token)) = auth.first()
+        {
+            feature["properties"]["source_auth"] = serde_json::json!(token);
+        }
         let staged = serde_json::json!({
             "type": "FeatureCollection",
             "bbox": aoi.bounds,
             "features": features,
         });
+        let mut staged_asset = body.clone();
+        if self.bugs.stage_truncated_asset {
+            staged_asset.truncate(body.len() / 2);
+        }
+        if self.bugs.stage_spliced_resume
+            && let Some(first) = &first_attempt
+            && first.len() < body.len()
+        {
+            staged_asset = first.clone();
+            staged_asset.extend_from_slice(&body[first.len()..]);
+        }
         if let Err(e) = std::fs::write(
             control.staging.join("places.geojson"),
             serde_json::to_vec(&staged).unwrap(),
         )
-        .and_then(|_| std::fs::write(control.staging.join("dem.tif"), &body))
+        .and_then(|_| std::fs::write(control.staging.join("dem.tif"), &staged_asset))
         {
             run.status = Completeness::Failed {
                 reason: format!("staging: {e}"),
