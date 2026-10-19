@@ -1,0 +1,10 @@
+{"features":[
+{"geometry":{"coordinates":[10.01,50.01],"type":"Point"},"id":"A","properties":{"class":"town","name":"Alder","population":1200},"type":"Feature"},
+{"geometry":{"coordinates":[10.02,50.05],"type":"Point"},"id":"B","properties":{"class":"village","name":"Birch","population":300},"type":"Feature"},
+{"geometry":{"coordinates":[10.05,50.02],"type":"Point"},"id":"C","properties":{"class":"village","name":"Cedar","population":450},"type":"Feature"},
+{"geometry":{"coordinates":[10.05,50.06],"type":"Point"},"id":"D","properties":{"class":"hamlet","name":"Dunmore","population":80},"type":"Feature"},
+{"geometry":{"coordinates":[10.08,50.04],"type":"Point"},"id":"E","properties":{"class":"village","name":"Elm","population":520},"type":"Feature"},
+{"geometry":{"coordinates":[10.09,50.07],"type":"Point"},"id":"E","properties":{"class":"hamlet","name":"Elm Mill","population":60},"type":"Feature"},
+{"geometry":{"coordinates":[10.12,50.03],"type":"Point"},"id":"F","properties":{"class":"town","name":"Fenwick","population":2100},"type":"Feature"},
+{"geometry":{"coordinates":[10.03,50.07],"type":"Point"},"properties":{"class":"hamlet","name":"Unnamed","population":0},"type":"Feature"}
+],"type":"FeatureCollection"}

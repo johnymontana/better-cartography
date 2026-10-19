@@ -1,0 +1,6 @@
+{"features":[
+{"geometry":{"coordinates":[179.95,-16.5],"type":"Point"},"id":"DL-1","properties":{"name":"East of the line"},"type":"Feature"},
+{"geometry":{"coordinates":[-179.95,-16.4],"type":"Point"},"id":"DL-2","properties":{"name":"West of the line"},"type":"Feature"},
+{"geometry":{"coordinates":[[[179.5,-16.8],[180.0,-16.6]],[[-180.0,-16.6],[-179.5,-16.3]]],"type":"MultiLineString"},"id":"DL-3","properties":{"name":"Crossing ferry route"},"type":"Feature"},
+{"geometry":{"coordinates":[0.0,-16.5],"type":"Point"},"id":"DL-4","properties":{"name":"Inside the naive box only"},"type":"Feature"}
+],"type":"FeatureCollection"}
