@@ -1,0 +1,69 @@
+//! What an acquisition actually delivered, recorded with the layer it
+//! added (CAT-04A, CAT-06A).
+//!
+//! #51 defines the shape only; #336's job produces it and #57 stores it as
+//! the layer's source record. Requested and delivered area and detail are
+//! separate fields: the plan fills only the requested ones, the job only the
+//! delivered ones, and resampling never claims detail the source lacks.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::area::{Area, GeographicBounds};
+use crate::descriptor::{FeatureKey, Licence, Release};
+use crate::plan::CredentialRef;
+
+/// Whether the delivered data is all the plan asked for. A successful HTTP
+/// response is not proof of completeness.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Completeness {
+    Complete,
+    /// Kept deliberately as an incomplete snapshot; `missing` names what is
+    /// not there (CAT-05A).
+    Partial {
+        missing: String,
+    },
+    Unknown {
+        reason: String,
+    },
+}
+
+/// One file or object read, with what identifies its content.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ResolvedAsset {
+    /// `s3://` or `https://` location, without a query string.
+    pub location: String,
+    pub bytes: Option<u64>,
+    /// Lowercase hex SHA-256 computed locally; not a published digest.
+    pub sha256: Option<String>,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+}
+
+/// The source record of one acquired layer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SourceSnapshot {
+    pub dataset_id: String,
+    pub provider_id: String,
+    pub release: Release,
+    /// The plan the job ran.
+    pub plan_id: String,
+    pub requested_area: Area,
+    pub delivered_area: Option<GeographicBounds>,
+    pub requested_detail: Option<String>,
+    pub delivered_detail: Option<String>,
+    pub delivered_count: Option<u64>,
+    pub completeness: Completeness,
+    pub resolved_assets: Vec<ResolvedAsset>,
+    /// What was done to the delivered data, in order ("clipped to area").
+    pub transformations: Vec<String>,
+    pub feature_key: Option<FeatureKey>,
+    pub licence: Licence,
+    pub attribution: Option<String>,
+    /// `YYYY-MM-DD`.
+    pub retrieved_on: String,
+    pub credential: CredentialRef,
+}

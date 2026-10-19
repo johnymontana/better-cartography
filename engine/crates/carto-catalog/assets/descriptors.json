@@ -1,0 +1,795 @@
+{
+  "schema_version": 1,
+  "cached_on": "2026-10-18",
+  "descriptors": [
+    {
+      "id": "aws.terrain-tiles",
+      "provider_id": "aws",
+      "provider_name": "Mapzen / AWS Open Data",
+      "product": "terrain-tiles",
+      "title": "AWS Terrain Tiles",
+      "summary": "Global elevation as Terrarium-encoded PNG tiles, merged from many sources of different resolution.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": "global",
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "No fixed release: tiles are served as they are and may change; a job records each tile's identity."
+      },
+      "licence": {
+        "status": "varies",
+        "name": null,
+        "url": "https://raw.githubusercontent.com/tilezen/joerd/0b86765156d0612d837548c2cf70376c43b3405c/docs/attribution.md",
+        "attribution": null,
+        "checked_on": null,
+        "restrictions": [],
+        "note": "per-tile source and licence evidence (#352 owns it): each tile mixes sources with their own terms and credits"
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "band 1",
+          "data_type": "Float32",
+          "doc": "Height in metres decoded from Terrarium RGB."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": {
+        "surface": "unknown",
+        "vertical_unit": "metres",
+        "vertical_reference": "varies by source",
+        "native_resolution_m": null,
+        "nodata": null
+      },
+      "detail": "Varies by zoom level and source",
+      "source_location": "s3://elevation-tiles-prod/terrarium/",
+      "network": {
+        "destination_host": "elevation-tiles-prod.s3.amazonaws.com",
+        "sends": "One HTTPS GET per Terrarium tile that intersects the area at the chosen zoom",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "elevation",
+        "dem",
+        "terrain",
+        "terrarium",
+        "tiles",
+        "heights",
+        "relief",
+        "mapzen"
+      ],
+      "estimate_basis": "The tile count depends on the zoom level, which #352 adds; nothing is estimated until a zoom is chosen.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "copernicus.glo-30",
+      "provider_id": "copernicus",
+      "provider_name": "Copernicus (ESA)",
+      "product": "glo-30",
+      "title": "Copernicus DEM GLO-30",
+      "summary": "A global digital surface model at 1 arc-second (about 30 m), in 1° Cloud Optimized GeoTIFF tiles.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": {
+        "described": "Global land; open-ocean 1° cells have no tile"
+      },
+      "release": {
+        "id": "2021",
+        "date": null,
+        "pinned": true,
+        "verified_on": null,
+        "note": "AWS GLO-30 Public, Copernicus DEM 2021 release. One tile was fetched and hashed for testdata/terrain on 2026-10-11 (S3 Last-Modified 2022-05-09); the release as a whole is verified live by #353."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Copernicus DEM GLO-30 Public licence",
+        "url": "https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf",
+        "attribution": "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+        "checked_on": "2026-10-11",
+        "restrictions": [],
+        "note": "Reviewed for test fixture use on 2026-10-11 (testdata/terrain/sources.json): use, reproduction and adaptation are permitted with attribution for the source and adapted products. Product description: https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM"
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "band 1",
+          "data_type": "Float32",
+          "doc": "Height in metres above the EGM2008 geoid."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": {
+        "surface": "dsm",
+        "vertical_unit": "metres",
+        "vertical_reference": "EGM2008",
+        "native_resolution_m": 30.0,
+        "nodata": null
+      },
+      "detail": "30 m (1 arc-second)",
+      "source_location": "s3://copernicus-dem-30m/",
+      "network": {
+        "destination_host": "copernicus-dem-30m.s3.amazonaws.com",
+        "sends": "HTTPS byte-range requests for the 1° tiles that intersect the area",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "elevation",
+        "dem",
+        "dsm",
+        "terrain",
+        "heights",
+        "relief",
+        "copernicus",
+        "glo-30",
+        "glo30",
+        "surface model"
+      ],
+      "estimate_basis": "The tile count is computed from the area (1° cells); tile sizes are unknown until the job reads each COG's header.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "natural-earth.ne_10m_admin_0_countries",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_10m_admin_0_countries",
+      "title": "Admin 0 Countries (1:10m)",
+      "summary": "Sovereign states and dependencies as polygons at 1:10m scale, with names, ISO codes, population and GDP attributes.",
+      "geometry": "polygons",
+      "coverage": {
+        "bounds": {
+          "west": -180,
+          "south": -90,
+          "east": 180,
+          "north": 83.634101
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": null,
+        "note": "nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Not re-checked live for this bundle; #339 does."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": null,
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": "Feature class: Admin-0 country."
+        },
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": "Natural Earth's display rank; lower shows at smaller scales."
+        },
+        {
+          "name": "NAME",
+          "data_type": "VARCHAR",
+          "doc": "Short English name."
+        },
+        {
+          "name": "NAME_LONG",
+          "data_type": "VARCHAR",
+          "doc": "Long English name."
+        },
+        {
+          "name": "ADM0_A3",
+          "data_type": "VARCHAR",
+          "doc": "Natural Earth's three-letter country code."
+        },
+        {
+          "name": "ISO_A3",
+          "data_type": "VARCHAR",
+          "doc": "ISO 3166-1 alpha-3, or -99 where none applies."
+        },
+        {
+          "name": "CONTINENT",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "REGION_UN",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "SUBREGION",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "POP_EST",
+          "data_type": "BIGINT",
+          "doc": "Population estimate of POP_YEAR."
+        },
+        {
+          "name": "POP_YEAR",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "GDP_MD",
+          "data_type": "BIGINT",
+          "doc": "GDP in millions of US dollars."
+        },
+        {
+          "name": "NE_ID",
+          "data_type": "BIGINT",
+          "doc": "Natural Earth feature id."
+        },
+        {
+          "name": "WIKIDATAID",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "MultiPolygon in longitude/latitude (CRS84)."
+        }
+      ],
+      "sample_rows": [
+        {
+          "NAME": "Indonesia",
+          "ADM0_A3": "IDN",
+          "ISO_A3": "IDN",
+          "CONTINENT": "Asia",
+          "POP_EST": 270625568,
+          "NE_ID": 1159320845
+        },
+        {
+          "NAME": "Malaysia",
+          "ADM0_A3": "MYS",
+          "ISO_A3": "MYS",
+          "CONTINENT": "Asia",
+          "POP_EST": 31949777,
+          "NE_ID": 1159321083
+        }
+      ],
+      "elevation": null,
+      "detail": "1:10m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_admin_0_countries.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "One HTTPS GET of the whole pinned file; no area or project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "NE_ID",
+        "scope": "this Natural Earth release",
+        "stability": "stable within a release; Natural Earth may renumber between releases"
+      },
+      "keywords": [
+        "countries",
+        "country",
+        "admin",
+        "boundaries",
+        "borders",
+        "states",
+        "nations",
+        "political",
+        "world",
+        "basemap"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_admin_0_countries.geojson",
+          "bytes": 13287234,
+          "sha256": "239eec57ac17f100a11e2536cffc56752c318b50ae765b0918ff7aab4ce8f255",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 258
+    },
+    {
+      "id": "natural-earth.ne_110m_admin_0_countries",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_110m_admin_0_countries",
+      "title": "Admin 0 Countries (1:110m)",
+      "summary": "Sovereign states and dependencies as polygons at 1:110m scale, with names, ISO codes, population and GDP attributes.",
+      "geometry": "polygons",
+      "coverage": {
+        "bounds": {
+          "west": -180,
+          "south": -90,
+          "east": 180,
+          "north": 83.64513
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": null,
+        "note": "nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Not re-checked live for this bundle; #339 does."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": null,
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": "Feature class: Admin-0 country."
+        },
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": "Natural Earth's display rank; lower shows at smaller scales."
+        },
+        {
+          "name": "NAME",
+          "data_type": "VARCHAR",
+          "doc": "Short English name."
+        },
+        {
+          "name": "NAME_LONG",
+          "data_type": "VARCHAR",
+          "doc": "Long English name."
+        },
+        {
+          "name": "ADM0_A3",
+          "data_type": "VARCHAR",
+          "doc": "Natural Earth's three-letter country code."
+        },
+        {
+          "name": "ISO_A3",
+          "data_type": "VARCHAR",
+          "doc": "ISO 3166-1 alpha-3, or -99 where none applies."
+        },
+        {
+          "name": "CONTINENT",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "REGION_UN",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "SUBREGION",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "POP_EST",
+          "data_type": "BIGINT",
+          "doc": "Population estimate of POP_YEAR."
+        },
+        {
+          "name": "POP_YEAR",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "GDP_MD",
+          "data_type": "BIGINT",
+          "doc": "GDP in millions of US dollars."
+        },
+        {
+          "name": "NE_ID",
+          "data_type": "BIGINT",
+          "doc": "Natural Earth feature id."
+        },
+        {
+          "name": "WIKIDATAID",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "MultiPolygon in longitude/latitude (CRS84)."
+        }
+      ],
+      "sample_rows": [
+        {
+          "NAME": "Fiji",
+          "ADM0_A3": "FJI",
+          "ISO_A3": "FJI",
+          "CONTINENT": "Oceania",
+          "POP_EST": 889953,
+          "NE_ID": 1159320625
+        },
+        {
+          "NAME": "Tanzania",
+          "ADM0_A3": "TZA",
+          "ISO_A3": "TZA",
+          "CONTINENT": "Africa",
+          "POP_EST": 58005463,
+          "NE_ID": 1159321337
+        }
+      ],
+      "elevation": null,
+      "detail": "1:110m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_110m_admin_0_countries.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "One HTTPS GET of the whole pinned file; no area or project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "NE_ID",
+        "scope": "this Natural Earth release",
+        "stability": "stable within a release; Natural Earth may renumber between releases"
+      },
+      "keywords": [
+        "countries",
+        "country",
+        "admin",
+        "boundaries",
+        "borders",
+        "states",
+        "nations",
+        "political",
+        "world",
+        "basemap"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_110m_admin_0_countries.geojson",
+          "bytes": 838726,
+          "sha256": "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 177
+    },
+    {
+      "id": "overture.buildings",
+      "provider_id": "overture",
+      "provider_name": "Overture Maps Foundation",
+      "product": "buildings",
+      "title": "Buildings",
+      "summary": "Building footprints with heights and floor counts where known.",
+      "geometry": "polygons",
+      "coverage": "global",
+      "release": {
+        "id": "2025-01-22.0",
+        "date": "2025-01-22",
+        "pinned": true,
+        "verified_on": null,
+        "note": "A published Overture release id recorded offline; not verified live (verified_on stays null until #340's live smoke confirms it). Overture keeps only recent releases on S3, so the job's resolve_release stage may find it retired and must then ask for a new plan."
+      },
+      "licence": {
+        "status": "known",
+        "name": "ODbL-1.0",
+        "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors, Overture Maps Foundation",
+        "checked_on": null,
+        "restrictions": [
+          "Share-alike: a database derived from it must be offered under ODbL."
+        ],
+        "note": "Per-theme licence as Overture documents it; the text is not checked against the live release (#340)."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "VARCHAR",
+          "doc": "GERS id."
+        },
+        {
+          "name": "names.primary",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "class",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "height",
+          "data_type": "DOUBLE",
+          "doc": "Metres, where known."
+        },
+        {
+          "name": "num_floors",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Source features as published; no generalization",
+      "source_location": "s3://overturemaps-us-west-2/release/2025-01-22.0/theme=buildings/type=building/",
+      "network": {
+        "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
+        "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "id",
+        "scope": "Overture GERS id",
+        "stability": "intended to persist across releases; a split or merge gives new ids"
+      },
+      "keywords": [
+        "buildings",
+        "footprints",
+        "structures",
+        "houses",
+        "urban"
+      ],
+      "estimate_basis": "Overture publishes no per-area counts or sizes; the job reads GeoParquet footers to learn them, so every estimate is unknown until then.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "overture.land_cover",
+      "provider_id": "overture",
+      "provider_name": "Overture Maps Foundation",
+      "product": "land_cover",
+      "title": "Land Cover",
+      "summary": "Land cover polygons (forest, grass, crop, urban, snow) from Overture's base theme.",
+      "geometry": "polygons",
+      "coverage": "global",
+      "release": {
+        "id": "2025-01-22.0",
+        "date": "2025-01-22",
+        "pinned": true,
+        "verified_on": null,
+        "note": "A published Overture release id recorded offline; not verified live (verified_on stays null until #340's live smoke confirms it). Overture keeps only recent releases on S3, so the job's resolve_release stage may find it retired and must then ask for a new plan."
+      },
+      "licence": {
+        "status": "check",
+        "name": null,
+        "url": null,
+        "attribution": null,
+        "checked_on": null,
+        "restrictions": [],
+        "note": "Overture Land Cover's terms are not reviewed for this bundle; review them before adding"
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "subtype",
+          "data_type": "VARCHAR",
+          "doc": "The land cover class."
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Source features as published; no generalization",
+      "source_location": "s3://overturemaps-us-west-2/release/2025-01-22.0/theme=base/type=land_cover/",
+      "network": {
+        "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
+        "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "land cover",
+        "landcover",
+        "vegetation",
+        "forest",
+        "base"
+      ],
+      "estimate_basis": "Overture publishes no per-area counts or sizes; the job reads GeoParquet footers to learn them, so every estimate is unknown until then.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "overture.places",
+      "provider_id": "overture",
+      "provider_name": "Overture Maps Foundation",
+      "product": "places",
+      "title": "Places",
+      "summary": "Points of interest with names, categories, confidence and source records.",
+      "geometry": "points",
+      "coverage": "global",
+      "release": {
+        "id": "2025-01-22.0",
+        "date": "2025-01-22",
+        "pinned": true,
+        "verified_on": null,
+        "note": "A published Overture release id recorded offline; not verified live (verified_on stays null until #340's live smoke confirms it). Overture keeps only recent releases on S3, so the job's resolve_release stage may find it retired and must then ask for a new plan."
+      },
+      "licence": {
+        "status": "known",
+        "name": "CDLA-Permissive-2.0",
+        "url": "https://cdla.dev/permissive-2-0/",
+        "attribution": "© Overture Maps Foundation",
+        "checked_on": null,
+        "restrictions": [],
+        "note": "Per-theme licence as Overture documents it; the text is not checked against the live release (#340)."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "VARCHAR",
+          "doc": "GERS id."
+        },
+        {
+          "name": "names.primary",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "categories.primary",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "confidence",
+          "data_type": "DOUBLE",
+          "doc": "0 to 1: how likely the place exists."
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Source features as published; no generalization",
+      "source_location": "s3://overturemaps-us-west-2/release/2025-01-22.0/theme=places/type=place/",
+      "network": {
+        "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
+        "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "id",
+        "scope": "Overture GERS id",
+        "stability": "intended to persist across releases; a split or merge gives new ids"
+      },
+      "keywords": [
+        "places",
+        "poi",
+        "points of interest",
+        "amenities",
+        "shops",
+        "businesses",
+        "landmarks",
+        "huts",
+        "viewpoints"
+      ],
+      "estimate_basis": "Overture publishes no per-area counts or sizes; the job reads GeoParquet footers to learn them, so every estimate is unknown until then.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "overture.transportation",
+      "provider_id": "overture",
+      "provider_name": "Overture Maps Foundation",
+      "product": "transportation",
+      "title": "Transportation",
+      "summary": "Road, rail and path segments with class and names.",
+      "geometry": "lines",
+      "coverage": "global",
+      "release": {
+        "id": "2025-01-22.0",
+        "date": "2025-01-22",
+        "pinned": true,
+        "verified_on": null,
+        "note": "A published Overture release id recorded offline; not verified live (verified_on stays null until #340's live smoke confirms it). Overture keeps only recent releases on S3, so the job's resolve_release stage may find it retired and must then ask for a new plan."
+      },
+      "licence": {
+        "status": "known",
+        "name": "ODbL-1.0",
+        "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors, Overture Maps Foundation",
+        "checked_on": null,
+        "restrictions": [
+          "Share-alike: a database derived from it must be offered under ODbL."
+        ],
+        "note": "Per-theme licence as Overture documents it; the text is not checked against the live release (#340)."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "VARCHAR",
+          "doc": "GERS id."
+        },
+        {
+          "name": "names.primary",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "subtype",
+          "data_type": "VARCHAR",
+          "doc": "road, rail or water."
+        },
+        {
+          "name": "class",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Source features as published; no generalization",
+      "source_location": "s3://overturemaps-us-west-2/release/2025-01-22.0/theme=transportation/type=segment/",
+      "network": {
+        "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
+        "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "id",
+        "scope": "Overture GERS id",
+        "stability": "intended to persist across releases; a split or merge gives new ids"
+      },
+      "keywords": [
+        "transportation",
+        "roads",
+        "streets",
+        "rail",
+        "paths",
+        "trails",
+        "network"
+      ],
+      "estimate_basis": "Overture publishes no per-area counts or sizes; the job reads GeoParquet footers to learn them, so every estimate is unknown until then.",
+      "pinned_assets": [],
+      "feature_count": null
+    }
+  ]
+}

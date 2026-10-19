@@ -16,6 +16,8 @@ carto-render = { path = "crates/carto-render" }
 carto-labels = { path = "crates/carto-labels" }
 carto-terrain = { path = "crates/carto-terrain" }
 carto-session = { path = "crates/carto-session" }
+# Bundled dataset descriptors, plans and the provider contract (#51).
+carto-catalog = { path = "crates/carto-catalog" }
 # Golden-image and SVG snapshot assertions; dev-dependency only.
 carto-testkit = { path = "crates/carto-testkit" }
 
