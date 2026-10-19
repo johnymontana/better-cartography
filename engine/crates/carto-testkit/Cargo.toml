@@ -9,10 +9,17 @@ publish = false
 
 [features]
 sql-probe = ["dep:duckdb"]
+# M4 provider fixtures, loopback fault server and conformance harness (#335).
+# Off by default: carto-session depends on this crate for golden::dssim, and a
+# TCP fault server must not be compiled into the engine.
+catalog = ["dep:sha2", "dep:serde", "dep:serde_json"]
 
 [dependencies]
 duckdb = { version = "1", features = ["vscalar"], optional = true }
 png = "0.18"
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { version = "0.10", optional = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

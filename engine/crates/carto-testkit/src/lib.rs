@@ -75,6 +75,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "catalog")]
+pub mod catalog;
 pub mod golden;
 #[cfg(feature = "sql-probe")]
 pub mod sql_probe;

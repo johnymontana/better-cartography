@@ -31,7 +31,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 ruzstd = "0.9"
 
 [dev-dependencies]
-carto-testkit = { workspace = true }
+carto-testkit = { workspace = true, features = ["catalog"] }
 
 [build-dependencies]
 cc = "1"
