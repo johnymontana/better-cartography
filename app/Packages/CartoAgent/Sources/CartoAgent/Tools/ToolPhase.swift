@@ -68,7 +68,7 @@ public enum ToolPhase: String, CaseIterable, Codable, Sendable {
             ["layer.tree.list", "document.info.describe", "projection.crs.set", "layer.visibility.set",
              "data.file.import"]
         case .styleLabels:
-            ["layer.style.get", "layer.style.set", "style.simple.set", "style.preset.apply", "label.override.set"]
+            ["layer.style.get", "layer.style.set", "style.simple.set", "label.simple.set", "label.override.set"]
         case .terrain:
             ["terrain.layer.import", "terrain.pipeline.get", "terrain.preset.apply",
              "terrain.builtin_preset.apply", "terrain.contours.run"]
@@ -92,7 +92,10 @@ public enum ToolPhase: String, CaseIterable, Codable, Sendable {
         "undo": ["document.history.undo"], "redo": ["document.history.redo"],
         "style": ["layer.style.set"], "colour": ["layer.style.set", "style.simple.set"],
         "color": ["layer.style.set", "style.simple.set"], "fill": ["style.simple.set"],
-        "stroke": ["style.simple.set"], "label": ["label.override.set"], "labels": ["label.override.list"],
+        "stroke": ["style.simple.set"], "label": ["label.override.set", "label.simple.set"],
+        "labels": ["label.simple.get", "label.simple.set", "label.override.list"],
+        "font": ["label.simple.get", "label.simple.set"], "larger": ["label.simple.get", "label.simple.set"],
+        "bigger": ["label.simple.get", "label.simple.set"], "smaller": ["label.simple.get", "label.simple.set"],
         "preset": ["style.preset.apply"],
         "proposal": ["agent.proposal.begin"], "stand": ["agent.proposal.begin"],
         "overlap": ["agent.proposal.begin_labels"], "overlapping": ["agent.proposal.begin_labels"],

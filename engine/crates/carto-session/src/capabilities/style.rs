@@ -39,7 +39,12 @@ pub(super) const ROWS: &[Capability] = &[
         summary: "Set the fill colour, stroke colour and stroke width of a vector layer's first rule. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact. Existing change-set step records are the before/after diff.",
         arguments: &[
             LAYER,
-            opt("fill", ValueType::Color, Unit::None, "Fill colour."),
+            opt(
+                "fill",
+                ValueType::Color,
+                Unit::None,
+                "Fill colour. The one-call way to change fill, stroke or width without the whole style; these flat fields are also an agent.proposal.begin step's arguments.",
+            ),
             opt("stroke", ValueType::Color, Unit::None, "Stroke colour."),
             opt("width", ValueType::Number, Unit::Points, "Stroke width."),
         ],

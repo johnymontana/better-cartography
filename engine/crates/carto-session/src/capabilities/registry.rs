@@ -554,7 +554,7 @@ pub fn argument_schema(row: &Capability) -> Value {
     build_argument_schema(row)
 }
 
-fn build_argument_schema(row: &Capability) -> Value {
+pub(crate) fn build_argument_schema(row: &Capability) -> Value {
     let mut defs = Map::new();
     let mut properties = Map::new();
     for p in row.arguments {
@@ -685,14 +685,12 @@ fn push_problems(
         K::Enum { .. } | K::Constant { .. } => problems.push(problem(path, "enum", message)),
         K::OneOfNotValid { context } | K::AnyOf { context } => {
             let at = e.instance_path().to_string();
-            let tag = format!("{at}/type");
-            // A problem about the `"type"` tag: the branch is for another
-            // kind of value (or the value has no tag).
-            let about_tag = |b: &jsonschema::ValidationError<'_>| {
+            // A problem about tag `key`: the branch is for another kind of
+            // value (or the value has no tag).
+            let about = |key: &str, b: &jsonschema::ValidationError<'_>| {
                 let p = b.instance_path().to_string();
-                p == tag
-                    || (p == at
-                        && matches!(b.kind(), K::Required { property } if property == "type"))
+                p == format!("{at}/{}", pointer_segment(key))
+                    || (p == at && matches!(b.kind(), K::Required { property } if property == key))
             };
             // Branches for another JSON type altogether (an Option's
             // `null`, an expression's number or string beside its `{sql}`
@@ -705,14 +703,56 @@ fn push_problems(
                     })
                 })
                 .collect();
+            // The tag: `"type"` (a style's symbol layer, a label placement)
+            // or, when that does not single out one branch, a member every
+            // other branch reports a constant/enum problem about (a proposal
+            // step's `"operation"`, #731).
+            let mut keys = vec!["type".to_string()];
+            for branch in &candidates {
+                for b in branch.iter() {
+                    if matches!(b.kind(), K::Constant { .. } | K::Enum { .. })
+                        && let Some(key) = b
+                            .instance_path()
+                            .to_string()
+                            .strip_prefix(&format!("{at}/"))
+                            .filter(|rest| !rest.contains('/'))
+                            .map(|rest| rest.replace("~1", "/").replace("~0", "~"))
+                        && !keys.contains(&key)
+                    {
+                        keys.push(key);
+                    }
+                }
+            }
+            let matching_for = |key: &str| -> Vec<&&Vec<jsonschema::ValidationError<'static>>> {
+                candidates
+                    .iter()
+                    .filter(|branch| !branch.iter().any(|b| about(key, b)))
+                    .collect()
+            };
+            // `"type"` first, so a type-tagged union reads as it always did;
+            // another member is the tag only where there are branches to
+            // choose between and it singles out at most one of them. With a
+            // single candidate (an `Option<T>` whose `null` was left out) an
+            // enum member such as a stroke's `cap` is a value, not a tag, and
+            // its own problem is the precise one.
+            let key = keys
+                .iter()
+                .find(|key| {
+                    (key.as_str() == "type" || candidates.len() >= 2)
+                        && candidates
+                            .iter()
+                            .any(|branch| branch.iter().any(|b| about(key, b)))
+                        && matching_for(key).len() <= 1
+                })
+                .cloned()
+                .unwrap_or_else(|| "type".to_string());
             // The branches whose tag the value carries (every candidate,
             // when the union is not tagged).
-            let matching: Vec<_> = candidates
-                .iter()
-                .filter(|branch| !branch.iter().any(about_tag))
-                .collect();
+            let matching = matching_for(&key);
             let tagged = !candidates.is_empty()
-                && candidates.iter().all(|branch| branch.iter().any(about_tag));
+                && candidates
+                    .iter()
+                    .all(|branch| branch.iter().any(|b| about(&key, b)));
             if let [branch] = matching.as_slice()
                 && !branch.is_empty()
             {
@@ -720,9 +760,9 @@ fn push_problems(
                     push_problems(b, prefix, problems);
                 }
             } else {
-                let message = match (tagged, e.instance().get("type")) {
+                let message = match (tagged, e.instance().get(key.as_str())) {
                     (true, None) => format!(
-                        "{} has no \"type\" tag saying which kind it is",
+                        "{} has no {key:?} tag saying which kind it is",
                         e.instance()
                     ),
                     (true, Some(t)) => format!("{t} is not a kind this value may be ({message})"),
@@ -753,6 +793,14 @@ pub(crate) fn validate_in(
     registry: Registry,
 ) -> Result<Arguments, Vec<ValidationProblem>> {
     let validator = validator(row).map_err(|e| vec![problem(String::new(), "engine", e)])?;
+    let parsed;
+    let arguments = match step_arguments_from_json_text(row, arguments) {
+        Some(value) => {
+            parsed = value;
+            &parsed
+        }
+        None => arguments,
+    };
     let problems = schema_problems(&validator, arguments, "");
     if !problems.is_empty() {
         return Err(problems);
@@ -773,6 +821,37 @@ pub(crate) fn validate_in(
             "arguments are not a JSON object".into(),
         )]),
     }
+}
+
+/// For a row whose `steps` hold other rows' calls (`agent.proposal.begin`,
+/// `agent.changeset.begin`), the arguments with every step's JSON-text
+/// `arguments` of an object replaced by that object (#731), so validation,
+/// approval binding and canonical hashing all see the object. `None` when
+/// nothing changes. Any other string is left for validation to refuse.
+fn step_arguments_from_json_text(row: &Capability, arguments: &Value) -> Option<Value> {
+    if !matches!(row.id, "agent.proposal.begin" | "agent.changeset.begin") {
+        return None;
+    }
+    let steps = arguments.get("steps")?.as_array()?;
+    let mut changed = false;
+    let steps: Vec<Value> = steps
+        .iter()
+        .map(|step| {
+            let mut step = step.clone();
+            if let Some(Value::String(text)) = step.get("arguments")
+                && let Ok(object @ Value::Object(_)) = serde_json::from_str::<Value>(text)
+            {
+                step["arguments"] = object;
+                changed = true;
+            }
+            step
+        })
+        .collect();
+    changed.then(|| {
+        let mut arguments = arguments.clone();
+        arguments["steps"] = Value::Array(steps);
+        arguments
+    })
 }
 
 /// JSON Schema (draft 2020-12) counts `1.0` and `1e2` as integers, serde
@@ -898,6 +977,48 @@ pub(crate) mod tests {
     use super::*;
     use crate::capabilities::{fake, manifest};
     use crate::invoke::InvokeRequest;
+
+    /// #731: an `operation`-tagged `oneOf` reports inside the branch the
+    /// value names, as a `"type"`-tagged one always did; an unknown tag is
+    /// one `type` problem at the value.
+    #[test]
+    fn push_problems_follow_an_operation_tagged_union() {
+        let schema = json!({"type":"object","properties":{"step":{"oneOf":[
+            {"type":"object","properties":{"operation":{"const":"a.set"},
+                "arguments":{"type":"object","properties":{"x":{"type":"number"}},"required":["x"],"additionalProperties":false}},
+             "required":["operation","arguments"],"additionalProperties":false},
+            {"type":"object","properties":{"operation":{"const":"b.set"},
+                "arguments":{"type":"object","properties":{"y":{"type":"string"}},"required":["y"],"additionalProperties":false}},
+             "required":["operation","arguments"],"additionalProperties":false},
+            {"type":"object","properties":{"operation":{"enum":["c.set","d.set"]},"arguments":{"type":"object"}},
+             "required":["operation","arguments"],"additionalProperties":false}
+        ]}}});
+        let validator = jsonschema::validator_for(&schema).unwrap();
+        let found = |value: Value| -> Vec<(String, String)> {
+            let mut p: Vec<_> = schema_problems(&validator, &json!({"step": value}), "")
+                .into_iter()
+                .map(|p| (p.code, p.path))
+                .collect();
+            p.sort();
+            p
+        };
+        assert_eq!(
+            found(json!({"operation":"a.set","arguments":{"x":1,"z":2}})),
+            vec![("unknown_field".into(), "/step/arguments/z".into())]
+        );
+        assert_eq!(
+            found(json!({"operation":"b.set","arguments":{}})),
+            vec![("missing_required".into(), "/step/arguments/y".into())]
+        );
+        assert_eq!(
+            found(json!({"operation":"c.set","arguments":"text"})),
+            vec![("type".into(), "/step/arguments".into())]
+        );
+        assert_eq!(
+            found(json!({"operation":"e.set","arguments":{}})),
+            vec![("type".into(), "/step".into())]
+        );
+    }
 
     #[test]
     fn metadata_cache_preserves_every_production_schema_descriptor_and_owned_isolation() {

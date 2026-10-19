@@ -30,6 +30,6 @@ pub use raster_style::{BandStyle, Levels, RampSpec, RasterStyle, Resampling};
 pub use style::{
     Arrows, Color, Expr, FillSymbol, GradientShape, GradientSpec, HatchSymbol, LabelFont,
     LabelHalo, LabelObstacle, LabelSymbol, LineCap, LineJoin, MarkerPlacement, MarkerShape,
-    MarkerSymbol, PatternSymbol, Placement, Rule, SimpleStyle, StopSpec, StrokeSymbol, StyleError,
-    SvgMarkerSymbol, Symbol, SymbolLayer, VectorStyle,
+    MarkerSymbol, PatternSymbol, Placement, Rule, SimpleLabel, SimpleStyle, StopSpec, StrokeSymbol,
+    StyleError, SvgMarkerSymbol, Symbol, SymbolLayer, VectorStyle,
 };

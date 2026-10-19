@@ -71,10 +71,13 @@ struct NativeAgentChatTests {
         let chat = try await model(document: document, root: root.appendingPathComponent("history"), script: [
             FakeTurn(steps: [.toolCall(name: "document_history_undo", argumentsJSON: "{}")]),
             FakeTurn(steps: [.text("The engine undid the import.")]),
+            // #731: prose after a verified edit is nudged once to call finish.
+            FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Undid the import.","outcome":"done"}"#)]),
             FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
             FakeTurn(steps: [.text("The preview inspected the layers.")]),
             FakeTurn(steps: [.toolCall(name: "document_history_redo", argumentsJSON: "{}")]),
             FakeTurn(steps: [.text("The engine redid the import.")]),
+            FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Redid the import.","outcome":"done"}"#)]),
         ], settings: settings)
         chat.composer = "Undo the import"; chat.send()
         try await eventually(model: chat) { !chat.busy }
@@ -196,12 +199,11 @@ struct NativeAgentChatTests {
         }
         let chat = try await model(document: document, root: root.appendingPathComponent("history"), script: [
             FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            // #731: the host ends the turn at each staged proposal; no finish turn follows begin.
             FakeTurn(steps: [.toolCall(name: "agent_proposal_begin", argumentsJSON: proposal("original-width", revision: originalRevision))]),
-            FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"A proposal is staged; the map is unchanged.","outcome":"done"}"#)]),
             FakeTurn(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"style_labels","reason":"Read style.simple.get for the original trail before proposing"}"#)]),
             FakeTurn(steps: [.toolCall(name: "style_simple_get", argumentsJSON: JSONValue.object(["layer_id": .string(layer)]).jsonText)]),
             FakeTurn(steps: [.toolCall(name: "agent_proposal_begin", argumentsJSON: proposal("current-width", revision: originalRevision + 1))]),
-            FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"The fresh proposal uses the current width and still requires Apply.","outcome":"done"}"#)]),
         ], settings: settings)
         #expect(document.installChatPresentationForTesting(chat))
         let goal = "Make this trail easier to read"
@@ -255,6 +257,7 @@ struct NativeAgentChatTests {
         let model = try await model(document: document, root: root.appendingPathComponent("history"), script: [
             FakeTurn(steps: [.toolCall(name: "style_simple_set", argumentsJSON: #"{"layer_id":"\#(layer)","width":0.25}"#)]),
             FakeTurn(steps: [.text("The engine changed this river's stroke width.")]),
+            FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Set the river stroke width to 0.25 pt.","outcome":"done"}"#)]),
         ])
         model.composer = "Make this river's stroke thinner"; model.send()
         try await eventually(model: model) { !model.busy }
@@ -770,6 +773,7 @@ extension NativeAgentChatTests {
             let chat = try await model(document: document, root: folder.appendingPathComponent("history"), script: [
                 FakeTurn(steps: [.toolCall(name: "style_simple_set", argumentsJSON: #"{"layer_id":"\#(layer)","width":0.25}"#)]),
                 FakeTurn(steps: [.text("Actual engine edit complete.")]),
+                FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Set the river stroke width to 0.25 pt.","outcome":"done"}"#)]),
             ])
             #expect(document.installChatPresentationForTesting(chat))
             let defaults = try #require(UserDefaults(suiteName: "507-parity-\(UUID())"))

@@ -294,7 +294,7 @@ enum SessionRunner {
         let ledger = RequestBudgetLedger(configured: request.contextBudget, declaredContextTokens: declared.contextTokens,
                                          declaredMaxOutputTokens: declared.maxOutputTokens)
         let checkedModel = BudgetedLanguageModel(base: model, ledger: ledger, accounting: inputAccounting, declared: declared)
-        return GenerationHandle.start(declaredToolNames: Set(request.tools.map(\.name))) { handle in
+        return GenerationHandle.start(declaredToolNames: Set(request.tools.map(\.name)).union(request.catalogToolNames)) { handle in
             defer { handle.recordRequestBudgets(ledger.measurements) }
             try preflight(declared: declared, request: request)
             let session: LanguageModelSession

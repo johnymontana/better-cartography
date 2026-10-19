@@ -1369,6 +1369,17 @@ rows now say "M3.5 #317/#477"; `terrain.source.set`, `terrain.source_link.set`,
   `style.raster.set`, `/labels` as one `label.override.set` per recorded override.
 - `style.raster.set` reads raster metadata (file or network I/O) inside `invoke`, under
   the engine lock, as `Session::set_raster_style` does; it is not a job.
+- #731 adds `label.simple.get {layer_id}` (inspect) and `label.simple.set {layer_id,
+  size?, color?, halo_width?}` (action, `reversible_edit`, version 1): the first rule's
+  first label layer, as `style.simple.*` is its fill/stroke/width. `SimpleLabel`
+  serializes as `{"size", "color", "halo_width"}`; set writes constants (replacing SQL),
+  reuses the `SetStyle` command (`Session::prepare_simple_label` →
+  `prepare_style_for`), and refuses at `/layer_id` with `missing_target` when the first
+  rule has no label. `STEP_ROWS`/`STEP_PREPARERS` gain `label.simple.set` after
+  `layer.style.set_patch` (path `/style`, reverted as one `layer.style.set`); it is a
+  proposal step and a spelled `ProposalStep` branch. FFI `Engine.simple_label` /
+  `set_simple_label`; CLI `carto label style <pkg> <layer> [--size] [--color]
+  [--halo-width]`.
 
 **Amended 2026-10-14 (#505).** The data, table, asset and tile rows are `implemented`
 (`capabilities/adapters/data.rs`, `adapters/tile.rs`); ids, arguments and versions are

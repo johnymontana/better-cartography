@@ -54,6 +54,9 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, SkillRea
         let jobs: [JobRecord]
         let pendingJobIDs: [String]
         let reconcilingJobIDs: Set<String>
+        /// A proposal this run actually staged (#731): the engine answered
+        /// agent.proposal.begin with a previewing record.
+        let stagedProposal: StagedProposal?
 
         var hasUnobservedResult: Bool {
             resultDeliveries.contains { entry in
@@ -94,6 +97,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, SkillRea
         var finalizedJobs: [String: JobEvent] = [:]
         var reconcilingJobIDs = Set<String>()
         var visualCritiques = 0
+        var stagedProposal: StagedProposal?
     }
 
     init(host: any AgentRunBinding, scope: AgentCapabilityScope, documentID: String, runID: UUID, limits: AgentRunLimits,
@@ -131,7 +135,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, SkillRea
                      activeSeconds: value.activeSeconds + Self.elapsed(value.computingSince),
                      jobs: value.latestJobs.values.map(\.job).sorted { $0.id < $1.id },
                      pendingJobIDs: value.jobCalls.keys.filter { value.latestJobs[$0]?.job.state.isTerminal != true }.sorted(),
-                     reconcilingJobIDs: value.reconcilingJobIDs)
+                     reconcilingJobIDs: value.reconcilingJobIDs, stagedProposal: value.stagedProposal)
         }
     }
 
@@ -577,6 +581,9 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, SkillRea
             case .success, .unchanged:
                 value.unresolvedValidation.remove(operationID)
                 value.unresolvedFailures.remove(signature)
+                if value.stagedProposal == nil, let staged = StagedProposal(operationID: operationID, arguments: args, outcome: outcome) {
+                    value.stagedProposal = staged
+                }
             case .failed, .staleRevision:
                 value.unresolvedFailures.insert(signature)
                 if revisionAdvancedOnFailure { value.unknownMutations.insert(signature) }

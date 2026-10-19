@@ -22,7 +22,7 @@ import Testing
         #expect(FileManager.default.createFile(atPath: protocolFile.path, contents: nil))
         let file = try FileHandle(forWritingTo: protocolFile)
         defer { try? file.close() }
-        let configuration = try HeadlessConfiguration.decode(Data(#"{"schema_version":1,"provider":"mock","capability_scope":"full","script":[[{"tool":"switch_phase","arguments":{"phase":"document_data","reason":"Use the document tools to reproject."}}],[{"tool":"projection_crs_set","arguments":{"crs":"EPSG:4326"}}],[{"text":"The verified CRS change completed."}]]}"#.utf8))
+        let configuration = try HeadlessConfiguration.decode(Data(#"{"schema_version":1,"provider":"mock","capability_scope":"full","script":[[{"tool":"switch_phase","arguments":{"phase":"document_data","reason":"Use the document tools to reproject."}}],[{"tool":"projection_crs_set","arguments":{"crs":"EPSG:4326"}}],[{"text":"The verified CRS change completed."}],[{"tool":"finish","arguments":{"summary":"Reprojected to EPSG:4326.","outcome":"done"}}]]}"#.utf8))
         let catalog = try ModelCatalog.shipped()
         let runtimeCoordinator = ResourceCoordinator(profile:configuration.resourceProfile,pressure:FakeMemoryPressureSource())
         let runtime = HeadlessRuntime(configuration: configuration, output: HeadlessOutput(file:file), catalog:catalog,
@@ -65,11 +65,12 @@ import Testing
         #expect(done["unknown_effect"] == .bool(false))
         #expect(done["verified_tool_records"] == .integer(1))
         let measurements = try #require(done["metadata"]?["generation_measurements"]?.arrayValue)
-        #expect(measurements.count == 2, "The phase boundary and its continuation each retain a measurement")
+        // #731: prose after the verified edit gets one finish nudge, so the phase
+        // boundary, its continuation and the nudged finish each retain a measurement.
+        #expect(measurements.count == 3, "The phase boundary, its continuation and the finish nudge each retain a measurement")
         #expect(measurements.allSatisfy { $0["turn_index"] == .integer(0) && $0["document_id"] == .string(initial.documentId()) })
         #expect(measurements.allSatisfy { $0["run_id"] == done["metadata"]?["effective_scopes"]?.arrayValue?.first?["run_id"] })
-        #expect(measurements.first?["provider_stream"]?["terminal"] == .string("failed"))
-        #expect(measurements.last?["provider_stream"]?["terminal"] == .string("completed"))
+        #expect(measurements.map { $0["provider_stream"]?["terminal"] } == [.string("failed"), .string("completed"), .string("failed")])
         #expect(done["metadata"]?["provider_kind"] == .string("mock"),
                 "SDK-reported scripted counts remain explicitly mock provenance, not actual-model evidence")
         let actual = Engine()
@@ -105,7 +106,7 @@ import Testing
             if case .generationMeasured(let measured) = event.value { return measured }
             return nil
         }
-        #expect(nativeMeasurements.map(\.terminal) == [.failed, .completed])
+        #expect(nativeMeasurements.map(\.terminal) == [.failed, .completed, .failed])
         #expect(try native.projectJson() == actual.projectJson())
     }
 

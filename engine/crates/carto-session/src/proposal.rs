@@ -58,13 +58,82 @@ proposal_steps! {
     StylePresetApply => "style.preset.apply",
     LabelLayerOverridesRemove => "label.layer_overrides.remove",
     LayerStyleSetPatch => "layer.style.set_patch",
+    LabelSimpleSet => "label.simple.set",
 }
-#[derive(JsonSchema)]
+/// Step rows whose arguments `proposal.schema.json` spells out (#731), so a model
+/// sees `{layer_id, fill, ...}` for a `style.simple.set` step rather than any
+/// JSON. Small scalar rows only: every other step row stays in the catch-all
+/// branch, whose arguments the engine validates against the row as before.
+pub const SPELLED_STEP_ROWS: &[&str] = &[
+    "style.simple.set",
+    "layer.opacity.set",
+    "layer.visibility.set",
+    "layer.name.set",
+    "layer.blend.set",
+    "style.preset.apply",
+    "label.override.remove",
+    "label.layer_overrides.remove",
+    "layer.style.set_patch",
+    "label.simple.set",
+];
+/// One proposal step: an `operation`-tagged union with one branch per
+/// [`SPELLED_STEP_ROWS`] row, whose `arguments` are that row's argument schema,
+/// and one catch-all branch for the other [`PROPOSAL_STEP_ROWS`].
 #[allow(dead_code)]
-#[schemars(deny_unknown_fields)]
-struct ProposalStep {
-    operation: ProposalOperation,
-    arguments: serde_json::Value,
+struct ProposalStep;
+impl JsonSchema for ProposalStep {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ProposalStep".into()
+    }
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let mut branches = Vec::new();
+        for id in SPELLED_STEP_ROWS {
+            let Some(row) = crate::capabilities::find(id) else {
+                continue;
+            };
+            let mut arguments = crate::capabilities::registry::build_argument_schema(row);
+            if let Some(map) = arguments.as_object_mut() {
+                map.remove("$schema");
+                map.remove("title");
+                if let Some(serde_json::Value::Object(defs)) = map.remove("$defs") {
+                    let target = generator.definitions_mut();
+                    for (name, def) in defs {
+                        target.entry(name).or_insert(def);
+                    }
+                }
+            }
+            branches.push(json!({
+                "type": "object",
+                "properties": {
+                    "operation": {"const": id},
+                    "arguments": arguments,
+                },
+                "required": ["operation", "arguments"],
+                "additionalProperties": false,
+            }));
+        }
+        let rest: Vec<&str> = PROPOSAL_STEP_ROWS
+            .iter()
+            .copied()
+            .filter(|id| !SPELLED_STEP_ROWS.contains(id))
+            .collect();
+        branches.push(json!({
+            "type": "object",
+            "properties": {
+                "operation": {"type": "string", "enum": rest},
+                "arguments": {
+                    "type": "object",
+                    "description": "That operation's arguments exactly as its direct tool takes them; layer.style.set needs a complete style with rules (not style.simple.get's flat shape); prefer style.simple.set for fill/stroke/width.",
+                },
+            },
+            "required": ["operation", "arguments"],
+            "additionalProperties": false,
+        }));
+        schemars::json_schema!({
+            "description": "One step: an operation and exactly that operation's direct-tool arguments, e.g. {\"operation\":\"style.simple.set\",\"arguments\":{\"layer_id\":\"<id>\",\"fill\":\"#1d4e89\"}}.",
+            "oneOf": branches,
+        })
+    }
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -75,6 +144,33 @@ pub struct ProposalSpec {
     pub base_revision: u64,
     #[schemars(with = "Vec<ProposalStep>")]
     pub steps: Vec<ChangeStep>,
+}
+/// The [`ProposalSpec`] of an `agent.proposal.begin` call (#731). Its
+/// `operation_id` is optional on that row: an absent or empty one is the
+/// caller's per-call idempotency key (the assistant host's `op:<run>:<n>`), so
+/// a model need not invent a key and a retried call stays idempotent. With
+/// neither, the call is refused as `missing_required` at `/operation_id`, as
+/// before.
+pub(crate) fn spec_from_arguments(
+    arguments: &crate::capabilities::registry::Arguments,
+) -> Result<ProposalSpec, Outcome> {
+    let mut values = arguments.values().clone();
+    let given = values
+        .get("operation_id")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|id| !id.trim().is_empty());
+    if !given {
+        let Some(key) = arguments.idempotency_key().filter(|key| !key.is_empty()) else {
+            return Err(Outcome::problem(
+                "/operation_id",
+                "missing_required",
+                "\"operation_id\" is a required property when the caller supplies no idempotency key",
+            ));
+        };
+        values.insert("operation_id".into(), serde_json::Value::String(key.into()));
+    }
+    serde_json::from_value(serde_json::Value::Object(values))
+        .map_err(|error| Outcome::problem("/", "proposal", error.to_string()))
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

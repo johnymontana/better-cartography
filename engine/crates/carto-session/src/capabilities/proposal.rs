@@ -71,7 +71,12 @@ pub(super) const ROWS: &[Capability] = &[
         kind: Kind::Action,
         summary: "Stage a broad subjective request as one shadow proposal, never a live edit. Supported steps are existing project-only layer/style/label/Terrain v1 change-set commands; view.extent.set, data.column.add/set, data.join.apply and external-file steps are refused. Preset expansion that creates fresh node IDs requires terrain.pipeline.set with explicit IDs. Use preview, then explicit native Apply or Discard.",
         arguments: &[
-            ID,
+            opt(
+                "operation_id",
+                ValueType::String,
+                Unit::None,
+                "Usually omit: the host's per-call key is used. If given, a new unique key, 1..128 chars.",
+            ),
             arg(
                 "title",
                 ValueType::String,
@@ -98,7 +103,7 @@ pub(super) const ROWS: &[Capability] = &[
                     },
                 },
                 Unit::None,
-                "1..64 supported non-overlapping reversible project steps.",
+                "1..64 supported non-overlapping reversible project steps, each {\"operation\": <step row>, \"arguments\": <exactly that row's direct-tool arguments>}, e.g. {\"operation\":\"style.simple.set\",\"arguments\":{\"layer_id\":\"<id from layer.tree.list>\",\"fill\":\"#2a6fb0\"}}; layer-wide label size, colour or halo is a label.simple.set step; layer.style.set_patch is the general path for any other style value. Read the current value first; the user Applies or Discards in the app.",
             ),
         ],
         result: RECORD,

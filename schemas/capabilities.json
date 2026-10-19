@@ -40,7 +40,7 @@
       "version": 1,
       "domain": "agent",
       "kind": "action",
-      "summary": "Prepare a change-set: steps of layer.opacity.set, layer.blend.set, layer.visibility.set, layer.name.set, layer.scale_range.set, layer.style.set, label.override.set, label.override.remove, view.extent.set, style.simple.set, style.raster.set, style.preset.apply, label.layer_overrides.remove and layer.style.set_patch, data.column.add, data.column.set and data.join.apply, each with exactly that row's arguments, checked as the direct call checks them and recorded with the values they replace. Nothing is applied and nothing is undoable until agent.changeset.commit; the same operation_id and steps again return the same record. Terrain steps (#328), each writing the layer's /terrain value: terrain.scale.set, terrain.pipeline.set, terrain.node.set, terrain.node.set_parameter, terrain.node.set_port, terrain.node.add, terrain.node.remove, terrain.node.move, terrain.node.set_enabled, terrain.output.set, terrain.preset.apply and terrain.builtin_preset.apply.",
+      "summary": "Prepare a change-set: steps of layer.opacity.set, layer.blend.set, layer.visibility.set, layer.name.set, layer.scale_range.set, layer.style.set, label.override.set, label.override.remove, view.extent.set, style.simple.set, style.raster.set, style.preset.apply, label.layer_overrides.remove, layer.style.set_patch, label.simple.set, data.column.add, data.column.set and data.join.apply, each with exactly that row's arguments, checked as the direct call checks them and recorded with the values they replace. Nothing is applied and nothing is undoable until agent.changeset.commit; the same operation_id and steps again return the same record. Terrain steps (#328), each writing the layer's /terrain value: terrain.scale.set, terrain.pipeline.set, terrain.node.set, terrain.node.set_parameter, terrain.node.set_port, terrain.node.add, terrain.node.remove, terrain.node.move, terrain.node.set_enabled, terrain.output.set, terrain.preset.apply and terrain.builtin_preset.apply.",
       "arguments": [
         {
           "name": "operation_id",
@@ -1022,8 +1022,8 @@
           "name": "operation_id",
           "type": "string",
           "unit": "none",
-          "required": true,
-          "doc": "Opaque exact proposal/retry key."
+          "required": false,
+          "doc": "Usually omit: the host's per-call key is used. If given, a new unique key, 1..128 chars."
         },
         {
           "name": "title",
@@ -1055,7 +1055,7 @@
           },
           "unit": "none",
           "required": true,
-          "doc": "1..64 supported non-overlapping reversible project steps."
+          "doc": "1..64 supported non-overlapping reversible project steps, each {\"operation\": <step row>, \"arguments\": <exactly that row's direct-tool arguments>}, e.g. {\"operation\":\"style.simple.set\",\"arguments\":{\"layer_id\":\"<id from layer.tree.list>\",\"fill\":\"#2a6fb0\"}}; layer-wide label size, colour or halo is a label.simple.set step; layer.style.set_patch is the general path for any other style value. Read the current value first; the user Applies or Discards in the app."
         }
       ],
       "result": {
@@ -5938,7 +5938,7 @@
           "schema": "project.schema.json#/$defs/LabelOverride",
           "unit": "none",
           "required": true,
-          "doc": "Position, rotation (degrees), hidden and text; every field unset removes it."
+          "doc": "Position, rotation (degrees), hidden and text; every field unset removes it. One feature only; an override has no size or colour (layer-wide label size, colour or halo is label.simple.set)."
         }
       ],
       "result": {
@@ -6091,6 +6091,123 @@
         "cli": [
           "label tidy",
           "capability invoke"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "label.simple.get",
+      "version": 1,
+      "domain": "label",
+      "kind": "inspect",
+      "summary": "Layer-wide label size, colour and halo of the first rule's first label layer; null when it has none or a value is computed.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "SimpleLabel: size (points), color, halo_width (points; null without a halo)."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "vector_layer"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#731",
+      "tests": [
+        "label_simple_get_matches_session",
+        "simple_label_edits_are_undoable_and_saved"
+      ],
+      "bindings": {
+        "session": [
+          "Session.simple_label"
+        ],
+        "ffi": [
+          "Engine.simple_label"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "label.simple.set",
+      "version": 1,
+      "domain": "label",
+      "kind": "action",
+      "summary": "Make a layer's labels larger, smaller, recoloured or haloed in one call: a constant size, colour or halo on the first rule's first label layer. Text, placement and manual overrides are kept. Refuses when that rule has no label. Live restrict_region constraints refuse automated layer-wide changes with policy.constraint; preserve_manual_labels alone keeps overrides intact.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "size",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Font size; above 0. Also an agent.proposal.begin step's arguments with layer_id."
+        },
+        {
+          "name": "color",
+          "type": "color",
+          "unit": "none",
+          "required": false,
+          "doc": "Text colour."
+        },
+        {
+          "name": "halo_width",
+          "type": "number",
+          "unit": "points",
+          "required": false,
+          "doc": "Halo width; 0 or more. A label without a halo gets a white one."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "vector_layer",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#731",
+      "tests": [
+        "label_simple_set_matches_session_and_undoes",
+        "style_and_label_step_rows_commit_and_revert",
+        "simple_label_edits_are_undoable_and_saved",
+        "simple_label_edit_and_undo_through_the_engine"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_simple_label"
+        ],
+        "ffi": [
+          "Engine.set_simple_label"
+        ],
+        "cli": [
+          "label style"
         ],
         "native": []
       }
@@ -6505,7 +6622,7 @@
           "schema": "style.schema.json",
           "unit": "none",
           "required": true,
-          "doc": "The complete vector style (schemas/style.schema.json)."
+          "doc": "The complete vector style (schemas/style.schema.json), {rules:[...]} as layer.style.get returns it, never single fields; for fill/stroke/width use style.simple.set, for one value layer.style.set_patch."
         }
       ],
       "result": {
@@ -6575,7 +6692,7 @@
           },
           "unit": "none",
           "required": true,
-          "doc": "Operations {op: replace|add|remove, path: \"/rules/0/symbol/layers/1/width\", value}; add at an array index inserts, \"-\" appends."
+          "doc": "Operations {op: replace|add|remove, path: \"/rules/0/symbol/layers/1/width\", value}; add at an array index inserts, \"-\" appends. Label size: replace /rules/0/symbol/layers/<index of the layer whose type is \"label\">/size."
         }
       ],
       "result": {
@@ -8265,7 +8382,7 @@
           "type": "color",
           "unit": "none",
           "required": false,
-          "doc": "Fill colour."
+          "doc": "Fill colour. The one-call way to change fill, stroke or width without the whole style; these flat fields are also an agent.proposal.begin step's arguments."
         },
         {
           "name": "stroke",

@@ -1,13 +1,17 @@
 //! Schema-checked proposal lifecycle. Apply is an explicit native/CLI action.
 use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
-use crate::{Outcome, ProposalPreviewOptions, ProposalSpec, Session, SessionError};
+use crate::{Outcome, ProposalPreviewOptions, Session, SessionError};
 fn begin(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
-    let spec = ProposalSpec {
-        operation_id: a.str("operation_id")?,
-        title: a.str("title")?,
-        rationale: a.str("rationale")?,
-        base_revision: a.get("base_revision")?,
-        steps: a.get("steps")?,
+    // Every declared argument is read (conformance); the spec itself fills an
+    // omitted operation_id from the caller's idempotency key (#731).
+    let _: Option<String> = a.opt("operation_id")?;
+    let _: String = a.str("title")?;
+    let _: String = a.str("rationale")?;
+    let _: u64 = a.get("base_revision")?;
+    let _: Vec<crate::ChangeStep> = a.get("steps")?;
+    let spec = match crate::proposal::spec_from_arguments(a) {
+        Ok(spec) => spec,
+        Err(outcome) => return Ok(Reply::Outcome(outcome)),
     };
     Ok(Reply::Outcome(match s.begin_proposal(spec) {
         Ok(record) => Outcome::Success {

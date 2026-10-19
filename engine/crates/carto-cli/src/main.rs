@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use carto_session::{
-    Bbox, Color, ExportSize, RasterExportOptions, RasterFormat, SimpleStyle, SvgExportOptions,
-    SvgUnit, TiffCompression,
+    Bbox, Color, ExportSize, RasterExportOptions, RasterFormat, SimpleLabel, SimpleStyle,
+    SvgExportOptions, SvgUnit, TiffCompression,
 };
 use carto_session::{
     CellValue, LayerSchema, LayerSummary, MAX_PAGE_ROWS, Session, SortSpec, StyleSqlKind,
@@ -1059,6 +1059,29 @@ enum LabelAction {
         #[arg(long)]
         text: Option<String>,
     },
+    /// Change a layer's label size, colour or halo width (its first rule's
+    /// first label layer) and save the package; values not given are kept.
+    #[command(group(
+        ArgGroup::new("label_style")
+            .required(true)
+            .multiple(true)
+            .args(["size", "color", "halo_width"])
+    ))]
+    Style {
+        package: PathBuf,
+        /// Layer id, as printed by `carto layers`.
+        layer: String,
+        /// Font size in points, above 0.
+        #[arg(long, value_parser = parse_positive_points)]
+        size: Option<f64>,
+        /// Text colour, in the same forms as `carto style set --fill`.
+        #[arg(long, value_parser = parse_color)]
+        color: Option<Color>,
+        /// Halo width in points, 0 or more; a label without a halo gets a
+        /// white one.
+        #[arg(long, value_parser = parse_non_negative_points)]
+        halo_width: Option<f64>,
+    },
     /// Put a feature's label (or every label of the layer, without a
     /// feature id) back to automatic placement and save the package.
     Clear {
@@ -1069,6 +1092,26 @@ enum LabelAction {
         #[arg(allow_hyphen_values = true)]
         feature: Option<i64>,
     },
+}
+
+/// A finite number of points above 0.
+fn parse_positive_points(s: &str) -> Result<f64, String> {
+    let v: f64 = s.trim().parse().map_err(|e| format!("{s:?}: {e}"))?;
+    if v.is_finite() && v > 0.0 {
+        Ok(v)
+    } else {
+        Err(format!("{v} is not a size in points above 0"))
+    }
+}
+
+/// A finite number of points, 0 or more.
+fn parse_non_negative_points(s: &str) -> Result<f64, String> {
+    let v: f64 = s.trim().parse().map_err(|e| format!("{s:?}: {e}"))?;
+    if v.is_finite() && v >= 0.0 {
+        Ok(v)
+    } else {
+        Err(format!("{v} is not a width in points, 0 or more"))
+    }
 }
 
 /// `x,y`: two finite numbers.
@@ -1826,6 +1869,34 @@ fn main() -> Result<()> {
         Command::Label {
             action: LabelAction::Tidy(args),
         } => label_tidy::run(args, events)?,
+        Command::Label {
+            action:
+                LabelAction::Style {
+                    package,
+                    layer,
+                    size,
+                    color,
+                    halo_width,
+                },
+        } => {
+            let mut s = open_cli_session(&package)?;
+            let changed = s
+                .set_simple_label(
+                    &layer,
+                    &SimpleLabel {
+                        size,
+                        color,
+                        halo_width,
+                    },
+                )
+                .context("setting label style")?;
+            if changed {
+                save_cli_session(&mut s, &package, events)?;
+                println!("updated the labels of layer {layer}");
+            } else {
+                println!("the labels of layer {layer} are unchanged");
+            }
+        }
         Command::Label {
             action: LabelAction::List { package, layer },
         } => {

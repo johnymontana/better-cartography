@@ -130,6 +130,17 @@ public enum ArgumentNormalizer {
                 }
                 if tagged.count == 1 { return tagged[0] }
                 guard tagged.isEmpty else { return nil }
+                // A catch-all branch whose tag is one of an enumeration (a proposal
+                // step's other operations, #731).
+                let enumerated = resolved.filter { choice in
+                    guard let properties = choice["properties"]?.objectValue else { return false }
+                    return properties.contains { key, property in
+                        guard let values = property["enum"]?.arrayValue, let value = object[key], value != .null else { return false }
+                        return values.contains(value)
+                    }
+                }
+                if enumerated.count == 1 { return enumerated[0] }
+                guard enumerated.isEmpty else { return nil }
                 let objects = resolved.filter { isType($0, "object") }
                 // A value naming a tag no branch has is not this union's: pass it on.
                 let hasTags = objects.contains { choice in

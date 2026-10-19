@@ -42,7 +42,8 @@ struct BundledSkillLibraryTests {
         for id in BundledSkillLibrary.ids {
             let data = try Data(contentsOf: directory.url.appending(path: id + ".md"))
             let skill = try library.read(id: id)
-            #expect(skill.identity.id == id && skill.identity.version == "1")
+            // style-labels v2 carries call shapes (#731); the others are unchanged.
+            #expect(skill.identity.id == id && skill.identity.version == (id == "style-labels" ? "2" : "1"))
             #expect(skill.identity.sha256 == SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
             #expect(data.count <= 8192 && String(decoding: data, as: UTF8.self).split(separator: "\n").count < 150)
             try Data("replacement".utf8).write(to: directory.url.appending(path: id + ".md"))

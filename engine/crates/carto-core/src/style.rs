@@ -499,6 +499,68 @@ impl VectorStyle {
     }
 }
 
+impl VectorStyle {
+    /// The first rule's first label layer as a [`SimpleLabel`]. `None` when
+    /// the style has no rule, the first rule has no label layer, or its size,
+    /// colour or halo width is SQL.
+    pub fn simple_label(&self) -> Option<SimpleLabel> {
+        let label = self
+            .rules
+            .first()?
+            .symbol
+            .layers
+            .iter()
+            .find_map(|l| match l {
+                SymbolLayer::Label(label) => Some(label),
+                _ => None,
+            })?;
+        Some(SimpleLabel {
+            size: Some(*label.size.constant()?),
+            color: Some(*label.color.constant()?),
+            halo_width: match &label.halo {
+                Some(halo) => Some(*halo.width.constant()?),
+                None => None,
+            },
+        })
+    }
+
+    /// Write the `Some` fields of `simple` into the first rule's first label
+    /// layer as constants, replacing SQL (as [`set_simple_style`](Self::set_simple_style)
+    /// does); `None` fields, the text, font, placement, priority and the
+    /// halo colour are kept. A halo width on a label without a halo adds a
+    /// white halo. An error, changing nothing, when the first rule has no
+    /// label layer.
+    pub fn set_simple_label(&mut self, simple: &SimpleLabel) -> Result<(), StyleError> {
+        let label = self
+            .rules
+            .first_mut()
+            .and_then(|rule| {
+                rule.symbol.layers.iter_mut().find_map(|l| match l {
+                    SymbolLayer::Label(label) => Some(label),
+                    _ => None,
+                })
+            })
+            .ok_or_else(|| {
+                StyleError::Invalid(
+                    "the first rule has no label; add one with layer.style.set".into(),
+                )
+            })?;
+        if let Some(size) = simple.size {
+            label.size = size.into();
+        }
+        if let Some(color) = simple.color {
+            label.color = color.into();
+        }
+        if let Some(width) = simple.halo_width {
+            match &mut label.halo {
+                Some(halo) => halo.width = width.into(),
+                None => label.halo = Some(LabelHalo::new(Color::WHITE, width)),
+            }
+        }
+        Ok(())
+    }
+}
+
 fn first_marker_mut(layers: &mut [SymbolLayer]) -> Option<&mut MarkerSymbol> {
     layers.iter_mut().find_map(|l| match l {
         SymbolLayer::Marker(m) => Some(m),
@@ -626,6 +688,23 @@ pub struct SimpleStyle {
     /// Points, like [`StrokeSymbol::width`].
     #[serde(rename = "width")]
     pub stroke_width: Option<f64>,
+}
+
+/// The size, colour and halo width of a style's first rule's first label
+/// layer (#731): the layer-wide label settings `label.simple.get/set` and
+/// `carto label style` edit. Read with [`VectorStyle::simple_label`];
+/// written with [`VectorStyle::set_simple_label`], where `None` leaves a
+/// value unchanged.
+///
+/// Serialized as `{"size", "color", "halo_width"}` (size and halo width in
+/// points, colour as `#rrggbb[aa]`, `halo_width` `null` without a halo).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
+pub struct SimpleLabel {
+    /// Font size in points.
+    pub size: Option<f64>,
+    pub color: Option<Color>,
+    /// Points the halo reaches beyond the glyphs.
+    pub halo_width: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1556,6 +1635,112 @@ impl Placement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn town_labels() -> VectorStyle {
+        VectorStyle::from_json(
+            r##"{"rules":[{"name":"towns","symbol":{"layers":[
+                {"type":"marker","shape":"circle","size":4,"fill":"#333333"},
+                {"type":"label","text":{"sql":"name"},"size":9,"color":"#222222",
+                 "halo":{"color":"#ffffffcc","width":1.2},"placement":{"type":"point"},"priority":{"sql":"pop"}}]}}]}"##,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn simple_label_reads_the_first_label_layer() {
+        let simple = town_labels().simple_label().unwrap();
+        assert_eq!(simple.size, Some(9.0));
+        assert_eq!(simple.color, Some(Color::from_hex("#222222").unwrap()));
+        assert_eq!(simple.halo_width, Some(1.2));
+        assert_eq!(
+            serde_json::to_value(simple).unwrap(),
+            serde_json::json!({"size": 9.0, "color": "#222222", "halo_width": 1.2})
+        );
+    }
+
+    #[test]
+    fn simple_label_is_none_without_a_label_layer_or_with_sql_size() {
+        assert_eq!(VectorStyle::default_point().simple_label(), None);
+        let mut sql = town_labels();
+        let SymbolLayer::Label(label) = &mut sql.rules[0].symbol.layers[1] else {
+            panic!("label layer")
+        };
+        label.size = Expr::Sql {
+            sql: "pop / 1000".into(),
+        };
+        assert_eq!(sql.simple_label(), None);
+        let mut no_halo = town_labels();
+        let SymbolLayer::Label(label) = &mut no_halo.rules[0].symbol.layers[1] else {
+            panic!("label layer")
+        };
+        label.halo = None;
+        assert_eq!(no_halo.simple_label().unwrap().halo_width, None);
+    }
+
+    #[test]
+    fn set_simple_label_rewrites_size_and_colour_constants_and_keeps_text_halo_placement() {
+        let before = town_labels();
+        let mut style = before.clone();
+        style
+            .set_simple_label(&SimpleLabel {
+                size: Some(12.0),
+                ..SimpleLabel::default()
+            })
+            .unwrap();
+        let (SymbolLayer::Label(old), SymbolLayer::Label(new)) = (
+            &before.rules[0].symbol.layers[1],
+            &style.rules[0].symbol.layers[1],
+        ) else {
+            panic!("label layers")
+        };
+        assert_eq!(new.size, Expr::Constant(12.0));
+        assert_eq!(new.color, old.color);
+        assert_eq!(new.text, old.text);
+        assert_eq!(new.halo, old.halo);
+        assert_eq!(new.placement, old.placement);
+        assert_eq!(new.priority, old.priority);
+        assert_eq!(
+            style.rules[0].symbol.layers[0],
+            before.rules[0].symbol.layers[0]
+        );
+        style
+            .set_simple_label(&SimpleLabel {
+                color: Some(Color::from_hex("#1d4e89").unwrap()),
+                halo_width: Some(2.0),
+                ..SimpleLabel::default()
+            })
+            .unwrap();
+        let simple = style.simple_label().unwrap();
+        assert_eq!(simple.size, Some(12.0));
+        assert_eq!(simple.color, Some(Color::from_hex("#1d4e89").unwrap()));
+        assert_eq!(simple.halo_width, Some(2.0));
+        let mut sql = before.clone();
+        let SymbolLayer::Label(label) = &mut sql.rules[0].symbol.layers[1] else {
+            panic!("label layer")
+        };
+        label.size = Expr::Sql { sql: "pop".into() };
+        sql.set_simple_label(&SimpleLabel {
+            size: Some(11.0),
+            ..SimpleLabel::default()
+        })
+        .unwrap();
+        assert_eq!(sql.simple_label().unwrap().size, Some(11.0));
+    }
+
+    #[test]
+    fn set_simple_label_refuses_a_rule_without_a_label() {
+        let mut style = VectorStyle::default_point();
+        let before = style.clone();
+        assert!(
+            style
+                .set_simple_label(&SimpleLabel {
+                    size: Some(12.0),
+                    ..SimpleLabel::default()
+                })
+                .is_err()
+        );
+        assert_eq!(style, before);
+    }
 
     #[test]
     fn hatch_pattern_validation_and_round_trip() {

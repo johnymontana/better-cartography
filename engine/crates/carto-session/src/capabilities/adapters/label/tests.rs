@@ -20,6 +20,131 @@ fn listed(s: &Session, id: &str) -> Value {
     )
 }
 
+/// A layer whose first rule is a marker and a 9 pt label with SQL text,
+/// as the Tetons sample's Towns layer is styled (#731).
+fn session_with_labels() -> (Session, tempfile::TempDir, String) {
+    let (mut s, dir, layer) = crate::capabilities::conformance::session_with_layer();
+    s.set_style_json(
+        &layer,
+        r##"{"rules":[{"name":"towns","symbol":{"layers":[
+            {"type":"marker","shape":"circle","size":4,"fill":"#333333"},
+            {"type":"label","text":{"sql":"name"},"size":9,"color":"#222222"}]}}]}"##,
+    )
+    .unwrap();
+    s.take_change_events();
+    (s, dir, layer)
+}
+
+#[test]
+fn label_simple_get_matches_session() {
+    let (mut s, _dir, layer) = session_with_labels();
+    let direct = result_json(&s.simple_label(&layer).unwrap()).unwrap();
+    assert_eq!(
+        direct,
+        json!({"size": 9.0, "color": "#222222", "halo_width": null})
+    );
+    assert_inspect_matches(
+        &mut s,
+        "label.simple.get",
+        json!({"layer_id": layer}),
+        direct,
+    );
+    assert_reads_every_argument(&mut s, "label.simple.get", json!({"layer_id": layer}));
+    // The complex fixture's first rule has no label layer: null.
+    let (mut c, _dir, a, _) = session_with_complex_styles();
+    assert!(c.simple_label(&a).unwrap().is_none());
+    assert_inspect_matches(
+        &mut c,
+        "label.simple.get",
+        json!({"layer_id": a}),
+        Value::Null,
+    );
+}
+
+#[test]
+fn label_simple_set_matches_session_and_undoes() {
+    let (mut s, _dir, layer) = session_with_labels();
+    let (mut direct, _dir2, other) = session_with_labels();
+    let before = s.style_json(&layer).unwrap();
+    let start = s.revision();
+    let args = json!({"layer_id": layer, "size": 12});
+    let Outcome::Success { revision, .. } = invoke(&mut s, "label.simple.set", args.clone()) else {
+        panic!("label.simple.set succeeds")
+    };
+    assert_eq!(revision, start + 1);
+    assert!(
+        direct
+            .set_simple_label(
+                &other,
+                &crate::SimpleLabel {
+                    size: Some(12.0),
+                    ..Default::default()
+                }
+            )
+            .unwrap()
+    );
+    let style = |s: &Session, id: &str| -> Value {
+        serde_json::from_str(&s.style_json(id).unwrap()).unwrap()
+    };
+    assert_eq!(style(&s, &layer), style(&direct, &other));
+    assert_eq!(
+        style(&s, &layer)["rules"][0]["symbol"]["layers"][1]["size"],
+        12.0
+    );
+    assert_eq!(s.take_change_events().len(), 1);
+    let revision = s.revision();
+    assert_eq!(
+        invoke(&mut s, "label.simple.set", args.clone()),
+        Outcome::Unchanged { revision }
+    );
+    s.undo().unwrap();
+    assert_eq!(
+        s.style_json(&layer).unwrap(),
+        before,
+        "one undo step restores 9 pt"
+    );
+    let revision = s.revision();
+    for (arguments, expected) in [
+        (
+            json!({"layer_id": layer}),
+            ("".to_string(), "missing_required".to_string()),
+        ),
+        (
+            json!({"layer_id": layer, "size": 0}),
+            ("/size".into(), "range".into()),
+        ),
+        (
+            json!({"layer_id": layer, "halo_width": -1}),
+            ("/halo_width".into(), "range".into()),
+        ),
+        (
+            json!({"layer_id": layer, "text_size": 12}),
+            ("/text_size".into(), "unknown_field".into()),
+        ),
+    ] {
+        assert_eq!(
+            problems(&invoke(&mut s, "label.simple.set", arguments)),
+            [expected]
+        );
+    }
+    let (mut c, _dir, a, _) = session_with_complex_styles();
+    let no_label = invoke(
+        &mut c,
+        "label.simple.set",
+        json!({"layer_id": a, "size": 12}),
+    );
+    assert_eq!(
+        problems(&no_label),
+        [("/layer_id".to_string(), "missing_target".to_string())]
+    );
+    assert_eq!(s.revision(), revision);
+    assert_reads_every_argument(
+        &mut s,
+        "label.simple.set",
+        json!({"layer_id": layer, "size": 11, "color": "#1d4e89", "halo_width": 1}),
+    );
+}
+
 #[test]
 fn label_override_list_matches_session() {
     let (mut s, _dir, a, b) = session_with_complex_styles();

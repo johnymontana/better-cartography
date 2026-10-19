@@ -118,6 +118,7 @@ pub const STEP_ROWS: &[&str] = &[
     "style.preset.apply",
     "label.layer_overrides.remove",
     "layer.style.set_patch",
+    "label.simple.set",
     "data.column.add",
     "data.column.set",
     "data.join.apply",
@@ -167,13 +168,29 @@ pub struct ChangeSetSpec {
 pub struct ChangeStep {
     /// A manifest row id of [`STEP_ROWS`], e.g. `layer.opacity.set`.
     pub operation: String,
-    /// The row's arguments, validated against its argument schema.
-    #[serde(default = "empty_object")]
+    /// The row's arguments, validated against its argument schema. JSON text
+    /// of an object is read as that object (#731: a model given a JSON-text
+    /// schema writes one); any other string stays a string, which validation
+    /// refuses as `type` at `/steps/<i>/arguments`.
+    #[serde(default = "empty_object", deserialize_with = "object_or_json_text")]
     pub arguments: Value,
 }
 
 fn empty_object() -> Value {
     Value::Object(Map::new())
+}
+
+fn object_or_json_text<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Value, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(match value {
+        Value::String(text) => match serde_json::from_str::<Value>(&text) {
+            Ok(object @ Value::Object(_)) => object,
+            _ => Value::String(text),
+        },
+        other => other,
+    })
 }
 
 /// State the agent read to decide the steps: a change to it since `begin`
@@ -601,6 +618,7 @@ pub(crate) const STEP_PREPARERS: &[(&str, Preparer)] = &[
     ("style.preset.apply", prepare_style_preset),
     ("label.layer_overrides.remove", prepare_label_layer_clear),
     ("layer.style.set_patch", prepare_style_patch),
+    ("label.simple.set", prepare_simple_label),
     ("data.column.add", prepare_column_add),
     ("data.column.set", prepare_column_set),
     ("data.join.apply", prepare_join),
@@ -919,6 +937,56 @@ fn prepare_simple_style(s: &Session, a: &mut Arguments) -> Result<PreparedStep, 
     let simple = simple_style_arguments(a)?;
     let target = StepTarget::Layer(layer_target(s, &id)?);
     let command = s.prepare_simple_style(&id, &simple)?;
+    prepared(s, target, "/style", command)
+}
+
+/// `label.simple.set`'s arguments as a [`SimpleLabel`](carto_core::SimpleLabel)
+/// (#731): at least one of `size`, `color` and `halo_width`; the size finite
+/// and above 0, the halo width finite and 0 or more. The invoke handler and
+/// the step read them the same way.
+pub(crate) fn simple_label_arguments(
+    a: &mut Arguments,
+) -> Result<carto_core::SimpleLabel, SessionError> {
+    let size = a.opt_f64("size")?;
+    let color: Option<carto_core::Color> = a.opt("color")?;
+    let halo_width = a.opt_f64("halo_width")?;
+    if size.is_none() && color.is_none() && halo_width.is_none() {
+        return Err(SessionError::Validation(vec![ValidationProblem {
+            path: String::new(),
+            code: "missing_required".into(),
+            message: "give at least one of size, color and halo_width".into(),
+        }]));
+    }
+    if let Some(size) = size
+        && !(size.is_finite() && size > 0.0)
+    {
+        return Err(a.refuse(
+            "size",
+            "range",
+            format!("a label size is a finite number of points above 0, not {size}"),
+        ));
+    }
+    if let Some(width) = halo_width
+        && !(width.is_finite() && width >= 0.0)
+    {
+        return Err(a.refuse(
+            "halo_width",
+            "range",
+            format!("a halo width is a finite number of points, 0 or more, not {width}"),
+        ));
+    }
+    Ok(carto_core::SimpleLabel {
+        size,
+        color,
+        halo_width,
+    })
+}
+
+fn prepare_simple_label(s: &Session, a: &mut Arguments) -> Result<PreparedStep, SessionError> {
+    let id = a.layer_id("layer_id")?;
+    let simple = simple_label_arguments(a)?;
+    let target = StepTarget::Layer(layer_target(s, &id)?);
+    let command = s.prepare_simple_label(&id, &simple)?;
     prepared(s, target, "/style", command)
 }
 

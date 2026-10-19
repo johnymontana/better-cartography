@@ -196,7 +196,7 @@ pub fn file_kind(path: &Path) -> FileKind {
 pub fn raster_info(path: &Path) -> Result<RasterInfo, SessionError> {
     Ok(carto_data::raster_info(path)?)
 }
-pub use carto_core::{Color, LabelOverride, SimpleStyle};
+pub use carto_core::{Color, LabelOverride, SimpleLabel, SimpleStyle};
 pub use carto_data::ColumnInfo;
 pub use carto_data::RasterInfo;
 pub use carto_data::TiffCompression;
@@ -4554,6 +4554,53 @@ impl Session {
         self.prepare_style_for(id, style, intent)
     }
 
+    /// The layer-wide label settings of vector layer `id`: its first rule's
+    /// first label layer ([`VectorStyle::simple_label`]); `None` without one
+    /// or when its size, colour or halo width is SQL (#731).
+    pub fn simple_label(&self, id: &str) -> Result<Option<SimpleLabel>, SessionError> {
+        Ok(self.vector_style(id)?.simple_label())
+    }
+
+    /// Set the `Some` fields of `simple` on the layer's first label layer as
+    /// one undo step (see [`VectorStyle::set_simple_label`]). Returns `false`
+    /// when nothing changed; refuses at `/layer_id` when the first rule has no
+    /// label.
+    pub fn set_simple_label(
+        &mut self,
+        id: &str,
+        simple: &SimpleLabel,
+    ) -> Result<bool, SessionError> {
+        let command = self.prepare_simple_label_for(id, simple, EditIntent::Manual)?;
+        self.execute_command(command)
+    }
+
+    /// [`set_simple_label`](Self::set_simple_label)'s checks and command: the
+    /// same `SetStyle` command a whole-style edit records.
+    pub(crate) fn prepare_simple_label(
+        &self,
+        id: &str,
+        simple: &SimpleLabel,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        self.prepare_simple_label_for(id, simple, EditIntent::Capability)
+    }
+
+    fn prepare_simple_label_for(
+        &self,
+        id: &str,
+        simple: &SimpleLabel,
+        intent: EditIntent,
+    ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        let mut style = self.vector_style(id)?.clone();
+        style.set_simple_label(simple).map_err(|error| {
+            SessionError::Validation(vec![ValidationProblem {
+                path: "/layer_id".into(),
+                code: "missing_target".into(),
+                message: error.to_string(),
+            }])
+        })?;
+        self.prepare_style_for(id, style, intent)
+    }
+
     /// The style JSON of vector layer `id` with the JSON Patch-like `ops`
     /// applied in order ([`style_patch::apply_style_patch`]), checked
     /// against `schemas/style.schema.json` and [`VectorStyle::validate`],
@@ -6525,6 +6572,45 @@ mod tests {
 
         s.undo().unwrap();
         assert_eq!(s.simple_style(&id).unwrap(), Some(before));
+    }
+
+    #[test]
+    fn simple_label_edits_are_undoable_and_saved() {
+        let (mut s, id) = session();
+        let database = Database::open_in_memory().unwrap();
+        database
+            .execute_batch("CREATE TABLE countries (geom GEOMETRY('EPSG:4326'))")
+            .unwrap();
+        s.db = Some(database);
+        let mut style: serde_json::Value =
+            serde_json::from_str(&s.style_json(&id).unwrap()).unwrap();
+        style["rules"][0]["symbol"]["layers"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"type": "label", "text": "'Name'", "size": 9}));
+        s.set_style_json(&id, &style.to_string()).unwrap();
+        let before = s.simple_label(&id).unwrap().unwrap();
+        let larger = SimpleLabel {
+            size: Some(12.0),
+            ..Default::default()
+        };
+        assert!(s.set_simple_label(&id, &larger).unwrap());
+        assert!(
+            !s.set_simple_label(&id, &larger).unwrap(),
+            "unchanged: no-op"
+        );
+        let after = s.simple_label(&id).unwrap().unwrap();
+        assert_eq!(after.size, Some(12.0));
+        assert_eq!(after.color, before.color);
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Labels.bcarto");
+        s.save_package(&dir).unwrap();
+        let reopened = Session::open_package(&dir).unwrap();
+        assert_eq!(reopened.simple_label(&id).unwrap(), Some(after));
+
+        s.undo().unwrap();
+        assert_eq!(s.simple_label(&id).unwrap(), Some(before));
     }
 
     // Map CRS

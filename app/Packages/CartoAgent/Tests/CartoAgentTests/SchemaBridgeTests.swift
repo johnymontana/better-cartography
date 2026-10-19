@@ -17,6 +17,32 @@ struct SchemaBridgeTests {
         return (bridged, try encoded(bridged.schema))
     }
 
+    /// #731: the real agent_proposal_begin row bridges its steps as a union whose
+    /// branches are named by their operation tag and type their arguments, and
+    /// operation_id is optional.
+    @Test func proposalBeginStepsAreTypedPerOperation() throws {
+        let (catalog, _) = try BridgeFixtures.catalog(invoker: Engine())
+        let tool = try #require(catalog.tool(named: "agent_proposal_begin"))
+        #expect(!tool.bridged.jsonTextProperties.contains("steps"))
+        let schema = try Self.encoded(tool.bridged.schema)
+        let text = schema.jsonText
+        #expect(text.contains("__style_simple_set"), "a branch named by its const tag")
+        let required = schema["required"]?.arrayValue?.compactMap(\.stringValue) ?? []
+        #expect(!required.contains("operation_id"))
+        #expect(required.contains("steps"))
+        guard case .object(let defs)? = schema["$defs"] else { Issue.record("no definitions"); return }
+        let branch = try #require(defs.first { $0.key.hasSuffix("__style_simple_set") }?.value)
+        let arguments = try #require(branch["properties"]?["arguments"])
+        let resolved: JSONValue
+        if let ref = arguments["$ref"]?.stringValue, let target = defs[String(ref.split(separator: "/").last ?? "")] {
+            resolved = target
+        } else {
+            resolved = arguments
+        }
+        #expect(resolved["properties"]?["fill"]?["type"] == .string("string"))
+        #expect(resolved["properties"]?["layer_id"]?["type"] == .string("string"))
+    }
+
     @Test func primitivesUnitsAndRequiredness() throws {
         let (bridged, schema) = try Self.bridge(#"""
             {"type": "object", "additionalProperties": false, "required": ["opacity", "name"],

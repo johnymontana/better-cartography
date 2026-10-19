@@ -257,6 +257,37 @@ impl From<SimpleStyle> for carto_session::SimpleStyle {
     }
 }
 
+/// A layer's label size, colour and halo width: its first rule's first
+/// label layer (#731). Read: `None` means the label has no halo (or, for
+/// the whole record, no label layer or SQL values). Write: `None` leaves it
+/// unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct SimpleLabel {
+    pub size: Option<f64>,
+    pub color: Option<StyleColor>,
+    pub halo_width: Option<f64>,
+}
+
+impl From<carto_session::SimpleLabel> for SimpleLabel {
+    fn from(s: carto_session::SimpleLabel) -> Self {
+        SimpleLabel {
+            size: s.size,
+            color: s.color.map(Into::into),
+            halo_width: s.halo_width,
+        }
+    }
+}
+
+impl From<SimpleLabel> for carto_session::SimpleLabel {
+    fn from(s: SimpleLabel) -> Self {
+        carto_session::SimpleLabel {
+            size: s.size,
+            color: s.color.map(Into::into),
+            halo_width: s.halo_width,
+        }
+    }
+}
+
 /// The unit of an SVG's `width` and `height`. The `viewBox` is always in
 /// scene units (points), so only the page size the file reports changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -1306,6 +1337,22 @@ impl Engine {
         style: SimpleStyle,
     ) -> Result<bool, EngineError> {
         self.with(|s| s.set_simple_style(&layer_id, &style.into()))
+    }
+
+    /// The layer-wide label size, colour and halo width of the layer's first
+    /// rule's first label layer; `None` without one or when a value is SQL.
+    pub fn simple_label(&self, layer_id: String) -> Result<Option<SimpleLabel>, EngineError> {
+        self.with(|s| s.simple_label(&layer_id).map(|o| o.map(Into::into)))
+    }
+
+    /// Set the non-`None` fields of `label` on the layer's first label layer
+    /// as one undo step. Returns `false` when nothing changed (no undo step).
+    pub fn set_simple_label(
+        &self,
+        layer_id: String,
+        label: SimpleLabel,
+    ) -> Result<bool, EngineError> {
+        self.with(|s| s.set_simple_label(&layer_id, &label.into()))
     }
 
     /// Change the map CRS (`EPSG:8857`, `ESRI:54030`, a PROJ string, WKT) and
@@ -2639,6 +2686,38 @@ mod tests {
     }
 
     /// The app's path: select a polygon layer, change its fill, undo.
+    #[test]
+    fn simple_label_edit_and_undo_through_the_engine() {
+        let engine = Engine::new();
+        let project = format!(
+            r##"{{"schema_version": 1, "name": "t", "crs": {{"kind": "epsg", "code": 3857}},
+            "view": {{"extent": {{"min_x": 0, "min_y": 0, "max_x": 1, "max_y": 1}}, "rotation_deg": 0}},
+            "layers": [{{"id": "{LAYER}", "name": "Towns", "type": "vector",
+                "source": {{"kind": "table", "table": "towns", "geometry_column": "geom",
+                    "crs": {{"kind": "epsg", "code": 4326}}}},
+                "style": {{"rules": [{{"name": "default", "symbol": {{"layers": [
+                    {{"type": "marker", "shape": "circle", "size": 4, "fill": "#333333"}},
+                    {{"type": "label", "text": {{"sql": "name"}}, "size": 9}}]}}}}]}}}}]}}"##
+        );
+        engine.load_project_json(project).unwrap();
+        let before = engine.simple_label(LAYER.into()).unwrap().unwrap();
+        assert_eq!(before.size, Some(9.0));
+        assert_eq!(before.halo_width, None);
+        let edit = SimpleLabel {
+            size: Some(12.0),
+            color: None,
+            halo_width: None,
+        };
+        assert!(engine.set_simple_label(LAYER.into(), edit).unwrap());
+        assert!(!engine.set_simple_label(LAYER.into(), edit).unwrap());
+        assert_eq!(
+            engine.simple_label(LAYER.into()).unwrap().unwrap().size,
+            Some(12.0)
+        );
+        assert_eq!(engine.undo().unwrap().as_deref(), Some("Change style"));
+        assert_eq!(engine.simple_label(LAYER.into()).unwrap(), Some(before));
+    }
+
     #[test]
     fn simple_style_edit_and_undo_through_the_engine() {
         let engine = Engine::new();

@@ -128,6 +128,302 @@ fn proposal_apply_equals_preview_and_is_one_undo() {
     actual.as_object_mut().unwrap().remove("revision");
     assert_eq!(actual, old);
 }
+/// The label-size call shape the style-labels skill and the layer.style.get summary
+/// teach (#731): one layer.style.set_patch step at the label layer's size.
+#[test]
+fn label_size_patch_proposal_stages_and_applies_as_one_undo() {
+    let _serial = proposal_test_guard();
+    let (mut s, _dir, id) = fixture();
+    let mut style: Value = serde_json::from_str(&s.style_json(&id).unwrap()).unwrap();
+    style["rules"][0]["symbol"]["layers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type":"label","text":"'Trail'","size":9}));
+    s.set_style_json(&id, &style.to_string()).unwrap();
+    let index = style["rules"][0]["symbol"]["layers"]
+        .as_array()
+        .unwrap()
+        .len()
+        - 1;
+    s.take_change_events();
+    let before = s.style_json(&id).unwrap();
+    let revision = s.revision();
+    let request = ProposalSpec {
+        operation_id: "proposal-town-labels-1".into(),
+        title: "Larger labels".into(),
+        rationale: "Label size 9 pt to 12 pt; positions unchanged.".into(),
+        base_revision: revision,
+        steps: vec![ChangeStep {
+            operation: "layer.style.set_patch".into(),
+            arguments: json!({"layer_id":id,"patch":[{"op":"replace","path":format!("/rules/0/symbol/layers/{index}/size"),"value":12}]}),
+        }],
+    };
+    let record = s.begin_proposal(request.clone()).unwrap();
+    assert_eq!(record.state, ProposalState::Previewing);
+    assert_eq!(s.revision(), revision);
+    assert_eq!(s.style_json(&id).unwrap(), before);
+    s.preview_proposal(&request.operation_id, options())
+        .unwrap();
+    assert!(matches!(
+        s.apply_proposal(&request.operation_id).unwrap(),
+        ChangeSetOutcome::Committed(_)
+    ));
+    assert_eq!(s.revision(), revision + 1);
+    assert_eq!(s.undo_label(), Some("Assistant: Larger labels"));
+    let after: Value = serde_json::from_str(&s.style_json(&id).unwrap()).unwrap();
+    assert_eq!(after["rules"][0]["symbol"]["layers"][index]["size"], 12.0);
+    s.undo().unwrap();
+    assert_eq!(s.style_json(&id).unwrap(), before);
+}
+/// #731: `proposal.schema.json` spells the small step rows as an
+/// `operation`-tagged union, each branch's arguments exactly that row's
+/// argument schema, and one catch-all for the remaining step rows.
+#[test]
+fn proposal_step_schema_spells_simple_rows() {
+    let schema: Value = serde_json::from_str(&schema_file_contents()).unwrap();
+    let branches = schema["$defs"]["ProposalStep"]["oneOf"].as_array().unwrap();
+    assert_eq!(branches.len(), SPELLED_STEP_ROWS.len() + 1);
+    for (id, branch) in SPELLED_STEP_ROWS.iter().zip(branches) {
+        assert!(
+            PROPOSAL_STEP_ROWS.contains(id),
+            "{id} is not a proposal step row"
+        );
+        assert_eq!(branch["properties"]["operation"]["const"], *id);
+        let row = crate::capabilities::find(id).unwrap();
+        let mut expected = crate::capabilities::registry::build_argument_schema(row);
+        let map = expected.as_object_mut().unwrap();
+        map.remove("$schema");
+        map.remove("title");
+        if let Some(Value::Object(defs)) = map.remove("$defs") {
+            for name in defs.keys() {
+                assert!(
+                    schema["$defs"].get(name).is_some(),
+                    "{id}: {name} not hoisted"
+                );
+            }
+        }
+        assert_eq!(branch["properties"]["arguments"], expected, "{id}");
+        assert!(
+            !branch.to_string().contains("proposal.schema.json"),
+            "{id} refers back into the schema being built"
+        );
+    }
+    let rest: Vec<&str> = PROPOSAL_STEP_ROWS
+        .iter()
+        .copied()
+        .filter(|id| !SPELLED_STEP_ROWS.contains(id))
+        .collect();
+    let catch_all = branches.last().unwrap();
+    assert_eq!(catch_all["properties"]["operation"]["enum"], json!(rest));
+    assert_eq!(catch_all["properties"]["arguments"]["type"], "object");
+}
+
+fn begin_with_key(s: &mut Session, arguments: Value, key: Option<&str>) -> Outcome {
+    let mut request = crate::InvokeRequest::new("agent.proposal.begin", arguments);
+    request.idempotency_key = key.map(str::to_owned);
+    s.invoke(request)
+}
+
+/// #731: a model omits operation_id; the host's per-call key names the
+/// proposal, and the same key with the same spec is the same proposal.
+#[test]
+fn proposal_begin_accepts_flat_style_simple_step() {
+    let _serial = proposal_test_guard();
+    let (mut s, _dir, id) = fixture();
+    let revision = s.revision();
+    let arguments = json!({"title":"Deeper trail","rationale":"Darker stroke.","base_revision":revision,
+        "steps":[{"operation":"style.simple.set","arguments":{"layer_id":id,"stroke":"#2a6fb0"}}]});
+    let Outcome::Success { result, .. } =
+        begin_with_key(&mut s, arguments.clone(), Some("op:run:3"))
+    else {
+        panic!("a typed step without operation_id stages")
+    };
+    assert_eq!(result["state"], "previewing");
+    assert_eq!(result["operation_id"], "op:run:3");
+    assert_eq!(s.revision(), revision);
+    let Outcome::Success { result: again, .. } =
+        begin_with_key(&mut s, arguments, Some("op:run:3"))
+    else {
+        panic!("the same key and spec is the existing record")
+    };
+    assert_eq!(again, result);
+}
+
+#[test]
+fn proposal_begin_without_id_or_key_is_missing_required() {
+    let _serial = proposal_test_guard();
+    let (mut s, _dir, id) = fixture();
+    let arguments = json!({"title":"Deeper trail","rationale":"Darker stroke.","base_revision":s.revision(),
+        "steps":[{"operation":"style.simple.set","arguments":{"layer_id":id,"stroke":"#2a6fb0"}}]});
+    let Outcome::ValidationError { errors } = begin_with_key(&mut s, arguments, None) else {
+        panic!("no operation_id and no key is refused")
+    };
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].path, "/operation_id");
+    assert_eq!(errors[0].code, "missing_required");
+}
+
+/// #731: the typed union keeps the precise pointers the models repaired
+/// against in the measured runs.
+#[test]
+fn proposal_step_errors_keep_precise_pointers() {
+    let _serial = proposal_test_guard();
+    let (mut s, _dir, id) = fixture();
+    let base = s.revision();
+    let errors = |s: &mut Session, step: Value| -> Vec<(String, String)> {
+        let arguments = json!({"title":"Larger","rationale":"Bigger labels.","base_revision":base,"steps":[step]});
+        match begin_with_key(s, arguments, Some("op:run:9")) {
+            Outcome::ValidationError { errors } => {
+                let mut found: Vec<_> = errors.into_iter().map(|p| (p.code, p.path)).collect();
+                found.sort();
+                found
+            }
+            other => panic!("expected a validation error, got {other:?}"),
+        }
+    };
+    assert_eq!(
+        errors(
+            &mut s,
+            json!({"operation":"style.simple.set","arguments":{"layer_id":id,"text_size":12}})
+        ),
+        vec![(
+            "unknown_field".to_string(),
+            "/steps/0/arguments/text_size".to_string()
+        )]
+    );
+    assert_eq!(
+        errors(
+            &mut s,
+            json!({"operation":"layer.style.set","arguments":{"layer_id":id,"fill":"#2a6fb0"}})
+        ),
+        vec![
+            (
+                "missing_required".to_string(),
+                "/steps/0/arguments/style".to_string()
+            ),
+            (
+                "unknown_field".to_string(),
+                "/steps/0/arguments/fill".to_string()
+            ),
+        ]
+    );
+    let unknown = errors(
+        &mut s,
+        json!({"operation":"view.extent.set","arguments":{}}),
+    );
+    assert_eq!(unknown.len(), 1, "{unknown:?}");
+    assert_eq!(unknown[0].1, "/steps/0");
+}
+
+/// #731: JSON text of an object is a step's arguments too, and hashes as
+/// the object; other text is a `type` problem at the step's arguments.
+#[test]
+fn changeset_step_arguments_accept_json_text() {
+    let _serial = proposal_test_guard();
+    let (mut s, _dir, id) = fixture();
+    let base = s.revision();
+    let object = json!({"layer_id":id,"stroke":"#2a6fb0"});
+    let text = json!({"title":"Deeper trail","rationale":"Darker stroke.","base_revision":base,
+        "steps":[{"operation":"style.simple.set","arguments":object.to_string()}]});
+    let parsed = json!({"title":"Deeper trail","rationale":"Darker stroke.","base_revision":base,
+        "steps":[{"operation":"style.simple.set","arguments":object}]});
+    let row = crate::capabilities::find("agent.proposal.begin").unwrap();
+    assert_eq!(
+        crate::policy::ApprovalBinding::of(row, &crate::InvokeRequest::new(row.id, text.clone())),
+        crate::policy::ApprovalBinding::of(row, &crate::InvokeRequest::new(row.id, parsed.clone()))
+    );
+    let Outcome::Success { result, .. } = begin_with_key(&mut s, text, Some("op:run:4")) else {
+        panic!("JSON-text step arguments stage")
+    };
+    assert_eq!(result["state"], "previewing");
+    let Outcome::Success { result: again, .. } = begin_with_key(&mut s, parsed, Some("op:run:4"))
+    else {
+        panic!("the object form is the same proposal")
+    };
+    assert_eq!(again, result);
+    s.cancel_proposal("op:run:4").unwrap();
+    let bad = json!({"title":"Deeper trail","rationale":"Darker stroke.","base_revision":base,
+        "steps":[{"operation":"style.simple.set","arguments":"not json"}]});
+    let Outcome::ValidationError { errors } = begin_with_key(&mut s, bad, Some("op:run:5")) else {
+        panic!("text that is not a JSON object is refused")
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|p| p.code == "type" && p.path == "/steps/0/arguments"),
+        "{errors:?}"
+    );
+}
+/// #731: a label.simple.set step stages, applies as one Undo step and keeps
+/// the layer's manual overrides; a wrong field is named at its pointer; a live
+/// restrict_region constraint refuses the layer-wide change.
+#[test]
+fn label_simple_step_proposal_stages_applies_and_refuses_precisely() {
+    let _serial = proposal_test_guard();
+    let (mut s, _dir, id) = fixture();
+    let mut style: Value = serde_json::from_str(&s.style_json(&id).unwrap()).unwrap();
+    style["rules"][0]["symbol"]["layers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type":"label","text":"'Trail'","size":9}));
+    s.set_style_json(&id, &style.to_string()).unwrap();
+    s.take_change_events();
+    let before = s.style_json(&id).unwrap();
+    let base = s.revision();
+    let step = |arguments: Value| -> Value {
+        json!({"title":"Larger labels","rationale":"Label size 9 pt to 12 pt.","base_revision":base,
+            "steps":[{"operation":"label.simple.set","arguments":arguments}]})
+    };
+    let Outcome::ValidationError { errors } = begin_with_key(
+        &mut s,
+        step(json!({"layer_id":id,"text_size":12})),
+        Some("op:run:20"),
+    ) else {
+        panic!("an unknown label field is refused")
+    };
+    assert_eq!(
+        errors
+            .iter()
+            .map(|p| (p.code.as_str(), p.path.as_str()))
+            .collect::<Vec<_>>(),
+        [("unknown_field", "/steps/0/arguments/text_size")]
+    );
+    let Outcome::Success { result, .. } = begin_with_key(
+        &mut s,
+        step(json!({"layer_id":id,"size":12})),
+        Some("op:run:21"),
+    ) else {
+        panic!("a label.simple.set step stages")
+    };
+    assert_eq!(result["state"], "previewing");
+    assert_eq!(s.style_json(&id).unwrap(), before);
+    s.preview_proposal("op:run:21", options()).unwrap();
+    assert!(matches!(
+        s.apply_proposal("op:run:21").unwrap(),
+        ChangeSetOutcome::Committed(_)
+    ));
+    assert_eq!(s.revision(), base + 1);
+    assert_eq!(s.undo_label(), Some("Assistant: Larger labels"));
+    assert_eq!(s.simple_label(&id).unwrap().unwrap().size, Some(12.0));
+    s.undo().unwrap();
+    assert_eq!(s.style_json(&id).unwrap(), before);
+    let constraint = serde_json::from_value(json!({"id":"","kind":"restrict_region","text":"Keep edits inside region","value":null,"scope":{"document_id":s.document_id().to_string(),"layer_ids":[id],"region":{"min_x":0,"min_y":0,"max_x":1,"max_y":1},"stale_layer_ids":[]},"provenance":{"source":"user_explicit","event_id":1,"stated_at_revision":s.revision()},"lifetime":{"kind":"document","expires_at_revision":null},"active":true})).unwrap();
+    s.add_constraint(constraint).unwrap();
+    let revision = s.revision();
+    let refused = begin_with_key(
+        &mut s,
+        json!({"title":"Larger labels","rationale":"Label size 9 pt to 12 pt.","base_revision":revision,
+            "steps":[{"operation":"label.simple.set","arguments":{"layer_id":id,"size":12}}]}),
+        Some("op:run:22"),
+    );
+    assert!(
+        matches!(&refused, Outcome::Denied { reason_code, .. } if reason_code == "policy.constraint"),
+        "{}",
+        refused.to_json()
+    );
+    assert_eq!(s.style_json(&id).unwrap(), before);
+}
+
 #[test]
 fn proposal_stale_unsupported_and_replaced_refuse_without_mutation() {
     let _serial = proposal_test_guard();

@@ -526,6 +526,34 @@ fn layer_style_set_refuses_untagged_symbol_layers_at_their_pointer() {
     );
 }
 
+/// #731 review: an optional object (an `Option<T>`, one candidate once its
+/// `null` is left out) with a bad enum member reports the `enum` problem at
+/// the member, not an opaque `type` at the object as if the member were a
+/// union tag.
+#[test]
+fn layer_style_set_reports_an_optional_objects_enum_member_where_it_is() {
+    let (mut s, _dir, a, _) = session_with_complex_styles();
+    let mut style = style_value(&s, &a);
+    style["rules"][2]["symbol"]["layers"][0]["stroke"]["cap"] = json!("pointy");
+    let revision = s.revision();
+    let refused = invoke(
+        &mut s,
+        "layer.style.set",
+        json!({"layer_id": a, "style": style}),
+    );
+    let Outcome::ValidationError { errors } = &refused else {
+        panic!("not a validation error: {}", refused.to_json())
+    };
+    assert_eq!(errors.len(), 1, "{}", refused.to_json());
+    assert_eq!(errors[0].path, "/style/rules/2/symbol/layers/0/stroke/cap");
+    assert_eq!(errors[0].code, "enum");
+    assert_eq!(
+        errors[0].message,
+        r#""pointy" is not one of "butt", "round" or "square""#
+    );
+    assert_eq!(s.revision(), revision, "nothing committed");
+}
+
 /// `value` without the member at `pointer`.
 fn without(mut value: Value, pointer: &str) -> Value {
     let (parent, key) = pointer.rsplit_once('/').unwrap();
@@ -913,6 +941,39 @@ fn style_and_label_step_rows_commit_and_revert() {
     ));
     assert_eq!(s.revision(), start + 1, "the revert is one undo step");
     assert_eq!(s.label_overrides(&a).unwrap(), labels, "all three are back");
+    // label.simple.set (#731): a layer whose first rule carries a label; the
+    // step is a /style step and its manual overrides stay as they are.
+    let mut labelled: Value = serde_json::from_str(&style).unwrap();
+    labelled["rules"][0]["symbol"]["layers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type": "label", "text": {"sql": "name"}, "size": 9}));
+    s.set_style_json(&a, &labelled.to_string()).unwrap();
+    let labelled = s.style_json(&a).unwrap();
+    let record = s
+        .begin_change_set(spec(
+            "op-label-size",
+            vec![("label.simple.set", json!({"layer_id": a, "size": 12}))],
+        ))
+        .unwrap();
+    assert_eq!(record.steps[0].path, "/style");
+    let start = s.revision();
+    assert!(matches!(
+        s.commit_change_set("op-label-size").unwrap(),
+        ChangeSetOutcome::Committed(_)
+    ));
+    assert_eq!(s.revision(), start + 1, "one undo step");
+    assert_eq!(s.simple_label(&a).unwrap().unwrap().size, Some(12.0));
+    assert_eq!(
+        s.label_overrides(&a).unwrap(),
+        labels,
+        "manual overrides kept"
+    );
+    assert!(matches!(
+        s.revert_change_set("op-label-size").unwrap(),
+        ChangeSetOutcome::Committed(_)
+    ));
+    assert_eq!(s.style_json(&a).unwrap(), labelled, "reverted");
     // A raster style.
     let dir = tempfile::tempdir().unwrap();
     let (mut r, id) = raster_session(dir.path());

@@ -55,6 +55,30 @@ public struct AgentToolCompletion: Sendable, Equatable {
     }
 }
 
+/// A proposal a run actually staged (#731), read from the engine's
+/// agent.proposal.begin answer: a success whose record is previewing. Never
+/// from model text. Staging changes nothing until the user's native Apply.
+public struct StagedProposal: Sendable, Equatable {
+    public let operationID: String
+    public let title: String
+    public let baseRevision: UInt64
+    public let stepCount: Int
+
+    init?(operationID: String, arguments: JSONValue, outcome: Outcome) {
+        var id = operationID
+        if id == "capability.registry.run", let nested = arguments["id"]?.stringValue { id = nested }
+        guard id == "agent.proposal.begin", case .success(_, let result, _) = outcome,
+              result["state"] == .string("previewing"),
+              let key = result["operation_id"]?.stringValue, let title = result["title"]?.stringValue,
+              case .integer(let base)? = result["base_revision"], base >= 0,
+              case .array(let steps)? = result["steps"], !steps.isEmpty else { return nil }
+        self.operationID = key
+        self.title = title
+        self.baseRevision = UInt64(base)
+        self.stepCount = steps.count
+    }
+}
+
 public struct AgentRunSummary: Sendable {
     public let skillReads: [SkillReadReceipt]
     public let goal: String
@@ -81,13 +105,16 @@ public struct AgentRunSummary: Sendable {
     public let finalRevision: UInt64
     public let hasInFlightEffect: Bool
     public let jobs: [JobRecord]
+    /// The proposal this run staged, if the host ended its turn there (#731).
+    public let stagedProposal: StagedProposal?
 
     public init(goal: String, stage: AgentRunStage, toolCompletions: [AgentToolCompletion],
                 message: String, finalRevision: UInt64, hasInFlightEffect: Bool = false, jobs: [JobRecord] = [],
                 toolCalls: Int = 0, completion: CompletionKind? = nil, finishSummary: String? = nil,
                 presentationObservedKeys: Set<OperationKey> = [], resultDeliveries: [OperationKey: ResultDelivery] = [:],
-                skillReads: [SkillReadReceipt] = []) {
+                skillReads: [SkillReadReceipt] = [], stagedProposal: StagedProposal? = nil) {
         self.skillReads = skillReads
+        self.stagedProposal = stagedProposal
         self.goal = goal
         self.stage = stage
         self.toolCompletions = toolCompletions
