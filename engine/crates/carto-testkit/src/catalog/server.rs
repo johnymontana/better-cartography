@@ -12,7 +12,10 @@
 //! A route is the request target's path plus its query string, exactly as
 //! the client sends it (`/items?page=2`). Its [`Fault`] script is indexed by
 //! how many requests the route has had since the script was set: the `n`th
-//! request gets `steps[n]`, and the last step repeats.
+//! request gets `steps[n]`, and the last step repeats. Only non-HEAD
+//! requests count: a HEAD is answered from the step the next GET will get
+//! (headers only), so a client that asks for the size first does not use
+//! up a scripted fault.
 //!
 //! Every request takes a number from the server's [`Sequencer`] when it
 //! arrives ([`LoggedRequest::seq`]) and another just before its response's
@@ -34,7 +37,8 @@ use std::time::{Duration, Instant};
 
 use super::redact::{redact_headers, redact_url};
 
-/// Most handler threads alive at once; further connections are dropped.
+/// Most handler threads alive at once; further connections wait in the
+/// listen backlog until a handler finishes.
 const MAX_HANDLERS: usize = 64;
 /// Request header bytes read before a request is refused.
 const MAX_HEADER_BYTES: usize = 16_384;
@@ -333,17 +337,25 @@ impl FaultServer {
             while !accepting.stop.load(Ordering::Acquire) {
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        if handlers.len() >= MAX_HANDLERS {
+                        // At the limit, wait for a handler to finish rather
+                        // than drop the connection: the subject sees a slow
+                        // server, never a reset the log does not record.
+                        loop {
                             let (done, live): (Vec<_>, Vec<_>) =
                                 handlers.drain(..).partition(|h| h.is_finished());
                             for handle in done {
                                 let _ = handle.join();
                             }
                             handlers = live;
+                            if handlers.len() < MAX_HANDLERS
+                                || accepting.stop.load(Ordering::Acquire)
+                            {
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(1));
                         }
-                        if handlers.len() >= MAX_HANDLERS {
-                            drop(stream);
-                            continue;
+                        if accepting.stop.load(Ordering::Acquire) {
+                            break;
                         }
                         let shared = accepting.clone();
                         handlers.push(std::thread::spawn(move || serve(stream, &shared)));
@@ -351,7 +363,11 @@ impl FaultServer {
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(2))
                     }
-                    Err(e) => panic!("fault server accept failed: {e}"),
+                    // A connection aborted before it was accepted, a signal,
+                    // or descriptor exhaustion (EMFILE when several copies
+                    // of a suite run at once) is transient: back off and
+                    // keep listening instead of killing the server.
+                    Err(_) => std::thread::sleep(Duration::from_millis(10)),
                 }
             }
             for handle in handlers {
@@ -414,8 +430,9 @@ impl FaultServer {
     }
 
     /// Run `hook` when `route` receives its `nth` request (0-based, counted
-    /// over the server's lifetime), after the request is numbered and before
-    /// its script step is chosen or any header is written.
+    /// over the server's lifetime, HEAD requests excluded), after the
+    /// request is numbered and before its script step is chosen or any
+    /// header is written.
     pub fn on_request(&self, route: &str, nth: usize, hook: Box<dyn FnOnce() + Send>) {
         assert!(route.starts_with('/'), "a route starts with '/': {route}");
         self.shared
@@ -658,9 +675,15 @@ fn serve(mut stream: TcpStream, shared: &Shared) {
         let mut state = shared.state.lock().unwrap();
         let hits = state.hits.entry(request.route.clone()).or_insert(0);
         let nth = *hits;
-        *hits += 1;
-        let hook = state.hooks.remove(&(request.route.clone(), nth));
-        (nth, hook)
+        // A HEAD (a client learning the size first) peeks at the step the
+        // next GET gets, without using it up or firing its hook.
+        if request.method.eq_ignore_ascii_case("HEAD") {
+            (nth, None)
+        } else {
+            *hits += 1;
+            let hook = state.hooks.remove(&(request.route.clone(), nth));
+            (nth, hook)
+        }
     };
     if let Some(hook) = hook {
         hook();
@@ -1215,6 +1238,81 @@ mod tests {
         assert!(raw(&server, "GET", "/items?page=1", "").is_empty());
         server.remove("/items?page=1");
         assert_eq!(get(&server, "/items?page=1", "").status, 404);
+    }
+
+    #[test]
+    fn head_requests_do_not_use_up_script_steps() {
+        let server = FaultServer::start();
+        let gate = Gate::new();
+        let paused = resource(b"0123456789", "\"p\"");
+        server.script(
+            "/asset",
+            vec![
+                Fault::PauseBody {
+                    resource: paused.clone(),
+                    after_bytes: 5,
+                    gate: gate.clone(),
+                },
+                Fault::Ok(resource(b"after", "\"a\"")),
+            ],
+        );
+        let fired = Arc::new(AtomicBool::new(false));
+        let flag = fired.clone();
+        server.on_request(
+            "/asset",
+            0,
+            Box::new(move || flag.store(true, Ordering::Release)),
+        );
+        // HEAD sees the step the GET will get, headers only, and neither
+        // uses it nor fires the GET's hook.
+        let head = parse(&raw(&server, "HEAD", "/asset", ""));
+        assert_eq!(head.headers["etag"], "\"p\"");
+        assert!(head.body.is_empty());
+        assert!(!fired.load(Ordering::Acquire));
+        let mut stream = connect(&server);
+        stream
+            .write_all(b"GET /asset HTTP/1.1\r\nHost: fixture\r\n\r\n")
+            .unwrap();
+        assert!(server.wait_for_sent("/asset", 5, Duration::from_secs(2)));
+        assert!(fired.load(Ordering::Acquire));
+        gate.release();
+        let mut bytes = Vec::new();
+        stream.read_to_end(&mut bytes).unwrap();
+        assert_eq!(parse(&bytes).body, b"0123456789");
+        assert_eq!(get(&server, "/asset", "").body, b"after");
+        let steps: Vec<_> = server
+            .requests_for("/asset")
+            .iter()
+            .map(|r| (r.method.clone(), r.step))
+            .collect();
+        assert_eq!(
+            steps,
+            [("HEAD".into(), 0), ("GET".into(), 0), ("GET".into(), 1)]
+        );
+    }
+
+    #[test]
+    fn connections_past_the_handler_limit_wait_and_are_logged() {
+        let server = FaultServer::start();
+        let gate = Gate::new();
+        server.script("/held", vec![Fault::Hold(gate.clone())]);
+        let streams: Vec<TcpStream> = (0..MAX_HANDLERS + 3)
+            .map(|_| {
+                let mut stream = connect(&server);
+                stream
+                    .write_all(b"GET /held HTTP/1.1\r\nHost: fixture\r\n\r\n")
+                    .unwrap();
+                stream
+            })
+            .collect();
+        assert!(server.wait_for_requests(MAX_HANDLERS, Duration::from_secs(5)));
+        // The extra connections wait for a handler instead of being reset.
+        assert!(!server.wait_for_requests(MAX_HANDLERS + 1, Duration::from_millis(100)));
+        gate.release();
+        assert!(server.wait_for_requests(MAX_HANDLERS + 3, Duration::from_secs(5)));
+        assert!(server.wait_idle(Duration::from_secs(5)));
+        assert!(server.requests().iter().all(|r| r.route == "/held"));
+        drop(streams);
     }
 
     #[test]
