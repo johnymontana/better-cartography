@@ -42,18 +42,46 @@ Fixed decisions:
   (`source_crs`, `source_extent`) and the document revision it was read at
   (`frozen_at_revision`) (CAT-02A). M4's first slice has two areas, `map_extent`
   (`Session::view_extent`) and `current_view` (the caller's snapshot of the canvas, the
-  app's `HostContext.view_extent`). Both are mapped with
-  `carto_data::window::layer_window`; a rectangle beyond the map projection's valid
-  region is refused at `/view_extent` (or `/area`). Corridor, polygon and typed bounds
-  are #778.
+  app's `HostContext.view_extent`). `carto_data::window::layer_window` decides
+  whether the rectangle lies inside the map projection's valid region; the frozen
+  bounds are the rectangle itself, mapped along its edge (64 samples a side) and not
+  padded, so they are the same on a projected map as on a geographic one. They are
+  not `layer_window`'s query envelope, which pads by 1/32 a side for rendering, and
+  `clip: true` clips to them. A pole inside the rectangle gives every longitude up to
+  the pole. A view that holds everything the projection can show
+  (`Database::world_extent`), such as an Equal Earth world map whose corners lie beyond
+  its outline, is the whole world, -180..180 by -90..90. Any other area that is not
+  one lon/lat rectangle, because it reaches beyond the projection's outline or
+  crosses the antimeridian (its edge's longitudes, unwrapped, pass ±180°), is never
+  widened or folded. A `current_view` snapshot is refused at `/view_extent` (`range`)
+  with the remedy. For `map_extent`, which the caller did not pass, the plan has
+  `Blocker::AreaUnsupported` with the remedy and every estimate unknown. Its `area`
+  is then only an envelope (every longitude, the area's latitudes). A search with that
+  area returns its hits with every estimate unknown for the same reason. Corridor,
+  polygon, typed bounds and split areas are #778.
 - **Requested and delivered are distinct fields.** A plan fills only
   `requested_detail` and the requested area; `SourceSnapshot` carries
   `delivered_area`, `delivered_detail` and `delivered_count`.
 - **An estimate is `{value, reason}`.** `value: null` always has a reason. Estimates
   come only from numbers measured from pinned files (Natural Earth's file size and
-  feature count) or computed from the frozen area (Copernicus GLO-30's count of 1°
-  tiles); Overture's are unknown ("Overture publishes no per-area counts; footers are
-  read during the job"). No estimate is derived from a fixture or an illustration.
+  feature count). Overture's are unknown ("Overture publishes no per-area counts;
+  footers are read during the job"). Copernicus GLO-30's request count is unknown too.
+  The count of 1° cells computed from the frozen area bounds the tiles, not the
+  requests, because each tile is read with several byte-range requests. So the reason
+  names that bound: "at most N 1° tiles touch the area …". A known value with a
+  qualifier keeps it, and the CLI prints it beside the number. No estimate is derived
+  from a fixture or an illustration.
+- **"Known" is what was recorded, not a live check.** `LicenceStatus::Known` means
+  the terms were recorded from the provider's documentation. `Licence::checked_on` and
+  `Release::verified_on` say whether a live check confirmed them. Every Overture and
+  Natural Earth entry in this bundle has `null` there, and the CLI prints
+  "not checked live" / "not verified live". #339, #340 and #353 record the dates.
+- **No blockers is not an acquisition.** This build has no `catalog.acquisition.run`.
+  The CLI prints `acquirable yes: no blockers; running it needs the acquisition job
+  (#336), not in this build`, and the assistant's summary says the same. The plan's
+  `acquirable` field keeps its contract meaning, `blockers.is_empty()`.
+  `Blocker::ProviderUnavailable` is not emitted for the bundled providers. It is for a
+  provider whose job is missing once #336 runs plans.
 - **Credentials are opaque references.** `CredentialRef` is `none`,
   `required {provider_profile}` or `profile {profile_id}`; never a URL, token or secret.
   #338 stores and resolves profiles.
@@ -100,7 +128,11 @@ pub trait Provider: Send + Sync {
 A provider declares its descriptors, its network disclosure (each descriptor's
 `network`: destination host, what is sent, whether requests can reveal the area), its
 stage names and its estimates. The default `plan` applies the shared rules (licence,
-credential, coverage); an override must keep them. The plan → `SourceSnapshot` step is
+credential, coverage); an override must keep them. The bundled families are
+`BundledProvider`. A provider issue that needs its own implementation passes it to
+`Catalog::from_providers(providers, cached_on)`, which checks that ids are unique and
+that each descriptor carries its provider's id. A test provider outside the bundled
+families exercises the default `plan` rules. The plan → `SourceSnapshot` step is
 #336's job, which runs the stages and records what was delivered. Stage names, which
 #336 reports as `JobProgress.stage`:
 

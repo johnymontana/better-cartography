@@ -277,4 +277,19 @@ impl AcquisitionPlan {
                     &self.layer_name,
                 )
     }
+
+    /// The plan with [`Blocker::AreaUnsupported`] for `reason`, not
+    /// acquirable, and every estimate unknown for that reason: its area is
+    /// an envelope standing in for one that is not a lon/lat rectangle (an
+    /// area beyond the map projection's edge, or across the antimeridian),
+    /// so nothing computed from it describes what the user asked for.
+    pub fn with_area_unsupported(mut self, reason: impl Into<String>) -> AcquisitionPlan {
+        let reason = reason.into();
+        self.estimates = Estimates::unknown(&format!("area unsupported: {reason}"));
+        self.blockers
+            .retain(|b| !matches!(b, Blocker::AreaUnsupported { .. }));
+        self.blockers.push(Blocker::AreaUnsupported { reason });
+        self.acquirable = false;
+        self
+    }
 }

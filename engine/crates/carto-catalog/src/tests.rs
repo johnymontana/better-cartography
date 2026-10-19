@@ -248,7 +248,16 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
         Some(&alps),
     );
     assert_eq!(page.hits[0].dataset_id, "copernicus.glo-30");
-    assert_eq!(page.hits[0].estimates.requests.value, Some(6));
+    let requests = &page.hits[0].estimates.requests;
+    assert_eq!(requests.value, None);
+    assert!(
+        requests
+            .reason
+            .as_deref()
+            .unwrap()
+            .starts_with("at most 6 1° tiles touch the area"),
+        "{requests:?}"
+    );
 }
 
 #[test]
@@ -345,11 +354,19 @@ fn unknown_estimates_carry_reasons() {
         places.estimates.download_bytes.reason.as_deref(),
         Some("Overture publishes no per-area counts; footers are read during the job")
     );
-    // Copernicus: the tile count is computed from the area; bytes are not.
+    // Copernicus: the tile count is computed from the area, but it bounds
+    // tiles, not requests (each tile takes several byte-range requests), so
+    // the request count is unknown and the reason names the bound.
     let glo = catalog
         .plan(&request("copernicus.glo-30"), alps.clone())
         .unwrap();
-    assert_eq!(glo.estimates.requests.value, Some(6));
+    assert_eq!(glo.estimates.requests.value, None);
+    let reason = glo.estimates.requests.reason.as_deref().unwrap();
+    assert!(reason.contains("at most 6 1° tiles"), "{reason}");
+    assert!(
+        reason.contains("several HTTPS byte-range requests"),
+        "{reason}"
+    );
     assert_eq!(glo.estimates.download_bytes.value, None);
     assert!(glo.estimates.download_bytes.reason.is_some());
     // Natural Earth: the whole pinned file, measured; features only for an
@@ -550,4 +567,203 @@ fn dataset_ids_follow_the_pattern() {
     ] {
         assert!(!is_dataset_id(bad), "{bad}");
     }
+}
+
+/// The stage names #336 reports as `JobProgress.stage`, for every family:
+/// the contract that issue binds to.
+#[test]
+fn every_family_declares_its_stage_table() {
+    let catalog = Catalog::bundled();
+    let alps = area(6.5, 45.5, 8.5, 46.5);
+    let overture = [
+        "resolve_release",
+        "read_footers",
+        "download",
+        "verify",
+        "clip_write",
+        "add_layer",
+    ];
+    let natural_earth = [
+        "resolve_release",
+        "download",
+        "verify",
+        "clip_write",
+        "add_layer",
+    ];
+    let tiles = [
+        "resolve_release",
+        "list_tiles",
+        "download",
+        "verify",
+        "clip_write",
+        "add_layer",
+    ];
+    for d in catalog.descriptors() {
+        let expected: &[&str] = match d.provider_id.as_str() {
+            "overture" => &overture,
+            "natural-earth" => &natural_earth,
+            "copernicus" | "aws" => &tiles,
+            other => panic!("no stage table for provider {other}"),
+        };
+        let plan = catalog.plan(&request(&d.id), alps.clone()).unwrap();
+        let stages: Vec<&str> = plan.stages.iter().map(Stage::as_str).collect();
+        assert_eq!(stages, expected, "{}", d.id);
+    }
+}
+
+/// A provider implemented outside this crate, as #339/#340/#352/#353 will
+/// add theirs: its own stages and estimates, the trait's default `plan`.
+struct TestProvider {
+    descriptors: Vec<DatasetDescriptor>,
+}
+
+impl Provider for TestProvider {
+    fn id(&self) -> &str {
+        "test"
+    }
+
+    fn descriptors(&self) -> &[DatasetDescriptor] {
+        &self.descriptors
+    }
+
+    fn stages(&self, _descriptor: &DatasetDescriptor) -> Vec<Stage> {
+        vec![Stage::ResolveRelease, Stage::Download, Stage::AddLayer]
+    }
+
+    fn estimate(&self, _descriptor: &DatasetDescriptor, area: Option<&Area>) -> Estimates {
+        match area {
+            Some(_) => Estimates {
+                requests: Estimate::known(1),
+                ..Estimates::unknown("a test provider counts nothing")
+            },
+            None => Estimates::unknown(NO_AREA),
+        }
+    }
+}
+
+/// A descriptor of the test provider, from a bundled one.
+fn test_descriptor(
+    product: &str,
+    licence: LicenceStatus,
+    credential: CredentialNeed,
+) -> DatasetDescriptor {
+    let mut d = Catalog::bundled()
+        .describe("overture.places")
+        .unwrap()
+        .clone();
+    d.provider_id = "test".into();
+    d.product = product.into();
+    d.id = format!("test.{product}");
+    d.licence.status = licence;
+    d.credential = credential;
+    d.coverage = Coverage::Bounds(GeographicBounds {
+        west: 0.0,
+        south: 0.0,
+        east: 10.0,
+        north: 10.0,
+    });
+    d
+}
+
+#[test]
+fn a_provider_from_outside_keeps_the_default_plan_rules() {
+    let provider = TestProvider {
+        descriptors: vec![
+            test_descriptor("open", LicenceStatus::Known, CredentialNeed::None),
+            test_descriptor("unreviewed", LicenceStatus::Check, CredentialNeed::None),
+            test_descriptor(
+                "keyed",
+                LicenceStatus::Varies,
+                CredentialNeed::ApiKey {
+                    provider_profile: "test-key".into(),
+                },
+            ),
+        ],
+    };
+    let catalog = Catalog::from_providers(vec![Box::new(provider)], "2026-10-19").unwrap();
+    assert_eq!(catalog.cached_on(), "2026-10-19");
+    let inside = area(1.0, 1.0, 2.0, 2.0);
+    let open = catalog.plan(&request("test.open"), inside.clone()).unwrap();
+    assert!(open.acquirable && open.is_consistent());
+    assert_eq!(open.cached_on, "2026-10-19");
+    let stages: Vec<&str> = open.stages.iter().map(Stage::as_str).collect();
+    assert_eq!(stages, ["resolve_release", "download", "add_layer"]);
+    assert_eq!(open.estimates.requests.value, Some(1));
+    // A licence to check blocks; varies needs evidence; a missing key
+    // blocks with the profile it needs; an area outside the coverage is
+    // unsupported.
+    let unreviewed = catalog
+        .plan(&request("test.unreviewed"), inside.clone())
+        .unwrap();
+    assert!(matches!(
+        &unreviewed.blockers[..],
+        [Blocker::LicenceToCheck { .. }]
+    ));
+    let keyed = catalog.plan(&request("test.keyed"), inside).unwrap();
+    assert!(matches!(
+        &keyed.blockers[..],
+        [Blocker::LicenceVaries { .. }, Blocker::CredentialMissing { provider_profile }]
+            if provider_profile == "test-key"
+    ));
+    let outside = catalog
+        .plan(&request("test.open"), area(20.0, 20.0, 21.0, 21.0))
+        .unwrap();
+    assert!(matches!(
+        &outside.blockers[..],
+        [Blocker::AreaUnsupported { .. }]
+    ));
+    assert!(!outside.acquirable && outside.is_consistent());
+    // Search reads the provider's descriptors.
+    let page = catalog.search(
+        &SearchRequest {
+            text: "places".into(),
+            area: None,
+            limit: 20,
+            offset: 0,
+        },
+        None,
+    );
+    assert_eq!(page.total, 3);
+    // Ids must be the provider's; providers and descriptors unique.
+    let stray = TestProvider {
+        descriptors: vec![{
+            let mut d = test_descriptor("x", LicenceStatus::Known, CredentialNeed::None);
+            d.provider_id = "other".into();
+            d.id = "other.x".into();
+            d
+        }],
+    };
+    assert!(Catalog::from_providers(vec![Box::new(stray)], "2026-10-19").is_err());
+    let once = || TestProvider {
+        descriptors: vec![test_descriptor(
+            "open",
+            LicenceStatus::Known,
+            CredentialNeed::None,
+        )],
+    };
+    assert!(
+        Catalog::from_providers(vec![Box::new(once()), Box::new(once())], "2026-10-19").is_err()
+    );
+}
+
+/// An area that is not one lon/lat rectangle blocks the plan, and nothing
+/// is estimated from the envelope that stands in for it.
+#[test]
+fn an_unsupported_area_blocks_and_estimates_nothing() {
+    let world = area(-180.0, -90.0, 180.0, 90.0);
+    let plan = Catalog::bundled()
+        .plan(&request("natural-earth.ne_110m_admin_0_countries"), world)
+        .unwrap();
+    assert_eq!(plan.estimates.features.value, Some(177));
+    let blocked = plan.with_area_unsupported("the area crosses the antimeridian");
+    assert!(!blocked.acquirable && blocked.is_consistent());
+    assert_eq!(
+        blocked.blockers,
+        [Blocker::AreaUnsupported {
+            reason: "the area crosses the antimeridian".into()
+        }]
+    );
+    assert_eq!(blocked.estimates.features.value, None);
+    assert_eq!(blocked.estimates.download_bytes.value, None);
+    assert!(blocked.estimates.all_explained());
 }

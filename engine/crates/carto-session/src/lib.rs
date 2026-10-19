@@ -11477,7 +11477,8 @@ pub use feature_hits::{FeatureHits, FeatureProbe, FeatureRef};
 mod catalog;
 pub use carto_catalog::{
     AcquisitionPlan, Area, AreaKind, Blocker, Catalog, CredentialRef, DatasetDescriptor, Estimates,
-    LicenceStatus, PlanRequest, SearchPage as CatalogSearchPage, SourceSnapshot, Stage,
+    Licence, LicenceStatus, PlanRequest, Release, SearchPage as CatalogSearchPage, SourceSnapshot,
+    Stage,
 };
 pub use catalog::CatalogSearchRequest;
 pub mod style_patch;

@@ -178,9 +178,50 @@ impl Catalog {
             })?;
             providers.push(Box::new(provider));
         }
+        Catalog::from_providers(providers, bundle.cached_on)
+    }
+
+    /// A catalog of providers implemented elsewhere: how a provider issue
+    /// (#339, #340, #352, #353) plugs its own [`Provider`] in without
+    /// editing [`BundledProvider`]. Each provider's descriptors must carry
+    /// its id as `provider_id` and ids of the form `<provider_id>.<product>`;
+    /// provider and descriptor ids must be unique. Providers are kept in id
+    /// order.
+    pub fn from_providers(
+        mut providers: Vec<Box<dyn Provider>>,
+        cached_on: impl Into<String>,
+    ) -> Result<Catalog, CatalogError> {
+        providers.sort_by(|a, b| a.id().cmp(b.id()));
+        let mut seen = std::collections::BTreeSet::new();
+        for (i, p) in providers.iter().enumerate() {
+            if i > 0 && providers[i - 1].id() == p.id() {
+                return Err(CatalogError::InvalidRequest(format!(
+                    "provider {:?} repeated",
+                    p.id()
+                )));
+            }
+            for d in p.descriptors() {
+                if d.provider_id != p.id()
+                    || !crate::is_dataset_id(&d.id)
+                    || d.id != format!("{}.{}", d.provider_id, d.product)
+                {
+                    return Err(CatalogError::InvalidRequest(format!(
+                        "descriptor id {:?} is not <{}>.<product>",
+                        d.id,
+                        p.id()
+                    )));
+                }
+                if !seen.insert(d.id.clone()) {
+                    return Err(CatalogError::InvalidRequest(format!(
+                        "descriptor id {:?} repeated",
+                        d.id
+                    )));
+                }
+            }
+        }
         Ok(Catalog {
             providers,
-            cached_on: bundle.cached_on,
+            cached_on: cached_on.into(),
         })
     }
 

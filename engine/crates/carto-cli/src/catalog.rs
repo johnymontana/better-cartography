@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use carto_session::{
     AcquisitionPlan, AreaKind, Bbox, CatalogSearchPage, CatalogSearchRequest, DatasetDescriptor,
-    PlanRequest, Session,
+    Licence, PlanRequest, Release, Session,
 };
 use clap::{Subcommand, ValueEnum};
 
@@ -161,11 +161,34 @@ pub(crate) fn lines(
     }
 }
 
-/// A known estimate (`12`, `4096 bytes`), or `unknown: <reason>`.
+/// A known estimate (`12`, `4096 bytes`) with its qualifier when it has
+/// one (`4096 bytes (the whole pinned file, measured)`), or
+/// `unknown: <reason>`.
 fn estimate(value: Option<u64>, reason: Option<&str>, unit: &str) -> String {
-    match value {
-        Some(n) => format!("{n}{unit}"),
-        None => format!("unknown: {}", reason.unwrap_or("not given")),
+    match (value, reason) {
+        (Some(n), Some(reason)) => format!("{n}{unit} ({reason})"),
+        (Some(n), None) => format!("{n}{unit}"),
+        (None, reason) => format!("unknown: {}", reason.unwrap_or("not given")),
+    }
+}
+
+/// `2025-01-22.0 (pinned, not verified live)`: whether a live check has
+/// confirmed the release.
+fn release_text(r: &Release) -> String {
+    let pinned = if r.pinned { "pinned" } else { "not pinned" };
+    match &r.verified_on {
+        Some(day) => format!("{} ({pinned}, verified {day})", r.id),
+        None => format!("{} ({pinned}, not verified live)", r.id),
+    }
+}
+
+/// `known: ODbL-1.0 (not checked live)`: whether the terms were checked
+/// against the provider's live text.
+fn licence_checked_text(l: &Licence) -> String {
+    let text = licence_text(l.status, l.name.as_deref());
+    match &l.checked_on {
+        Some(day) => format!("{text} (checked {day})"),
+        None => format!("{text} (not checked live)"),
     }
 }
 
@@ -219,20 +242,9 @@ fn describe_lines(d: &DatasetDescriptor) -> Vec<String> {
         format!("provider {}", d.provider_name),
         format!("summary {}", d.summary),
         format!("geometry {}", d.geometry.word()),
-        format!(
-            "release {}{}",
-            d.release.id,
-            if d.release.pinned {
-                " (pinned)"
-            } else {
-                " (not pinned)"
-            }
-        ),
+        format!("release {}", release_text(&d.release)),
         format!("detail {}", d.detail.as_deref().unwrap_or("unknown")),
-        format!(
-            "licence {}",
-            licence_text(d.licence.status, d.licence.name.as_deref())
-        ),
+        format!("licence {}", licence_checked_text(&d.licence)),
         format!(
             "attribution {}",
             d.licence.attribution.as_deref().unwrap_or("none given")
@@ -267,15 +279,7 @@ fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
     let stages: Vec<&str> = p.stages.iter().map(|s| s.as_str()).collect();
     let mut out = vec![
         format!("source {} ({})", p.title, p.dataset_id),
-        format!(
-            "release {}{}",
-            p.release.id,
-            if p.release.pinned {
-                " (pinned)"
-            } else {
-                " (not pinned)"
-            }
-        ),
+        format!("release {}", release_text(&p.release)),
         format!(
             "area {} {:.6},{:.6},{:.6},{:.6} {} {}, read in {} at revision {}",
             p.area.kind.name(),
@@ -319,18 +323,19 @@ fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
             "project disk {}",
             estimate(e.disk_bytes.value, e.disk_bytes.reason.as_deref(), " bytes")
         ),
-        format!(
-            "licence {}",
-            licence_text(p.licence.status, p.licence.name.as_deref())
-        ),
+        format!("licence {}", licence_checked_text(&p.licence)),
         format!(
             "attribution {}",
             p.attribution.as_deref().unwrap_or("none given")
         ),
         format!("stages {}", stages.join(", ")),
     ];
+    // No blockers is not an acquisition: running a plan is #336's job,
+    // which this build does not have.
     out.push(if p.acquirable {
-        "acquirable yes".into()
+        "acquirable yes: no blockers; running it needs the acquisition job (#336), not in this \
+         build"
+            .into()
     } else {
         let reasons: Vec<String> = p.blockers.iter().map(|b| b.reason()).collect();
         format!("acquirable no: {}", reasons.join("; "))
@@ -419,7 +424,28 @@ mod tests {
         assert_eq!(out[5], "credentials none");
         assert!(out[6].starts_with("features unknown: Overture publishes no per-area counts"));
         assert!(out[9].starts_with("project disk unknown: "));
-        assert_eq!(out.last().unwrap(), "acquirable yes");
+        assert!(
+            out[1].starts_with("release 2025-01-22.0 (pinned, not verified live)"),
+            "{}",
+            out[1]
+        );
+        assert_eq!(out[10], "licence known: ODbL-1.0 (not checked live)");
+        assert!(
+            out.last()
+                .unwrap()
+                .starts_with("acquirable yes: no blockers; running it needs"),
+            "{out:?}"
+        );
+        // A known estimate keeps its qualifier.
+        let ne = run_lines(&["plan", p, "natural-earth.ne_110m_admin_0_countries"]);
+        assert!(
+            ne[8].starts_with("download ")
+                && ne[8].ends_with(
+                    " bytes (the whole pinned file, measured; downloaded whatever the area)"
+                ),
+            "{}",
+            ne[8]
+        );
         let land = run_lines(&["plan", p, "overture.land_cover"]);
         assert!(
             land.last()

@@ -126,7 +126,10 @@ pub struct Release {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LicenceStatus {
-    /// Reviewed; name and attribution are given.
+    /// Recorded from the provider's documentation; name and attribution
+    /// are given. [`Licence::checked_on`] says whether the text was checked
+    /// against the provider's live terms (`None`: not yet; the CLI prints
+    /// "not checked live").
     Known,
     /// Not reviewed: acquisition is blocked until it is (CAT-03A).
     Check,

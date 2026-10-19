@@ -101,8 +101,14 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         layer_name,
         credential: carto_catalog::CredentialRef::None,
     })?;
+    // No blockers is not "can be acquired": running a plan is
+    // catalog.acquisition.run, which #336 adds; this build has no such row.
     let summary = if plan.acquirable {
-        format!("Plan for {}: can be acquired; nothing was sent", plan.title)
+        format!(
+            "Plan for {}: no blockers; nothing was sent. Running it needs the acquisition job \
+             (#336), which this build does not have",
+            plan.title
+        )
     } else {
         let reasons: Vec<String> = plan.blockers.iter().map(|b| b.reason()).collect();
         format!(
@@ -241,9 +247,11 @@ mod tests {
         assert_eq!(direct.area.source_crs, s.crs());
         assert_eq!(direct.area.source_extent, view);
         assert_eq!(direct.area.frozen_at_revision, s.revision());
-        // EPSG:3857 x 800 km to 900 km is about 7.19° to 8.08° east.
-        assert!((direct.area.bounds.west - 7.19).abs() < 0.05);
-        assert!((direct.area.bounds.east - 8.08).abs() < 0.05);
+        // EPSG:3857 x 800 km to 900 km is 7.1865° to 8.0848° east, exactly:
+        // the view itself, not a query envelope padded by 1/32 per side.
+        let lon = |x: f64| (x / 6_378_137.0).to_degrees();
+        assert!((direct.area.bounds.west - lon(800_000.0)).abs() < 1e-6);
+        assert!((direct.area.bounds.east - lon(900_000.0)).abs() < 1e-6);
         assert!(direct.area.bounds.south > 45.0 && direct.area.bounds.north < 47.0);
         let full = json!({"dataset_id":"overture.buildings","area":"current_view","view_extent":view,"clip":false,"layer_name":"Footprints"});
         assert_inspect_matches(
@@ -283,13 +291,25 @@ mod tests {
             json!({"dataset_id":"overture.places","area":"current_view"}),
         )));
         assert_eq!((path.as_str(), code.as_str()), ("/view_extent", "required"));
-        // A view beyond the projection's valid region is refused there.
+        // A view past the projection's edge (east of 180° in Web Mercator)
+        // is refused there; one holding the whole world is the world.
         let (path, code) = problem(s.invoke(InvokeRequest::new(
             "catalog.acquisition.preview",
             json!({"dataset_id":"overture.places","area":"current_view",
-                   "view_extent":{"min_x":-1e9,"min_y":-1e9,"max_x":1e9,"max_y":1e9}}),
+                   "view_extent":{"min_x":1.9e7,"min_y":0.0,"max_x":2.2e7,"max_y":1e6}}),
         )));
         assert_eq!((path.as_str(), code.as_str()), ("/view_extent", "range"));
+        let Outcome::Success { result, .. } = s.invoke(InvokeRequest::new(
+            "catalog.acquisition.preview",
+            json!({"dataset_id":"overture.places","area":"current_view",
+                   "view_extent":{"min_x":-1e9,"min_y":-1e9,"max_x":1e9,"max_y":1e9}}),
+        )) else {
+            panic!("a view holding the world")
+        };
+        assert_eq!(
+            result["area"]["bounds"],
+            json!({"west":-180.0,"south":-90.0,"east":180.0,"north":90.0})
+        );
     }
 
     #[test]

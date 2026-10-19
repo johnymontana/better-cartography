@@ -255,17 +255,20 @@ impl Provider for BundledProvider {
             }
             Family::Copernicus => Estimates {
                 features: Estimate::unknown(
-                    "a raster has cells, not features; see requests for tiles",
+                    "a raster has cells, not features; see requests for the tile count",
                 ),
                 download_bytes: Estimate::unknown(
                     "tile sizes vary with the terrain; COG headers are read during the job",
                 ),
                 disk_bytes: Estimate::unknown(WORKING_COPY_UNKNOWN),
-                requests: Estimate::known_with(
-                    area.bounds.degree_cells(),
-                    "1° tiles intersecting the area, each read with HTTPS byte-range requests; \
-                     cells over open ocean have no tile, so this is an upper bound",
-                ),
+                // The cell count bounds the tiles, not the requests: each
+                // tile is read with a header request and more for its data
+                // blocks, so the request count is unknown until the job.
+                requests: Estimate::unknown(format!(
+                    "at most {} 1° tiles touch the area (open-ocean cells have none); each is \
+                     read with several HTTPS byte-range requests, counted during the job",
+                    area.bounds.degree_cells()
+                )),
             },
             Family::AwsTerrain => Estimates::unknown(
                 "the tile count depends on the zoom level, which #352 adds; no zoom is chosen",

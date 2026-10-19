@@ -85,14 +85,18 @@ completion receipt. Native file pickers and confirmation dialogs still require t
   the command bar and App Intents/Shortcuts remain post-beta (#501/#330/#508, #46/#47,
   #507/#49). Conversation retention/export/privacy hardening and policy cleanup remain
   #540/#555. Their absence is not full-agent qualification.
-- **Later cartography features:** dataset catalog/provider workflows and Terrain v2 retouch,
-  source replacement/relinking and automatic offline preparation are unavailable. Linked
+- **Later cartography features:** the dataset catalog is offline inspection only: Chat and
+  `carto catalog` can search, describe and plan (`catalog.dataset.query`,
+  `catalog.dataset.describe`, `catalog.acquisition.preview`) over descriptors bundled with
+  the build, but no plan can be run, and nothing is downloaded or added (acquisition is
+  #336). There is no Catalog tab yet (#52). Terrain v2 retouch, source replacement/relinking
+  and automatic offline preparation are unavailable. Linked
   inputs still require their recorded paths and bytes; transfer the whole `.bcarto` package
   with managed inputs when moving a map. See [Terrain v1 moving-map guidance](m2-preview.md).
 
 ### Operations unavailable through Chat
 
-The following is the complete static exclusion list for this beta scope: **42 operations**.
+The following is the complete static exclusion list for this beta scope: **41 operations**.
 Availability, permissions and valid inputs are separate: an operation outside this list may
 still be denied, need approval/input or fail for its actual document/source state. Switching
 to Interactive Preview additionally restricts the offered tools.
@@ -107,7 +111,6 @@ to Interactive Preview additionally restricts the offered tools.
 | Terrain jobs not admitted to controlled dispatch (#720) | `terrain.benchmark.run`, `terrain.classes.run`, `terrain.contours.run`, `terrain.layer.import`, `terrain.layer_url.import`, `terrain.mask.verify`, `terrain.pipeline.run`, `terrain.source.verify` |
 | Terrain presentation/cancellation actions not admitted to controlled dispatch | `terrain.compare.toggle`, `terrain.editor.preview`, `terrain.operation.cancel`, `terrain.render.cancel`, `terrain.render.retry` |
 | Internal native synchronization/render entry points; not model actions | `host.canvas.render`, `host.settings.set_package_location`, `host.terrain_authoring.close`, `host.terrain_authoring.set` |
-| Dataset catalog is later scope (M4) | `data.catalog.query` |
 | Terrain v2 is later scope (M3.5) | `terrain.offline.run`, `terrain.retouch.apply`, `terrain.retouch.remove`, `terrain.source.set`, `terrain.source_conflict.list`, `terrain.source_link.set` |
 
 This list combines the [capability manifest](../../schemas/capabilities.json), the controlled

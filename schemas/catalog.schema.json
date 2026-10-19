@@ -314,7 +314,7 @@
       ]
     },
     "GeographicBounds": {
-      "description": "A longitude/latitude rectangle in degrees (`EPSG:4326`, longitude\nfirst). `west <= east`: an area crossing the antimeridian is not\nrepresentable in this slice (#778 adds split areas).",
+      "description": "A longitude/latitude rectangle in degrees (`EPSG:4326`, longitude\nfirst). `west <= east`: an area crossing the antimeridian is not\nrepresentable in this slice (#778 adds split areas). carto-session\ndetects one and blocks or refuses it rather than widening it.",
       "type": "object",
       "properties": {
         "west": {
@@ -438,7 +438,7 @@
       "description": "Whether the terms of use are known.",
       "oneOf": [
         {
-          "description": "Reviewed; name and attribution are given.",
+          "description": "Recorded from the provider's documentation; name and attribution\nare given. [`Licence::checked_on`] says whether the text was checked\nagainst the provider's live terms (`None`: not yet; the CLI prints\n\"not checked live\").",
           "type": "string",
           "const": "known"
         },
@@ -646,7 +646,7 @@
           "$ref": "#/$defs/AreaKind"
         },
         "bounds": {
-          "description": "Longitude/latitude bounds in [`AREA_CRS`], [`AREA_AXIS_ORDER`].",
+          "description": "Longitude/latitude bounds in [`AREA_CRS`], [`AREA_AXIS_ORDER`]: the\nrectangle read, mapped along its edge and not padded (carto-session\nfreezes it; it is not a render's padded query envelope). A plan\nclips to it. On a plan blocked with\n[`Blocker::AreaUnsupported`](crate::Blocker::AreaUnsupported) it is\nonly an envelope for an area that is not one rectangle.",
           "$ref": "#/$defs/GeographicBounds"
         },
         "crs": {

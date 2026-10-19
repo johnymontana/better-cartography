@@ -20,7 +20,8 @@ pub const AREA_AXIS_ORDER: &str = "lon_lat";
 
 /// A longitude/latitude rectangle in degrees (`EPSG:4326`, longitude
 /// first). `west <= east`: an area crossing the antimeridian is not
-/// representable in this slice (#778 adds split areas).
+/// representable in this slice (#778 adds split areas). carto-session
+/// detects one and blocks or refuses it rather than widening it.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GeographicBounds {
@@ -112,7 +113,12 @@ impl AreaKind {
 #[serde(deny_unknown_fields)]
 pub struct Area {
     pub kind: AreaKind,
-    /// Longitude/latitude bounds in [`AREA_CRS`], [`AREA_AXIS_ORDER`].
+    /// Longitude/latitude bounds in [`AREA_CRS`], [`AREA_AXIS_ORDER`]: the
+    /// rectangle read, mapped along its edge and not padded (carto-session
+    /// freezes it; it is not a render's padded query envelope). A plan
+    /// clips to it. On a plan blocked with
+    /// [`Blocker::AreaUnsupported`](crate::Blocker::AreaUnsupported) it is
+    /// only an envelope for an area that is not one rectangle.
     pub bounds: GeographicBounds,
     /// Always `EPSG:4326`.
     pub crs: String,
