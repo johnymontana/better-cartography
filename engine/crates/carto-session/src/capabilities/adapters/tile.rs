@@ -6,6 +6,8 @@
 //! drawn); a PMTiles archive's header is read first, and only for a key
 //! no job has.
 
+use carto_data::pmtiles::PmtilesInfo;
+
 use super::data::{imported, job_request, retried};
 use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
 use crate::{
@@ -89,7 +91,27 @@ fn pmtiles_import(s: &mut Session, args: &mut Arguments) -> Result<Reply, Sessio
 /// that no agent call reaches a host it chose without approval.
 fn pmtiles_describe(_: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let path_or_url = args.local_path("path_or_url")?;
-    let info = tiles_info(&path_or_url)?;
+    describe_reply(&tiles_info(&path_or_url)?)
+}
+
+/// A remote archive's inspection (#616): its own row, which needs the
+/// network and so asks first (`policy.download`, the URL as destination).
+/// The schema has refused anything but `http(s)://` before the policy ran;
+/// the read runs inline and commits nothing.
+fn pmtiles_url_describe(_: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let url = args.str("url")?;
+    if url.chars().any(char::is_control) {
+        return Err(args.refuse(
+            "url",
+            "format",
+            "a PMTiles URL must not contain control characters".into(),
+        ));
+    }
+    describe_reply(&tiles_info(&url)?)
+}
+
+/// The reply of both PMTiles inspections: the archive's `PmtilesInfo`.
+fn describe_reply(info: &PmtilesInfo) -> Result<Reply, SessionError> {
     let summary = format!(
         "{:?} tiles, zoom {}–{}, {} vector layer(s)",
         info.tile_type,
@@ -97,7 +119,7 @@ fn pmtiles_describe(_: &mut Session, args: &mut Arguments) -> Result<Reply, Sess
         info.max_zoom,
         info.vector_layers.len()
     );
-    Ok(Reply::value(result_json(&info)?, summary))
+    Ok(Reply::value(result_json(info)?, summary))
 }
 
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
@@ -105,6 +127,7 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("tile.pmtiles.describe", pmtiles_describe),
     ("tile.pmtiles.import", pmtiles_import),
     ("tile.xyz.add", xyz_add),
+    ("tile.pmtiles_url.describe", pmtiles_url_describe),
 ];
 
 #[cfg(test)]
@@ -112,7 +135,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::super::data::tests::{
-        assert_completed_job, call, keyed, refused, success, without_id,
+        assert_completed_job, call, denied, keyed, refused, success, without_id,
     };
     use crate::capabilities::conformance::{assert_inspect_matches, assert_reads_every_argument};
     use crate::capabilities::registry::result_json;
@@ -404,5 +427,181 @@ mod tests {
         assert_eq!(existing["existing"], json!(true));
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), read);
         assert_eq!(s.list_layers().len(), 2);
+    }
+
+    const URL_DESCRIBE: &str = "tile.pmtiles_url.describe";
+
+    /// A loopback server answering every request with the test archive,
+    /// and the count of the requests it got; `None` (and a skip message)
+    /// where no loopback socket can be bound.
+    fn counted_archive_server(
+        test: &str,
+        dir: &std::path::Path,
+    ) -> Option<(
+        carto_testkit::tiles::TileServer,
+        std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    )> {
+        if std::net::TcpListener::bind("127.0.0.1:0").is_err() {
+            eprintln!("skipped {test}: no loopback socket");
+            return None;
+        }
+        let bytes = std::fs::read(crate::pmtiles::tests::archive(dir)).unwrap();
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = hits.clone();
+        let server = carto_testkit::tiles::TileServer::start(move |_| {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(("application/octet-stream", bytes.clone()))
+        });
+        Some((server, hits))
+    }
+
+    /// Once approved, the remote inspection (#616) is the direct
+    /// `tiles_info` read of the same URL: the same `PmtilesInfo`, no commit
+    /// and no change event.
+    #[test]
+    fn tile_pmtiles_url_describe_matches_tiles_info_after_approval() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some((server, _hits)) = counted_archive_server(
+            "tile_pmtiles_url_describe_matches_tiles_info_after_approval",
+            dir.path(),
+        ) else {
+            return;
+        };
+        let url = server.url("/remote.pmtiles");
+        let direct = result_json(&tiles_info(&url).unwrap()).unwrap();
+        assert_eq!(direct["vector_layers"][0]["id"], "water");
+        let mut s = Session::new("Remote");
+        // Granting the staged approval is part of the helper; GDAL's
+        // vsicurl cache may answer the second read, so hits are not compared.
+        assert_inspect_matches(&mut s, URL_DESCRIBE, json!({"url": url}), direct);
+        assert_reads_every_argument(&mut s, URL_DESCRIBE, json!({"url": url}));
+    }
+
+    /// The remote inspection needs the network, so it asks first
+    /// (`policy.download`, the URL as destination), its grant fits that URL
+    /// only, a preview scope without it refuses it, and anything but an
+    /// http(s) URL is refused by the schema. None of these reach the
+    /// server, change the document or emit an event.
+    #[test]
+    fn tile_pmtiles_url_describe_unapproved_calls_make_no_request() {
+        use crate::invoke::Outcome;
+        use crate::policy::{Decision, Rule, rule_for};
+
+        let dir = tempfile::tempdir().unwrap();
+        let Some((server, hits)) = counted_archive_server(
+            "tile_pmtiles_url_describe_unapproved_calls_make_no_request",
+            dir.path(),
+        ) else {
+            return;
+        };
+        let url = server.url("/a.pmtiles");
+        let mut s = Session::new("Unapproved");
+        s.take_change_events();
+        let revision = s.revision();
+        let request = InvokeRequest::new(URL_DESCRIBE, json!({"url": url}));
+
+        // (a) An unapproved call is staged, not run.
+        let staged = s.invoke(request.clone());
+        let approval_id = match &staged {
+            Outcome::NeedsApproval {
+                approval_id,
+                effect,
+                scope,
+            } => {
+                assert_eq!(*effect, crate::capabilities::Effect::Inspect);
+                assert_eq!(scope, URL_DESCRIBE);
+                approval_id.clone()
+            }
+            other => panic!("not staged: {}", other.to_json()),
+        };
+        // (b) The check names the download and its destination.
+        match s.policy_check(&request) {
+            Ok(Decision::NeedsApproval {
+                reason_code,
+                destination,
+                estimated_bytes,
+                ..
+            }) => {
+                assert_eq!(reason_code, "policy.download");
+                assert_eq!(destination.as_deref(), Some(url.as_str()));
+                assert_eq!(estimated_bytes, None, "no size is made up");
+            }
+            other => panic!("not an approval: {other:?}"),
+        }
+        // (c) From the network prerequisite; the local row is still allowed.
+        let row = |id| crate::capabilities::find(id).unwrap();
+        assert_eq!(
+            rule_for(row(URL_DESCRIBE)),
+            Rule::Approve {
+                reason_code: "policy.download"
+            }
+        );
+        assert_eq!(rule_for(row("tile.pmtiles.describe")), Rule::Allow);
+        // (d) An approval nobody granted.
+        let forged = InvokeRequest {
+            approval_id: Some("approval-forged".into()),
+            ..request.clone()
+        };
+        denied(&s.invoke(forged), "policy.approval_unknown");
+        // (e) A grant for URL A does not reach URL B.
+        s.grant_approval(&approval_id).unwrap();
+        let other = InvokeRequest {
+            approval_id: Some(approval_id),
+            ..InvokeRequest::new(URL_DESCRIBE, json!({"url": server.url("/b.pmtiles")}))
+        };
+        denied(&s.invoke(other), "policy.approval_mismatch");
+        // (f) Outside a preview scope that does not list the row.
+        let scoped = s
+            .begin_agent_run_scoped(
+                &s.document_id().to_string(),
+                Some(vec!["layer.tree.list".into()]),
+                false,
+            )
+            .unwrap();
+        let outcome = s.invoke_agent_controlled(&scoped, request.clone());
+        assert!(
+            matches!(&outcome, Outcome::Unavailable { state, .. } if state == "outside-interactive-preview"),
+            "{}",
+            outcome.to_json()
+        );
+        // (g) Only an http(s) URL, refused before the policy.
+        for location in [
+            "file:///tmp/x.pmtiles",
+            "/vsicurl/https://example.invalid/x.pmtiles",
+        ] {
+            let outcome = s.invoke(InvokeRequest::new(URL_DESCRIBE, json!({"url": location})));
+            refused(&outcome, "/url", "format");
+        }
+        // (h) Nothing reached the server or the document.
+        assert_eq!(
+            hits.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "nothing fetched"
+        );
+        assert_eq!(s.revision(), revision);
+        assert!(s.take_change_events().is_empty());
+
+        // An approved URL with a control character is refused as a format
+        // problem, before any read.
+        let outcome = call(&mut s, URL_DESCRIBE, json!({"url": format!("{url}\n")}));
+        refused(&outcome, "/url", "format");
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        // An approved read of a closed port fails, promptly, and commits
+        // nothing.
+        let port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let closed = format!("http://127.0.0.1:{port}/closed.pmtiles");
+        let started = std::time::Instant::now();
+        let outcome = call(&mut s, URL_DESCRIBE, json!({"url": closed}));
+        assert_eq!(outcome.name(), "failed", "{}", outcome.to_json());
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(60),
+            "the failure does not hang"
+        );
+        assert_eq!(s.revision(), revision);
+        assert!(s.take_change_events().is_empty());
     }
 }

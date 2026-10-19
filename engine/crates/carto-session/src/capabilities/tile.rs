@@ -235,4 +235,36 @@ pub(super) const ROWS: &[Capability] = &[
             native: &["TileLayerSheet"],
         },
     },
+    Capability {
+        id: "tile.pmtiles_url.describe",
+        version: 1,
+        domain: Domain::Tile,
+        kind: Kind::Inspect,
+        summary: "Inspect a remote PMTiles v3 archive (http(s) URL): header and declared vector layers, without changing a document; contacts the network, so it asks first (policy.download). Runs inline without a job.",
+        arguments: &[arg(
+            "url",
+            ValueType::Url,
+            Unit::None,
+            "An http(s):// URL of a PMTiles v3 archive.",
+        )],
+        result: ValueType::Object {
+            doc: "PmtilesInfo: tile type, zooms, bounds, vector layers.",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::Network],
+        cancellable: false,
+        undoable: false,
+        owner: "#616",
+        tests: &[
+            "tile_pmtiles_url_describe_matches_tiles_info_after_approval",
+            "tile_pmtiles_url_describe_unapproved_calls_make_no_request",
+        ],
+        bindings: Bindings {
+            session: &["tiles_info"],
+            ffi: &["Engine.tiles_info"],
+            cli: &["tiles info"],
+            native: &["TileLayerSheet"],
+        },
+    },
 ];
