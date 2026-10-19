@@ -11,6 +11,7 @@ the same definitions the engine uses:
 | `preset.schema.json` | a style preset file, `engine/crates/carto-core/assets/presets/*.json` |
 | `capabilities.json` | the capability manifest (#321, [ADR 0012](../docs/adr/0012-capability-registry-and-operation-contract.md)): every app operation with its stable id, arguments, units, availability, effect class and bindings |
 | `capabilities.schema.json` | the shape of `capabilities.json` |
+| `catalog.schema.json` | the data catalog (#51, [ADR 0014](../docs/adr/0014-catalog-descriptors-and-provider-contract.md)): dataset descriptors, search pages, acquisition plans, frozen areas and source snapshots, as `carto catalog --json`, `Engine.catalog_*` and the `catalog.*` capability rows return them |
 | `style-patch.schema.json` | one operation of `layer.style.set_patch` (#327): `replace`, `add` or `remove` at a JSON pointer into a vector style |
 | `eval-task.schema.json` | an agent eval task, `evals/tasks/*.yaml` (#498; walk-through in [`evals/README.md`](../evals/README.md)) |
 | `eval-fixture.schema.json` | an eval fixture recipe, `evals/fixtures/*.fixture.yaml`, which `carto eval fixture` turns into a package (#498) |

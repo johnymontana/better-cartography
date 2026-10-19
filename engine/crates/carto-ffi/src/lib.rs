@@ -3530,6 +3530,9 @@ mod tests {
 // The capability registry and `invoke` (#43).
 mod capability;
 
+// The data catalog: search, describe and plan, as JSON text (#51).
+mod catalog;
+
 mod proposal;
 
 #[cfg(test)]

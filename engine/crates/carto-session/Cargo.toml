@@ -7,6 +7,8 @@ license.workspace = true
 
 [dependencies]
 carto-core = { workspace = true }
+# Bundled dataset descriptors and the provider contract (#51); pure data, no network client.
+carto-catalog = { workspace = true }
 carto-data = { workspace = true }
 carto-render = { workspace = true }
 carto-terrain = { workspace = true }

@@ -229,26 +229,35 @@
     },
     "Domain": {
       "description": "What part of the app a row belongs to; the first segment of its id.",
-      "type": "string",
-      "enum": [
-        "document",
-        "layer",
-        "view",
-        "projection",
-        "data",
-        "table",
-        "style",
-        "label",
-        "asset",
-        "render",
-        "export",
-        "terrain",
-        "tile",
-        "host",
-        "model",
-        "agent",
-        "job",
-        "capability"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "document",
+            "layer",
+            "view",
+            "projection",
+            "data",
+            "table",
+            "style",
+            "label",
+            "asset",
+            "render",
+            "export",
+            "terrain",
+            "tile",
+            "host",
+            "model",
+            "agent",
+            "job",
+            "capability"
+          ]
+        },
+        {
+          "description": "The data catalog (#51): search, describe and plan acquisitions.",
+          "type": "string",
+          "const": "catalog"
+        }
       ]
     },
     "Kind": {

@@ -9,6 +9,7 @@ pub(crate) use meta::prepare_registry_target;
 pub(crate) use render::{RenderInput, complete_render_output, prepare_render_input};
 
 mod agent;
+mod catalog;
 mod changeset;
 mod data;
 mod document;
@@ -50,4 +51,5 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     data::HANDLERS,
     tile::HANDLERS,
     view::HANDLERS,
+    catalog::HANDLERS,
 ];

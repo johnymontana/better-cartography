@@ -15,6 +15,7 @@ use carto_session::{
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 
 mod capability;
+mod catalog;
 mod changeset;
 mod eval;
 mod jobs;
@@ -295,6 +296,13 @@ enum Command {
     Job {
         #[command(subcommand)]
         action: jobs::JobAction,
+    },
+    /// Search, describe and plan acquisitions from the data catalog bundled
+    /// with the engine (#51): offline inspections that send nothing and save
+    /// nothing. `--json` prints the engine's JSON exactly.
+    Catalog {
+        #[command(subcommand)]
+        action: catalog::CatalogAction,
     },
 }
 
@@ -2223,6 +2231,7 @@ fn main() -> Result<()> {
         Command::Changeset { action } => changeset::run(action, events)?,
         Command::Proposal(args) => proposal::run(args, events)?,
         Command::Job { action } => jobs::run(action)?,
+        Command::Catalog { action } => catalog::run(action)?,
     }
     Ok(())
 }

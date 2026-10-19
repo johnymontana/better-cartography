@@ -38,6 +38,7 @@ pub(crate) use adapters::{
     RenderInput, complete_render_output, prepare_registry_target, prepare_render_input,
 };
 mod asset;
+mod catalog;
 mod changeset;
 #[cfg(test)]
 pub(crate) mod conformance;
@@ -122,6 +123,8 @@ pub enum Domain {
     Agent,
     Job,
     Capability,
+    /// The data catalog (#51): search, describe and plan acquisitions.
+    Catalog,
 }
 
 impl Domain {
@@ -146,6 +149,7 @@ impl Domain {
             Domain::Agent => "agent",
             Domain::Job => "job",
             Domain::Capability => "capability",
+            Domain::Catalog => "catalog",
         }
     }
 }
@@ -520,6 +524,7 @@ pub fn manifest() -> &'static [Capability] {
             terrain::ROWS,
             tile::ROWS,
             view::ROWS,
+            catalog::ROWS,
         ]
         .concat();
         rows.sort_by(|a, b| a.id.cmp(b.id));
@@ -924,7 +929,7 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 10] {
+pub fn files() -> [(&'static str, String); 11] {
     [
         ("capabilities.json", to_file_contents()),
         (
@@ -956,6 +961,8 @@ pub fn files() -> [(&'static str, String); 10] {
             "style-patch.schema.json",
             crate::style_patch::schema_file_contents(),
         ),
+        // The catalog's descriptors, plans and snapshots (#51, ADR 0014).
+        ("catalog.schema.json", carto_catalog::schema_file_contents()),
     ]
 }
 
