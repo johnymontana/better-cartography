@@ -15,9 +15,11 @@
 //! request gets `steps[n]`, and the last step repeats.
 //!
 //! Every request takes a number from the server's [`Sequencer`] when it
-//! arrives. A subject under test marks its own events on the same sequencer
+//! arrives ([`LoggedRequest::seq`]) and another just before its response's
+//! last byte or close leaves ([`LoggedRequest::end_seq`]). A subject under
+//! test marks its own events on the same sequencer
 //! (`seq.mark("commit:begin")`), so tests check ordering ("no commit while a
-//! request is outstanding") without timing.
+//! request is outstanding, body included") without timing.
 //!
 //! The request log is redacted when a request is captured
 //! ([`super::redact`]): raw credentials are never stored.
@@ -196,6 +198,12 @@ pub struct LoggedRequest {
     pub sent_body_bytes: usize,
     /// The response was written as declared.
     pub completed: bool,
+    /// The number taken on the [`Sequencer`] when the handler finished
+    /// (after the last body byte, a close or a released hold); `None` while
+    /// the response is still in flight. `[seq, end_seq]` is the interval
+    /// the request was outstanding on the server (an addition to the #335
+    /// contract).
+    pub end_seq: Option<u64>,
 }
 
 type Hook = Box<dyn FnOnce() + Send>;
@@ -293,22 +301,29 @@ pub struct FaultServer {
 
 impl FaultServer {
     pub fn start() -> Self {
-        Self::launch(None)
+        Self::launch(None, Sequencer::new())
+    }
+
+    /// A server that numbers its requests on `seq`, so a second origin
+    /// (a CDN a redirect points at) orders against the first server's
+    /// requests and the subject's marks (an addition to the #335 contract).
+    pub fn with_sequencer(seq: Sequencer) -> Self {
+        Self::launch(None, seq)
     }
 
     pub fn with_throttle(t: Throttle) -> Self {
         assert!(t.chunk_bytes > 0, "a throttle writes at least one byte");
-        Self::launch(Some(t))
+        Self::launch(Some(t), Sequencer::new())
     }
 
-    fn launch(throttle: Option<Throttle>) -> Self {
+    fn launch(throttle: Option<Throttle>, seq: Sequencer) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind the fault server");
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
         let shared = Arc::new(Shared {
             state: Mutex::new(State::default()),
             changed: Condvar::new(),
-            seq: Sequencer::new(),
+            seq,
             throttle,
             stop: AtomicBool::new(false),
         });
@@ -376,11 +391,7 @@ impl FaultServer {
         for step in &steps {
             validate(step);
         }
-        let mut state = self.shared.state.lock().unwrap();
-        let base = state.hits.get(route).copied().unwrap_or(0);
-        state
-            .routes
-            .insert(route.to_string(), Script { steps, base });
+        install_script(&self.shared, route, steps);
     }
 
     /// Stop serving `route` (it answers 404).
@@ -523,6 +534,14 @@ impl Drop for FaultServer {
     }
 }
 
+fn install_script(shared: &Shared, route: &str, steps: Vec<Fault>) {
+    let mut state = shared.state.lock().unwrap();
+    let base = state.hits.get(route).copied().unwrap_or(0);
+    state
+        .routes
+        .insert(route.to_string(), Script { steps, base });
+}
+
 fn validate(fault: &Fault) {
     match fault {
         Fault::Redirect { code, location } => {
@@ -650,7 +669,10 @@ fn serve(mut stream: TcpStream, shared: &Shared) {
         let mut state = shared.state.lock().unwrap();
         let (fault, step) = match state.routes.get(&request.route) {
             Some(script) => {
-                let step = (nth - script.base).min(script.steps.len() - 1);
+                // A script set while this request was between the two
+                // locks (from its own hook or another thread) has a base
+                // past `nth`: the request gets the new script's first step.
+                let step = nth.saturating_sub(script.base).min(script.steps.len() - 1);
                 (Some(script.steps[step].clone()), step)
             }
             None => (None, 0),
@@ -667,15 +689,20 @@ fn serve(mut stream: TcpStream, shared: &Shared) {
             step,
             sent_body_bytes: 0,
             completed: false,
+            end_seq: None,
         };
         state.requests.push(logged);
         state.open += 1;
         shared.changed.notify_all();
         (reply, state.requests.len() - 1)
     };
-    let completed = respond(&mut stream, reply, &request.method, shared, index);
+    let mut end = None;
+    let completed = respond(&mut stream, reply, &request.method, shared, index, &mut end);
+    let end = end.unwrap_or_else(|| shared.seq.next());
+    drop(stream);
     let mut state = shared.state.lock().unwrap();
     state.requests[index].completed = completed;
+    state.requests[index].end_seq = Some(end);
     state.open -= 1;
     shared.changed.notify_all();
 }
@@ -867,17 +894,31 @@ fn reason(status: u16) -> &'static str {
 }
 
 /// Write the reply; `true` when it was written as declared.
+///
+/// `end_seq` gets the request's end number just before the response's last
+/// byte (or its close) leaves, so a client can never hold the whole
+/// response while its request still looks outstanding on the sequencer.
 fn respond(
     stream: &mut TcpStream,
     reply: Reply,
     method: &str,
     shared: &Shared,
     index: usize,
+    end_seq: &mut Option<u64>,
 ) -> bool {
+    let mut finish = || {
+        if end_seq.is_none() {
+            *end_seq = Some(shared.seq.next());
+        }
+    };
     let (status, headers, body, range, length, truncate_after, pause) = match reply {
-        Reply::Reset => return false,
+        Reply::Reset => {
+            finish();
+            return false;
+        }
         Reply::Hold(gate) => {
             gate.wait(&shared.stop);
+            finish();
             return false;
         }
         Reply::Respond {
@@ -901,14 +942,18 @@ fn respond(
         head.push_str(&format!("{key}: {value}\r\n"));
     }
     head.push_str("\r\n");
+    let no_body = method == "HEAD" || matches!(status, 204 | 304);
+    let body = &body[range];
+    let limit = truncate_after.unwrap_or(body.len()).min(body.len());
+    if no_body || (limit == 0 && pause.is_none()) {
+        finish();
+    }
     if stream.write_all(head.as_bytes()).is_err() {
         return false;
     }
-    if method == "HEAD" || matches!(status, 204 | 304) {
+    if no_body {
         return true;
     }
-    let body = &body[range];
-    let limit = truncate_after.unwrap_or(body.len()).min(body.len());
     let chunk = shared.throttle.map_or(16 * 1024, |t| t.chunk_bytes);
     let mut sent = 0;
     let mut paused = pause;
@@ -930,6 +975,9 @@ fn respond(
         {
             end = end.min(*at);
         }
+        if end == limit && paused.is_none() {
+            finish();
+        }
         if stream.write_all(&body[sent..end]).is_err() {
             return false;
         }
@@ -949,9 +997,12 @@ fn respond(
     }
     if let Some((at, gate)) = paused
         && sent >= at
-        && !gate.wait(&shared.stop)
     {
-        return false;
+        let released = gate.wait(&shared.stop);
+        finish();
+        if !released {
+            return false;
+        }
     }
     if truncate_after.is_some_and(|t| t < body.len()) {
         let _ = stream.shutdown(std::net::Shutdown::Both);
@@ -1379,6 +1430,69 @@ mod tests {
         seq.mark("stage:download");
         seq.mark("stage:download");
         assert_eq!(*count.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn requests_end_on_the_sequencer_after_their_last_body_byte() {
+        let server = FaultServer::start();
+        let seq = server.sequencer();
+        server.set_resource("/a", resource(b"abc", "\"a\""));
+        get(&server, "/a", "");
+        assert!(server.wait_idle(Duration::from_secs(2)));
+        let first = server.requests()[0].clone();
+        assert!(
+            first.end_seq.is_some_and(|end| end > first.seq),
+            "{first:?}"
+        );
+        // A paused body is still outstanding: a mark taken now falls
+        // inside the request's [seq, end_seq].
+        let gate = Gate::new();
+        server.script(
+            "/p",
+            vec![Fault::PauseBody {
+                resource: resource(b"0123456789", "\"p\""),
+                after_bytes: 4,
+                gate: gate.clone(),
+            }],
+        );
+        let address = server.address;
+        let client = std::thread::spawn(move || {
+            let mut stream = TcpStream::connect(address).unwrap();
+            write!(stream, "GET /p HTTP/1.1\r\nHost: f\r\n\r\n").unwrap();
+            let mut bytes = Vec::new();
+            stream.read_to_end(&mut bytes).unwrap();
+            bytes
+        });
+        assert!(server.wait_for_sent("/p", 4, Duration::from_secs(2)));
+        let during = seq.mark("during");
+        assert_eq!(server.requests_for("/p")[0].end_seq, None);
+        gate.release();
+        assert!(client.join().unwrap().ends_with(b"0123456789"));
+        assert!(server.wait_idle(Duration::from_secs(2)));
+        let paused = &server.requests_for("/p")[0];
+        assert!(paused.seq < during && paused.end_seq.is_some_and(|end| end > during));
+        assert!(paused.completed);
+    }
+
+    #[test]
+    fn a_script_replaced_while_a_request_is_in_flight_answers_its_first_step() {
+        // The hook runs between numbering the request and choosing its
+        // step; replacing the script there sets its base past the request.
+        let server = FaultServer::start();
+        server.set_resource("/r", resource(b"old", "\"old\""));
+        let shared = server.shared.clone();
+        server.on_request(
+            "/r",
+            0,
+            Box::new(move || {
+                install_script(&shared, "/r", vec![Fault::Ok(resource(b"new", "\"new\""))])
+            }),
+        );
+        let reply = get(&server, "/r", "");
+        assert_eq!((reply.status, reply.body.as_slice()), (200, &b"new"[..]));
+        assert!(server.wait_idle(Duration::from_secs(2)));
+        assert_eq!(server.requests()[0].step, 0);
+        assert_eq!(get(&server, "/r", "").body, b"new");
     }
 
     #[test]
