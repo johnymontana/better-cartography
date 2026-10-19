@@ -1,0 +1,20 @@
+[package]
+name = "carto-catalog"
+description = "Bundled dataset descriptors, acquisition plans and the provider contract (M4, #51, ADR 0014)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Pure data: no network client, no database. Search, describe and plan run
+# entirely from the descriptors embedded in this crate (CAT-01); providers
+# reach the network only inside #336's acquisition job.
+[dependencies]
+carto-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+schemars = { workspace = true }
+thiserror = { workspace = true }
+sha2 = "0.10"
+
+[dev-dependencies]
+jsonschema = { workspace = true }

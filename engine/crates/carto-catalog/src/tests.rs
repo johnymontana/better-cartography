@@ -1,0 +1,769 @@
+//! The bundled descriptors and the contract every plan keeps. None of these
+//! tests touches the network: the catalog has no client to do it with.
+
+use std::collections::BTreeSet;
+
+use carto_core::Bbox;
+use serde_json::{Value, json};
+
+use super::*;
+
+fn area(west: f64, south: f64, east: f64, north: f64) -> Area {
+    let extent = Bbox::new(west, south, east, north);
+    Area::freeze(
+        AreaKind::MapExtent,
+        GeographicBounds {
+            west,
+            south,
+            east,
+            north,
+        },
+        "EPSG:4326",
+        extent,
+        3,
+    )
+    .expect("a valid area")
+}
+
+fn request(id: &str) -> PlanRequest {
+    PlanRequest {
+        dataset_id: id.into(),
+        area: AreaKind::MapExtent,
+        clip: true,
+        layer_name: None,
+        credential: CredentialRef::None,
+    }
+}
+
+fn search(text: &str) -> SearchPage {
+    Catalog::bundled().search(
+        &SearchRequest {
+            text: text.into(),
+            area: None,
+            limit: DEFAULT_SEARCH_LIMIT,
+            offset: 0,
+        },
+        None,
+    )
+}
+
+#[test]
+fn bundled_descriptors_parse_and_have_unique_ids() {
+    let bundle: DescriptorBundle = serde_json::from_str(BUNDLED_DESCRIPTORS).unwrap();
+    assert_eq!(bundle.schema_version, BUNDLE_SCHEMA_VERSION);
+    assert_eq!(bundle.cached_on.len(), 10, "cached_on is YYYY-MM-DD");
+    let catalog = Catalog::bundled();
+    let ids: Vec<&str> = catalog.descriptors().map(|d| d.id.as_str()).collect();
+    let unique: BTreeSet<&str> = ids.iter().copied().collect();
+    assert_eq!(ids.len(), unique.len(), "repeated ids: {ids:?}");
+    for id in [
+        "overture.places",
+        "overture.buildings",
+        "overture.transportation",
+        "overture.land_cover",
+        "natural-earth.ne_10m_admin_0_countries",
+        "natural-earth.ne_110m_admin_0_countries",
+        "copernicus.glo-30",
+        "aws.terrain-tiles",
+    ] {
+        assert!(unique.contains(id), "{id} is not bundled");
+    }
+    for d in catalog.descriptors() {
+        assert!(is_dataset_id(&d.id), "{}", d.id);
+        assert_eq!(d.id, format!("{}.{}", d.provider_id, d.product));
+        assert!(!d.source_location.contains('?'), "{}: a query string", d.id);
+        assert!(
+            d.source_location.starts_with("s3://") || d.source_location.starts_with("https://"),
+            "{}",
+            d.id
+        );
+        assert!(!d.estimate_basis.trim().is_empty(), "{}", d.id);
+        // A pinned release names immutable content; an unpinned one says so.
+        assert_eq!(d.release.pinned, d.release.id != "unpinned", "{}", d.id);
+        // Nothing in the bundle is claimed to be verified live.
+        assert_eq!(d.release.verified_on, None, "{}", d.id);
+    }
+    // The pinned Natural Earth facts are the ones testdata/fetch.sh verifies.
+    let ne = catalog
+        .describe("natural-earth.ne_110m_admin_0_countries")
+        .unwrap();
+    assert_eq!(ne.release.id, "ca96624a56bd078437bca8184e78163e5039ad19");
+    assert_eq!(ne.feature_count, Some(177));
+    assert_eq!(
+        ne.pinned_assets[0].sha256.as_deref(),
+        Some("6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f")
+    );
+    let glo = catalog.describe("copernicus.glo-30").unwrap();
+    let facts = glo.elevation.as_ref().unwrap();
+    assert_eq!(facts.surface, Surface::Dsm);
+    assert_eq!(facts.vertical_unit, "metres");
+    assert_eq!(facts.vertical_reference, "EGM2008");
+    assert_eq!(facts.native_resolution_m, Some(30.0));
+    assert_eq!(glo.release.id, "2021");
+    // A malformed or other-version bundle is refused, not half-loaded.
+    let mut other = serde_json::from_str::<Value>(BUNDLED_DESCRIPTORS).unwrap();
+    other["schema_version"] = json!(2);
+    assert!(Catalog::from_json(&other.to_string()).is_err());
+    let mut repeated = serde_json::from_str::<Value>(BUNDLED_DESCRIPTORS).unwrap();
+    let first = repeated["descriptors"][0].clone();
+    repeated["descriptors"].as_array_mut().unwrap().push(first);
+    assert!(Catalog::from_json(&repeated.to_string()).is_err());
+    assert!(Catalog::from_json("{").is_err());
+}
+
+#[test]
+fn every_known_licence_has_name_and_attribution() {
+    for d in Catalog::bundled().descriptors() {
+        let l = &d.licence;
+        match l.status {
+            LicenceStatus::Known => {
+                assert!(l.name.as_deref().is_some_and(|n| !n.is_empty()), "{}", d.id);
+                assert!(
+                    l.attribution.as_deref().is_some_and(|a| !a.is_empty()),
+                    "{}",
+                    d.id
+                );
+                assert!(l.url.is_some(), "{}", d.id);
+            }
+            LicenceStatus::Check | LicenceStatus::Varies => {
+                assert!(
+                    l.note.as_deref().is_some_and(|n| !n.is_empty()),
+                    "{}: say what is unresolved",
+                    d.id
+                );
+            }
+        }
+    }
+    let glo = Catalog::bundled().describe("copernicus.glo-30").unwrap();
+    assert!(
+        glo.licence
+            .attribution
+            .as_deref()
+            .unwrap()
+            .starts_with("produced using Copernicus WorldDEM-30")
+    );
+    let ne = Catalog::bundled()
+        .describe("natural-earth.ne_10m_admin_0_countries")
+        .unwrap();
+    assert_eq!(
+        ne.licence.attribution.as_deref(),
+        Some("Made with Natural Earth")
+    );
+    assert_eq!(
+        Catalog::bundled()
+            .describe("overture.places")
+            .unwrap()
+            .licence
+            .name
+            .as_deref(),
+        Some("CDLA-Permissive-2.0")
+    );
+    for id in ["overture.buildings", "overture.transportation"] {
+        let d = Catalog::bundled().describe(id).unwrap();
+        assert_eq!(d.licence.name.as_deref(), Some("ODbL-1.0"), "{id}");
+    }
+}
+
+#[test]
+fn search_explains_matches_and_lists_all_on_empty_text() {
+    let page = search("buildings");
+    let first = &page.hits[0];
+    assert_eq!(first.dataset_id, "overture.buildings");
+    assert_eq!(first.licence_status, LicenceStatus::Known);
+    assert_eq!(first.licence_name.as_deref(), Some("ODbL-1.0"));
+    assert!(first.matched.contains(&MatchReason {
+        field: "title".into(),
+        term: "buildings".into(),
+    }));
+    assert_eq!(first.score as usize, {
+        let fields: BTreeSet<&str> = first.matched.iter().map(|m| m.field.as_str()).collect();
+        fields.len()
+    });
+    // No area: every estimate is unknown, with the reason.
+    assert_eq!(first.estimates.features.value, None);
+    assert_eq!(first.estimates.features.reason.as_deref(), Some(NO_AREA));
+    assert_eq!(page.cached_on, Catalog::bundled().cached_on());
+    // Case-insensitive, singular finds plural, columns and geometry count.
+    let page = search("ELEVATION Raster");
+    let ids: Vec<&str> = page.hits.iter().map(|h| h.dataset_id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["aws.terrain-tiles", "copernicus.glo-30"],
+        "ties by id"
+    );
+    assert!(page.hits[0].matched.iter().any(|m| m.field == "geometry"));
+    assert!(
+        search("building")
+            .hits
+            .iter()
+            .any(|h| h.dataset_id == "overture.buildings")
+    );
+    assert!(
+        search("iso_a3")
+            .hits
+            .iter()
+            .all(|h| h.dataset_id.starts_with("natural-earth."))
+    );
+    // Empty text lists everything; no match lists nothing.
+    let all = search("");
+    assert_eq!(all.total as usize, Catalog::bundled().descriptors().count());
+    assert!(
+        all.hits
+            .iter()
+            .all(|h| h.matched.is_empty() && h.score == 0)
+    );
+    // A repeated word is one reason, not two.
+    let repeated = search("roads x ROADS");
+    let roads: Vec<&MatchReason> = repeated.hits[0]
+        .matched
+        .iter()
+        .filter(|m| m.term == "roads")
+        .collect();
+    assert_eq!(roads.len(), 1, "{:?}", repeated.hits[0].matched);
+    let none = search("zzzz");
+    assert_eq!(none.total, 0);
+    assert!(none.hits.is_empty());
+    // Paging: total counts every page; limit is clamped to 1..=50.
+    let page = Catalog::bundled().search(
+        &SearchRequest {
+            text: String::new(),
+            area: None,
+            limit: 3,
+            offset: 2,
+        },
+        None,
+    );
+    assert_eq!(page.hits.len(), 3);
+    assert_eq!(page.offset, 2);
+    assert_eq!(page.hits[0].dataset_id, all.hits[2].dataset_id);
+    // With an area, estimates are the provider's for it.
+    let alps = area(6.5, 45.5, 8.5, 46.5);
+    let page = Catalog::bundled().search(
+        &SearchRequest {
+            text: "glo-30".into(),
+            area: Some(AreaKind::MapExtent),
+            limit: 20,
+            offset: 0,
+        },
+        Some(&alps),
+    );
+    assert_eq!(page.hits[0].dataset_id, "copernicus.glo-30");
+    let requests = &page.hits[0].estimates.requests;
+    assert_eq!(requests.value, None);
+    assert!(
+        requests
+            .reason
+            .as_deref()
+            .unwrap()
+            .starts_with("at most 6 1° tiles touch the area"),
+        "{requests:?}"
+    );
+}
+
+#[test]
+fn check_licence_plan_is_not_acquirable_with_reason() {
+    let plan = Catalog::bundled()
+        .plan(&request("overture.land_cover"), area(7.0, 46.0, 7.5, 46.5))
+        .unwrap();
+    assert!(!plan.acquirable);
+    assert!(matches!(
+        plan.blockers.as_slice(),
+        [Blocker::LicenceToCheck { note: Some(_) }]
+    ));
+    assert!(plan.blockers[0].reason().starts_with("licence to check"));
+    assert!(plan.is_consistent());
+    // The known-licence neighbours are acquirable.
+    for id in ["overture.buildings", "copernicus.glo-30"] {
+        let plan = Catalog::bundled()
+            .plan(&request(id), area(7.0, 46.0, 7.5, 46.5))
+            .unwrap();
+        assert!(plan.acquirable, "{id}: {:?}", plan.blockers);
+        assert!(plan.blockers.is_empty());
+        assert_eq!(plan.result, RESULT_CLIPPED_WORKING_COPY);
+    }
+}
+
+#[test]
+fn varies_licence_plan_needs_evidence() {
+    let plan = Catalog::bundled()
+        .plan(&request("aws.terrain-tiles"), area(7.0, 46.0, 7.5, 46.5))
+        .unwrap();
+    assert!(!plan.acquirable);
+    let [Blocker::LicenceVaries { evidence_needed }] = plan.blockers.as_slice() else {
+        panic!("{:?}", plan.blockers);
+    };
+    assert!(evidence_needed.contains("per-tile"));
+    assert!(!plan.release.pinned);
+    // A credential need blocks until a profile is offered, by reference only.
+    let mut bundle: DescriptorBundle = serde_json::from_str(BUNDLED_DESCRIPTORS).unwrap();
+    let d = bundle
+        .descriptors
+        .iter_mut()
+        .find(|d| d.id == "copernicus.glo-30")
+        .unwrap();
+    d.credential = CredentialNeed::ApiKey {
+        provider_profile: "copernicus".into(),
+    };
+    let catalog = Catalog::from_bundle(bundle).unwrap();
+    let a = area(7.0, 46.0, 7.5, 46.5);
+    let blocked = catalog
+        .plan(&request("copernicus.glo-30"), a.clone())
+        .unwrap();
+    assert_eq!(
+        blocked.blockers,
+        [Blocker::CredentialMissing {
+            provider_profile: "copernicus".into()
+        }]
+    );
+    assert_eq!(
+        blocked.credential,
+        CredentialRef::Required {
+            provider_profile: "copernicus".into()
+        }
+    );
+    let mut offered = request("copernicus.glo-30");
+    offered.credential = CredentialRef::Profile {
+        profile_id: "work".into(),
+    };
+    let plan = catalog.plan(&offered, a).unwrap();
+    assert!(plan.acquirable);
+    assert_eq!(
+        serde_json::to_value(&plan.credential).unwrap(),
+        json!({"kind":"profile","profile_id":"work"})
+    );
+}
+
+#[test]
+fn unknown_estimates_carry_reasons() {
+    let catalog = Catalog::bundled();
+    let alps = area(6.5, 45.5, 8.5, 46.5);
+    for d in catalog.descriptors() {
+        let plan = catalog.plan(&request(&d.id), alps.clone()).unwrap();
+        assert!(
+            plan.estimates.all_explained(),
+            "{}: {:?}",
+            d.id,
+            plan.estimates
+        );
+    }
+    let places = catalog
+        .plan(&request("overture.places"), alps.clone())
+        .unwrap();
+    assert_eq!(places.estimates.features.value, None);
+    assert_eq!(
+        places.estimates.download_bytes.reason.as_deref(),
+        Some("Overture publishes no per-area counts; footers are read during the job")
+    );
+    // Copernicus: the tile count is computed from the area, but it bounds
+    // tiles, not requests (each tile takes several byte-range requests), so
+    // the request count is unknown and the reason names the bound.
+    let glo = catalog
+        .plan(&request("copernicus.glo-30"), alps.clone())
+        .unwrap();
+    assert_eq!(glo.estimates.requests.value, None);
+    let reason = glo.estimates.requests.reason.as_deref().unwrap();
+    assert!(reason.contains("at most 6 1° tiles"), "{reason}");
+    assert!(
+        reason.contains("several HTTPS byte-range requests"),
+        "{reason}"
+    );
+    assert_eq!(glo.estimates.download_bytes.value, None);
+    assert!(glo.estimates.download_bytes.reason.is_some());
+    // Natural Earth: the whole pinned file, measured; features only for an
+    // area holding the whole release.
+    let ne = catalog
+        .describe("natural-earth.ne_110m_admin_0_countries")
+        .unwrap();
+    let measured = ne.pinned_assets[0].bytes.unwrap();
+    let small = catalog
+        .plan(&request(&ne.id), alps.clone())
+        .unwrap()
+        .estimates;
+    assert_eq!(small.download_bytes.value, Some(measured));
+    assert_eq!(small.features.value, None);
+    assert!(small.features.reason.as_deref().unwrap().contains("177"));
+    let world = catalog
+        .plan(&request(&ne.id), area(-180.0, -90.0, 180.0, 90.0))
+        .unwrap()
+        .estimates;
+    assert_eq!(world.features.value, Some(177));
+}
+
+#[test]
+fn descriptor_plan_snapshot_round_trip_json() {
+    let schema: Value = serde_json::from_str(&schema_file_contents()).unwrap();
+    assert_eq!(
+        schema["$schema"],
+        "https://json-schema.org/draft/2020-12/schema"
+    );
+    for def in [
+        "DatasetDescriptor",
+        "Area",
+        "AreaKind",
+        "PlanRequest",
+        "AcquisitionPlan",
+        "SourceSnapshot",
+        "SearchRequest",
+        "SearchPage",
+        "Estimates",
+        "Stage",
+        "Blocker",
+        "CredentialRef",
+        "Licence",
+    ] {
+        assert!(schema["$defs"].get(def).is_some(), "no $defs/{def}");
+    }
+    let validate = |def: &str, value: &Value| {
+        let mut s = schema.clone();
+        let target = json!({"$ref": format!("#/$defs/{def}")});
+        s.as_object_mut().unwrap().remove("properties");
+        s.as_object_mut().unwrap().remove("required");
+        s["allOf"] = json!([target]);
+        let validator = jsonschema::validator_for(&s).expect("the schema compiles");
+        let errors: Vec<String> = validator
+            .iter_errors(value)
+            .map(|e| format!("{e} at {}", e.instance_path()))
+            .collect();
+        assert!(errors.is_empty(), "{def}: {errors:?}");
+    };
+    let catalog = Catalog::bundled();
+    for d in catalog.descriptors() {
+        let json = serde_json::to_value(d).unwrap();
+        validate("DatasetDescriptor", &json);
+        let back: DatasetDescriptor = serde_json::from_value(json).unwrap();
+        assert_eq!(&back, d);
+    }
+    let bundle: Value = serde_json::from_str(BUNDLED_DESCRIPTORS).unwrap();
+    validate("DescriptorBundle", &bundle);
+    let a = area(7.0, 46.0, 7.5, 46.5);
+    let plan = catalog
+        .plan(&request("overture.places"), a.clone())
+        .unwrap();
+    let json = serde_json::to_value(&plan).unwrap();
+    validate("AcquisitionPlan", &json);
+    assert_eq!(
+        serde_json::from_value::<AcquisitionPlan>(json).unwrap(),
+        plan
+    );
+    let stages: Vec<&str> = plan.stages.iter().map(Stage::as_str).collect();
+    assert_eq!(
+        stages,
+        [
+            "resolve_release",
+            "read_footers",
+            "download",
+            "verify",
+            "clip_write",
+            "add_layer"
+        ]
+    );
+    for s in Stage::ALL {
+        assert_eq!(serde_json::to_value(s).unwrap(), s.as_str());
+    }
+    // The plan id is the canonical hash: equal inputs, equal ids; another
+    // layer name, another id.
+    let again = catalog
+        .plan(&request("overture.places"), a.clone())
+        .unwrap();
+    assert_eq!(again.plan_id, plan.plan_id);
+    assert_eq!(plan.plan_id.len(), 64);
+    let mut renamed = request("overture.places");
+    renamed.layer_name = Some("Huts".into());
+    assert_ne!(
+        catalog.plan(&renamed, a.clone()).unwrap().plan_id,
+        plan.plan_id
+    );
+    // A request defaults clip to true and credential to none.
+    let parsed: PlanRequest = serde_json::from_value(
+        json!({"dataset_id":"overture.places","area":{"kind":"map_extent"}}),
+    )
+    .unwrap();
+    assert_eq!(parsed, request("overture.places"));
+    validate("PlanRequest", &serde_json::to_value(&parsed).unwrap());
+    assert!(
+        serde_json::from_value::<PlanRequest>(
+            json!({"dataset_id":"x.y","area":{"kind":"map_extent"},"secret":"k"})
+        )
+        .is_err(),
+        "unknown fields are refused"
+    );
+    let page = catalog.search(
+        &SearchRequest {
+            text: "countries".into(),
+            area: None,
+            limit: 5,
+            offset: 0,
+        },
+        None,
+    );
+    let json = serde_json::to_value(&page).unwrap();
+    validate("SearchPage", &json);
+    assert_eq!(serde_json::from_value::<SearchPage>(json).unwrap(), page);
+    let snapshot = SourceSnapshot {
+        dataset_id: plan.dataset_id.clone(),
+        provider_id: plan.provider_id.clone(),
+        release: plan.release.clone(),
+        plan_id: plan.plan_id.clone(),
+        requested_area: plan.area.clone(),
+        delivered_area: Some(a.bounds),
+        requested_detail: plan.requested_detail.clone(),
+        delivered_detail: None,
+        delivered_count: Some(11),
+        completeness: Completeness::Partial {
+            missing: "one row group".into(),
+        },
+        resolved_assets: vec![ResolvedAsset {
+            location: "s3://bucket/key.parquet".into(),
+            bytes: Some(10),
+            sha256: None,
+            etag: Some("\"e\"".into()),
+            last_modified: None,
+        }],
+        transformations: vec!["clipped to area".into()],
+        feature_key: None,
+        licence: plan.licence.clone(),
+        attribution: plan.attribution.clone(),
+        retrieved_on: "2026-10-18".into(),
+        credential: CredentialRef::None,
+    };
+    let json = serde_json::to_value(&snapshot).unwrap();
+    validate("SourceSnapshot", &json);
+    assert_eq!(json["completeness"]["kind"], "partial");
+    assert_eq!(
+        serde_json::from_value::<SourceSnapshot>(json).unwrap(),
+        snapshot
+    );
+    // Unknown datasets and malformed areas are refused.
+    assert_eq!(
+        catalog.plan(&request("nope.none"), a.clone()),
+        Err(CatalogError::UnknownDataset("nope.none".into()))
+    );
+    let mut bad = a;
+    bad.crs = "EPSG:3857".into();
+    assert!(matches!(
+        catalog.plan(&request("overture.places"), bad),
+        Err(CatalogError::InvalidRequest(_))
+    ));
+}
+
+#[test]
+fn dataset_ids_follow_the_pattern() {
+    for ok in [
+        "overture.places",
+        "natural-earth.ne_10m_x",
+        "aws.terrain-tiles",
+        "a1.b",
+    ] {
+        assert!(is_dataset_id(ok), "{ok}");
+    }
+    for bad in [
+        "overture",
+        "Overture.places",
+        "a.b.c",
+        "a_b.c",
+        ".b",
+        "a.",
+        "a.b c",
+    ] {
+        assert!(!is_dataset_id(bad), "{bad}");
+    }
+}
+
+/// The stage names #336 reports as `JobProgress.stage`, for every family:
+/// the contract that issue binds to.
+#[test]
+fn every_family_declares_its_stage_table() {
+    let catalog = Catalog::bundled();
+    let alps = area(6.5, 45.5, 8.5, 46.5);
+    let overture = [
+        "resolve_release",
+        "read_footers",
+        "download",
+        "verify",
+        "clip_write",
+        "add_layer",
+    ];
+    let natural_earth = [
+        "resolve_release",
+        "download",
+        "verify",
+        "clip_write",
+        "add_layer",
+    ];
+    let tiles = [
+        "resolve_release",
+        "list_tiles",
+        "download",
+        "verify",
+        "clip_write",
+        "add_layer",
+    ];
+    for d in catalog.descriptors() {
+        let expected: &[&str] = match d.provider_id.as_str() {
+            "overture" => &overture,
+            "natural-earth" => &natural_earth,
+            "copernicus" | "aws" => &tiles,
+            other => panic!("no stage table for provider {other}"),
+        };
+        let plan = catalog.plan(&request(&d.id), alps.clone()).unwrap();
+        let stages: Vec<&str> = plan.stages.iter().map(Stage::as_str).collect();
+        assert_eq!(stages, expected, "{}", d.id);
+    }
+}
+
+/// A provider implemented outside this crate, as #339/#340/#352/#353 will
+/// add theirs: its own stages and estimates, the trait's default `plan`.
+struct TestProvider {
+    descriptors: Vec<DatasetDescriptor>,
+}
+
+impl Provider for TestProvider {
+    fn id(&self) -> &str {
+        "test"
+    }
+
+    fn descriptors(&self) -> &[DatasetDescriptor] {
+        &self.descriptors
+    }
+
+    fn stages(&self, _descriptor: &DatasetDescriptor) -> Vec<Stage> {
+        vec![Stage::ResolveRelease, Stage::Download, Stage::AddLayer]
+    }
+
+    fn estimate(&self, _descriptor: &DatasetDescriptor, area: Option<&Area>) -> Estimates {
+        match area {
+            Some(_) => Estimates {
+                requests: Estimate::known(1),
+                ..Estimates::unknown("a test provider counts nothing")
+            },
+            None => Estimates::unknown(NO_AREA),
+        }
+    }
+}
+
+/// A descriptor of the test provider, from a bundled one.
+fn test_descriptor(
+    product: &str,
+    licence: LicenceStatus,
+    credential: CredentialNeed,
+) -> DatasetDescriptor {
+    let mut d = Catalog::bundled()
+        .describe("overture.places")
+        .unwrap()
+        .clone();
+    d.provider_id = "test".into();
+    d.product = product.into();
+    d.id = format!("test.{product}");
+    d.licence.status = licence;
+    d.credential = credential;
+    d.coverage = Coverage::Bounds(GeographicBounds {
+        west: 0.0,
+        south: 0.0,
+        east: 10.0,
+        north: 10.0,
+    });
+    d
+}
+
+#[test]
+fn a_provider_from_outside_keeps_the_default_plan_rules() {
+    let provider = TestProvider {
+        descriptors: vec![
+            test_descriptor("open", LicenceStatus::Known, CredentialNeed::None),
+            test_descriptor("unreviewed", LicenceStatus::Check, CredentialNeed::None),
+            test_descriptor(
+                "keyed",
+                LicenceStatus::Varies,
+                CredentialNeed::ApiKey {
+                    provider_profile: "test-key".into(),
+                },
+            ),
+        ],
+    };
+    let catalog = Catalog::from_providers(vec![Box::new(provider)], "2026-10-19").unwrap();
+    assert_eq!(catalog.cached_on(), "2026-10-19");
+    let inside = area(1.0, 1.0, 2.0, 2.0);
+    let open = catalog.plan(&request("test.open"), inside.clone()).unwrap();
+    assert!(open.acquirable && open.is_consistent());
+    assert_eq!(open.cached_on, "2026-10-19");
+    let stages: Vec<&str> = open.stages.iter().map(Stage::as_str).collect();
+    assert_eq!(stages, ["resolve_release", "download", "add_layer"]);
+    assert_eq!(open.estimates.requests.value, Some(1));
+    // A licence to check blocks; varies needs evidence; a missing key
+    // blocks with the profile it needs; an area outside the coverage is
+    // unsupported.
+    let unreviewed = catalog
+        .plan(&request("test.unreviewed"), inside.clone())
+        .unwrap();
+    assert!(matches!(
+        &unreviewed.blockers[..],
+        [Blocker::LicenceToCheck { .. }]
+    ));
+    let keyed = catalog.plan(&request("test.keyed"), inside).unwrap();
+    assert!(matches!(
+        &keyed.blockers[..],
+        [Blocker::LicenceVaries { .. }, Blocker::CredentialMissing { provider_profile }]
+            if provider_profile == "test-key"
+    ));
+    let outside = catalog
+        .plan(&request("test.open"), area(20.0, 20.0, 21.0, 21.0))
+        .unwrap();
+    assert!(matches!(
+        &outside.blockers[..],
+        [Blocker::AreaUnsupported { .. }]
+    ));
+    assert!(!outside.acquirable && outside.is_consistent());
+    // Search reads the provider's descriptors.
+    let page = catalog.search(
+        &SearchRequest {
+            text: "places".into(),
+            area: None,
+            limit: 20,
+            offset: 0,
+        },
+        None,
+    );
+    assert_eq!(page.total, 3);
+    // Ids must be the provider's; providers and descriptors unique.
+    let stray = TestProvider {
+        descriptors: vec![{
+            let mut d = test_descriptor("x", LicenceStatus::Known, CredentialNeed::None);
+            d.provider_id = "other".into();
+            d.id = "other.x".into();
+            d
+        }],
+    };
+    assert!(Catalog::from_providers(vec![Box::new(stray)], "2026-10-19").is_err());
+    let once = || TestProvider {
+        descriptors: vec![test_descriptor(
+            "open",
+            LicenceStatus::Known,
+            CredentialNeed::None,
+        )],
+    };
+    assert!(
+        Catalog::from_providers(vec![Box::new(once()), Box::new(once())], "2026-10-19").is_err()
+    );
+}
+
+/// An area that is not one lon/lat rectangle blocks the plan, and nothing
+/// is estimated from the envelope that stands in for it.
+#[test]
+fn an_unsupported_area_blocks_and_estimates_nothing() {
+    let world = area(-180.0, -90.0, 180.0, 90.0);
+    let plan = Catalog::bundled()
+        .plan(&request("natural-earth.ne_110m_admin_0_countries"), world)
+        .unwrap();
+    assert_eq!(plan.estimates.features.value, Some(177));
+    let blocked = plan.with_area_unsupported("the area crosses the antimeridian");
+    assert!(!blocked.acquirable && blocked.is_consistent());
+    assert_eq!(
+        blocked.blockers,
+        [Blocker::AreaUnsupported {
+            reason: "the area crosses the antimeridian".into()
+        }]
+    );
+    assert_eq!(blocked.estimates.features.value, None);
+    assert_eq!(blocked.estimates.download_bytes.value, None);
+    assert!(blocked.estimates.all_explained());
+}

@@ -16,7 +16,7 @@ public enum ToolPhase: String, CaseIterable, Codable, Sendable {
     /// The manifest domains whose rows this phase presents.
     public var domains: Set<String> {
         switch self {
-        case .documentData: ["document", "layer", "view", "projection", "data", "table", "asset", "tile"]
+        case .documentData: ["document", "layer", "view", "projection", "data", "table", "asset", "tile", "catalog"]
         case .styleLabels: ["style", "label"]
         case .terrain: ["terrain"]
         case .output: ["render", "export", "job"]

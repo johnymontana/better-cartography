@@ -1894,7 +1894,8 @@
             "model",
             "agent",
             "job",
-            "capability"
+            "capability",
+            "catalog"
           ],
           "unit": "none",
           "required": false,
@@ -2002,38 +2003,217 @@
       }
     },
     {
-      "id": "data.catalog.query",
+      "id": "catalog.acquisition.preview",
       "version": 1,
-      "domain": "data",
+      "domain": "catalog",
       "kind": "inspect",
-      "summary": "Search a dataset catalog for sources to add (M4 catalog); not in this build.",
+      "summary": "Prepare an acquisition plan without acquiring, offline: the area frozen as EPSG:4326 lon/lat bounds at this revision, release, destination and what is sent, credential by reference, estimates or unknown with a reason, licence and attribution, job stages, and whether it can be acquired (a licence to check blocks it, with the reason). Commits nothing; #336 runs plans.",
       "arguments": [
         {
-          "name": "query",
+          "name": "dataset_id",
           "type": "string",
           "unit": "none",
           "required": true,
-          "doc": "Search words."
+          "doc": "<provider>.<product>, as catalog.dataset.query reports it."
+        },
+        {
+          "name": "area",
+          "type": "enum",
+          "values": [
+            "map_extent",
+            "current_view"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "map_extent: the document's view extent; current_view: a snapshot of view_extent, frozen now so later panning does not change the plan."
+        },
+        {
+          "name": "view_extent",
+          "type": "json",
+          "schema": "project.schema.json#/$defs/Bbox",
+          "unit": "map_units",
+          "required": false,
+          "doc": "The current view's extent in map CRS units, as the app's host context reports it: required when area is current_view, refused otherwise."
+        },
+        {
+          "name": "clip",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Clip the working copy to the area; default true."
+        },
+        {
+          "name": "layer_name",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The new layer's name; default the dataset's title."
         }
       ],
       "result": {
-        "type": "object",
-        "shape": "Catalog entries."
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/AcquisitionPlan"
       },
       "availability": {
-        "state": "unavailable",
-        "milestone": "M4"
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#51",
+      "tests": [
+        "catalog_acquisition_preview_matches_session_and_freezes_the_view",
+        "catalog_rows_are_inspections_the_policy_allows_without_network",
+        "check_licence_plan_is_not_acquirable_with_reason",
+        "varies_licence_plan_needs_evidence",
+        "unknown_estimates_carry_reasons",
+        "area_is_frozen_with_crs_and_axis_order",
+        "catalog_cli_parses_and_prints_plan_fields",
+        "catalog_ffi_round_trips_engine_json"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_plan"
+        ],
+        "ffi": [
+          "Engine.catalog_plan"
+        ],
+        "cli": [
+          "catalog plan"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "catalog.dataset.describe",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "One bundled dataset descriptor, offline: provider, product, release, geometry, coverage, licence and attribution, columns, sample rows, elevation facts, source location and the network disclosure of acquiring it.",
+      "arguments": [
+        {
+          "name": "dataset_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "<provider>.<product>, as catalog.dataset.query reports it (overture.buildings)."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/DatasetDescriptor"
+      },
+      "availability": {
+        "state": "implemented"
       },
       "effect": "inspect",
       "prerequisites": [],
       "cancellable": false,
       "undoable": false,
       "owner": "#51",
-      "tests": [],
+      "tests": [
+        "catalog_dataset_describe_matches_session_and_refuses_unknown_ids",
+        "catalog_rows_are_inspections_the_policy_allows_without_network",
+        "bundled_descriptors_parse_and_have_unique_ids",
+        "catalog_ffi_round_trips_engine_json"
+      ],
       "bindings": {
-        "session": [],
-        "ffi": [],
-        "cli": [],
+        "session": [
+          "Session.catalog_describe"
+        ],
+        "ffi": [
+          "Engine.catalog_describe"
+        ],
+        "cli": [
+          "catalog describe"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "catalog.dataset.query",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Search the dataset descriptors bundled with the app, offline: each hit gives provider, geometry, licence status, credential need, release, estimates (unknown with a reason unless an area is given) and which fields matched which words.",
+      "arguments": [
+        {
+          "name": "text",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Search words, matched case-insensitively against title, product, provider, keywords, column names and geometry; empty lists every dataset."
+        },
+        {
+          "name": "area",
+          "type": "enum",
+          "values": [
+            "map_extent",
+            "current_view"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "The area estimates are for: the map extent, or the current view (with view_extent). Without it every estimate is unknown with the reason \"no area\"."
+        },
+        {
+          "name": "view_extent",
+          "type": "json",
+          "schema": "project.schema.json#/$defs/Bbox",
+          "unit": "map_units",
+          "required": false,
+          "doc": "The current view's extent in map CRS units, as the app's host context reports it: required when area is current_view, refused otherwise."
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Hits per page, 1 to 50; default 20.",
+          "minimum": 1,
+          "maximum": 50
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Hits to skip; default 0.",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/SearchPage"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#51",
+      "tests": [
+        "catalog_dataset_query_matches_session",
+        "catalog_rows_are_inspections_the_policy_allows_without_network",
+        "search_explains_matches_and_lists_all_on_empty_text",
+        "catalog_cli_parses_and_prints_plan_fields",
+        "catalog_ffi_round_trips_engine_json"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_search"
+        ],
+        "ffi": [
+          "Engine.catalog_search"
+        ],
+        "cli": [
+          "catalog search"
+        ],
         "native": []
       }
     },

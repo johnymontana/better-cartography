@@ -11470,6 +11470,17 @@ pub use native_host::NativeHostPreparation;
 
 mod feature_hits;
 pub use feature_hits::{FeatureHits, FeatureProbe, FeatureRef};
+
+// The data catalog (#51, ADR 0014): `Session::catalog_search`,
+// `catalog_describe` and `catalog_plan`, offline inspections over the
+// bundled descriptors of `carto-catalog`.
+mod catalog;
+pub use carto_catalog::{
+    AcquisitionPlan, Area, AreaKind, Blocker, Catalog, CredentialRef, DatasetDescriptor, Estimates,
+    Licence, LicenceStatus, PlanRequest, Release, SearchPage as CatalogSearchPage, SourceSnapshot,
+    Stage,
+};
+pub use catalog::CatalogSearchRequest;
 pub mod style_patch;
 
 mod jobs;

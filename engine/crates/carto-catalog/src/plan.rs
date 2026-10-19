@@ -1,0 +1,295 @@
+//! An acquisition plan: what adding a dataset would do, disclosed before
+//! anything is sent (CAT-03).
+//!
+//! Making a plan is an inspection. It reads the bundled descriptor and the
+//! frozen area, contacts no network and commits nothing to the document; no
+//! document transaction ever spans network work. #336 runs a plan as one
+//! `JobKind::Import` job whose `JobProgress.stage` strings are exactly
+//! [`Stage::as_str`], bound to [`AcquisitionPlan::plan_id`], and refuses to
+//! publish when the document is no longer at [`Area::frozen_at_revision`]
+//! of the plan the user reviewed (CAT-02A). A successful run is one Undo
+//! step; that is #336's contract.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::area::{Area, AreaKind};
+use crate::descriptor::{Licence, NetworkDisclosure, Release};
+
+/// The only result kind of M4: a clipped, editable working copy.
+pub const RESULT_CLIPPED_WORKING_COPY: &str = "clipped_working_copy";
+
+/// A number that may be unknown. `value: null` always carries a `reason`;
+/// a known value may carry one too (an upper bound, say). An estimate is
+/// derived only from numbers measured from pinned files or computed from the
+/// frozen area, never from a fixture or an illustration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Estimate<T> {
+    pub value: Option<T>,
+    pub reason: Option<String>,
+}
+
+impl<T> Estimate<T> {
+    pub fn known(value: T) -> Self {
+        Estimate {
+            value: Some(value),
+            reason: None,
+        }
+    }
+
+    /// A known value with a qualifier ("upper bound: …").
+    pub fn known_with(value: T, reason: impl Into<String>) -> Self {
+        Estimate {
+            value: Some(value),
+            reason: Some(reason.into()),
+        }
+    }
+
+    pub fn unknown(reason: impl Into<String>) -> Self {
+        Estimate {
+            value: None,
+            reason: Some(reason.into()),
+        }
+    }
+
+    /// `value` or a reason is present (an unknown value is never silent).
+    pub fn is_explained(&self) -> bool {
+        self.value.is_some() || self.reason.as_deref().is_some_and(|r| !r.trim().is_empty())
+    }
+}
+
+/// What acquiring would cost, as far as is known before any request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Estimates {
+    pub features: Estimate<u64>,
+    pub download_bytes: Estimate<u64>,
+    /// The working copy's size in the project.
+    pub disk_bytes: Estimate<u64>,
+    pub requests: Estimate<u64>,
+}
+
+impl Estimates {
+    /// Every estimate unknown for the same reason.
+    pub fn unknown(reason: &str) -> Estimates {
+        Estimates {
+            features: Estimate::unknown(reason),
+            download_bytes: Estimate::unknown(reason),
+            disk_bytes: Estimate::unknown(reason),
+            requests: Estimate::unknown(reason),
+        }
+    }
+
+    pub fn all_explained(&self) -> bool {
+        self.features.is_explained()
+            && self.download_bytes.is_explained()
+            && self.disk_bytes.is_explained()
+            && self.requests.is_explained()
+    }
+}
+
+/// One stage of an acquisition job, in the order a provider declares them.
+/// #336 reports `JobProgress.stage` with exactly these strings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    ResolveRelease,
+    ReadFooters,
+    ListTiles,
+    Download,
+    Verify,
+    ClipWrite,
+    AddLayer,
+}
+
+impl Stage {
+    pub const ALL: &[Stage] = &[
+        Stage::ResolveRelease,
+        Stage::ReadFooters,
+        Stage::ListTiles,
+        Stage::Download,
+        Stage::Verify,
+        Stage::ClipWrite,
+        Stage::AddLayer,
+    ];
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Stage::ResolveRelease => "resolve_release",
+            Stage::ReadFooters => "read_footers",
+            Stage::ListTiles => "list_tiles",
+            Stage::Download => "download",
+            Stage::Verify => "verify",
+            Stage::ClipWrite => "clip_write",
+            Stage::AddLayer => "add_layer",
+        }
+    }
+}
+
+/// A credential, by opaque reference only: never a secret, a token or a URL
+/// containing one. #338 resolves a profile in the Keychain.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CredentialRef {
+    /// No credential is needed (or, in a request, none is offered).
+    #[default]
+    None,
+    /// The dataset needs a credential of this provider profile and none was
+    /// given (a plan reports this with [`Blocker::CredentialMissing`]).
+    Required { provider_profile: String },
+    /// A stored connection profile, by id.
+    Profile { profile_id: String },
+}
+
+/// Why a plan cannot be acquired. A generic acknowledgement never clears a
+/// blocker (CAT-03A).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Blocker {
+    /// The licence is `check`: not reviewed, so Add stays disabled.
+    LicenceToCheck { note: Option<String> },
+    /// The licence is `varies`: each item needs its own evidence.
+    LicenceVaries { evidence_needed: String },
+    /// The dataset needs a credential and the request named none.
+    CredentialMissing { provider_profile: String },
+    /// The area cannot be acquired: outside the dataset's coverage, or not a
+    /// valid lon/lat rectangle.
+    AreaUnsupported { reason: String },
+    /// The provider's acquisition is not available in this build.
+    ProviderUnavailable { owner: String },
+}
+
+impl Blocker {
+    /// The blocker as one line: `licence to check: <note>`.
+    pub fn reason(&self) -> String {
+        match self {
+            Blocker::LicenceToCheck { note: None } => "licence to check".into(),
+            Blocker::LicenceToCheck { note: Some(note) } => format!("licence to check: {note}"),
+            Blocker::LicenceVaries { evidence_needed } => {
+                format!("licence varies: {evidence_needed}")
+            }
+            Blocker::CredentialMissing { provider_profile } => {
+                format!("credential missing: a {provider_profile} connection profile")
+            }
+            Blocker::AreaUnsupported { reason } => format!("area unsupported: {reason}"),
+            Blocker::ProviderUnavailable { owner } => {
+                format!("provider unavailable in this build ({owner})")
+            }
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// What the caller asks a plan for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanRequest {
+    pub dataset_id: String,
+    pub area: AreaKind,
+    /// Clip the working copy to the area (default `true`).
+    #[serde(default = "default_true")]
+    pub clip: bool,
+    /// The new layer's name; the dataset's title when absent.
+    #[serde(default)]
+    pub layer_name: Option<String>,
+    /// The credential offered, by reference (default none).
+    #[serde(default)]
+    pub credential: CredentialRef,
+}
+
+/// A prepared plan. `acquirable == blockers.is_empty()`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AcquisitionPlan {
+    /// Lowercase hex SHA-256 of the canonical JSON of `{area, clip,
+    /// dataset_id, layer_name, release_id}` ([`plan_id`]); #336 binds its
+    /// job to it.
+    pub plan_id: String,
+    pub dataset_id: String,
+    pub title: String,
+    pub provider_id: String,
+    pub release: Release,
+    pub area: Area,
+    pub clip: bool,
+    /// `clipped_working_copy`, the only result of M4.
+    pub result: String,
+    pub layer_name: String,
+    /// Where acquiring connects and what it sends.
+    pub destination: NetworkDisclosure,
+    pub credential: CredentialRef,
+    pub estimates: Estimates,
+    /// The detail asked for: the source's native detail in M4. What was
+    /// delivered is recorded only on the [`crate::SourceSnapshot`].
+    pub requested_detail: Option<String>,
+    pub licence: Licence,
+    pub attribution: Option<String>,
+    pub stages: Vec<Stage>,
+    pub acquirable: bool,
+    pub blockers: Vec<Blocker>,
+    /// The bundle date of the descriptor the plan was made from.
+    pub cached_on: String,
+}
+
+/// The id of a plan: the lowercase hex SHA-256 of the compact JSON of
+/// `{"area":…,"clip":…,"dataset_id":…,"layer_name":…,"release_id":…}`, keys
+/// in that (sorted) order. Equal inputs give equal ids in every process.
+pub fn plan_id(
+    dataset_id: &str,
+    release_id: &str,
+    area: &Area,
+    clip: bool,
+    layer_name: &str,
+) -> String {
+    let mut canonical = serde_json::Map::new();
+    canonical.insert(
+        "area".into(),
+        serde_json::to_value(area).expect("an area serializes"),
+    );
+    canonical.insert("clip".into(), clip.into());
+    canonical.insert("dataset_id".into(), dataset_id.into());
+    canonical.insert("layer_name".into(), layer_name.into());
+    canonical.insert("release_id".into(), release_id.into());
+    let text = serde_json::to_string(&serde_json::Value::Object(canonical))
+        .expect("canonical JSON serializes");
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+impl AcquisitionPlan {
+    /// Whether the plan's id, acquirable flag and area are consistent: what
+    /// #336 checks before it runs a plan it did not make itself.
+    pub fn is_consistent(&self) -> bool {
+        self.acquirable == self.blockers.is_empty()
+            && self.area.is_canonical()
+            && self.plan_id
+                == plan_id(
+                    &self.dataset_id,
+                    &self.release.id,
+                    &self.area,
+                    self.clip,
+                    &self.layer_name,
+                )
+    }
+
+    /// The plan with [`Blocker::AreaUnsupported`] for `reason`, not
+    /// acquirable, and every estimate unknown for that reason: its area is
+    /// an envelope standing in for one that is not a lon/lat rectangle (an
+    /// area beyond the map projection's edge, or across the antimeridian),
+    /// so nothing computed from it describes what the user asked for.
+    pub fn with_area_unsupported(mut self, reason: impl Into<String>) -> AcquisitionPlan {
+        let reason = reason.into();
+        self.estimates = Estimates::unknown(&format!("area unsupported: {reason}"));
+        self.blockers
+            .retain(|b| !matches!(b, Blocker::AreaUnsupported { .. }));
+        self.blockers.push(Blocker::AreaUnsupported { reason });
+        self.acquirable = false;
+        self
+    }
+}

@@ -561,6 +561,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "carto-catalog"
+version = "0.1.0"
+dependencies = [
+ "carto-core",
+ "jsonschema",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "carto-cli"
 version = "0.1.0"
 dependencies = [
@@ -680,6 +693,7 @@ name = "carto-session"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "carto-catalog",
  "carto-core",
  "carto-data",
  "carto-render",

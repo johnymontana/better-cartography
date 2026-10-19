@@ -1,0 +1,229 @@
+//! What a dataset is, as the catalog shows it before anything is fetched
+//! (CAT-01): provider and product, release, geometry, coverage, licence,
+//! columns, sample rows, elevation facts and the network disclosure of
+//! acquiring it.
+//!
+//! Descriptors ship with the app in `assets/descriptors.json` and are
+//! refreshed on release; nothing here is read from the network. A value the
+//! bundle does not know is `null` or empty, never a reassuring default.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::area::GeographicBounds;
+use crate::snapshot::ResolvedAsset;
+
+/// The pattern every descriptor id matches: `<provider_id>.<product>`.
+pub const DATASET_ID_PATTERN: &str = r"^[a-z0-9-]+\.[a-z0-9_-]+$";
+
+/// One dataset of one provider.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DatasetDescriptor {
+    /// `<provider_id>.<product>`, e.g. `overture.buildings`.
+    #[schemars(regex(pattern = r"^[a-z0-9-]+\.[a-z0-9_-]+$"))]
+    pub id: String,
+    /// `overture`, `natural-earth`, `copernicus`, `aws`.
+    pub provider_id: String,
+    /// The provider as a person reads it: "Overture Maps Foundation".
+    pub provider_name: String,
+    /// The product's id within the provider; the id's second segment.
+    pub product: String,
+    pub title: String,
+    pub summary: String,
+    pub geometry: Geometry,
+    pub coverage: Coverage,
+    pub release: Release,
+    pub licence: Licence,
+    /// Whether a map using the data must show `licence.attribution`.
+    pub attribution_required: bool,
+    pub columns: Vec<Column>,
+    /// Rows copied from the pinned release; empty when the bundle has none.
+    /// Never invented.
+    pub sample_rows: Vec<serde_json::Map<String, serde_json::Value>>,
+    /// Surface, vertical reference and native resolution of an elevation
+    /// raster; `None` for anything else.
+    pub elevation: Option<ElevationFacts>,
+    /// Native resolution or source scale, as text: "1:10m",
+    /// "30 m (1 arc-second)".
+    pub detail: Option<String>,
+    /// The exact `s3://` or `https://` root the data is read from, without a
+    /// query string (and so without any secret).
+    pub source_location: String,
+    /// Where acquisition connects and what it sends.
+    pub network: NetworkDisclosure,
+    pub credential: CredentialNeed,
+    /// The column that identifies a feature and how far it can be trusted;
+    /// `None` when the source has no feature identity.
+    pub feature_key: Option<FeatureKey>,
+    pub keywords: Vec<String>,
+    /// How estimates are derived, or why they are unknown.
+    pub estimate_basis: String,
+    /// The exact files of a pinned release, as measured from them (bytes and
+    /// SHA-256); empty when the release is not a fixed set of files. An
+    /// additive field beyond the #51 contract (ADR 0014): estimates are only
+    /// ever derived from these measured numbers.
+    #[serde(default)]
+    pub pinned_assets: Vec<ResolvedAsset>,
+    /// Features in the whole pinned release, counted from its files; `None`
+    /// when not counted. Additive, like `pinned_assets`.
+    #[serde(default)]
+    pub feature_count: Option<u64>,
+}
+
+/// What a dataset holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Geometry {
+    Points,
+    Lines,
+    Polygons,
+    Mixed,
+    Raster { bands: u32 },
+}
+
+impl Geometry {
+    /// The geometry as a search word and in the CLI: `points`, `raster`.
+    pub fn word(&self) -> &'static str {
+        match self {
+            Geometry::Points => "points",
+            Geometry::Lines => "lines",
+            Geometry::Polygons => "polygons",
+            Geometry::Mixed => "mixed",
+            Geometry::Raster { .. } => "raster",
+        }
+    }
+}
+
+/// Where the dataset has data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Coverage {
+    Global,
+    /// The extent of the pinned release, measured from its files.
+    Bounds(GeographicBounds),
+    /// Coverage that is not one rectangle, in words.
+    Described(String),
+}
+
+/// Which release a plan acquires.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Release {
+    /// The provider's release id (`2025-09-24.0`, a commit), or `unpinned`.
+    pub id: String,
+    /// The release date, `YYYY-MM-DD`, when known.
+    pub date: Option<String>,
+    /// Whether the id names immutable content.
+    pub pinned: bool,
+    /// When a live check last confirmed the release exists; `None` until one
+    /// does (#340 and the provider issues run those checks).
+    pub verified_on: Option<String>,
+    pub note: Option<String>,
+}
+
+/// Whether the terms of use are known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LicenceStatus {
+    /// Recorded from the provider's documentation; name and attribution
+    /// are given. [`Licence::checked_on`] says whether the text was checked
+    /// against the provider's live terms (`None`: not yet; the CLI prints
+    /// "not checked live").
+    Known,
+    /// Not reviewed: acquisition is blocked until it is (CAT-03A).
+    Check,
+    /// Differs per item or per area: acquisition needs per-item evidence.
+    Varies,
+}
+
+impl LicenceStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            LicenceStatus::Known => "known",
+            LicenceStatus::Check => "check",
+            LicenceStatus::Varies => "varies",
+        }
+    }
+}
+
+/// The terms of use, as reviewed. A generic acknowledgement never turns
+/// `check` or `varies` into `known`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Licence {
+    pub status: LicenceStatus,
+    /// "CDLA-Permissive-2.0", "ODbL-1.0", "Public domain".
+    pub name: Option<String>,
+    pub url: Option<String>,
+    /// The credit a map must show.
+    pub attribution: Option<String>,
+    /// When the terms were last reviewed, `YYYY-MM-DD`; `None` when not
+    /// reviewed against the provider's live text.
+    pub checked_on: Option<String>,
+    pub restrictions: Vec<String>,
+    pub note: Option<String>,
+}
+
+/// One column of a vector dataset, or one band of a raster.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Column {
+    pub name: String,
+    pub data_type: String,
+    pub doc: Option<String>,
+}
+
+/// What the cells of an elevation raster mean.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ElevationFacts {
+    pub surface: Surface,
+    /// "metres".
+    pub vertical_unit: String,
+    /// "EGM2008".
+    pub vertical_reference: String,
+    pub native_resolution_m: Option<f64>,
+    /// The nodata value or rule, in words; `None` when there is none.
+    pub nodata: Option<String>,
+}
+
+/// Surface model (buildings and trees included) or bare earth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Surface {
+    Dsm,
+    Dtm,
+    Unknown,
+}
+
+/// Where acquisition connects, what it sends and whether that reveals the
+/// area (boards 04 and 14: "Destination", "Sends").
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkDisclosure {
+    pub destination_host: String,
+    pub sends: String,
+    pub can_reveal_area: bool,
+}
+
+/// What credentials acquisition needs. Secrets never appear in a
+/// descriptor, a plan or a snapshot: they are named by opaque profile
+/// references ([`crate::CredentialRef`]) that #338 resolves.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialNeed {
+    None,
+    ApiKey { provider_profile: String },
+    Account,
+}
+
+/// The column identifying a feature, its scope and how stable it is. No
+/// universal identity is promised.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FeatureKey {
+    pub column: String,
+    pub scope: String,
+    pub stability: String,
+}

@@ -1,0 +1,114 @@
+//! Dataset descriptors, acquisition plans, source snapshots and the
+//! provider contract of M4's data catalog (#51, ADR 0014).
+//!
+//! The fixed decisions, recorded in ADR 0014:
+//!
+//! - Descriptors ship with the app as an embedded JSON file
+//!   (`assets/descriptors.json`) with a `cached_on` date, refreshed on
+//!   release. Search, describe and plan work entirely offline (CAT-01); this
+//!   crate has no network client in its dependency tree.
+//! - A licence of `check` makes a plan `acquirable: false` with a
+//!   [`Blocker::LicenceToCheck`]; `varies` requires per-item evidence
+//!   ([`Blocker::LicenceVaries`]) (CAT-03A).
+//! - The area is frozen at plan time as lon/lat bounds with explicit
+//!   `crs: "EPSG:4326"` and `axis_order: "lon_lat"`, the map CRS and extent
+//!   it was read from and the document revision it was read at (CAT-02A).
+//! - Requested and delivered detail and area are distinct fields; a plan
+//!   fills only the requested ones, a [`SourceSnapshot`] the delivered ones.
+//! - An estimate is `{value: null, reason}` when not known and is never
+//!   derived from a fixture number.
+//! - Credentials are opaque profile references
+//!   ([`CredentialRef::Profile`]), never a URL or a secret.
+//! - No document transaction spans network work. Making a plan commits
+//!   nothing: plans are inspections. One Undo step per add is #336's
+//!   contract, and [`Stage::as_str`] names are what its job reports.
+
+mod area;
+mod catalog;
+mod descriptor;
+mod plan;
+mod provider;
+mod snapshot;
+
+use schemars::JsonSchema;
+
+pub use area::{AREA_AXIS_ORDER, AREA_CRS, Area, AreaKind, GeographicBounds};
+pub use catalog::{
+    BUNDLED_DESCRIPTORS, Catalog, DEFAULT_SEARCH_LIMIT, DescriptorBundle, MAX_SEARCH_LIMIT,
+    MatchReason, SearchHit, SearchPage, SearchRequest,
+};
+pub use descriptor::{
+    Column, Coverage, CredentialNeed, DATASET_ID_PATTERN, DatasetDescriptor, ElevationFacts,
+    FeatureKey, Geometry, Licence, LicenceStatus, NetworkDisclosure, Release, Surface,
+};
+pub use plan::{
+    AcquisitionPlan, Blocker, CredentialRef, Estimate, Estimates, PlanRequest,
+    RESULT_CLIPPED_WORKING_COPY, Stage, plan_id,
+};
+pub use provider::{BundledProvider, NO_AREA, Provider};
+pub use snapshot::{Completeness, ResolvedAsset, SourceSnapshot};
+
+/// The version of `assets/descriptors.json`'s shape.
+pub const BUNDLE_SCHEMA_VERSION: u32 = 1;
+
+/// What the catalog refuses.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CatalogError {
+    #[error("no catalog dataset {0}")]
+    UnknownDataset(String),
+    #[error("{0}")]
+    InvalidRequest(String),
+}
+
+/// Whether `id` matches [`DATASET_ID_PATTERN`]
+/// (`^[a-z0-9-]+\.[a-z0-9_-]+$`), checked without a regex engine.
+pub fn is_dataset_id(id: &str) -> bool {
+    let Some((provider, product)) = id.split_once('.') else {
+        return false;
+    };
+    let ok = |s: &str, underscore: bool| {
+        !s.is_empty()
+            && s.chars().all(|c| {
+                c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || (underscore && c == '_')
+            })
+    };
+    ok(provider, false) && ok(product, true)
+}
+
+/// The definitions of `schemas/catalog.schema.json`.
+#[derive(JsonSchema)]
+#[allow(dead_code)]
+struct CatalogSchemas {
+    bundle: DescriptorBundle,
+    descriptor: DatasetDescriptor,
+    area: Area,
+    area_kind: AreaKind,
+    plan_request: PlanRequest,
+    plan: AcquisitionPlan,
+    snapshot: SourceSnapshot,
+    search_request: SearchRequest,
+    search_page: SearchPage,
+    estimates: Estimates,
+    stage: Stage,
+    blocker: Blocker,
+    credential: CredentialRef,
+    licence: Licence,
+}
+
+/// `schemas/catalog.schema.json`: the draft 2020-12 JSON Schema whose
+/// `$defs` hold the catalog's types (`DatasetDescriptor`, `Area`,
+/// `AreaKind`, `PlanRequest`, `AcquisitionPlan`, `SourceSnapshot`,
+/// `SearchRequest`, `SearchPage`, `Estimates`, `Stage`, `Blocker`,
+/// `CredentialRef`, `Licence` and their parts). The capability rows'
+/// results refer into it; Swift (#52) decodes against it.
+pub fn schema_file_contents() -> String {
+    let schema = schemars::generate::SchemaSettings::draft2020_12()
+        .into_generator()
+        .into_root_schema_for::<CatalogSchemas>();
+    let mut s = serde_json::to_string_pretty(&schema).expect("a schema serializes");
+    s.push('\n');
+    s
+}
+
+#[cfg(test)]
+mod tests;

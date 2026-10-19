@@ -109,7 +109,9 @@ subcommand changed. Swift derives the tools from `schemas/capabilities.json` (#5
 
 "Derived SQL layers" in the issue title is served by computed columns
 (`data.column.add`/`set`) and joins. The manifest has no derived-layer row, so none was
-added. The M4 catalog (`data.catalog.query`) stays `unavailable`.
+added. The M4 catalog (`data.catalog.query`) stayed `unavailable`; #51 later retired that
+row for the implemented `catalog.dataset.query`, `catalog.dataset.describe` and
+`catalog.acquisition.preview` inspections (ADR 0014).
 
 ## Verification
 

@@ -1,0 +1,1403 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CatalogSchemas",
+  "description": "The definitions of `schemas/catalog.schema.json`.",
+  "type": "object",
+  "properties": {
+    "bundle": {
+      "$ref": "#/$defs/DescriptorBundle"
+    },
+    "descriptor": {
+      "$ref": "#/$defs/DatasetDescriptor"
+    },
+    "area": {
+      "$ref": "#/$defs/Area"
+    },
+    "area_kind": {
+      "$ref": "#/$defs/AreaKind"
+    },
+    "plan_request": {
+      "$ref": "#/$defs/PlanRequest"
+    },
+    "plan": {
+      "$ref": "#/$defs/AcquisitionPlan"
+    },
+    "snapshot": {
+      "$ref": "#/$defs/SourceSnapshot"
+    },
+    "search_request": {
+      "$ref": "#/$defs/SearchRequest"
+    },
+    "search_page": {
+      "$ref": "#/$defs/SearchPage"
+    },
+    "estimates": {
+      "$ref": "#/$defs/Estimates"
+    },
+    "stage": {
+      "$ref": "#/$defs/Stage"
+    },
+    "blocker": {
+      "$ref": "#/$defs/Blocker"
+    },
+    "credential": {
+      "$ref": "#/$defs/CredentialRef"
+    },
+    "licence": {
+      "$ref": "#/$defs/Licence"
+    }
+  },
+  "required": [
+    "bundle",
+    "descriptor",
+    "area",
+    "area_kind",
+    "plan_request",
+    "plan",
+    "snapshot",
+    "search_request",
+    "search_page",
+    "estimates",
+    "stage",
+    "blocker",
+    "credential",
+    "licence"
+  ],
+  "$defs": {
+    "DescriptorBundle": {
+      "description": "`assets/descriptors.json`.",
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "description": "[`BUNDLE_SCHEMA_VERSION`]; a bundle of another version is refused.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "cached_on": {
+          "description": "When the descriptors were cached, `YYYY-MM-DD`.",
+          "type": "string"
+        },
+        "descriptors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DatasetDescriptor"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "cached_on",
+        "descriptors"
+      ]
+    },
+    "DatasetDescriptor": {
+      "description": "One dataset of one provider.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "`<provider_id>.<product>`, e.g. `overture.buildings`.",
+          "type": "string",
+          "pattern": "^[a-z0-9-]+\\.[a-z0-9_-]+$"
+        },
+        "provider_id": {
+          "description": "`overture`, `natural-earth`, `copernicus`, `aws`.",
+          "type": "string"
+        },
+        "provider_name": {
+          "description": "The provider as a person reads it: \"Overture Maps Foundation\".",
+          "type": "string"
+        },
+        "product": {
+          "description": "The product's id within the provider; the id's second segment.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "geometry": {
+          "$ref": "#/$defs/Geometry"
+        },
+        "coverage": {
+          "$ref": "#/$defs/Coverage"
+        },
+        "release": {
+          "$ref": "#/$defs/Release"
+        },
+        "licence": {
+          "$ref": "#/$defs/Licence"
+        },
+        "attribution_required": {
+          "description": "Whether a map using the data must show `licence.attribution`.",
+          "type": "boolean"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Column"
+          }
+        },
+        "sample_rows": {
+          "description": "Rows copied from the pinned release; empty when the bundle has none.\nNever invented.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "elevation": {
+          "description": "Surface, vertical reference and native resolution of an elevation\nraster; `None` for anything else.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElevationFacts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detail": {
+          "description": "Native resolution or source scale, as text: \"1:10m\",\n\"30 m (1 arc-second)\".",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_location": {
+          "description": "The exact `s3://` or `https://` root the data is read from, without a\nquery string (and so without any secret).",
+          "type": "string"
+        },
+        "network": {
+          "description": "Where acquisition connects and what it sends.",
+          "$ref": "#/$defs/NetworkDisclosure"
+        },
+        "credential": {
+          "$ref": "#/$defs/CredentialNeed"
+        },
+        "feature_key": {
+          "description": "The column that identifies a feature and how far it can be trusted;\n`None` when the source has no feature identity.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FeatureKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "keywords": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "estimate_basis": {
+          "description": "How estimates are derived, or why they are unknown.",
+          "type": "string"
+        },
+        "pinned_assets": {
+          "description": "The exact files of a pinned release, as measured from them (bytes and\nSHA-256); empty when the release is not a fixed set of files. An\nadditive field beyond the #51 contract (ADR 0014): estimates are only\never derived from these measured numbers.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResolvedAsset"
+          },
+          "default": []
+        },
+        "feature_count": {
+          "description": "Features in the whole pinned release, counted from its files; `None`\nwhen not counted. Additive, like `pinned_assets`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "provider_id",
+        "provider_name",
+        "product",
+        "title",
+        "summary",
+        "geometry",
+        "coverage",
+        "release",
+        "licence",
+        "attribution_required",
+        "columns",
+        "sample_rows",
+        "source_location",
+        "network",
+        "credential",
+        "keywords",
+        "estimate_basis"
+      ]
+    },
+    "Geometry": {
+      "description": "What a dataset holds.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "points",
+            "lines",
+            "polygons",
+            "mixed"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "raster": {
+              "type": "object",
+              "properties": {
+                "bands": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "bands"
+              ]
+            }
+          },
+          "required": [
+            "raster"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Coverage": {
+      "description": "Where the dataset has data.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "global"
+          ]
+        },
+        {
+          "description": "The extent of the pinned release, measured from its files.",
+          "type": "object",
+          "properties": {
+            "bounds": {
+              "$ref": "#/$defs/GeographicBounds"
+            }
+          },
+          "required": [
+            "bounds"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Coverage that is not one rectangle, in words.",
+          "type": "object",
+          "properties": {
+            "described": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "described"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "GeographicBounds": {
+      "description": "A longitude/latitude rectangle in degrees (`EPSG:4326`, longitude\nfirst). `west <= east`: an area crossing the antimeridian is not\nrepresentable in this slice (#778 adds split areas). carto-session\ndetects one and blocks or refuses it rather than widening it.",
+      "type": "object",
+      "properties": {
+        "west": {
+          "type": "number",
+          "format": "double"
+        },
+        "south": {
+          "type": "number",
+          "format": "double"
+        },
+        "east": {
+          "type": "number",
+          "format": "double"
+        },
+        "north": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "west",
+        "south",
+        "east",
+        "north"
+      ]
+    },
+    "Release": {
+      "description": "Which release a plan acquires.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The provider's release id (`2025-09-24.0`, a commit), or `unpinned`.",
+          "type": "string"
+        },
+        "date": {
+          "description": "The release date, `YYYY-MM-DD`, when known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pinned": {
+          "description": "Whether the id names immutable content.",
+          "type": "boolean"
+        },
+        "verified_on": {
+          "description": "When a live check last confirmed the release exists; `None` until one\ndoes (#340 and the provider issues run those checks).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "pinned"
+      ]
+    },
+    "Licence": {
+      "description": "The terms of use, as reviewed. A generic acknowledgement never turns\n`check` or `varies` into `known`.",
+      "type": "object",
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/LicenceStatus"
+        },
+        "name": {
+          "description": "\"CDLA-Permissive-2.0\", \"ODbL-1.0\", \"Public domain\".",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "attribution": {
+          "description": "The credit a map must show.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checked_on": {
+          "description": "When the terms were last reviewed, `YYYY-MM-DD`; `None` when not\nreviewed against the provider's live text.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "restrictions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "restrictions"
+      ]
+    },
+    "LicenceStatus": {
+      "description": "Whether the terms of use are known.",
+      "oneOf": [
+        {
+          "description": "Recorded from the provider's documentation; name and attribution\nare given. [`Licence::checked_on`] says whether the text was checked\nagainst the provider's live terms (`None`: not yet; the CLI prints\n\"not checked live\").",
+          "type": "string",
+          "const": "known"
+        },
+        {
+          "description": "Not reviewed: acquisition is blocked until it is (CAT-03A).",
+          "type": "string",
+          "const": "check"
+        },
+        {
+          "description": "Differs per item or per area: acquisition needs per-item evidence.",
+          "type": "string",
+          "const": "varies"
+        }
+      ]
+    },
+    "Column": {
+      "description": "One column of a vector dataset, or one band of a raster.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "data_type": {
+          "type": "string"
+        },
+        "doc": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "data_type"
+      ]
+    },
+    "ElevationFacts": {
+      "description": "What the cells of an elevation raster mean.",
+      "type": "object",
+      "properties": {
+        "surface": {
+          "$ref": "#/$defs/Surface"
+        },
+        "vertical_unit": {
+          "description": "\"metres\".",
+          "type": "string"
+        },
+        "vertical_reference": {
+          "description": "\"EGM2008\".",
+          "type": "string"
+        },
+        "native_resolution_m": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "nodata": {
+          "description": "The nodata value or rule, in words; `None` when there is none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "surface",
+        "vertical_unit",
+        "vertical_reference"
+      ]
+    },
+    "Surface": {
+      "description": "Surface model (buildings and trees included) or bare earth.",
+      "type": "string",
+      "enum": [
+        "dsm",
+        "dtm",
+        "unknown"
+      ]
+    },
+    "NetworkDisclosure": {
+      "description": "Where acquisition connects, what it sends and whether that reveals the\narea (boards 04 and 14: \"Destination\", \"Sends\").",
+      "type": "object",
+      "properties": {
+        "destination_host": {
+          "type": "string"
+        },
+        "sends": {
+          "type": "string"
+        },
+        "can_reveal_area": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "destination_host",
+        "sends",
+        "can_reveal_area"
+      ]
+    },
+    "CredentialNeed": {
+      "description": "What credentials acquisition needs. Secrets never appear in a\ndescriptor, a plan or a snapshot: they are named by opaque profile\nreferences ([`crate::CredentialRef`]) that #338 resolves.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "none",
+            "account"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "api_key": {
+              "type": "object",
+              "properties": {
+                "provider_profile": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "provider_profile"
+              ]
+            }
+          },
+          "required": [
+            "api_key"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "FeatureKey": {
+      "description": "The column identifying a feature, its scope and how stable it is. No\nuniversal identity is promised.",
+      "type": "object",
+      "properties": {
+        "column": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "stability": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "column",
+        "scope",
+        "stability"
+      ]
+    },
+    "ResolvedAsset": {
+      "description": "One file or object read, with what identifies its content.",
+      "type": "object",
+      "properties": {
+        "location": {
+          "description": "`s3://` or `https://` location, without a query string.",
+          "type": "string"
+        },
+        "bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sha256": {
+          "description": "Lowercase hex SHA-256 computed locally; not a published digest.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "etag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_modified": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "location"
+      ]
+    },
+    "Area": {
+      "description": "An area frozen at plan time.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/AreaKind"
+        },
+        "bounds": {
+          "description": "Longitude/latitude bounds in [`AREA_CRS`], [`AREA_AXIS_ORDER`]: the\nrectangle read, mapped along its edge and not padded (carto-session\nfreezes it; it is not a render's padded query envelope). A plan\nclips to it. On a plan blocked with\n[`Blocker::AreaUnsupported`](crate::Blocker::AreaUnsupported) it is\nonly an envelope for an area that is not one rectangle.",
+          "$ref": "#/$defs/GeographicBounds"
+        },
+        "crs": {
+          "description": "Always `EPSG:4326`.",
+          "type": "string"
+        },
+        "axis_order": {
+          "description": "Always `lon_lat`.",
+          "type": "string"
+        },
+        "source_crs": {
+          "description": "The map CRS the area was read in (`EPSG:8857`).",
+          "type": "string"
+        },
+        "source_extent": {
+          "description": "The rectangle read, in `source_crs` units.",
+          "$ref": "#/$defs/Bbox"
+        },
+        "frozen_at_revision": {
+          "description": "The document revision the area was read at.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "bounds",
+        "crs",
+        "axis_order",
+        "source_crs",
+        "source_extent",
+        "frozen_at_revision"
+      ]
+    },
+    "AreaKind": {
+      "description": "Which area the caller asked for, before it is frozen.",
+      "oneOf": [
+        {
+          "description": "The document's view extent (`Session::view_extent`), in the map CRS.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "map_extent"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "A snapshot of what the canvas shows, in the map CRS: the app passes\n`HostContext.view_extent` at the moment of the snapshot.",
+          "type": "object",
+          "properties": {
+            "extent": {
+              "$ref": "#/$defs/Bbox"
+            },
+            "kind": {
+              "type": "string",
+              "const": "current_view"
+            }
+          },
+          "required": [
+            "kind",
+            "extent"
+          ]
+        }
+      ]
+    },
+    "Bbox": {
+      "description": "Axis-aligned bounding box in the units of whatever CRS it belongs to.",
+      "type": "object",
+      "properties": {
+        "min_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_y": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "min_x",
+        "min_y",
+        "max_x",
+        "max_y"
+      ]
+    },
+    "PlanRequest": {
+      "description": "What the caller asks a plan for.",
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string"
+        },
+        "area": {
+          "$ref": "#/$defs/AreaKind"
+        },
+        "clip": {
+          "description": "Clip the working copy to the area (default `true`).",
+          "type": "boolean",
+          "default": true
+        },
+        "layer_name": {
+          "description": "The new layer's name; the dataset's title when absent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "credential": {
+          "description": "The credential offered, by reference (default none).",
+          "$ref": "#/$defs/CredentialRef",
+          "default": {
+            "kind": "none"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset_id",
+        "area"
+      ]
+    },
+    "CredentialRef": {
+      "description": "A credential, by opaque reference only: never a secret, a token or a URL\ncontaining one. #338 resolves a profile in the Keychain.",
+      "oneOf": [
+        {
+          "description": "No credential is needed (or, in a request, none is offered).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "none"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The dataset needs a credential of this provider profile and none was\ngiven (a plan reports this with [`Blocker::CredentialMissing`]).",
+          "type": "object",
+          "properties": {
+            "provider_profile": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "required"
+            }
+          },
+          "required": [
+            "kind",
+            "provider_profile"
+          ]
+        },
+        {
+          "description": "A stored connection profile, by id.",
+          "type": "object",
+          "properties": {
+            "profile_id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "profile"
+            }
+          },
+          "required": [
+            "kind",
+            "profile_id"
+          ]
+        }
+      ]
+    },
+    "AcquisitionPlan": {
+      "description": "A prepared plan. `acquirable == blockers.is_empty()`.",
+      "type": "object",
+      "properties": {
+        "plan_id": {
+          "description": "Lowercase hex SHA-256 of the canonical JSON of `{area, clip,\ndataset_id, layer_name, release_id}` ([`plan_id`]); #336 binds its\njob to it.",
+          "type": "string"
+        },
+        "dataset_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "provider_id": {
+          "type": "string"
+        },
+        "release": {
+          "$ref": "#/$defs/Release"
+        },
+        "area": {
+          "$ref": "#/$defs/Area"
+        },
+        "clip": {
+          "type": "boolean"
+        },
+        "result": {
+          "description": "`clipped_working_copy`, the only result of M4.",
+          "type": "string"
+        },
+        "layer_name": {
+          "type": "string"
+        },
+        "destination": {
+          "description": "Where acquiring connects and what it sends.",
+          "$ref": "#/$defs/NetworkDisclosure"
+        },
+        "credential": {
+          "$ref": "#/$defs/CredentialRef"
+        },
+        "estimates": {
+          "$ref": "#/$defs/Estimates"
+        },
+        "requested_detail": {
+          "description": "The detail asked for: the source's native detail in M4. What was\ndelivered is recorded only on the [`crate::SourceSnapshot`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "licence": {
+          "$ref": "#/$defs/Licence"
+        },
+        "attribution": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Stage"
+          }
+        },
+        "acquirable": {
+          "type": "boolean"
+        },
+        "blockers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Blocker"
+          }
+        },
+        "cached_on": {
+          "description": "The bundle date of the descriptor the plan was made from.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "plan_id",
+        "dataset_id",
+        "title",
+        "provider_id",
+        "release",
+        "area",
+        "clip",
+        "result",
+        "layer_name",
+        "destination",
+        "credential",
+        "estimates",
+        "licence",
+        "stages",
+        "acquirable",
+        "blockers",
+        "cached_on"
+      ]
+    },
+    "Estimates": {
+      "description": "What acquiring would cost, as far as is known before any request.",
+      "type": "object",
+      "properties": {
+        "features": {
+          "$ref": "#/$defs/Estimate"
+        },
+        "download_bytes": {
+          "$ref": "#/$defs/Estimate"
+        },
+        "disk_bytes": {
+          "description": "The working copy's size in the project.",
+          "$ref": "#/$defs/Estimate"
+        },
+        "requests": {
+          "$ref": "#/$defs/Estimate"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "features",
+        "download_bytes",
+        "disk_bytes",
+        "requests"
+      ]
+    },
+    "Estimate": {
+      "description": "A number that may be unknown. `value: null` always carries a `reason`;\na known value may carry one too (an upper bound, say). An estimate is\nderived only from numbers measured from pinned files or computed from the\nfrozen area, never from a fixture or an illustration.",
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Stage": {
+      "description": "One stage of an acquisition job, in the order a provider declares them.\n#336 reports `JobProgress.stage` with exactly these strings.",
+      "type": "string",
+      "enum": [
+        "resolve_release",
+        "read_footers",
+        "list_tiles",
+        "download",
+        "verify",
+        "clip_write",
+        "add_layer"
+      ]
+    },
+    "Blocker": {
+      "description": "Why a plan cannot be acquired. A generic acknowledgement never clears a\nblocker (CAT-03A).",
+      "oneOf": [
+        {
+          "description": "The licence is `check`: not reviewed, so Add stays disabled.",
+          "type": "object",
+          "properties": {
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "licence_to_check"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The licence is `varies`: each item needs its own evidence.",
+          "type": "object",
+          "properties": {
+            "evidence_needed": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "licence_varies"
+            }
+          },
+          "required": [
+            "kind",
+            "evidence_needed"
+          ]
+        },
+        {
+          "description": "The dataset needs a credential and the request named none.",
+          "type": "object",
+          "properties": {
+            "provider_profile": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "credential_missing"
+            }
+          },
+          "required": [
+            "kind",
+            "provider_profile"
+          ]
+        },
+        {
+          "description": "The area cannot be acquired: outside the dataset's coverage, or not a\nvalid lon/lat rectangle.",
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "area_unsupported"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ]
+        },
+        {
+          "description": "The provider's acquisition is not available in this build.",
+          "type": "object",
+          "properties": {
+            "owner": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "provider_unavailable"
+            }
+          },
+          "required": [
+            "kind",
+            "owner"
+          ]
+        }
+      ]
+    },
+    "SourceSnapshot": {
+      "description": "The source record of one acquired layer.",
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string"
+        },
+        "provider_id": {
+          "type": "string"
+        },
+        "release": {
+          "$ref": "#/$defs/Release"
+        },
+        "plan_id": {
+          "description": "The plan the job ran.",
+          "type": "string"
+        },
+        "requested_area": {
+          "$ref": "#/$defs/Area"
+        },
+        "delivered_area": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeographicBounds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requested_detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "delivered_detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "delivered_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "completeness": {
+          "$ref": "#/$defs/Completeness"
+        },
+        "resolved_assets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResolvedAsset"
+          }
+        },
+        "transformations": {
+          "description": "What was done to the delivered data, in order (\"clipped to area\").",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "feature_key": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FeatureKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "licence": {
+          "$ref": "#/$defs/Licence"
+        },
+        "attribution": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retrieved_on": {
+          "description": "`YYYY-MM-DD`.",
+          "type": "string"
+        },
+        "credential": {
+          "$ref": "#/$defs/CredentialRef"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset_id",
+        "provider_id",
+        "release",
+        "plan_id",
+        "requested_area",
+        "completeness",
+        "resolved_assets",
+        "transformations",
+        "licence",
+        "retrieved_on",
+        "credential"
+      ]
+    },
+    "Completeness": {
+      "description": "Whether the delivered data is all the plan asked for. A successful HTTP\nresponse is not proof of completeness.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "complete"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Kept deliberately as an incomplete snapshot; `missing` names what is\nnot there (CAT-05A).",
+          "type": "object",
+          "properties": {
+            "missing": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "partial"
+            }
+          },
+          "required": [
+            "kind",
+            "missing"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "unknown"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "SearchRequest": {
+      "description": "A search of the catalog.",
+      "type": "object",
+      "properties": {
+        "text": {
+          "description": "Words; empty lists every descriptor.",
+          "type": "string",
+          "default": ""
+        },
+        "area": {
+          "description": "The area estimates are for; none gives unknown estimates.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AreaKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "limit": {
+          "description": "1 to 50, default 20.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 20
+        },
+        "offset": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "SearchPage": {
+      "description": "One page of search results.",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "cached_on": {
+          "type": "string"
+        },
+        "total": {
+          "description": "Hits on every page.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "offset": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "hits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SearchHit"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "text",
+        "cached_on",
+        "total",
+        "offset",
+        "hits"
+      ]
+    },
+    "SearchHit": {
+      "description": "One result of a search: what a result card shows (board 04).",
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "provider_name": {
+          "type": "string"
+        },
+        "geometry": {
+          "$ref": "#/$defs/Geometry"
+        },
+        "licence_status": {
+          "$ref": "#/$defs/LicenceStatus"
+        },
+        "licence_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "credential": {
+          "$ref": "#/$defs/CredentialNeed"
+        },
+        "release_id": {
+          "type": "string"
+        },
+        "estimates": {
+          "$ref": "#/$defs/Estimates"
+        },
+        "matched": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MatchReason"
+          }
+        },
+        "score": {
+          "description": "How many fields matched; hits are sorted by it, then by id.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset_id",
+        "title",
+        "provider_name",
+        "geometry",
+        "licence_status",
+        "credential",
+        "release_id",
+        "estimates",
+        "matched",
+        "score"
+      ]
+    },
+    "MatchReason": {
+      "description": "Why a hit matched: which field held which search word.",
+      "type": "object",
+      "properties": {
+        "field": {
+          "description": "`title`, `product`, `provider_name`, `keywords`, `columns` or\n`geometry`.",
+          "type": "string"
+        },
+        "term": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "term"
+      ]
+    }
+  }
+}
