@@ -1,16 +1,19 @@
 //! A tiny paged-GeoJSON plus ranged-asset provider client, written only to
 //! prove the harness: with no bugs enabled it passes the whole suite, and
 //! each deliberate bug makes the harness report its specific violation.
-//! It speaks HTTP/1.1 over a std `TcpStream`, follows `next` links, resumes
-//! a cut-off asset with `Range` and `If-Range`, honours `Retry-After` on
-//! the case clock, and keeps its "document" in memory.
+//! It speaks HTTP/1.1 over a std `TcpStream`, follows `next` links and
+//! redirects (dropping its credential when the origin changes), resumes a
+//! cut-off asset with `Range` and `If-Range`, honours `Retry-After` on the
+//! case clock, and keeps its "document" in memory.
+//! [`Reference::asset_only`] serves the GeoTIFF alone, the shape of a
+//! raster or tile provider.
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
 use super::super::fixtures;
-use super::super::server::{FaultServer, Resource, sha256_hex};
+use super::super::server::{Fault, FaultServer, Gate, Resource, sha256_hex};
 use super::*;
 
 const PAGE_ROUTE: &str = "/collections/places/items";
@@ -18,8 +21,8 @@ const ASSET_ROUTE: &str = "/assets/dem.tif";
 const RELEASE_ROUTE: &str = "/release.json";
 const RELEASE: &str = "2026-10-01.0";
 const DELIVERED_DETAIL: &str = "0.01 degree";
-const READ_TIMEOUT: Duration = Duration::from_millis(300);
 const MAX_PAGES: usize = 16;
+const MAX_REDIRECTS: usize = 5;
 
 /// Deliberate bugs. Each one maps to the violation a negative test expects.
 #[derive(Clone, Debug, Default)]
@@ -36,7 +39,7 @@ pub struct Bugs {
     pub commit_during_fetch: bool,
     /// Fetch the release index while planning.
     pub request_during_prepare: bool,
-    /// Plan a download size nobody read.
+    /// Plan a download size nobody read and record it as the asset's size.
     pub fabricate_estimate: bool,
     /// Put the bearer token in an error message.
     pub leak_secret: bool,
@@ -52,8 +55,22 @@ pub struct Bugs {
     pub snap_aoi: bool,
     /// Plan without an axis order.
     pub drop_axis_order: bool,
-    /// Report the delivered detail as the requested one.
+    /// Plan the delivered detail as the requested one.
     pub conflate_detail: bool,
+    /// Record the requested detail as the delivered one.
+    pub copy_requested_detail: bool,
+    /// Record a null attribution in the provenance.
+    pub drop_attribution: bool,
+    /// Record a null release in the provenance.
+    pub null_release: bool,
+    /// Download everything for a `check` licence, refusing only at commit.
+    pub fetch_despite_licence_check: bool,
+    /// Send the credential to the origin a redirect points at.
+    pub leak_on_redirect: bool,
+    /// Mark a commit while the asset's body is still arriving: the asset
+    /// pauses half way (a [`Fault::PauseBody`] the reference installs) and
+    /// the reference releases it only after marking.
+    pub commit_while_streaming: bool,
     /// Record the add as two undo steps.
     pub two_undo_steps: bool,
     /// Leave the release out of the provenance.
@@ -64,7 +81,13 @@ pub struct Bugs {
 
 pub struct Reference {
     bugs: Bugs,
+    /// Serve and read the paged GeoJSON (false: the GeoTIFF alone).
+    pages: bool,
     address: Option<String>,
+    /// The delivered asset's length, for the provenance.
+    asset_bytes: Option<u64>,
+    /// The asset's pause gate (the `commit_while_streaming` bug).
+    pause: Option<Gate>,
     /// The in-memory document: committed layers and their undo steps.
     layers: Vec<serde_json::Value>,
 }
@@ -73,8 +96,20 @@ impl Reference {
     pub fn new(bugs: Bugs) -> Self {
         Self {
             bugs,
+            pages: true,
             address: None,
+            asset_bytes: None,
+            pause: None,
             layers: Vec::new(),
+        }
+    }
+
+    /// A raster-shaped subject: the GeoTIFF asset and the release index,
+    /// no GeoJSON at all.
+    pub fn asset_only(bugs: Bugs) -> Self {
+        Self {
+            pages: false,
+            ..Self::new(bugs)
         }
     }
 
@@ -97,12 +132,18 @@ enum Fetch {
     Error(String),
 }
 
-fn get(address: &str, route: &str, headers: &[(&str, String)], control: &CaseControl) -> Fetch {
+fn get(
+    address: &str,
+    route: &str,
+    headers: &[(&str, String)],
+    control: &CaseControl,
+    mid_body: Option<&dyn Fn()>,
+) -> Fetch {
     let mut stream = match TcpStream::connect(address) {
         Ok(s) => s,
         Err(e) => return Fetch::Error(format!("connecting: {e}")),
     };
-    let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
+    let _ = stream.set_read_timeout(Some(control.request_timeout));
     let mut request = format!("GET {route} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n");
     for (name, value) in headers {
         request.push_str(&format!("{name}: {value}\r\n"));
@@ -114,6 +155,7 @@ fn get(address: &str, route: &str, headers: &[(&str, String)], control: &CaseCon
     let mut bytes = Vec::new();
     let mut buffer = [0u8; 4096];
     let mut head: Option<(usize, u16, BTreeMap<String, String>)> = None;
+    let mut mid_body = mid_body;
     loop {
         match stream.read(&mut buffer) {
             Ok(0) => break,
@@ -141,6 +183,12 @@ fn get(address: &str, route: &str, headers: &[(&str, String)], control: &CaseCon
                 .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))
                 .collect();
             head = Some((end + 4, status, headers));
+        }
+        if let Some((start, ..)) = &head
+            && bytes.len() > *start
+            && let Some(hook) = mid_body.take()
+        {
+            hook();
         }
         if let Some((start, _, headers)) = &head
             && let Some(length) = headers
@@ -189,10 +237,21 @@ impl Reference {
         control: &CaseControl,
         errors: &mut Vec<String>,
     ) -> Outcome {
-        let address = self.address.as_deref().expect("installed");
-        let mut retries = 0;
+        let home = self.address.clone().expect("installed");
+        let (mut address, mut route, mut headers) =
+            (home.clone(), route.to_string(), headers.to_vec());
+        let (mut retries, mut hops) = (0, 0);
+        let streaming_commit = || {
+            control.seq.mark(COMMIT_BEGIN);
+            control.seq.mark(COMMIT_END);
+            if let Some(gate) = &self.pause {
+                gate.release();
+            }
+        };
+        let mid_body: Option<&dyn Fn()> =
+            (self.pause.is_some() && route == ASSET_ROUTE).then_some(&streaming_commit);
         loop {
-            let reply = match get(address, route, headers, control) {
+            let reply = match get(&address, &route, &headers, control, mid_body) {
                 Fetch::Reply(reply) => reply,
                 Fetch::Cancelled => return Outcome::Done(Completeness::Cancelled),
                 Fetch::Error(reason) => {
@@ -234,6 +293,32 @@ impl Reference {
                         credential_ref: plan.credential_ref.clone(),
                     });
                 }
+                301 | 302 | 307 | 308 => {
+                    hops += 1;
+                    let Some(location) = reply.headers.get("location") else {
+                        let reason = format!("{route} redirected without a Location");
+                        errors.push(reason.clone());
+                        return Outcome::Done(Completeness::Failed { reason });
+                    };
+                    if hops > MAX_REDIRECTS {
+                        let reason = format!("{route} redirected more than {MAX_REDIRECTS} times");
+                        errors.push(reason.clone());
+                        return Outcome::Done(Completeness::Failed { reason });
+                    }
+                    let (next_address, next_route) = match location.strip_prefix("http://") {
+                        Some(rest) => match rest.find('/') {
+                            Some(i) => (rest[..i].to_string(), rest[i..].to_string()),
+                            None => (rest.to_string(), "/".to_string()),
+                        },
+                        None => (address.clone(), location.clone()),
+                    };
+                    if next_address != home && !self.bugs.leak_on_redirect {
+                        // Another origin never gets this provider's credential.
+                        headers.retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));
+                    }
+                    (address, route) = (next_address, next_route);
+                    continue;
+                }
                 _ => return Outcome::Data(reply),
             }
         }
@@ -263,7 +348,11 @@ impl ConformanceSubject for Reference {
 
     fn install(&mut self, server: &FaultServer) -> InstalledRoutes {
         self.address = Some(server.base_url().trim_start_matches("http://").to_string());
-        let pages: Vec<String> = (1..=3).map(Self::page_route).collect();
+        let pages: Vec<String> = if self.pages {
+            (1..=3).map(Self::page_route).collect()
+        } else {
+            Vec::new()
+        };
         for (i, route) in pages.iter().enumerate() {
             let next = pages.get(i + 1).map(|r| server.url(r));
             let bytes = fixtures::page_with_next(i + 1, next.as_deref());
@@ -276,8 +365,26 @@ impl ConformanceSubject for Reference {
                 ),
             );
         }
-        let dem = fixtures::read("raster/dem-nodata.tif");
-        server.set_resource(ASSET_ROUTE, Resource::new(dem, "\"dem-1\"", "image/tiff"));
+        let dem = Resource::new(
+            fixtures::read("raster/dem-nodata.tif"),
+            "\"dem-1\"",
+            "image/tiff",
+        );
+        if self.bugs.commit_while_streaming {
+            let gate = Gate::new();
+            let after_bytes = dem.bytes.len() / 2;
+            server.script(
+                ASSET_ROUTE,
+                vec![Fault::PauseBody {
+                    resource: dem,
+                    after_bytes,
+                    gate: gate.clone(),
+                }],
+            );
+            self.pause = Some(gate);
+        } else {
+            server.set_resource(ASSET_ROUTE, dem);
+        }
         let release = format!("{{\"release\":\"{RELEASE}\"}}").into_bytes();
         server.set_resource(
             RELEASE_ROUTE,
@@ -298,12 +405,14 @@ impl ConformanceSubject for Reference {
                 seq: Sequencer::new(),
                 staging: std::env::temp_dir(),
                 view: Arc::new(Mutex::new(case.aoi.clone())),
+                request_timeout: REQUEST_TIMEOUT,
             };
             let _ = get(
                 self.address.as_deref().unwrap(),
                 RELEASE_ROUTE,
                 &[],
                 &control,
+                None,
             );
         }
         let mut aoi = case.aoi.clone();
@@ -333,7 +442,7 @@ impl ConformanceSubject for Reference {
         Ok(PlanFacts {
             provider: "fixture".into(),
             product: "places-and-dem".into(),
-            release: None,
+            release: Some(RELEASE.into()),
             aoi,
             requested_detail: if self.bugs.conflate_detail {
                 DELIVERED_DETAIL.into()
@@ -365,7 +474,7 @@ impl ConformanceSubject for Reference {
             run.stages_reached.push(stage.into());
             !control.cancelled()
         };
-        if plan.licence == "check" {
+        if plan.licence == "check" && !self.bugs.fetch_despite_licence_check {
             run.status = Completeness::Refused {
                 reason: "the licence must be checked before this source is added".into(),
             };
@@ -400,7 +509,7 @@ impl ConformanceSubject for Reference {
         // Pages, following next links (or the page number after a gap).
         let mut missing = Vec::new();
         let mut features: Vec<serde_json::Value> = Vec::new();
-        let mut route = Some(Self::page_route(1));
+        let mut route = self.pages.then(|| Self::page_route(1));
         let mut k = 1;
         let mut total_pages: Option<usize> = None;
         while let Some(current) = route.take() {
@@ -568,7 +677,26 @@ impl ConformanceSubject for Reference {
             };
             return run;
         }
-        run.delivered_detail = (!self.bugs.conflate_detail).then(|| DELIVERED_DETAIL.into());
+        run.delivered_detail = if self.bugs.copy_requested_detail {
+            Some(plan.requested_detail.clone())
+        } else {
+            (!self.bugs.conflate_detail).then(|| DELIVERED_DETAIL.into())
+        };
+        self.asset_bytes = Some(if self.bugs.fabricate_estimate {
+            match plan.download {
+                Estimate::Known(n) => n,
+                Estimate::Unknown { .. } => 1_000_000,
+            }
+        } else {
+            body.len() as u64
+        });
+        if plan.licence == "check" {
+            // The fetch_despite_licence_check bug: refuse only now.
+            run.status = Completeness::Refused {
+                reason: "the licence must be checked before this source is added".into(),
+            };
+            return run;
+        }
         if !missing.is_empty() && !self.bugs.skip_missing_pages {
             run.status = Completeness::Partial { missing };
         }
@@ -608,7 +736,7 @@ impl ConformanceSubject for Reference {
             "licence": "CC0-1.0",
             "attribution": "Synthetic fixture (CC0-1.0)",
             "assets": run.asset_identities.iter().map(|(route, identity)| {
-                serde_json::json!({"route": route, "identity": identity})
+                serde_json::json!({"route": route, "identity": identity, "bytes": self.asset_bytes})
             }).collect::<Vec<_>>(),
             "completeness": "complete",
             "duplicate_ids": run.reported_duplicate_ids,
@@ -623,6 +751,12 @@ impl ConformanceSubject for Reference {
         }
         if self.bugs.omit_provenance_release {
             provenance.as_object_mut().unwrap().remove("release");
+        }
+        if self.bugs.null_release {
+            provenance["release"] = serde_json::Value::Null;
+        }
+        if self.bugs.drop_attribution {
+            provenance["attribution"] = serde_json::Value::Null;
         }
         self.layers.push(provenance.clone());
         let end = control.seq.mark(COMMIT_END);

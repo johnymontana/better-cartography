@@ -11,7 +11,10 @@ publish = false
 sql-probe = ["dep:duckdb"]
 # M4 provider fixtures, loopback fault server and conformance harness (#335).
 # Off by default: carto-session depends on this crate for golden::dssim, and a
-# TCP fault server must not be compiled into the engine.
+# TCP fault server must not be compiled into the engine. Its tests run under
+# `cargo test --workspace` only because carto-data's dev-dependency enables the
+# feature (see the comment there); on its own, use
+# `cargo test -p carto-testkit --features catalog`.
 catalog = ["dep:sha2", "dep:serde", "dep:serde_json"]
 
 [dependencies]

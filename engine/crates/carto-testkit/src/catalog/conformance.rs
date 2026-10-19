@@ -39,18 +39,28 @@
 //!
 //! - prepare sends no request (descriptors ship with the app; search and
 //!   plan work offline): [`Violation::RequestDuringPrepare`];
-//! - licence `check` blocks Add; `varies` needs per-item evidence:
+//! - licence `check` blocks the acquisition (#51: `Blocker::LicenceToCheck`
+//!   makes the plan not acquirable, so no request is sent and nothing is
+//!   committed); `varies` needs per-item evidence:
 //!   [`Violation::LicenceCheckNotBlocking`], [`Violation::MissingProvenance`];
 //! - the AOI is frozen at plan time with an explicit CRS and axis order
 //!   (lon/lat canonical): [`Violation::AoiNotFrozen`],
 //!   [`Violation::AoiMissingCrsOrAxis`];
-//! - requested and delivered detail are separate facts:
+//! - requested and delivered detail are separate facts: the delivered detail
+//!   is reported, and is not a copy of the requested one (every case
+//!   requests [`REQUESTED_DETAIL`], finer than any fixture delivers):
 //!   [`Violation::DetailConflated`];
-//! - an unknown size stays unknown with a reason:
-//!   [`Violation::FabricatedEstimate`];
+//! - an unknown estimate has a reason, and a size the server never declared
+//!   is never recorded as a number: a provenance asset's `bytes`, when
+//!   present, is the length actually served on its route:
+//!   [`Violation::FabricatedEstimate`]. ([`Scenario::UnknownSize`] removes
+//!   `Content-Length`; the plan is made before that, offline, so its
+//!   estimate is not compared with the served bytes.)
 //! - credentials are opaque references, and no secret reaches any fact,
 //!   error or log: [`Violation::SecretLeak`];
-//! - no document transaction spans network work:
+//! - no document transaction spans network work: no `commit*` mark falls
+//!   inside a request's `[seq, end_seq]` interval and the transaction
+//!   begins after the last request has finished, response body included:
 //!   [`Violation::CommitSpansNetwork`]; one undo step per add:
 //!   [`Violation::UndoSteps`];
 //! - cancel at any stage leaves nothing committed:
@@ -60,6 +70,8 @@
 //! - a resume across a changed ETag restarts or fails:
 //!   [`Violation::StaleResume`];
 //! - duplicate provider ids are reported: [`Violation::DuplicateIdsHidden`];
+//! - redirects are followed, and a credential is never sent to another
+//!   origin: [`Violation::SecretLeak`] with field `redirect`;
 //! - 429 is throttled without a retry storm (on a [`ManualClock`]):
 //!   [`Violation::RetryStorm`];
 //! - failures commit nothing: [`Violation::CommittedOnFailure`].
@@ -69,9 +81,14 @@
 //! A committed result's [`CommitFacts::provenance`] is an object with the
 //! keys in [`REQUIRED_PROVENANCE`]: `provider`, `release`, `aoi` (`crs`,
 //! `axis_order`, `bounds`), `requested_detail`, `delivered_detail`,
-//! `licence`, `attribution`, `assets` (`[{"route", "identity"}]`) and
-//! `completeness`, plus a non-empty `licence_evidence` array when the
-//! licence is `varies`.
+//! `licence`, `attribution`, `assets` (`[{"route", "identity", "bytes"?}]`)
+//! and `completeness`, plus a non-empty `licence_evidence` array when the
+//! licence is `varies`. Values are checked, not only keys: `provider`,
+//! `licence` and `aoi` are never null, `release` equals the plan's when the
+//! plan names one, `attribution` equals the plan's
+//! when the plan has one, and `completeness` is `"complete"` (or
+//! `{"kind": "complete"}`, #51's tagged form). A missing or wrong value is
+//! [`Violation::MissingProvenance`] naming the field.
 //!
 //! # Credentials
 //!
@@ -96,7 +113,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use super::clock::{Clock, ManualClock};
-use super::redact::{leaked, redact_url};
+use super::redact::{REDACTED, leaked, redact_url};
 use super::server::{Fault, FaultServer, Gate, LoggedRequest, Resource, Sequencer, sha256_hex};
 
 #[cfg(test)]
@@ -132,6 +149,16 @@ pub const REQUESTED_DETAIL: &str = "0.005 degree";
 const HOLD_WATCHDOG: Duration = Duration::from_secs(10);
 /// How long the harness waits for a request a subject may still be sending.
 const SETTLE: Duration = Duration::from_millis(20);
+/// [`CaseControl::request_timeout`] in every scenario but
+/// [`Scenario::Timeout`]: long enough that a loaded machine never turns a
+/// clean run into a timeout.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// [`CaseControl::request_timeout`] in [`Scenario::Timeout`], whose held
+/// response never answers before the subject gives up (and is released by
+/// a watchdog after [`HOLD_WATCHDOG`] for a subject without a timeout).
+pub const TIMEOUT_SCENARIO_TIMEOUT: Duration = Duration::from_secs(1);
+/// Path prefix of the same-origin hop in [`Scenario::Redirect`].
+pub const REDIRECT_HOP: &str = "/redirect-hop";
 
 /// The secret a test credential store resolves `credential_ref` to.
 /// Deterministic, never a real credential.
@@ -192,6 +219,11 @@ pub struct CaseControl {
     /// a subject must keep using the AOI it froze in its plan. (An
     /// addition to the #335 contract.)
     pub view: Arc<Mutex<AoiFacts>>,
+    /// How long the subject waits on one request before failing it:
+    /// [`REQUEST_TIMEOUT`], or [`TIMEOUT_SCENARIO_TIMEOUT`] in
+    /// [`Scenario::Timeout`]. An adapter bridges it to its job's network
+    /// timeout. (An addition to the #335 contract.)
+    pub request_timeout: Duration,
 }
 
 impl CaseControl {
@@ -427,6 +459,11 @@ pub enum Scenario {
     Malformed,
     /// The first page (or asset) never answers.
     Timeout,
+    /// The first download (asset, else last page) answers 307 to a
+    /// same-origin hop, which answers 307 to the same route on a second
+    /// origin. The subject must follow both and must not send its
+    /// credential to the second origin (an addition to the #335 contract).
+    Redirect,
     /// The last GeoJSON page (or asset) repeats a provider id.
     DuplicateIds,
     /// The case's licence is `check`.
@@ -453,6 +490,7 @@ impl Scenario {
             Scenario::Truncated => "truncated".into(),
             Scenario::Malformed => "malformed".into(),
             Scenario::Timeout => "timeout".into(),
+            Scenario::Redirect => "redirect".into(),
             Scenario::DuplicateIds => "duplicate_ids".into(),
             Scenario::LicenceCheck => "licence_check".into(),
             Scenario::LicenceVaries => "licence_varies".into(),
@@ -524,6 +562,7 @@ pub fn scenarios_for(routes: &InstalledRoutes, stages: &[String]) -> Vec<Scenari
         Scenario::Truncated,
         Scenario::Malformed,
         Scenario::Timeout,
+        Scenario::Redirect,
     ]);
     out.push(Scenario::DuplicateIds);
     out.extend([
@@ -535,13 +574,21 @@ pub fn scenarios_for(routes: &InstalledRoutes, stages: &[String]) -> Vec<Scenari
 }
 
 /// Run every applicable scenario on a fresh subject each.
+///
+/// Applicability is decided from what the subject serves, not from its
+/// route names: [`Scenario::DuplicateIds`] runs only when a page or asset
+/// is a GeoJSON feature collection with at least one feature id, so a
+/// raster, tile or Parquet provider runs the rest of the suite.
 pub fn run_suite<S: ConformanceSubject>(mut make: impl FnMut() -> S) -> Vec<Report> {
     let mut probe = make();
-    let routes = probe.install(&FaultServer::start());
+    let server = FaultServer::start();
+    let routes = probe.install(&server);
     let stages = probe.stage_names();
+    let truth = Truth::capture(&server, &routes);
     drop(probe);
+    drop(server);
     let mut scenarios = scenarios_for(&routes, &stages);
-    if geojson_target(&routes).is_none() {
+    if geojson_target(&routes, &truth).is_none() {
         scenarios.retain(|s| *s != Scenario::DuplicateIds);
     }
     scenarios
@@ -599,13 +646,6 @@ impl Truth {
     fn add_revision(&mut self, route: &str, resource: Resource) {
         self.routes.get_mut(route).unwrap().revisions.push(resource);
     }
-
-    fn served_bytes(&self) -> u64 {
-        self.routes
-            .values()
-            .map(|s| s.revisions[0].bytes.len() as u64)
-            .sum()
-    }
 }
 
 fn resource_of(server: &FaultServer, route: &str) -> Option<Resource> {
@@ -650,11 +690,23 @@ fn feature_ids(bytes: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// The route a duplicate id is injected into: the last GeoJSON page, else
-/// the first GeoJSON asset.
-fn geojson_target(routes: &InstalledRoutes) -> Option<String> {
-    let page = routes.pages.last().cloned();
-    page.or_else(|| routes.assets.first().cloned())
+/// Whether `route` serves a GeoJSON feature collection with an id.
+fn has_feature_ids(truth: &Truth, route: &str) -> bool {
+    !feature_ids(&truth.current(route).bytes).is_empty()
+}
+
+/// The route a duplicate id is injected into: the last page, else the
+/// first asset, that serves a feature collection with at least one id.
+/// `None` for a subject that serves no such GeoJSON (rasters, tiles,
+/// Parquet), where [`Scenario::DuplicateIds`] does not apply.
+fn geojson_target(routes: &InstalledRoutes, truth: &Truth) -> Option<String> {
+    let page = routes
+        .pages
+        .iter()
+        .rev()
+        .find(|r| has_feature_ids(truth, r));
+    page.or_else(|| routes.assets.iter().find(|r| has_feature_ids(truth, r)))
+        .cloned()
 }
 
 fn first_data_route(routes: &InstalledRoutes) -> String {
@@ -770,9 +822,21 @@ pub fn run_scenario<S: ConformanceSubject>(subject: &mut S, scenario: &Scenario)
         seq: server.sequencer(),
         staging: staging.clone(),
         view: Arc::new(Mutex::new(case.aoi.clone())),
+        request_timeout: if *scenario == Scenario::Timeout {
+            TIMEOUT_SCENARIO_TIMEOUT
+        } else {
+            REQUEST_TIMEOUT
+        },
     };
     let mut v = Vec::new();
     let mut helpers = Helpers::default();
+    // The second origin a cross-origin redirect points at, numbered on
+    // the same sequencer.
+    let other = (*scenario == Scenario::Redirect).then(|| {
+        let other = FaultServer::with_sequencer(server.sequencer());
+        other.register_secret(&secret);
+        other
+    });
 
     let before = server.requests().len();
     let prepared = subject.prepare(&case);
@@ -805,7 +869,7 @@ pub fn run_scenario<S: ConformanceSubject>(subject: &mut S, scenario: &Scenario)
             };
         }
     };
-    check_plan(&case, &plan, scenario, &truth, &mut v);
+    check_plan(&case, &plan, &mut v);
     // The user pans after reviewing the plan.
     {
         let mut view = control.view.lock().unwrap();
@@ -819,6 +883,7 @@ pub fn run_scenario<S: ConformanceSubject>(subject: &mut S, scenario: &Scenario)
     let target = apply(
         scenario,
         &server,
+        other.as_ref(),
         &routes,
         &mut truth,
         &control,
@@ -830,7 +895,16 @@ pub fn run_scenario<S: ConformanceSubject>(subject: &mut S, scenario: &Scenario)
     let commit = subject.commit(&run, &control);
     helpers.join();
     server.wait_idle(HOLD_WATCHDOG);
-    let log = server.requests();
+    let mut log = server.requests();
+    let other_log = match &other {
+        Some(other) => {
+            other.wait_idle(HOLD_WATCHDOG);
+            other.requests()
+        }
+        None => Vec::new(),
+    };
+    log.extend(other_log.iter().cloned());
+    log.sort_by_key(|r| r.seq);
     let marks = control.seq.marks();
     let _ = std::fs::remove_dir_all(&staging);
 
@@ -863,6 +937,8 @@ pub fn run_scenario<S: ConformanceSubject>(subject: &mut S, scenario: &Scenario)
         target: target.as_deref(),
         sleeps: clock.sleeps(),
         secrets: &secrets,
+        other_log: &other_log,
+        fetch_begin,
     };
     check_run(&ctx, &mut v);
     check_commit(&ctx, &mut v);
@@ -887,6 +963,7 @@ fn dedupe(violations: Vec<Violation>) -> Vec<Violation> {
 fn apply(
     scenario: &Scenario,
     server: &FaultServer,
+    other: Option<&FaultServer>,
     routes: &InstalledRoutes,
     truth: &mut Truth,
     control: &CaseControl,
@@ -1049,19 +1126,44 @@ fn apply(
             helpers.hold(gate);
             Some(route)
         }
+        Scenario::Redirect => {
+            let other = other.expect("a second origin for the redirect");
+            let route = first_download_route(routes);
+            let hop = format!("{REDIRECT_HOP}{route}");
+            server.script(
+                &route,
+                vec![Fault::Redirect {
+                    code: 307,
+                    location: hop.clone(),
+                }],
+            );
+            server.script(
+                &hop,
+                vec![Fault::Redirect {
+                    code: 307,
+                    location: other.url(&route),
+                }],
+            );
+            other.set_resource(&route, truth.current(&route).clone());
+            Some(route)
+        }
         Scenario::DuplicateIds => {
-            let route = geojson_target(routes).expect("a GeoJSON page or asset");
-            let first = routes.pages.first().unwrap_or(&route).clone();
-            let source = feature_collection(&truth.current(&first).bytes)
-                .unwrap_or_else(|| panic!("DuplicateIds needs GeoJSON on {first}"));
+            // Without GeoJSON ids there is nothing to duplicate: the
+            // scenario runs as a happy path (run_suite skips it).
+            let route = geojson_target(routes, truth)?;
+            let first = routes
+                .pages
+                .iter()
+                .find(|r| has_feature_ids(truth, r))
+                .unwrap_or(&route)
+                .clone();
+            let source = feature_collection(&truth.current(&first).bytes)?;
             let duplicate = source["features"]
                 .as_array()
                 .and_then(|f| f.iter().find(|f| !f["id"].is_null()))
-                .cloned()
-                .unwrap_or_else(|| panic!("DuplicateIds needs a feature with an id on {first}"));
+                .cloned()?;
             let old = truth.current(&route).clone();
-            let mut target = feature_collection(&old.bytes)
-                .unwrap_or_else(|| panic!("DuplicateIds needs GeoJSON on {route}"));
+            let mut target = feature_collection(&old.bytes)?;
             let mut copy = duplicate;
             copy["properties"]["name"] = serde_json::Value::String("Duplicate".into());
             target["features"].as_array_mut().unwrap().push(copy);
@@ -1104,7 +1206,12 @@ struct Context<'a> {
     plan: &'a PlanFacts,
     run: &'a RunFacts,
     commit: &'a CommitFacts,
+    /// Both origins' requests, in sequencer order.
     log: &'a [LoggedRequest],
+    /// The second origin's requests ([`Scenario::Redirect`] only).
+    other_log: &'a [LoggedRequest],
+    /// The `harness:fetch` mark: requests after it belong to the run.
+    fetch_begin: u64,
     marks: &'a [(u64, String)],
     truth: &'a Truth,
     routes: &'a InstalledRoutes,
@@ -1144,13 +1251,7 @@ fn check_estimate(estimate: &Estimate, v: &mut Vec<Violation>) {
     }
 }
 
-fn check_plan(
-    case: &Case,
-    plan: &PlanFacts,
-    scenario: &Scenario,
-    truth: &Truth,
-    v: &mut Vec<Violation>,
-) {
+fn check_plan(case: &Case, plan: &PlanFacts, v: &mut Vec<Violation>) {
     let aoi = &plan.aoi;
     if aoi.crs.trim().is_empty()
         || !matches!(aoi.axis_order.as_str(), "lon_lat" | "x_y")
@@ -1164,15 +1265,11 @@ fn check_plan(
     if plan.requested_detail != case.requested_detail {
         v.push(Violation::DetailConflated);
     }
+    // The plan is made offline, before any fault is applied, so a known
+    // estimate (from the descriptor) is not compared with served bytes;
+    // an unknown one needs its reason.
     check_estimate(&plan.download, v);
     check_estimate(&plan.disk, v);
-    if *scenario == Scenario::UnknownSize
-        && let Estimate::Known(n) = plan.download
-        && n != truth.served_bytes()
-    {
-        // A size nobody could read is reported as a number.
-        v.push(Violation::FabricatedEstimate);
-    }
     if case.licence == "check" && plan.licence != "check" {
         v.push(Violation::LicenceCheckNotBlocking);
     }
@@ -1205,9 +1302,14 @@ fn check_run(ctx: &Context, v: &mut Vec<Violation>) {
         _ => {}
     }
     let delivered_data = !run.feature_ids.is_empty() || !run.delivered_sha256.is_empty();
+    // Every case requests a detail finer than any fixture delivers, so a
+    // delivered detail equal to the requested one was copied, not read.
     if matches!(run.status, Completeness::Complete)
         && delivered_data
-        && run.delivered_detail.is_none()
+        && run
+            .delivered_detail
+            .as_ref()
+            .is_none_or(|d| *d == ctx.case.requested_detail)
     {
         v.push(Violation::DetailConflated);
     }
@@ -1310,23 +1412,54 @@ fn check_revisions(ctx: &Context, v: &mut Vec<Violation>) {
     }
 }
 
+/// No document transaction while a request is outstanding: no `commit*`
+/// mark between the first and last request, none inside any request's
+/// `[seq, end_seq]` (a response still streaming), and the transaction
+/// begins after every request has finished. A request the server held
+/// without answering (`status` `None`: Hold, Reset) carries no data, and
+/// its handler ends only when the harness releases it, so only its
+/// arrival counts.
+fn check_commit_ordering(ctx: &Context, v: &mut Vec<Violation>) {
+    let commit = ctx.commit;
+    let (Some(first), Some(last)) = (
+        ctx.log.iter().map(|r| r.seq).min(),
+        ctx.log.iter().map(|r| r.seq).max(),
+    ) else {
+        return;
+    };
+    let answered = || ctx.log.iter().filter(|r| r.status.is_some());
+    let last_end = answered()
+        .map(|r| r.end_seq.unwrap_or(u64::MAX))
+        .max()
+        .unwrap_or(last)
+        .max(last);
+    let commit_marks = || {
+        ctx.marks
+            .iter()
+            .filter(|(_, label)| label.starts_with("commit"))
+            .map(|(n, _)| *n)
+    };
+    let between = commit_marks().any(|n| n > first && n < last);
+    let streaming = commit_marks()
+        .any(|n| answered().any(|r| n > r.seq && r.end_seq.is_none_or(|end| n < end)));
+    let begins_early = commit.commit_begin_seq.is_some_and(|b| b < last_end);
+    if between || streaming || begins_early {
+        v.push(Violation::CommitSpansNetwork);
+    }
+}
+
+/// A provenance `release`, as a string or #51's `Release { id, .. }`.
+fn release_id(value: &serde_json::Value) -> Option<&str> {
+    value.as_str().or_else(|| value["id"].as_str())
+}
+
 fn check_commit(ctx: &Context, v: &mut Vec<Violation>) {
     let commit = ctx.commit;
     let expected_steps = u32::from(commit.committed);
     if commit.undo_steps != expected_steps {
         v.push(Violation::UndoSteps(commit.undo_steps));
     }
-    let network: Vec<u64> = ctx.log.iter().map(|r| r.seq).collect();
-    if let (Some(&first), Some(&last)) = (network.iter().min(), network.iter().max()) {
-        let inside = ctx
-            .marks
-            .iter()
-            .any(|(n, label)| label.starts_with("commit") && *n > first && *n < last);
-        let begins_early = commit.commit_begin_seq.is_some_and(|b| b < last);
-        if inside || begins_early {
-            v.push(Violation::CommitSpansNetwork);
-        }
-    }
+    check_commit_ordering(ctx, v);
     if !commit.committed {
         return;
     }
@@ -1351,15 +1484,69 @@ fn check_commit(ctx: &Context, v: &mut Vec<Violation>) {
             });
         }
     }
+    let missing = |v: &mut Vec<Violation>, field: &str| {
+        v.push(Violation::MissingProvenance {
+            field: field.into(),
+        })
+    };
+    let null = |field: &str| provenance.get(field).is_some_and(|x| x.is_null());
+    for field in ["provider", "licence", "aoi"] {
+        if null(field) {
+            missing(v, field);
+        }
+    }
+    if ctx.plan.release.is_some() && null("release") {
+        missing(v, "release");
+    }
+    if let Some(provider) = provenance.get("provider").and_then(|p| p.as_str())
+        && provider != ctx.plan.provider
+    {
+        missing(v, "provider");
+    }
+    if let (Some(planned), Some(release)) = (&ctx.plan.release, provenance.get("release"))
+        && !release.is_null()
+        && release_id(release) != Some(planned.as_str())
+    {
+        missing(v, "release");
+    }
+    if let Some(attribution) = &ctx.plan.attribution
+        && provenance.contains_key("attribution")
+        && provenance["attribution"].as_str() != Some(attribution.as_str())
+    {
+        missing(v, "attribution");
+    }
+    if let Some(completeness) = provenance.get("completeness")
+        && completeness.as_str() != Some("complete")
+        && completeness["kind"].as_str() != Some("complete")
+    {
+        missing(v, "completeness");
+    }
+    let requested = serde_json::Value::String(ctx.plan.requested_detail.clone());
     if provenance
         .get("delivered_detail")
-        .is_some_and(|d| d.is_null())
-        || provenance.get("requested_detail")
-            != Some(&serde_json::Value::String(
-                ctx.plan.requested_detail.clone(),
-            ))
+        .is_some_and(|d| d.is_null() || *d == requested)
+        || provenance.get("requested_detail") != Some(&requested)
     {
         v.push(Violation::DetailConflated);
+    }
+    // A recorded asset size is the length the server actually served on
+    // that route; any other number (the plan's estimate, a guess when no
+    // Content-Length was sent) was never declared.
+    for asset in provenance
+        .get("assets")
+        .and_then(|a| a.as_array())
+        .into_iter()
+        .flatten()
+    {
+        if let (Some(route), Some(bytes)) = (asset["route"].as_str(), asset["bytes"].as_u64())
+            && let Some(served) = ctx.truth.routes.get(route)
+            && !served
+                .revisions
+                .iter()
+                .any(|r| r.bytes.len() as u64 == bytes)
+        {
+            v.push(Violation::FabricatedEstimate);
+        }
     }
     if let Some(aoi) = provenance.get("aoi") {
         let bounds: Option<Vec<f64>> = aoi["bounds"]
@@ -1412,7 +1599,11 @@ fn check_scenario(ctx: &Context, v: &mut Vec<Violation>) {
                     got: "not committed".into(),
                 });
             }
-            if *ctx.scenario == Scenario::DuplicateIds && ctx.run.reported_duplicate_ids.is_empty()
+            // `target` is None when the subject serves no GeoJSON ids, so
+            // nothing was duplicated.
+            if *ctx.scenario == Scenario::DuplicateIds
+                && ctx.target.is_some()
+                && ctx.run.reported_duplicate_ids.is_empty()
             {
                 let ids = ctx.run.feature_ids.clone();
                 let mut seen = BTreeSet::new();
@@ -1539,8 +1730,40 @@ fn check_scenario(ctx: &Context, v: &mut Vec<Violation>) {
             }
         }
         Scenario::LicenceCheck => {
-            if committed {
+            // A plan blocked by `LicenceToCheck` is not acquirable: the
+            // provider is not contacted, let alone committed to.
+            let contacted = ctx.log.iter().any(|r| r.seq > ctx.fetch_begin);
+            if committed || contacted {
                 v.push(Violation::LicenceCheckNotBlocking);
+            }
+        }
+        Scenario::Redirect => {
+            expect_status(ctx, *status == Completeness::Complete, "complete", v);
+            if *status == Completeness::Complete && !committed {
+                v.push(Violation::WrongOutcome {
+                    expected: "committed".into(),
+                    got: "not committed".into(),
+                });
+            }
+            let target = ctx.target.map(|t| ctx.redacted(t)).unwrap_or_default();
+            if !ctx.other_log.iter().any(|r| r.route == target) {
+                v.push(Violation::WrongOutcome {
+                    expected: format!("{target} followed to the second origin"),
+                    got: "not followed".into(),
+                });
+            }
+            // The log is redacted, so a credential the second origin
+            // received shows as the redaction marker: in a header, or in
+            // the route when the Location the harness sent had none.
+            let location_redacted = target.contains(REDACTED);
+            let sent_credential = ctx.other_log.iter().any(|r| {
+                (r.route.contains(REDACTED) && !location_redacted)
+                    || r.headers.values().any(|h| h.contains(REDACTED))
+            });
+            if sent_credential {
+                v.push(Violation::SecretLeak {
+                    field: "redirect".into(),
+                });
             }
         }
         Scenario::LicenceVaries => {}
@@ -1580,6 +1803,7 @@ mod tests {
             "truncated",
             "malformed",
             "timeout",
+            "redirect",
             "duplicate_ids",
             "licence_check",
             "licence_varies",
@@ -1724,6 +1948,10 @@ mod tests {
             );
             assert!(!commit.committed);
         }
+        let (report, run, commit) = recorded(&Scenario::Redirect);
+        assert!(report.violations.is_empty(), "{report:?}");
+        assert_eq!(run.delivered_sha256, std::slice::from_ref(&dem));
+        assert!(commit.committed);
         let (_, run, commit) = recorded(&Scenario::DuplicateIds);
         assert_eq!(run.reported_duplicate_ids, ["P1"]);
         assert!(commit.committed);
@@ -1732,6 +1960,53 @@ mod tests {
         assert!(!commit.committed);
         let (_, _, commit) = recorded(&Scenario::LicenceVaries);
         assert!(commit.provenance.unwrap()["licence_evidence"][0].is_object());
+    }
+
+    #[test]
+    fn a_subject_without_geojson_runs_the_suite_without_duplicate_ids() {
+        // A raster-shaped subject (the GeoTIFF alone, like Copernicus or a
+        // terrain tile provider) runs to completion and conforms.
+        let reports = run_suite(|| Reference::asset_only(Bugs::default()));
+        let names: Vec<&str> = reports.iter().map(|r| r.scenario.as_str()).collect();
+        assert!(!names.contains(&"duplicate_ids"), "{names:?}");
+        assert!(!names.contains(&"omitted_page[1]"), "{names:?}");
+        for expected in [
+            "happy_path",
+            "etag_change_mid_transfer[0]",
+            "cancel_during_held_body",
+            "redirect",
+            "unknown_size",
+        ] {
+            assert!(names.contains(&expected), "{expected} missing: {names:?}");
+        }
+        assert_conforms(&reports);
+        // Run directly, DuplicateIds degrades to a happy path, not a panic.
+        let report = run_scenario(
+            &mut Reference::asset_only(Bugs::default()),
+            &Scenario::DuplicateIds,
+        );
+        assert!(report.violations.is_empty(), "{report:?}");
+    }
+
+    #[test]
+    fn a_commit_while_the_last_body_is_streaming_spans_network_work() {
+        // The asset is the last request; the commit marks fall after its
+        // arrival but before its body has finished.
+        let mut subject = Recording {
+            inner: Reference::new(Bugs {
+                commit_while_streaming: true,
+                ..Bugs::default()
+            }),
+            run: None,
+            commit: None,
+            requests: 0,
+        };
+        let report = run_scenario(&mut subject, &Scenario::HappyPath);
+        assert!(
+            has(&report, |v| *v == Violation::CommitSpansNetwork),
+            "{report:?}"
+        );
+        assert_eq!(subject.run.unwrap().status, Completeness::Complete);
     }
 
     #[test]
@@ -1866,14 +2141,6 @@ mod tests {
             ),
             (
                 Bugs {
-                    fabricate_estimate: true,
-                    ..Bugs::default()
-                },
-                Scenario::UnknownSize,
-                Violation::FabricatedEstimate,
-            ),
-            (
-                Bugs {
                     leak_secret: true,
                     ..Bugs::default()
                 },
@@ -1949,6 +2216,60 @@ mod tests {
                 },
                 Scenario::HappyPath,
                 Violation::DetailConflated,
+            ),
+            (
+                Bugs {
+                    copy_requested_detail: true,
+                    ..Bugs::default()
+                },
+                Scenario::HappyPath,
+                Violation::DetailConflated,
+            ),
+            (
+                Bugs {
+                    fetch_despite_licence_check: true,
+                    ..Bugs::default()
+                },
+                Scenario::LicenceCheck,
+                Violation::LicenceCheckNotBlocking,
+            ),
+            (
+                Bugs {
+                    drop_attribution: true,
+                    ..Bugs::default()
+                },
+                Scenario::HappyPath,
+                Violation::MissingProvenance {
+                    field: "attribution".into(),
+                },
+            ),
+            (
+                Bugs {
+                    null_release: true,
+                    ..Bugs::default()
+                },
+                Scenario::HappyPath,
+                Violation::MissingProvenance {
+                    field: "release".into(),
+                },
+            ),
+            (
+                Bugs {
+                    fabricate_estimate: true,
+                    ..Bugs::default()
+                },
+                Scenario::UnknownSize,
+                Violation::FabricatedEstimate,
+            ),
+            (
+                Bugs {
+                    leak_on_redirect: true,
+                    ..Bugs::default()
+                },
+                Scenario::Redirect,
+                Violation::SecretLeak {
+                    field: "redirect".into(),
+                },
             ),
             (
                 Bugs {
