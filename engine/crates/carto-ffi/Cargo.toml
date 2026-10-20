@@ -20,7 +20,9 @@ base64 = "0.22"
 
 [dev-dependencies]
 carto-session = { workspace = true, features = ["test-support"] }
-carto-testkit = { workspace = true, features = ["sql-probe"] }
+carto-testkit = { workspace = true, features = ["sql-probe", "catalog"] }
+# The fixture provider's asset path (#336's loopback acquisition test).
+carto-catalog = { workspace = true }
 # Writes the test rasters (`carto_data::raster::test_rasters`).
 carto-data = { workspace = true }
 # Offscreen Metal targets for the canvas test.

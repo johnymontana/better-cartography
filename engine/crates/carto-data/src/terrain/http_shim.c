@@ -79,10 +79,12 @@ static size_t header_callback(char *bytes, size_t size, size_t count, void *user
     return length;
 }
 
-CPLHTTPResult *carto_terrain_http_fetch(
+/* `head` asks for the headers only (HEAD): carto-data's acquisition client
+ * (src/http.rs, #336) learns a file's size and validator without a body. */
+CPLHTTPResult *carto_http_fetch(
     const char *url, const char *headers, GDALProgressFunc progress,
     void *progress_arg, CPLHTTPFetchWriteFunc write, void *write_arg,
-    long *http_status) {
+    long *http_status, int head) {
     *http_status = 0;
     pthread_once(&curl_once, initialize_curl);
     if (curl_initialization != CURLE_OK) return NULL;
@@ -127,6 +129,7 @@ CPLHTTPResult *carto_terrain_http_fetch(
     SET(CURLOPT_WRITEDATA, write_arg);
     SET(CURLOPT_HEADERFUNCTION, header_callback);
     SET(CURLOPT_HEADERDATA, &request);
+    if (head) SET(CURLOPT_NOBODY, 1L);
     result->nStatus = (int)curl_easy_perform(curl);
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, http_status);
     if (*http_status >= 400) {
@@ -145,4 +148,12 @@ setup_failed:
     curl_easy_cleanup(curl);
     CPLHTTPDestroyResult(result);
     return NULL;
+}
+
+CPLHTTPResult *carto_terrain_http_fetch(
+    const char *url, const char *headers, GDALProgressFunc progress,
+    void *progress_arg, CPLHTTPFetchWriteFunc write, void *write_arg,
+    long *http_status) {
+    return carto_http_fetch(url, headers, progress, progress_arg, write,
+                            write_arg, http_status, 0);
 }

@@ -289,6 +289,10 @@ pub enum SessionError {
     /// reports it as a `validation_error` (#327).
     #[error("{}", validation_messages(.0))]
     Validation(Vec<ValidationProblem>),
+    /// An acquisition (#336) did not publish; the text is its job's
+    /// diagnostic.
+    #[error(transparent)]
+    Acquisition(#[from] acquisition::AcquisitionFailure),
 }
 
 fn validation_messages(problems: &[ValidationProblem]) -> String {
@@ -1637,6 +1641,9 @@ pub struct Session {
     terrain_job_before_publication: Option<std::sync::Arc<jobs::TerrainJobPublicationGate>>,
     #[cfg(any(test, feature = "test-support"))]
     database_query_test_configuration: Option<database_read::QueryTestConfiguration>,
+    /// The catalog search, plan and acquisition read instead of the bundled
+    /// one (#336: the loopback fixture provider); `None`: the bundled one.
+    acquisition_catalog: Option<std::sync::Arc<carto_catalog::Catalog>>,
 }
 
 impl Session {
@@ -1702,6 +1709,7 @@ impl Session {
             terrain_job_before_publication: None,
             #[cfg(any(test, feature = "test-support"))]
             database_query_test_configuration: None,
+            acquisition_catalog: None,
         }
     }
 
@@ -1792,6 +1800,9 @@ impl Session {
         let scene_observer = self.scene.observer();
         let hooks = self.jobs.host_hooks();
         let journal_root = self.job_journal_root.clone();
+        if replacement.acquisition_catalog.is_none() {
+            replacement.acquisition_catalog = self.acquisition_catalog.clone();
+        }
         let same_document = replacement.document_id() == self.document_id();
         replacement.set_change_origin(self.change_origin());
         replacement.continue_revision(self.document_id(), self.revision());
@@ -11481,6 +11492,13 @@ pub use carto_catalog::{
     Stage,
 };
 pub use catalog::CatalogSearchRequest;
+// Add to Map as a cancellable network job (#336).
+mod acquisition;
+pub use acquisition::{
+    ACQUISITION_OPERATION, AcquisitionFailure, AcquisitionLimits, AcquisitionOptions,
+    AcquisitionOutcome, AcquisitionSnapshot, PreparedAcquisition, Sleeper,
+};
+pub use carto_catalog::{FIXTURE_ASSET_PATH, FixtureProvider, plan_id};
 pub mod style_patch;
 
 mod jobs;
@@ -11535,6 +11553,8 @@ impl Drop for Session {
     /// Every job the session still knows gets a terminal record (#497).
     fn drop(&mut self) {
         self.agent_epoch.invalidate();
+        // An acquisition preparing off the lock stops downloading (#336).
+        self.cancel_acquisitions();
         self.close_jobs();
     }
 }

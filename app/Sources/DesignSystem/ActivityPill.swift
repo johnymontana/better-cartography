@@ -18,12 +18,18 @@ struct CartoActivityPill: View {
     private let showAccessibilityLabel: String?
     private let stopAccessibilityLabel: String
     private let isStopEnabled: Bool
+    /// What the show and stop actions say they do (help and tooltip); the
+    /// Assistant's by default. A network job (#336) names itself.
+    private let showHelp: String
+    private let stopHelp: String
 
     init(title: String, detail: String? = nil, systemImage: String = "sparkles",
          progress: Double? = nil, isBusy: Bool = false,
          onShow: @escaping () -> Void, onStop: (() -> Void)? = nil,
          showAccessibilityLabel: String? = nil, stopAccessibilityLabel: String = "Stop Assistant",
-         isStopEnabled: Bool = true) {
+         isStopEnabled: Bool = true,
+         showHelp: String = "Show Assistant",
+         stopHelp: String = "Stop Assistant. Issued results remain observable until they settle.") {
         self.title = title
         self.detail = detail
         self.systemImage = systemImage
@@ -34,6 +40,8 @@ struct CartoActivityPill: View {
         self.showAccessibilityLabel = showAccessibilityLabel
         self.stopAccessibilityLabel = stopAccessibilityLabel
         self.isStopEnabled = isStopEnabled
+        self.showHelp = showHelp
+        self.stopHelp = stopHelp
     }
 
     var body: some View {
@@ -51,7 +59,7 @@ struct CartoActivityPill: View {
             .accessibilityHidden(true)
             .overlay {
                 CartoPillActionButton(label: showAccessibilityLabel ?? title, value: detail ?? "",
-                    help: detail.map { "Show Assistant. " + $0 } ?? "Show Assistant", isEnabled: true, action: onShow)
+                    help: detail.map { showHelp + ". " + $0 } ?? showHelp, isEnabled: true, action: onShow)
             }
             if let onStop {
                 Image(systemName: "stop.fill")
@@ -60,7 +68,7 @@ struct CartoActivityPill: View {
                     .accessibilityHidden(true)
                     .overlay {
                         CartoPillActionButton(label: stopAccessibilityLabel, value: "",
-                            help: "Stop Assistant. Issued results remain observable until they settle.",
+                            help: stopHelp,
                             isEnabled: isStopEnabled, action: onStop)
                     }
                     .fixedSize()

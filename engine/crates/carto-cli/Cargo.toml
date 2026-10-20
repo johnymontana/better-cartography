@@ -26,4 +26,4 @@ tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
 carto-terrain = { workspace = true }
-carto-testkit = { workspace = true }
+carto-testkit = { workspace = true, features = ["catalog"] }

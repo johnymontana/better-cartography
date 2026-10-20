@@ -46,7 +46,13 @@ pub use plan::{
     RESULT_CLIPPED_WORKING_COPY, Stage, plan_id,
 };
 pub use provider::{BundledProvider, NO_AREA, Provider};
-pub use snapshot::{Completeness, ResolvedAsset, SourceSnapshot};
+pub use snapshot::{Completeness, KEPT_INTERSECTING_AREA, ResolvedAsset, SourceSnapshot};
+// A provider of the loopback fixture pack, for running #336's job in tests.
+mod fixture;
+pub use fixture::{
+    FIXTURE_ASSET_BYTES, FIXTURE_ASSET_PATH, FIXTURE_ASSET_SHA256, FIXTURE_DATASET_ID,
+    FIXTURE_FEATURE_COUNT, FIXTURE_PROVIDER_ID, FixtureProvider,
+};
 
 /// The version of `assets/descriptors.json`'s shape.
 pub const BUNDLE_SCHEMA_VERSION: u32 = 1;

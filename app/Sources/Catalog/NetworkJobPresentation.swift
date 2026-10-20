@@ -1,0 +1,90 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import Foundation
+
+/// How a catalog acquisition job (#336, `catalog.acquisition.run`) reads in
+/// the toolbar pill and the job card (board 05). A pure mapping of the
+/// engine's `JobRecord` and the plan's stage names: no logic of its own.
+/// Byte counts are the engine's; an unknown total stays unknown.
+struct NetworkJobPresentation: Equatable {
+    static let operationID = "catalog.acquisition.run"
+
+    /// "Adding Places".
+    let title: String
+    /// "download · 23,552 of 38,912 bytes", or the terminal outcome.
+    let detail: String
+    let systemImage: String
+    /// The download's fraction while its total is known; else nil.
+    let progress: Double?
+    let canCancel: Bool
+    /// The index in `stages` of the stage the job is in; `stages.count` once
+    /// it completed.
+    let currentStageIndex: Int
+    let state: JobState
+
+    /// The job card's line for each engine stage name.
+    static func stageTitle(_ stage: String) -> String {
+        switch stage {
+        case "resolve_release": "Resolving release"
+        case "read_footers": "Reading GeoParquet footers"
+        case "list_tiles": "Listing tiles"
+        case "download": "Downloading"
+        case "verify": "Verifying schema, CRS and feature counts"
+        case "clip_write": "Keeping features in the area · writing working copy"
+        case "add_layer": "Adding layer to the map"
+        default: stage
+        }
+    }
+
+    static func bytes(_ value: UInt64) -> String {
+        value.formatted(.number) + " bytes"
+    }
+
+    /// `nil` for a job that is not a catalog acquisition.
+    init?(record: JobRecord, stages: [String]) {
+        guard record.operationId == Self.operationID else { return nil }
+        title = record.label
+        state = record.state
+        let stage = record.progress?.stage
+        let index = stage.flatMap { stages.firstIndex(of: $0) } ?? 0
+        currentStageIndex = record.state == .completed ? stages.count : index
+        canCancel = (record.state == .queued || record.state == .running) && !record.cancelRequested
+        switch record.state {
+        case .queued:
+            detail = "Waiting to start"
+            systemImage = "arrow.down.circle"
+            progress = nil
+        case .running, .cancelling:
+            let name = stage.map(Self.stageTitle) ?? "Starting"
+            if record.state == .cancelling || record.cancelRequested {
+                detail = "Cancelling · nothing is added"
+            } else if stage == "download", let progress = record.progress {
+                let total = progress.total.map(Self.bytes) ?? "an unknown size"
+                detail = "\(name) · \(progress.done.formatted(.number)) of \(total)"
+            } else {
+                detail = name
+            }
+            systemImage = "arrow.down.circle"
+            if stage == "download", let p = record.progress, let total = p.total, total > 0 {
+                progress = min(1, Double(p.done) / Double(total))
+            } else {
+                progress = nil
+            }
+        case .completed:
+            detail = "Added to the map"
+            systemImage = "checkmark.circle"
+            progress = nil
+        case .cancelled:
+            detail = "Cancelled · nothing was added"
+            systemImage = "xmark.circle"
+            progress = nil
+        case .failed, .unknownEffect:
+            detail = record.diagnostic ?? "Failed · nothing was added"
+            systemImage = "exclamationmark.triangle"
+            progress = nil
+        }
+    }
+
+    /// Whether the job is still running (the pill shows it).
+    var isLive: Bool { state == .queued || state == .running || state == .cancelling }
+}

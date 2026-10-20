@@ -20,7 +20,7 @@
 //! map extent gives a plan blocked with `Blocker::AreaUnsupported` and the
 //! remedy (split areas are #778).
 
-use carto_catalog::{Area, AreaKind, Catalog, CatalogError, GeographicBounds, SearchRequest};
+use carto_catalog::{Area, AreaKind, CatalogError, GeographicBounds, SearchRequest};
 use carto_data::Database;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -86,7 +86,7 @@ impl Session {
             Some(Frozen::Area(area)) => Some(area),
             _ => None,
         };
-        let mut page = Catalog::bundled().search(
+        let mut page = self.catalog().search(
             &SearchRequest {
                 text: request.text,
                 area: request.area,
@@ -106,7 +106,7 @@ impl Session {
 
     /// One bundled descriptor; `no catalog dataset <id>` for an unknown id.
     pub fn catalog_describe(&self, dataset_id: &str) -> Result<DatasetDescriptor, SessionError> {
-        Catalog::bundled()
+        self.catalog()
             .describe(dataset_id)
             .cloned()
             .ok_or_else(|| SessionError::Other(format!("no catalog dataset {dataset_id}")))
@@ -135,14 +135,12 @@ impl Session {
             Frozen::Area(area) => (area, None),
             Frozen::Unsupported { envelope, reason } => (envelope, Some(reason)),
         };
-        let plan = Catalog::bundled()
-            .plan(&request, area)
-            .map_err(|e| match e {
-                CatalogError::UnknownDataset(id) => {
-                    SessionError::Other(format!("no catalog dataset {id}"))
-                }
-                CatalogError::InvalidRequest(message) => SessionError::Other(message),
-            })?;
+        let plan = self.catalog().plan(&request, area).map_err(|e| match e {
+            CatalogError::UnknownDataset(id) => {
+                SessionError::Other(format!("no catalog dataset {id}"))
+            }
+            CatalogError::InvalidRequest(message) => SessionError::Other(message),
+        })?;
         Ok(match unsupported {
             Some(reason) => plan.with_area_unsupported(reason),
             None => plan,

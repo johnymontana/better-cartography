@@ -1,12 +1,19 @@
 //! The catalog rows (#51, ADR 0014): each handler adapts its arguments to
-//! one `Session` catalog call. All three are inspections over the bundled
-//! descriptors; none reaches the network or commits.
+//! one `Session` catalog call. Search, describe and preview are inspections
+//! over the bundled descriptors; none reaches the network or commits.
+//! `catalog.acquisition.run` (#336) runs a reviewed plan as one import job
+//! (`Session::run_acquisition`, inline: the engine lock is held across the
+//! download, as `terrain.layer_url.import` holds it; Stop and
+//! `Engine.cancel_job` cancel it through the registry).
 
 use carto_catalog::{AreaKind, PlanRequest};
 
 use super::super::registry::{Arguments, Handler, Reply, result_json};
 use crate::invoke::Outcome;
-use crate::{Bbox, CatalogSearchRequest, Session, SessionError};
+use crate::{
+    AcquisitionFailure, AcquisitionOptions, AcquisitionPlan, Bbox, CatalogSearchRequest, Session,
+    SessionError, Started,
+};
 
 /// The `area` and `view_extent` arguments as an [`AreaKind`]: `view_extent`
 /// is required with `current_view` and refused without it.
@@ -74,7 +81,7 @@ fn query(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
 
 fn describe(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let id = a.str("dataset_id")?;
-    if carto_catalog::Catalog::bundled().describe(&id).is_none() {
+    if s.catalog().describe(&id).is_none() {
         return Ok(unknown_dataset(&id));
     }
     let descriptor = s.catalog_describe(&id)?;
@@ -88,10 +95,7 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let area = area_kind(a, Some(area))?.unwrap_or(AreaKind::MapExtent);
     let clip = a.opt_bool("clip")?.unwrap_or(true);
     let layer_name = a.opt_str("layer_name")?;
-    if carto_catalog::Catalog::bundled()
-        .describe(&dataset_id)
-        .is_none()
-    {
+    if s.catalog().describe(&dataset_id).is_none() {
         return Ok(unknown_dataset(&dataset_id));
     }
     let plan = s.catalog_plan(PlanRequest {
@@ -101,12 +105,13 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         layer_name,
         credential: carto_catalog::CredentialRef::None,
     })?;
-    // No blockers is not "can be acquired": running a plan is
-    // catalog.acquisition.run, which #336 adds; this build has no such row.
+    // No blockers is not "added": catalog.acquisition.run runs the plan,
+    // after asking (policy.download); a provider without a runner in this
+    // build answers it `unavailable`.
     let summary = if plan.acquirable {
         format!(
-            "Plan for {}: no blockers; nothing was sent. Running it needs the acquisition job \
-             (#336), which this build does not have",
+            "Plan for {}: no blockers; nothing was sent. Add it with catalog.acquisition.run \
+             and this plan",
             plan.title
         )
     } else {
@@ -120,10 +125,103 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&plan)?, summary))
 }
 
+fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let plan_id = a.str("plan_id")?;
+    let plan: AcquisitionPlan = a.get("plan")?;
+    let request = super::data::job_request(a);
+    if let Some(reply) = super::data::retried(s, &request) {
+        return Ok(reply);
+    }
+    if plan_id != plan.plan_id {
+        return Ok(Reply::Outcome(Outcome::problem(
+            "/plan_id",
+            "mismatch",
+            "plan_id is not the plan's id; send the plan the caller reviewed",
+        )));
+    }
+    let layer_name = plan.layer_name.clone();
+    let started = match s.run_acquisition(plan, request, AcquisitionOptions::default()) {
+        Ok(started) => started,
+        Err(error) => return run_refusal(error),
+    };
+    let outcome = match started {
+        Started::New(outcome) => outcome,
+        Started::Existing(record) => {
+            return Ok(Reply::Outcome(super::data::existing(s, &record)));
+        }
+    };
+    let descriptor = s.catalog().describe(&outcome.snapshot.dataset_id);
+    let provider = descriptor.map_or(outcome.snapshot.provider_id.as_str(), |d| {
+        d.provider_name.as_str()
+    });
+    let features = outcome
+        .snapshot
+        .delivered_count
+        .map_or_else(|| "an uncounted number of".to_string(), |n| n.to_string());
+    let clipped = if outcome
+        .snapshot
+        .transformations
+        .iter()
+        .any(|t| t == carto_catalog::KEPT_INTERSECTING_AREA)
+    {
+        ", the features intersecting the area"
+    } else {
+        ""
+    };
+    let summary = format!(
+        "Added “{layer_name}”: {features} features from {provider} {}{clipped}",
+        outcome.snapshot.release.id
+    );
+    let result = serde_json::json!({
+        "job_id": outcome.job_id,
+        "layer_id": outcome.layer.id,
+        "snapshot": outcome.snapshot,
+        "duplicate_ids": outcome.duplicate_ids,
+        "warnings": [],
+    });
+    Ok(Reply::Outcome(Outcome::Success {
+        revision: s.revision(),
+        result,
+        summary,
+    }))
+}
+
+/// A plan `catalog.acquisition.run` refuses, as the contract's outcomes; a
+/// failure during the job is the job's diagnostic.
+fn run_refusal(error: SessionError) -> Result<Reply, SessionError> {
+    let outcome = match error {
+        SessionError::Acquisition(AcquisitionFailure::StalePlan { expected, actual }) => {
+            Outcome::problem(
+                "/plan/area/frozen_at_revision",
+                "stale",
+                format!("document changed: plan frozen at {expected}, now {actual}; plan again"),
+            )
+        }
+        SessionError::Acquisition(AcquisitionFailure::NotAcquirable { blockers }) => {
+            let reasons: Vec<String> = blockers.iter().map(|b| b.reason()).collect();
+            Outcome::problem(
+                "/plan",
+                "blocked",
+                format!("the plan cannot be acquired: {}", reasons.join("; ")),
+            )
+        }
+        SessionError::Acquisition(AcquisitionFailure::ProviderUnavailable { owner }) => {
+            Outcome::Unavailable {
+                state: "pending-adapter".into(),
+                owner: Some(owner),
+                milestone: None,
+            }
+        }
+        other => return Err(other),
+    };
+    Ok(Reply::Outcome(outcome))
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("catalog.dataset.query", query),
     ("catalog.dataset.describe", describe),
     ("catalog.acquisition.preview", preview),
+    ("catalog.acquisition.run", run),
 ];
 
 #[cfg(test)]
@@ -142,6 +240,7 @@ mod tests {
         "catalog.dataset.describe",
         "catalog.acquisition.preview",
     ];
+    const RUN: &str = "catalog.acquisition.run";
 
     fn problem(outcome: Outcome) -> (String, String) {
         match outcome {
@@ -343,5 +442,328 @@ mod tests {
         }
         assert_eq!(s.revision(), before);
         assert!(s.take_change_events().is_empty());
+    }
+
+    /// A lon/lat document with a layer, planning from the loopback fixture
+    /// pack served on `server`.
+    fn fixture_session(
+        server: &carto_testkit::catalog::server::FaultServer,
+    ) -> (Session, tempfile::TempDir) {
+        server.set_resource(
+            carto_catalog::FIXTURE_ASSET_PATH,
+            carto_testkit::catalog::server::Resource::new(
+                carto_testkit::catalog::fixtures::read("vector/places-v1.geojson"),
+                "\"v1\"",
+                "application/geo+json",
+            ),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("square.geojson");
+        std::fs::write(
+            &local,
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
+            "geometry":{"type":"Polygon","coordinates":[[[9,49],[11,49],[11,51],[9,51],[9,49]]]}}]}"#,
+        )
+        .unwrap();
+        let mut s = Session::new("Catalog");
+        s.set_crs("EPSG:4326").unwrap();
+        s.import_vector(&local, None).unwrap();
+        s.set_catalog_fixture_base_url(Some(&server.base_url()))
+            .unwrap();
+        s.take_change_events();
+        (s, dir)
+    }
+
+    fn fixture_plan(s: &mut Session) -> Value {
+        let Outcome::Success { result, .. } = s.invoke(InvokeRequest::new(
+            "catalog.acquisition.preview",
+            json!({"dataset_id":"fixture.places","area":"current_view",
+                   "view_extent":{"min_x":10.0,"min_y":50.0,"max_x":10.1,"max_y":50.08}}),
+        )) else {
+            panic!("a fixture plan")
+        };
+        result
+    }
+
+    #[test]
+    fn catalog_acquisition_run_matches_session() {
+        let server = carto_testkit::catalog::server::FaultServer::start();
+        let (mut direct, _d) = fixture_session(&server);
+        let (mut s, _e) = fixture_session(&server);
+        let plan = fixture_plan(&mut s);
+        let typed: crate::AcquisitionPlan = serde_json::from_value(plan.clone()).unwrap();
+        let mut direct_plan = typed.clone();
+        direct_plan.area.frozen_at_revision = direct.revision();
+        let expected = direct
+            .run_acquisition(
+                direct_plan,
+                crate::JobRequest::default(),
+                crate::AcquisitionOptions::default(),
+            )
+            .unwrap()
+            .into_new()
+            .unwrap();
+        let args = json!({"plan_id": plan["plan_id"], "plan": plan});
+        let before = s.revision();
+        let outcome = crate::capabilities::conformance::invoke_approved(
+            &mut s,
+            InvokeRequest::new(RUN, args.clone()).with_idempotency_key(Some("add-1".into())),
+        );
+        let Outcome::Success {
+            revision,
+            result,
+            summary,
+        } = outcome
+        else {
+            panic!("{}", outcome.to_json())
+        };
+        assert_eq!(revision, before + 1, "one commit");
+        assert_eq!(
+            summary,
+            "Added “Fixture Places”: 7 features from Catalog fixture pack v1, the features intersecting the area"
+        );
+        assert_eq!(result["duplicate_ids"], json!(["E"]));
+        assert_eq!(result["warnings"], json!([]));
+        let mut snapshot = result["snapshot"].clone();
+        let mut expected_snapshot = serde_json::to_value(&expected.snapshot).unwrap();
+        // The two documents were planned at their own revisions.
+        for v in [&mut snapshot, &mut expected_snapshot] {
+            v.as_object_mut().unwrap().remove("plan_id");
+            v["requested_area"]
+                .as_object_mut()
+                .unwrap()
+                .remove("frozen_at_revision");
+        }
+        assert_eq!(snapshot, expected_snapshot);
+        let job = s.job_record(result["job_id"].as_str().unwrap()).unwrap();
+        assert_eq!(job.state, crate::JobState::Completed);
+        assert_eq!(job.result.unwrap()["layer_id"], result["layer_id"]);
+        assert_eq!(s.undo_label(), Some("Add “Fixture Places”"));
+        assert_eq!(s.take_change_events().len(), 1);
+        // A replayed key returns the recorded job, adds nothing and is not
+        // refused as stale.
+        let requests = server.requests().len();
+        let replay = crate::capabilities::conformance::invoke_approved(
+            &mut s,
+            InvokeRequest::new(RUN, args).with_idempotency_key(Some("add-1".into())),
+        );
+        let Outcome::Success { result: again, .. } = replay else {
+            panic!("{}", replay.to_json())
+        };
+        assert_eq!(again["job_id"], result["job_id"]);
+        assert_eq!(again["existing"], true);
+        assert_eq!(server.requests().len(), requests);
+        // Refusals, each before any request.
+        let mut edited = plan.clone();
+        edited["layer_name"] = json!("Renamed");
+        let (path, code) = problem(crate::capabilities::conformance::invoke_approved(
+            &mut s,
+            InvokeRequest::new(RUN, json!({"plan_id": plan["plan_id"], "plan": edited})),
+        ));
+        assert_eq!((path.as_str(), code.as_str()), ("/plan_id", "mismatch"));
+        let (path, code) = problem(crate::capabilities::conformance::invoke_approved(
+            &mut s,
+            InvokeRequest::new(RUN, json!({"plan_id": "x", "plan": plan})),
+        ));
+        assert_eq!((path.as_str(), code.as_str()), ("/plan_id", "mismatch"));
+        let outcome = crate::capabilities::conformance::invoke_approved(
+            &mut s,
+            InvokeRequest::new(RUN, json!({"plan_id": plan["plan_id"], "plan": plan})),
+        );
+        let Outcome::ValidationError { errors } = &outcome else {
+            panic!("{}", outcome.to_json())
+        };
+        assert_eq!(errors[0].path, "/plan/area/frozen_at_revision");
+        assert_eq!(errors[0].code, "stale");
+        assert!(
+            errors[0]
+                .message
+                .starts_with("document changed: plan frozen at "),
+            "{}",
+            errors[0].message
+        );
+        let land = {
+            let Outcome::Success { result, .. } = s.invoke(InvokeRequest::new(
+                "catalog.acquisition.preview",
+                json!({"dataset_id":"overture.land_cover","area":"map_extent"}),
+            )) else {
+                panic!("land cover")
+            };
+            result
+        };
+        let outcome = crate::capabilities::conformance::invoke_approved(
+            &mut s,
+            InvokeRequest::new(RUN, json!({"plan_id": land["plan_id"], "plan": land})),
+        );
+        let Outcome::ValidationError { errors } = &outcome else {
+            panic!("{}", outcome.to_json())
+        };
+        assert_eq!(
+            (errors[0].path.as_str(), errors[0].code.as_str()),
+            ("/plan", "blocked")
+        );
+        assert!(errors[0].message.contains("licence to check"));
+        let ne = {
+            let Outcome::Success { result, .. } = s.invoke(InvokeRequest::new(
+                "catalog.acquisition.preview",
+                json!({"dataset_id":"natural-earth.ne_110m_admin_0_countries","area":"map_extent"}),
+            )) else {
+                panic!("natural earth")
+            };
+            result
+        };
+        let outcome = crate::capabilities::conformance::invoke_approved(
+            &mut s,
+            InvokeRequest::new(RUN, json!({"plan_id": ne["plan_id"], "plan": ne})),
+        );
+        assert_eq!(
+            outcome,
+            Outcome::Unavailable {
+                state: "pending-adapter".into(),
+                owner: Some("#339".into()),
+                milestone: None,
+            }
+        );
+        // The bundled catalog does not hold the fixture dataset.
+        let mut bundled = Session::new("Bundled");
+        bundled.set_crs("EPSG:4326").unwrap();
+        let mut moved: crate::AcquisitionPlan = typed;
+        moved.area.frozen_at_revision = bundled.revision();
+        moved.plan_id = carto_catalog::plan_id(
+            &moved.dataset_id,
+            &moved.release.id,
+            &moved.area,
+            moved.clip,
+            &moved.layer_name,
+        );
+        let (path, code) = problem(crate::capabilities::conformance::invoke_approved(
+            &mut bundled,
+            InvokeRequest::new(RUN, json!({"plan_id": moved.plan_id, "plan": moved})),
+        ));
+        assert_eq!(
+            (path.as_str(), code.as_str()),
+            ("/plan/dataset_id", "missing_target")
+        );
+        let mut s2 = fixture_session(&server).0;
+        let plan2 = fixture_plan(&mut s2);
+        assert_reads_every_argument(
+            &mut s2,
+            RUN,
+            json!({"plan_id": plan2["plan_id"], "plan": plan2}),
+        );
+    }
+
+    /// `invoke_agent_controlled` with approval, as the assistant's run does.
+    fn invoke_agent_approved(
+        s: &mut Session,
+        control: &crate::AgentRunControl,
+        request: InvokeRequest,
+    ) -> Outcome {
+        let outcome = s.invoke_agent_controlled(control, request.clone());
+        let Outcome::NeedsApproval { approval_id, .. } = outcome else {
+            return outcome;
+        };
+        s.grant_agent_approval(control, &approval_id).unwrap();
+        s.invoke_agent_controlled(
+            control,
+            InvokeRequest {
+                approval_id: Some(approval_id),
+                ..request
+            },
+        )
+    }
+
+    #[test]
+    fn catalog_acquisition_run_is_available_to_the_assistant_and_honours_stop() {
+        let server = carto_testkit::catalog::server::FaultServer::start();
+        let (mut s, _d) = fixture_session(&server);
+        let before = s.project_json().unwrap();
+        let revision = s.revision();
+        let document = s.document_id().to_string();
+        // Stop arrives while the download request is in flight.
+        let control = s.begin_agent_run(&document).unwrap();
+        let stopper = control.clone();
+        server.on_request(
+            carto_catalog::FIXTURE_ASSET_PATH,
+            0,
+            Box::new(move || {
+                stopper.stop();
+            }),
+        );
+        let plan = fixture_plan(&mut s);
+        let outcome = invoke_agent_approved(
+            &mut s,
+            &control,
+            InvokeRequest::new(RUN, json!({"plan_id": plan["plan_id"], "plan": plan})),
+        );
+        assert!(
+            matches!(outcome, Outcome::Cancelled { .. }),
+            "{}",
+            outcome.to_json()
+        );
+        assert!(
+            !server
+                .requests_for(carto_catalog::FIXTURE_ASSET_PATH)
+                .is_empty()
+        );
+        assert_eq!(s.revision(), revision);
+        assert_eq!(s.project_json().unwrap(), before);
+        assert!(s.take_change_events().is_empty());
+        let jobs: Vec<_> = s
+            .job_list()
+            .into_iter()
+            .filter(|j| j.operation_id.as_deref() == Some(RUN))
+            .collect();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].state, crate::JobState::Cancelled);
+        // A fresh run, not stopped, adds the layer in one step.
+        let control = s.begin_agent_run(&document).unwrap();
+        let plan = fixture_plan(&mut s);
+        let outcome = invoke_agent_approved(
+            &mut s,
+            &control,
+            InvokeRequest::new(RUN, json!({"plan_id": plan["plan_id"], "plan": plan})),
+        );
+        let Outcome::Success { revision: now, .. } = outcome else {
+            panic!("{}", outcome.to_json())
+        };
+        assert_eq!(now, revision + 1);
+        assert_eq!(s.undo_label(), Some("Add “Fixture Places”"));
+    }
+
+    #[test]
+    fn catalog_acquisition_run_is_a_download_job_the_policy_gates() {
+        let row = find(RUN).unwrap();
+        assert_eq!(row.kind, crate::capabilities::Kind::Job);
+        assert_eq!(row.effect, crate::capabilities::Effect::Download);
+        assert!(row.cancellable && row.undoable);
+        assert!(row.prerequisites.contains(&Prerequisite::Network));
+        assert_eq!(
+            rule_for(row),
+            Rule::Approve {
+                reason_code: "policy.download"
+            }
+        );
+        // Without approval: staged, nothing sent, nothing added.
+        let server = carto_testkit::catalog::server::FaultServer::start();
+        let (mut s, _d) = fixture_session(&server);
+        let plan = fixture_plan(&mut s);
+        let before = s.revision();
+        let outcome = s.invoke(InvokeRequest::new(
+            RUN,
+            json!({"plan_id": plan["plan_id"], "plan": plan}),
+        ));
+        assert!(
+            matches!(outcome, Outcome::NeedsApproval { .. }),
+            "{}",
+            outcome.to_json()
+        );
+        assert!(server.requests().is_empty());
+        assert_eq!(s.revision(), before);
+        assert!(
+            !s.job_list()
+                .iter()
+                .any(|j| j.operation_id.as_deref() == Some(RUN))
+        );
     }
 }

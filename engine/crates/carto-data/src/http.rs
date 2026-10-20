@@ -1,0 +1,619 @@
+//! A bounded, cancellable HTTP GET for data acquisition (#336).
+//!
+//! It runs on the libcurl shim terrain already links (`carto_http_fetch`, of
+//! which terrain's `carto_terrain_http_fetch` is the GET form, in
+//! `terrain/http_shim.c`), so no second HTTP client or async runtime enters
+//! the engine. Unlike terrain's wrapper it returns the status, headers and
+//! body of every response, 4xx and 5xx included: an acquisition job needs
+//! `Retry-After` on a 429 and the status of a 404 to report it.
+//!
+//! - `range` asks for `bytes=start-end` (inclusive); a server that ignores
+//!   it answers 200 with the whole body, which the caller sees as such.
+//! - `limit` bounds the body: the write callback aborts past it
+//!   ([`HttpError::TooLarge`]), so a lying server cannot fill memory.
+//! - `timeout` is a deadline checked in the progress callback, which libcurl
+//!   calls while it waits for headers too, so a server that never answers
+//!   ends in [`HttpError::Timeout`]. The shim's own 30 s cap still applies.
+//! - `cancel` is polled in the same callbacks: setting it aborts the
+//!   transfer mid-body ([`HttpError::Cancelled`]).
+//! - URLs with user information or a scheme other than http(s) are refused
+//!   before anything is sent; a bearer token goes in a header only and is
+//!   never part of a diagnostic.
+
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+/// One GET.
+#[derive(Debug, Clone, Copy)]
+pub struct HttpRequest<'a> {
+    pub url: &'a str,
+    /// Inclusive byte range `(first, last)`.
+    pub range: Option<(u64, u64)>,
+    /// A strong ETag (`"rev-1"`) sent as `If-Match`.
+    pub if_match: Option<&'a str>,
+    /// Sent as `Authorization: Bearer …`; never logged.
+    pub bearer: Option<&'a str>,
+    /// Most body bytes accepted.
+    pub limit: usize,
+    pub timeout: Duration,
+}
+
+/// What the server answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpResponse {
+    pub status: u16,
+    /// Lower-case names; a repeated field keeps every value in order.
+    pub headers: BTreeMap<String, Vec<String>>,
+    pub bytes: Vec<u8>,
+}
+
+impl HttpResponse {
+    /// The field's single value; `None` when absent or repeated.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        match self.headers.get(&name.to_ascii_lowercase()) {
+            Some(values) if values.len() == 1 => Some(values[0].trim()),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum HttpError {
+    #[error("the request was cancelled")]
+    Cancelled,
+    #[error("the server did not answer in time")]
+    Timeout,
+    #[error("the response is larger than {limit} bytes")]
+    TooLarge { limit: usize },
+    #[error("invalid URL: {0}")]
+    InvalidUrl(String),
+    #[error("{0}")]
+    Transport(String),
+}
+
+/// Most URL bytes accepted.
+const MAX_URL: usize = 64 * 1024;
+
+// Public cpl_http.h layout, as terrain/http.rs declares it.
+#[repr(C)]
+struct HttpResult {
+    status: c_int,
+    content_type: *mut c_char,
+    error: *mut c_char,
+    data_len: c_int,
+    data_alloc: c_int,
+    data: *mut u8,
+    headers: *mut *mut c_char,
+    mime_count: c_int,
+    mime_parts: *mut c_void,
+}
+
+unsafe extern "C" {
+    fn carto_http_fetch(
+        url: *const c_char,
+        headers: *const c_char,
+        progress: Option<unsafe extern "C" fn(f64, *const c_char, *mut c_void) -> c_int>,
+        progress_arg: *mut c_void,
+        write: Option<unsafe extern "C" fn(*mut c_void, usize, usize, *mut c_void) -> usize>,
+        write_arg: *mut c_void,
+        http_status: *mut std::ffi::c_long,
+        head: c_int,
+    ) -> *mut HttpResult;
+    fn CPLHTTPDestroyResult(result: *mut HttpResult);
+}
+
+struct Response(*mut HttpResult);
+impl Drop for Response {
+    fn drop(&mut self) {
+        unsafe { CPLHTTPDestroyResult(self.0) };
+    }
+}
+
+/// Shared by both callbacks; only touched on the calling thread while the
+/// synchronous transfer runs.
+struct Transfer<'a> {
+    bytes: RefCell<Vec<u8>>,
+    limit: usize,
+    exceeded: Cell<bool>,
+    timed_out: Cell<bool>,
+    cancelled: Cell<bool>,
+    deadline: Instant,
+    cancel: &'a AtomicBool,
+}
+
+impl Transfer<'_> {
+    /// `false` once the transfer must stop.
+    fn go_on(&self) -> bool {
+        if self.cancel.load(Ordering::Acquire) {
+            self.cancelled.set(true);
+            return false;
+        }
+        if Instant::now() >= self.deadline {
+            self.timed_out.set(true);
+            return false;
+        }
+        true
+    }
+}
+
+unsafe extern "C" fn progress(_: f64, _: *const c_char, user: *mut c_void) -> c_int {
+    if user.is_null() {
+        return 0;
+    }
+    // SAFETY: `fetch` passes its `Transfer`, alive for the whole call.
+    let transfer = unsafe { &*(user.cast::<Transfer<'_>>()) };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        c_int::from(transfer.go_on())
+    }))
+    .unwrap_or(0)
+}
+
+unsafe extern "C" fn write(
+    buffer: *mut c_void,
+    size: usize,
+    count: usize,
+    user: *mut c_void,
+) -> usize {
+    if user.is_null() || buffer.is_null() {
+        return 0;
+    }
+    // SAFETY: as in `progress`.
+    let transfer = unsafe { &*(user.cast::<Transfer<'_>>()) };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(len) = size.checked_mul(count) else {
+            transfer.exceeded.set(true);
+            return 0;
+        };
+        if !transfer.go_on() {
+            return 0;
+        }
+        let mut bytes = transfer.bytes.borrow_mut();
+        if len > transfer.limit.saturating_sub(bytes.len()) {
+            transfer.exceeded.set(true);
+            return 0;
+        }
+        bytes.extend_from_slice(unsafe { std::slice::from_raw_parts(buffer.cast::<u8>(), len) });
+        len
+    }))
+    .unwrap_or(0)
+}
+
+fn check_url(url: &str) -> Result<(), HttpError> {
+    if url.len() > MAX_URL {
+        return Err(HttpError::InvalidUrl("the URL is too long".into()));
+    }
+    let parsed =
+        url::Url::parse(url).map_err(|e| HttpError::InvalidUrl(format!("not a URL: {e}")))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(HttpError::InvalidUrl(format!(
+            "only http and https are fetched, not {}",
+            parsed.scheme()
+        )));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(HttpError::InvalidUrl(
+            "a URL must not carry user information; credentials are profile references".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn header_value_ok(value: &str) -> bool {
+    !value.is_empty() && !value.contains(['\r', '\n', '\0'])
+}
+
+/// GET `request.url`; see the module documentation.
+pub fn fetch(request: &HttpRequest<'_>, cancel: &AtomicBool) -> Result<HttpResponse, HttpError> {
+    perform(request, cancel, false)
+}
+
+/// HEAD `request.url`: the status and headers, no body (`bytes` is empty).
+/// How an acquisition learns a file's size and validator before it reads
+/// any of it. `range` is not sent.
+pub fn head(request: &HttpRequest<'_>, cancel: &AtomicBool) -> Result<HttpResponse, HttpError> {
+    perform(
+        &HttpRequest {
+            range: None,
+            ..*request
+        },
+        cancel,
+        true,
+    )
+}
+
+fn perform(
+    request: &HttpRequest<'_>,
+    cancel: &AtomicBool,
+    head: bool,
+) -> Result<HttpResponse, HttpError> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(HttpError::Cancelled);
+    }
+    check_url(request.url)?;
+    let mut headers = String::from("Accept-Encoding: identity\r\nCache-Control: no-cache\r\n");
+    if let Some((first, last)) = request.range {
+        if last < first {
+            return Err(HttpError::InvalidUrl("an empty byte range".into()));
+        }
+        headers.push_str(&format!("Range: bytes={first}-{last}\r\n"));
+    }
+    if let Some(etag) = request.if_match {
+        if !header_value_ok(etag) {
+            return Err(HttpError::InvalidUrl("an invalid If-Match value".into()));
+        }
+        headers.push_str(&format!("If-Match: {etag}\r\n"));
+    }
+    if let Some(token) = request.bearer {
+        if !header_value_ok(token) {
+            return Err(HttpError::InvalidUrl("an invalid credential value".into()));
+        }
+        headers.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
+    let url = CString::new(request.url).map_err(|_| HttpError::InvalidUrl("NUL in URL".into()))?;
+    let headers =
+        CString::new(headers).map_err(|_| HttpError::InvalidUrl("NUL in header".into()))?;
+    let mut initial = Vec::new();
+    initial
+        .try_reserve(request.limit.min(1 << 20))
+        .map_err(|e| HttpError::Transport(format!("allocating the response: {e}")))?;
+    let transfer = Transfer {
+        bytes: RefCell::new(initial),
+        limit: request.limit,
+        exceeded: Cell::new(false),
+        timed_out: Cell::new(false),
+        cancelled: Cell::new(false),
+        deadline: Instant::now() + request.timeout,
+        cancel,
+    };
+    let arg = (&transfer as *const Transfer<'_>)
+        .cast_mut()
+        .cast::<c_void>();
+    let mut http_status = 0;
+    let raw = unsafe {
+        carto_http_fetch(
+            url.as_ptr(),
+            headers.as_ptr(),
+            Some(progress),
+            arg,
+            Some(write),
+            arg,
+            &mut http_status,
+            c_int::from(head),
+        )
+    };
+    if raw.is_null() {
+        return Err(HttpError::Transport(
+            "the HTTP transport is unavailable".into(),
+        ));
+    }
+    let response = Response(raw);
+    let result = unsafe { &*response.0 };
+    if transfer.cancelled.get() || cancel.load(Ordering::Acquire) {
+        return Err(HttpError::Cancelled);
+    }
+    if transfer.timed_out.get() {
+        return Err(HttpError::Timeout);
+    }
+    if transfer.exceeded.get() {
+        return Err(HttpError::TooLarge {
+            limit: request.limit,
+        });
+    }
+    if result.status != 0 {
+        // CURLE_OPERATION_TIMEDOUT (28): the shim's own transfer cap.
+        if result.status == 28 {
+            return Err(HttpError::Timeout);
+        }
+        let what = match result.status {
+            6 => "the host name did not resolve",
+            7 => "the connection was refused",
+            18 => "the response ended before its declared length",
+            47 => "too many redirects",
+            52 => "the server closed the connection without a response",
+            56 => "the connection failed while receiving",
+            _ => "the transfer failed",
+        };
+        let status = u16::try_from(http_status)
+            .ok()
+            .filter(|s| *s != 0)
+            .map_or(String::new(), |s| format!(" (HTTP {s})"));
+        return Err(HttpError::Transport(format!(
+            "{what}{status} [curl {}]",
+            result.status
+        )));
+    }
+    let status = u16::try_from(http_status)
+        .ok()
+        .filter(|s| (100..=599).contains(s))
+        .ok_or_else(|| HttpError::Transport("no HTTP status".into()))?;
+    let mut parsed = BTreeMap::<String, Vec<String>>::new();
+    if !result.headers.is_null() {
+        // The shim keeps at most 256 fields of the final response.
+        for i in 0..1024 {
+            let p = unsafe { *result.headers.add(i) };
+            if p.is_null() {
+                break;
+            }
+            let line = unsafe { CStr::from_ptr(p) }.to_string_lossy();
+            if let Some((key, value)) = line.split_once('=') {
+                parsed
+                    .entry(key.trim().to_ascii_lowercase())
+                    .or_default()
+                    .push(value.trim().to_owned());
+            }
+        }
+    }
+    Ok(HttpResponse {
+        status,
+        headers: parsed,
+        bytes: transfer.bytes.into_inner(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use carto_testkit::catalog::server::{Fault, FaultServer, Gate, Resource};
+
+    use super::*;
+
+    const BODY: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+
+    fn get(url: &str) -> HttpRequest<'_> {
+        HttpRequest {
+            url,
+            range: None,
+            if_match: None,
+            bearer: None,
+            limit: 1 << 20,
+            timeout: Duration::from_secs(10),
+        }
+    }
+
+    fn served() -> (FaultServer, String) {
+        let server = FaultServer::start();
+        server.set_resource(
+            "/a.bin",
+            Resource::new(BODY.to_vec(), "\"rev-1\"", "application/octet-stream"),
+        );
+        let url = server.url("/a.bin");
+        (server, url)
+    }
+
+    #[test]
+    fn http_range_is_206_with_content_range_and_validators() {
+        let (server, url) = served();
+        let never = AtomicBool::new(false);
+        let r = fetch(
+            &HttpRequest {
+                range: Some((2, 5)),
+                if_match: Some("\"rev-1\""),
+                ..get(&url)
+            },
+            &never,
+        )
+        .unwrap();
+        assert_eq!(r.status, 206);
+        assert_eq!(r.bytes, b"2345");
+        assert_eq!(r.header("Content-Range"), Some("bytes 2-5/36"));
+        assert_eq!(r.header("etag"), Some("\"rev-1\""));
+        assert!(r.header("last-modified").is_some());
+        let logged = server.requests_for("/a.bin");
+        assert_eq!(logged[0].headers["range"], "bytes=2-5");
+        assert_eq!(logged[0].headers["if-match"], "\"rev-1\"");
+        // A changed validator is 412, returned, not an error.
+        let r = fetch(
+            &HttpRequest {
+                range: Some((0, 3)),
+                if_match: Some("\"rev-0\""),
+                ..get(&url)
+            },
+            &never,
+        )
+        .unwrap();
+        assert_eq!(r.status, 412);
+    }
+
+    #[test]
+    fn http_without_range_support_falls_back_to_200() {
+        let server = FaultServer::start();
+        server.set_resource(
+            "/a.bin",
+            Resource::new(BODY.to_vec(), "\"rev-1\"", "application/octet-stream"),
+        );
+        // A server that ignores Range answers 200 with the whole body and no
+        // Content-Range; the caller sees exactly that.
+        server.script(
+            "/whole",
+            vec![Fault::Malformed {
+                mime: "application/octet-stream",
+                body: BODY.to_vec(),
+            }],
+        );
+        let never = AtomicBool::new(false);
+        let r = fetch(
+            &HttpRequest {
+                range: Some((0, 3)),
+                ..get(&server.url("/whole"))
+            },
+            &never,
+        )
+        .unwrap();
+        assert_eq!(r.status, 200);
+        assert_eq!(r.bytes, BODY);
+        assert_eq!(r.header("content-range"), None);
+        assert_eq!(
+            server.requests_for("/whole")[0].headers["range"],
+            "bytes=0-3"
+        );
+        // An unsatisfiable range is answered, not hidden.
+        let r = fetch(
+            &HttpRequest {
+                range: Some((100, 200)),
+                ..get(&server.url("/a.bin"))
+            },
+            &never,
+        )
+        .unwrap();
+        assert_eq!(r.status, 416);
+    }
+
+    #[test]
+    fn http_429_and_404_keep_status_and_headers() {
+        let server = FaultServer::start();
+        server.script("/slow", vec![Fault::RateLimited { retry_after_s: 30 }]);
+        let never = AtomicBool::new(false);
+        let r = fetch(&get(&server.url("/slow")), &never).unwrap();
+        assert_eq!(r.status, 429);
+        assert_eq!(r.header("retry-after"), Some("30"));
+        let r = fetch(&get(&server.url("/missing")), &never).unwrap();
+        assert_eq!(r.status, 404);
+        assert_eq!(r.bytes, b"no such route");
+    }
+
+    #[test]
+    fn http_truncated_body_and_limit_fail() {
+        let server = FaultServer::start();
+        server.script(
+            "/cut",
+            vec![Fault::Truncate {
+                resource: Resource::new(BODY.to_vec(), "\"rev-1\"", "application/octet-stream"),
+                after_bytes: 10,
+            }],
+        );
+        let never = AtomicBool::new(false);
+        let error = fetch(&get(&server.url("/cut")), &never).unwrap_err();
+        assert!(
+            matches!(&error, HttpError::Transport(m) if m.contains("before its declared length")),
+            "{error:?}"
+        );
+        let (_server, url) = served();
+        let error = fetch(
+            &HttpRequest {
+                limit: 8,
+                ..get(&url)
+            },
+            &never,
+        )
+        .unwrap_err();
+        assert_eq!(error, HttpError::TooLarge { limit: 8 });
+    }
+
+    #[test]
+    fn http_hold_times_out_by_the_deadline() {
+        let server = FaultServer::start();
+        let gate = Gate::new();
+        server.script("/held", vec![Fault::Hold(gate.clone())]);
+        let never = AtomicBool::new(false);
+        let started = Instant::now();
+        let error = fetch(
+            &HttpRequest {
+                timeout: Duration::from_millis(1500),
+                ..get(&server.url("/held"))
+            },
+            &never,
+        )
+        .unwrap_err();
+        let waited = started.elapsed();
+        gate.release();
+        assert_eq!(error, HttpError::Timeout);
+        assert!(waited < Duration::from_secs(6), "{waited:?}");
+    }
+
+    #[test]
+    fn http_cancel_mid_body_stops_the_transfer() {
+        let server = FaultServer::start();
+        let gate = Gate::new();
+        let big = vec![7u8; 64 * 1024];
+        server.script(
+            "/paused",
+            vec![Fault::PauseBody {
+                resource: Resource::new(big, "\"rev-1\"", "application/octet-stream"),
+                after_bytes: 16 * 1024,
+                gate: gate.clone(),
+            }],
+        );
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let url = server.url("/paused");
+        let worker = std::thread::spawn(move || fetch(&get(&url), &flag));
+        assert!(server.wait_for_sent("/paused", 16 * 1024, Duration::from_secs(10)));
+        cancel.store(true, Ordering::Release);
+        let result = worker.join().unwrap();
+        gate.release();
+        assert_eq!(result.unwrap_err(), HttpError::Cancelled);
+        // A cancel before the call sends nothing.
+        let before = server.requests().len();
+        assert_eq!(
+            fetch(&get(&server.url("/paused")), &cancel).unwrap_err(),
+            HttpError::Cancelled
+        );
+        assert_eq!(server.requests().len(), before);
+    }
+
+    #[test]
+    fn http_head_reads_size_and_validator_without_a_body() {
+        let (server, url) = served();
+        let never = AtomicBool::new(false);
+        let r = head(&get(&url), &never).unwrap();
+        assert_eq!(r.status, 200);
+        assert!(r.bytes.is_empty());
+        assert_eq!(r.header("content-length"), Some("36"));
+        assert_eq!(r.header("etag"), Some("\"rev-1\""));
+        let logged = server.requests_for("/a.bin");
+        assert_eq!(logged[0].method, "HEAD");
+        assert_eq!(logged[0].sent_body_bytes, 0);
+    }
+
+    #[test]
+    fn http_refuses_userinfo_and_other_schemes() {
+        let never = AtomicBool::new(false);
+        for url in [
+            "http://user:secret@127.0.0.1:1/a",
+            "file:///etc/passwd",
+            "ftp://127.0.0.1/a",
+            "not a url",
+        ] {
+            let error = fetch(&get(url), &never).unwrap_err();
+            assert!(
+                matches!(error, HttpError::InvalidUrl(_)),
+                "{url}: {error:?}"
+            );
+            assert!(!error.to_string().contains("secret"));
+        }
+    }
+
+    #[test]
+    fn http_bearer_is_sent_and_redacted_in_the_log() {
+        let server = FaultServer::start();
+        server.register_secret("tok-123");
+        server.script(
+            "/auth",
+            vec![Fault::RequireBearer {
+                token: "tok-123".into(),
+                then: Box::new(Fault::Ok(Resource::new(
+                    BODY.to_vec(),
+                    "\"rev-1\"",
+                    "application/octet-stream",
+                ))),
+            }],
+        );
+        let never = AtomicBool::new(false);
+        let url = server.url("/auth");
+        assert_eq!(fetch(&get(&url), &never).unwrap().status, 401);
+        let r = fetch(
+            &HttpRequest {
+                bearer: Some("tok-123"),
+                ..get(&url)
+            },
+            &never,
+        )
+        .unwrap();
+        assert_eq!(r.status, 200);
+        assert!(!format!("{:?}", server.requests()).contains("tok-123"));
+    }
+}

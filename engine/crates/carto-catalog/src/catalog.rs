@@ -225,6 +225,13 @@ impl Catalog {
         })
     }
 
+    /// The providers, to build another catalog from them with
+    /// [`from_providers`](Self::from_providers) (the bundled ones plus a
+    /// test provider, say).
+    pub fn into_providers(self) -> Vec<Box<dyn Provider>> {
+        self.providers
+    }
+
     /// When the bundled descriptors were cached.
     pub fn cached_on(&self) -> &str {
         &self.cached_on

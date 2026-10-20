@@ -1,0 +1,80 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import SwiftUI
+
+/// Board 05's job card (design/native-v0.2 `FetchCard`): the plan's stages
+/// with checkmarks, the download's byte progress and Cancel. #52 shows it
+/// in the catalog's detail view with the plan's `stages`.
+@MainActor
+struct CatalogJobCard: View {
+    let model: CatalogJobModel
+    let stages: [String]
+
+    init(model: CatalogJobModel, stages: [String]) {
+        self.model = model
+        self.stages = stages
+    }
+
+    var body: some View {
+        content.onAppear { model.attach() }
+    }
+
+    @ViewBuilder private var content: some View {
+        let record = model.live ?? model.last
+        if let record, let job = NetworkJobPresentation(record: record, stages: stages) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.down.circle.fill").foregroundStyle(.tint)
+                    Text(job.title).font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Text("Network").font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(.orange.opacity(0.18), in: .capsule)
+                        .accessibilityLabel("Network job")
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(stages.enumerated()), id: \.offset) { index, stage in
+                        HStack(spacing: 8) {
+                            Group {
+                                if index < job.currentStageIndex {
+                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                                } else if index == job.currentStageIndex && job.isLive {
+                                    ProgressView().controlSize(.mini)
+                                } else {
+                                    Image(systemName: "circle").foregroundStyle(.tertiary)
+                                }
+                            }
+                            .frame(width: 14)
+                            Text(NetworkJobPresentation.stageTitle(stage)).font(.callout)
+                                .foregroundStyle(index <= job.currentStageIndex ? .primary : .tertiary)
+                        }
+                        if stage == "download" && index == job.currentStageIndex && job.isLive {
+                            Group {
+                                if let fraction = job.progress {
+                                    ProgressView(value: fraction) { Text(job.detail).font(.caption).monospacedDigit() }
+                                } else {
+                                    ProgressView { Text(job.detail).font(.caption).monospacedDigit() }
+                                }
+                            }
+                            .padding(.leading, 22)
+                        }
+                    }
+                }
+                if !job.isLive {
+                    Text(job.detail).font(.caption)
+                        .foregroundStyle(job.state == .completed ? Color.secondary : Color.red)
+                }
+                HStack {
+                    Text("Nothing is added to the map until every check passes.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Cancel") { model.cancel() }
+                        .disabled(!job.canCancel)
+                        .accessibilityLabel("Cancel Download")
+                }
+            }
+            .padding(16)
+            .frame(width: 340)
+        }
+    }
+}

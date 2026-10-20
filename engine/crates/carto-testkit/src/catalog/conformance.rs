@@ -716,7 +716,7 @@ fn resource_of(server: &FaultServer, route: &str) -> Option<Resource> {
             Fault::Truncate { resource, .. } | Fault::PauseBody { resource, .. } => {
                 Some(resource.clone())
             }
-            Fault::RequireBearer { then, .. } => find(then),
+            Fault::RequireBearer { then, .. } | Fault::RefuseHead { then, .. } => find(then),
             _ => None,
         }
     }

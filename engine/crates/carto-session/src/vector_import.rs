@@ -50,6 +50,13 @@ pub struct PreparedVectorImport {
 }
 
 impl VectorImportSnapshot {
+    /// Read `path` instead of the file named when the snapshot was taken:
+    /// an acquisition (#336) snapshots the document under the lock before
+    /// it knows which file its download will deliver.
+    pub(crate) fn set_source(&mut self, path: &Path) {
+        self.source = path.to_path_buf();
+    }
+
     pub fn prepare(self) -> Result<PreparedVectorImport, SessionError> {
         let directory = Arc::new(
             tempfile::Builder::new()
@@ -155,6 +162,98 @@ impl PreparedVectorImport {
     pub fn import_diagnostics(&self) -> &carto_data::ImportDiagnostics {
         &self.imported.diagnostics
     }
+
+    /// Keep only the rows that intersect `bounds` (lon/lat), for an
+    /// acquisition clipped to its area (#336): deleted from the private
+    /// candidate table before anything is published, the row count and
+    /// extent recounted, and the first layer's view refitted. Returns the
+    /// rows left.
+    pub(crate) fn clip_to_lonlat_bounds(
+        &mut self,
+        bounds: carto_catalog::GeographicBounds,
+    ) -> Result<u64, SessionError> {
+        let (table, geometry_column, crs) = match &self.layer.kind {
+            carto_core::LayerKind::Vector {
+                source:
+                    VectorSource::Table {
+                        table,
+                        geometry_column,
+                        crs,
+                        ..
+                    },
+                ..
+            } => (table.clone(), geometry_column.clone(), crs.to_auth_string()),
+            _ => {
+                return Err(SessionError::Other(
+                    "the import is not a vector table".into(),
+                ));
+            }
+        };
+        let rows = self.database.clip_to_lonlat(
+            &table,
+            &geometry_column,
+            &crs,
+            [bounds.west, bounds.south, bounds.east, bounds.north],
+        )?;
+        self.imported.rows = rows;
+        let map_crs = self.basis.crs.to_auth_string();
+        let extent = self
+            .database
+            .extent_transformed(&table, &geometry_column, &crs, &map_crs)?;
+        self.view = extent
+            .filter(|extent| self.basis.empty && extent.is_valid())
+            .map(|extent| extent.padded(0.05))
+            .filter(Bbox::is_valid)
+            .map(|extent| View {
+                extent,
+                ..self.basis.view.clone()
+            });
+        Ok(rows.max(0) as u64)
+    }
+
+    /// The candidate table's extent in lon/lat; `None` when it is empty.
+    pub(crate) fn lonlat_extent(&self) -> Result<Option<Bbox>, SessionError> {
+        let carto_core::LayerKind::Vector {
+            source:
+                VectorSource::Table {
+                    table,
+                    geometry_column,
+                    crs,
+                    ..
+                },
+            ..
+        } = &self.layer.kind
+        else {
+            return Ok(None);
+        };
+        Ok(self.database.extent_transformed(
+            table,
+            geometry_column,
+            &crs.to_auth_string(),
+            carto_catalog::AREA_CRS,
+        )?)
+    }
+
+    /// The candidate's private database, for checks before publication.
+    pub(crate) fn candidate(&self) -> &Database {
+        &self.database
+    }
+
+    /// The candidate table's name and its geometry column.
+    pub(crate) fn table(&self) -> Option<(&str, &str)> {
+        match &self.layer.kind {
+            carto_core::LayerKind::Vector {
+                source:
+                    VectorSource::Table {
+                        table,
+                        geometry_column,
+                        ..
+                    },
+                ..
+            } => Some((table, geometry_column)),
+            _ => None,
+        }
+    }
 }
 
 impl Session {
@@ -204,6 +303,17 @@ impl Session {
         &mut self,
         prepared: PreparedVectorImport,
     ) -> Result<LayerSummary, SessionError> {
+        let label = format!("Import “{}”", prepared.layer.name);
+        self.commit_vector_import_as(prepared, label)
+    }
+
+    /// [`commit_vector_import`](Self::commit_vector_import) as one Undo
+    /// step named `label` (an acquisition's "Add “…”", #336).
+    pub(crate) fn commit_vector_import_as(
+        &mut self,
+        prepared: PreparedVectorImport,
+        label: String,
+    ) -> Result<LayerSummary, SessionError> {
         if prepared.basis.document_id != self.document_id().to_string()
             || prepared.basis.instance != self.terrain_instance()
             || prepared.basis.version != self.vector_import_version()
@@ -225,7 +335,6 @@ impl Session {
             staging_path,
         } = prepared;
         let id = layer.id;
-        let label = format!("Import “{}”", layer.name);
         #[cfg(test)]
         let injected = self.import_failure.take();
         // Acquire this before History takes the tiny cancellation permit. A

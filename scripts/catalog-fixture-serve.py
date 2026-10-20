@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Serve the catalog fixture pack on loopback, slowly, for native QA of #336.
+
+The app's debug launch argument `--catalog-fixture-url` points the fixture
+provider (`fixture.places`) at this server. It answers HEAD and GET with
+Content-Length, a strong ETag and byte ranges (206), so the acquisition job
+takes its normal path, and it sends each body at `--rate` bytes per second
+so the toolbar pill and the job card can be seen and cancelled mid-download.
+Standard library only; it binds 127.0.0.1 and serves only the pack.
+
+Usage (from the repository root):
+
+    python3 scripts/catalog-fixture-serve.py [--port 8765] [--rate 100]
+"""
+import argparse
+import hashlib
+import http.server
+import re
+import time
+from pathlib import Path
+
+PACK = Path(__file__).resolve().parent.parent / "testdata" / "catalog-fixtures"
+
+
+def handler(rate: int):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def resolve(self):
+            path = (PACK / self.path.split("?", 1)[0].lstrip("/")).resolve()
+            if PACK not in path.parents or not path.is_file():
+                self.send_error(404)
+                return None
+            return path.read_bytes()
+
+        def headers_for(self, body: bytes, status: int, start: int, end: int):
+            etag = '"' + hashlib.sha256(body).hexdigest()[:16] + '"'
+            if_match = self.headers.get("If-Match")
+            if if_match and if_match != etag:
+                self.send_error(412)
+                return False
+            self.send_response(status)
+            self.send_header("Content-Type", "application/geo+json")
+            self.send_header("ETag", etag)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(end - start))
+            if status == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end - 1}/{len(body)}")
+            self.end_headers()
+            return True
+
+        def span(self, body: bytes):
+            match = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+            if not match:
+                return 200, 0, len(body)
+            start = int(match.group(1))
+            end = int(match.group(2)) + 1 if match.group(2) else len(body)
+            return 206, start, min(end, len(body))
+
+        def do_HEAD(self):
+            body = self.resolve()
+            if body is not None:
+                self.headers_for(body, 200, 0, len(body))
+
+        def do_GET(self):
+            body = self.resolve()
+            if body is None:
+                return
+            status, start, end = self.span(body)
+            if not self.headers_for(body, status, start, end):
+                return
+            step = max(1, rate // 10)
+            try:
+                for offset in range(start, end, step):
+                    self.wfile.write(body[offset:min(offset + step, end)])
+                    self.wfile.flush()
+                    time.sleep(0.1)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # the job was cancelled
+
+    return Handler
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--rate", type=int, default=100, help="bytes per second")
+    args = parser.parse_args()
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), handler(args.rate))
+    print(f"serving {PACK} on http://127.0.0.1:{args.port} at {args.rate} B/s")
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

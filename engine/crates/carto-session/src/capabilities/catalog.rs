@@ -1,9 +1,10 @@
 //! The data catalog (#51, ADR 0014): search, describe and plan over the
 //! descriptors bundled with the app. All three are inspections that work
 //! offline (CAT-01) and commit nothing; the policy allows them without
-//! approval. Acquiring is `catalog.acquisition.run`, reserved for #336 (a
-//! `job` row with the `download` effect, the `network` prerequisite, Undo
-//! and Cancel), and not added here.
+//! approval. Acquiring is `catalog.acquisition.run` (#336): a `job` row with
+//! the `download` effect and the `network` prerequisite, so the policy asks
+//! first (`policy.download`); it runs the plan the caller reviewed as one
+//! cancellable import job and one Undo step.
 //!
 //! The issue's working names map onto ADR 0012's `domain.object.verb` ids
 //! and its fixed verb vocabulary: `catalog.search` is
@@ -125,7 +126,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Catalog,
         kind: Kind::Inspect,
-        summary: "Prepare an acquisition plan without acquiring, offline: the area frozen as EPSG:4326 lon/lat bounds at this revision, release, destination and what is sent, credential by reference, estimates or unknown with a reason, licence and attribution, job stages, and whether it can be acquired (a licence to check blocks it, with the reason). Commits nothing; #336 runs plans.",
+        summary: "Prepare an acquisition plan without acquiring, offline: the area frozen as EPSG:4326 lon/lat bounds at this revision, release, destination and what is sent, credential by reference, estimates or unknown with a reason, licence and attribution, job stages, and whether it can be acquired (a licence to check blocks it, with the reason). Commits nothing; catalog.acquisition.run runs a plan.",
         arguments: &[
             arg(
                 "dataset_id",
@@ -179,6 +180,68 @@ pub(super) const ROWS: &[Capability] = &[
             ffi: &["Engine.catalog_plan"],
             cli: &["catalog plan"],
             native: &["CatalogSearchModel", "CatalogPlanInspector"],
+        },
+    },
+    Capability {
+        id: "catalog.acquisition.run",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Job,
+        summary: "Add to Map: run a reviewed acquisition plan as one cancellable network job (stages resolve_release … add_layer with byte counts), refused when the plan is blocked, inconsistent or stale (the document changed since it was frozen). Publishes the working copy (with clip, only the features intersecting the area) as one Undo step and returns the source snapshot; Cancel or failure at any stage adds nothing.",
+        arguments: &[
+            arg(
+                "plan_id",
+                ValueType::String,
+                Unit::None,
+                "The id of the plan the caller reviewed; must equal plan.plan_id.",
+            ),
+            arg(
+                "plan",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/AcquisitionPlan",
+                },
+                Unit::None,
+                "The plan exactly as catalog.acquisition.preview returned it.",
+            ),
+        ],
+        result: ValueType::Object {
+            doc: "job_id, layer_id, snapshot (catalog.schema.json#/$defs/SourceSnapshot), duplicate_ids (feature-key values found more than once) and warnings; a replayed idempotency key returns the recorded job and adds nothing.",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Download,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::Network],
+        cancellable: true,
+        undoable: true,
+        owner: "#336",
+        tests: &[
+            "catalog_acquisition_run_matches_session",
+            "catalog_acquisition_run_is_a_download_job_the_policy_gates",
+            "fixture_acquisition_conforms_to_the_harness",
+            "cancel_at_each_stage_commits_nothing",
+            "stale_plan_is_refused_at_start_and_at_publish",
+            "completed_add_is_one_undo_step_with_snapshot",
+            "size_cap_timeout_and_changed_etag_fail_without_publishing",
+            "catalog_ffi_runs_a_fixture_acquisition_off_lock",
+            "catalog_cli_add_runs_a_fixture_and_saves_once",
+            "an_area_without_features_adds_nothing",
+            "closing_the_document_cancels_its_acquisition",
+        ],
+        bindings: Bindings {
+            session: &[
+                "Session.acquisition_retry_request",
+                "Session.cancel_acquisitions",
+                "Session.begin_acquisition",
+                "Session.commit_acquisition",
+                "Session.run_acquisition",
+                "Session.set_acquisition_catalog",
+                "Session.set_catalog_fixture_base_url",
+            ],
+            ffi: &[
+                "Engine.catalog_acquisition_run",
+                "Engine.set_catalog_fixture_base_url",
+            ],
+            cli: &["catalog add"],
+            native: &["CatalogJobModel", "CatalogJobCard"],
         },
     },
 ];

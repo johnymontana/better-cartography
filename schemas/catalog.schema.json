@@ -1147,7 +1147,7 @@
           }
         },
         "transformations": {
-          "description": "What was done to the delivered data, in order (\"clipped to area\").",
+          "description": "What was done to the delivered data, in order (\"kept features intersecting the area\").",
           "type": "array",
           "items": {
             "type": "string"

@@ -1,16 +1,20 @@
-//! `carto catalog search|describe|plan` (#51, ADR 0014): the data catalog
-//! over the descriptors bundled with the engine. Every command is an offline
-//! inspection: nothing is sent, nothing is saved, and `plan` exits 0 whether
-//! or not the plan can be acquired. `--json` prints the engine's JSON
-//! exactly, as `Engine.catalog_*` and the `catalog.*` capability rows return
-//! it (CAT-07).
+//! `carto catalog search|describe|plan|add` (#51, #336, ADR 0014): the data
+//! catalog over the descriptors bundled with the engine. Search, describe
+//! and plan are offline inspections: nothing is sent, nothing is saved, and
+//! `plan` exits 0 whether or not the plan can be acquired. `add` runs a plan
+//! as the acquisition job (`Session::run_acquisition`), prints its stages and
+//! saves the package only when the layer was added. `--json` prints the
+//! engine's JSON exactly, as `Engine.catalog_*` and the `catalog.*`
+//! capability rows return it (CAT-07).
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
 use carto_session::{
-    AcquisitionPlan, AreaKind, Bbox, CatalogSearchPage, CatalogSearchRequest, DatasetDescriptor,
-    Licence, PlanRequest, Release, Session,
+    AcquisitionOptions, AcquisitionPlan, AreaKind, Bbox, CatalogSearchPage, CatalogSearchRequest,
+    DatasetDescriptor, JobEvent, JobObserver, JobRequest, Licence, PlanRequest, Release, Session,
+    Started,
 };
 use clap::{Subcommand, ValueEnum};
 
@@ -65,6 +69,42 @@ pub(crate) enum CatalogAction {
         #[arg(long)]
         json: bool,
     },
+    /// Add to Map: run an acquisition plan as a cancellable network job and
+    /// save the package once the layer is added. With <DATASET_ID> the plan
+    /// is made first (its lines are printed); with --plan the given plan
+    /// JSON is run exactly (`carto catalog plan --json`'s, the app's or the
+    /// assistant's). Prints `job <id>`, one `stage <name>` line per stage
+    /// (`download` with `<done>/<total> bytes`) and `added <layer_id>`. A
+    /// blocked plan prints its blockers and exits 1 without a job; a failed
+    /// or cancelled job exits 1 with its diagnostic and saves nothing.
+    Add {
+        package: PathBuf,
+        #[arg(required_unless_present = "plan", conflicts_with = "plan")]
+        dataset_id: Option<String>,
+        /// A plan JSON file, or `-` for standard input.
+        #[arg(long)]
+        plan: Option<String>,
+        #[arg(long, value_enum, default_value_t = PlanArea::MapExtent, conflicts_with = "plan")]
+        area: PlanArea,
+        /// The current view's extent in map CRS units, for
+        /// --area current-view.
+        #[arg(long, value_parser = crate::parse_extent, allow_hyphen_values = true, conflicts_with = "plan")]
+        view_extent: Option<Bbox>,
+        /// Keep the whole delivered data instead of clipping to the area.
+        #[arg(long, conflicts_with = "plan")]
+        no_clip: bool,
+        /// The new layer's name; default the dataset's title.
+        #[arg(long, conflicts_with = "plan")]
+        name: Option<String>,
+        /// Print `{"job": <JobRecord>, "outcome": <AcquisitionOutcome>}`
+        /// instead of the lines.
+        #[arg(long)]
+        json: bool,
+        /// Plan from the loopback fixture pack served at this URL as well
+        /// (`fixture.places`); for testing acquisition.
+        #[arg(long, hide = true)]
+        fixture_base_url: Option<String>,
+    },
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,10 +118,186 @@ pub(crate) enum PlanArea {
     CurrentView,
 }
 
-pub(crate) fn run(action: CatalogAction) -> Result<()> {
+pub(crate) fn run(action: CatalogAction, events: bool) -> Result<()> {
+    if let CatalogAction::Add { .. } = action {
+        let print: Sink = Arc::new(|line: String| println!("{line}"));
+        return add(action, crate::open_cli_session, events, print);
+    }
     for line in lines(action, crate::open_cli_session)? {
         println!("{line}");
     }
+    Ok(())
+}
+
+/// Where `add` writes its lines as they happen.
+type Sink = Arc<dyn Fn(String) + Send + Sync>;
+
+/// The area of `--area` and `--view-extent`.
+fn plan_area(area: PlanArea, view_extent: Option<Bbox>) -> Result<AreaKind> {
+    Ok(match (area, view_extent) {
+        (PlanArea::CurrentView, Some(extent)) => AreaKind::CurrentView { extent },
+        (PlanArea::CurrentView, None) => {
+            bail!("--area current-view needs --view-extent minx,miny,maxx,maxy")
+        }
+        (PlanArea::MapExtent, Some(_)) => {
+            bail!("--view-extent is only read with --area current-view")
+        }
+        (PlanArea::MapExtent, None) => AreaKind::MapExtent,
+    })
+}
+
+/// Prints one line per stage of the acquisition job: when the next stage
+/// begins, or the job ends, the stage it was in (`download` with its byte
+/// count). Inline jobs report on the calling thread. The first event of
+/// this process's acquisition job prints `job <id>`: the registry's list
+/// would also hold journaled jobs of earlier runs on the same package.
+struct StageLines {
+    sink: Sink,
+    current: Mutex<Option<(String, u64, Option<u64>)>>,
+    job: Mutex<Option<String>>,
+}
+
+impl StageLines {
+    fn line(stage: &str, done: u64, total: Option<u64>) -> String {
+        if stage == "download" {
+            let total = total.map_or_else(|| "unknown".to_string(), |t| t.to_string());
+            format!("stage {stage} {done}/{total} bytes")
+        } else {
+            format!("stage {stage}")
+        }
+    }
+
+    fn flush(&self) {
+        if let Some((stage, done, total)) = self.current.lock().unwrap().take() {
+            (self.sink)(Self::line(&stage, done, total));
+        }
+    }
+}
+
+impl JobObserver for StageLines {
+    fn job_event(&self, event: &JobEvent) {
+        let job = &event.job;
+        if job.operation_id.as_deref() != Some(carto_session::ACQUISITION_OPERATION) {
+            return;
+        }
+        {
+            let mut announced = self.job.lock().unwrap();
+            match announced.as_deref() {
+                Some(id) if id != job.id.as_str() => return,
+                Some(_) => {}
+                None => {
+                    *announced = Some(job.id.to_string());
+                    (self.sink)(format!("job {}", job.id));
+                }
+            }
+        }
+        if let Some(p) = &job.progress {
+            let mut current = self.current.lock().unwrap();
+            let next = (p.stage.clone(), p.done, p.total);
+            let previous = match current.as_ref() {
+                Some((stage, ..)) if *stage != p.stage => current.replace(next),
+                _ => {
+                    *current = Some(next);
+                    None
+                }
+            };
+            drop(current);
+            if let Some((stage, done, total)) = previous {
+                (self.sink)(Self::line(&stage, done, total));
+            }
+        }
+        if job.state.is_terminal() {
+            self.flush();
+        }
+    }
+}
+
+/// `carto catalog add`.
+pub(crate) fn add(
+    action: CatalogAction,
+    open: impl Fn(&Path) -> Result<Session>,
+    events: bool,
+    sink: Sink,
+) -> Result<()> {
+    let CatalogAction::Add {
+        package,
+        dataset_id,
+        plan,
+        area,
+        view_extent,
+        no_clip,
+        name,
+        json,
+        fixture_base_url,
+    } = action
+    else {
+        unreachable!("add runs CatalogAction::Add")
+    };
+    let mut session = open(&package)?;
+    if let Some(url) = &fixture_base_url {
+        session
+            .set_catalog_fixture_base_url(Some(url))
+            .context("adding the fixture provider")?;
+    }
+    let plan: AcquisitionPlan = match (plan, dataset_id) {
+        (Some(file), _) => {
+            let text = if file == "-" {
+                std::io::read_to_string(std::io::stdin()).context("reading the plan")?
+            } else {
+                std::fs::read_to_string(&file).with_context(|| format!("reading {file}"))?
+            };
+            serde_json::from_str(&text).context("the plan is not an AcquisitionPlan")?
+        }
+        (None, Some(dataset_id)) => {
+            let plan = session
+                .catalog_plan(PlanRequest {
+                    dataset_id,
+                    area: plan_area(area, view_extent)?,
+                    clip: !no_clip,
+                    layer_name: name,
+                    credential: Default::default(),
+                })
+                .context("planning an acquisition")?;
+            if !json {
+                for line in plan_lines(&plan) {
+                    sink(line);
+                }
+            }
+            plan
+        }
+        (None, None) => bail!("give a dataset id or --plan"),
+    };
+    if !plan.acquirable {
+        let reasons: Vec<String> = plan.blockers.iter().map(|b| b.reason()).collect();
+        bail!("the plan cannot be acquired: {}", reasons.join("; "));
+    }
+    let stages = Arc::new(StageLines {
+        sink: sink.clone(),
+        current: Mutex::new(None),
+        job: Mutex::new(None),
+    });
+    if !json {
+        session.set_job_observer(Some(stages.clone()));
+    }
+    let result =
+        session.run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default());
+    session.set_job_observer(None);
+    stages.flush();
+    let outcome = match result.context("adding to the map")? {
+        Started::New(outcome) => outcome,
+        Started::Existing(record) => bail!("job {} already ran", record.id),
+    };
+    if json {
+        let record = session
+            .job_record(outcome.job_id.as_str())
+            .context("the job's record")?;
+        sink(serde_json::to_string(
+            &serde_json::json!({"job": record, "outcome": outcome}),
+        )?);
+    } else {
+        sink(format!("added {}", outcome.layer.id));
+    }
+    crate::save_cli_session(&mut session, &package, events)?;
     Ok(())
 }
 
@@ -133,16 +349,7 @@ pub(crate) fn lines(
             name,
             json,
         } => {
-            let area = match (area, view_extent) {
-                (PlanArea::CurrentView, Some(extent)) => AreaKind::CurrentView { extent },
-                (PlanArea::CurrentView, None) => {
-                    bail!("--area current-view needs --view-extent minx,miny,maxx,maxy")
-                }
-                (PlanArea::MapExtent, Some(_)) => {
-                    bail!("--view-extent is only read with --area current-view")
-                }
-                (PlanArea::MapExtent, None) => AreaKind::MapExtent,
-            };
+            let area = plan_area(area, view_extent)?;
             let session = open(&package)?;
             let plan = session
                 .catalog_plan(PlanRequest {
@@ -158,7 +365,26 @@ pub(crate) fn lines(
             }
             Ok(plan_lines(&plan))
         }
+        add @ CatalogAction::Add { .. } => {
+            let collected = Arc::new(Mutex::new(Vec::new()));
+            let into = collected.clone();
+            add_into(
+                add,
+                open,
+                Arc::new(move |line| into.lock().unwrap().push(line)),
+            )?;
+            Ok(std::mem::take(&mut *collected.lock().unwrap()))
+        }
     }
+}
+
+/// [`add`] without change-event lines, collecting what it prints.
+fn add_into(
+    action: CatalogAction,
+    open: impl Fn(&Path) -> Result<Session>,
+    sink: Sink,
+) -> Result<()> {
+    add(action, open, false, sink)
 }
 
 /// A known estimate (`12`, `4096 bytes`) with its qualifier when it has
@@ -330,12 +556,11 @@ fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
         ),
         format!("stages {}", stages.join(", ")),
     ];
-    // No blockers is not an acquisition: running a plan is #336's job,
-    // which this build does not have.
+    // No blockers is not an acquisition: `carto catalog add` runs the plan
+    // (a provider without a runner in this build refuses it, naming the
+    // issue that adds it).
     out.push(if p.acquirable {
-        "acquirable yes: no blockers; running it needs the acquisition job (#336), not in this \
-         build"
-            .into()
+        "acquirable yes: no blockers; nothing was sent (carto catalog add runs it)".into()
     } else {
         let reasons: Vec<String> = p.blockers.iter().map(|b| b.reason()).collect();
         format!("acquirable no: {}", reasons.join("; "))
@@ -430,11 +655,9 @@ mod tests {
             out[1]
         );
         assert_eq!(out[10], "licence known: ODbL-1.0 (not checked live)");
-        assert!(
-            out.last()
-                .unwrap()
-                .starts_with("acquirable yes: no blockers; running it needs"),
-            "{out:?}"
+        assert_eq!(
+            out.last().unwrap(),
+            "acquirable yes: no blockers; nothing was sent (carto catalog add runs it)"
         );
         // A known estimate keeps its qualifier.
         let ne = run_lines(&["plan", p, "natural-earth.ne_110m_admin_0_countries"]);
@@ -506,5 +729,199 @@ mod tests {
 
         // Nothing was written to the package.
         assert_eq!(std::fs::read(package.join("project.json")).unwrap(), before);
+    }
+
+    #[test]
+    fn catalog_cli_add_runs_a_fixture_and_saves_once() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let server = FaultServer::start();
+        server.set_resource(
+            carto_session::FIXTURE_ASSET_PATH,
+            Resource::new(
+                carto_testkit::catalog::fixtures::read("vector/places-v1.geojson"),
+                "\"v1\"",
+                "application/geo+json",
+            ),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("m.bcarto");
+        let mut s = Session::new("Catalog");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(10.0, 50.0, 10.1, 50.08))
+            .unwrap();
+        s.save_package(&package).unwrap();
+        let before = std::fs::read(package.join("project.json")).unwrap();
+        let p = package.to_str().unwrap();
+        let base = server.base_url();
+        let open = |p: &Path| crate::open_cli_session_in(p, None);
+
+        // A provider without a runner: refused, nothing saved, no request.
+        let error = lines(
+            action(&["add", p, "natural-earth.ne_110m_admin_0_countries"]),
+            open,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("not in this build (#339)"),
+            "{error:#}"
+        );
+        // A blocked plan: its blockers, no job.
+        let error = lines(action(&["add", p, "overture.land_cover"]), open).unwrap_err();
+        assert!(
+            format!("{error:#}").starts_with("the plan cannot be acquired: licence to check"),
+            "{error:#}"
+        );
+        assert_eq!(std::fs::read(package.join("project.json")).unwrap(), before);
+        assert!(server.requests().is_empty());
+
+        // The fixture: plan lines, the job, its stages, the layer; saved.
+        let out = lines(
+            action(&["add", p, "fixture.places", "--fixture-base-url", &base]),
+            open,
+        )
+        .unwrap();
+        let tail: Vec<&str> = out.iter().map(String::as_str).skip(14).collect();
+        assert!(
+            out[0].starts_with("source Fixture Places (fixture.places)"),
+            "{out:?}"
+        );
+        assert!(tail[0].starts_with("job "), "{out:?}");
+        assert_eq!(
+            tail[1..6],
+            [
+                "stage resolve_release",
+                "stage download 1230/1230 bytes",
+                "stage verify",
+                "stage clip_write",
+                "stage add_layer",
+            ],
+            "{out:?}"
+        );
+        assert!(tail[6].starts_with("added "), "{out:?}");
+        assert_eq!(tail.len(), 7, "{out:?}");
+        let reopened = crate::open_cli_session_in(&package, None).unwrap();
+        assert_eq!(reopened.list_layers()[0].name, "Fixture Places");
+        assert_eq!(
+            reopened.list_layers()[0].id,
+            tail[6].strip_prefix("added ").unwrap()
+        );
+        let saved = std::fs::read(package.join("project.json")).unwrap();
+
+        // --plan runs the given plan JSON byte for byte: `carto catalog plan
+        // --json`'s; one planned before the add above is stale.
+        let plan_file = dir.path().join("plan.json");
+        let planned = lines(action(&["plan", p, "overture.places", "--json"]), open).unwrap();
+        std::fs::write(&plan_file, &planned[0]).unwrap();
+        let error = lines(
+            action(&["add", p, "--plan", plan_file.to_str().unwrap()]),
+            open,
+        )
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("(#340)"), "{error:#}");
+        let mut stale: serde_json::Value = serde_json::from_str(&planned[0]).unwrap();
+        stale["area"]["frozen_at_revision"] = json!(0);
+        stale["plan_id"] = json!(carto_session::plan_id(
+            stale["dataset_id"].as_str().unwrap(),
+            stale["release"]["id"].as_str().unwrap(),
+            &serde_json::from_value(stale["area"].clone()).unwrap(),
+            true,
+            stale["layer_name"].as_str().unwrap(),
+        ));
+        std::fs::write(&plan_file, stale.to_string()).unwrap();
+        let error = lines(
+            action(&["add", p, "--plan", plan_file.to_str().unwrap()]),
+            open,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("stale plan: document changed: plan frozen at 0"),
+            "{error:#}"
+        );
+        assert_eq!(std::fs::read(package.join("project.json")).unwrap(), saved);
+
+        // --json: the job record and the outcome.
+        let json_out = lines(
+            action(&[
+                "add",
+                p,
+                "fixture.places",
+                "--name",
+                "Second",
+                "--no-clip",
+                "--json",
+                "--fixture-base-url",
+                &base,
+            ]),
+            open,
+        )
+        .unwrap();
+        assert_eq!(json_out.len(), 1, "{json_out:?}");
+        let v: serde_json::Value = serde_json::from_str(&json_out[0]).unwrap();
+        assert_eq!(v["job"]["state"], "completed");
+        assert_eq!(v["job"]["label"], "Adding Second");
+        assert_eq!(v["outcome"]["snapshot"]["delivered_count"], 8);
+        assert_eq!(v["outcome"]["duplicate_ids"], json!(["E"]));
+        assert_eq!(v["outcome"]["layer"]["name"], "Second");
+    }
+
+    /// With a journal, as the real CLI has, an earlier run's job is listed
+    /// too: the `job` line still names this run's job.
+    #[test]
+    fn catalog_cli_add_prints_its_own_job_with_a_journal() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let server = FaultServer::start();
+        server.set_resource(
+            carto_session::FIXTURE_ASSET_PATH,
+            Resource::new(
+                carto_testkit::catalog::fixtures::read("vector/places-v1.geojson"),
+                "\"v1\"",
+                "application/geo+json",
+            ),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("journal");
+        let package = dir.path().join("m.bcarto");
+        let mut s = Session::new("Catalog");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(10.0, 50.0, 10.1, 50.08))
+            .unwrap();
+        s.save_package(&package).unwrap();
+        let p = package.to_str().unwrap();
+        let base = server.base_url();
+        let open = |p: &Path| crate::open_cli_session_in(p, Some(journal.clone()));
+        let mut seen = Vec::new();
+        for name in ["First", "Second"] {
+            let out = lines(
+                action(&[
+                    "add",
+                    p,
+                    "fixture.places",
+                    "--name",
+                    name,
+                    "--fixture-base-url",
+                    &base,
+                ]),
+                open,
+            )
+            .unwrap();
+            let job = out
+                .iter()
+                .find_map(|l| l.strip_prefix("job "))
+                .unwrap()
+                .to_string();
+            let layer = out
+                .iter()
+                .find_map(|l| l.strip_prefix("added "))
+                .unwrap()
+                .to_string();
+            seen.push((job, layer));
+        }
+        assert_ne!(seen[0].0, seen[1].0);
+        // Each printed job is the one that added the printed layer.
+        let reopened = open(&package).unwrap();
+        for (job, layer) in &seen {
+            let record = reopened.job_record(job).expect("the journaled job");
+            assert_eq!(record.result.unwrap()["layer_id"], json!(layer));
+        }
     }
 }
