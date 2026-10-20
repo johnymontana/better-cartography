@@ -218,4 +218,43 @@ struct CatalogShellTests {
         #expect(!controller.isCatalogVisible && inspector.selectedTab == .style)
         #expect(inspector.presentedTabs == [.style])
     }
+
+    /// Like every shell transition, the catalog refuses to hide an
+    /// unfinished field; once it is shown, the hidden layer list is not
+    /// presented, so nothing in it can commit implicitly.
+    @Test func catalogRefusesToHideAPendingField() throws {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        defer { document.close() }
+        let suite = "52-pending-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = MapWindowController(document: document, preferences: defaults)
+        document.addWindowController(controller)
+        let window = try #require(controller.window)
+        window.setFrame(NSRect(x: 0, y: 0, width: 1280, height: 800), display: false)
+        controller.applyShellLayout()
+        let layers = try #require(controller.layersContext)
+        let sidebar = try #require(controller.catalogWorkspace?.sidebar)
+        #expect(controller.layoutState.sidebarDocked && layers.isPresented)
+
+        // A pending layer rename: the switch is refused, with the usual words.
+        let rename = UUID()
+        layers.setPending(rename, true)
+        controller.toggleCatalog(nil)
+        #expect(!controller.isCatalogVisible && sidebar.workspace == .map)
+        #expect(sidebar.segmentedControl.selectedSegment == 0)
+        #expect(controller.transitionRefusal?.contains("Layers") == true)
+        #expect(layers.isPresented)
+        layers.setPending(rename, false)
+
+        // Nothing pending: the catalog opens and the hidden list is unpresented.
+        controller.showCatalog()
+        #expect(controller.isCatalogVisible && controller.transitionRefusal == nil)
+        #expect(!layers.isPresented && layers.suppressesImplicitCommit)
+        controller.applyShellLayout()
+        #expect(!layers.isPresented)
+        controller.showMap()
+        #expect(layers.isPresented)
+    }
 }

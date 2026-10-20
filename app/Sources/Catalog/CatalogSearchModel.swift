@@ -95,6 +95,9 @@ final class CatalogSearchModel {
     private(set) var planError: String?
     private(set) var addError: String?
     private(set) var isPlanning = false
+    /// Whether the workspace is shown. While it is hidden a document change
+    /// neither searches nor plans; showing it catches up.
+    @ObservationIgnored var isActive = false
     /// Bumped when the workspace is shown: the search field takes focus.
     private(set) var focusRequest: UInt64 = 0
     func requestSearchFocus() { focusRequest &+= 1 }
@@ -230,8 +233,11 @@ final class CatalogSearchModel {
         let sequence = selectSequence
         descriptor = nil; describeError = nil
         plan = nil; planJSON = nil; planError = nil; addError = nil
+        // A plan still in flight for the previous dataset must never apply
+        // under this selection.
+        planSequence &+= 1; isPlanning = false
         layerName = nil
-        guard let datasetId else { planSequence &+= 1; isPlanning = false; return }
+        guard let datasetId else { return }
         let client = client
         track { [weak self] in
             let reply: Result<CatalogDatasetDescriptor, Error>
@@ -267,6 +273,9 @@ final class CatalogSearchModel {
     /// The document moved on: a plan is frozen at a revision, so plan again
     /// (the map extent follows the document; a view snapshot is resent).
     func documentChanged() {
+        // Hidden behind the map, the catalog does no work; `activate()`
+        // catches up when it is shown again.
+        guard isActive else { return }
         let revision = UInt64(clamping: document.state.revision)
         if let plan, plan.area.frozenAtRevision == revision { return }
         if page != nil { search() }
@@ -293,7 +302,7 @@ final class CatalogSearchModel {
             let text = try await Task.detached { try client.catalogPlan(requestJson: json) }.value
             reply = .success((text, try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: text)))
         } catch { reply = .failure(error) }
-        guard sequence == planSequence else { return }
+        guard sequence == planSequence, datasetId == selectedDatasetId else { return }
         isPlanning = false
         switch reply {
         case .success(let (text, plan)): self.plan = plan; planJSON = text; planError = nil

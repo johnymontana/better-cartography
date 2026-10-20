@@ -49,7 +49,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     private var layersDock: NSViewController?
     private var inspectorDock: NSViewController?
     private var shell: MapShellContainer?
-    private var layersContext: InspectorPresentationContext?
+    private(set) var layersContext: InspectorPresentationContext?
     private(set) var inspector: MapInspectorController?
     var catalogWorkspace: CatalogWorkspaceController?
     private var preferencesStore = MapShellPreferencesStore(defaults: .standard)
@@ -160,11 +160,11 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         }
     }
     private func savePreferences() { preferencesStore.save(shellPreferences) }
-    private func refuse(_ panel: String) {
+    func refuse(_ panel: String) {
         transitionRefusal = "Keep the unfinished \(panel) edit open. Correct it and press Return, or save after correcting it."
         shell?.showRefusal(transitionRefusal)
     }
-    private func clearRefusal() { transitionRefusal = nil; shell?.showRefusal(nil) }
+    func clearRefusal() { transitionRefusal = nil; shell?.showRefusal(nil) }
     func preparePanelFocusMove() {
         // Either panel may hold the focused unaccepted field; resigning it
         // under both guards keeps its draft pending instead of committing it.
@@ -212,7 +212,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         layoutState = state; previousSize = size
         mount(layersHost.view, in: layersContainer)
         mount(inspector.view, in: inspectorContainer)
-        layersContext?.isPresented = state.sidebarDocked || overlay == .layers
+        // The catalog hides the layer list in place: hidden, it is not presented.
+        layersContext?.isPresented = (state.sidebarDocked || overlay == .layers) && !isCatalogVisible
         inspector.setPresented(state.inspectorDocked || overlay == .inspector)
         shell.showOverlay(overlay, width: overlay == .layers ? shellPreferences.sidebarWidth : shellPreferences.inspectorWidth)
         if reposition {

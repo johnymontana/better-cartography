@@ -42,10 +42,20 @@ final class CatalogWorkspaceController {
         for controller in [collections, center, plan] { controller.view.setAccessibilityElement(false) }
     }
 
-    /// The workspace is being shown: list the bundled datasets once.
+    /// The workspace is being shown: list the bundled datasets once, and
+    /// catch up with document changes made while it was hidden (a hidden
+    /// catalog neither searches, plans nor renders its preview).
     func activate() {
-        if model.page == nil { model.search() }
+        model.isActive = true
+        if model.page == nil { model.search() } else { model.documentChanged() }
+        preview.activate(for: model.areaKind)
         model.requestSearchFocus()
+    }
+
+    /// Back on the map: stop following the document.
+    func deactivate() {
+        model.isActive = false
+        preview.deactivate()
     }
 }
 
@@ -109,6 +119,8 @@ final class MapSidebarController: NSViewController {
     @objc private func choose(_ sender: NSSegmentedControl) {
         let chosen: MapWorkspace = sender.selectedSegment == 1 ? .catalog : .map
         if let onChoose { onChoose(chosen) } else { show(chosen) }
+        // A refused switch leaves the control on the workspace still shown.
+        control.selectedSegment = workspace == .catalog ? 1 : 0
     }
 }
 

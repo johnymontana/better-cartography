@@ -17,6 +17,11 @@ extension MapWindowController {
 
     func showCatalog() {
         guard let catalogWorkspace, !isCatalogVisible else { return }
+        // The catalog hides the layer list and the inspector tabs: like every
+        // other shell transition, it never hides an unfinished field.
+        if layersContext?.hasPendingFields == true { refuse("Layers"); return }
+        if inspector?.hasPendingEdits == true { refuse("inspector"); return }
+        clearRefusal()
         preparePanelFocusMove()
         catalogWorkspace.activate()
         catalogWorkspace.sidebar?.show(.catalog)
@@ -30,6 +35,7 @@ extension MapWindowController {
     func showMap() {
         guard isCatalogVisible else { return }
         preparePanelFocusMove()
+        catalogWorkspace?.deactivate()
         catalogWorkspace?.sidebar?.show(.map)
         catalogWorkspace?.mapCenter?.show(.map)
         inspector?.setWorkspaceOverride(nil)

@@ -23,6 +23,14 @@ final class CatalogCoveragePreviewModel {
     private(set) var areaFraction = CGSize(width: 1, height: 1)
     @ObservationIgnored private var key: Key?
     @ObservationIgnored private let document: MapDocument
+    /// Whether the catalog is shown: hidden, a pan or edit renders nothing;
+    /// `activate(for:)` renders what changed meanwhile.
+    @ObservationIgnored private(set) var isActive = false
+    /// Renders started, for tests.
+    @ObservationIgnored private(set) var renderCount = 0
+
+    func activate(for kind: CatalogAreaKind) { isActive = true; update(for: kind) }
+    func deactivate() { isActive = false }
 
     init(document: MapDocument) { self.document = document }
 
@@ -32,8 +40,8 @@ final class CatalogCoveragePreviewModel {
     func update(for kind: CatalogAreaKind) {
         let extent: CatalogBbox? = if case .currentView(let e) = kind { e } else { nil }
         let next = Key(kind: kind.name, extent: extent, generation: document.state.refreshGeneration)
-        guard next != key else { return }
-        key = next; error = nil
+        guard isActive, next != key else { return }
+        key = next; error = nil; renderCount += 1
         let engine = document.engine
         let width = UInt32(Self.frame.width * 2), height = UInt32(Self.frame.height * 2)
         let view = extent.map { ViewExtent(minX: $0.minX, minY: $0.minY, maxX: $0.maxX, maxY: $0.maxY) }
