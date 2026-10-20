@@ -205,6 +205,52 @@ fn completed_add_is_one_undo_step_with_snapshot() {
     assert_eq!(log[1].headers["if-match"], "\"v1\"");
 }
 
+/// An area inside the dataset's coverage that holds none of its features:
+/// a valid empty result, so the job ends with a truthful message and no
+/// empty layer is published (701: no coverage is not permission to import
+/// an empty layer).
+#[test]
+fn an_area_without_features_adds_nothing() {
+    let server = FaultServer::start();
+    serve(&server, places(), "\"v1\"");
+    let (mut s, _dir) = session(&server);
+    let staging = tempfile::tempdir().unwrap();
+    let before = s.project_json().unwrap();
+    let undo = s.undo_label().map(str::to_owned);
+    let plan = s
+        .catalog_plan(PlanRequest {
+            dataset_id: "fixture.places".into(),
+            // East and north of every place (F is at 10.12°E, 50.03°N).
+            area: AreaKind::CurrentView {
+                extent: Bbox::new(10.15, 50.08, 10.19, 50.1),
+            },
+            clip: true,
+            layer_name: None,
+            credential: CredentialRef::None,
+        })
+        .unwrap();
+    assert!(plan.acquirable, "{:?}", plan.blockers);
+    let job = Arc::new(OnceLock::new());
+    let opts = options(&s, staging.path(), None, job.clone());
+    let error = run_split(&mut s, plan, opts, &job).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            SessionError::Acquisition(AcquisitionFailure::NoFeatures)
+        ),
+        "{error:?}"
+    );
+    let record = last_job(&s);
+    assert_eq!(record.state, JobState::Failed);
+    assert_eq!(
+        record.diagnostic.as_deref(),
+        Some("no features in the area; nothing was added")
+    );
+    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(s.undo_label().map(str::to_owned), undo);
+    assert!(staged(staging.path()).is_empty());
+}
+
 /// A server that refuses HEAD (403 from a GET-signed URL, 405, 501): the
 /// size comes from a one-byte range GET, and the add completes; a 403 to
 /// the GET too still asks for the credential.

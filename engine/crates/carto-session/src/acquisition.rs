@@ -137,6 +137,11 @@ pub enum AcquisitionFailure {
     Changed { location: String },
     #[error("verification failed: {reason}")]
     Verify { reason: String },
+    /// The delivered data holds no feature in the area (after clipping, or
+    /// none at all): a valid empty result, not a transfer failure, and no
+    /// licence to add an empty layer. The job ends without publishing.
+    #[error("no features in the area; nothing was added")]
+    NoFeatures,
 }
 
 fn blocker_reasons(blockers: &[Blocker]) -> String {
@@ -281,6 +286,26 @@ impl Session {
             .map_err(|e| SessionError::Other(e.to_string()))?;
         self.acquisition_catalog = Some(Arc::new(catalog));
         Ok(())
+    }
+
+    /// Ask every live `catalog.acquisition.run` job to stop, as Cancel
+    /// does: its download stops at the next chunk or callback and nothing
+    /// is published. Called when the document closes (the window's close
+    /// and the session's drop), so a download never outlives its document.
+    /// Returns how many jobs were asked.
+    pub fn cancel_acquisitions(&self) -> usize {
+        let live: Vec<String> = self
+            .jobs
+            .list()
+            .into_iter()
+            .filter(|r| {
+                r.operation_id.as_deref() == Some(ACQUISITION_OPERATION) && !r.state.is_terminal()
+            })
+            .map(|r| r.id.to_string())
+            .collect();
+        live.iter()
+            .filter(|id| self.jobs.cancel(id).unwrap_or(false))
+            .count()
     }
 
     /// `request` with its idempotency key moved past any cancelled or
@@ -652,6 +677,9 @@ fn write_working_copy(
     if plan.clip {
         count = Some(prepared.clip_to_lonlat_bounds(plan.area.bounds)?);
         transformations.push(carto_catalog::KEPT_INTERSECTING_AREA.into());
+    }
+    if count == Some(0) {
+        return Err(AcquisitionFailure::NoFeatures.into());
     }
     let mut duplicate_ids = delivered.duplicate_ids;
     if let Some(key) = &descriptor.feature_key {
