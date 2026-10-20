@@ -1,0 +1,5 @@
+{"features":[
+{"geometry":{"coordinates":[10.041,50.041],"type":"Point"},"id":"P4","properties":{"name":"Page place P4"},"type":"Feature"},
+{"geometry":{"coordinates":[10.051,50.051],"type":"Point"},"id":"P5","properties":{"name":"Page place P5"},"type":"Feature"},
+{"geometry":{"coordinates":[10.061,50.061],"type":"Point"},"id":"P6","properties":{"name":"Page place P6"},"type":"Feature"}
+],"links":[{"href":"{{next}}","rel":"next","type":"application/geo+json"}],"numberMatched":7,"numberReturned":3,"type":"FeatureCollection"}

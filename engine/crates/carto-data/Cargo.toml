@@ -31,7 +31,12 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 ruzstd = "0.9"
 
 [dev-dependencies]
-carto-testkit = { workspace = true }
+# Load-bearing beyond tests/catalog_fixtures.rs: with feature unification this
+# is what turns on carto-testkit's `catalog` feature in `cargo test --workspace`
+# (and nextest), so the testkit's own catalog tests run in CI. Removing it
+# silently runs none of them; keep it, or add
+# `cargo test -p carto-testkit --features catalog` to the CI plan.
+carto-testkit = { workspace = true, features = ["catalog"] }
 
 [build-dependencies]
 cc = "1"

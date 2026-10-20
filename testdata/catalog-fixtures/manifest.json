@@ -1,0 +1,446 @@
+{
+  "generator": "scripts/catalog-fixtures.py",
+  "licence": "CC0-1.0 (synthetic)",
+  "outputs": {
+    "aoi/dateline.geojson": {
+      "axis_order": "lon_lat",
+      "bytes": 328,
+      "crs": "EPSG:4326",
+      "expected": {
+        "antimeridian_bounds": [
+          179.0,
+          -18.0,
+          -179.0,
+          -15.0
+        ],
+        "clip": {
+          "vector/dateline.geojson": {
+            "bbox": 4,
+            "polygon": 3
+          }
+        },
+        "extent": [
+          -180.0,
+          -18.0,
+          180.0,
+          -15.0
+        ],
+        "feature_count": 1,
+        "snapshot_id": "sha256:749561012e1bc5c0d0fe0bd37f4800c62c44dab50cc54b298e8a146ded4e8232"
+      },
+      "kind": "aoi",
+      "sha256": "749561012e1bc5c0d0fe0bd37f4800c62c44dab50cc54b298e8a146ded4e8232"
+    },
+    "aoi/polygon.geojson": {
+      "axis_order": "lon_lat",
+      "bytes": 285,
+      "crs": "EPSG:4326",
+      "expected": {
+        "clip": {
+          "vector/places-v1.geojson": {
+            "bbox": 7,
+            "polygon": 6
+          },
+          "vector/places-v2.geojson": {
+            "bbox": 8,
+            "polygon": 7
+          }
+        },
+        "extent": [
+          10.0,
+          50.0,
+          10.1,
+          50.08
+        ],
+        "feature_count": 1,
+        "snapshot_id": "sha256:f717c53a374a36e96b6913d7570c6d8eb60c9ed99c092e7da5019f2bedcb13a9"
+      },
+      "kind": "aoi",
+      "sha256": "f717c53a374a36e96b6913d7570c6d8eb60c9ed99c092e7da5019f2bedcb13a9"
+    },
+    "pages/page-1.json": {
+      "axis_order": "lon_lat",
+      "bytes": 531,
+      "crs": "EPSG:4326",
+      "expected": {
+        "duplicate_ids": [],
+        "extent": [
+          10.011,
+          50.011,
+          10.031,
+          50.031
+        ],
+        "feature_count": 3,
+        "missing_id_count": 0,
+        "number_matched": 7,
+        "pages": 3,
+        "snapshot_id": "sha256:9f57592940ce1ae6c8fcc575d8dd8b9b0db8f9354474b34b6035edd5e39b1f0d",
+        "unique_ids": 3
+      },
+      "kind": "page",
+      "sha256": "9f57592940ce1ae6c8fcc575d8dd8b9b0db8f9354474b34b6035edd5e39b1f0d"
+    },
+    "pages/page-2.json": {
+      "axis_order": "lon_lat",
+      "bytes": 531,
+      "crs": "EPSG:4326",
+      "expected": {
+        "duplicate_ids": [],
+        "extent": [
+          10.041,
+          50.041,
+          10.061,
+          50.061
+        ],
+        "feature_count": 3,
+        "missing_id_count": 0,
+        "number_matched": 7,
+        "pages": 3,
+        "snapshot_id": "sha256:3ee4bfdc8d10afbd826247696e879d810aae50408d18245a0bc33140bcab090c",
+        "unique_ids": 3
+      },
+      "kind": "page",
+      "sha256": "3ee4bfdc8d10afbd826247696e879d810aae50408d18245a0bc33140bcab090c"
+    },
+    "pages/page-3.json": {
+      "axis_order": "lon_lat",
+      "bytes": 217,
+      "crs": "EPSG:4326",
+      "expected": {
+        "duplicate_ids": [],
+        "extent": [
+          10.071,
+          50.071,
+          10.071,
+          50.071
+        ],
+        "feature_count": 1,
+        "missing_id_count": 0,
+        "number_matched": 7,
+        "pages": 3,
+        "snapshot_id": "sha256:228c48e3cfcdbae2160f09df04cc46da6d53e635af49ceff42de8cff68768a61",
+        "unique_ids": 1
+      },
+      "kind": "page",
+      "sha256": "228c48e3cfcdbae2160f09df04cc46da6d53e635af49ceff42de8cff68768a61"
+    },
+    "raster/dem-3857-ft.tif": {
+      "axis_order": "x_y",
+      "bytes": 650,
+      "crs": "EPSG:3857",
+      "expected": {
+        "extent": [
+          1113000.0,
+          6448000.0,
+          1115000.0,
+          6450000.0
+        ],
+        "nodata_count": 0,
+        "snapshot_id": "sha256:2aec49c6936979d649f8811949a25bbe57ac725810922ead74d5bf445e8e14aa",
+        "value_range": [
+          1000.0,
+          1077.0
+        ],
+        "vertical_unit": "foot"
+      },
+      "kind": "raster",
+      "sha256": "2aec49c6936979d649f8811949a25bbe57ac725810922ead74d5bf445e8e14aa"
+    },
+    "raster/dem-nodata.tif": {
+      "axis_order": "lon_lat",
+      "bytes": 668,
+      "crs": "EPSG:4326",
+      "expected": {
+        "extent": [
+          10.0,
+          50.0,
+          10.08,
+          50.08
+        ],
+        "nodata": -9999.0,
+        "nodata_count": 4,
+        "snapshot_id": "sha256:30c9f630720aeab1ff1891dc7b42c0d27bb51cf4e24eaf1ac8f000cb58feea04",
+        "value_range": [
+          101.0,
+          176.0
+        ],
+        "vertical_unit": "metre"
+      },
+      "kind": "raster",
+      "sha256": "30c9f630720aeab1ff1891dc7b42c0d27bb51cf4e24eaf1ac8f000cb58feea04"
+    },
+    "tiles/terrarium/1/0/0.png": {
+      "axis_order": "x_y",
+      "bytes": 852,
+      "crs": "EPSG:3857",
+      "expected": {
+        "extent": [
+          -20037508.342789244,
+          0.0,
+          0.0,
+          20037508.342789244
+        ],
+        "snapshot_id": "sha256:50a4fe629a73e9539c2a2d10d6682bdb5f8b1003e7d658912114b2c8326d9579",
+        "value_range": [
+          100.0,
+          100.0
+        ]
+      },
+      "kind": "tile",
+      "sha256": "50a4fe629a73e9539c2a2d10d6682bdb5f8b1003e7d658912114b2c8326d9579"
+    },
+    "tiles/terrarium/1/1/0.png": {
+      "axis_order": "x_y",
+      "bytes": 852,
+      "crs": "EPSG:3857",
+      "expected": {
+        "extent": [
+          0.0,
+          0.0,
+          20037508.342789244,
+          20037508.342789244
+        ],
+        "snapshot_id": "sha256:86ec11408485f6df48c935c0bca0982638b742b4e081ecda9772d7c525d716e5",
+        "value_range": [
+          -12.5,
+          -12.5
+        ]
+      },
+      "kind": "tile",
+      "sha256": "86ec11408485f6df48c935c0bca0982638b742b4e081ecda9772d7c525d716e5"
+    },
+    "tiles/terrarium/2/0/0.png": {
+      "axis_order": "x_y",
+      "bytes": 852,
+      "crs": "EPSG:3857",
+      "expected": {
+        "extent": [
+          -20037508.342789244,
+          10018754.171394622,
+          -10018754.171394622,
+          20037508.342789244
+        ],
+        "snapshot_id": "sha256:c9c416e27c17a7caa19dbf29a605eb9faeb3ccc7c909b492fe766a9ee6a39259",
+        "value_range": [
+          200.25,
+          200.25
+        ]
+      },
+      "kind": "tile",
+      "sha256": "c9c416e27c17a7caa19dbf29a605eb9faeb3ccc7c909b492fe766a9ee6a39259"
+    },
+    "tiles/terrarium/2/0/1.png": {
+      "axis_order": "x_y",
+      "bytes": 852,
+      "crs": "EPSG:3857",
+      "expected": {
+        "extent": [
+          -20037508.342789244,
+          0.0,
+          -10018754.171394622,
+          10018754.171394622
+        ],
+        "snapshot_id": "sha256:0e176daeef956c63fe6e7a26880e73a48147631e1be18f1f6734b972f5cd23d5",
+        "value_range": [
+          220.0,
+          220.0
+        ]
+      },
+      "kind": "tile",
+      "sha256": "0e176daeef956c63fe6e7a26880e73a48147631e1be18f1f6734b972f5cd23d5"
+    },
+    "tiles/terrarium/2/1/0.png": {
+      "axis_order": "x_y",
+      "bytes": 852,
+      "crs": "EPSG:3857",
+      "expected": {
+        "extent": [
+          -10018754.171394622,
+          10018754.171394622,
+          0.0,
+          20037508.342789244
+        ],
+        "snapshot_id": "sha256:c616ba9ef21f74f6ffa6bcd42436d0142b8b684c9530c7b6102063169a6d3db0",
+        "value_range": [
+          210.0,
+          210.0
+        ]
+      },
+      "kind": "tile",
+      "sha256": "c616ba9ef21f74f6ffa6bcd42436d0142b8b684c9530c7b6102063169a6d3db0"
+    },
+    "tiles/terrarium/2/1/1.png": {
+      "axis_order": "x_y",
+      "bytes": 852,
+      "crs": "EPSG:3857",
+      "expected": {
+        "extent": [
+          -10018754.171394622,
+          0.0,
+          0.0,
+          10018754.171394622
+        ],
+        "snapshot_id": "sha256:2432d29c961f83a48ee2c38bd5c2b5d715ff83d4db598a6803ea720ef076afef",
+        "value_range": [
+          230.0,
+          230.0
+        ]
+      },
+      "kind": "tile",
+      "sha256": "2432d29c961f83a48ee2c38bd5c2b5d715ff83d4db598a6803ea720ef076afef"
+    },
+    "tiles/vector/0/0/0.mvt": {
+      "axis_order": "x_y",
+      "bytes": 148,
+      "crs": "EPSG:3857",
+      "expected": {
+        "duplicate_ids": [],
+        "extent": [
+          -10018754.171394622,
+          0.0,
+          10018754.171394622,
+          10018754.171394622
+        ],
+        "feature_count": 3,
+        "missing_id_count": 0,
+        "snapshot_id": "sha256:12ffe8b7a226ebf8c4e458b69167e925262fec434d11cf617750c9168ff3afc5",
+        "unique_ids": 3
+      },
+      "kind": "tile",
+      "sha256": "12ffe8b7a226ebf8c4e458b69167e925262fec434d11cf617750c9168ff3afc5"
+    },
+    "vector/dateline.geojson": {
+      "axis_order": "lon_lat",
+      "bytes": 633,
+      "crs": "EPSG:4326",
+      "expected": {
+        "duplicate_ids": [],
+        "extent": [
+          -180.0,
+          -16.8,
+          180.0,
+          -16.3
+        ],
+        "feature_count": 4,
+        "missing_id_count": 0,
+        "snapshot_id": "sha256:b3f15b867edea281e61e9519816fe99d308df7798879faed13fdba3d9853c0c8",
+        "unique_ids": 4
+      },
+      "kind": "vector",
+      "sha256": "b3f15b867edea281e61e9519816fe99d308df7798879faed13fdba3d9853c0c8"
+    },
+    "vector/mixed-crs/places-3857.csv": {
+      "axis_order": "x_y",
+      "bytes": 103,
+      "crs": "EPSG:3857",
+      "expected": {
+        "duplicate_ids": [],
+        "extent": [
+          1113751.51,
+          6447141.8,
+          1115977.9,
+          6450606.53
+        ],
+        "feature_count": 3,
+        "missing_id_count": 0,
+        "snapshot_id": "sha256:b17f88f5b1250225d5b791e17f699f9339197187eff1f34332fdc21bdf0de55f",
+        "unique_ids": 3
+      },
+      "kind": "table",
+      "sha256": "b17f88f5b1250225d5b791e17f699f9339197187eff1f34332fdc21bdf0de55f"
+    },
+    "vector/mixed-crs/places-4326.csv": {
+      "axis_order": "lon_lat",
+      "bytes": 83,
+      "crs": "EPSG:4326",
+      "expected": {
+        "duplicate_ids": [],
+        "extent": [
+          10.005,
+          50.005,
+          10.025,
+          50.025
+        ],
+        "feature_count": 3,
+        "missing_id_count": 0,
+        "snapshot_id": "sha256:44b2ce59dc88281fdda91e827377652c25f7b9c3de565525c487385e58067a73",
+        "unique_ids": 3
+      },
+      "kind": "table",
+      "sha256": "44b2ce59dc88281fdda91e827377652c25f7b9c3de565525c487385e58067a73"
+    },
+    "vector/places-v1.geojson": {
+      "axis_order": "lon_lat",
+      "bytes": 1230,
+      "crs": "EPSG:4326",
+      "expected": {
+        "duplicate_ids": [
+          "E"
+        ],
+        "extent": [
+          10.01,
+          50.01,
+          10.12,
+          50.07
+        ],
+        "feature_count": 8,
+        "missing_id_count": 1,
+        "snapshot_id": "sha256:7125621074155f409f89ee25497e119d31516300a8a7fefee0d1a37bb4c695d8",
+        "unique_ids": 6
+      },
+      "kind": "vector",
+      "sha256": "7125621074155f409f89ee25497e119d31516300a8a7fefee0d1a37bb4c695d8"
+    },
+    "vector/places-v2.geojson": {
+      "axis_order": "lon_lat",
+      "bytes": 1553,
+      "crs": "EPSG:4326",
+      "expected": {
+        "changes": {
+          "added": [
+            "A.1",
+            "A.2",
+            "G"
+          ],
+          "base": "vector/places-v1.geojson",
+          "geometry_changed": [
+            "B"
+          ],
+          "properties_added": [
+            "elevation_m"
+          ],
+          "properties_renamed": {
+            "class": "kind"
+          },
+          "removed": [
+            "A",
+            "C"
+          ],
+          "split": {
+            "A": [
+              "A.1",
+              "A.2"
+            ]
+          }
+        },
+        "duplicate_ids": [
+          "E"
+        ],
+        "extent": [
+          10.008,
+          50.008,
+          10.12,
+          50.07
+        ],
+        "feature_count": 9,
+        "missing_id_count": 1,
+        "snapshot_id": "sha256:58da7001b51312239ee8b01d76501ba1f005a50df8487ec6727b474962a2acaf",
+        "unique_ids": 7
+      },
+      "kind": "vector",
+      "sha256": "58da7001b51312239ee8b01d76501ba1f005a50df8487ec6727b474962a2acaf"
+    }
+  },
+  "pack": "catalog-fixture-pack",
+  "pack_version": 1
+}

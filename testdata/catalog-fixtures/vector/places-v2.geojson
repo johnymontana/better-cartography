@@ -1,0 +1,11 @@
+{"features":[
+{"geometry":{"coordinates":[10.008,50.012],"type":"Point"},"id":"A.1","properties":{"elevation_m":212,"kind":"town","name":"Alder West","population":700},"type":"Feature"},
+{"geometry":{"coordinates":[10.012,50.008],"type":"Point"},"id":"A.2","properties":{"elevation_m":215,"kind":"town","name":"Alder East","population":500},"type":"Feature"},
+{"geometry":{"coordinates":[10.022,50.052],"type":"Point"},"id":"B","properties":{"elevation_m":240,"kind":"village","name":"Birch","population":300},"type":"Feature"},
+{"geometry":{"coordinates":[10.05,50.06],"type":"Point"},"id":"D","properties":{"elevation_m":198,"kind":"hamlet","name":"Dunmore","population":80},"type":"Feature"},
+{"geometry":{"coordinates":[10.08,50.04],"type":"Point"},"id":"E","properties":{"elevation_m":230,"kind":"village","name":"Elm","population":520},"type":"Feature"},
+{"geometry":{"coordinates":[10.09,50.07],"type":"Point"},"id":"E","properties":{"elevation_m":226,"kind":"hamlet","name":"Elm Mill","population":60},"type":"Feature"},
+{"geometry":{"coordinates":[10.12,50.03],"type":"Point"},"id":"F","properties":{"elevation_m":251,"kind":"town","name":"Fenwick","population":2100},"type":"Feature"},
+{"geometry":{"coordinates":[10.03,50.07],"type":"Point"},"properties":{"elevation_m":219,"kind":"hamlet","name":"Unnamed","population":0},"type":"Feature"},
+{"geometry":{"coordinates":[10.07,50.01],"type":"Point"},"id":"G","properties":{"elevation_m":205,"kind":"village","name":"Greystone","population":410},"type":"Feature"}
+],"type":"FeatureCollection"}
