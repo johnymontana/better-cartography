@@ -58,8 +58,7 @@ pub struct SourceSnapshot {
     pub delivered_count: Option<u64>,
     pub completeness: Completeness,
     pub resolved_assets: Vec<ResolvedAsset>,
-    /// What was done to the delivered data, in order (e.g.
-    /// [`KEPT_INTERSECTING_AREA`](crate::KEPT_INTERSECTING_AREA)).
+    /// What was done to the delivered data, in order ("kept features intersecting the area").
     pub transformations: Vec<String>,
     pub feature_key: Option<FeatureKey>,
     pub licence: Licence,
