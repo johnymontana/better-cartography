@@ -180,8 +180,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         guard !applyingLayout, let window, let shell, let inspector, let layersHost,
               let layersDock, let inspectorDock, let sidebar = layersSidebar, let trailing = inspectorItem else { return }
         applyingLayout = true; defer { applyingLayout = false }
+        // The catalog's acquisition plan is the inspector: shown while the
+        // catalog is, without touching the saved request (#52).
         let state = MapShellLayout.resolve(windowWidth: window.frame.width,
-            inspectorRequested: shellPreferences.inspectorRequested, sidebarRequested: shellPreferences.sidebarRequested,
+            inspectorRequested: catalogInspectorRequest ?? shellPreferences.inspectorRequested, sidebarRequested: shellPreferences.sidebarRequested,
             pendingInspectorEdit: inspector.hasPendingEdits, pendingSidebarEdit: layersContext?.hasPendingFields == true)
         let size = shell.view.bounds.size
         let reposition = state != layoutState || previousSize != size
@@ -247,6 +249,9 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
 
     // MARK: Document-targeted presentation
     func showInspector(tab: MapInspectorTab) {
+        // View › Style/Data/History/Assistant name a map tab: leave the
+        // catalog first so the choice is visible.
+        showMap()
         clearRefusal(); shellPreferences.tab = tab; shellPreferences.inspectorRequested = true
         inspector?.select(tab)
         if window?.frame.width ?? 0 < MapShellLayout.inspectorCollapseWidth,
@@ -254,12 +259,39 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         applyShellLayout(); savePreferences()
     }
     @IBAction func showAssistant(_ sender: Any?) { showInspector(tab: .assistant) }
+    /// While the catalog is shown, the inspector request it overrides.
+    var catalogInspectorRequest: Bool? { isCatalogVisible ? catalogWorkspace?.inspectorRequest : nil }
+    /// The catalog's acquisition plan is the inspector, so showing the
+    /// catalog reveals it: docked when the window is wide enough, otherwise
+    /// as the compact overlay. Nothing is saved in MapShellPreferences.
+    func presentCatalogInspector() {
+        guard let catalogWorkspace else { return }
+        catalogWorkspace.inspectorRequest = true
+        catalogWorkspace.openedInspectorOverlay = false
+        if overlay == nil, window?.frame.width ?? 0 < MapShellLayout.inspectorCollapseWidth,
+           inspector?.hasPendingEdits != true {
+            overlay = .inspector; catalogWorkspace.openedInspectorOverlay = true
+        }
+        applyShellLayout()
+    }
+    /// Back on the map: the saved inspector request applies again and an
+    /// overlay the catalog opened closes.
+    func dismissCatalogInspector() {
+        guard let catalogWorkspace else { return }
+        catalogWorkspace.inspectorRequest = nil
+        if catalogWorkspace.openedInspectorOverlay, overlay == .inspector, inspector?.hasPendingEdits != true { overlay = nil }
+        catalogWorkspace.openedInspectorOverlay = false
+        applyShellLayout()
+    }
     @IBAction func toggleAgentChat(_ sender: Any?) { showAssistant(sender) }
     @IBAction func toggleInspector(_ sender: Any?) {
         if inspector?.hasPendingEdits == true { refuse("inspector"); return }
         clearRefusal()
         if window?.frame.width ?? 0 < MapShellLayout.inspectorCollapseWidth {
             overlay = overlay == .inspector ? nil : .inspector
+            catalogWorkspace?.openedInspectorOverlay = false
+        } else if let request = catalogInspectorRequest {
+            catalogWorkspace?.inspectorRequest = !request; applyShellLayout(); return
         } else { shellPreferences.inspectorRequested.toggle() }
         applyShellLayout(); savePreferences()
     }
@@ -332,7 +364,9 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     /// Extra responder eligibility never substitutes for the proposal's own
     /// source/revision/admission checks or accepts pending text.
     var acceptsAssistantProposalShortcut: Bool {
-        guard let window, window.attachedSheet == nil,
+        // The catalog hides the Assistant tab and its proposal card: ⌘↩ there
+        // must never commit a proposal the user cannot see (#52).
+        guard let window, window.attachedSheet == nil, !isCatalogVisible,
               inspector?.hasPendingEdits != true, layersContext?.hasPendingFields != true,
               canvas?.hasActiveLabelGesture != true else { return false }
         if window.firstResponder is NSText { return false }

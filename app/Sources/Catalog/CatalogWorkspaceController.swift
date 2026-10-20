@@ -24,6 +24,11 @@ final class CatalogWorkspaceController {
     weak var mapCenter: MapCenterController?
     weak var addDataItem: NSToolbarItem?
     weak var addDataButton: NSButton?
+    /// Whether the inspector (the acquisition plan) is requested while the
+    /// catalog is shown; `nil` on the map. Never saved in MapShellPreferences.
+    var inspectorRequest: Bool?
+    /// The catalog opened the compact inspector overlay and closes it again.
+    var openedInspectorOverlay = false
 
     init(document: MapDocument, client: (any CatalogEngineClient)? = nil,
          launcher: (any CatalogAcquisitionLauncher)? = nil) {

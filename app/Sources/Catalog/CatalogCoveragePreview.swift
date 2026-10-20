@@ -7,15 +7,20 @@ import SwiftUI
 /// The project map rendered for the chosen area kind, off the main thread
 /// through the read-only `Engine.renderMapPng` (the same bounded preview as
 /// `render.png.render`; it changes nothing and sends nothing). The rendered
-/// extent is the area grown to the frame's aspect, so the outline is the
-/// image edge. Dataset geometry is not drawn: coverage is the text fact.
+/// extent is the area grown, never shrunk, to the frame's aspect around its
+/// centre (`Bbox::fit_aspect`), so the outline is the area's rectangle inside
+/// that wider image, not the image edge. Dataset geometry is not drawn:
+/// coverage is the text fact.
 @MainActor @Observable
 final class CatalogCoveragePreviewModel {
     struct Key: Equatable { let kind: String; let extent: CatalogBbox?; let generation: Int }
 
-    static let frame = CGSize(width: 480, height: 250)
+    nonisolated static let frame = CGSize(width: 480, height: 250)
     private(set) var image: NSImage?
     private(set) var error: String?
+    /// The area's share of the rendered image's width and height (each in
+    /// 0…1, centred): the outline drawn over the preview.
+    private(set) var areaFraction = CGSize(width: 1, height: 1)
     @ObservationIgnored private var key: Key?
     @ObservationIgnored private let document: MapDocument
 
@@ -32,6 +37,8 @@ final class CatalogCoveragePreviewModel {
         let engine = document.engine
         let width = UInt32(Self.frame.width * 2), height = UInt32(Self.frame.height * 2)
         let view = extent.map { ViewExtent(minX: $0.minX, minY: $0.minY, maxX: $0.maxX, maxY: $0.maxY) }
+        let area = view ?? document.state.extent
+        areaFraction = Self.fraction(areaWidth: area.maxX - area.minX, areaHeight: area.maxY - area.minY)
         Task { [weak self] in
             let result = await Task.detached(priority: .utility) {
                 Result { try engine.renderMapPng(width: width, height: height, extent: view) }
@@ -49,6 +56,17 @@ final class CatalogCoveragePreviewModel {
     }
 }
 
+extension CatalogCoveragePreviewModel {
+    /// The share of a `frame`-aspect image that an area of this size covers
+    /// once grown to that aspect around its centre, as the engine renders it.
+    nonisolated static func fraction(areaWidth: Double, areaHeight: Double, frame: CGSize = frame) -> CGSize {
+        guard areaWidth.isFinite, areaHeight.isFinite, areaWidth > 0, areaHeight > 0,
+              frame.width > 0, frame.height > 0 else { return CGSize(width: 1, height: 1) }
+        let ratio = areaWidth / areaHeight, aspect = frame.width / frame.height
+        return ratio < aspect ? CGSize(width: ratio / aspect, height: 1) : CGSize(width: 1, height: aspect / ratio)
+    }
+}
+
 struct CatalogCoveragePreview: View {
     let model: CatalogCoveragePreviewModel
     let areaKind: CatalogAreaKind
@@ -59,8 +77,14 @@ struct CatalogCoveragePreview: View {
             if let image = model.image {
                 Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
                     .overlay {
-                        Rectangle().inset(by: 2)
-                            .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                        GeometryReader { geometry in
+                            let size = CGSize(width: geometry.size.width * model.areaFraction.width,
+                                              height: geometry.size.height * model.areaFraction.height)
+                            Rectangle().inset(by: 2)
+                                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                                .frame(width: size.width, height: size.height)
+                                .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+                        }
                     }
             } else if let error = model.error {
                 Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.secondary).padding()

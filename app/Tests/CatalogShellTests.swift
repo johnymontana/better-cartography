@@ -1,5 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import CartoAgent
+import CartoEngine
 import Foundation
 import Testing
 
@@ -102,5 +104,118 @@ struct CatalogShellTests {
         #expect(controller.isCatalogVisible && item.label == "Show Map")
         button.performClick(nil)
         #expect(!controller.isCatalogVisible && item.label == "Add Data")
+    }
+
+    /// ⌘↩ belongs to Map › Apply Assistant Proposal; in the catalog the
+    /// Assistant tab and card are hidden, so neither the menu item nor its
+    /// action may commit (or flip) the proposal.
+    @Test func commandReturnCannotApplyAHiddenProposalFromTheCatalog() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("trail.geojson")
+        try #"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[0,0],[1,1]]}}]}"#
+            .write(to: source, atomically: true, encoding: .utf8)
+        let document = MapDocument()
+        defer { document.close() }
+        document.importFile(at: source)
+        let layer = try #require(document.engine.listLayers().first?.id)
+        let revision = document.engine.revision()
+        let arguments: JSONValue = .object(["operation_id": .string("52-hidden"), "title": .string("Fade trail"),
+            "rationale": .string("Test."), "base_revision": .number(Double(revision)),
+            "steps": .array([.object(["operation": .string("layer.opacity.set"), "arguments": .object(["layer_id": .string(layer), "opacity": .number(0.5)])])])])
+        let outcome = Outcome.decode(try document.engine.invoke(operationId: "agent.proposal.begin", argumentsJson: arguments.jsonText, expectedRevision: revision, idempotencyKey: nil))
+        #expect(outcome.tag == "success")
+        let proposal = document.proposalModel
+        proposal.accept(AgentToolCompletion(key: .init(runID: UUID(), index: 1), operationID: "agent.proposal.begin",
+                                            arguments: arguments, expectedRevision: revision, outcome: outcome))
+        let deadline = Date().addingTimeInterval(15)
+        while proposal.isBusy, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(proposal.canApply)
+        let suite = "52-proposal-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = MapWindowController(document: document, preferences: defaults)
+        document.addWindowController(controller)
+        let window = try #require(controller.window)
+        window.makeFirstResponder(controller.canvas?.view)
+        let apply = NSMenuItem(title: "Apply", action: #selector(MapWindowController.applyAssistantProposal(_:)), keyEquivalent: "\r")
+        let compare = NSMenuItem(title: "Compare", action: #selector(MapWindowController.toggleAssistantComparison(_:)), keyEquivalent: "'")
+        #expect(controller.validateMenuItem(apply))
+
+        controller.showCatalog()
+        // Not a text field: the responder the reviewer's scenario lands on.
+        window.makeFirstResponder(window)
+        #expect(!(window.firstResponder is NSText))
+        #expect(!controller.acceptsAssistantProposalShortcut)
+        #expect(!controller.validateMenuItem(apply) && !controller.validateMenuItem(compare))
+        let showing = proposal.showingAfter
+        controller.applyAssistantProposal(nil); controller.toggleAssistantComparison(nil)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(document.engine.revision() == revision && proposal.hasProposal && !proposal.hasAppliedCard)
+        #expect(proposal.showingAfter == showing)
+        #expect(document.engine.listLayers().first { $0.id == layer }?.opacity == 1)
+
+        controller.showMap()
+        #expect(controller.validateMenuItem(apply))
+        await proposal.discard()
+    }
+
+    /// The acquisition plan is the catalog's inspector: showing the catalog
+    /// reveals a collapsed inspector (docked when wide, the overlay when
+    /// compact) and the map restores it, saving nothing. A layout pass while
+    /// the plan is shown never marks a hidden tab presented, and View › Style
+    /// leaves the catalog first.
+    @Test func catalogRevealsThePlanInspectorWithoutSavingIt() throws {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        defer { document.close() }
+        let suite = "52-inspector-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = MapWindowController(document: document, preferences: defaults)
+        document.addWindowController(controller)
+        let window = try #require(controller.window)
+        let inspector = try #require(controller.inspector)
+        window.setFrame(NSRect(x: 0, y: 0, width: 1280, height: 800), display: false)
+        controller.applyShellLayout()
+        if controller.layoutState.inspectorDocked { controller.toggleInspector(nil) }
+        #expect(!controller.layoutState.inspectorDocked && !controller.shellPreferences.inspectorRequested)
+        let saved = defaults.dictionaryRepresentation()[MapShellPreferencesStore.key] as? Data
+
+        controller.showCatalog()
+        #expect(controller.layoutState.inspectorDocked)
+        let plan = try #require(controller.catalogWorkspace?.plan)
+        #expect(plan.view.isDescendant(of: inspector.view) && inspector.view.window === window)
+        #expect(!controller.shellPreferences.inspectorRequested)
+        // A resize re-runs the layout: the hidden tabs stay unpresented.
+        window.setFrame(NSRect(x: 0, y: 0, width: 1200, height: 800), display: false)
+        controller.applyShellLayout()
+        #expect(inspector.presentedTabs.isEmpty)
+        // Hiding the plan in the catalog is not saved either.
+        controller.toggleInspector(nil)
+        #expect(!controller.layoutState.inspectorDocked && !controller.shellPreferences.inspectorRequested)
+        controller.toggleInspector(nil)
+        #expect(controller.layoutState.inspectorDocked)
+
+        controller.showMap()
+        #expect(!controller.layoutState.inspectorDocked)
+        #expect(defaults.dictionaryRepresentation()[MapShellPreferencesStore.key] as? Data == saved)
+
+        // Compact: the plan comes up as the inspector overlay and goes with the catalog.
+        window.setFrame(NSRect(x: 0, y: 0, width: 800, height: 500), display: false)
+        controller.applyShellLayout()
+        #expect(controller.overlay == nil)
+        controller.showCatalog()
+        #expect(controller.overlay == .inspector && inspector.presentedTabs.isEmpty)
+        controller.showMap()
+        #expect(controller.overlay == nil)
+
+        // View › Style from the catalog shows the map's Style tab.
+        controller.showCatalog()
+        controller.showStyle(nil)
+        #expect(!controller.isCatalogVisible && inspector.selectedTab == .style)
+        #expect(inspector.presentedTabs == [.style])
     }
 }

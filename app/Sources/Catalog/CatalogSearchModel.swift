@@ -131,7 +131,10 @@ final class CatalogSearchModel {
             ]
         }
         set {
-            for chip in newValue where chip.editable { apply(chip) }
+            // Only a changed chip applies: re-applying an unchanged
+            // "Current view" would replace its frozen snapshot and plan again.
+            let current = Dictionary(uniqueKeysWithValues: chips.map { ($0.kind, $0.value) })
+            for chip in newValue where chip.editable && chip.value != current[chip.kind] { apply(chip) }
         }
     }
 

@@ -22,6 +22,7 @@ extension MapWindowController {
         catalogWorkspace.sidebar?.show(.catalog)
         catalogWorkspace.mapCenter?.show(.catalog)
         inspector?.setWorkspaceOverride(catalogWorkspace.plan)
+        presentCatalogInspector()
         composerPresentation.hide()
         updateAddDataItem()
     }
@@ -32,6 +33,7 @@ extension MapWindowController {
         catalogWorkspace?.sidebar?.show(.map)
         catalogWorkspace?.mapCenter?.show(.map)
         inspector?.setWorkspaceOverride(nil)
+        dismissCatalogInspector()
         updateAddDataItem()
         if let canvas = canvas?.view, canvas.window != nil { window?.makeFirstResponder(canvas) }
     }

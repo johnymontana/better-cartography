@@ -84,6 +84,31 @@ struct CatalogSearchModelTests {
         #expect(after.filter { if case .plan = $0 { true } else { false } }.count == 1)
         #expect(after.allSatisfy { if case .describe = $0 { false } else { true } })
         if case .currentView = model.plan?.area.kind {} else { Issue.record("expected a current view plan") }
+
+        // Editing another chip leaves the frozen view snapshot alone: no new plan.
+        let snapshot = model.areaKind, before = client.calls.count
+        var chips = model.chips
+        chips[1].value = "roofs"
+        model.chips = chips
+        await model.settle()
+        #expect(model.areaKind == snapshot)
+        #expect(client.calls.dropFirst(before).allSatisfy { if case .search = $0 { true } else { false } })
+        model.chips = model.chips
+        await model.settle()
+        #expect(client.calls.count == before + 1)
+    }
+
+    @Test func coverageOutlineIsTheAreaInsideTheWidenedImage() {
+        let frame = CGSize(width: 480, height: 250)
+        // A square area is grown sideways: it covers 250/480 of the width.
+        let square = CatalogCoveragePreviewModel.fraction(areaWidth: 10, areaHeight: 10, frame: frame)
+        #expect(abs(square.width - 250.0 / 480.0) < 1e-9 && square.height == 1)
+        // A wide strip is grown vertically.
+        let strip = CatalogCoveragePreviewModel.fraction(areaWidth: 40, areaHeight: 10, frame: frame)
+        #expect(strip.width == 1 && abs(strip.height - (480.0 / 250.0) / 4) < 1e-9)
+        // Exactly the frame's aspect fills it; nonsense falls back to the edge.
+        #expect(CatalogCoveragePreviewModel.fraction(areaWidth: 480, areaHeight: 250, frame: frame) == CGSize(width: 1, height: 1))
+        #expect(CatalogCoveragePreviewModel.fraction(areaWidth: 0, areaHeight: 1, frame: frame) == CGSize(width: 1, height: 1))
     }
 
     @Test func blockerIsTheDisabledReason() async throws {
