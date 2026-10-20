@@ -192,6 +192,7 @@ class MapDocument: DraftAwareDocument {
         addWindowController(MapWindowController(document: self))
         #if DEBUG
         ProviderProbe.runIfRequested(engine: engine)
+        DebugCatalogFixture.apply(to: engine)
         #endif
     }
 

@@ -52,6 +52,19 @@ do {
     exit(EXIT_FAILURE)
 }
 
+#if DEBUG
+// An invalid catalog fixture argument (#336) fails before documents open.
+if case .failure(let error) = DebugCatalogFixture.current {
+    let alert = NSAlert()
+    alert.alertStyle = .critical
+    alert.messageText = "Better Cartography could not start"
+    alert.informativeText = error.localizedDescription
+    alert.addButton(withTitle: "Quit")
+    alert.runModal()
+    exit(EXIT_FAILURE)
+}
+#endif
+
 let appDelegate = AppDelegate()
 application.delegate = appDelegate
 exit(NSApplicationMain(CommandLine.argc, CommandLine.unsafeArgv))
