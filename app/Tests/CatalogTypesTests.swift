@@ -119,7 +119,9 @@ struct CatalogTypesTests {
         #expect(CatalogText.credential(.none) == "None · public source")
         #expect(CatalogText.credential(.required(providerProfile: "opentopography"))
                 == "Requires a opentopography connection profile · not connected")
-        #expect(CatalogText.credential(.profile(profileId: "opentopo-main")) == "Profile “opentopo-main” · key never shown")
+        #expect(CatalogText.credential(.profile(profileId: "opentopo-main")) == "Profile “opentopo-main” · key hidden")
+        #expect(CatalogText.credentialNeed(.apiKey(providerProfile: "opentopography")) == "Requires API key")
+        #expect(CatalogText.credentialNeed(.none) == nil)
         let area = CatalogArea(kind: .mapExtent, bounds: .init(west: -111, south: 43.5, east: -110.25, north: 44),
                                crs: "EPSG:4326", axisOrder: "lon_lat", sourceCrs: "EPSG:3857",
                                sourceExtent: .init(minX: 0, minY: 0, maxX: 1, maxY: 1), frozenAtRevision: 7)

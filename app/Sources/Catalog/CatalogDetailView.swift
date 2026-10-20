@@ -30,6 +30,7 @@ struct CatalogDetailView: View {
                     CatalogActionBar(model: model)
                 }
             }
+            .task { await CatalogConnections.shared.primeOnce(engine: model.document.engine) }
         } else if let error = model.describeError {
             ContentUnavailableView("Dataset Unavailable", systemImage: "exclamationmark.triangle", description: Text(error))
         } else if model.selectedDatasetId != nil {
@@ -227,13 +228,35 @@ struct CatalogActionBar: View {
                     .frame(maxWidth: 320, alignment: .trailing)
                     .help(reason)
             }
-            Button { model.add() } label: { Label("Add to Map", systemImage: "plus") }
-                .buttonStyle(.borderedProminent).controlSize(.large)
-                .disabled(!model.canAdd)
-                .keyboardShortcut(.return, modifiers: .command)
-                .accessibilityHint(model.addDisabledReason ?? "Adds a clipped, editable working copy")
+            if let profile = connectProfile {
+                // #338: a dataset needing a key no profile provides gets
+                // Connect… in place of Add to Map (board 15).
+                Button { connecting = true } label: { Label("Connect…", systemImage: "key.fill") }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .accessibilityHint("Saves an API key for \(profile) in your Keychain, then plans again")
+                    .sheet(isPresented: $connecting) {
+                        CatalogConnectSheet(providerProfile: profile,
+                                            destinationHost: model.plan?.destination.destinationHost ?? "the provider",
+                                            datasetTitle: model.plan?.title, engine: model.document.engine,
+                                            onConnected: { model.replan() })
+                    }
+            } else {
+                Button { model.add() } label: { Label("Add to Map", systemImage: "plus") }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .disabled(!model.canAdd)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .accessibilityHint(model.addDisabledReason ?? "Adds a clipped, editable working copy")
+            }
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
         .background(.bar)
+    }
+
+    @State private var connecting = false
+
+    /// The provider profile the plan is blocked on, when a key is missing.
+    var connectProfile: String? {
+        for case .credentialMissing(let profile) in model.plan?.blockers ?? [] { return profile }
+        return nil
     }
 }
