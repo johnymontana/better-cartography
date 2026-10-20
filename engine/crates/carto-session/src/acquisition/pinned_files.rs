@@ -1,0 +1,510 @@
+//! The runner of `resolve_release → download → verify → clip_write →
+//! add_layer`: one pinned file per product (Natural Earth's family, #339,
+//! and the loopback fixture provider).
+//!
+//! - `resolve_release`: one HEAD per file, for its size and validator. A
+//!   size above [`AcquisitionLimits::max_download_bytes`] fails
+//!   [`AcquisitionFailure::SizeCap`] before any body is read. (HEAD rather
+//!   than a `Range: bytes=0-0` GET: it reads no body and, on the #335 fault
+//!   server, does not use up the step the download gets.)
+//! - `download`: byte ranges of [`AcquisitionLimits::chunk_bytes`] written
+//!   to the staging directory as they arrive, each with `If-Match` when the
+//!   file has a strong ETag; progress in bytes. A 412 or a changed ETag
+//!   discards the file and restarts it once; a second change is
+//!   [`AcquisitionFailure::Changed`]. A 429 waits `Retry-After` once on the
+//!   job's sleeper; another is [`AcquisitionFailure::Throttled`]. 401 and
+//!   403 are [`AcquisitionFailure::AuthRequired`]; 404, 5xx, a truncated or
+//!   inconsistent response and a timeout fail at once, with no retry.
+//! - `verify`: the file's SHA-256, compared with the descriptor's pinned
+//!   digest when there is one (a mismatch fails) and otherwise recorded as
+//!   a local digest only; GDAL must open it as vector data with a CRS; its
+//!   features are counted.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use carto_catalog::{
+    AcquisitionPlan, Completeness, CredentialRef, DatasetDescriptor, ResolvedAsset, Stage,
+};
+use carto_data::http::{HttpRequest, HttpResponse};
+
+use super::runner::{AcquisitionRunner, Delivered, StageContext, without_query};
+use super::{AcquisitionFailure, sha256_file};
+use crate::SessionError;
+
+/// The longest `Retry-After` the job waits for; a longer one ends it
+/// throttled at once, with the time to wait.
+const MAX_RETRY_WAIT: Duration = Duration::from_secs(120);
+
+pub(crate) struct PinnedFilesRunner;
+
+impl AcquisitionRunner for PinnedFilesRunner {
+    fn stages(&self) -> &'static [Stage] {
+        &[
+            Stage::ResolveRelease,
+            Stage::Download,
+            Stage::Verify,
+            Stage::ClipWrite,
+            Stage::AddLayer,
+        ]
+    }
+
+    fn run(
+        &self,
+        plan: &AcquisitionPlan,
+        descriptor: &DatasetDescriptor,
+        cx: &mut StageContext<'_>,
+    ) -> Result<Delivered, SessionError> {
+        let pinned: Vec<(String, Option<String>)> = if descriptor.pinned_assets.is_empty() {
+            vec![(descriptor.source_location.clone(), None)]
+        } else {
+            descriptor
+                .pinned_assets
+                .iter()
+                .map(|a| (a.location.clone(), a.sha256.clone()))
+                .collect()
+        };
+        if pinned.len() != 1 {
+            // A product of several files (a shapefile's parts) is read
+            // through one of them; no bundled product has that shape yet.
+            return Err(AcquisitionFailure::Verify {
+                reason: format!(
+                    "{} has {} files; this build adds products of one file",
+                    plan.dataset_id,
+                    pinned.len()
+                ),
+            }
+            .into());
+        }
+        let (location, digest) = &pinned[0];
+        let client = Client {
+            credential: &plan.credential,
+        };
+
+        cx.enter(Stage::ResolveRelease)?;
+        let mut probe = client.probe(cx, location)?;
+
+        cx.enter(Stage::Download)?;
+        let file = cx.staging().join(file_name(location));
+        let mut downloaded = match client.download(cx, location, &probe, &file) {
+            Err(Fetch::Changed) => {
+                // The file changed under us: start it again, once.
+                probe = client.probe(cx, location)?;
+                match client.download(cx, location, &probe, &file) {
+                    Err(Fetch::Changed) => {
+                        return Err(AcquisitionFailure::Changed {
+                            location: without_query(location),
+                        }
+                        .into());
+                    }
+                    other => other.map_err(Fetch::into_error)?,
+                }
+            }
+            other => other.map_err(Fetch::into_error)?,
+        };
+
+        cx.enter(Stage::Verify)?;
+        let sha256 = sha256_file(&file).map_err(|e| AcquisitionFailure::Verify {
+            reason: format!("reading the downloaded file: {e}"),
+        })?;
+        if let Some(expected) = digest
+            && !expected.eq_ignore_ascii_case(&sha256)
+        {
+            return Err(AcquisitionFailure::Verify {
+                reason: format!(
+                    "{} is not the pinned file: its SHA-256 is {sha256}, the release's is \
+                     {expected}",
+                    without_query(location)
+                ),
+            }
+            .into());
+        }
+        let info = carto_data::vector_info(&file).map_err(|e| AcquisitionFailure::Verify {
+            reason: format!("the download is not readable vector data: {e}"),
+        })?;
+        let Some(layer) = info.layers.first() else {
+            return Err(AcquisitionFailure::Verify {
+                reason: "the download holds no vector layer".into(),
+            }
+            .into());
+        };
+        if layer.crs.is_none() {
+            return Err(AcquisitionFailure::Verify {
+                reason: "the download's CRS could not be resolved".into(),
+            }
+            .into());
+        }
+        let count = layer.feature_count;
+        cx.bytes(count, Some(count))?;
+        downloaded.asset.sha256 = Some(sha256);
+        Ok(Delivered {
+            file,
+            assets: vec![downloaded.asset],
+            delivered_detail: None,
+            delivered_count: Some(count),
+            duplicate_ids: Vec::new(),
+            transformations: Vec::new(),
+            completeness: Completeness::Complete,
+        })
+    }
+}
+
+/// A file's size and validators, from its HEAD.
+struct Probe {
+    length: Option<u64>,
+    etag: Option<String>,
+    last_modified: Option<String>,
+}
+
+struct Downloaded {
+    asset: ResolvedAsset,
+}
+
+/// Why a download stopped.
+enum Fetch {
+    /// The file changed (a 412, another ETag or length): restart it.
+    Changed,
+    Failed(SessionError),
+}
+
+impl Fetch {
+    fn into_error(self) -> SessionError {
+        match self {
+            Fetch::Failed(error) => error,
+            Fetch::Changed => AcquisitionFailure::Transport {
+                status: None,
+                message: "the file changed while it was downloaded".into(),
+            }
+            .into(),
+        }
+    }
+}
+
+impl From<SessionError> for Fetch {
+    fn from(error: SessionError) -> Self {
+        Fetch::Failed(error)
+    }
+}
+
+impl From<AcquisitionFailure> for Fetch {
+    fn from(failure: AcquisitionFailure) -> Self {
+        Fetch::Failed(failure.into())
+    }
+}
+
+struct Client<'a> {
+    credential: &'a CredentialRef,
+}
+
+/// The name a downloaded file is staged under: the URL's last path
+/// segment, reduced to safe characters (GDAL and the table name read it).
+fn file_name(location: &str) -> String {
+    let path = without_query(location);
+    let last = path.rsplit('/').next().unwrap_or("");
+    let safe: String = last
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let safe = safe.trim_start_matches('.');
+    if safe.is_empty() {
+        "download".into()
+    } else {
+        safe.chars().take(120).collect()
+    }
+}
+
+/// A single strong, quoted ETag; anything else is not sent as `If-Match`.
+fn strong(etag: Option<&str>) -> Option<&str> {
+    etag.filter(|e| {
+        e.len() >= 2
+            && e.starts_with('"')
+            && e.ends_with('"')
+            && !e[1..e.len() - 1].contains(['"', '\r', '\n'])
+    })
+}
+
+/// `Retry-After` in whole seconds (the HTTP-date form is not read).
+fn retry_after(response: &HttpResponse) -> Option<u64> {
+    response.header("retry-after")?.parse().ok()
+}
+
+impl Client<'_> {
+    /// Send `request`, waiting out one 429 (`Retry-After`, at most
+    /// [`MAX_RETRY_WAIT`]) on the job's sleeper; 401/403 end the job
+    /// asking for the credential.
+    fn send(
+        &self,
+        cx: &StageContext<'_>,
+        request: HttpRequest<'_>,
+        head: bool,
+    ) -> Result<HttpResponse, SessionError> {
+        let mut throttled = 0;
+        loop {
+            let response = if head {
+                cx.head(request)?
+            } else {
+                cx.fetch(request)?
+            };
+            match response.status {
+                429 => {
+                    let wait = retry_after(&response);
+                    let retry = throttled < cx.limits().max_retries_after_429
+                        && wait.is_some_and(|s| Duration::from_secs(s) <= MAX_RETRY_WAIT);
+                    if !retry {
+                        return Err(AcquisitionFailure::Throttled {
+                            retry_after_s: wait,
+                        }
+                        .into());
+                    }
+                    throttled += 1;
+                    cx.sleep(Duration::from_secs(wait.unwrap_or(0)));
+                    if cx.cancelled() {
+                        return Err(SessionError::Cancelled);
+                    }
+                }
+                401 | 403 => {
+                    return Err(AcquisitionFailure::AuthRequired {
+                        credential: self.credential.clone(),
+                    }
+                    .into());
+                }
+                _ => return Ok(response),
+            }
+        }
+    }
+
+    fn request<'u>(&self, cx: &StageContext<'_>, url: &'u str, limit: usize) -> HttpRequest<'u> {
+        HttpRequest {
+            url,
+            range: None,
+            if_match: None,
+            // #338 resolves profiles; this build sends no credential.
+            bearer: None,
+            limit,
+            timeout: cx.limits().request_timeout,
+        }
+    }
+
+    fn failed(location: &str, response: &HttpResponse) -> AcquisitionFailure {
+        let what = match response.status {
+            404 | 410 => "not found",
+            500..=599 => "the server failed",
+            _ => "unexpected response",
+        };
+        AcquisitionFailure::Transport {
+            status: Some(response.status),
+            message: format!("{}: {what}", without_query(location)),
+        }
+    }
+
+    /// `resolve_release`: the file's size and validators.
+    fn probe(&self, cx: &StageContext<'_>, location: &str) -> Result<Probe, SessionError> {
+        let response = self.send(cx, self.request(cx, location, 0), true)?;
+        if !(200..300).contains(&response.status) {
+            return Err(Self::failed(location, &response).into());
+        }
+        let length = response
+            .header("content-length")
+            .and_then(|v| v.parse::<u64>().ok());
+        let cap = cx.limits().max_download_bytes;
+        if let Some(bytes) = length
+            && bytes > cap
+        {
+            return Err(AcquisitionFailure::SizeCap { bytes, cap }.into());
+        }
+        Ok(Probe {
+            length,
+            etag: response.header("etag").map(str::to_owned),
+            last_modified: response.header("last-modified").map(str::to_owned),
+        })
+    }
+
+    /// `download`: the whole file into `path`, in byte ranges.
+    fn download(
+        &self,
+        cx: &mut StageContext<'_>,
+        location: &str,
+        probe: &Probe,
+        path: &Path,
+    ) -> Result<Downloaded, Fetch> {
+        let cap = cx.limits().max_download_bytes;
+        let chunk = cx.limits().chunk_bytes.max(1) as u64;
+        let mut file = std::fs::File::create(path).map_err(|e| staging_error(path, e))?;
+        let mut done: u64 = 0;
+        let mut total = probe.length;
+        let mut etag = probe.etag.clone();
+        let mut last_modified = probe.last_modified.clone();
+        cx.bytes(0, total)?;
+        loop {
+            if total.is_some_and(|t| done >= t) {
+                break;
+            }
+            let mut last = done + chunk - 1;
+            if let Some(t) = total {
+                last = last.min(t - 1);
+            }
+            // At the start a server that ignores Range answers with the
+            // whole file, up to the cap; later only a chunk is accepted.
+            let limit = if done == 0 {
+                usize::try_from(cap).unwrap_or(usize::MAX)
+            } else {
+                chunk as usize
+            };
+            let request = HttpRequest {
+                range: Some((done, last)),
+                if_match: strong(etag.as_deref()),
+                ..self.request(cx, location, limit)
+            };
+            let response = self.send(cx, request, false)?;
+            let served_etag = response.header("etag").map(str::to_owned);
+            match response.status {
+                412 => return Err(Fetch::Changed),
+                206 => {
+                    let (start, end, length) =
+                        content_range(&response).ok_or_else(|| AcquisitionFailure::Transport {
+                            status: Some(206),
+                            message: format!(
+                                "{}: a byte range without a valid Content-Range",
+                                without_query(location)
+                            ),
+                        })?;
+                    if etag.is_some() && served_etag.is_some() && served_etag != etag {
+                        return Err(Fetch::Changed);
+                    }
+                    if let (Some(t), Some(l)) = (total, length)
+                        && t != l
+                    {
+                        return Err(Fetch::Changed);
+                    }
+                    let got = response.bytes.len() as u64;
+                    if start != done || got == 0 || end + 1 - start != got || end > last {
+                        return Err(AcquisitionFailure::Transport {
+                            status: Some(206),
+                            message: format!(
+                                "{}: the server sent bytes {start}-{end} for {done}-{last}",
+                                without_query(location)
+                            ),
+                        }
+                        .into());
+                    }
+                    if etag.is_none() {
+                        etag = served_etag;
+                    }
+                    if last_modified.is_none() {
+                        last_modified = response.header("last-modified").map(str::to_owned);
+                    }
+                    total = total.or(length);
+                    file.write_all(&response.bytes)
+                        .map_err(|e| staging_error(path, e))?;
+                    done += got;
+                    if total.is_none() && got < last + 1 - start {
+                        // No length anywhere: a short range is the end.
+                        total = Some(done);
+                    }
+                }
+                200 if done == 0 => {
+                    if etag.is_some() && served_etag.is_some() && served_etag != etag {
+                        return Err(Fetch::Changed);
+                    }
+                    let got = response.bytes.len() as u64;
+                    if let Some(declared) = response
+                        .header("content-length")
+                        .and_then(|v| v.parse::<u64>().ok())
+                        && declared != got
+                    {
+                        return Err(AcquisitionFailure::Transport {
+                            status: Some(200),
+                            message: format!(
+                                "{}: {got} of {declared} bytes arrived",
+                                without_query(location)
+                            ),
+                        }
+                        .into());
+                    }
+                    if total.is_some_and(|t| t != got) {
+                        return Err(Fetch::Changed);
+                    }
+                    etag = etag.or(served_etag);
+                    last_modified =
+                        last_modified.or(response.header("last-modified").map(str::to_owned));
+                    file.write_all(&response.bytes)
+                        .map_err(|e| staging_error(path, e))?;
+                    done = got;
+                    total = Some(got);
+                }
+                416 if total.is_none() && done > 0 => total = Some(done),
+                200 => {
+                    return Err(AcquisitionFailure::Transport {
+                        status: Some(200),
+                        message: format!(
+                            "{}: the server stopped answering byte ranges part way",
+                            without_query(location)
+                        ),
+                    }
+                    .into());
+                }
+                _ => return Err(Self::failed(location, &response).into()),
+            }
+            if done > cap {
+                return Err(AcquisitionFailure::SizeCap { bytes: done, cap }.into());
+            }
+            cx.bytes(done, total)?;
+        }
+        file.flush().map_err(|e| staging_error(path, e))?;
+        file.sync_all().map_err(|e| staging_error(path, e))?;
+        Ok(Downloaded {
+            asset: ResolvedAsset {
+                location: without_query(location),
+                bytes: Some(done),
+                sha256: None,
+                etag,
+                last_modified,
+            },
+        })
+    }
+}
+
+fn staging_error(path: &Path, error: std::io::Error) -> Fetch {
+    Fetch::Failed(SessionError::Write {
+        path: PathBuf::from(path),
+        error,
+    })
+}
+
+/// `Content-Range: bytes a-b/total` (`total` `*` when unknown).
+fn content_range(response: &HttpResponse) -> Option<(u64, u64, Option<u64>)> {
+    let value = response.header("content-range")?;
+    let (span, total) = value.strip_prefix("bytes ")?.split_once('/')?;
+    let (start, end) = span.split_once('-')?;
+    let (start, end) = (start.parse::<u64>().ok()?, end.parse::<u64>().ok()?);
+    let total = match total {
+        "*" => None,
+        t => Some(t.parse::<u64>().ok()?),
+    };
+    (start <= end && total.is_none_or(|t| end < t)).then_some((start, end, total))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn staged_file_names_are_safe_and_keep_the_extension() {
+        assert_eq!(
+            file_name("https://h/x/ne_10m_rivers.geojson?sig=secret"),
+            "ne_10m_rivers.geojson"
+        );
+        assert_eq!(file_name("https://h/../..%2F.."), "_2F..");
+        assert_eq!(file_name("https://h/"), "download");
+        assert_eq!(strong(Some("\"a\"")), Some("\"a\""));
+        assert_eq!(strong(Some("W/\"a\"")), None);
+        assert_eq!(strong(Some("\"a\", \"b\"")), None);
+    }
+}

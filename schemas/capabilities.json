@@ -2007,7 +2007,7 @@
       "version": 1,
       "domain": "catalog",
       "kind": "inspect",
-      "summary": "Prepare an acquisition plan without acquiring, offline: the area frozen as EPSG:4326 lon/lat bounds at this revision, release, destination and what is sent, credential by reference, estimates or unknown with a reason, licence and attribution, job stages, and whether it can be acquired (a licence to check blocks it, with the reason). Commits nothing; #336 runs plans.",
+      "summary": "Prepare an acquisition plan without acquiring, offline: the area frozen as EPSG:4326 lon/lat bounds at this revision, release, destination and what is sent, credential by reference, estimates or unknown with a reason, licence and attribution, job stages, and whether it can be acquired (a licence to check blocks it, with the reason). Commits nothing; catalog.acquisition.run runs a plan.",
       "arguments": [
         {
           "name": "dataset_id",
@@ -2085,6 +2085,76 @@
           "catalog plan"
         ],
         "native": []
+      }
+    },
+    {
+      "id": "catalog.acquisition.run",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "job",
+      "summary": "Add to Map: run a reviewed acquisition plan as one cancellable network job (stages resolve_release … add_layer with byte counts), refused when the plan is blocked, inconsistent or stale (the document changed since it was frozen). Publishes the clipped working copy as one Undo step and returns the source snapshot; Cancel or failure at any stage adds nothing.",
+      "arguments": [
+        {
+          "name": "plan_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The id of the plan the caller reviewed; must equal plan.plan_id."
+        },
+        {
+          "name": "plan",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/AcquisitionPlan",
+          "unit": "none",
+          "required": true,
+          "doc": "The plan exactly as catalog.acquisition.preview returned it."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "job_id, layer_id, snapshot (catalog.schema.json#/$defs/SourceSnapshot), duplicate_ids (feature-key values found more than once) and warnings; a replayed idempotency key returns the recorded job and adds nothing."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "download",
+      "prerequisites": [
+        "open_document",
+        "network"
+      ],
+      "cancellable": true,
+      "undoable": true,
+      "owner": "#336",
+      "tests": [
+        "catalog_acquisition_run_matches_session",
+        "catalog_acquisition_run_is_a_download_job_the_policy_gates",
+        "fixture_acquisition_conforms_to_the_harness",
+        "cancel_at_each_stage_commits_nothing",
+        "stale_plan_is_refused_at_start_and_at_publish",
+        "completed_add_is_one_undo_step_with_snapshot",
+        "size_cap_timeout_and_changed_etag_fail_without_publishing",
+        "catalog_ffi_runs_a_fixture_acquisition_off_lock",
+        "catalog_cli_add_runs_a_fixture_and_saves_once"
+      ],
+      "bindings": {
+        "session": [
+          "Session.begin_acquisition",
+          "Session.commit_acquisition",
+          "Session.run_acquisition",
+          "Session.set_acquisition_catalog",
+          "Session.set_catalog_fixture_base_url"
+        ],
+        "ffi": [
+          "Engine.catalog_acquisition_run",
+          "Engine.set_catalog_fixture_base_url"
+        ],
+        "cli": [
+          "catalog add"
+        ],
+        "native": [
+          "CatalogJobModel",
+          "CatalogJobCard"
+        ]
       }
     },
     {

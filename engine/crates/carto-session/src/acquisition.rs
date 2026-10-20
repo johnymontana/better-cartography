@@ -1,0 +1,753 @@
+//! Add to Map as a cancellable network job (#336, ADR 0014, CAT-04, CAT-05).
+//!
+//! A reviewed [`AcquisitionPlan`] runs as one `JobKind::Import` job of
+//! `catalog.acquisition.run`, labelled "Adding <layer name>", whose
+//! `JobProgress.stage` strings are exactly the plan's [`Stage::as_str`]s in
+//! order. Three steps, so that no lock and no History transaction is held
+//! across network or decode work:
+//!
+//! 1. [`Session::begin_acquisition`], short and under the caller's lock:
+//!    the plan is checked (its id recomputed, `acquirable`, the document at
+//!    the plan's `frozen_at_revision`, the dataset in this session's
+//!    catalog, a runner for its stages), the document's identity, data
+//!    version, CRS and view are captured with a clone of its database, and
+//!    the job is registered.
+//! 2. [`AcquisitionSnapshot::prepare`], off the lock: the runner resolves
+//!    the release, downloads in bounded ranges and verifies into a private
+//!    staging directory, then the working copy is written into a private
+//!    candidate database and clipped to the plan's frozen area. Every stage
+//!    boundary and every chunk checks for Cancel.
+//! 3. [`Session::commit_acquisition`], under the lock: `add_layer` checks
+//!    the document is still the one planned (identity, data, CRS, and
+//!    revision equal to `frozen_at_revision`), then publishes the candidate
+//!    database and the new layer as one Undo step, "Add “<name>”".
+//!
+//! Cancel or failure at any stage commits nothing and leaves the document
+//! and its live database untouched; dropping a [`PreparedAcquisition`]
+//! publishes nothing and removes its staging. The job's result is
+//! `{layer_id, snapshot, duplicate_ids}`, the [`SourceSnapshot`] recording
+//! what was delivered (#57 stores it on the layer).
+//!
+//! Only the providers in [`RUNNABLE_PROVIDERS`] run in this build: the
+//! loopback `fixture` provider. Natural Earth (#339), Overture (#340),
+//! Copernicus (#353) and AWS Terrain Tiles (#352) are refused with
+//! [`AcquisitionFailure::ProviderUnavailable`] naming the issue that adds
+//! them, so this build contacts no real provider.
+
+use std::io::Read;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use carto_catalog::{
+    AcquisitionPlan, Blocker, Catalog, Completeness, CredentialRef, DatasetDescriptor,
+    GeographicBounds, SourceSnapshot, Stage,
+};
+use serde::Serialize;
+
+use crate::jobs::{JobRequest, JobSpec, JobTicket, Started};
+use crate::{
+    JobHandle, JobId, LayerSummary, PreparedVectorImport, Session, SessionError, ValidationProblem,
+    VectorImportSnapshot,
+};
+
+mod pinned_files;
+mod runner;
+#[cfg(test)]
+mod tests;
+
+use runner::{AcquisitionRunner, Delivered, StageContext};
+
+/// The capability row and job operation id.
+pub const ACQUISITION_OPERATION: &str = "catalog.acquisition.run";
+
+/// The providers whose plans run in this build. #339 adds `natural-earth`
+/// once it has verified its releases; the others add a runner of their own.
+pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &["fixture"];
+
+/// Bounds on one acquisition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcquisitionLimits {
+    /// Most bytes downloaded in all (256 MiB): a larger file fails
+    /// [`AcquisitionFailure::SizeCap`] before its body is read.
+    pub max_download_bytes: u64,
+    /// One byte-range request (256 KiB): what is in memory at once.
+    pub chunk_bytes: usize,
+    /// How long one request may take (30 s).
+    pub request_timeout: Duration,
+    /// Retries after a 429, each after `Retry-After` (1).
+    pub max_retries_after_429: u32,
+}
+
+impl Default for AcquisitionLimits {
+    fn default() -> Self {
+        AcquisitionLimits {
+            max_download_bytes: 256 * 1024 * 1024,
+            chunk_bytes: 256 * 1024,
+            request_timeout: Duration::from_secs(30),
+            max_retries_after_429: 1,
+        }
+    }
+}
+
+/// What a job waits on before a retry; a manual clock in tests.
+pub trait Sleeper: Send + Sync {
+    fn sleep(&self, d: Duration);
+}
+
+/// How one acquisition runs. The default: [`AcquisitionLimits::default`],
+/// staging under the system temporary directory, a sleep that Cancel
+/// interrupts, no stage hook.
+#[derive(Clone, Default)]
+pub struct AcquisitionOptions {
+    pub limits: AcquisitionLimits,
+    /// Where the private staging directory is made.
+    pub staging_dir: Option<PathBuf>,
+    pub sleeper: Option<Arc<dyn Sleeper>>,
+    /// Called as each stage is entered, before its work (tests mark and
+    /// cancel here).
+    pub stage_hook: Option<Arc<dyn Fn(Stage) + Send + Sync>>,
+}
+
+/// Why an acquisition did not publish. Its text is the job's diagnostic.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum AcquisitionFailure {
+    #[error("stale plan: document changed: plan frozen at {expected}, now {actual}; plan again")]
+    StalePlan { expected: u64, actual: u64 },
+    #[error("the plan cannot be acquired: {}", blocker_reasons(.blockers))]
+    NotAcquirable { blockers: Vec<Blocker> },
+    #[error("this provider's acquisition is not in this build ({owner})")]
+    ProviderUnavailable { owner: String },
+    #[error("throttled: retry after {}", retry_text(.retry_after_s))]
+    Throttled { retry_after_s: Option<u64> },
+    #[error("credential required: {}", credential_text(.credential))]
+    AuthRequired { credential: CredentialRef },
+    #[error("the download is larger than the {cap}-byte limit ({bytes} bytes)")]
+    SizeCap { bytes: u64, cap: u64 },
+    #[error("timed out waiting for {location}")]
+    Timeout { location: String },
+    #[error("download failed{}: {message}", .status.map(|s| format!(" (HTTP {s})")).unwrap_or_default())]
+    Transport {
+        status: Option<u16>,
+        message: String,
+    },
+    #[error("{location} changed while it was downloaded, again after a restart; try later")]
+    Changed { location: String },
+    #[error("verification failed: {reason}")]
+    Verify { reason: String },
+}
+
+fn blocker_reasons(blockers: &[Blocker]) -> String {
+    blockers
+        .iter()
+        .map(Blocker::reason)
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn retry_text(seconds: &Option<u64>) -> String {
+    seconds.map_or_else(
+        || "a while (the server gave no time)".into(),
+        |s| format!("{s} s"),
+    )
+}
+
+fn credential_text(credential: &CredentialRef) -> String {
+    match credential {
+        CredentialRef::None => "the server asked for a credential and none was given".into(),
+        CredentialRef::Required { provider_profile } => {
+            format!("a {provider_profile} connection profile")
+        }
+        CredentialRef::Profile { profile_id } => {
+            format!("profile “{profile_id}” was refused; check it")
+        }
+    }
+}
+
+/// The document an acquisition was planned against, captured at begin.
+struct Basis {
+    document_id: carto_core::DocumentId,
+    instance: u64,
+}
+
+/// A registered acquisition, ready to run off the lock.
+pub struct AcquisitionSnapshot {
+    job: JobHandle,
+    cancel: Arc<AtomicBool>,
+    plan: AcquisitionPlan,
+    descriptor: DatasetDescriptor,
+    runner: &'static dyn AcquisitionRunner,
+    vector: VectorImportSnapshot,
+    options: AcquisitionOptions,
+    basis: Basis,
+}
+
+/// A downloaded, verified and clipped working copy, not yet published.
+/// Dropping it publishes nothing, removes its staging and ends the job
+/// (cancelled when a cancel was requested, else failed).
+pub struct PreparedAcquisition {
+    job: JobHandle,
+    cancel: Arc<AtomicBool>,
+    plan: AcquisitionPlan,
+    vector: PreparedVectorImport,
+    snapshot: SourceSnapshot,
+    duplicate_ids: Vec<String>,
+    hook: Option<Arc<dyn Fn(Stage) + Send + Sync>>,
+    basis: Basis,
+    // Dropped last: the downloaded files.
+    _staging: tempfile::TempDir,
+}
+
+/// A published acquisition.
+#[derive(Debug, Clone, Serialize)]
+pub struct AcquisitionOutcome {
+    pub job_id: JobId,
+    pub layer: LayerSummary,
+    pub snapshot: SourceSnapshot,
+    pub duplicate_ids: Vec<String>,
+}
+
+fn problem(path: &str, code: &str, message: impl Into<String>) -> SessionError {
+    SessionError::Validation(vec![ValidationProblem {
+        path: path.into(),
+        code: code.into(),
+        message: message.into(),
+    }])
+}
+
+/// The issue that adds acquisition for `provider_id` (or, for an unknown
+/// provider, the stage shape it declares).
+fn pending_owner(provider_id: &str, stages: &[Stage]) -> &'static str {
+    match provider_id {
+        "natural-earth" => "#339",
+        "overture" => "#340",
+        "copernicus" => "#353",
+        "aws" => "#352",
+        _ if stages.contains(&Stage::ReadFooters) => "#340",
+        _ if stages.contains(&Stage::ListTiles) => "#353",
+        _ => "#58",
+    }
+}
+
+/// The runner for a plan's stage list (ADR 0014's table).
+fn runner_for(stages: &[Stage]) -> Option<&'static dyn AcquisitionRunner> {
+    let pinned: &'static dyn AcquisitionRunner = &pinned_files::PinnedFilesRunner;
+    (stages == pinned.stages()).then_some(pinned)
+}
+
+impl Session {
+    /// The catalog search, describe, plan and acquisition read: the bundled
+    /// descriptors unless [`set_acquisition_catalog`](Self::set_acquisition_catalog)
+    /// gave another.
+    pub(crate) fn catalog(&self) -> &Catalog {
+        self.acquisition_catalog
+            .as_deref()
+            .unwrap_or_else(|| Catalog::bundled())
+    }
+
+    /// Search, describe, plan and acquire from `catalog` instead of the
+    /// bundled one: the bundled providers plus a test provider, for the
+    /// loopback fixture (tests, `carto catalog … --fixture-base-url`, the
+    /// app's debug QA root). Kept when another document is opened.
+    pub fn set_acquisition_catalog(&mut self, catalog: Arc<Catalog>) {
+        self.acquisition_catalog = Some(catalog);
+    }
+
+    /// The bundled catalog plus [`carto_catalog::FixtureProvider::pack`]
+    /// served from `base_url` (`http://127.0.0.1:PORT`); `None` restores
+    /// the bundled catalog. Debug QA and tests only: the fixture is never
+    /// bundled.
+    pub fn set_catalog_fixture_base_url(
+        &mut self,
+        base_url: Option<&str>,
+    ) -> Result<(), SessionError> {
+        let Some(base_url) = base_url else {
+            self.acquisition_catalog = None;
+            return Ok(());
+        };
+        if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
+            return Err(SessionError::Other(
+                "the fixture base URL must be http(s)".into(),
+            ));
+        }
+        let bundled = Catalog::from_json(carto_catalog::BUNDLED_DESCRIPTORS)
+            .map_err(|e| SessionError::Other(e.to_string()))?;
+        let cached_on = bundled.cached_on().to_string();
+        let mut providers = bundled.into_providers();
+        providers.push(Box::new(carto_catalog::FixtureProvider::pack(base_url)));
+        let catalog = Catalog::from_providers(providers, cached_on)
+            .map_err(|e| SessionError::Other(e.to_string()))?;
+        self.acquisition_catalog = Some(Arc::new(catalog));
+        Ok(())
+    }
+
+    /// Check `plan` and register its job; see the module documentation.
+    /// A retried idempotency key returns the recorded job
+    /// ([`Started::Existing`]) before the plan is checked, so a replay
+    /// after the add (the document has moved on) is not refused as stale.
+    pub fn begin_acquisition(
+        &self,
+        plan: AcquisitionPlan,
+        request: JobRequest,
+        options: AcquisitionOptions,
+    ) -> Result<Started<AcquisitionSnapshot>, SessionError> {
+        self.begin_acquisition_job(plan, request, options, false)
+    }
+
+    fn begin_acquisition_job(
+        &self,
+        plan: AcquisitionPlan,
+        request: JobRequest,
+        options: AcquisitionOptions,
+        inline: bool,
+    ) -> Result<Started<AcquisitionSnapshot>, SessionError> {
+        if let Some(record) = self.existing_job(&request) {
+            return Ok(Started::Existing(record));
+        }
+        let (descriptor, runner) = self.check_plan(&plan)?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let mut spec = JobSpec::import(ACQUISITION_OPERATION, request)
+            .labelled(format!("Adding {}", plan.layer_name))
+            .on_cancel(move || flag.store(true, Ordering::Release));
+        if inline {
+            spec = spec.run_inline();
+        }
+        let vector = self
+            .snapshot_vector_import(std::path::Path::new("acquisition"), Some(&plan.layer_name))?;
+        let job = match self.register_job_with_read_cancellation(spec, &cancel)? {
+            JobTicket::New(handle) => handle,
+            JobTicket::Existing(record) => return Ok(Started::Existing(record)),
+        };
+        Ok(Started::New(AcquisitionSnapshot {
+            job,
+            cancel,
+            descriptor,
+            runner,
+            vector,
+            options,
+            basis: Basis {
+                document_id: self.document_id(),
+                instance: self.terrain_instance(),
+            },
+            plan,
+        }))
+    }
+
+    /// The checks [`begin_acquisition`](Self::begin_acquisition) makes, in
+    /// order: the id, the plan's consistency, its blockers, the revision,
+    /// the dataset and release, the provider.
+    fn check_plan(
+        &self,
+        plan: &AcquisitionPlan,
+    ) -> Result<(DatasetDescriptor, &'static dyn AcquisitionRunner), SessionError> {
+        let recomputed = carto_catalog::plan_id(
+            &plan.dataset_id,
+            &plan.release.id,
+            &plan.area,
+            plan.clip,
+            &plan.layer_name,
+        );
+        if plan.plan_id != recomputed {
+            return Err(problem(
+                "/plan_id",
+                "mismatch",
+                "the plan's id does not match its contents; use the plan exactly as \
+                 catalog.acquisition.preview returned it",
+            ));
+        }
+        if !plan.is_consistent() || plan.layer_name.trim().is_empty() {
+            return Err(problem(
+                "/plan",
+                "range",
+                "the plan is inconsistent (its acquirable flag, blockers or area); plan again",
+            ));
+        }
+        if !plan.acquirable {
+            return Err(AcquisitionFailure::NotAcquirable {
+                blockers: plan.blockers.clone(),
+            }
+            .into());
+        }
+        if self.revision() != plan.area.frozen_at_revision {
+            return Err(AcquisitionFailure::StalePlan {
+                expected: plan.area.frozen_at_revision,
+                actual: self.revision(),
+            }
+            .into());
+        }
+        let descriptor = self.catalog().describe(&plan.dataset_id).ok_or_else(|| {
+            problem(
+                "/plan/dataset_id",
+                "missing_target",
+                format!("no catalog dataset {}", plan.dataset_id),
+            )
+        })?;
+        if descriptor.release.id != plan.release.id || descriptor.provider_id != plan.provider_id {
+            return Err(problem(
+                "/plan/release",
+                "stale",
+                format!(
+                    "the plan is for release {} of {}, the catalog has {}; plan again",
+                    plan.release.id, plan.dataset_id, descriptor.release.id
+                ),
+            ));
+        }
+        let owner = pending_owner(&plan.provider_id, &plan.stages);
+        if !RUNNABLE_PROVIDERS.contains(&plan.provider_id.as_str()) {
+            return Err(AcquisitionFailure::ProviderUnavailable {
+                owner: owner.into(),
+            }
+            .into());
+        }
+        let runner = runner_for(&plan.stages).ok_or_else(|| {
+            SessionError::from(AcquisitionFailure::ProviderUnavailable {
+                owner: owner.into(),
+            })
+        })?;
+        Ok((descriptor.clone(), runner))
+    }
+
+    /// Publish a prepared acquisition: `add_layer`. Refused, publishing
+    /// nothing, when the document is not the one planned or has changed
+    /// since the plan's `frozen_at_revision`; the job ends with the result
+    /// `{layer_id, snapshot, duplicate_ids}` or the failure.
+    pub fn commit_acquisition(
+        &mut self,
+        prepared: PreparedAcquisition,
+    ) -> Result<AcquisitionOutcome, SessionError> {
+        let PreparedAcquisition {
+            job,
+            cancel,
+            plan,
+            vector,
+            snapshot,
+            duplicate_ids,
+            hook,
+            basis,
+            _staging,
+        } = prepared;
+        if let Some(hook) = &hook {
+            hook(Stage::AddLayer);
+        }
+        let go_on = job.progress(Stage::AddLayer.as_str(), 0, None);
+        let checked = if !go_on || cancel.load(Ordering::Acquire) || job.cancel_requested() {
+            Err(SessionError::Cancelled)
+        } else if basis.document_id != self.document_id()
+            || basis.instance != self.terrain_instance()
+        {
+            Err(SessionError::Other(
+                "the document was closed or replaced while the data was downloaded; nothing \
+                 was added"
+                    .into(),
+            ))
+        } else if self.revision() != plan.area.frozen_at_revision {
+            Err(AcquisitionFailure::StalePlan {
+                expected: plan.area.frozen_at_revision,
+                actual: self.revision(),
+            }
+            .into())
+        } else {
+            Ok(())
+        };
+        if let Err(error) = checked {
+            drop(vector);
+            return job.finish(Err(error), Vec::new(), None);
+        }
+        let label = format!("Add “{}”", plan.layer_name);
+        let result = self.commit_vector_import_as(vector, label);
+        drop(_staging);
+        let outcome = result.map(|layer| AcquisitionOutcome {
+            job_id: job.id().clone(),
+            layer,
+            snapshot,
+            duplicate_ids,
+        });
+        let value = outcome.as_ref().ok().map(|o| {
+            serde_json::json!({
+                "layer_id": o.layer.id,
+                "snapshot": o.snapshot,
+                "duplicate_ids": o.duplicate_ids,
+            })
+        });
+        job.finish(outcome, Vec::new(), value)
+    }
+
+    /// Begin, prepare and commit on the caller's thread: the CLI and the
+    /// `catalog.acquisition.run` row. The job is inline (the engine lock is
+    /// held for the download, as `terrain.layer_url.import` holds it), so
+    /// an admission hold is refused rather than waited on; Cancel reaches
+    /// it from another thread through the registry.
+    pub fn run_acquisition(
+        &mut self,
+        plan: AcquisitionPlan,
+        request: JobRequest,
+        options: AcquisitionOptions,
+    ) -> Result<Started<AcquisitionOutcome>, SessionError> {
+        let snapshot = match self.begin_acquisition_job(plan, request, options, true)? {
+            Started::New(snapshot) => snapshot,
+            Started::Existing(record) => return Ok(Started::Existing(record)),
+        };
+        let prepared = snapshot.prepare()?;
+        self.commit_acquisition(prepared).map(Started::New)
+    }
+}
+
+impl AcquisitionSnapshot {
+    pub fn job_id(&self) -> &JobId {
+        self.job.id()
+    }
+
+    /// Run the stages `resolve_release` to `clip_write` off the lock; see
+    /// the module documentation. On failure or cancel the job ends and
+    /// nothing remains staged.
+    pub fn prepare(self) -> Result<PreparedAcquisition, SessionError> {
+        let AcquisitionSnapshot {
+            job,
+            cancel,
+            plan,
+            descriptor,
+            runner,
+            vector,
+            options,
+            basis,
+        } = self;
+        let flag = cancel.clone();
+        if let Err(error) = job.start_unless_cancelled(&move || flag.load(Ordering::Acquire)) {
+            return job.finish(Err(error), Vec::new(), None);
+        }
+        let staging = match options.staging_dir.as_deref() {
+            Some(dir) => tempfile::Builder::new()
+                .prefix("carto-acquisition-")
+                .tempdir_in(dir),
+            None => tempfile::Builder::new()
+                .prefix("carto-acquisition-")
+                .tempdir(),
+        };
+        let staging = match staging {
+            Ok(staging) => staging,
+            Err(e) => {
+                let error = SessionError::Other(format!("making the staging directory: {e}"));
+                return job.finish(Err(error), Vec::new(), None);
+            }
+        };
+        let default_sleeper = CancellableSleep(cancel.clone());
+        let mut cx = StageContext {
+            job: &job,
+            cancel: &cancel,
+            staging: staging.path(),
+            limits: &options.limits,
+            sleeper: options
+                .sleeper
+                .as_deref()
+                .unwrap_or(&default_sleeper as &dyn Sleeper),
+            hook: options.stage_hook.as_deref(),
+            stage: Stage::ResolveRelease,
+            reached: Vec::new(),
+        };
+        let result = (|| {
+            let delivered = runner.run(&plan, &descriptor, &mut cx)?;
+            cx.enter(Stage::ClipWrite)?;
+            let written = write_working_copy(&plan, &descriptor, vector, delivered, &cx)?;
+            if cx.cancelled() {
+                return Err(SessionError::Cancelled);
+            }
+            Ok(written)
+        })();
+        drop(cx);
+        match result {
+            Ok((prepared, snapshot, duplicate_ids)) => Ok(PreparedAcquisition {
+                job,
+                cancel,
+                plan,
+                vector: prepared,
+                snapshot,
+                duplicate_ids,
+                hook: options.stage_hook.clone(),
+                basis,
+                _staging: staging,
+            }),
+            Err(error) => {
+                drop(staging);
+                job.finish(Err(error), Vec::new(), None)
+            }
+        }
+    }
+}
+
+impl PreparedAcquisition {
+    pub fn job_id(&self) -> &JobId {
+        self.job.id()
+    }
+
+    /// What was delivered, as the job's result will record it.
+    pub fn snapshot(&self) -> &SourceSnapshot {
+        &self.snapshot
+    }
+
+    /// Feature-key values that occur more than once in the working copy.
+    pub fn duplicate_ids(&self) -> &[String] {
+        &self.duplicate_ids
+    }
+}
+
+/// Write `delivered` into the private candidate database (`clip_write`):
+/// import, clip to the frozen area when the plan says so, list duplicate
+/// feature keys, and record the [`SourceSnapshot`].
+fn write_working_copy(
+    plan: &AcquisitionPlan,
+    descriptor: &DatasetDescriptor,
+    mut vector: VectorImportSnapshot,
+    delivered: Delivered,
+    cx: &StageContext<'_>,
+) -> Result<(PreparedVectorImport, SourceSnapshot, Vec<String>), SessionError> {
+    vector.set_source(&delivered.file);
+    let mut prepared = vector.prepare().map_err(|error| match error {
+        SessionError::Cancelled => SessionError::Cancelled,
+        SessionError::PrivatePreparation { message, .. } => AcquisitionFailure::Verify {
+            reason: format!("the working copy could not be written: {message}"),
+        }
+        .into(),
+        other => AcquisitionFailure::Verify {
+            reason: format!("the working copy could not be written: {other}"),
+        }
+        .into(),
+    })?;
+    if cx.cancelled() {
+        return Err(SessionError::Cancelled);
+    }
+    let mut transformations = delivered.transformations;
+    let mut count = delivered.delivered_count;
+    if plan.clip {
+        count = Some(prepared.clip_to_lonlat_bounds(plan.area.bounds)?);
+        transformations.push("clipped to area".into());
+    }
+    let mut duplicate_ids = delivered.duplicate_ids;
+    if let Some(key) = &descriptor.feature_key {
+        for id in duplicate_keys(&prepared, &key.column)? {
+            if !duplicate_ids.contains(&id) {
+                duplicate_ids.push(id);
+            }
+        }
+    }
+    let delivered_area = prepared
+        .lonlat_extent()?
+        .map(GeographicBounds::from_bbox)
+        .filter(|_| count != Some(0));
+    if delivered.completeness != Completeness::Complete {
+        return Err(AcquisitionFailure::Verify {
+            reason: "the delivered data is incomplete; nothing is added".into(),
+        }
+        .into());
+    }
+    let snapshot = SourceSnapshot {
+        dataset_id: plan.dataset_id.clone(),
+        provider_id: plan.provider_id.clone(),
+        release: plan.release.clone(),
+        plan_id: plan.plan_id.clone(),
+        requested_area: plan.area.clone(),
+        delivered_area,
+        requested_detail: plan.requested_detail.clone(),
+        delivered_detail: delivered.delivered_detail,
+        delivered_count: count,
+        completeness: delivered.completeness,
+        resolved_assets: delivered.assets,
+        transformations,
+        feature_key: descriptor.feature_key.clone(),
+        licence: plan.licence.clone(),
+        attribution: plan.attribution.clone(),
+        retrieved_on: utc_today(),
+        credential: plan.credential.clone(),
+    };
+    Ok((prepared, snapshot, duplicate_ids))
+}
+
+/// Values of `column` that occur more than once in the candidate table;
+/// none when the delivered data has no such column (the key is the
+/// descriptor's promise, not the data's).
+fn duplicate_keys(
+    prepared: &PreparedVectorImport,
+    column: &str,
+) -> Result<Vec<String>, SessionError> {
+    let Some((table, _)) = prepared.table() else {
+        return Ok(Vec::new());
+    };
+    let database = prepared.candidate();
+    if !database.describe(table)?.iter().any(|c| c.name == column) {
+        return Err(AcquisitionFailure::Verify {
+            reason: format!("the delivered data has no {column} column, its feature key"),
+        }
+        .into());
+    }
+    let c = carto_data::quote_ident(column);
+    let rows = database.query_json(&format!(
+        "SELECT CAST({c} AS VARCHAR) AS id FROM {} WHERE {c} IS NOT NULL \
+         GROUP BY 1 HAVING count(*) > 1 ORDER BY 1",
+        carto_data::quote_ident(table)
+    ))?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| serde_json::from_str::<serde_json::Value>(row).ok())
+        .filter_map(|v| v["id"].as_str().map(str::to_owned))
+        .collect())
+}
+
+/// The lowercase hex SHA-256 of a file, read in chunks.
+pub(crate) fn sha256_file(path: &std::path::Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+/// Today in UTC, `YYYY-MM-DD`.
+fn utc_today() -> String {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    civil_date((seconds / 86_400) as i64)
+}
+
+/// The proleptic Gregorian date `days` after 1970-01-01 (H. Hinnant's
+/// `civil_from_days`).
+fn civil_date(days: i64) -> String {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// The default [`Sleeper`]: real time, in short steps, so Cancel ends the
+/// wait.
+struct CancellableSleep(Arc<AtomicBool>);
+
+impl Sleeper for CancellableSleep {
+    fn sleep(&self, d: Duration) {
+        let end = std::time::Instant::now() + d;
+        while !self.0.load(Ordering::Acquire) {
+            let Some(left) = end.checked_duration_since(std::time::Instant::now()) else {
+                return;
+            };
+            std::thread::sleep(left.min(Duration::from_millis(50)));
+        }
+    }
+}

@@ -38,6 +38,8 @@ test-support = []
 offscreen = ["carto-render/offscreen"]
 
 [dev-dependencies]
+# The #335 loopback fault server, fixture pack and conformance suite (#336).
+carto-testkit = { workspace = true, features = ["catalog"] }
 # Reads exported JPEGs and TIFFs back in tests; carto-data's revision.
 gdal = { git = "https://github.com/georust/gdal", rev = "c0a6266b987a2c2d44aea9956c2cae1ed71445cf" }
 carto-render = { workspace = true, features = ["offscreen"] }
