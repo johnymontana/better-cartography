@@ -65,7 +65,10 @@ impl Engine {
     /// and `job_record`, Cancel through `cancel_job(job_id)`, the result
     /// (`{"layer_id", "snapshot", "duplicate_ids"}`) in
     /// `JobRecord.result_json`. A retried `idempotency_key` returns the
-    /// recorded job's id and starts nothing.
+    /// recorded job's id and starts nothing while that job is live or after
+    /// it completed; after it was cancelled or failed the same key starts a
+    /// new job (`Session::acquisition_retry_request`), so the plan's id can
+    /// be the key and Add after Cancel still retries.
     pub fn catalog_acquisition_run(
         self: Arc<Self>,
         plan_json: String,
@@ -77,9 +80,10 @@ impl Engine {
             idempotency_key,
             label: None,
         };
-        let snapshot = match self
-            .with(|s| s.begin_acquisition(plan, request, AcquisitionOptions::default()))?
-        {
+        let snapshot = match self.with(|s| {
+            let request = s.acquisition_retry_request(request);
+            s.begin_acquisition(plan, request, AcquisitionOptions::default())
+        })? {
             Started::New(snapshot) => snapshot,
             Started::Existing(record) => return Ok(record.id.to_string()),
         };
@@ -289,6 +293,68 @@ mod tests {
                 .clone()
                 .catalog_acquisition_run("{".into(), None)
                 .is_err()
+        );
+    }
+
+    /// The plan's id as the key (#52's Add button): Add after Cancel starts
+    /// a new job; a second click while it runs replays it.
+    #[test]
+    fn catalog_ffi_plan_id_key_retries_after_cancel() {
+        use carto_testkit::catalog::server::{Fault, FaultServer, Gate, Resource};
+        let server = FaultServer::start();
+        let bytes = carto_testkit::catalog::fixtures::read("vector/places-v1.geojson");
+        let resource = Resource::new(bytes, "\"v1\"", "application/geo+json");
+        let gate = Gate::new();
+        let route = carto_catalog::FIXTURE_ASSET_PATH;
+        server.script(
+            route,
+            vec![
+                Fault::PauseBody {
+                    resource: resource.clone(),
+                    after_bytes: 600,
+                    gate: gate.clone(),
+                },
+                Fault::Ok(resource),
+            ],
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, plan) = fixture(&server, dir.path());
+        let key: serde_json::Value = serde_json::from_str(&plan).unwrap();
+        let key = key["plan_id"].as_str().unwrap().to_string();
+        let first = engine
+            .clone()
+            .catalog_acquisition_run(plan.clone(), Some(key.clone()))
+            .unwrap();
+        assert!(server.wait_for_sent(route, 600, std::time::Duration::from_secs(20)));
+        // A double click while it runs: the same job.
+        assert_eq!(
+            engine
+                .clone()
+                .catalog_acquisition_run(plan.clone(), Some(key.clone()))
+                .unwrap(),
+            first
+        );
+        assert!(engine.cancel_job(first.clone()).unwrap());
+        assert_eq!(
+            wait_for(&engine, &first).state,
+            crate::jobs::JobState::Cancelled
+        );
+        gate.release();
+        // Add again with the same plan: a new job, which adds the layer.
+        let second = engine
+            .clone()
+            .catalog_acquisition_run(plan.clone(), Some(key.clone()))
+            .unwrap();
+        assert_ne!(second, first);
+        let done = wait_for(&engine, &second);
+        assert_eq!(done.state, crate::jobs::JobState::Completed, "{done:?}");
+        // After completion the key replays the completed job.
+        assert_eq!(
+            engine
+                .clone()
+                .catalog_acquisition_run(plan, Some(key))
+                .unwrap(),
+            second
         );
     }
 

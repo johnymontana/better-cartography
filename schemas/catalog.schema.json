@@ -1147,7 +1147,7 @@
           }
         },
         "transformations": {
-          "description": "What was done to the delivered data, in order (\"clipped to area\").",
+          "description": "What was done to the delivered data, in order (e.g.\n[`KEPT_INTERSECTING_AREA`](crate::KEPT_INTERSECTING_AREA)).",
           "type": "array",
           "items": {
             "type": "string"

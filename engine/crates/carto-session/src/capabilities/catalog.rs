@@ -187,7 +187,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Catalog,
         kind: Kind::Job,
-        summary: "Add to Map: run a reviewed acquisition plan as one cancellable network job (stages resolve_release … add_layer with byte counts), refused when the plan is blocked, inconsistent or stale (the document changed since it was frozen). Publishes the clipped working copy as one Undo step and returns the source snapshot; Cancel or failure at any stage adds nothing.",
+        summary: "Add to Map: run a reviewed acquisition plan as one cancellable network job (stages resolve_release … add_layer with byte counts), refused when the plan is blocked, inconsistent or stale (the document changed since it was frozen). Publishes the working copy (with clip, only the features intersecting the area) as one Undo step and returns the source snapshot; Cancel or failure at any stage adds nothing.",
         arguments: &[
             arg(
                 "plan_id",
@@ -226,6 +226,7 @@ pub(super) const ROWS: &[Capability] = &[
         ],
         bindings: Bindings {
             session: &[
+                "Session.acquisition_retry_request",
                 "Session.begin_acquisition",
                 "Session.commit_acquisition",
                 "Session.run_acquisition",

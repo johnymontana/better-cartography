@@ -66,4 +66,30 @@ struct CatalogJobPresentationTests {
             #expect(NetworkJobPresentation.stageTitle(stage) != stage, "\(stage)")
         }
     }
+
+    @Test func lateEventsDoNotReviveAnEndedJob() {
+        let document = MapDocument(); defer { document.close() }
+        let model = CatalogJobModel(document: document)
+        model.observe(record(.running, stage: "download", done: 10), sequence: 4)
+        #expect(model.live?.id == "job-1")
+        model.observe(record(.completed, stage: "add_layer"), sequence: 9)
+        // A running event created earlier, delivered after completion.
+        model.observe(record(.running, stage: "verify"), sequence: 6)
+        #expect(model.live == nil)
+        #expect(model.last?.state == .completed)
+        // A listed record read after the event is not newer than it.
+        model.observe(record(.running, stage: "download"))
+        #expect(model.live == nil)
+    }
+
+    @Test func olderEventsForALiveJobAreDropped() {
+        let document = MapDocument(); defer { document.close() }
+        let model = CatalogJobModel(document: document)
+        model.observe(record(.running, stage: "verify"), sequence: 7)
+        model.observe(record(.running, stage: "download", done: 1), sequence: 5)
+        #expect(model.live?.progress?.stage == "verify")
+        // A listed record does not override what an event reported.
+        model.observe(record(.queued, stage: nil))
+        #expect(model.live?.progress?.stage == "verify")
+    }
 }

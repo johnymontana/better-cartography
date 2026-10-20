@@ -183,6 +183,9 @@ pub enum Fault {
     /// 401 unless `Authorization: Bearer <token>` is sent and
     /// [`FaultServer::expire_auth`] has not been called; otherwise `then`.
     RequireBearer { token: String, then: Box<Fault> },
+    /// `status` (403, 405, 501 …) to a HEAD, as signed object-store URLs
+    /// and some servers answer; every other method gets `then`.
+    RefuseHead { status: u16, then: Box<Fault> },
 }
 
 /// One request as the server saw it, redacted.
@@ -577,6 +580,10 @@ fn validate(fault: &Fault) {
             assert!(!token.is_empty() && !token.contains(['\r', '\n']));
             validate(then);
         }
+        Fault::RefuseHead { status, then } => {
+            assert!((400..=599).contains(status), "status {status}");
+            validate(then);
+        }
         _ => {}
     }
 }
@@ -749,6 +756,12 @@ fn resolve(fault: Option<Fault>, request: &Request, auth_expired: bool) -> Reply
                         )],
                         Vec::new(),
                     );
+                }
+                fault = *then;
+            }
+            Fault::RefuseHead { status, then } => {
+                if request.method.eq_ignore_ascii_case("HEAD") {
+                    return Reply::simple(status, Vec::new(), Vec::new());
                 }
                 fault = *then;
             }

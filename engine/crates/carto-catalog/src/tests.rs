@@ -519,7 +519,7 @@ fn descriptor_plan_snapshot_round_trip_json() {
             etag: Some("\"e\"".into()),
             last_modified: None,
         }],
-        transformations: vec!["clipped to area".into()],
+        transformations: vec![crate::KEPT_INTERSECTING_AREA.into()],
         feature_key: None,
         licence: plan.licence.clone(),
         attribution: plan.attribution.clone(),

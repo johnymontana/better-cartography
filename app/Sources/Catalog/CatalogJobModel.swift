@@ -17,21 +17,27 @@ final class CatalogJobModel {
     @ObservationIgnored private weak var document: MapDocument?
     @ObservationIgnored private var subscription: UUID?
     @ObservationIgnored private var relay: Relay?
+    /// The newest event sequence applied per job id. Events reach the main
+    /// actor through separate tasks, which need not run in order.
+    @ObservationIgnored private var sequences: [String: UInt64] = [:]
+    /// Jobs seen in a terminal state; a terminal state is final.
+    @ObservationIgnored private var ended: Set<String> = []
 
     init(document: MapDocument) {
         self.document = document
     }
 
-    /// Read the engine's current jobs, then follow its events. Called by
-    /// the pill and the card when they appear; idempotent.
+    /// Follow the engine's job events, then read its current jobs, so a job
+    /// that ends between the two is still seen. Called by the pill and the
+    /// card when they appear; idempotent.
     func attach() {
         guard let document, subscription == nil, let bridge = document.agentJobBridge else { return }
-        for record in document.engine.jobList() { observe(record) }
-        let relay = Relay { [weak self] record in
-            Task { @MainActor in self?.observe(record) }
+        let relay = Relay { [weak self] sequence, record in
+            Task { @MainActor in self?.observe(record, sequence: sequence) }
         }
         self.relay = relay
         subscription = bridge.add(observer: relay)
+        for record in document.engine.jobList() { observe(record) }
     }
 
     func detach() {
@@ -46,12 +52,25 @@ final class CatalogJobModel {
         _ = try? document.engine.cancelJob(jobId: live.id)
     }
 
-    func observe(_ record: JobRecord) {
-        guard record.operationId == NetworkJobPresentation.operationID else { return }
+    /// Apply `record`. An event (`sequence` set) older than one already
+    /// applied for the job is dropped; a listed record (`sequence` nil)
+    /// applies only to a job no event has reported yet. Nothing moves a job
+    /// back from a terminal state.
+    func observe(_ record: JobRecord, sequence: UInt64? = nil) {
+        guard record.operationId == NetworkJobPresentation.operationID,
+              !ended.contains(record.id) else { return }
+        if let sequence {
+            if let seen = sequences[record.id], seen >= sequence { return }
+            sequences[record.id] = sequence
+        } else if sequences[record.id] != nil {
+            return
+        }
         switch record.state {
         case .queued, .running, .cancelling:
             live = record
         case .completed, .failed, .cancelled, .unknownEffect:
+            ended.insert(record.id)
+            sequences[record.id] = nil
             if live?.id == record.id || live == nil { live = nil }
             last = record
         }
@@ -60,11 +79,11 @@ final class CatalogJobModel {
     /// Hears the engine's job events on the engine's thread and hands them
     /// to the main actor; it never calls the engine.
     private final class Relay: JobObserver, Sendable {
-        let forward: @Sendable (JobRecord) -> Void
-        init(_ forward: @escaping @Sendable (JobRecord) -> Void) { self.forward = forward }
+        let forward: @Sendable (UInt64, JobRecord) -> Void
+        init(_ forward: @escaping @Sendable (UInt64, JobRecord) -> Void) { self.forward = forward }
         func jobChanged(event: JobEvent) {
             guard event.job.operationId == NetworkJobPresentation.operationID else { return }
-            forward(event.job)
+            forward(event.sequence, event.job)
         }
     }
 }

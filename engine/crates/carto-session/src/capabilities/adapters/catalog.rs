@@ -162,9 +162,9 @@ fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         .snapshot
         .transformations
         .iter()
-        .any(|t| t == "clipped to area")
+        .any(|t| t == carto_catalog::KEPT_INTERSECTING_AREA)
     {
-        ", clipped to the area"
+        ", the features intersecting the area"
     } else {
         ""
     };
@@ -520,7 +520,7 @@ mod tests {
         assert_eq!(revision, before + 1, "one commit");
         assert_eq!(
             summary,
-            "Added “Fixture Places”: 7 features from Catalog fixture pack v1, clipped to the area"
+            "Added “Fixture Places”: 7 features from Catalog fixture pack v1, the features intersecting the area"
         );
         assert_eq!(result["duplicate_ids"], json!(["E"]));
         assert_eq!(result["warnings"], json!([]));
@@ -701,7 +701,11 @@ mod tests {
             "{}",
             outcome.to_json()
         );
-        assert!(server.requests_for(carto_catalog::FIXTURE_ASSET_PATH).len() >= 1);
+        assert!(
+            !server
+                .requests_for(carto_catalog::FIXTURE_ASSET_PATH)
+                .is_empty()
+        );
         assert_eq!(s.revision(), revision);
         assert_eq!(s.project_json().unwrap(), before);
         assert!(s.take_change_events().is_empty());

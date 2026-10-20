@@ -785,9 +785,11 @@ impl Database {
     /// Delete the rows of `table` whose geometry does not intersect the
     /// lon/lat rectangle `bounds` (`[west, south, east, north]`, EPSG:4326),
     /// tested in the column's CRS `crs` (the rectangle is transformed when
-    /// that is not EPSG:4326); returns the rows left. An acquisition clips
-    /// its private working copy with it (#336); a row with no geometry is
-    /// outside every area.
+    /// that is not EPSG:4326, by its four corners, which is approximate for
+    /// a projected CRS); returns the rows left. This selects rows; it does
+    /// not cut geometry, so a feature crossing the boundary is kept whole.
+    /// An acquisition filters its private working copy with it (#336); a
+    /// row with no geometry is outside every area.
     pub fn clip_to_lonlat(
         &self,
         table: &str,

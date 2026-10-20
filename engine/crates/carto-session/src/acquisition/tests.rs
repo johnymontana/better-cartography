@@ -160,7 +160,10 @@ fn completed_add_is_one_undo_step_with_snapshot() {
     let delivered = snapshot.delivered_area.unwrap();
     assert!(plan.area.bounds.contains(&delivered), "{delivered:?}");
     assert_eq!(snapshot.completeness, Completeness::Complete);
-    assert_eq!(snapshot.transformations, ["clipped to area"]);
+    assert_eq!(
+        snapshot.transformations,
+        [carto_catalog::KEPT_INTERSECTING_AREA]
+    );
     assert_eq!(snapshot.feature_key.as_ref().unwrap().column, "id");
     assert_eq!(snapshot.credential, CredentialRef::None);
     let asset = &snapshot.resolved_assets[0];
@@ -200,6 +203,72 @@ fn completed_add_is_one_undo_step_with_snapshot() {
     assert_eq!(log[0].method, "HEAD");
     assert_eq!(log[1].headers["range"], "bytes=0-1229");
     assert_eq!(log[1].headers["if-match"], "\"v1\"");
+}
+
+/// A server that refuses HEAD (403 from a GET-signed URL, 405, 501): the
+/// size comes from a one-byte range GET, and the add completes; a 403 to
+/// the GET too still asks for the credential.
+#[test]
+fn a_refused_head_falls_back_to_a_range_probe() {
+    let server = FaultServer::start();
+    let (mut s, _dir) = session(&server);
+    let staging = tempfile::tempdir().unwrap();
+    let resource = Resource::new(places(), "\"v1\"", "application/geo+json");
+    for status in [403, 405, 501] {
+        server.script(
+            FIXTURE_ASSET_PATH,
+            vec![Fault::RefuseHead {
+                status,
+                then: Box::new(Fault::Ok(resource.clone())),
+            }],
+        );
+        let seen = server.requests_for(FIXTURE_ASSET_PATH).len();
+        let job = Arc::new(OnceLock::new());
+        let opts = options(&s, staging.path(), None, job.clone());
+        let planned = plan(&s);
+        let outcome = run_split(&mut s, planned, opts, &job).unwrap();
+        assert_eq!(outcome.snapshot.delivered_count, Some(7), "{status}");
+        assert_eq!(
+            outcome.snapshot.resolved_assets[0].bytes,
+            Some(carto_catalog::FIXTURE_ASSET_BYTES)
+        );
+        let log = &server.requests_for(FIXTURE_ASSET_PATH)[seen..];
+        let methods: Vec<_> = log
+            .iter()
+            .map(|r| (r.method.as_str(), r.headers.get("range").cloned()))
+            .collect();
+        assert_eq!(
+            methods,
+            [
+                ("HEAD", None),
+                ("GET", Some("bytes=0-0".to_string())),
+                ("GET", Some("bytes=0-1229".to_string())),
+            ],
+            "{status}"
+        );
+        s.undo().unwrap();
+    }
+    // 403 to the GET as well: a credential is needed.
+    server.script(
+        FIXTURE_ASSET_PATH,
+        vec![Fault::Status {
+            code: 403,
+            body: Vec::new(),
+            headers: Vec::new(),
+        }],
+    );
+    let job = Arc::new(OnceLock::new());
+    let opts = options(&s, staging.path(), None, job.clone());
+    let planned = plan(&s);
+    let error = run_split(&mut s, planned, opts, &job).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            SessionError::Acquisition(AcquisitionFailure::AuthRequired { .. })
+        ),
+        "{error}"
+    );
+    assert!(staged(staging.path()).is_empty());
 }
 
 #[test]

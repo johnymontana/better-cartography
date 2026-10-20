@@ -30,7 +30,7 @@ struct NetworkJobPresentation: Equatable {
         case "list_tiles": "Listing tiles"
         case "download": "Downloading"
         case "verify": "Verifying schema, CRS and feature counts"
-        case "clip_write": "Clipping to the area · writing working copy"
+        case "clip_write": "Keeping features in the area · writing working copy"
         case "add_layer": "Adding layer to the map"
         default: stage
         }

@@ -15,7 +15,8 @@
 //! 2. [`AcquisitionSnapshot::prepare`], off the lock: the runner resolves
 //!    the release, downloads in bounded ranges and verifies into a private
 //!    staging directory, then the working copy is written into a private
-//!    candidate database and clipped to the plan's frozen area. Every stage
+//!    candidate database, keeping (with `clip`) only the features that
+//!    intersect the plan's frozen area; geometry is not cut. Every stage
 //!    boundary and every chunk checks for Cancel.
 //! 3. [`Session::commit_acquisition`], under the lock: `add_layer` checks
 //!    the document is still the one planned (identity, data, CRS, and
@@ -183,7 +184,7 @@ pub struct AcquisitionSnapshot {
     basis: Basis,
 }
 
-/// A downloaded, verified and clipped working copy, not yet published.
+/// A downloaded, verified and area-filtered working copy, not yet published.
 /// Dropping it publishes nothing, removes its staging and ends the job
 /// (cancelled when a cancel was requested, else failed).
 pub struct PreparedAcquisition {
@@ -280,6 +281,35 @@ impl Session {
             .map_err(|e| SessionError::Other(e.to_string()))?;
         self.acquisition_catalog = Some(Arc::new(catalog));
         Ok(())
+    }
+
+    /// `request` with its idempotency key moved past any cancelled or
+    /// failed acquisition it names, for a caller whose key is the plan's id
+    /// (the app's Add to Map, #52): a second click while the job is live,
+    /// or after it completed, still replays that job, but Add after Cancel
+    /// or a failure starts a new one instead of returning the ended job.
+    /// The retry key is `<key>#<n>`, the first that names no ended job.
+    pub fn acquisition_retry_request(&self, mut request: JobRequest) -> JobRequest {
+        let Some(base) = request.idempotency_key.clone() else {
+            return request;
+        };
+        let ended = |key: &str| {
+            self.jobs.existing_key(key).is_some_and(|r| {
+                r.operation_id.as_deref() == Some(ACQUISITION_OPERATION)
+                    && matches!(
+                        r.state,
+                        crate::JobState::Cancelled | crate::JobState::Failed
+                    )
+            })
+        };
+        let mut key = base.clone();
+        let mut n = 1u32;
+        while ended(&key) {
+            n += 1;
+            key = format!("{base}#{n}");
+        }
+        request.idempotency_key = Some(key);
+        request
     }
 
     /// Check `plan` and register its job; see the module documentation.
@@ -621,7 +651,7 @@ fn write_working_copy(
     let mut count = delivered.delivered_count;
     if plan.clip {
         count = Some(prepared.clip_to_lonlat_bounds(plan.area.bounds)?);
-        transformations.push("clipped to area".into());
+        transformations.push(carto_catalog::KEPT_INTERSECTING_AREA.into());
     }
     let mut duplicate_ids = delivered.duplicate_ids;
     if let Some(key) = &descriptor.feature_key {

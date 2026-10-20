@@ -269,6 +269,9 @@ impl Client<'_> {
                         return Err(SessionError::Cancelled);
                     }
                 }
+                // A HEAD's 403 is often a GET-signed URL refusing the
+                // method: the probe falls back to a range GET.
+                403 if head => return Ok(response),
                 401 | 403 => {
                     return Err(AcquisitionFailure::AuthRequired {
                         credential: self.credential.clone(),
@@ -304,15 +307,24 @@ impl Client<'_> {
         }
     }
 
-    /// `resolve_release`: the file's size and validators.
+    /// `resolve_release`: the file's size and validators, from a HEAD. A
+    /// server that refuses HEAD (403 from a GET-signed object-store URL,
+    /// 405, 501) is asked again with a one-byte range GET, the length read
+    /// from its Content-Range; a 401/403 to that GET asks for the
+    /// credential.
     fn probe(&self, cx: &StageContext<'_>, location: &str) -> Result<Probe, SessionError> {
         let response = self.send(cx, self.request(cx, location, 0), true)?;
+        let (response, length) = if matches!(response.status, 403 | 405 | 501) {
+            self.range_probe(cx, location)?
+        } else {
+            let length = response
+                .header("content-length")
+                .and_then(|v| v.parse::<u64>().ok());
+            (response, length)
+        };
         if !(200..300).contains(&response.status) {
             return Err(Self::failed(location, &response).into());
         }
-        let length = response
-            .header("content-length")
-            .and_then(|v| v.parse::<u64>().ok());
         let cap = cx.limits().max_download_bytes;
         if let Some(bytes) = length
             && bytes > cap
@@ -324,6 +336,49 @@ impl Client<'_> {
             etag: response.header("etag").map(str::to_owned),
             last_modified: response.header("last-modified").map(str::to_owned),
         })
+    }
+
+    /// The HEAD fallback: `Range: bytes=0-0`. A 206 gives the length in its
+    /// Content-Range (`*` leaves it unknown); a server that ignores Range
+    /// sends more than the one byte asked for, which is not read, and
+    /// leaves the length unknown too: the download learns it then.
+    fn range_probe(
+        &self,
+        cx: &StageContext<'_>,
+        location: &str,
+    ) -> Result<(HttpResponse, Option<u64>), SessionError> {
+        let request = HttpRequest {
+            range: Some((0, 0)),
+            ..self.request(cx, location, 1)
+        };
+        let Some(response) = cx.fetch_within(request)? else {
+            let ok = HttpResponse {
+                status: 200,
+                headers: Default::default(),
+                bytes: Vec::new(),
+            };
+            return Ok((ok, None));
+        };
+        match response.status {
+            429 => {
+                return Err(AcquisitionFailure::Throttled {
+                    retry_after_s: retry_after(&response),
+                }
+                .into());
+            }
+            401 | 403 => {
+                return Err(AcquisitionFailure::AuthRequired {
+                    credential: self.credential.clone(),
+                }
+                .into());
+            }
+            _ => {}
+        }
+        let length = match response.status {
+            206 => content_range(&response).and_then(|(_, _, total)| total),
+            _ => None,
+        };
+        Ok((response, length))
     }
 
     /// `download`: the whole file into `path`, in byte ranges.

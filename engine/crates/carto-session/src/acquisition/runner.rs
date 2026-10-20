@@ -104,6 +104,21 @@ impl StageContext<'_> {
         carto_data::http::fetch(&request, self.cancel).map_err(|e| self.http_error(&request, e))
     }
 
+    /// [`fetch`](Self::fetch), but a body longer than `request.limit` is
+    /// `None` rather than a failure: a probe that asked for one byte from a
+    /// server that ignores Range.
+    pub(crate) fn fetch_within(
+        &self,
+        request: HttpRequest<'_>,
+    ) -> Result<Option<HttpResponse>, SessionError> {
+        self.check()?;
+        match carto_data::http::fetch(&request, self.cancel) {
+            Ok(response) => Ok(Some(response)),
+            Err(HttpError::TooLarge { .. }) => Ok(None),
+            Err(error) => Err(self.http_error(&request, error)),
+        }
+    }
+
     /// One HEAD, cancelled with the job.
     pub(crate) fn head(&self, request: HttpRequest<'_>) -> Result<HttpResponse, SessionError> {
         self.check()?;

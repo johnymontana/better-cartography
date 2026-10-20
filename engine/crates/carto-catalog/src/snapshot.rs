@@ -58,7 +58,8 @@ pub struct SourceSnapshot {
     pub delivered_count: Option<u64>,
     pub completeness: Completeness,
     pub resolved_assets: Vec<ResolvedAsset>,
-    /// What was done to the delivered data, in order ("clipped to area").
+    /// What was done to the delivered data, in order (e.g.
+    /// [`KEPT_INTERSECTING_AREA`](crate::KEPT_INTERSECTING_AREA)).
     pub transformations: Vec<String>,
     pub feature_key: Option<FeatureKey>,
     pub licence: Licence,
@@ -67,3 +68,10 @@ pub struct SourceSnapshot {
     pub retrieved_on: String,
     pub credential: CredentialRef,
 }
+
+/// The transformation an acquisition records when it keeps only the
+/// features whose geometry intersects the area (#336). The geometry is not
+/// cut: a line or polygon crossing the boundary is kept whole, so this is
+/// not reported as clipping. The area's envelope is transformed into the
+/// source CRS by its corners, which is approximate for a projected source.
+pub const KEPT_INTERSECTING_AREA: &str = "kept features intersecting the area";
