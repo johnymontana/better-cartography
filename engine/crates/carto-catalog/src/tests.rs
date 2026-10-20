@@ -767,3 +767,68 @@ fn an_unsupported_area_blocks_and_estimates_nothing() {
     assert_eq!(blocked.estimates.download_bytes.value, None);
     assert!(blocked.estimates.all_explained());
 }
+
+/// The fixture provider plans like Natural Earth: one pinned file, known
+/// licence, estimates from what it was given or unknown with a reason.
+#[test]
+fn fixture_provider_plans_a_runnable_pinned_file() {
+    let asset = ResolvedAsset {
+        location: "http://127.0.0.1:9/vector/places-v1.geojson".into(),
+        bytes: Some(1230),
+        sha256: Some("ab".repeat(32)),
+        etag: None,
+        last_modified: None,
+    };
+    let provider = FixtureProvider::new("http://127.0.0.1:9/", vec![asset], Some(8));
+    let catalog = Catalog::from_providers(vec![Box::new(provider)], "2026-10-19").unwrap();
+    let d = catalog.describe(FIXTURE_DATASET_ID).unwrap();
+    assert_eq!(
+        d.source_location,
+        "http://127.0.0.1:9/vector/places-v1.geojson"
+    );
+    assert_eq!(d.network.destination_host, "127.0.0.1:9");
+    assert_eq!(d.feature_key.as_ref().unwrap().column, "id");
+    let bounds = GeographicBounds {
+        west: 9.0,
+        south: 49.0,
+        east: 11.0,
+        north: 51.0,
+    };
+    let area = Area::freeze(
+        AreaKind::MapExtent,
+        bounds,
+        "EPSG:4326",
+        Bbox::new(9.0, 49.0, 11.0, 51.0),
+        3,
+    )
+    .unwrap();
+    let request = PlanRequest {
+        dataset_id: FIXTURE_DATASET_ID.into(),
+        area: AreaKind::MapExtent,
+        clip: true,
+        layer_name: None,
+        credential: CredentialRef::None,
+    };
+    let plan = catalog.plan(&request, area.clone()).unwrap();
+    assert!(plan.acquirable && plan.is_consistent());
+    let stages: Vec<&str> = plan.stages.iter().map(|s| s.as_str()).collect();
+    assert_eq!(
+        stages,
+        [
+            "resolve_release",
+            "download",
+            "verify",
+            "clip_write",
+            "add_layer"
+        ]
+    );
+    assert_eq!(plan.estimates.features.value, Some(8));
+    assert_eq!(plan.estimates.download_bytes.value, Some(1230));
+    assert!(plan.estimates.all_explained());
+    assert_eq!(plan.requested_detail, None);
+    // Unmeasured: unknown, with a reason.
+    let bare = FixtureProvider::new("http://127.0.0.1:9", Vec::new(), None);
+    let e = bare.estimate(&bare.descriptors()[0], Some(&area));
+    assert_eq!(e.download_bytes.value, None);
+    assert!(e.all_explained());
+}

@@ -9,6 +9,8 @@ pub mod db;
 pub mod derived_vector;
 mod domain;
 pub mod generalization;
+// Bounded, cancellable HTTP GET for data acquisition (#336).
+pub mod http;
 pub mod join;
 pub use join::JoinSummary;
 mod import_diagnostics;

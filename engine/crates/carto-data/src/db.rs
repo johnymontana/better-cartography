@@ -782,6 +782,37 @@ impl Database {
         })
     }
 
+    /// Delete the rows of `table` whose geometry does not intersect the
+    /// lon/lat rectangle `bounds` (`[west, south, east, north]`, EPSG:4326),
+    /// tested in the column's CRS `crs` (the rectangle is transformed when
+    /// that is not EPSG:4326); returns the rows left. An acquisition clips
+    /// its private working copy with it (#336); a row with no geometry is
+    /// outside every area.
+    pub fn clip_to_lonlat(
+        &self,
+        table: &str,
+        geometry_column: &str,
+        crs: &str,
+        bounds: [f64; 4],
+    ) -> Result<i64, DataError> {
+        if bounds.iter().any(|v| !v.is_finite()) || bounds[0] >= bounds[2] || bounds[1] >= bounds[3]
+        {
+            return Err(DataError::Other(
+                "the clip area is not a lon/lat rectangle".into(),
+            ));
+        }
+        let (t, g) = (quote_ident(table), quote_ident(geometry_column));
+        let envelope = format!(
+            "ST_MakeEnvelope({}, {}, {}, {})",
+            bounds[0], bounds[1], bounds[2], bounds[3]
+        );
+        let envelope = transform_sql(&envelope, "EPSG:4326", crs);
+        self.execute_batch(&format!(
+            "DELETE FROM {t} WHERE {g} IS NULL OR NOT ST_Intersects({g}::GEOMETRY, {envelope});"
+        ))?;
+        self.row_count(table)
+    }
+
     /// Check that `ST_Transform`, which uses DuckDB's own PROJ, can project
     /// into `crs`. GDAL accepts spellings that PROJ does not (`EPSGA:4326`,
     /// `CRS:84`, `osgb:BNG`), so a CRS that passes
