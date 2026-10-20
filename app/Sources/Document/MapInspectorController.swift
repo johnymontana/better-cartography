@@ -37,6 +37,9 @@ final class MapInspectorController: NSViewController {
     private var tabs: InspectorTabControl?
     private var content: NSView?
     var onSelect: ((MapInspectorTab) -> Void)?
+    /// A workspace's own inspector (the Catalog's acquisition plan, #52)
+    /// shown instead of the tabs; the tab hosts stay attached and hidden.
+    private(set) var workspaceOverride: NSViewController?
     var onShowAttributes: (() -> Void)?
 
     init(document: MapDocument, tab: MapInspectorTab) {
@@ -84,11 +87,13 @@ final class MapInspectorController: NSViewController {
         content.addSubview(host.view)
         hosts[tab] = host
     }
+    /// The tabs whose editors count as on screen (tests read it).
+    var presentedTabs: Set<MapInspectorTab> { Set(contexts.filter { $0.value.isPresented }.keys) }
     var hasPendingEdits: Bool { contexts.values.contains { $0.hasPendingFields } || document.pendingEdits.hasPendingEdits }
 
     func refreshDocumentBinding() { contexts.values.forEach { $0.refreshBinding() } }
     func setPresented(_ visible: Bool) {
-        for (tab, context) in contexts { context.isPresented = visible && tab == selectedTab }
+        for (tab, context) in contexts { context.isPresented = visible && tab == selectedTab && workspaceOverride == nil }
     }
     func prepareFocusMove() {
         guard let context = contexts[selectedTab] else { return }
@@ -106,15 +111,30 @@ final class MapInspectorController: NSViewController {
         prepareFocusMove()
         selectedTab = tab
         for (key, host) in hosts {
-            contexts[key]?.isPresented = key == tab
-            host.view.isHidden = key != tab
-            host.view.setAccessibilityHidden(key != tab)
+            contexts[key]?.isPresented = key == tab && workspaceOverride == nil
+            host.view.isHidden = key != tab || workspaceOverride != nil
+            host.view.setAccessibilityHidden(key != tab || workspaceOverride != nil)
         }
         tabs?.selectedSegment = MapInspectorTab.allCases.firstIndex(of: tab) ?? 0
         if restoringFocus, let responder = priorFocus[tab]?.value as? NSView,
            responder.window === view.window, !responder.isHiddenOrHasHiddenAncestor {
             view.window?.makeFirstResponder(responder)
         }
+    }
+    func setWorkspaceOverride(_ controller: NSViewController?) {
+        loadViewIfNeeded()
+        guard controller !== workspaceOverride, let content else { return }
+        if let old = workspaceOverride { old.view.removeFromSuperview(); old.removeFromParent() }
+        workspaceOverride = controller
+        if let controller {
+            prepareFocusMove()
+            addChild(controller)
+            controller.view.frame = content.bounds; controller.view.autoresizingMask = [.width, .height]
+            content.addSubview(controller.view)
+        }
+        tabs?.isHidden = controller != nil
+        tabs?.setAccessibilityHidden(controller != nil)
+        select(selectedTab, restoringFocus: controller == nil)
     }
     @objc private func chooseTab(_ control: NSSegmentedControl) {
         guard MapInspectorTab.allCases.indices.contains(control.selectedSegment) else { return }

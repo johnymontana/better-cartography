@@ -2084,7 +2084,10 @@
         "cli": [
           "catalog plan"
         ],
-        "native": []
+        "native": [
+          "CatalogSearchModel",
+          "CatalogPlanInspector"
+        ]
       }
     },
     {
@@ -2130,7 +2133,10 @@
         "cli": [
           "catalog describe"
         ],
-        "native": []
+        "native": [
+          "CatalogSearchModel",
+          "CatalogDetailView"
+        ]
       }
     },
     {
@@ -2214,7 +2220,10 @@
         "cli": [
           "catalog search"
         ],
-        "native": []
+        "native": [
+          "CatalogSearchModel",
+          "CatalogWorkspaceView"
+        ]
       }
     },
     {

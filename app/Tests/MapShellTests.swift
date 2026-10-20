@@ -891,12 +891,15 @@ extension MapShellTests {
             #expect(matches.first?.keyEquivalentModifierMask == [.command])
         }
         let reserved: [(String, NSEvent.ModifierFlags)] = [
-            ("d", [.command, .shift]), ("g", [.command, .shift]),
+            ("g", [.command, .shift]),
             ("a", [.command, .option]), ("r", [.command]),
         ]
         for (key, modifiers) in reserved {
             #expect(!items.contains { $0.keyEquivalent.lowercased() == key && $0.keyEquivalentModifierMask == modifiers })
         }
+        // #52 claims the reserved ⇧⌘D for View › Catalog, its only owner.
+        let catalog = items.filter { $0.keyEquivalent.lowercased() == "d" && $0.keyEquivalentModifierMask == [.command, .shift] }
+        #expect(catalog.count == 1 && catalog.first?.action == #selector(MapWindowController.toggleCatalog(_:)))
         #expect(items.contains { $0.keyEquivalent == "l" && $0.keyEquivalentModifierMask == [.command, .control] })
         #expect(items.contains { $0.keyEquivalent == "t" && $0.keyEquivalentModifierMask == [.command, .option] })
         #expect(items.contains { $0.keyEquivalent == "0" && $0.keyEquivalentModifierMask == [.command] })

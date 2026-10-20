@@ -1,0 +1,340 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import SwiftUI
+
+// Board 04 (native concept v0.2, design/native-v0.2/boards/04-catalog.jpg),
+// CAT-01 and CAT-03. Presentation ported from the concept's CatalogView,
+// DatasetRow, LicenseBadge and SidebarView; every value comes from the
+// engine's search, describe and plan replies.
+
+/// The center of the Catalog workspace: search header, results and detail.
+@MainActor
+struct CatalogWorkspaceView: View {
+    @Bindable var model: CatalogSearchModel
+    let preview: CatalogCoveragePreviewModel
+    @FocusState private var searchFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            HStack(spacing: 0) {
+                results.frame(width: 320)
+                Divider()
+                CatalogDetailView(model: model, preview: preview)
+                    .frame(minWidth: 360, idealWidth: 480, maxWidth: .infinity)
+            }
+        }
+        .onAppear {
+            if model.page == nil { model.search() }
+        }
+        .onChange(of: model.document.state.revision) { model.documentChanged() }
+        .onChange(of: model.focusRequest) { searchFocused = true }
+    }
+
+    // MARK: Search
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 15, weight: .medium)).foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+                TextField("Search datasets by name, theme, column or provider", text: $model.query)
+                    .textFieldStyle(.plain).font(.system(size: 15))
+                    .focused($searchFocused)
+                    .onSubmit { model.search() }
+                    .accessibilityLabel("Search the catalog")
+                if !model.query.isEmpty {
+                    Button { model.query = ""; model.search() } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).foregroundStyle(.tertiary)
+                        .accessibilityLabel("Clear search")
+                }
+            }
+            .padding(.horizontal, 14).frame(height: 40)
+            .background(.regularMaterial, in: .capsule)
+            .overlay(Capsule().strokeBorder(.separator))
+            chipRow
+            Label {
+                Text("Searches cached descriptors on this Mac. Nothing is requested until you add data.")
+            } icon: { Image(systemName: "lock.shield") }
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 12)
+    }
+
+    private var chipRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Text("Filters").font(.caption).foregroundStyle(.secondary)
+                ForEach(model.chips) { chip in
+                    CatalogChipView(chip: chip, model: model)
+                }
+            }
+        }
+    }
+
+    // MARK: Results
+
+    private var results: some View {
+        VStack(spacing: 0) {
+            List(selection: Binding(get: { model.selectedDatasetId }, set: { model.select($0) })) {
+                Section(model.collection.title) {
+                    if model.collection == .projectFolder {
+                        Text("Files in the project folder appear here in a later build. Use File › Import Data… meanwhile.")
+                            .font(.callout).foregroundStyle(.secondary)
+                            .selectionDisabled()
+                    } else if let error = model.searchError {
+                        Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                            .selectionDisabled()
+                    } else if model.page != nil, model.visibleHits.isEmpty {
+                        Text("No cached descriptor matches. Try fewer words or another collection.")
+                            .font(.callout).foregroundStyle(.secondary)
+                            .selectionDisabled()
+                    }
+                    ForEach(model.visibleHits) { hit in
+                        CatalogResultRow(hit: hit).tag(hit.datasetId)
+                    }
+                }
+            }
+            .listStyle(.inset)
+            .alternatingRowBackgrounds(.disabled)
+            .accessibilityLabel("Catalog results")
+        }
+    }
+}
+
+/// One editable filter chip: data, category, area or release.
+@MainActor
+private struct CatalogChipView: View {
+    let chip: CatalogFilterChip
+    @Bindable var model: CatalogSearchModel
+    @State private var editing = false
+    @State private var draft = ""
+
+    var body: some View {
+        Button {
+            draft = chip.value; editing = chip.editable
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: chip.symbol).accessibilityHidden(true)
+                Text(chip.label).foregroundStyle(.secondary)
+                Text(chip.value.isEmpty ? "Any" : chip.value).fontWeight(.medium)
+            }
+            .font(.caption)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(.tint.opacity(0.10), in: .capsule)
+        }
+        .buttonStyle(.plain)
+        .disabled(!chip.editable)
+        .help(chip.editable ? "Edit the \(chip.label.lowercased()) filter" : "The release the plan pins; read from the descriptor")
+        .accessibilityLabel("\(chip.label) filter")
+        .accessibilityValue(chip.value.isEmpty ? "Any" : chip.value)
+        .popover(isPresented: $editing, arrowEdge: .bottom) { editor.padding(12).frame(width: 260) }
+    }
+
+    @ViewBuilder private var editor: some View {
+        switch chip.kind {
+        case .data:
+            Picker("Data", selection: Binding(get: { model.collection }, set: { model.collection = $0; editing = false })) {
+                Text(CatalogCollection.suggested.title).tag(CatalogCollection.suggested)
+                ForEach(model.overtureProducts, id: \.product) { item in
+                    Text("Overture · \(item.title)").tag(CatalogCollection.overture(product: item.product))
+                }
+                Text(CatalogCollection.naturalEarth.title).tag(CatalogCollection.naturalEarth)
+                Text(CatalogCollection.elevation.title).tag(CatalogCollection.elevation)
+                Text(CatalogCollection.projectFolder.title).tag(CatalogCollection.projectFolder)
+            }
+        case .area:
+            Picker("Area", selection: Binding(get: { model.areaKind.name }, set: { name in
+                if name == "current_view" { model.chooseCurrentView() } else { model.chooseArea(.mapExtent) }
+                editing = false
+            })) {
+                Text(CatalogAreaKind.mapExtent.title).tag("map_extent")
+                Text("Current view").tag("current_view")
+            }
+        default:
+            VStack(alignment: .leading, spacing: 6) {
+                TextField("Words, e.g. roads or rivers", text: $draft)
+                    .onSubmit { commit() }
+                Text("Added to the search words; nothing is interpreted.")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack { Spacer(); Button("Apply") { commit() }.keyboardShortcut(.defaultAction) }
+            }
+        }
+    }
+
+    private func commit() {
+        var edited = chip; edited.value = draft
+        model.apply(edited); editing = false
+    }
+}
+
+/// The licence status as a badge: green when known, orange otherwise.
+struct CatalogLicenceBadge: View {
+    let status: CatalogLicenceStatus
+    let name: String?
+    let checkedOn: String??
+
+    init(status: CatalogLicenceStatus, name: String?, checkedOn: String??) {
+        self.status = status; self.name = name; self.checkedOn = checkedOn
+    }
+    init(_ licence: CatalogLicence) {
+        self.init(status: licence.status, name: licence.name, checkedOn: .some(licence.checkedOn))
+    }
+
+    var body: some View {
+        let (icon, color): (String, Color) = switch status {
+        case .known: ("checkmark.seal.fill", .green)
+        case .check: ("questionmark.diamond.fill", .orange)
+        case .varies, .other: ("exclamationmark.triangle.fill", .orange)
+        }
+        Label(CatalogText.licence(status: status, name: name, checkedOn: checkedOn), systemImage: icon)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(color)
+    }
+}
+
+/// The dataset's kind as a tinted symbol.
+struct CatalogDatasetIcon: View {
+    let geometry: CatalogGeometry
+    var size: Double = 32
+
+    var body: some View {
+        let (symbol, tint): (String, Color) = switch geometry {
+        case .points: ("mappin.and.ellipse", .orange)
+        case .lines: ("road.lanes", .indigo)
+        case .polygons: ("square.on.square", .teal)
+        case .mixed: ("square.stack.3d.up", .purple)
+        case .raster: ("mountain.2", .brown)
+        case .other: ("questionmark.square", .gray)
+        }
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.48, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(tint.gradient, in: .rect(cornerRadius: size * 0.24))
+            .accessibilityHidden(true)
+    }
+}
+
+/// One search result: provider, geometry, licence, estimate for this area
+/// and why it matched. VoiceOver reads it as one element.
+struct CatalogResultRow: View {
+    let hit: CatalogSearchHit
+
+    var licenceText: String { CatalogText.licence(status: hit.licenceStatus, name: hit.licenceName, checkedOn: nil) }
+    var estimateText: String { CatalogText.features(hit.estimates.features) }
+    var matchedLines: [String] { CatalogText.matched(hit.matched) }
+
+    var accessibilityLabelText: String { "\(hit.title), \(hit.providerName)" }
+    var accessibilityValueText: String {
+        var parts = [hit.geometry.title, "licence \(licenceStatusWords)", estimateText]
+        if let credential = CatalogText.credentialNeed(hit.credential) { parts.append(credential) }
+        parts.append(hit.matched.isEmpty ? "matched all datasets"
+            : "matched " + hit.matched.map { "\(CatalogText.fieldTitle($0.field)) \($0.term)" }.joined(separator: ", "))
+        return parts.joined(separator: "; ")
+    }
+    private var licenceStatusWords: String {
+        switch hit.licenceStatus {
+        case .known: "known, \(hit.licenceName ?? "unnamed")"
+        case .check: "unknown, to check"
+        case .varies: "varies"
+        case .other(let word): word
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            CatalogDatasetIcon(geometry: hit.geometry)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text(hit.title).font(.body.weight(.medium))
+                    if let credential = CatalogText.credentialNeed(hit.credential) {
+                        Label(credential, systemImage: "key.fill")
+                            .font(.caption2.weight(.semibold)).foregroundStyle(.orange)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(.orange.opacity(0.14), in: .capsule)
+                    }
+                }
+                Text("\(hit.providerName) · \(hit.geometry.title)").font(.caption).foregroundStyle(.secondary)
+                CatalogLicenceBadge(status: hit.licenceStatus, name: hit.licenceName, checkedOn: nil)
+                Text(estimateText).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                ForEach(matchedLines, id: \.self) { line in
+                    Label(line, systemImage: "text.magnifyingglass")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(accessibilityLabelText)
+        .accessibilityValue(accessibilityValueText)
+    }
+}
+
+/// The sidebar while the Catalog workspace is shown: collections and the
+/// cached-descriptor footer.
+@MainActor
+struct CatalogCollectionsView: View {
+    @Bindable var model: CatalogSearchModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            List(selection: Binding<CatalogCollection?>(get: { model.collection }, set: { if let c = $0 { model.browse(c) } })) {
+                Section {
+                    Label(CatalogCollection.suggested.title, systemImage: "sparkles").tag(CatalogCollection.suggested)
+                }
+                Section("Overture Maps") {
+                    ForEach(model.overtureProducts, id: \.product) { item in
+                        Label(item.title, systemImage: Self.symbol(item.product))
+                            .tag(CatalogCollection.overture(product: item.product))
+                    }
+                }
+                Section("Open Data") {
+                    Label(CatalogCollection.elevation.title, systemImage: "mountain.2").tag(CatalogCollection.elevation)
+                    Label(CatalogCollection.naturalEarth.title, systemImage: "globe.europe.africa").tag(CatalogCollection.naturalEarth)
+                }
+                Section("On This Mac") {
+                    Label(CatalogCollection.projectFolder.title, systemImage: "folder").tag(CatalogCollection.projectFolder)
+                }
+            }
+            .listStyle(.sidebar)
+            .accessibilityLabel("Catalog collections")
+            CatalogFooter(cachedOn: model.page?.cachedOn)
+        }
+        .onAppear { if model.page == nil { model.search() } }
+    }
+
+    static func symbol(_ product: String) -> String {
+        switch product {
+        case "places": "mappin.and.ellipse"
+        case "buildings": "building.2"
+        case "transportation": "road.lanes"
+        case "land_cover": "leaf"
+        case "base": "water.waves"
+        case "divisions": "map"
+        case "addresses": "signpost.right"
+        default: "square.stack.3d.up"
+        }
+    }
+}
+
+/// "Descriptors cached · <date>": the bundle date the engine reports.
+struct CatalogFooter: View {
+    let cachedOn: String?
+    var text: String { "Descriptors cached · \(cachedOn.map(CatalogText.date) ?? "…")" }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "internaldrive").foregroundStyle(.secondary).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Catalog").font(.caption.weight(.medium))
+                Text(text).font(.caption2).foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
+    }
+}

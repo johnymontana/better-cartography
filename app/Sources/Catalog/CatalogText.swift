@@ -1,0 +1,146 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import Foundation
+
+/// The display rules every catalog surface follows (#52; #57's Source
+/// section and #362's summaries reuse them). An unknown value is always
+/// "Unknown · <reason>", never blank and never a reassuring number.
+enum CatalogText {
+    static func count(_ value: UInt64) -> String {
+        value.formatted(.number.grouping(.automatic))
+    }
+
+    static func bytes(_ value: UInt64) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(clamping: value), countStyle: .file)
+    }
+
+    /// `≈ <value>`, `≈ <value> · <reason>`, or `Unknown · <reason>`.
+    static func estimate(_ estimate: CatalogEstimate, unit: (UInt64) -> String = count, suffix: String = "") -> String {
+        guard let value = estimate.value else {
+            return "Unknown · \(nonEmpty(estimate.reason) ?? "not given")"
+        }
+        let known = "≈ \(unit(value))\(suffix)"
+        return nonEmpty(estimate.reason).map { "\(known) · \($0)" } ?? known
+    }
+
+    static func features(_ estimate: CatalogEstimate) -> String {
+        Self.estimate(estimate, suffix: estimate.value == 1 ? " feature" : " features")
+    }
+
+    /// `checkedOn` is `.some(nil)` when the descriptor says the terms were
+    /// not checked live, and `nil` when the caller does not know (a search
+    /// hit carries no date), so nothing is claimed either way.
+    static func licence(status: CatalogLicenceStatus, name: String?, checkedOn: String??) -> String {
+        switch status {
+        case .known:
+            let base = nonEmpty(name) ?? "Licence known"
+            if case .some(.none) = checkedOn { return "\(base) · not checked live" }
+            return base
+        case .check: return "Licence unknown · to check"
+        case .varies: return "Licence varies"
+        case .other(let word): return "Licence \(word)"
+        }
+    }
+
+    static func licence(_ licence: CatalogLicence) -> String {
+        Self.licence(status: licence.status, name: licence.name, checkedOn: .some(licence.checkedOn))
+    }
+
+    /// `<id> (pinned)` or `<id> (unpinned)`, then `not verified live` when no
+    /// live check confirmed it.
+    static func release(_ release: CatalogRelease) -> String {
+        var text = "\(release.id) (\(release.pinned ? "pinned" : "unpinned"))"
+        if release.verifiedOn == nil { text += " · not verified live" }
+        return text
+    }
+
+    static func credential(_ credential: CatalogCredentialRef) -> String {
+        switch credential {
+        case .none: "None · public source"
+        case .required(let profile): "Requires a \(profile) connection profile · not connected"
+        case .profile(let id): "Profile “\(id)” · key never shown"
+        case .other(let kind): "Unknown credential (\(kind))"
+        }
+    }
+
+    static func credentialNeed(_ need: CatalogCredentialNeed) -> String? {
+        switch need {
+        case .none: nil
+        case .account: "Requires an account"
+        case .apiKey(let profile): "Requires a \(profile) connection profile"
+        case .other(let word): "Requires \(word)"
+        }
+    }
+
+    static func degrees(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0...4)))
+    }
+
+    /// `<W>…<E>, <S>…<N> · EPSG:4326 lon/lat`.
+    static func bounds(_ b: CatalogGeographicBounds, crs: String = "EPSG:4326") -> String {
+        "\(degrees(b.west))…\(degrees(b.east)), \(degrees(b.south))…\(degrees(b.north)) · \(crs) lon/lat"
+    }
+
+    /// The frozen area in full: `… · read in <source_crs> at revision <n>`.
+    static func area(_ area: CatalogArea) -> String {
+        "\(bounds(area.bounds, crs: area.crs)) · read in \(area.sourceCrs) at revision \(area.frozenAtRevision)"
+    }
+
+    static func coverage(_ coverage: CatalogCoverage) -> String {
+        switch coverage {
+        case .global: "Global"
+        case .bounds(let b): bounds(b)
+        case .described(let text): text
+        case .other(let word): word
+        }
+    }
+
+    static func surface(_ surface: CatalogSurface) -> String {
+        switch surface {
+        case .dsm: "Surface model (DSM): includes buildings and trees"
+        case .dtm: "Terrain model (DTM): bare earth"
+        case .unknown: "Unknown surface"
+        case .other(let word): word
+        }
+    }
+
+    static func result(_ result: String, clip: Bool) -> String {
+        if result == "clipped_working_copy" {
+            return clip ? "Clipped, editable working copy" : "Intersecting features, editable working copy"
+        }
+        return result
+    }
+
+    /// `2026-10-18` as a medium date; the text itself when it is not one.
+    static func date(_ text: String) -> String {
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX"); parser.timeZone = TimeZone(identifier: "UTC")
+        parser.dateFormat = "yyyy-MM-dd"
+        guard let date = parser.date(from: text) else { return text }
+        let out = DateFormatter()
+        out.dateStyle = .medium; out.timeStyle = .none; out.timeZone = TimeZone(identifier: "UTC")
+        return out.string(from: date)
+    }
+
+    static func matched(_ reasons: [CatalogMatchReason]) -> [String] {
+        reasons.map { "Matched \(fieldTitle($0.field)): \($0.term)" }
+    }
+
+    static func fieldTitle(_ field: String) -> String {
+        switch field {
+        case "provider_name": "provider"
+        default: field.replacingOccurrences(of: "_", with: " ")
+        }
+    }
+
+    static func message(_ error: Error) -> String {
+        if case let EngineError.Failed(message) = error { return message }
+        if error is DecodingError { return "The engine's catalog reply could not be read: \(error)" }
+        return error.localizedDescription
+    }
+
+    private static func nonEmpty(_ text: String?) -> String? {
+        guard let text, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return text
+    }
+}

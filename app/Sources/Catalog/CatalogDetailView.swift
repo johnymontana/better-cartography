@@ -1,0 +1,228 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoAgent
+import SwiftUI
+
+/// The selected dataset: facts (and elevation facts, board 14), schema,
+/// bundled sample rows, attribution with Copy and the exact source location,
+/// the coverage preview over the project map and the Area/Clip/Add bar.
+@MainActor
+struct CatalogDetailView: View {
+    @Bindable var model: CatalogSearchModel
+    let preview: CatalogCoveragePreviewModel
+
+    var body: some View {
+        if let d = model.descriptor {
+            ScrollView {
+                CatalogDescriptorFacts(descriptor: d, plan: model.plan, cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
+                                       preview: preview, areaKind: model.areaKind)
+                    .padding(20)
+            }
+            .safeAreaInset(edge: .bottom) { CatalogActionBar(model: model) }
+        } else if let error = model.describeError {
+            ContentUnavailableView("Dataset Unavailable", systemImage: "exclamationmark.triangle", description: Text(error))
+        } else if model.selectedDatasetId != nil {
+            ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ContentUnavailableView("Choose a Dataset", systemImage: "books.vertical",
+                                   description: Text("Search the cached descriptors, or browse collections in the sidebar."))
+        }
+    }
+}
+
+/// The descriptor's content, separate from the model so it renders from a
+/// fixture in tests.
+@MainActor
+struct CatalogDescriptorFacts: View {
+    let descriptor: CatalogDatasetDescriptor
+    let plan: CatalogAcquisitionPlan?
+    let cachedOn: String?
+    let preview: CatalogCoveragePreviewModel?
+    let areaKind: CatalogAreaKind
+    @State private var copied = false
+
+    var body: some View {
+        let d = descriptor
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .top, spacing: 12) {
+                CatalogDatasetIcon(geometry: d.geometry, size: 44)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(d.title).font(.title2.weight(.semibold))
+                    Text("\(d.providerName) · \(d.id)").font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+
+            if let preview {
+                CatalogCoveragePreview(model: preview, areaKind: areaKind)
+            }
+
+            Text(d.summary).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+
+            let facts = Self.facts(d, plan: plan, cachedOn: cachedOn)
+            Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
+                ForEach(Array(stride(from: 0, to: facts.count, by: 2)), id: \.self) { i in
+                    GridRow {
+                        fact(facts[i].title, facts[i].value)
+                        if i + 1 < facts.count { fact(facts[i + 1].title, facts[i + 1].value) }
+                    }
+                }
+                GridRow {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Licence").font(.caption).foregroundStyle(.secondary)
+                        CatalogLicenceBadge(d.licence)
+                    }
+                    .accessibilityElement(children: .combine)
+                    fact("Checked", cachedOn.map { "Descriptor cached \(CatalogText.date($0))" } ?? "Descriptor cached · date unknown")
+                }
+            }
+
+            GroupBox {
+                Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 5) {
+                    ForEach(Array(d.columns.enumerated()), id: \.offset) { _, c in
+                        GridRow {
+                            Text(c.name).font(.callout.monospaced()).textSelection(.enabled)
+                            Text(c.dataType).font(.caption.monospaced()).foregroundStyle(.secondary)
+                        }
+                        .help(c.doc ?? "")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(4)
+            } label: { Label("Schema", systemImage: "tablecells") }
+
+            if !d.sampleRows.isEmpty {
+                let keys = Self.sampleKeys(d)
+                GroupBox {
+                    ScrollView(.horizontal) {
+                        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 5) {
+                            GridRow {
+                                ForEach(keys, id: \.self) { Text($0).font(.caption.monospaced()).foregroundStyle(.secondary) }
+                            }
+                            ForEach(Array(d.sampleRows.enumerated()), id: \.offset) { _, row in
+                                GridRow {
+                                    ForEach(keys, id: \.self) { key in
+                                        Text(Self.cell(row[key])).font(.callout).lineLimit(1)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(4)
+                    }
+                } label: {
+                    Label(Self.sampleTitle(d), systemImage: "list.bullet.rectangle")
+                }
+            }
+
+            GroupBox {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(d.licence.attribution ?? "No attribution text in the descriptor")
+                        .font(.callout).textSelection(.enabled)
+                    Text(d.sourceLocation).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                        .accessibilityLabel("Source location \(d.sourceLocation)")
+                    HStack {
+                        Button(copied ? "Copied" : "Copy Attribution") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(d.licence.attribution ?? "", forType: .string)
+                            copied = true
+                        }
+                        .controlSize(.small)
+                        .disabled(d.licence.attribution == nil)
+                        if d.attributionRequired {
+                            Text("Required on the map").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(4)
+            } label: { Label("Attribution & Location", systemImage: "c.circle") }
+        }
+        .onChange(of: descriptor.id) { copied = false }
+    }
+
+    private func fact(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.callout).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The fact grid, in reading order (board 04 callout 6, board 14).
+    static func facts(_ d: CatalogDatasetDescriptor, plan: CatalogAcquisitionPlan?, cachedOn: String?)
+        -> [(title: String, value: String)] {
+        var facts: [(title: String, value: String)] = [
+            ("Geometry", d.geometry.title), ("Coverage", CatalogText.coverage(d.coverage)),
+            ("Release", CatalogText.release(d.release)), ("Detail", d.detail ?? "Unknown · not in the descriptor"),
+        ]
+        if let e = d.elevation {
+            facts += [
+                ("Surface", CatalogText.surface(e.surface)), ("Vertical", "\(e.verticalUnit) · \(e.verticalReference)"),
+                ("Native resolution", e.nativeResolutionM.map { "\(CatalogText.degrees($0)) m" } ?? "Unknown · not in the descriptor"),
+                ("Nodata", e.nodata ?? "None declared"),
+            ]
+        }
+        facts += [
+            ("In your area", plan.map { CatalogText.features($0.estimates.features) } ?? "Planning…"),
+            ("Download", plan.map { CatalogText.estimate($0.estimates.downloadBytes, unit: CatalogText.bytes) } ?? "Planning…"),
+        ]
+        return facts
+    }
+
+    static func sampleTitle(_ d: CatalogDatasetDescriptor) -> String {
+        "Sample Rows · shipped with the descriptor (\(d.release.id))"
+    }
+
+    /// Column order: the schema's columns first, then any other keys.
+    static func sampleKeys(_ d: CatalogDatasetDescriptor) -> [String] {
+        let present = Set(d.sampleRows.flatMap(\.keys))
+        let ordered = d.columns.map(\.name).filter(present.contains)
+        return ordered + present.subtracting(ordered).sorted()
+    }
+
+    static func cell(_ value: JSONValue?) -> String {
+        switch value {
+        case nil, .null?: "—"
+        case .string(let s)?: s
+        case .bool(let b)?: b ? "true" : "false"
+        case .integer(let i)?: String(i)
+        case .number(let n)?: n.formatted()
+        case let other?: other.jsonText
+        }
+    }
+}
+
+/// Area, Clip and Add to Map: the bottom bar of the detail view.
+@MainActor
+struct CatalogActionBar: View {
+    @Bindable var model: CatalogSearchModel
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Picker("Area", selection: Binding(get: { model.areaKind.name }, set: { name in
+                if name == "current_view" { model.chooseCurrentView() } else { model.chooseArea(.mapExtent) }
+            })) {
+                Text(CatalogAreaKind.mapExtent.title).tag("map_extent")
+                Text("Current view").tag("current_view")
+            }
+            .fixedSize()
+            .help("Map extent follows the document; Current view is a snapshot of what the map shows now.")
+            Toggle("Clip to area", isOn: $model.clip)
+            Spacer()
+            if let reason = model.addError ?? model.addDisabledReason {
+                Text(reason).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(4).multilineTextAlignment(.trailing)
+                    .frame(maxWidth: 320, alignment: .trailing)
+                    .help(reason)
+            }
+            Button { model.add() } label: { Label("Add to Map", systemImage: "plus") }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                .disabled(!model.canAdd)
+                .keyboardShortcut(.return, modifiers: .command)
+                .accessibilityHint(model.addDisabledReason ?? "Adds a clipped, editable working copy")
+        }
+        .padding(.horizontal, 20).padding(.vertical, 12)
+        .background(.bar)
+    }
+}

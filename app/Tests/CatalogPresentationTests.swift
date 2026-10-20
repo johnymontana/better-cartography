@@ -1,0 +1,128 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoEngine
+import SwiftUI
+import Testing
+
+/// Hostless renders of the catalog views from real engine replies (and one
+/// fixture plan for a credential profile no bundled dataset needs). They do
+/// not qualify live VoiceOver: they assert the labels and values handed to it.
+@MainActor @Suite(.serialized)
+struct CatalogPresentationTests {
+    @discardableResult private func render<V: View>(_ view: V, width: CGFloat, name: String) throws -> NSView {
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: view.frame(width: width).padding(16)
+            .background(Color(nsColor: .windowBackgroundColor)))
+        host.appearance = NSAppearance(named: .aqua)
+        host.setFrameSize(host.fittingSize)
+        let window = NSWindow(contentRect: host.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        #expect(!window.isVisible)
+        host.layoutSubtreeIfNeeded(); window.displayIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        #expect(host.bounds.height > 32 && host.bounds.height < 4_000, "\(name) must have a finite useful height")
+        if let directory = ProcessInfo.processInfo.environment["CARTO_DESIGN_SYSTEM_RENDER_DIR"],
+           let data = bitmap.representation(using: .png, properties: [:]) {
+            let root = URL(fileURLWithPath: directory, isDirectory: true)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try data.write(to: root.appendingPathComponent("catalog-\(name).png"))
+        }
+        return host
+    }
+
+    private func page(_ text: String) throws -> CatalogSearchPage {
+        let engine = Engine()
+        return try CatalogJSON.decode(CatalogSearchPage.self,
+            from: try engine.catalogSearch(requestJson: CatalogJSON.encodeText(CatalogSearchRequest(text: text, area: nil))))
+    }
+
+    @Test func resultRowsSpeakProviderGeometryLicenceEstimateAndMatch() throws {
+        let hits = try page("").hits
+        let buildings = try #require(try page("buildings").hits.first)
+        let row = CatalogResultRow(hit: buildings)
+        #expect(row.accessibilityLabelText == "Buildings, Overture Maps Foundation")
+        #expect(row.accessibilityValueText
+                == "Polygons; licence known, ODbL-1.0; Unknown · no area; matched title buildings, product buildings, keywords buildings")
+        #expect(row.licenceText == "ODbL-1.0")
+        #expect(row.matchedLines == ["Matched title: buildings", "Matched product: buildings", "Matched keywords: buildings"])
+        _ = try render(row, width: 320, name: "row-buildings")
+        let landCover = try #require(hits.first { $0.datasetId == "overture.land_cover" })
+        #expect(CatalogResultRow(hit: landCover).accessibilityValueText.contains("licence unknown, to check"))
+        #expect(CatalogResultRow(hit: landCover).licenceText == "Licence unknown · to check")
+        let tiles = try #require(hits.first { $0.datasetId == "aws.terrain-tiles" })
+        #expect(CatalogResultRow(hit: tiles).accessibilityValueText.contains("licence varies"))
+        #expect(CatalogResultRow(hit: tiles).accessibilityValueText.hasPrefix("Raster · 1 band"))
+        let list = VStack(alignment: .leading) { ForEach(hits) { CatalogResultRow(hit: $0); Divider() } }
+        _ = try render(list, width: 320, name: "rows-all")
+    }
+
+    @Test func detailShowsElevationFactsForCopernicus() throws {
+        let engine = Engine()
+        let descriptor = try CatalogJSON.decode(CatalogDatasetDescriptor.self, from: try engine.catalogDescribe(datasetId: "copernicus.glo-30"))
+        let plan = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: try engine.catalogPlan(
+            requestJson: CatalogJSON.encodeText(CatalogPlanRequest(datasetId: "copernicus.glo-30", area: .mapExtent))))
+        _ = try render(CatalogDescriptorFacts(descriptor: descriptor, plan: plan, cachedOn: plan.cachedOn,
+                                              preview: nil, areaKind: .mapExtent),
+                       width: 520, name: "detail-glo30")
+        let text = CatalogDescriptorFacts.facts(descriptor, plan: plan, cachedOn: plan.cachedOn)
+            .map { "\($0.title): \($0.value)" }.joined(separator: "\n") + "\n" + descriptor.sourceLocation
+        #expect(text.contains("Surface model (DSM): includes buildings and trees"))
+        #expect(text.contains("metres · EGM2008"))
+        #expect(text.contains("30 m"))
+        #expect(text.contains("2021 (pinned) · not verified live"))
+        #expect(text.contains("Unknown · a raster has cells, not features"))
+        #expect(text.contains("s3://copernicus-dem-30m/"))
+        let ne = try CatalogJSON.decode(CatalogDatasetDescriptor.self,
+            from: try engine.catalogDescribe(datasetId: "natural-earth.ne_110m_admin_0_countries"))
+        let nePlan = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: try engine.catalogPlan(
+            requestJson: CatalogJSON.encodeText(CatalogPlanRequest(datasetId: ne.id, area: .mapExtent))))
+        _ = try render(CatalogDescriptorFacts(descriptor: ne, plan: nePlan, cachedOn: nePlan.cachedOn,
+                                              preview: nil, areaKind: .mapExtent),
+                       width: 520, name: "detail-ne110m")
+        let neText = CatalogDescriptorFacts.facts(ne, plan: nePlan, cachedOn: nePlan.cachedOn)
+            .map { "\($0.title): \($0.value)" }.joined(separator: "\n")
+        #expect(!ne.sampleRows.isEmpty)
+        #expect(CatalogDescriptorFacts.sampleTitle(ne) == "Sample Rows · shipped with the descriptor (\(ne.release.id))")
+        #expect(CatalogDescriptorFacts.sampleKeys(ne).first == ne.columns.map(\.name).first { ne.sampleRows[0][$0] != nil })
+        #expect(neText.contains("In your area: \(CatalogText.features(nePlan.estimates.features))"))
+        #expect(nePlan.estimates.features.value != nil || nePlan.estimates.features.reason?.isEmpty == false)
+    }
+
+    @Test func planInspectorShowsAProfileNameNeverASecret() throws {
+        let engine = Engine()
+        var plan = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: try engine.catalogPlan(
+            requestJson: CatalogJSON.encodeText(CatalogPlanRequest(datasetId: "overture.buildings", area: .mapExtent))))
+        _ = try render(CatalogPlanForm(plan: plan, layerName: .constant(nil), attributionRequired: true),
+                       width: 340, name: "plan-buildings")
+        let text = CatalogPlanForm.lines(plan, attributionRequired: true).joined(separator: "\n")
+        #expect(text.contains("overturemaps-us-west-2.s3.us-west-2.amazonaws.com"))
+        #expect(text.contains("None · public source"))
+        #expect(text.contains("EPSG:4326 lon/lat"))
+        #expect(text.contains("Unknown · Overture publishes no per-area counts"))
+        #expect(text.contains("Required on the map"))
+
+        // Fixture: no bundled dataset needs a credential (board 15 lives in #338).
+        plan.credential = .profile(profileId: "opentopo-main")
+        plan.blockers = [.credentialMissing(providerProfile: "opentopography")]
+        plan.acquirable = false
+        _ = try render(CatalogPlanForm(plan: plan, layerName: .constant(nil), attributionRequired: true),
+                       width: 340, name: "plan-credential-fixture")
+        let fixtureText = CatalogPlanForm.lines(plan, attributionRequired: true).joined(separator: "\n")
+        #expect(fixtureText.contains("Profile “opentopo-main” · key never shown"))
+        #expect(fixtureText.contains("credential missing: a opentopography connection profile"))
+        for secret in ["api_key=", "apikey=", "token=", "Bearer ", "secret"] {
+            #expect(!fixtureText.localizedCaseInsensitiveContains(secret))
+        }
+    }
+
+    @Test func footerSaysDescriptorsCachedWithTheBundleDate() throws {
+        let cachedOn = try page("").cachedOn
+        let footer = CatalogFooter(cachedOn: cachedOn)
+        #expect(footer.text == "Descriptors cached · \(CatalogText.date(cachedOn))")
+        #expect(footer.text.hasPrefix("Descriptors cached · ") && !footer.text.contains("…"))
+    }
+}
