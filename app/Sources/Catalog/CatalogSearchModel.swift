@@ -314,8 +314,8 @@ final class CatalogSearchModel {
     /// launcher. Disabled (and a no-op) while `canAdd` is false.
     @discardableResult
     func add() -> String? {
-        guard canAdd, let planJSON else { return nil }
-        do { addError = nil; return try launcher.run(planJson: planJSON) }
+        guard canAdd, let planJSON, let plan else { return nil }
+        do { addError = nil; return try launcher.run(planJson: planJSON, planId: plan.planId) }
         catch { addError = CatalogText.message(error); return nil }
     }
 

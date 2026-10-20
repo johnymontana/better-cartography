@@ -18,7 +18,18 @@ struct CatalogDetailView: View {
                                        preview: preview, areaKind: model.areaKind)
                     .padding(20)
             }
-            .safeAreaInset(edge: .bottom) { CatalogActionBar(model: model) }
+            .safeAreaInset(edge: .bottom) {
+                VStack(alignment: .trailing, spacing: 0) {
+                    // Board 05: the running (or last) acquisition's stages
+                    // above the Area/Clip/Add bar; empty until a job exists.
+                    if let plan = model.plan {
+                        CatalogJobCard(model: model.document.catalogJobs, stages: plan.stages.map(\.rawValue))
+                            .background(.regularMaterial, in: .rect(cornerRadius: 10))
+                            .padding(.horizontal, 20).padding(.bottom, 8)
+                    }
+                    CatalogActionBar(model: model)
+                }
+            }
         } else if let error = model.describeError {
             ContentUnavailableView("Dataset Unavailable", systemImage: "exclamationmark.triangle", description: Text(error))
         } else if model.selectedDatasetId != nil {

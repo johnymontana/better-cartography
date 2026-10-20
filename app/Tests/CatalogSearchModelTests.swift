@@ -30,15 +30,19 @@ final class RecordingCatalogClient: CatalogEngineClient {
 }
 
 struct NotInThisBuildLauncher: CatalogAcquisitionLauncher {
-    var availability: CatalogAcquisitionAvailability { .notInThisBuild(EngineCatalogAcquisitionLauncher.notInThisBuildReason) }
-    func run(planJson: String) throws -> String { throw EngineError.Failed(message: "not in this build") }
+    static let reason = "Add to Map is not in this build"
+    var availability: CatalogAcquisitionAvailability { .notInThisBuild(Self.reason) }
+    func run(planJson: String, planId: String) throws -> String { throw EngineError.Failed(message: Self.reason) }
 }
 
 final class RecordingLauncher: CatalogAcquisitionLauncher {
-    private let runs = Mutex<[String]>([])
+    private let runs = Mutex<[(json: String, id: String)]>([])
     var availability: CatalogAcquisitionAvailability { .available }
-    var planJSONs: [String] { runs.withLock { $0 } }
-    func run(planJson: String) throws -> String { runs.withLock { $0.append(planJson) }; return "job-1" }
+    var planJSONs: [String] { runs.withLock { $0.map(\.json) } }
+    var planIds: [String] { runs.withLock { $0.map(\.id) } }
+    func run(planJson: String, planId: String) throws -> String {
+        runs.withLock { $0.append((planJson, planId)) }; return "job-1"
+    }
 }
 
 @MainActor
@@ -72,9 +76,9 @@ struct CatalogSearchModelTests {
         // An inspection commits nothing.
         #expect(document.engine.revision() == revision)
 
-        // No blocker: Add is disabled by this build, with the launcher's words.
+        // No blocker, but a launcher that cannot run: Add is disabled, with its words.
         #expect(!model.canAdd)
-        #expect(model.addDisabledReason == EngineCatalogAcquisitionLauncher.notInThisBuildReason)
+        #expect(model.addDisabledReason == NotInThisBuildLauncher.reason)
         #expect(model.add() == nil)
 
         // Choosing another area plans once more (and searches for its estimates).
@@ -149,6 +153,26 @@ struct CatalogSearchModelTests {
         #expect(model.canAdd && model.addDisabledReason == nil)
         #expect(model.add() == "job-1")
         #expect(launcher.planJSONs == [try #require(model.planJSON)])
+        #expect(launcher.planIds == [try #require(model.plan?.planId)])
+    }
+
+    /// The app's launcher runs the engine's job: Add is enabled for every
+    /// unblocked plan, and a provider without a runner yet is refused by the
+    /// engine, its words shown, nothing started and nothing sent.
+    @Test func engineLauncherShowsTheEnginesRefusalForAProviderWithoutARunner() async throws {
+        let client = RecordingCatalogClient()
+        let document = MapDocument()
+        defer { document.close() }
+        let model = CatalogSearchModel(document: document, client: client,
+                                       launcher: EngineCatalogAcquisitionLauncher(engine: document.engine))
+        let revision = document.engine.revision()
+        model.select("overture.places")
+        await model.settle()
+        #expect(model.canAdd && model.addDisabledReason == nil)
+        #expect(model.add() == nil)
+        #expect(model.addError?.contains("not in this build (#340)") == true)
+        #expect(document.engine.revision() == revision)
+        #expect(document.engine.jobList().isEmpty)
     }
 
     @Test func collectionsFilterTheEnginePageAndChipsEdit() async throws {
