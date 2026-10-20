@@ -653,6 +653,80 @@ mod tests {
         );
     }
 
+    /// `invoke_agent_controlled` with approval, as the assistant's run does.
+    fn invoke_agent_approved(
+        s: &mut Session,
+        control: &crate::AgentRunControl,
+        request: InvokeRequest,
+    ) -> Outcome {
+        let outcome = s.invoke_agent_controlled(control, request.clone());
+        let Outcome::NeedsApproval { approval_id, .. } = outcome else {
+            return outcome;
+        };
+        s.grant_agent_approval(control, &approval_id).unwrap();
+        s.invoke_agent_controlled(
+            control,
+            InvokeRequest {
+                approval_id: Some(approval_id),
+                ..request
+            },
+        )
+    }
+
+    #[test]
+    fn catalog_acquisition_run_is_available_to_the_assistant_and_honours_stop() {
+        let server = carto_testkit::catalog::server::FaultServer::start();
+        let (mut s, _d) = fixture_session(&server);
+        let before = s.project_json().unwrap();
+        let revision = s.revision();
+        let document = s.document_id().to_string();
+        // Stop arrives while the download request is in flight.
+        let control = s.begin_agent_run(&document).unwrap();
+        let stopper = control.clone();
+        server.on_request(
+            carto_catalog::FIXTURE_ASSET_PATH,
+            0,
+            Box::new(move || {
+                stopper.stop();
+            }),
+        );
+        let plan = fixture_plan(&mut s);
+        let outcome = invoke_agent_approved(
+            &mut s,
+            &control,
+            InvokeRequest::new(RUN, json!({"plan_id": plan["plan_id"], "plan": plan})),
+        );
+        assert!(
+            matches!(outcome, Outcome::Cancelled { .. }),
+            "{}",
+            outcome.to_json()
+        );
+        assert!(server.requests_for(carto_catalog::FIXTURE_ASSET_PATH).len() >= 1);
+        assert_eq!(s.revision(), revision);
+        assert_eq!(s.project_json().unwrap(), before);
+        assert!(s.take_change_events().is_empty());
+        let jobs: Vec<_> = s
+            .job_list()
+            .into_iter()
+            .filter(|j| j.operation_id.as_deref() == Some(RUN))
+            .collect();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].state, crate::JobState::Cancelled);
+        // A fresh run, not stopped, adds the layer in one step.
+        let control = s.begin_agent_run(&document).unwrap();
+        let plan = fixture_plan(&mut s);
+        let outcome = invoke_agent_approved(
+            &mut s,
+            &control,
+            InvokeRequest::new(RUN, json!({"plan_id": plan["plan_id"], "plan": plan})),
+        );
+        let Outcome::Success { revision: now, .. } = outcome else {
+            panic!("{}", outcome.to_json())
+        };
+        assert_eq!(now, revision + 1);
+        assert_eq!(s.undo_label(), Some("Add “Fixture Places”"));
+    }
+
     #[test]
     fn catalog_acquisition_run_is_a_download_job_the_policy_gates() {
         let row = find(RUN).unwrap();

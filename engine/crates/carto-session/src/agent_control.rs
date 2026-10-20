@@ -1026,6 +1026,10 @@ const SAFE_JOBS: &[&str] = &[
     "terrain.layer_url.import",
     "terrain.contours.run",
     "terrain.classes.run",
+    // #336 registers through read cancellation, checks Stop at every stage and
+    // byte report, stages off-document and publishes through History's commit
+    // control; Download approval is still required.
+    "catalog.acquisition.run",
 ];
 
 #[cfg(test)]

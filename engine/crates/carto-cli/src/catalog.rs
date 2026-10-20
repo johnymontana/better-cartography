@@ -148,10 +148,13 @@ fn plan_area(area: PlanArea, view_extent: Option<Bbox>) -> Result<AreaKind> {
 
 /// Prints one line per stage of the acquisition job: when the next stage
 /// begins, or the job ends, the stage it was in (`download` with its byte
-/// count). Inline jobs report on the calling thread.
+/// count). Inline jobs report on the calling thread. The first event of
+/// this process's acquisition job prints `job <id>`: the registry's list
+/// would also hold journaled jobs of earlier runs on the same package.
 struct StageLines {
     sink: Sink,
     current: Mutex<Option<(String, u64, Option<u64>)>>,
+    job: Mutex<Option<String>>,
 }
 
 impl StageLines {
@@ -176,6 +179,17 @@ impl JobObserver for StageLines {
         let job = &event.job;
         if job.operation_id.as_deref() != Some(carto_session::ACQUISITION_OPERATION) {
             return;
+        }
+        {
+            let mut announced = self.job.lock().unwrap();
+            match announced.as_deref() {
+                Some(id) if id != job.id.as_str() => return,
+                Some(_) => {}
+                None => {
+                    *announced = Some(job.id.to_string());
+                    (self.sink)(format!("job {}", job.id));
+                }
+            }
         }
         if let Some(p) = &job.progress {
             let mut current = self.current.lock().unwrap();
@@ -260,29 +274,13 @@ pub(crate) fn add(
     let stages = Arc::new(StageLines {
         sink: sink.clone(),
         current: Mutex::new(None),
+        job: Mutex::new(None),
     });
     if !json {
         session.set_job_observer(Some(stages.clone()));
     }
-    // `job <id>` before the first stage: the job is registered first.
-    let announced = sink.clone();
-    let options = AcquisitionOptions {
-        stage_hook: (!json).then(|| {
-            let printed = std::sync::atomic::AtomicBool::new(false);
-            let jobs = session.jobs();
-            Arc::new(move |_stage: carto_session::Stage| {
-                if !printed.swap(true, std::sync::atomic::Ordering::AcqRel)
-                    && let Some(job) = jobs.list().into_iter().rev().find(|j| {
-                        j.operation_id.as_deref() == Some(carto_session::ACQUISITION_OPERATION)
-                    })
-                {
-                    announced(format!("job {}", job.id));
-                }
-            }) as Arc<dyn Fn(carto_session::Stage) + Send + Sync>
-        }),
-        ..AcquisitionOptions::default()
-    };
-    let result = session.run_acquisition(plan, JobRequest::default(), options);
+    let result =
+        session.run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default());
     session.set_job_observer(None);
     stages.flush();
     let outcome = match result.context("adding to the map")? {
@@ -864,5 +862,66 @@ mod tests {
         assert_eq!(v["outcome"]["snapshot"]["delivered_count"], 8);
         assert_eq!(v["outcome"]["duplicate_ids"], json!(["E"]));
         assert_eq!(v["outcome"]["layer"]["name"], "Second");
+    }
+
+    /// With a journal, as the real CLI has, an earlier run's job is listed
+    /// too: the `job` line still names this run's job.
+    #[test]
+    fn catalog_cli_add_prints_its_own_job_with_a_journal() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let server = FaultServer::start();
+        server.set_resource(
+            carto_session::FIXTURE_ASSET_PATH,
+            Resource::new(
+                carto_testkit::catalog::fixtures::read("vector/places-v1.geojson"),
+                "\"v1\"",
+                "application/geo+json",
+            ),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("journal");
+        let package = dir.path().join("m.bcarto");
+        let mut s = Session::new("Catalog");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(10.0, 50.0, 10.1, 50.08))
+            .unwrap();
+        s.save_package(&package).unwrap();
+        let p = package.to_str().unwrap();
+        let base = server.base_url();
+        let open = |p: &Path| crate::open_cli_session_in(p, Some(journal.clone()));
+        let mut seen = Vec::new();
+        for name in ["First", "Second"] {
+            let out = lines(
+                action(&[
+                    "add",
+                    p,
+                    "fixture.places",
+                    "--name",
+                    name,
+                    "--fixture-base-url",
+                    &base,
+                ]),
+                open,
+            )
+            .unwrap();
+            let job = out
+                .iter()
+                .find_map(|l| l.strip_prefix("job "))
+                .unwrap()
+                .to_string();
+            let layer = out
+                .iter()
+                .find_map(|l| l.strip_prefix("added "))
+                .unwrap()
+                .to_string();
+            seen.push((job, layer));
+        }
+        assert_ne!(seen[0].0, seen[1].0);
+        // Each printed job is the one that added the printed layer.
+        let reopened = open(&package).unwrap();
+        for (job, layer) in &seen {
+            let record = reopened.job_record(job).expect("the journaled job");
+            assert_eq!(record.result.unwrap()["layer_id"], json!(layer));
+        }
     }
 }
