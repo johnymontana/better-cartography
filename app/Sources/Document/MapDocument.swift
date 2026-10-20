@@ -58,6 +58,8 @@ class MapDocument: DraftAwareDocument {
     @MainActor private var nativeHostClosed = false
     @MainActor private var agentChat: AgentChatModel?
     @MainActor lazy var proposalModel = AgentProposalModel(document: self)
+    /// Catalog acquisition jobs for the toolbar pill and job card (#336).
+    @MainActor lazy var catalogJobs = CatalogJobModel(document: self)
     @MainActor var chatModel: AgentChatModel {
         if let agentChat { return agentChat }
         let chat = AgentChatModel(backend: NativeAgentChatBackend.product(document: self))

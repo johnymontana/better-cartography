@@ -2231,7 +2231,7 @@ fn main() -> Result<()> {
         Command::Changeset { action } => changeset::run(action, events)?,
         Command::Proposal(args) => proposal::run(args, events)?,
         Command::Job { action } => jobs::run(action)?,
-        Command::Catalog { action } => catalog::run(action)?,
+        Command::Catalog { action } => catalog::run(action, events)?,
     }
     Ok(())
 }

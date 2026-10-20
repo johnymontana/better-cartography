@@ -3,8 +3,15 @@
 //! `describe_capability`. Swift (#52) decodes the replies with Codable types
 //! mirroring `schemas/catalog.schema.json`, so no UniFFI record mirrors them.
 //! All three are offline inspections: nothing is sent and nothing commits.
+//! `catalog_acquisition_run` (#336) runs a reviewed plan as a cancellable
+//! network job off the engine lock.
 
-use carto_session::{CatalogSearchRequest, PlanRequest, SessionError};
+use std::sync::Arc;
+
+use carto_session::{
+    AcquisitionOptions, AcquisitionPlan, CatalogSearchRequest, JobRequest, PlanRequest,
+    SessionError, Started,
+};
 
 use crate::{Engine, EngineError};
 
@@ -42,6 +49,65 @@ impl Engine {
             serde_json::from_str(&request_json).map_err(|e| invalid("catalog plan request", e))?;
         let plan = self.with(|s| s.catalog_plan(request))?;
         encoded(serde_json::to_string(&plan))
+    }
+}
+
+#[uniffi::export]
+impl Engine {
+    /// Add to Map (#336): run `plan_json`, the `AcquisitionPlan` JSON
+    /// `catalog_plan` returned, as one import job; the reply is its job id.
+    /// A stale, blocked, inconsistent or unavailable plan fails at once
+    /// (`EngineError::Failed` with the reason) and starts nothing.
+    /// Otherwise the job is registered `queued` before this returns and
+    /// runs on an engine-owned thread: the download and the working copy
+    /// are prepared without the engine lock, which is taken only to
+    /// publish (one Undo step). Progress comes through `set_job_observer`
+    /// and `job_record`, Cancel through `cancel_job(job_id)`, the result
+    /// (`{"layer_id", "snapshot", "duplicate_ids"}`) in
+    /// `JobRecord.result_json`. A retried `idempotency_key` returns the
+    /// recorded job's id and starts nothing.
+    pub fn catalog_acquisition_run(
+        self: Arc<Self>,
+        plan_json: String,
+        idempotency_key: Option<String>,
+    ) -> Result<String, EngineError> {
+        let plan: AcquisitionPlan =
+            serde_json::from_str(&plan_json).map_err(|e| invalid("acquisition plan", e))?;
+        let request = JobRequest {
+            idempotency_key,
+            label: None,
+        };
+        let snapshot = match self
+            .with(|s| s.begin_acquisition(plan, request, AcquisitionOptions::default()))?
+        {
+            Started::New(snapshot) => snapshot,
+            Started::Existing(record) => return Ok(record.id.to_string()),
+        };
+        let id = snapshot.job_id().to_string();
+        let engine = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name("carto-acquisition".into())
+            .spawn(move || {
+                // Failure and cancel end the job inside prepare/commit; the
+                // record carries the diagnostic.
+                if let Ok(prepared) = snapshot.prepare() {
+                    let _ = engine.with(|s| s.commit_acquisition(prepared));
+                }
+            });
+        if let Err(e) = spawned {
+            // The snapshot went with the closure, ending its job.
+            return Err(EngineError::Failed(format!(
+                "starting the acquisition thread: {e}"
+            )));
+        }
+        Ok(id)
+    }
+
+    /// Debug QA only: add the loopback fixture provider served from `url`
+    /// (`http://127.0.0.1:PORT`) to this engine's catalog, or remove it
+    /// (`None`). Kept when another document is opened.
+    pub fn set_catalog_fixture_base_url(&self, url: Option<String>) -> Result<(), EngineError> {
+        self.with(|s| s.set_catalog_fixture_base_url(url.as_deref()))
     }
 }
 
@@ -96,5 +162,160 @@ mod tests {
                 .catalog_search(json!({"secret":"k"}).to_string())
                 .is_err()
         );
+    }
+
+    /// A lon/lat document with a layer and the fixture pack served on a
+    /// fault server; returns the plan JSON for the fixture's places.
+    fn fixture(
+        server: &carto_testkit::catalog::server::FaultServer,
+        dir: &std::path::Path,
+    ) -> (std::sync::Arc<Engine>, String) {
+        let engine = Engine::new();
+        engine.set_crs("EPSG:4326".into()).unwrap();
+        let local = dir.join("square.geojson");
+        std::fs::write(
+            &local,
+            r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},
+            "geometry":{"type":"Polygon","coordinates":[[[9,49],[11,49],[11,51],[9,51],[9,49]]]}}]}"#,
+        )
+        .unwrap();
+        engine
+            .import_vector(local.to_string_lossy().into_owned(), None)
+            .unwrap();
+        engine
+            .set_catalog_fixture_base_url(Some(server.base_url()))
+            .unwrap();
+        let plan = engine
+            .catalog_plan(
+                json!({"dataset_id":"fixture.places","area":{"kind":"current_view",
+                       "extent":{"min_x":10.0,"min_y":50.0,"max_x":10.1,"max_y":50.08}}})
+                .to_string(),
+            )
+            .unwrap();
+        (engine, plan)
+    }
+
+    fn wait_for(engine: &Engine, id: &str) -> crate::jobs::JobRecord {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let record = engine.job_record(id.into()).unwrap();
+            if matches!(
+                record.state,
+                crate::jobs::JobState::Completed
+                    | crate::jobs::JobState::Failed
+                    | crate::jobs::JobState::Cancelled
+            ) {
+                return record;
+            }
+            assert!(std::time::Instant::now() < deadline, "{record:?}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn catalog_ffi_runs_a_fixture_acquisition_off_lock() {
+        use carto_testkit::catalog::server::{Fault, FaultServer, Gate, Resource};
+        let server = FaultServer::start();
+        let bytes = carto_testkit::catalog::fixtures::read("vector/places-v1.geojson");
+        let resource = Resource::new(bytes, "\"v1\"", "application/geo+json");
+        let gate = Gate::new();
+        let route = carto_catalog::FIXTURE_ASSET_PATH;
+        server.script(
+            route,
+            vec![
+                Fault::PauseBody {
+                    resource: resource.clone(),
+                    after_bytes: 600,
+                    gate: gate.clone(),
+                },
+                Fault::Ok(resource),
+            ],
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, plan) = fixture(&server, dir.path());
+        let layers = engine.list_layers().len();
+        let id = engine
+            .clone()
+            .catalog_acquisition_run(plan.clone(), Some("k1".into()))
+            .unwrap();
+        // While the body is held, other engine calls run: the download does
+        // not hold the engine lock.
+        assert!(server.wait_for_sent(route, 600, std::time::Duration::from_secs(20)));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let probe = engine.clone();
+        std::thread::spawn(move || tx.send(probe.list_layers().len()).unwrap());
+        assert_eq!(
+            rx.recv_timeout(std::time::Duration::from_secs(20)),
+            Ok(layers),
+            "the engine lock was held during the download"
+        );
+        let running = engine.job_record(id.clone()).unwrap();
+        assert_eq!(
+            running.operation_id.as_deref(),
+            Some("catalog.acquisition.run")
+        );
+        assert_eq!(running.label, "Adding Fixture Places");
+        assert_eq!(running.progress.unwrap().stage, "download");
+        gate.release();
+        let done = wait_for(&engine, &id);
+        assert_eq!(done.state, crate::jobs::JobState::Completed, "{done:?}");
+        let result: serde_json::Value =
+            serde_json::from_str(done.result_json.as_deref().unwrap()).unwrap();
+        assert_eq!(result["snapshot"]["dataset_id"], "fixture.places");
+        assert_eq!(engine.list_layers().len(), layers + 1);
+        assert_eq!(
+            engine
+                .with(|s| Ok(s.undo_label().map(str::to_owned)))
+                .unwrap()
+                .as_deref(),
+            Some("Add “Fixture Places”")
+        );
+        // The key replays the job; a stale plan fails at once.
+        assert_eq!(
+            engine
+                .clone()
+                .catalog_acquisition_run(plan.clone(), Some("k1".into()))
+                .unwrap(),
+            id
+        );
+        let error = engine
+            .clone()
+            .catalog_acquisition_run(plan, None)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("stale plan: document changed"), "{error}");
+        assert!(
+            engine
+                .clone()
+                .catalog_acquisition_run("{".into(), None)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn catalog_ffi_cancel_adds_nothing() {
+        use carto_testkit::catalog::server::{Fault, FaultServer, Gate, Resource};
+        let server = FaultServer::start();
+        let bytes = carto_testkit::catalog::fixtures::read("vector/places-v1.geojson");
+        let gate = Gate::new();
+        let route = carto_catalog::FIXTURE_ASSET_PATH;
+        server.script(
+            route,
+            vec![Fault::PauseBody {
+                resource: Resource::new(bytes, "\"v1\"", "application/geo+json"),
+                after_bytes: 600,
+                gate: gate.clone(),
+            }],
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, plan) = fixture(&server, dir.path());
+        let before = engine.project_json().unwrap();
+        let id = engine.clone().catalog_acquisition_run(plan, None).unwrap();
+        assert!(server.wait_for_sent(route, 600, std::time::Duration::from_secs(20)));
+        assert!(engine.cancel_job(id.clone()).unwrap());
+        let done = wait_for(&engine, &id);
+        gate.release();
+        assert_eq!(done.state, crate::jobs::JobState::Cancelled, "{done:?}");
+        assert_eq!(engine.project_json().unwrap(), before);
     }
 }
